@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `619329f9` · Updated: `2026-11-29`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2c3d9343` · Updated: `2026-11-29`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `619329f9` (2026-11-29): feat(ask,daemon,server-ts,desktop,mobile): 补齐会话级 Worktree、线程内无缝切模型与联动 Rewind、PR/CI 一键修复、分屏 Diff、Design 拾取及桌面抓窗
+- 最近改动 (Latest): `b19f619d` (2026-11-29): fix(server-ts): 预览 Design Mode 仅注入完整 HTML 文档，不污染局部 HTML 片段
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 77（✅ 77 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `F-ASK`, `F-DELETE`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L323 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L322 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `b19f619d` (2026-11-29): fix(server-ts): 预览 Design Mode 仅注入完整 HTML 文档，不污染局部 HTML 片段
 - `619329f9` (2026-11-29): feat(ask,daemon,server-ts,desktop,mobile): 补齐会话级 Worktree、线程内无缝切模型与联动 Rewind、PR/CI 一键修复、分屏 Diff、Design 拾取及桌面抓窗
 - `05375286` (2026-11-28): fix(web): 彻底移除浏览器式顶部加载进度条并修复带参数菜单路径比较
 - `7d3c3322` (2026-11-28): perf(ask,server-ts): 修复切回同步卡顿、弱 ETag 304 失效与历史事件负载过大
 - `25fddf93` (2026-11-28): chore(release): 发布 v1.0.173 与 iOS TestFlight Build 23
 - `d9691a3e` (2026-11-28): feat(standalone): 支持单机模式手机扫码直连与无状态 HTTPS 反向盲隧道
-- `e38ec0b6` (2026-11-28): fix(web,desktop): 还原官网真实图标、更新最新特性文案并完善默认单机模式体验
 
 ## 10. Key Environment Variables & Configuration
 
@@ -320,7 +320,6 @@ npm run build
 - `619329f9` feat(ask,daemon,server-ts,desktop,mobile): 补齐会话级 Worktree、线程内无缝切模型与联动 Rewind、PR/ → `T-CONVERSATION`, `F-ASK`, `F-DELETE`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CLAUDE-RESUME-IN-PLACE`, `S-CONV-LIST`, `S-MODEL-CHOICE`
 - `05375286` fix(web): 彻底移除浏览器式顶部加载进度条并修复带参数菜单路径比较 → `R-MENU-KEEPALIVE`
 - `7d3c3322` perf(ask,server-ts): 修复切回同步卡顿、弱 ETag 304 失效与历史事件负载过大 → `F-ASK`, `F-RESUME`, `R-ISLAND-CLEANUP`, `R-SESSION-TIMELINE`, `R-DOCS-WRITE-LIGHT`, `R-LOGIN-PERSIST`, `R-STUDIO-INLINE-PLAY`, `S-RUN-STATE`, `S-AGENT-SESSION`
-- `25fddf93` chore(release): 发布 v1.0.173 与 iOS TestFlight Build 23 → `R-APP-NAME`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

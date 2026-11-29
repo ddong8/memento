@@ -1,7 +1,7 @@
 {
   "version": "1.0.173",
   "title": "Memento v1.0.173",
-  "release_notes": "1. 新增单机模式手机免建服直连：桌面端单机运行后一键生成二维码，iPhone/Android 系统相机扫码即可配对登录；同 Wi-Fi 自动走局域网直连（零重启转发），出门 4G/5G 自动切换至无状态 HTTPS 反向盲隧道（中转零数据库、不存任何数据），并自动兼容 Tailscale Serve\n2. 桌面端新用户默认以单机模式（零 Docker 内嵌 PG16 + pgvector + Web）开箱运行，可随时在设置中一键切换服务端模式并双向备份迁移数据\n3. 手机端与移动端界面全面适配：优化 375px 窄屏与暗色/浅色主题对比度，修复侧边栏版本号读取与底部导航固定高度，还原官网双星品牌图标并更新全平台最新特性文案",
+  "release_notes": "1. 会话级持久化 Worktree 与仓库初始化：同一对话自动复用独立 Worktree，支持读取 .worktreeinclude、.memento.json、t3.json、orca.sh 完成环境准备，并可在审查抽屉一键查看状态、Merge/Squash/Rebase 回主分支或清理\n2. 线程内无缝切模型与原子联动 Rewind：同一会话内可直接切换 Claude、Codex、Antigravity、OpenCode、Gemini、Cursor、Kiro、Copilot 及自定义 ACP Agent（自动生成上下文交接摘要）；恢复代码快照时可同步回退对话记录到该回合前\n3. 代码审查与预览体验全面升级：Diff 抽屉新增分屏双栏视图、关键词过滤高亮与工作区文件浏览/在线编辑；PR 面板支持一键拉取失败 CI 日志与评审意见交回 Agent 修复；预览区新增桌面/平板/手机视口切换与 Design Mode 视觉元素拾取\n4. 桌面端与移动端体验优化：桌面端新增 Cmd/Ctrl+Shift+9 全局截屏与托盘抓窗直接附带到对话；移动端单机直连支持在局域网恢复时自动切回 LAN 直连；优化从其他应用切回后的会话增量同步速度并移除顶部浏览器式加载进度条",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.173-win-x64.zip",

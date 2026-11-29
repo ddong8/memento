@@ -46,11 +46,17 @@ describe("T3 Code / Orca catch-up server helpers", () => {
     expect(() => validateRelativeWorkspacePath("src/../../secret")).toThrow();
   });
 
-  it("injects Design Mode element picker bridge before </body> idempotently", () => {
+  it("injects Design Mode element picker bridge into full HTML documents idempotently and skips fragments", () => {
     const html = "<html><body><h1>Hello</h1></body></html>";
     const once = injectDesignPicker(html);
     expect(once).toContain("data-memento-design-bridge");
     expect(once.indexOf("data-memento-design-bridge")).toBeLessThan(once.indexOf("</body>"));
     expect(injectDesignPicker(once)).toBe(once);
+
+    const doctypeOnly = "<!doctype html><div>app</div>";
+    expect(injectDesignPicker(doctypeOnly)).toContain("data-memento-design-bridge");
+
+    const fragment = `<a href="/api/preview/t/tok/about">hi</a>`;
+    expect(injectDesignPicker(fragment)).toBe(fragment);
   });
 });

@@ -160,9 +160,15 @@ export const DESIGN_PICKER_SCRIPT = `<script data-memento-design-bridge>
 
 export function injectDesignPicker(html: string): string {
   if (!html || html.includes("data-memento-design-bridge")) return html;
-  const idx = html.toLowerCase().lastIndexOf("</body>");
-  if (idx >= 0) return `${html.slice(0, idx)}${DESIGN_PICKER_SCRIPT}${html.slice(idx)}`;
-  return `${html}${DESIGN_PICKER_SCRIPT}`;
+  const lower = html.toLowerCase();
+  const bodyClose = lower.lastIndexOf("</body>");
+  if (bodyClose >= 0) return `${html.slice(0, bodyClose)}${DESIGN_PICKER_SCRIPT}${html.slice(bodyClose)}`;
+  const htmlClose = lower.lastIndexOf("</html>");
+  if (htmlClose >= 0) return `${html.slice(0, htmlClose)}${DESIGN_PICKER_SCRIPT}${html.slice(htmlClose)}`;
+  if (lower.includes("<!doctype html") || /<html[\s>]/i.test(html)) {
+    return `${html}${DESIGN_PICKER_SCRIPT}`;
+  }
+  return html;
 }
 
 export function rewritePaths(body: string, contentType: string, prefix: string): string {

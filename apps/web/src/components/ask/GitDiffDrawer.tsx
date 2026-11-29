@@ -19,6 +19,7 @@ import {
 import { showInAppToast } from "@/lib/native-notify";
 import { PullRequestsPanel } from "@/components/ask/PullRequestsPanel";
 import { PreviewPanel } from "@/components/ask/PreviewPanel";
+import { WorkspaceFilesPanel } from "@/components/ask/WorkspaceFilesPanel";
 import dynamic from "next/dynamic";
 
 // xterm.js only loads when the terminal tab is opened
@@ -39,9 +40,50 @@ interface GitDiffDrawerProps {
   deviceId: string;
   deviceName?: string;
   cwd: string;
+  conversationId?: string | null;
+  turns?: Array<{ role: string; task_id?: string; toolCalls?: Array<{ result?: { task_id?: string } }> }>;
+  worktreePath?: string | null;
+  worktreeBranch?: string | null;
+  worktreeRepo?: string | null;
   initialScope?: OpenGitDiffEventDetail | null;
   onSendReviewComments: (prompt: string) => void;
+  onRewound?: (keepTurns: number) => void;
+  onWorktreeChanged?: () => void;
   isZh: boolean;
+}
+
+type SplitRow = {
+  left: GitDiffLine | null;
+  right: GitDiffLine | null;
+};
+
+/** Pairs consecutive deletions and additions in a hunk into aligned left/right rows for Split diff view. */
+export function buildSplitRows(lines: GitDiffLine[]): SplitRow[] {
+  const rows: SplitRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const cur = lines[i]!;
+    if (cur.type === "context") {
+      rows.push({ left: cur, right: cur });
+      i += 1;
+      continue;
+    }
+    const dels: GitDiffLine[] = [];
+    const adds: GitDiffLine[] = [];
+    while (i < lines.length && lines[i]!.type === "del") {
+      dels.push(lines[i]!);
+      i += 1;
+    }
+    while (i < lines.length && lines[i]!.type === "add") {
+      adds.push(lines[i]!);
+      i += 1;
+    }
+    const count = Math.max(dels.length, adds.length);
+    for (let k = 0; k < count; k++) {
+      rows.push({ left: dels[k] ?? null, right: adds[k] ?? null });
+    }
+  }
+  return rows;
 }
 
 export function GitDiffDrawer({
@@ -50,11 +92,23 @@ export function GitDiffDrawer({
   deviceId,
   deviceName,
   cwd,
+  conversationId,
+  turns,
+  worktreePath,
+  worktreeBranch,
+  worktreeRepo,
   initialScope,
   onSendReviewComments,
+  onRewound,
+  onWorktreeChanged,
   isZh,
 }: GitDiffDrawerProps) {
-  const [activeTab, setActiveTab] = useState<"diff" | "deliver" | "pr" | "terminal" | "preview">("diff");
+  const [activeTab, setActiveTab] = useState<"diff" | "files" | "deliver" | "pr" | "terminal" | "preview">("diff");
+  const [diffLayout, setDiffLayout] = useState<"unified" | "split">(() => {
+    if (typeof window === "undefined") return "unified";
+    return localStorage.getItem("memento_diff_layout") === "split" ? "split" : "unified";
+  });
+  const [diffSearch, setDiffSearch] = useState("");
   const [baseRef, setBaseRef] = useState<string>("");
   const [targetRef, setTargetRef] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -72,9 +126,21 @@ export function GitDiffDrawer({
   } | null>(null);
   const [draftText, setDraftText] = useState("");
 
-  // Safe checkpoint restore confirmation
+  // Safe checkpoint restore + optional conversation rewind confirmation
   const [confirmRestore, setConfirmRestore] = useState(false);
+  const [rewindTurnsToo, setRewindTurnsToo] = useState(true);
   const [restoring, setRestoring] = useState(false);
+
+  // Persistent Worktree lifecycle actions
+  const [wtStatus, setWtStatus] = useState<{
+    exists: boolean;
+    branch?: string;
+    target_branch?: string;
+    ahead?: number;
+    dirty_count?: number;
+  } | null>(null);
+  const [wtStrategy, setWtStrategy] = useState<"merge" | "squash" | "rebase">("merge");
+  const [wtBusy, setWtBusy] = useState<"" | "merge" | "cleanup">("");
 
   // One-click Commit / Push / PR state
   const [selectedDeliverFiles, setSelectedDeliverFiles] = useState<Set<string>>(new Set());
@@ -93,6 +159,95 @@ export function GitDiffDrawer({
   const [repos, setRepos] = useState<string[]>([]);
   const [repoPick, setRepoPick] = useState("");
   const effectiveCwd = (repoPick || initialScope?.repoRoot || cwd || "").trim();
+
+  const toggleDiffLayout = (next: "unified" | "split") => {
+    setDiffLayout(next);
+    try {
+      localStorage.setItem("memento_diff_layout", next);
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (!open || !deviceId || !worktreePath) {
+      setWtStatus(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getWorktreeStatus({ device_id: deviceId, worktree_path: worktreePath })
+      .then((res) => {
+        if (!cancelled) {
+          setWtStatus({
+            exists: Boolean(res.exists),
+            branch: res.branch,
+            target_branch: res.target_branch,
+            ahead: res.ahead,
+            dirty_count: res.dirty_count,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setWtStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, deviceId, worktreePath]);
+
+  const handleSendPromptAndClose = (prompt: string) => {
+    if (!prompt.trim()) return;
+    onSendReviewComments(prompt);
+    onClose();
+  };
+
+  const handleMergeWorktree = async () => {
+    if (!worktreePath || wtBusy) return;
+    setWtBusy("merge");
+    try {
+      const res = await api.mergeWorktree({
+        device_id: deviceId,
+        worktree_path: worktreePath,
+        repo_root: worktreeRepo || undefined,
+        branch: wtStatus?.branch || worktreeBranch || undefined,
+        strategy: wtStrategy,
+        cleanup: true,
+        conversation_id: conversationId || undefined,
+      });
+      if (res.ok) {
+        showInAppToast(isZh ? "Worktree 已合并回主分支" : "Worktree merged", res.summary || "");
+        setWtStatus({ exists: false });
+        onWorktreeChanged?.();
+      } else {
+        showInAppToast(isZh ? "合并失败" : "Merge failed", res.error || "");
+      }
+    } catch (e) {
+      showInAppToast(isZh ? "合并失败" : "Merge failed", formatApiError(e, ""));
+    } finally {
+      setWtBusy("");
+    }
+  };
+
+  const handleCleanupWorktree = async () => {
+    if (!worktreePath || wtBusy) return;
+    setWtBusy("cleanup");
+    try {
+      await api.cleanupWorktree({
+        device_id: deviceId,
+        worktree_path: worktreePath,
+        repo_root: worktreeRepo || undefined,
+        branch: wtStatus?.branch || worktreeBranch || undefined,
+        delete_branch: true,
+        conversation_id: conversationId || undefined,
+      });
+      showInAppToast(isZh ? "Worktree 已清理" : "Worktree cleaned up", worktreeBranch || worktreePath);
+      setWtStatus({ exists: false });
+      onWorktreeChanged?.();
+    } catch (e) {
+      showInAppToast(isZh ? "清理失败" : "Cleanup failed", formatApiError(e, ""));
+    } finally {
+      setWtBusy("");
+    }
+  };
 
   useEffect(() => {
     if (!open || !deviceId || !cwd || initialScope?.repoRoot) return;
@@ -255,22 +410,64 @@ export function GitDiffDrawer({
     onClose();
   };
 
+  // Match current checkpoint id to the conversation turn index so checkpoint restore can optionally rewind turns too.
+  const matchedRewindKeepTurns = useMemo<number | null>(() => {
+    if (!isCheckpointScope || !baseRef || !Array.isArray(turns) || !turns.length) return null;
+    const m = /^refs\/memento\/checkpoints\/([^/]+)\//.exec(baseRef);
+    const cpPrefix = m?.[1]?.replaceAll("-", "").toLowerCase();
+    if (!cpPrefix) return null;
+    for (let idx = turns.length - 1; idx >= 0; idx--) {
+      const t = turns[idx];
+      if (!t || t.role !== "assistant") continue;
+      const tids: string[] = [];
+      if (typeof t.task_id === "string") tids.push(t.task_id);
+      if (Array.isArray(t.toolCalls)) {
+        for (const tc of t.toolCalls) {
+          if (typeof tc?.result?.task_id === "string") tids.push(tc.result.task_id);
+        }
+      }
+      if (tids.some((id) => id.replaceAll("-", "").toLowerCase().startsWith(cpPrefix))) {
+        // Keep everything before the user prompt that initiated this assistant turn
+        const userIdx = idx > 0 && turns[idx - 1]?.role === "user" ? idx - 1 : idx;
+        return userIdx;
+      }
+    }
+    return null;
+  }, [baseRef, isCheckpointScope, turns]);
+
   const handleRestoreCheckpoint = async () => {
     if (!isCheckpointScope || !baseRef || restoring) return;
     setRestoring(true);
     try {
-      const res = await api.restoreGitCheckpoint({
-        device_id: deviceId,
-        cwd: effectiveCwd,
-        target_ref: baseRef,
-      });
-      setConfirmRestore(false);
-      showInAppToast(
-        isZh ? "已安全回滚到该回合之前" : "Checkpoint restored",
-        isZh
-          ? `恢复 ${res.files_restored ?? 0} 个文件、清理 ${res.files_removed ?? 0} 个新增文件（已留安全备份）`
-          : `Restored ${res.files_restored ?? 0} file(s), removed ${res.files_removed ?? 0} new file(s)`,
-      );
+      if (conversationId && rewindTurnsToo && matchedRewindKeepTurns !== null) {
+        const res = await api.rewindAskConversation(conversationId, {
+          keep_turns: matchedRewindKeepTurns,
+          restore_checkpoint_ref: baseRef,
+          device_id: deviceId,
+          cwd: effectiveCwd,
+        });
+        setConfirmRestore(false);
+        showInAppToast(
+          isZh ? "代码与对话已同步回退" : "Code & conversation rewound",
+          isZh
+            ? `已回退 ${res.removed_turns} 条对话记录并恢复工作区快照（已留安全备份）`
+            : `Rewound ${res.removed_turns} turn(s) and restored working tree snapshot`,
+        );
+        onRewound?.(res.keep_turns);
+      } else {
+        const res = await api.restoreGitCheckpoint({
+          device_id: deviceId,
+          cwd: effectiveCwd,
+          target_ref: baseRef,
+        });
+        setConfirmRestore(false);
+        showInAppToast(
+          isZh ? "已安全回滚到该回合之前" : "Checkpoint restored",
+          isZh
+            ? `恢复 ${res.files_restored ?? 0} 个文件、清理 ${res.files_removed ?? 0} 个新增文件（已留安全备份）`
+            : `Restored ${res.files_restored ?? 0} file(s), removed ${res.files_removed ?? 0} new file(s)`,
+        );
+      }
       setBaseRef("");
       setTargetRef("");
       await fetchDiff("", "");
@@ -427,6 +624,19 @@ export function GitDiffDrawer({
                 {files.length > 0 && (
                   <span className="ml-1 text-[10.5px] tabular-nums opacity-80">{files.length}</span>
                 )}
+              </button>
+              <button
+                type="button"
+                data-testid="git-tab-files"
+                onClick={() => setActiveTab("files")}
+                className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
+                style={{
+                  background: activeTab === "files" ? "var(--aurora-surface-solid)" : "transparent",
+                  color: activeTab === "files" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
+                  border: "none",
+                }}
+              >
+                {isZh ? "文件" : "Files"}
               </button>
               <button
                 type="button"
@@ -587,6 +797,61 @@ export function GitDiffDrawer({
           )}
         </div>
 
+        {/* Persistent Worktree Lifecycle Strip */}
+        {worktreePath && wtStatus?.exists && (
+          <div
+            data-testid="worktree-manage-bar"
+            className="px-3 sm:px-5 py-2 border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-[12px]"
+            style={{ background: "color-mix(in srgb, var(--aurora-accent) 7%, var(--aurora-surface-solid))" }}
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)]">
+                Worktree · {wtStatus.branch || worktreeBranch}
+              </span>
+              {typeof wtStatus.ahead === "number" && (
+                <span className="text-[11.5px] text-[var(--aurora-fg2)]">
+                  {isZh
+                    ? `领先 ${wtStatus.target_branch || "主分支"} ${wtStatus.ahead} 个提交`
+                    : `${wtStatus.ahead} commit(s) ahead of ${wtStatus.target_branch || "main"}`}
+                </span>
+              )}
+              {(wtStatus.dirty_count ?? 0) > 0 && (
+                <span className="text-[11px] text-[#D97706] font-medium">
+                  {isZh ? `${wtStatus.dirty_count} 个未提交改动` : `${wtStatus.dirty_count} uncommitted`}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+              <select
+                value={wtStrategy}
+                onChange={(e) => setWtStrategy(e.target.value as "merge" | "squash" | "rebase")}
+                disabled={wtBusy !== ""}
+                className="text-[11.5px] rounded-md px-1.5 py-1 border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] outline-none"
+              >
+                <option value="merge">{isZh ? "普通合并" : "Merge"}</option>
+                <option value="squash">{isZh ? "压缩合并" : "Squash"}</option>
+                <option value="rebase">{isZh ? "变基合并" : "Rebase"}</option>
+              </select>
+              <button
+                type="button"
+                disabled={wtBusy !== ""}
+                onClick={() => void handleMergeWorktree()}
+                className="px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-50 cursor-pointer"
+              >
+                {wtBusy === "merge" ? (isZh ? "合并中…" : "Merging…") : isZh ? "合并回主分支" : "Merge to Main"}
+              </button>
+              <button
+                type="button"
+                disabled={wtBusy !== ""}
+                onClick={() => void handleCleanupWorktree()}
+                className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#EF4444] border border-[#EF4444]/35 bg-[#EF4444]/8 disabled:opacity-50 cursor-pointer"
+              >
+                {wtBusy === "cleanup" ? (isZh ? "清理中…" : "Cleaning…") : isZh ? "清理 Worktree" : "Cleanup"}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Safe Checkpoint Restore Inline Confirm Bar */}
         {confirmRestore && isCheckpointScope && (
           <div
@@ -596,13 +861,30 @@ export function GitDiffDrawer({
               borderColor: "rgba(217, 119, 6, 0.3)",
             }}
           >
-            <div className="flex items-center gap-2 text-[var(--aurora-fg1)] min-w-0 flex-1">
-              <Icon name="alert" size={14} style={{ color: "#D97706", flexShrink: 0 }} />
-              <span className="leading-snug">
-                {isZh
-                  ? "确认将工作区恢复到此回合执行前的快照？不会改动当前分支与 HEAD，且会自动创建防误操作备份快照。"
-                  : "Restore the working tree to before this turn? HEAD and branch stay untouched, and a safety backup ref is created first."}
-              </span>
+            <div className="flex flex-col gap-1 text-[var(--aurora-fg1)] min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <Icon name="alert" size={14} style={{ color: "#D97706", flexShrink: 0 }} />
+                <span className="leading-snug">
+                  {isZh
+                    ? "确认将工作区恢复到此回合执行前的快照？不会改动当前分支与 HEAD，且会自动创建防误操作备份快照。"
+                    : "Restore the working tree to before this turn? HEAD and branch stay untouched, and a safety backup ref is created first."}
+                </span>
+              </div>
+              {conversationId && matchedRewindKeepTurns !== null && (
+                <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--aurora-fg2)] pl-5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rewindTurnsToo}
+                    onChange={(e) => setRewindTurnsToo(e.target.checked)}
+                    data-testid="checkpoint-rewind-turns-toggle"
+                  />
+                  <span>
+                    {isZh
+                      ? `同时回退对话记录到该回合前（保留前 ${matchedRewindKeepTurns} 条消息，下一次提问从此处续接）`
+                      : `Also rewind conversation history to before this turn (keep first ${matchedRewindKeepTurns} messages)`}
+                  </span>
+                </label>
+              )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <Btn variant="glass" size="sm" onClick={() => setConfirmRestore(false)} disabled={restoring}>
@@ -622,9 +904,11 @@ export function GitDiffDrawer({
         )}
 
         {/* Body */}
-        {activeTab === "preview" ? (
+        {activeTab === "files" ? (
+          <WorkspaceFilesPanel deviceId={deviceId} cwd={effectiveCwd} isZh={isZh} onSendToAgent={handleSendPromptAndClose} />
+        ) : activeTab === "preview" ? (
           <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
-            <PreviewPanel deviceId={deviceId} isZh={isZh} />
+            <PreviewPanel deviceId={deviceId} isZh={isZh} onSendToAgent={handleSendPromptAndClose} />
           </div>
         ) : activeTab === "terminal" ? (
           <div className="flex-1 min-h-0 flex flex-col">
@@ -633,7 +917,7 @@ export function GitDiffDrawer({
         ) : activeTab === "pr" ? (
           // Pull requests read straight from GitHub on the device: independent of the local diff loading above
           <div className="flex-1 overflow-y-auto min-h-0">
-            <PullRequestsPanel deviceId={deviceId} cwd={effectiveCwd} isZh={isZh} />
+            <PullRequestsPanel deviceId={deviceId} cwd={effectiveCwd} isZh={isZh} onSendToAgent={handleSendPromptAndClose} />
           </div>
         ) : loading && !diffData ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-2 text-[var(--aurora-fg3)] text-[13px] p-6">
@@ -785,9 +1069,42 @@ export function GitDiffDrawer({
                           {activeFile.old_path ? `${activeFile.old_path} → ${activeFile.path}` : activeFile.path}
                         </span>
                       </div>
-                      <span className="text-[11px] text-[var(--aurora-fg3)] shrink-0">
-                        {isZh ? "点击任意代码行添加行内审阅批注" : "Click any line to add an inline review comment"}
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        <input
+                          type="text"
+                          value={diffSearch}
+                          onChange={(e) => setDiffSearch(e.target.value)}
+                          data-testid="diff-search-input"
+                          placeholder={isZh ? "在 Diff 中搜索…" : "Find in diff…"}
+                          className="w-32 sm:w-44 px-2 py-0.5 rounded-md text-[11.5px] bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
+                        />
+                        <div className="inline-flex items-center rounded-md border border-[var(--aurora-border)] p-0.5 bg-[var(--aurora-surface-mute)]">
+                          <button
+                            type="button"
+                            data-testid="diff-layout-unified"
+                            onClick={() => toggleDiffLayout("unified")}
+                            className="px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer"
+                            style={{
+                              background: diffLayout === "unified" ? "var(--aurora-surface-solid)" : "transparent",
+                              color: diffLayout === "unified" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
+                            }}
+                          >
+                            {isZh ? "单栏" : "Unified"}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="diff-layout-split"
+                            onClick={() => toggleDiffLayout("split")}
+                            className="px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer"
+                            style={{
+                              background: diffLayout === "split" ? "var(--aurora-surface-solid)" : "transparent",
+                              color: diffLayout === "split" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
+                            }}
+                          >
+                            {isZh ? "双栏" : "Split"}
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
                     {activeFile.binary ? (
@@ -819,148 +1136,208 @@ export function GitDiffDrawer({
                             </div>
                             <div className="overflow-x-auto overscroll-x-contain">
                               <div className="min-w-full w-max">
-                                {hunk.lines.map((line, lIdx) => {
-                                  const anchorLine = line.new_line ?? line.old_line;
-                                  const side: "new" | "old" = line.new_line != null ? "new" : "old";
-                                  const isDraftTarget =
-                                    draftAnchor &&
-                                    draftAnchor.path === activeFile.path &&
-                                    draftAnchor.line === anchorLine &&
-                                    draftAnchor.side === side;
-                                  const lineComments = comments.filter(
-                                    (c) => c.path === activeFile.path && c.line === anchorLine && c.side === side,
-                                  );
-                                  const rowBg =
-                                    line.type === "add"
-                                      ? "rgba(16, 185, 129, 0.11)"
-                                      : line.type === "del"
-                                        ? "rgba(239, 68, 68, 0.11)"
-                                        : "transparent";
-                                  const signColor =
-                                    line.type === "add"
-                                      ? "#10B981"
-                                      : line.type === "del"
-                                        ? "#EF4444"
-                                        : "var(--aurora-fg4)";
-                                  return (
-                                    <div key={lIdx}>
-                                      <div
-                                        role="button"
-                                        tabIndex={0}
-                                        onClick={() => handleLineClick(activeFile.path, line)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Enter" || e.key === " ") {
-                                            e.preventDefault();
-                                            handleLineClick(activeFile.path, line);
-                                          }
-                                        }}
-                                        className="flex items-stretch hover:brightness-95 dark:hover:brightness-110 cursor-pointer group"
-                                        style={{ background: rowBg }}
-                                      >
-                                        <span className="w-8 sm:w-10 px-1 sm:px-1.5 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
-                                          {line.old_line ?? ""}
-                                        </span>
-                                        <span className="w-8 sm:w-10 px-1 sm:px-1.5 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
-                                          {line.new_line ?? ""}
-                                        </span>
-                                        <span
-                                          className="w-5 text-center select-none font-bold shrink-0"
-                                          style={{ color: signColor }}
-                                        >
-                                          {line.type === "add" ? "+" : line.type === "del" ? "-" : " "}
-                                        </span>
-                                        <span className="flex-1 pr-3 whitespace-pre text-[var(--aurora-fg1)]">
-                                          {line.content}
-                                        </span>
-                                        <span className="px-2 opacity-0 group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center">
-                                          <Icon name="plus" size={11} />
-                                        </span>
-                                      </div>
-
-                                      {/* Anchored Existing Comments */}
-                                      {lineComments.map((c) => (
-                                        <div
-                                          key={c.id}
-                                          className="mx-3 my-1.5 p-2.5 rounded-lg border flex items-start justify-between gap-2 font-sans text-[12px]"
-                                          style={{
-                                            background: "var(--aurora-accent-soft)",
-                                            borderColor: "color-mix(in srgb, var(--aurora-accent) 35%, transparent)",
-                                          }}
-                                        >
-                                          <div className="min-w-0 flex-1">
-                                            <div className="text-[11px] font-mono text-[var(--aurora-accent)] font-semibold mb-0.5">
-                                              {c.path}:{c.line}
-                                            </div>
-                                            <div className="text-[var(--aurora-fg1)] whitespace-pre-wrap break-words">
-                                              {c.comment}
-                                            </div>
-                                          </div>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleDeleteComment(c.id)}
-                                            aria-label={isZh ? "删除批注" : "Delete comment"}
-                                            className="p-1 rounded hover:bg-black/10 text-[var(--aurora-fg3)] cursor-pointer shrink-0"
-                                            style={{ border: "none", background: "transparent" }}
-                                          >
-                                            <Icon name="trash" size={12} />
-                                          </button>
-                                        </div>
-                                      ))}
-
-                                      {/* Inline Comment Input */}
-                                      {isDraftTarget && (
-                                        <div
-                                          className="mx-3 my-2 p-2.5 rounded-xl border border-[var(--aurora-accent)] bg-[var(--aurora-surface-solid)] font-sans shadow-sm"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          <div className="text-[11px] font-mono text-[var(--aurora-accent)] font-semibold mb-1.5">
-                                            {isZh
-                                              ? `批注 ${draftAnchor.path}:${draftAnchor.line}`
-                                              : `Comment on ${draftAnchor.path}:${draftAnchor.line}`}
-                                          </div>
-                                          <textarea
-                                            value={draftText}
-                                            onChange={(e) => setDraftText(e.target.value)}
-                                            onKeyDown={(e) => {
-                                              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                                                e.preventDefault();
-                                                handleSaveComment();
-                                              }
+                                {(() => {
+                                  const q = diffSearch.trim().toLowerCase();
+                                  if (diffLayout === "split") {
+                                    const splitRows = buildSplitRows(hunk.lines);
+                                    return splitRows.map((row, rIdx) => {
+                                      const lMatch = Boolean(q && row.left?.content.toLowerCase().includes(q));
+                                      const rMatch = Boolean(q && row.right?.content.toLowerCase().includes(q));
+                                      if (q && !lMatch && !rMatch) return null;
+                                      return (
+                                        <div key={rIdx} className="grid grid-cols-2 divide-x divide-[var(--aurora-border)]/50 min-w-[680px]">
+                                          <div
+                                            role={row.left ? "button" : undefined}
+                                            tabIndex={row.left ? 0 : undefined}
+                                            onClick={() => row.left && handleLineClick(activeFile.path, row.left)}
+                                            className={`flex items-stretch ${row.left ? "cursor-pointer hover:brightness-95 dark:hover:brightness-110" : ""}`}
+                                            style={{
+                                              background: lMatch
+                                                ? "rgba(250, 204, 21, 0.24)"
+                                                : row.left?.type === "del"
+                                                  ? "rgba(239, 68, 68, 0.11)"
+                                                  : "transparent",
                                             }}
-                                            rows={2}
-                                            autoFocus
-                                            placeholder={
-                                              isZh
-                                                ? "写下希望智能体修改的问题或建议（⌘/Ctrl + Enter 保存）"
-                                                : "Write review feedback for the agent (Cmd/Ctrl+Enter to save)"
-                                            }
-                                            className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)] resize-y"
-                                          />
-                                          <div className="mt-2 flex items-center justify-end gap-1.5">
-                                            <Btn
-                                              variant="glass"
-                                              size="sm"
-                                              onClick={() => {
-                                                setDraftAnchor(null);
-                                                setDraftText("");
-                                              }}
-                                            >
-                                              {isZh ? "取消" : "Cancel"}
-                                            </Btn>
-                                            <Btn
-                                              variant="primary"
-                                              size="sm"
-                                              onClick={handleSaveComment}
-                                              disabled={!draftText.trim()}
-                                            >
-                                              {isZh ? "添加批注" : "Add Comment"}
-                                            </Btn>
+                                          >
+                                            <span className="w-9 px-1 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
+                                              {row.left?.old_line ?? ""}
+                                            </span>
+                                            <span className="w-4 text-center select-none font-bold shrink-0" style={{ color: row.left?.type === "del" ? "#EF4444" : "var(--aurora-fg4)" }}>
+                                              {row.left?.type === "del" ? "-" : " "}
+                                            </span>
+                                            <span className="flex-1 pr-2 whitespace-pre text-[var(--aurora-fg1)]">{row.left?.content ?? ""}</span>
+                                          </div>
+                                          <div
+                                            role={row.right ? "button" : undefined}
+                                            tabIndex={row.right ? 0 : undefined}
+                                            onClick={() => row.right && handleLineClick(activeFile.path, row.right)}
+                                            className={`flex items-stretch ${row.right ? "cursor-pointer hover:brightness-95 dark:hover:brightness-110" : ""}`}
+                                            style={{
+                                              background: rMatch
+                                                ? "rgba(250, 204, 21, 0.24)"
+                                                : row.right?.type === "add"
+                                                  ? "rgba(16, 185, 129, 0.11)"
+                                                  : "transparent",
+                                            }}
+                                          >
+                                            <span className="w-9 px-1 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
+                                              {row.right?.new_line ?? ""}
+                                            </span>
+                                            <span className="w-4 text-center select-none font-bold shrink-0" style={{ color: row.right?.type === "add" ? "#10B981" : "var(--aurora-fg4)" }}>
+                                              {row.right?.type === "add" ? "+" : " "}
+                                            </span>
+                                            <span className="flex-1 pr-2 whitespace-pre text-[var(--aurora-fg1)]">{row.right?.content ?? ""}</span>
                                           </div>
                                         </div>
-                                      )}
-                                    </div>
-                                  );
-                                })}
+                                      );
+                                    });
+                                  }
+                                  return hunk.lines.map((line, lIdx) => {
+                                    const searchHit = Boolean(q && line.content.toLowerCase().includes(q));
+                                    if (q && !searchHit) return null;
+                                    const anchorLine = line.new_line ?? line.old_line;
+                                    const side: "new" | "old" = line.new_line != null ? "new" : "old";
+                                    const isDraftTarget =
+                                      draftAnchor &&
+                                      draftAnchor.path === activeFile.path &&
+                                      draftAnchor.line === anchorLine &&
+                                      draftAnchor.side === side;
+                                    const lineComments = comments.filter(
+                                      (c) => c.path === activeFile.path && c.line === anchorLine && c.side === side,
+                                    );
+                                    const rowBg = searchHit
+                                      ? "rgba(250, 204, 21, 0.24)"
+                                      : line.type === "add"
+                                        ? "rgba(16, 185, 129, 0.11)"
+                                        : line.type === "del"
+                                          ? "rgba(239, 68, 68, 0.11)"
+                                          : "transparent";
+                                    const signColor =
+                                      line.type === "add"
+                                        ? "#10B981"
+                                        : line.type === "del"
+                                          ? "#EF4444"
+                                          : "var(--aurora-fg4)";
+                                    return (
+                                      <div key={lIdx}>
+                                        <div
+                                          role="button"
+                                          tabIndex={0}
+                                          onClick={() => handleLineClick(activeFile.path, line)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter" || e.key === " ") {
+                                              e.preventDefault();
+                                              handleLineClick(activeFile.path, line);
+                                            }
+                                          }}
+                                          className="flex items-stretch hover:brightness-95 dark:hover:brightness-110 cursor-pointer group"
+                                          style={{ background: rowBg }}
+                                        >
+                                          <span className="w-8 sm:w-10 px-1 sm:px-1.5 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
+                                            {line.old_line ?? ""}
+                                          </span>
+                                          <span className="w-8 sm:w-10 px-1 sm:px-1.5 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
+                                            {line.new_line ?? ""}
+                                          </span>
+                                          <span
+                                            className="w-5 text-center select-none font-bold shrink-0"
+                                            style={{ color: signColor }}
+                                          >
+                                            {line.type === "add" ? "+" : line.type === "del" ? "-" : " "}
+                                          </span>
+                                          <span className="flex-1 pr-3 whitespace-pre text-[var(--aurora-fg1)]">
+                                            {line.content}
+                                          </span>
+                                          <span className="px-2 opacity-0 group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center">
+                                            <Icon name="plus" size={11} />
+                                          </span>
+                                        </div>
+
+                                        {/* Anchored Existing Comments */}
+                                        {lineComments.map((c) => (
+                                          <div
+                                            key={c.id}
+                                            className="mx-3 my-1.5 p-2.5 rounded-lg border flex items-start justify-between gap-2 font-sans text-[12px]"
+                                            style={{
+                                              background: "var(--aurora-accent-soft)",
+                                              borderColor: "color-mix(in srgb, var(--aurora-accent) 35%, transparent)",
+                                            }}
+                                          >
+                                            <div className="min-w-0 flex-1">
+                                              <div className="text-[11px] font-mono text-[var(--aurora-accent)] font-semibold mb-0.5">
+                                                {c.path}:{c.line}
+                                              </div>
+                                              <div className="text-[var(--aurora-fg1)] whitespace-pre-wrap break-words">
+                                                {c.comment}
+                                              </div>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleDeleteComment(c.id)}
+                                              aria-label={isZh ? "删除批注" : "Delete comment"}
+                                              className="p-1 rounded hover:bg-black/10 text-[var(--aurora-fg3)] cursor-pointer shrink-0"
+                                              style={{ border: "none", background: "transparent" }}
+                                            >
+                                              <Icon name="trash" size={12} />
+                                            </button>
+                                          </div>
+                                        ))}
+
+                                        {/* Inline Comment Input */}
+                                        {isDraftTarget && (
+                                          <div
+                                            className="mx-3 my-2 p-2.5 rounded-xl border border-[var(--aurora-accent)] bg-[var(--aurora-surface-solid)] font-sans shadow-sm"
+                                            onClick={(e) => e.stopPropagation()}
+                                          >
+                                            <div className="text-[11px] font-mono text-[var(--aurora-accent)] font-semibold mb-1.5">
+                                              {isZh
+                                                ? `批注 ${draftAnchor.path}:${draftAnchor.line}`
+                                                : `Comment on ${draftAnchor.path}:${draftAnchor.line}`}
+                                            </div>
+                                            <textarea
+                                              value={draftText}
+                                              onChange={(e) => setDraftText(e.target.value)}
+                                              onKeyDown={(e) => {
+                                                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                                                  e.preventDefault();
+                                                  handleSaveComment();
+                                                }
+                                              }}
+                                              rows={2}
+                                              autoFocus
+                                              placeholder={
+                                                isZh
+                                                  ? "写下希望智能体修改的问题或建议（⌘/Ctrl + Enter 保存）"
+                                                  : "Write review feedback for the agent (Cmd/Ctrl+Enter to save)"
+                                              }
+                                              className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)] resize-y"
+                                            />
+                                            <div className="mt-2 flex items-center justify-end gap-1.5">
+                                              <Btn
+                                                variant="glass"
+                                                size="sm"
+                                                onClick={() => {
+                                                  setDraftAnchor(null);
+                                                  setDraftText("");
+                                                }}
+                                              >
+                                                {isZh ? "取消" : "Cancel"}
+                                              </Btn>
+                                              <Btn
+                                                variant="primary"
+                                                size="sm"
+                                                onClick={handleSaveComment}
+                                                disabled={!draftText.trim()}
+                                              >
+                                                {isZh ? "添加批注" : "Add Comment"}
+                                              </Btn>
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  });
+                                })()}
                               </div>
                             </div>
                           </div>

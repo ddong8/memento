@@ -52,6 +52,119 @@ async function resolvePreviewDevice(deps: Deps, deviceId: string, user: UserRow)
   return candidates;
 }
 
+export const DESIGN_PICKER_SCRIPT = `<script data-memento-design-bridge>
+(function(){
+  if (window.__mementoDesignBridge) return;
+  window.__mementoDesignBridge = true;
+  var enabled = false;
+  var box = null;
+  var tip = null;
+  function ensureOverlay() {
+    if (!box) {
+      box = document.createElement("div");
+      box.setAttribute("data-memento-overlay", "1");
+      box.style.cssText = "position:fixed;z-index:2147483646;pointer-events:none;border:2px solid #7C3AED;background:rgba(124,58,237,0.12);border-radius:4px;display:none;transition:all 60ms ease-out;";
+      document.documentElement.appendChild(box);
+    }
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.setAttribute("data-memento-overlay", "1");
+      tip.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;background:#111827;color:#F9FAFB;font:600 11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 7px;border-radius:5px;display:none;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 12px rgba(0,0,0,0.35);";
+      document.documentElement.appendChild(tip);
+    }
+  }
+  function hideOverlay() {
+    if (box) box.style.display = "none";
+    if (tip) tip.style.display = "none";
+  }
+  function cssSelector(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (el.id) return "#" + CSS.escape(el.id);
+    var parts = [];
+    var cur = el;
+    for (var depth = 0; cur && cur.nodeType === 1 && depth < 5; depth++) {
+      var seg = cur.tagName.toLowerCase();
+      if (cur.id) { parts.unshift("#" + CSS.escape(cur.id)); break; }
+      var cls = typeof cur.className === "string" ? cur.className.trim().split(/\\s+/).filter(function(c){ return c && c.length < 32 && !/^(hover:|focus:|active:)/.test(c); }).slice(0, 2) : [];
+      if (cls.length) seg += "." + cls.map(function(c){ return CSS.escape(c); }).join(".");
+      else if (cur.parentElement) {
+        var sibs = Array.prototype.filter.call(cur.parentElement.children, function(n){ return n.tagName === cur.tagName; });
+        if (sibs.length > 1) seg += ":nth-of-type(" + (sibs.indexOf(cur) + 1) + ")";
+      }
+      parts.unshift(seg);
+      cur = cur.parentElement;
+    }
+    return parts.join(" > ");
+  }
+  function onMove(e) {
+    if (!enabled) return;
+    var el = document.elementFromPoint(e.clientX, e.clientY);
+    if (!el || el.getAttribute("data-memento-overlay")) return;
+    ensureOverlay();
+    var r = el.getBoundingClientRect();
+    box.style.display = "block";
+    box.style.left = r.left + "px";
+    box.style.top = r.top + "px";
+    box.style.width = Math.max(2, r.width) + "px";
+    box.style.height = Math.max(2, r.height) + "px";
+    tip.style.display = "block";
+    tip.textContent = cssSelector(el) + " · " + Math.round(r.width) + "×" + Math.round(r.height);
+    tip.style.left = Math.max(4, Math.min(window.innerWidth - 220, r.left)) + "px";
+    tip.style.top = (r.top > 28 ? r.top - 24 : r.bottom + 6) + "px";
+  }
+  function onClick(e) {
+    if (!enabled) return;
+    var el = document.elementFromPoint(e.clientX, e.clientY);
+    if (!el || el.getAttribute("data-memento-overlay")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var r = el.getBoundingClientRect();
+    var cs = window.getComputedStyle(el);
+    var styles = {
+      display: cs.display,
+      position: cs.position,
+      width: Math.round(r.width) + "px",
+      height: Math.round(r.height) + "px",
+      fontSize: cs.fontSize,
+      fontWeight: cs.fontWeight,
+      color: cs.color,
+      backgroundColor: cs.backgroundColor,
+      padding: cs.padding,
+      margin: cs.margin,
+      borderRadius: cs.borderRadius
+    };
+    var html = (el.outerHTML || "").replace(/\\s+/g, " ").trim().slice(0, 600);
+    var text = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+    window.parent.postMessage({
+      type: "memento:element-picked",
+      selector: cssSelector(el),
+      tag: el.tagName.toLowerCase(),
+      text: text,
+      html: html,
+      styles: styles,
+      rect: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+      pathname: window.location.pathname + window.location.search
+    }, "*");
+  }
+  window.addEventListener("message", function(e) {
+    if (!e || !e.data || e.data.type !== "memento:design-mode") return;
+    enabled = Boolean(e.data.enabled);
+    document.documentElement.style.cursor = enabled ? "crosshair" : "";
+    if (!enabled) hideOverlay();
+  });
+  window.addEventListener("mousemove", onMove, true);
+  window.addEventListener("click", onClick, true);
+  window.addEventListener("scroll", hideOverlay, true);
+})();
+</script>`;
+
+export function injectDesignPicker(html: string): string {
+  if (!html || html.includes("data-memento-design-bridge")) return html;
+  const idx = html.toLowerCase().lastIndexOf("</body>");
+  if (idx >= 0) return `${html.slice(0, idx)}${DESIGN_PICKER_SCRIPT}${html.slice(idx)}`;
+  return `${html}${DESIGN_PICKER_SCRIPT}`;
+}
+
 export function rewritePaths(body: string, contentType: string, prefix: string): string {
   const ct = (contentType || "").toLowerCase();
   let out = body;
@@ -162,7 +275,9 @@ async function handleProxy(token: string, tailPath: string, req: Request): Promi
   if (ctypeLow.includes("html") || ctypeLow.includes("javascript") || ctypeLow.includes("ecmascript") || ctypeLow.includes("css")) {
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(content);
-      content = Buffer.from(rewritePaths(text, ctype, prefix), "utf8");
+      let rewritten = rewritePaths(text, ctype, prefix);
+      if (ctypeLow.includes("html")) rewritten = injectDesignPicker(rewritten);
+      content = Buffer.from(rewritten, "utf8");
     } catch {
       /* binary / non-utf8 */
     }

@@ -20,6 +20,7 @@ export interface ResolvedRoute {
   webOrigin: string;
   apiBase: string;
   customApiBase: string | null;
+  latencyMs?: number;
 }
 
 export interface ParsedPairingLink {
@@ -80,23 +81,65 @@ export function parsePairingUrl(raw: string | null | undefined): ParsedPairingLi
   };
 }
 
-/** Check if a Memento endpoint answers GET /health with {"status":"ok"} within timeoutMs. */
-export async function probeHealth(baseUrl: string, timeoutMs: number, fetchImpl: FetchLike = fetch): Promise<boolean> {
+/** Check if a Memento endpoint answers GET /health with {"status":"ok"} within timeoutMs and measure latency. */
+export async function probeHealthWithLatency(
+  baseUrl: string,
+  timeoutMs: number,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ ok: boolean; latencyMs: number }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const t0 = Date.now();
   try {
     const res = await fetchImpl(`${baseUrl.replace(/\/+$/, "")}/health`, {
       method: "GET",
       signal: ctrl.signal,
     });
-    if (!res.ok) return false;
+    if (!res.ok) return { ok: false, latencyMs: Date.now() - t0 };
     const body = (await res.json().catch(() => null)) as { status?: string } | null;
-    return body?.status === "ok";
+    return { ok: body?.status === "ok", latencyMs: Date.now() - t0 };
   } catch {
-    return false;
+    return { ok: false, latencyMs: Date.now() - t0 };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Check if a Memento endpoint answers GET /health with {"status":"ok"} within timeoutMs. */
+export async function probeHealth(baseUrl: string, timeoutMs: number, fetchImpl: FetchLike = fetch): Promise<boolean> {
+  return (await probeHealthWithLatency(baseUrl, timeoutMs, fetchImpl)).ok;
+}
+
+const ROUTE_PRIORITY: Record<Exclude<RouteMode, "cloud">, number> = {
+  lan: 0,
+  tailscale: 1,
+  relay: 2,
+};
+
+/**
+ * Probes strictly higher-priority routes (e.g. LAN when currently on Tailscale/Relay) and returns
+ * the faster upgraded route if reachable, or null if no upgrade is available.
+ */
+export async function maybeUpgradeStandaloneRoute(
+  profile: StandaloneProfile,
+  currentMode: RouteMode,
+  opts: { fetchImpl?: FetchLike; lanTimeoutMs?: number; tsTimeoutMs?: number } = {},
+): Promise<ResolvedRoute | null> {
+  if (currentMode === "cloud" || currentMode === "lan") return null;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const curRank = ROUTE_PRIORITY[currentMode];
+  const candidates = buildCandidateRoutes(profile).filter((r) => ROUTE_PRIORITY[r.mode] < curRank);
+  if (!candidates.length) return null;
+
+  const probes = await Promise.all(
+    candidates.map(async (route) => {
+      const timeout = route.mode === "lan" ? (opts.lanTimeoutMs ?? 700) : (opts.tsTimeoutMs ?? 1400);
+      const res = await probeHealthWithLatency(route.apiBase, timeout, fetchImpl);
+      return { route, ...res };
+    }),
+  );
+  const winner = probes.find((p) => p.ok);
+  return winner ? { ...winner.route, latencyMs: winner.latencyMs } : null;
 }
 
 export function buildCandidateRoutes(profile: StandaloneProfile): ResolvedRoute[] {

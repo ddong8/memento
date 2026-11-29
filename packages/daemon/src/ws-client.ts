@@ -9,6 +9,7 @@ import type { CollectorConfig } from "./config.js";
 import { deviceFilePath } from "./file-path.js";
 import { executionEnvironment } from "./exec-env.js";
 import { deliverGitChanges, getGitDiff, restoreGitCheckpoint } from "./git-checkpoint.js";
+import { TaskWorktree } from "./worktree.js";
 import { P2PHost } from "./p2p.js";
 import { probeAllQuotas } from "./quotas.js";
 import type { ServerRoute } from "./server-route.js";
@@ -359,6 +360,15 @@ export class WsTaskClient {
           break;
         case "git_commit_push_pr_req":
           void this.handleGitCommitPushPr(data);
+          break;
+        case "git_worktree_status_req":
+          void this.handleGitWorktreeStatus(data);
+          break;
+        case "git_worktree_merge_req":
+          void this.handleGitWorktreeMerge(data);
+          break;
+        case "git_worktree_cleanup_req":
+          void this.handleGitWorktreeCleanup(data);
           break;
         case "task_log_resync": {
           if (data.task_id != null) {
@@ -749,6 +759,67 @@ export class WsTaskClient {
         env: await executionEnvironment(),
       });
       this.log(`Git deliver in ${cwd}: ${res.ok ? res.summary ?? "ok" : res.error}`);
+      this.sendJson({ type: "git_resp", req_id: reqId, ...res });
+    } catch (e) {
+      this.sendJson({ type: "git_resp", req_id: reqId, ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** Inspects a persistent conversation worktree's branch, ahead commits, and dirty files. */
+  private async handleGitWorktreeStatus(data: Record<string, unknown>): Promise<void> {
+    const reqId = String(data.req_id ?? "");
+    try {
+      const worktreePath = assertPathAllowed(deviceFilePath(String(data.worktree_path ?? data.cwd ?? "")));
+      const res = await TaskWorktree.status(worktreePath, await executionEnvironment());
+      this.sendJson({ type: "git_resp", req_id: reqId, ...res });
+    } catch (e) {
+      this.sendJson({ type: "git_resp", req_id: reqId, ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** Merges a conversation worktree branch back into its parent repo branch (`merge` / `squash` / `rebase`). */
+  private async handleGitWorktreeMerge(data: Record<string, unknown>): Promise<void> {
+    const reqId = String(data.req_id ?? "");
+    try {
+      const worktreePath = assertPathAllowed(deviceFilePath(String(data.worktree_path ?? "")));
+      const repoRoot = data.repo_root ? assertPathAllowed(deviceFilePath(String(data.repo_root))) : undefined;
+      const strategyRaw = String(data.strategy ?? "merge");
+      const strategy = strategyRaw === "squash" || strategyRaw === "rebase" ? strategyRaw : "merge";
+      const res = await TaskWorktree.mergeBack(
+        {
+          repoRoot,
+          worktreePath,
+          branch: typeof data.branch === "string" ? data.branch : undefined,
+          strategy,
+          targetBranch: typeof data.target_branch === "string" ? data.target_branch : undefined,
+          message: typeof data.message === "string" ? data.message : undefined,
+          cleanup: data.cleanup !== false,
+        },
+        await executionEnvironment(),
+      );
+      this.log(`Git worktree merge ${worktreePath} (${strategy}): ${res.ok ? res.summary ?? "ok" : res.error}`);
+      this.sendJson({ type: "git_resp", req_id: reqId, ...res });
+    } catch (e) {
+      this.sendJson({ type: "git_resp", req_id: reqId, ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** Removes a conversation worktree directory and optionally deletes its memento/* branch. */
+  private async handleGitWorktreeCleanup(data: Record<string, unknown>): Promise<void> {
+    const reqId = String(data.req_id ?? "");
+    try {
+      const worktreePath = assertPathAllowed(deviceFilePath(String(data.worktree_path ?? "")));
+      const repoRoot = data.repo_root ? assertPathAllowed(deviceFilePath(String(data.repo_root))) : undefined;
+      const res = await TaskWorktree.cleanup(
+        {
+          repoRoot,
+          worktreePath,
+          branch: typeof data.branch === "string" ? data.branch : undefined,
+          deleteBranch: data.delete_branch !== false,
+        },
+        await executionEnvironment(),
+      );
+      this.log(`Git worktree cleanup ${worktreePath}: ${res.ok ? "ok" : res.error}`);
       this.sendJson({ type: "git_resp", req_id: reqId, ...res });
     } catch (e) {
       this.sendJson({ type: "git_resp", req_id: reqId, ok: false, error: e instanceof Error ? e.message : String(e) });

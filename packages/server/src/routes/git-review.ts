@@ -5,11 +5,12 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
+import { cacheDeletePrefix } from "../cache";
 import type { Settings } from "../config";
 import type { AppEnv, Deps } from "../context";
-import type { Db } from "../db/client";
-import { userMemories } from "../db/pulled/schema";
-import { HttpError, parseJsonObject } from "../http";
+import { withoutNul, type Db } from "../db/client";
+import { askConversations, userMemories } from "../db/pulled/schema";
+import { HttpError, normalizeUuid, parseJsonObject } from "../http";
 import { callPlainChat } from "../services/ai-provider";
 import { cluster } from "../services/cluster";
 import type { MachineRow } from "../services/device-merge";
@@ -20,7 +21,7 @@ import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
 
 const SAFE_REF_RE = /^(?:HEAD|refs\/memento\/checkpoints\/[A-Za-z0-9._/-]+|[0-9a-fA-F]{7,40})$/;
-const SAFE_CHECKPOINT_REF_RE = /^refs\/memento\/checkpoints\/[A-Za-z0-9._/-]+$/;
+export const SAFE_CHECKPOINT_REF_RE = /^refs\/memento\/checkpoints\/[A-Za-z0-9._/-]+$/;
 const CHECKPOINT_PREFIX = "refs/memento/checkpoints/";
 const MAX_DIFF_BYTES_PER_FILE = 180 * 1024;
 const MAX_TOTAL_DIFF_BYTES = 1_200 * 1024;
@@ -774,24 +775,62 @@ gitReviewRoutes.post("/diff", async (c) => {
   return c.json(res);
 });
 
-gitReviewRoutes.post("/checkpoint/restore", async (c) => {
-  const user = await currentUser(c);
-  const body = await parseJsonObject(c);
-  const deviceId = reqStr(body, "device_id");
-  const cwd = reqStr(body, "cwd");
-  const targetRef = reqStr(body, "target_ref").trim();
-  if (!SAFE_CHECKPOINT_REF_RE.test(targetRef)) {
+/** Safely restores the working tree on `deviceId` to a hidden Memento turn checkpoint ref. */
+export async function restoreCheckpointOnDevice(
+  deps: Deps,
+  user: UserRow,
+  deviceId: string,
+  cwd: string,
+  targetRef: string,
+): Promise<Record<string, unknown>> {
+  const ref = targetRef.trim();
+  if (!SAFE_CHECKPOINT_REF_RE.test(ref)) {
     throw new HttpError(400, "仅允许回滚到 Memento 隐藏检查点（refs/memento/checkpoints/...）");
   }
-  const [machine, candidates] = await resolveDevice(c.var.deps.db, c.var.deps.settings, deviceId, user);
-  if (!deviceSupportsNativeGit(machine, user, c.var.deps.settings)) {
+  const [machine, candidates] = await resolveDevice(deps.db, deps.settings, deviceId, user);
+  if (!deviceSupportsNativeGit(machine, user, deps.settings)) {
     const ver = machine.collectorVersion || "旧版本";
     throw new HttpError(409, `设备「${machine.name}」当前 Memento 版本为 ${ver}，升级到 1.0.158 及以上即可使用回合检查点一键回滚`);
   }
-  const resp = await rpcDevice(candidates, { type: "git_checkpoint_restore_req", cwd: cwd.trim(), target_ref: targetRef }, 35);
+  const resp = await rpcDevice(candidates, { type: "git_checkpoint_restore_req", cwd: cwd.trim(), target_ref: ref }, 35);
   if (resp.code === "offline") throw new HttpError(503, String(resp.error || "目标设备当前不在线"));
   if (resp.code === "timeout") throw new HttpError(504, String(resp.error || "回滚检查点超时"));
   if (!resp.ok) throw new HttpError(400, String(resp.error || "回滚检查点失败"));
+  return resp;
+}
+
+/** Extracts GitHub Actions run/job numeric IDs from a check detailsUrl. */
+export function parseCheckUrlRunIds(url: string | null | undefined): { runId?: string; jobId?: string } {
+  if (!url) return {};
+  const m = /\/actions\/runs\/(\d+)(?:\/(?:jobs?|job)\/(\d+))?/i.exec(url);
+  if (m) return { runId: m[1], ...(m[2] ? { jobId: m[2] } : {}) };
+  const j = /\/runs\/(\d+)/i.exec(url);
+  return j ? { runId: j[1] } : {};
+}
+
+/** Validates a relative file path inside a workspace (rejects traversal, absolute paths, and `.git/`). */
+export function validateRelativeWorkspacePath(raw: string): string {
+  const cleaned = raw.trim().replaceAll("\\", "/").replace(/^\/+/, "");
+  if (!cleaned || cleaned.includes("\0") || /^[A-Za-z]:/.test(cleaned)) {
+    throw new HttpError(400, "文件路径不合法");
+  }
+  const segs = cleaned.split("/").filter(Boolean);
+  if (!segs.length || segs.some((s) => s === "." || s === ".." || s === ".git")) {
+    throw new HttpError(400, "不允许访问工作区外或 .git 目录内的路径");
+  }
+  return segs.join("/");
+}
+
+gitReviewRoutes.post("/checkpoint/restore", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const resp = await restoreCheckpointOnDevice(
+    c.var.deps,
+    user,
+    reqStr(body, "device_id"),
+    reqStr(body, "cwd"),
+    reqStr(body, "target_ref"),
+  );
   return c.json(resp);
 });
 
@@ -1029,7 +1068,247 @@ gitReviewRoutes.post("/pr", async (c) => {
   }
   pr.diff = diff.slice(0, PR_DIFF_CHARS);
   pr.diff_truncated = diff.length > PR_DIFF_CHARS;
+
+  // Also fetch inline PR code review comments (file + line) so users can one-click feed them to the agent.
+  let reviewComments: Array<{ author: string; path: string; line: number | null; body: string; url: string; created_at: string }> = [];
+  try {
+    const rawReviews = await runGh(c.var.deps, user, deviceId, cwd, `api repos/{owner}/{repo}/pulls/${num}/comments`, 20);
+    const parsed = JSON.parse(rawReviews);
+    if (Array.isArray(parsed)) {
+      reviewComments = parsed.slice(0, 60).map((rc: Record<string, unknown>) => ({
+        author: String((rc.user as Record<string, unknown> | undefined)?.login ?? ""),
+        path: String(rc.path ?? ""),
+        line: typeof rc.line === "number" ? rc.line : typeof rc.original_line === "number" ? rc.original_line : null,
+        body: String(rc.body ?? "").slice(0, 2000),
+        url: String(rc.html_url ?? ""),
+        created_at: String(rc.created_at ?? ""),
+      }));
+    }
+  } catch {
+    /* optional: older gh or non-GitHub remote */
+  }
+  pr.review_comments = reviewComments;
   return c.json(pr);
+});
+
+gitReviewRoutes.post("/pr/check-logs", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const deviceId = reqStr(body, "device_id");
+  const cwd = reqStr(body, "cwd");
+  const checkUrl = typeof body.check_url === "string" ? body.check_url.trim() : "";
+  const headBranch = typeof body.head_branch === "string" ? body.head_branch.trim() : "";
+  const checkName = typeof body.check_name === "string" ? body.check_name.trim() : "";
+
+  let { runId, jobId } = parseCheckUrlRunIds(checkUrl);
+  if (!runId && headBranch && /^[A-Za-z0-9._/-]+$/.test(headBranch)) {
+    try {
+      const listRaw = await runGh(
+        c.var.deps,
+        user,
+        deviceId,
+        cwd,
+        `run list --branch ${shQuote(headBranch)} --status failure --limit 1 --json databaseId`,
+        25,
+      );
+      const list = JSON.parse(listRaw);
+      if (Array.isArray(list) && list[0]?.databaseId) {
+        runId = String(list[0].databaseId);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!runId) {
+    throw new HttpError(404, "未从该检查项解析到 GitHub Actions 运行 ID，请打开 GitHub 查看原始日志");
+  }
+  const cmd = jobId ? `run view ${runId} --job ${jobId} --log-failed` : `run view ${runId} --log-failed`;
+  let rawLog = "";
+  try {
+    rawLog = await runGh(c.var.deps, user, deviceId, cwd, cmd, 45);
+  } catch (e) {
+    // Fallback to full run view summary if --log-failed returned empty/expired
+    rawLog = await runGh(c.var.deps, user, deviceId, cwd, `run view ${runId}`, 30).catch(() => {
+      throw e;
+    });
+  }
+  const MAX_LOG = 8_000;
+  const trimmed = rawLog.trim();
+  const truncated = trimmed.length > MAX_LOG;
+  const log = truncated ? trimmed.slice(-MAX_LOG) : trimmed;
+  return c.json({ ok: true, run_id: runId, job_id: jobId ?? null, check_name: checkName || null, log, truncated });
+});
+
+async function clearConversationWorktreeConfig(deps: Deps, user: UserRow, convIdRaw: unknown): Promise<void> {
+  const cid = normalizeUuid(typeof convIdRaw === "string" ? convIdRaw : null);
+  if (!cid) return;
+  const [conv] = await deps.db.select({ id: askConversations.id, config: askConversations.config }).from(askConversations).where(and(eq(askConversations.id, cid), eq(askConversations.userId, user.id))).limit(1);
+  if (!conv) return;
+  const cfg = { ...((conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>) };
+  delete cfg.worktree_path;
+  delete cfg.worktree_branch;
+  delete cfg.worktree_repo;
+  cfg.worktree = false;
+  await deps.db.update(askConversations).set({ config: withoutNul(cfg), updatedAt: new Date().toISOString() }).where(eq(askConversations.id, cid));
+  const redis = deps.redis();
+  if (redis) await cacheDeletePrefix(redis, `ask_conv_list:${user.id}:`).catch(() => {});
+}
+
+gitReviewRoutes.post("/worktree/status", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const deviceId = reqStr(body, "device_id");
+  const worktreePath = reqStr(body, "worktree_path");
+  const [, candidates] = await resolveDevice(c.var.deps.db, c.var.deps.settings, deviceId, user);
+  const resp = await rpcDevice(candidates, { type: "git_worktree_status_req", worktree_path: worktreePath }, 20);
+  if (resp.code === "offline") throw new HttpError(503, "目标设备当前不在线");
+  if (resp.code === "timeout") throw new HttpError(504, "读取 Worktree 状态超时");
+  if (!resp.ok && resp.exists !== false) throw new HttpError(400, String(resp.error || "读取 Worktree 状态失败"));
+  return c.json(resp);
+});
+
+gitReviewRoutes.post("/worktree/merge", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const deviceId = reqStr(body, "device_id");
+  const worktreePath = reqStr(body, "worktree_path");
+  const strategyRaw = typeof body.strategy === "string" ? body.strategy : "merge";
+  const strategy = strategyRaw === "squash" || strategyRaw === "rebase" ? strategyRaw : "merge";
+  const cleanup = body.cleanup !== false;
+  const [, candidates] = await resolveDevice(c.var.deps.db, c.var.deps.settings, deviceId, user);
+  const resp = await rpcDevice(
+    candidates,
+    {
+      type: "git_worktree_merge_req",
+      worktree_path: worktreePath,
+      ...(typeof body.repo_root === "string" && body.repo_root.trim() ? { repo_root: body.repo_root.trim() } : {}),
+      ...(typeof body.branch === "string" && body.branch.trim() ? { branch: body.branch.trim() } : {}),
+      ...(typeof body.target_branch === "string" && body.target_branch.trim() ? { target_branch: body.target_branch.trim() } : {}),
+      ...(typeof body.message === "string" && body.message.trim() ? { message: body.message.trim() } : {}),
+      strategy,
+      cleanup,
+    },
+    60,
+  );
+  if (resp.code === "offline") throw new HttpError(503, "目标设备当前不在线");
+  if (resp.code === "timeout") throw new HttpError(504, "合并 Worktree 超时");
+  if (!resp.ok) throw new HttpError(400, String(resp.error || "合并 Worktree 失败"));
+  if (cleanup && resp.cleaned) {
+    await clearConversationWorktreeConfig(c.var.deps, user, body.conversation_id).catch(() => {});
+  }
+  return c.json(resp);
+});
+
+gitReviewRoutes.post("/worktree/cleanup", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const deviceId = reqStr(body, "device_id");
+  const worktreePath = reqStr(body, "worktree_path");
+  const deleteBranch = body.delete_branch !== false;
+  const [, candidates] = await resolveDevice(c.var.deps.db, c.var.deps.settings, deviceId, user);
+  const resp = await rpcDevice(
+    candidates,
+    {
+      type: "git_worktree_cleanup_req",
+      worktree_path: worktreePath,
+      ...(typeof body.repo_root === "string" && body.repo_root.trim() ? { repo_root: body.repo_root.trim() } : {}),
+      ...(typeof body.branch === "string" && body.branch.trim() ? { branch: body.branch.trim() } : {}),
+      delete_branch: deleteBranch,
+    },
+    30,
+  );
+  if (resp.code === "offline") throw new HttpError(503, "目标设备当前不在线");
+  if (resp.code === "timeout") throw new HttpError(504, "清理 Worktree 超时");
+  if (!resp.ok) throw new HttpError(400, String(resp.error || "清理 Worktree 失败"));
+  await clearConversationWorktreeConfig(c.var.deps, user, body.conversation_id).catch(() => {});
+  return c.json(resp);
+});
+
+gitReviewRoutes.post("/files/list", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const deviceId = reqStr(body, "device_id");
+  const cwd = reqStr(body, "cwd").trim();
+  const [machine, candidates] = await resolveDevice(c.var.deps.db, c.var.deps.settings, deviceId, user);
+  const windows = isWindowsDevice(machine, user, c.var.deps.settings, cwd);
+  const cmd = windows
+    ? [
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
+        "$g = git ls-files --cached --others --exclude-standard 2>$null;",
+        "if ($LASTEXITCODE -eq 0 -and $g) { $g | Select-Object -First 800 }",
+        "else { Get-ChildItem -Recurse -File -Depth 4 | Where-Object { $_.FullName -notmatch '\\\\(\\.git|node_modules|dist|\\.next)\\\\' } | Select-Object -First 800 | ForEach-Object { $_.FullName.Substring((Get-Location).Path.Length + 1).Replace('\\','/') } }",
+      ].join(" ")
+    : "(git ls-files --cached --others --exclude-standard 2>/dev/null || find . -maxdepth 4 -type f -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/.next/*' -not -path '*/dist/*' | sed 's|^\\./||') | head -n 800";
+  const [, out, , transport] = await runEphemeralShell(candidates, cwd, cmd, 20);
+  if (transport === "offline") throw new HttpError(503, "目标设备当前不在线");
+  if (transport === "timeout") throw new HttpError(504, "读取工作区文件列表超时");
+  const files = out
+    .split(/\r?\n/)
+    .map((l) => l.trim().replaceAll("\\", "/").replace(/^\.\//, ""))
+    .filter((l) => Boolean(l) && !l.startsWith(".git/") && !l.includes("/node_modules/"))
+    .slice(0, 800);
+  return c.json({ ok: true, cwd, files, truncated: files.length >= 800 });
+});
+
+gitReviewRoutes.post("/files/read", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const deviceId = reqStr(body, "device_id");
+  const cwd = reqStr(body, "cwd").trim();
+  const relPath = validateRelativeWorkspacePath(reqStr(body, "path"));
+  const [machine, candidates] = await resolveDevice(c.var.deps.db, c.var.deps.settings, deviceId, user);
+  const windows = isWindowsDevice(machine, user, c.var.deps.settings, cwd);
+  const cmd = windows
+    ? [
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
+        `$root = (Resolve-Path -LiteralPath .).Path;`,
+        `$target = (Resolve-Path -LiteralPath ${psQuote(relPath)} -ErrorAction Stop).Path;`,
+        `if (-not $target.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { Write-Error 'OUT_OF_ROOT'; exit 2 }`,
+        `$item = Get-Item -LiteralPath $target; if ($item.Length -gt 262144) { Write-Error 'TOO_LARGE'; exit 3 }`,
+        `[Convert]::ToBase64String([System.IO.File]::ReadAllBytes($target))`,
+      ].join(" ")
+    : `node -e 'const fs=require("fs"),p=require("path");const root=fs.realpathSync(process.cwd());const target=fs.realpathSync(p.resolve(root,process.argv[1]));if(target!==root&&!target.startsWith(root+p.sep)){process.stderr.write("OUT_OF_ROOT");process.exit(2);}const st=fs.statSync(target);if(!st.isFile()){process.stderr.write("NOT_FILE");process.exit(4);}if(st.size>262144){process.stderr.write("TOO_LARGE");process.exit(3);}process.stdout.write(fs.readFileSync(target).toString("base64"));' ${shQuote(relPath)}`;
+  const [code, out, err, transport] = await runEphemeralShell(candidates, cwd, cmd, 20);
+  if (transport === "offline") throw new HttpError(503, "目标设备当前不在线");
+  if (transport === "timeout") throw new HttpError(504, "读取文件超时");
+  if (code !== 0) {
+    const msg = (err || out).trim();
+    if (msg.includes("TOO_LARGE")) throw new HttpError(413, "文件超过 256 KB，不支持在线直接打开");
+    if (msg.includes("OUT_OF_ROOT")) throw new HttpError(403, "不允许访问工作区外的文件");
+    throw new HttpError(404, `无法读取文件 ${relPath}`);
+  }
+  const buf = Buffer.from(out.trim(), "base64");
+  const isBinary = buf.subarray(0, 4096).includes(0);
+  if (isBinary) return c.json({ ok: true, path: relPath, binary: true, size: buf.length, content: "" });
+  return c.json({ ok: true, path: relPath, binary: false, size: buf.length, content: buf.toString("utf8") });
+});
+
+gitReviewRoutes.post("/files/write", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const deviceId = reqStr(body, "device_id");
+  const cwd = reqStr(body, "cwd").trim();
+  const relPath = validateRelativeWorkspacePath(reqStr(body, "path"));
+  const content = typeof body.content === "string" ? body.content : "";
+  const contentBuf = Buffer.from(content, "utf8");
+  if (contentBuf.length > 262_144) throw new HttpError(413, "文件内容超过 256 KB 写入上限");
+  const b64 = contentBuf.toString("base64");
+  const [machine, candidates] = await resolveDevice(c.var.deps.db, c.var.deps.settings, deviceId, user);
+  const windows = isWindowsDevice(machine, user, c.var.deps.settings, cwd);
+  const cmd = windows
+    ? [
+        `$root = (Resolve-Path -LiteralPath .).Path;`,
+        `$target = [System.IO.Path]::GetFullPath((Join-Path $root ${psQuote(relPath)}));`,
+        `if (-not $target.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { Write-Error 'OUT_OF_ROOT'; exit 2 }`,
+        `$dir = Split-Path -Parent $target; if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }`,
+        `[System.IO.File]::WriteAllBytes($target, [Convert]::FromBase64String(${psQuote(b64)})); Write-Output 'OK'`,
+      ].join(" ")
+    : `node -e 'const fs=require("fs"),p=require("path");const root=fs.realpathSync(process.cwd());const target=p.resolve(root,process.argv[1]);const parent=p.dirname(target);fs.mkdirSync(parent,{recursive:true});const realParent=fs.realpathSync(parent);if(realParent!==root&&!realParent.startsWith(root+p.sep)){process.stderr.write("OUT_OF_ROOT");process.exit(2);}fs.writeFileSync(target,Buffer.from(process.argv[2],"base64"));process.stdout.write("OK");' ${shQuote(relPath)} ${shQuote(b64)}`;
+  const [code, out, err, transport] = await runEphemeralShell(candidates, cwd, cmd, 25);
+  if (transport === "offline") throw new HttpError(503, "目标设备当前不在线");
+  if (transport === "timeout") throw new HttpError(504, "保存文件超时");
+  if (code !== 0) throw new HttpError(400, (err || out).trim().slice(0, 300) || "保存文件失败");
+  return c.json({ ok: true, path: relPath, size: contentBuf.length });
 });
 
 gitReviewRoutes.post("/pr/merge", async (c) => {

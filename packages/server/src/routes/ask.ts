@@ -29,7 +29,74 @@ import { getPublishedProfile } from "../services/profile-read";
 import { wsManager } from "../services/ws-manager";
 import { askConversationRoutes, bustConvList, CHECKPOINT_CONFIG_KEY } from "./ask-conversations";
 
-const DIRECT_AGENT_MODES = new Set(["claude", "codex", "antigravity", "workbuddy", "shell"]);
+const BUILTIN_DIRECT_AGENT_MODES = new Set([
+  "claude",
+  "codex",
+  "antigravity",
+  "workbuddy",
+  "shell",
+  "opencode",
+  "gemini",
+  "cursor",
+  "kiro",
+  "copilot",
+]);
+
+function isDirectAgentMode(mode: string, deviceCaps?: Record<string, unknown> | null): boolean {
+  if (BUILTIN_DIRECT_AGENT_MODES.has(mode)) return true;
+  if (!mode || mode === "ai" || mode === "agent" || mode === "rag") return false;
+  const entry = deviceCaps && typeof deviceCaps[mode] === "object" ? (deviceCaps[mode] as Record<string, unknown>) : null;
+  return entry?.protocol === "acp";
+}
+
+/**
+ * Builds a token-budgeted portable context block for seamless in-thread provider switches
+ * (e.g. Claude Code -> Codex -> Antigravity) or post-Rewind continuations without shortening
+ * the user's current prompt.
+ */
+export function buildPortableHandoffContext(
+  turns: readonly HistoryTurn[],
+  opts: { fromMode?: string | null; toMode: string; rewound?: boolean; maxChars?: number },
+): string {
+  if (!turns.length) return "";
+  const budget = Math.max(2000, Math.min(opts.maxChars ?? 14_000, 32_000));
+  const lines: string[] = [];
+  if (opts.rewound) {
+    lines.push(`[对话已回退并从此处继续 · 当前执行智能体: ${opts.toMode}]`);
+    lines.push("以下是回退点之前保留的对话脉络，请严格从该检查点继续，不要假设回退点之后的改动仍然存在：");
+  } else {
+    lines.push(`[同线程智能体无缝切换: ${opts.fromMode || "previous"} -> ${opts.toMode}]`);
+    lines.push("你正在同一条对话内接手前序智能体的工作。以下是按预算保留的原始目标与近期进展（你的新任务在用户最新消息中）：");
+  }
+
+  const fmtTurn = (t: HistoryTurn, maxBody: number): string => {
+    const role = t.role === "user" ? "用户" : `助手(${String((t as Record<string, unknown>).execution_mode || opts.fromMode || "agent")})`;
+    const body = String(t.content || "").trim();
+    const clipped = body.length > maxBody ? `${body.slice(0, maxBody)}…[已截断]` : body;
+    return `### ${role}\n${clipped}`;
+  };
+
+  // Always preserve the original first user request when turns > 6
+  const selected: string[] = [];
+  if (turns.length > 6 && turns[0]?.role === "user") {
+    selected.push(`### 原始需求（第 1 轮）\n${String(turns[0].content || "").trim().slice(0, 1500)}`);
+  }
+
+  const recent = turns.slice(-8);
+  const perTurnLimit = Math.max(600, Math.floor((budget - 2000) / Math.max(1, recent.length)));
+  for (const t of recent) {
+    if (!String(t.content || "").trim()) continue;
+    selected.push(fmtTurn(t, perTurnLimit));
+  }
+
+  let total = lines.join("\n").length;
+  for (const block of selected) {
+    if (total + block.length + 2 > budget) break;
+    lines.push(block);
+    total += block.length + 2;
+  }
+  return lines.join("\n\n");
+}
 
 export const FALLBACK_AGENT_CAPABILITIES: Record<string, Record<string, unknown>> = {
   codex: {
@@ -384,8 +451,47 @@ askRoutes.post("/", async (c) => {
     ...(body.compact_mode !== undefined ? { compact_mode: Boolean(body.compact_mode) } : {}),
   };
 
+  const reqConvId = typeof body.conversation_id === "string" ? body.conversation_id : null;
+  // Peek previous provider & turns BEFORE getOrCreateConversation merges reqConfig.execution_mode.
+  let prevExecutionMode: string | null = null;
+  let prevProviderSessions: Record<string, string> = {};
+  let prevRewoundAt: string | null = null;
+  if (reqConvId) {
+    try {
+      const [prevRow] = await deps.db
+        .select({ config: askConversations.config, turns: askConversations.turns })
+        .from(askConversations)
+        .where(eq(askConversations.id, reqConvId))
+        .limit(1);
+      if (prevRow) {
+        const pCfg = (prevRow.config && typeof prevRow.config === "object" ? prevRow.config : {}) as Record<string, unknown>;
+        const pTurns = Array.isArray(prevRow.turns) ? (prevRow.turns as Record<string, unknown>[]) : [];
+        let lastTurnMode: string | null = null;
+        for (let i = pTurns.length - 1; i >= 0; i--) {
+          const m = pTurns[i]?.execution_mode;
+          if (typeof m === "string" && m.trim()) {
+            lastTurnMode = m.trim().toLowerCase();
+            break;
+          }
+        }
+        prevExecutionMode =
+          (typeof pCfg.last_execution_mode === "string" && pCfg.last_execution_mode.trim().toLowerCase()) ||
+          lastTurnMode ||
+          (typeof pCfg.execution_mode === "string" && pTurns.length > 0 ? pCfg.execution_mode.trim().toLowerCase() : null);
+        if (pCfg.provider_sessions && typeof pCfg.provider_sessions === "object" && !Array.isArray(pCfg.provider_sessions)) {
+          prevProviderSessions = { ...(pCfg.provider_sessions as Record<string, string>) };
+        }
+        if (typeof pCfg._rewound_at === "string" && pCfg._rewound_at) {
+          prevRewoundAt = pCfg._rewound_at;
+        }
+      }
+    } catch {
+      /* invalid uuid or missing conv handled by getOrCreateConversation */
+    }
+  }
+
   const conv = await getOrCreateConversation(deps.db, user, {
-    conversationId: typeof body.conversation_id === "string" ? body.conversation_id : null,
+    conversationId: reqConvId,
     title: question.slice(0, 60),
     deviceId: deviceIdRaw || null,
     cwd,
@@ -395,6 +501,7 @@ askRoutes.post("/", async (c) => {
   const convTitle = conv.title;
   const effCfg = inferConversationConfig(conv);
   const effMode = String(effCfg.execution_mode || executionMode || "ai").toLowerCase();
+  const existingTurns = Array.isArray(conv.turns) ? (conv.turns as HistoryTurn[]) : [];
 
   // Extract live correction directives from user prompt
   const liveExtracted = extractLiveCorrectionRules(question);
@@ -402,16 +509,38 @@ askRoutes.post("/", async (c) => {
     ? await saveSessionLiveRules(deps.redis(), user.id, convId, liveExtracted)
     : await getSessionLiveRules(deps.redis(), user.id, convId);
 
-  // Mode 1: Direct remote agent / shell execution
-  if (DIRECT_AGENT_MODES.has(effMode)) {
+  // Mode 1: Direct remote agent / shell / ACP execution
+  const deviceCapsForMode = deviceIdRaw ? getCachedDeviceCapabilities(deviceIdRaw, null, user, deps.settings) : null;
+  if (isDirectAgentMode(effMode, deviceCapsForMode)) {
     const resolved = await resolveConcreteDeviceForConv(deps.db, user, deviceIdRaw || null, conv);
     const targetDevice = resolved.deviceId || deviceIdRaw;
     if (!targetDevice) throw new HttpError(400, "直接调度本地智能体模式必须指定目标设备 (device_id)");
     const effCwd = cwd || conv.cwd || (typeof effCfg.cwd === "string" ? effCfg.cwd : null);
-    const effSid = sessionId ?? (typeof effCfg.session_id === "string" && effCfg.session_id ? effCfg.session_id : null);
+
+    const switchedProvider =
+      effMode !== "shell" &&
+      Boolean(prevExecutionMode) &&
+      prevExecutionMode !== effMode &&
+      existingTurns.length > 0;
+    const isRewoundContinuation = effMode !== "shell" && Boolean(prevRewoundAt) && existingTurns.length > 0;
+
+    let effSid = sessionId ?? (typeof effCfg.session_id === "string" && effCfg.session_id ? effCfg.session_id : null);
+    let portableContext: string | null = null;
+    if (isRewoundContinuation) {
+      effSid = null;
+      portableContext = buildPortableHandoffContext(existingTurns, { toMode: effMode, rewound: true });
+    } else if (switchedProvider) {
+      // Never pass the previous provider's incompatible session_id to a different provider;
+      // reuse this provider's own stored session_id if returning, and carry budgeted portable context.
+      effSid = sessionId && sessionId !== effCfg.session_id ? sessionId : prevProviderSessions[effMode] || null;
+      portableContext = buildPortableHandoffContext(existingTurns, { fromMode: prevExecutionMode, toMode: effMode });
+    }
+
     const effort = typeof body.effort === "string" ? body.effort.trim() || null : typeof effCfg.effort === "string" ? effCfg.effort || null : null;
     const fork = typeof body.fork === "boolean" ? body.fork : null;
     const worktree = typeof body.worktree === "boolean" ? body.worktree : Boolean(effCfg.worktree);
+    const worktreePath = worktree && typeof effCfg.worktree_path === "string" && effCfg.worktree_path ? effCfg.worktree_path : null;
+    const worktreeBranch = worktree && typeof effCfg.worktree_branch === "string" && effCfg.worktree_branch ? effCfg.worktree_branch : null;
     const timeoutSeconds = typeof body.timeout_seconds === "number" && Number.isFinite(body.timeout_seconds) ? body.timeout_seconds : undefined;
     const userCreatedAt = new Date().toISOString();
 
@@ -435,6 +564,10 @@ askRoutes.post("/", async (c) => {
           projectId,
           fork,
           worktree,
+          worktreePath,
+          worktreeBranch,
+          portableContext,
+          switchedFromMode: switchedProvider ? prevExecutionMode : null,
           timeoutSeconds,
           images,
           liveRules,

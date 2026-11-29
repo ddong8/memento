@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { api, type PullRequestChecks, type PullRequestDetail, type PullRequestSummary } from "@/lib/api-client";
-import { formatApiError } from "@/lib/ask/git-review";
+import { formatApiError, formatCiFailurePrompt, formatPrCommentsPrompt } from "@/lib/ask/git-review";
 import { showInAppToast } from "@/lib/native-notify";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 
@@ -59,14 +59,25 @@ function PatchView({ diff }: { diff: string }) {
   );
 }
 
-export function PullRequestsPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: string; isZh: boolean }) {
+export function PullRequestsPanel({
+  deviceId,
+  cwd,
+  isZh,
+  onSendToAgent,
+}: {
+  deviceId: string;
+  cwd: string;
+  isZh: boolean;
+  onSendToAgent?: (prompt: string) => void;
+}) {
   const [state, setState] = useState<PrState>("open");
   const [prs, setPrs] = useState<PullRequestSummary[] | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<PullRequestDetail | null>(null);
   const [opening, setOpening] = useState<number | null>(null);
-  const [busy, setBusy] = useState<"" | "merge" | "watch">("");
+  const [busy, setBusy] = useState<"" | "merge" | "watch" | "fix_ci">("");
+  const [fixingCheck, setFixingCheck] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!deviceId || !cwd) return;
@@ -124,6 +135,38 @@ export function PullRequestsPanel({ deviceId, cwd, isZh }: { deviceId: string; c
     } finally {
       setBusy("");
     }
+  };
+
+  const fixFailedCheck = async (check: { name: string; url?: string }) => {
+    if (!open || !onSendToAgent) return;
+    setFixingCheck(check.name);
+    setBusy("fix_ci");
+    try {
+      let logText = "";
+      try {
+        const res = await api.getPullRequestCheckLogs({
+          device_id: deviceId,
+          cwd,
+          check_url: check.url || undefined,
+          head_branch: open.headRefName || undefined,
+          check_name: check.name,
+        });
+        logText = res.log || "";
+      } catch (e) {
+        // Still allow handing off the failing check name + URL even if logs expired
+        logText = `(拉取原始日志失败：${formatApiError(e, "")}${check.url ? `\n链接：${check.url}` : ""})`;
+      }
+      const prompt = formatCiFailurePrompt(open, check.name, logText, isZh);
+      onSendToAgent(prompt);
+    } finally {
+      setFixingCheck(null);
+      setBusy("");
+    }
+  };
+
+  const sendReviewCommentsToAgent = (items: Array<{ author?: string; path?: string; line?: number | null; body: string }>) => {
+    if (!open || !onSendToAgent || !items.length) return;
+    onSendToAgent(formatPrCommentsPrompt(open, items, isZh));
   };
 
   if (open) {
@@ -188,6 +231,26 @@ export function PullRequestsPanel({ deviceId, cwd, isZh }: { deviceId: string; c
               {isZh ? "盯 CI，跑完推送" : "Watch CI"}
             </button>
           )}
+          {onSendToAgent && open.checks.state === "failure" && (() => {
+            const firstFailed = open.check_runs.find((c) => {
+              const done = !c.status || c.status.toUpperCase() === "COMPLETED";
+              const ok = ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion.toUpperCase());
+              return done && !ok;
+            });
+            if (!firstFailed) return null;
+            return (
+              <button
+                type="button"
+                disabled={busy !== ""}
+                onClick={() => void fixFailedCheck(firstFailed)}
+                data-testid="pr-fix-failed-ci"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white bg-[#EF4444] disabled:opacity-60 cursor-pointer"
+              >
+                <Icon name={busy === "fix_ci" ? "refresh" : "zap"} size={13} className={busy === "fix_ci" ? "animate-spin" : ""} />
+                {busy === "fix_ci" ? (isZh ? "拉取失败日志中…" : "Fetching CI logs…") : isZh ? "拉取失败 CI 日志交给智能体修" : "Fix failing CI with Agent"}
+              </button>
+            );
+          })()}
           <a
             href={open.url}
             target="_blank"
@@ -204,15 +267,29 @@ export function PullRequestsPanel({ deviceId, cwd, isZh }: { deviceId: string; c
             {open.check_runs.map((c, i) => {
               const done = !c.status || c.status.toUpperCase() === "COMPLETED";
               const ok = ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion.toUpperCase());
+              const failed = done && !ok;
               const color = !done ? "#D97706" : ok ? "#10B981" : "#EF4444";
               return (
-                <a key={i} href={c.url || undefined} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 text-[12px] text-[var(--aurora-fg2)] min-w-0">
+                <div key={i} className="flex items-center gap-2 px-3 py-2 text-[12px] text-[var(--aurora-fg2)] min-w-0">
                   <span style={{ width: 7, height: 7, borderRadius: 99, background: color, flexShrink: 0 }} />
-                  <span className="truncate flex-1 min-w-0">{c.name}</span>
+                  <a href={c.url || undefined} target="_blank" rel="noreferrer" className="truncate flex-1 min-w-0 hover:text-[var(--aurora-accent)]">
+                    {c.name}
+                  </a>
                   <span className="text-[11px] shrink-0" style={{ color }}>
                     {!done ? (isZh ? "进行中" : "running") : ok ? (isZh ? "通过" : "passed") : isZh ? "失败" : "failed"}
                   </span>
-                </a>
+                  {failed && onSendToAgent && (
+                    <button
+                      type="button"
+                      disabled={busy !== ""}
+                      onClick={() => void fixFailedCheck(c)}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+                      style={{ color: "#EF4444", background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.3)" }}
+                    >
+                      {fixingCheck === c.name ? (isZh ? "拉日志…" : "Logs…") : isZh ? "让智能体修" : "Fix"}
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -227,11 +304,68 @@ export function PullRequestsPanel({ deviceId, cwd, isZh }: { deviceId: string; c
         <PatchView diff={open.diff} />
         {open.diff_truncated && <div className="text-[11.5px] text-[var(--aurora-fg3)]">{isZh ? "改动太大，只显示了前一部分，完整内容在 GitHub 上看" : "Diff truncated; see GitHub for the rest"}</div>}
 
-        {(open.comments || []).length > 0 && (
+        {((open.review_comments || []).length > 0 || (open.comments || []).length > 0) && (
           <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-[var(--aurora-fg1)]">
+                {isZh
+                  ? `Review 与讨论评论（${(open.review_comments?.length || 0) + (open.comments?.length || 0)}）`
+                  : `Review & Discussion (${(open.review_comments?.length || 0) + (open.comments?.length || 0)})`}
+              </span>
+              {onSendToAgent && (
+                <button
+                  type="button"
+                  data-testid="pr-send-all-comments"
+                  onClick={() =>
+                    sendReviewCommentsToAgent([
+                      ...(open.review_comments || []).map((rc) => ({ author: rc.author, path: rc.path, line: rc.line, body: rc.body })),
+                      ...(open.comments || []).map((c) => ({ author: c.author?.login, body: c.body || "" })),
+                    ])
+                  }
+                  className="px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] border border-[var(--aurora-accent)]/30 cursor-pointer"
+                >
+                  {isZh ? "全部评论交给智能体处理" : "Send all comments to Agent"}
+                </button>
+              )}
+            </div>
+            {(open.review_comments || []).map((rc, i) => (
+              <div key={`rc-${i}`} className="rounded-xl border border-[var(--aurora-border)] p-3 text-[12.5px] bg-[var(--aurora-surface-mute)]">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[11.5px] font-semibold text-[var(--aurora-fg2)]">{rc.author || "reviewer"}</span>
+                    {rc.path && (
+                      <span className="font-mono text-[11px] text-[var(--aurora-accent)] truncate">
+                        {rc.path}{rc.line ? `:${rc.line}` : ""}
+                      </span>
+                    )}
+                  </div>
+                  {onSendToAgent && (
+                    <button
+                      type="button"
+                      onClick={() => sendReviewCommentsToAgent([{ author: rc.author, path: rc.path, line: rc.line, body: rc.body }])}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] shrink-0 cursor-pointer"
+                    >
+                      {isZh ? "交给智能体" : "Send to Agent"}
+                    </button>
+                  )}
+                </div>
+                <MarkdownViewer content={rc.body || ""} compactText={true} />
+              </div>
+            ))}
             {(open.comments || []).map((c, i) => (
-              <div key={i} className="rounded-xl border border-[var(--aurora-border)] p-3 text-[12.5px]">
-                <div className="text-[11.5px] font-semibold text-[var(--aurora-fg2)] mb-1">{c.author?.login || ""}</div>
+              <div key={`c-${i}`} className="rounded-xl border border-[var(--aurora-border)] p-3 text-[12.5px]">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="text-[11.5px] font-semibold text-[var(--aurora-fg2)]">{c.author?.login || ""}</div>
+                  {onSendToAgent && (
+                    <button
+                      type="button"
+                      onClick={() => sendReviewCommentsToAgent([{ author: c.author?.login, body: c.body || "" }])}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] shrink-0 cursor-pointer"
+                    >
+                      {isZh ? "交给智能体" : "Send to Agent"}
+                    </button>
+                  )}
+                </div>
                 <MarkdownViewer content={c.body || ""} compactText={true} />
               </div>
             ))}

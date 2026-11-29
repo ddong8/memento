@@ -13,7 +13,81 @@ export interface OpenGitDiffEventDetail {
   branch?: string;
   mode?: "diff" | "restore";
   /** Tab to open on (keyboard: ⌘J opens the terminal) */
-  tab?: "diff" | "deliver" | "pr" | "terminal" | "preview";
+  tab?: "diff" | "files" | "deliver" | "pr" | "terminal" | "preview";
+}
+
+export interface PickedPreviewElement {
+  selector: string;
+  tag: string;
+  text: string;
+  html: string;
+  styles: Record<string, string>;
+  rect: { x: number; y: number; width: number; height: number };
+  pathname?: string;
+}
+
+export function formatCiFailurePrompt(
+  pr: { number: number; title: string; headRefName?: string; url?: string },
+  checkName: string,
+  logText: string,
+  isZh = true,
+): string {
+  const trimmed = logText.trim();
+  const header = isZh
+    ? `请帮我排查并修复 PR #${pr.number}（${pr.title}${pr.headRefName ? `，分支 \`${pr.headRefName}\`` : ""}）中失败的 CI 检查「${checkName}」：`
+    : `Please diagnose and fix the failing CI check "${checkName}" on PR #${pr.number} (${pr.title}${pr.headRefName ? `, branch \`${pr.headRefName}\`` : ""}):`;
+  const body = trimmed ? `\n\n失败日志片段：\n\`\`\`\n${trimmed}\n\`\`\`` : "";
+  const footer = isZh
+    ? "\n\n要求：定位根因、修复代码并本地复现验证测试通过，不要绕过或删掉测试。"
+    : "\n\nPlease find the root cause, fix the code, and verify tests pass locally without skipping tests.";
+  return `${header}${body}${footer}`;
+}
+
+export function formatPrCommentsPrompt(
+  pr: { number: number; title: string; headRefName?: string },
+  comments: Array<{ author?: string; path?: string; line?: number | null; body: string }>,
+  isZh = true,
+): string {
+  const header = isZh
+    ? `请处理 PR #${pr.number}（${pr.title}${pr.headRefName ? `，分支 \`${pr.headRefName}\`` : ""}）上的以下 Review 评论，逐条修改代码并自测确认：`
+    : `Please address the following review comment(s) on PR #${pr.number} (${pr.title}):`;
+  const items = comments.map((c, idx) => {
+    const loc = c.path ? `${c.path}${c.line ? `:${c.line}` : ""}` : isZh ? "PR 讨论" : "PR comment";
+    const who = c.author ? ` (@${c.author})` : "";
+    return `${idx + 1}. [${loc}]${who}\n${c.body.trim()}`;
+  });
+  return `${header}\n\n${items.join("\n\n")}`;
+}
+
+export function formatPickedElementPrompt(el: PickedPreviewElement, note: string, isZh = true): string {
+  const styleSummary = Object.entries(el.styles || {})
+    .filter(([, v]) => v && v !== "0px" && v !== "none" && v !== "normal" && v !== "rgba(0, 0, 0, 0)")
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("; ");
+  const title = isZh
+    ? `请修改预览页面中选中的 UI 元素${el.pathname ? `（路由 \`${el.pathname}\`）` : ""}：`
+    : `Please update the selected UI element in preview${el.pathname ? ` (route \`${el.pathname}\`)` : ""}:`;
+  const parts = [
+    title,
+    `- 选择器：\`${el.selector}\`（\`<${el.tag}>\`，${el.rect.width}×${el.rect.height}px）`,
+    ...(el.text ? [`- 文本内容：${el.text}`] : []),
+    ...(styleSummary ? [`- 关键计算样式：\`${styleSummary}\``] : []),
+    ...(el.html ? [`- HTML 片段：\n\`\`\`html\n${el.html}\n\`\`\``] : []),
+    ...(note.trim() ? [`- 修改要求：${note.trim()}`] : []),
+  ];
+  return parts.join("\n");
+}
+
+export function formatWorkspaceFileCommentPrompt(
+  path: string,
+  line: number,
+  lineText: string,
+  note: string,
+  isZh = true,
+): string {
+  return isZh
+    ? `请查看并修改工作区文件 \`${path}:${line}\`：\n\`\`\`\n${lineText}\n\`\`\`\n修改意见：${note.trim()}`
+    : `Please inspect and update workspace file \`${path}:${line}\`:\n\`\`\`\n${lineText}\n\`\`\`\nRequest: ${note.trim()}`;
 }
 
 export interface InlineDiffComment {

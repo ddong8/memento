@@ -530,6 +530,7 @@ export async function appendConversationTurns(
     agentSessionId?: string | null;
     model?: string | null;
     executionMode?: string | null;
+    switchedFromMode?: string | null;
     forgetSession?: boolean;
     configPatch?: Record<string, unknown> | null;
     deviceId?: string | null;
@@ -598,6 +599,7 @@ export async function appendConversationTurns(
     ...(opts.agentSessionId ? { agent_session_id: opts.agentSessionId } : {}),
     ...(opts.model ? { model: opts.model } : {}),
     ...(opts.executionMode ? { execution_mode: opts.executionMode } : {}),
+    ...(opts.switchedFromMode ? { switched_from_mode: opts.switchedFromMode } : {}),
   });
 
   const curCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
@@ -607,6 +609,17 @@ export async function appendConversationTurns(
     const tid = (tc?.result as Record<string, unknown> | undefined)?.task_id;
     if (typeof tid === "string" && tid) savedTaskIds.push(tid);
   }
+  const prevProvSessions =
+    curCfg.provider_sessions && typeof curCfg.provider_sessions === "object" && !Array.isArray(curCfg.provider_sessions)
+      ? { ...(curCfg.provider_sessions as Record<string, string>) }
+      : {};
+  if (opts.executionMode && opts.executionMode !== "shell") {
+    if (opts.forgetSession) {
+      delete prevProvSessions[opts.executionMode];
+    } else if (opts.agentSessionId) {
+      prevProvSessions[opts.executionMode] = opts.agentSessionId;
+    }
+  }
   const nextCfg: Record<string, unknown> = {
     ...curCfg,
     ...(opts.configPatch || {}),
@@ -615,6 +628,8 @@ export async function appendConversationTurns(
       : opts.agentSessionId
         ? { session_id: opts.agentSessionId, agent_session_id: opts.agentSessionId }
         : {}),
+    ...(opts.executionMode ? { last_execution_mode: opts.executionMode } : {}),
+    ...(Object.keys(prevProvSessions).length ? { provider_sessions: prevProvSessions } : {}),
     ...(savedTaskIds.length ? { _checked_task_ids: mergeCheckedTaskIds(curCfg._checked_task_ids, savedTaskIds) } : {}),
     compact_mode: false,
   };

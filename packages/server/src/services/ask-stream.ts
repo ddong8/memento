@@ -227,6 +227,10 @@ export async function* directAgentStream(
     projectId?: string | null;
     fork?: boolean | null;
     worktree?: boolean;
+    worktreePath?: string | null;
+    worktreeBranch?: string | null;
+    portableContext?: string | null;
+    switchedFromMode?: string | null;
     images?: string[] | null;
     compactedFrom?: string | null;
     liveRules?: string[] | null;
@@ -259,6 +263,10 @@ export async function* directAgentStream(
   let summaryTextFinal = "";
   let assistantCreatedAtFinal = new Date().toISOString();
   let durationMsFinal = 0;
+  let activeWorktree: { path?: string; branch?: string; repo?: string } | null =
+    opts.worktreePath || opts.worktreeBranch
+      ? { ...(opts.worktreePath ? { path: opts.worktreePath } : {}), ...(opts.worktreeBranch ? { branch: opts.worktreeBranch } : {}) }
+      : null;
 
   const machine = await resolveDeviceForUser(deps, user, opts.device);
   const deviceId = machine?.collectorTokenHash || machine?.name || opts.device;
@@ -279,6 +287,8 @@ export async function* directAgentStream(
     ...(opts.projectId ? { project_id: opts.projectId } : {}),
     ...(opts.fork != null ? { fork: opts.fork } : {}),
     ...(opts.worktree && action === "agent" ? { worktree: true } : {}),
+    ...(opts.worktree && opts.worktreePath && action === "agent" ? { worktree_path: opts.worktreePath } : {}),
+    ...(opts.worktree && opts.worktreeBranch && action === "agent" ? { worktree_branch: opts.worktreeBranch } : {}),
     ...(opts.convTitle && action === "agent" ? { title: opts.convTitle } : {}),
   };
 
@@ -381,6 +391,13 @@ export async function* directAgentStream(
     const fromEvents = extractThinkingFromEvents((resultDict?.events as unknown[]) ?? liveEvents);
     const persistedThinking = (fromBuf.length >= fromEvents.length ? fromBuf : fromEvents) || null;
 
+    const configPatch: Record<string, unknown> = {
+      _rewound_at: null,
+      ...(activeWorktree?.path ? { worktree_path: activeWorktree.path } : {}),
+      ...(activeWorktree?.branch ? { worktree_branch: activeWorktree.branch } : {}),
+      ...(activeWorktree?.repo ? { worktree_repo: activeWorktree.repo } : {}),
+    };
+
     const saved = await appendConversationTurns(db, opts.convId, {
       settings,
       userId: user.id,
@@ -397,6 +414,8 @@ export async function* directAgentStream(
       forgetSession: finalSid === "",
       model: opts.model ?? null,
       executionMode: action === "shell" ? "shell" : binary,
+      switchedFromMode: opts.switchedFromMode ?? null,
+      configPatch,
       deviceId,
       cwd: opts.cwd ?? null,
     });
@@ -446,11 +465,12 @@ export async function* directAgentStream(
           storedImgs = opts.images;
         }
       }
+      const combinedSysAppend = [opts.portableContext?.trim(), resonanceAppend.trim()].filter(Boolean).join("\n\n");
       const payload: Record<string, unknown> = {
         ...runArgs,
         timeout_seconds: timeoutSec,
         ...(storedImgs?.length ? { images: storedImgs } : {}),
-        ...(resonanceAppend ? { system_prompt_append: resonanceAppend } : {}),
+        ...(combinedSysAppend ? { system_prompt_append: combinedSysAppend } : {}),
       };
       const [task] = await db
         .insert(deviceTasks)
@@ -635,6 +655,13 @@ export async function* directAgentStream(
         if (t === "task_event" && ev.event && typeof ev.event === "object") {
           const inner = ev.event as Record<string, unknown>;
           mergeLiveEvent(liveEvents, inner);
+          if (inner.kind === "worktree" && (inner.status === "created" || inner.status === "reused" || inner.status === "kept")) {
+            activeWorktree = {
+              path: typeof inner.path === "string" ? inner.path : activeWorktree?.path,
+              branch: typeof inner.branch === "string" ? inner.branch : activeWorktree?.branch,
+              repo: typeof inner.repo === "string" ? inner.repo : activeWorktree?.repo,
+            };
+          }
           if (inner.kind === "session" && typeof inner.session_id === "string" && cleanSessionId(inner.session_id, binary)) {
             sessionId = cleanSessionId(inner.session_id, binary);
             yield `data: ${JSON.stringify({ type: "checkpoint", data: { task_id: taskId, session_id: sessionId } })}\n\n`;

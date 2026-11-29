@@ -28,6 +28,7 @@ import { isInvalidProjectName, isJunkOrUuidTitle } from "../services/ingest-serv
 import { buildAiContextStats, compactAiConversation, type CompactState, type HistoryTurn } from "../services/orchestrator-context";
 import { messagesToTurns, syncQuietly } from "../services/session-timeline";
 import { findMachineByIdOrHash } from "../services/user-filter";
+import { restoreCheckpointOnDevice } from "./git-review";
 
 export const CHECKPOINT_CONFIG_KEY = "_ai_compact";
 
@@ -37,6 +38,11 @@ const HANDOFF_MODES: Record<string, string> = {
   codex: "Codex",
   antigravity: "Antigravity",
   workbuddy: "WorkBuddy",
+  opencode: "OpenCode",
+  gemini: "Gemini CLI",
+  cursor: "Cursor",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
 };
 
 function mediaUrlEpoch(): number {
@@ -827,6 +833,66 @@ askConversationRoutes.post("/conversations/:conv_id/handoff", async (c) => {
     },
     handoff_prompt: handoffPrompt,
     latest_checkpoint: null,
+  });
+});
+
+askConversationRoutes.post("/conversations/:conv_id/rewind", async (c) => {
+  const deps = c.get("deps");
+  const user = await currentUser(c);
+  const cid = normalizeUuid(c.req.param("conv_id"));
+  if (!cid) throw new HttpError(400, "Invalid conversation ID");
+  const body = await parseJsonObject(c);
+
+  const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const [conv] = await deps.db.select().from(askConversations).where(cond).limit(1);
+  if (!conv) throw new HttpError(404, "Conversation not found");
+
+  const existingTurns = Array.isArray(conv.turns) ? (conv.turns as Record<string, unknown>[]) : [];
+  const keepRaw = Number(body.keep_turns);
+  if (!Number.isInteger(keepRaw) || keepRaw < 0 || keepRaw > existingTurns.length) {
+    throw new HttpError(400, `keep_turns 必须在 0..${existingTurns.length} 之间`);
+  }
+
+  let checkpointResp: Record<string, unknown> | null = null;
+  const restoreRef = typeof body.restore_checkpoint_ref === "string" ? body.restore_checkpoint_ref.trim() : "";
+  if (restoreRef) {
+    const devId = typeof body.device_id === "string" && body.device_id.trim() ? body.device_id.trim() : String(conv.deviceId || "");
+    const targetCwd = typeof body.cwd === "string" && body.cwd.trim() ? body.cwd.trim() : String(conv.cwd || "");
+    if (!devId || !targetCwd) {
+      throw new HttpError(400, "同步回滚代码检查点时必须提供 device_id 和 cwd");
+    }
+    checkpointResp = await restoreCheckpointOnDevice(deps, user, devId, targetCwd, restoreRef);
+  }
+
+  const nextTurns = existingTurns.slice(0, keepRaw);
+  const nowIso = new Date().toISOString();
+  const prevCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
+  const nextCfg: Record<string, unknown> = {
+    ...prevCfg,
+    session_id: "",
+    agent_session_id: "",
+    provider_sessions: {},
+    _rewound_at: nowIso,
+  };
+  await deps.db
+    .update(askConversations)
+    .set({
+      turns: withoutNul(nextTurns),
+      messageCount: nextTurns.length,
+      config: withoutNul(nextCfg),
+      updatedAt: nowIso,
+    })
+    .where(eq(askConversations.id, cid));
+  await bustConvList(deps, user.id);
+
+  return c.json({
+    ok: true,
+    id: cid,
+    keep_turns: nextTurns.length,
+    removed_turns: existingTurns.length - nextTurns.length,
+    total_turns: nextTurns.length,
+    checkpoint_restored: Boolean(checkpointResp?.ok),
+    backup_ref: typeof checkpointResp?.backup_ref === "string" ? checkpointResp.backup_ref : null,
   });
 });
 

@@ -1,5 +1,6 @@
 import { loadPty } from "./terminal.js";
-import { ACP_AGENTS } from "./acp-runner/protocol.js";
+import { allAcpAgents } from "./acp-runner/protocol.js";
+import { loadConfig } from "./config.js";
 import { createReadStream, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -769,9 +770,15 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
   if (wb && isWorkbuddyInstalled(home)) {
     caps.workbuddy = await workbuddyCapabilities(wb, home);
   }
-  // Agent Client Protocol agents (OpenCode, Gemini CLI, Cursor, Kiro, Copilot CLI): run through memento's generic
-  // runner. They pick their own default model (ACP has no stable model switch yet).
-  const acpFound = await Promise.all(ACP_AGENTS.map(async (a) => [a, await findExecutable(a.bins)] as const));
+  // Agent Client Protocol agents (built-in OpenCode/Gemini/Cursor/Kiro/Copilot + user custom_acp_agents from collector.json).
+  let customAcp: ReturnType<typeof allAcpAgents> = [];
+  try {
+    const cfg = await loadConfig({ home });
+    customAcp = allAcpAgents(cfg.customAcpAgents);
+  } catch {
+    customAcp = allAcpAgents();
+  }
+  const acpFound = await Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins)] as const));
   for (const [a, path] of acpFound) {
     if (!path) continue;
     caps[a.id] = {

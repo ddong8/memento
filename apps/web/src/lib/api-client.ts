@@ -1255,6 +1255,27 @@ export const api = {
       },
     );
   },
+  rewindAskConversation: (
+    id: string,
+    body: { keep_turns: number; restore_checkpoint_ref?: string; device_id?: string; cwd?: string },
+  ) => {
+    invalidateApiCache(`/api/ask/conversations/${id}`);
+    invalidateApiCache(`/api/ask/conversations`);
+    return apiFetch<{
+      ok: boolean;
+      id: string;
+      keep_turns: number;
+      removed_turns: number;
+      total_turns: number;
+      checkpoint_restored: boolean;
+      backup_ref?: string | null;
+    }>(`/api/ask/conversations/${encodeURIComponent(id)}/rewind`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      skipCache: true,
+    });
+  },
   getGitDiff: (body: {
     device_id: string;
     cwd: string;
@@ -1316,6 +1337,62 @@ export const api = {
     }),
   watchPullRequestChecks: (body: { device_id: string; cwd: string; number: number }) =>
     apiFetch<{ ok: boolean }>("/api/git/pr/watch-checks", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), skipCache: true,
+    }),
+  getPullRequestCheckLogs: (body: { device_id: string; cwd: string; check_url?: string; head_branch?: string; check_name?: string }) =>
+    apiFetch<{ ok: boolean; run_id: string; job_id: string | null; check_name: string | null; log: string; truncated: boolean }>("/api/git/pr/check-logs", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), skipCache: true,
+    }),
+  getWorktreeStatus: (body: { device_id: string; worktree_path: string }) =>
+    apiFetch<{
+      ok: boolean;
+      exists: boolean;
+      path?: string;
+      repo?: string;
+      branch?: string;
+      target_branch?: string;
+      ahead?: number;
+      dirty_count?: number;
+      dirty_files?: string[];
+      error?: string;
+    }>("/api/git/worktree/status", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), skipCache: true,
+    }),
+  mergeWorktree: (body: {
+    device_id: string;
+    worktree_path: string;
+    repo_root?: string;
+    branch?: string;
+    strategy?: "merge" | "squash" | "rebase";
+    target_branch?: string;
+    message?: string;
+    cleanup?: boolean;
+    conversation_id?: string;
+  }) =>
+    apiFetch<{ ok: boolean; summary?: string; commit_sha?: string; cleaned?: boolean; error?: string }>("/api/git/worktree/merge", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), skipCache: true,
+    }),
+  cleanupWorktree: (body: {
+    device_id: string;
+    worktree_path: string;
+    repo_root?: string;
+    branch?: string;
+    delete_branch?: boolean;
+    conversation_id?: string;
+  }) =>
+    apiFetch<{ ok: boolean; removed?: boolean; branch_deleted?: boolean; error?: string }>("/api/git/worktree/cleanup", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), skipCache: true,
+    }),
+  listWorkspaceFiles: (body: { device_id: string; cwd: string }) =>
+    apiFetch<{ ok: boolean; cwd: string; files: string[]; truncated: boolean }>("/api/git/files/list", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), skipCache: true,
+    }),
+  readWorkspaceFile: (body: { device_id: string; cwd: string; path: string }) =>
+    apiFetch<{ ok: boolean; path: string; binary: boolean; size: number; content: string }>("/api/git/files/read", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), skipCache: true,
+    }),
+  writeWorkspaceFile: (body: { device_id: string; cwd: string; path: string; content: string }) =>
+    apiFetch<{ ok: boolean; path: string; size: number }>("/api/git/files/write", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), skipCache: true,
     }),
   /** The user's model writes the commit message and a PR title / description for the device's changes. */
@@ -1647,6 +1724,7 @@ export interface PullRequestDetail extends PullRequestSummary {
   check_runs: { name: string; status: string; conclusion: string; url: string }[];
   files?: { path: string; additions: number; deletions: number }[];
   comments?: { author?: { login?: string }; body: string; createdAt?: string }[];
+  review_comments?: { author: string; path: string; line: number | null; body: string; url: string; created_at: string }[];
   commits?: { messageHeadline?: string; oid?: string }[];
   diff: string;
   diff_truncated: boolean;

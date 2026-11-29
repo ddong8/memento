@@ -25,9 +25,50 @@ export const ACP_AGENTS: readonly AcpAgent[] = [
   { id: "copilot", label: "Copilot CLI", bins: ["copilot"], args: ["--acp"] },
 ];
 
-export function acpAgent(id: string): AcpAgent | undefined {
+const RESERVED_AGENT_IDS = new Set(["ai", "agent", "rag", "claude", "claude_code", "codex", "antigravity", "agy", "workbuddy", "shell"]);
+const SAFE_ACP_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/** Validates and normalizes user-defined ACP agents from `~/.memento/collector.json` (`custom_acp_agents`). */
+export function normalizeCustomAcpAgents(raw: unknown): AcpAgent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AcpAgent[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id.trim().toLowerCase() : "";
+    if (!id || !SAFE_ACP_ID_RE.test(id) || RESERVED_AGENT_IDS.has(id) || seen.has(id)) continue;
+    const rawBins = Array.isArray(rec.bins)
+      ? rec.bins
+      : typeof rec.bin === "string"
+        ? [rec.bin]
+        : typeof rec.command === "string"
+          ? [rec.command]
+          : [];
+    const bins = rawBins.filter((b): b is string => typeof b === "string" && b.trim().length > 0).map((b) => b.trim());
+    if (!bins.length) continue;
+    const args = Array.isArray(rec.args)
+      ? rec.args.filter((a): a is string => typeof a === "string").map((a) => a.trim()).filter(Boolean)
+      : ["acp"];
+    const label = typeof rec.label === "string" && rec.label.trim() ? rec.label.trim().slice(0, 48) : id;
+    seen.add(id);
+    out.push({ id, label, bins, args });
+  }
+  return out;
+}
+
+/** Merges built-in ACP agents with user-configured custom ACP agents (custom entries may override built-in args). */
+export function allAcpAgents(custom?: readonly AcpAgent[]): AcpAgent[] {
+  if (!custom?.length) return [...ACP_AGENTS];
+  const map = new Map<string, AcpAgent>();
+  for (const a of ACP_AGENTS) map.set(a.id, a);
+  for (const c of custom) map.set(c.id, c);
+  return [...map.values()];
+}
+
+export function acpAgent(id: string, custom?: readonly AcpAgent[]): AcpAgent | undefined {
   const k = id.trim().toLowerCase();
-  return ACP_AGENTS.find((a) => a.id === k);
+  return allAcpAgents(custom).find((a) => a.id === k);
 }
 
 export const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);

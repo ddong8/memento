@@ -7,6 +7,7 @@ import { isPairingDeepLink, subscribePairingDeepLink } from "./deeplink";
 import { registerForPushNotificationsAsync, syncPushTokenToServer, unregisterPushTokenFromServer } from "./notifications";
 import {
   claimPairingCode,
+  maybeUpgradeStandaloneRoute,
   parsePairingUrl,
   resolveBestStandaloneRoute,
   type RouteMode,
@@ -160,7 +161,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setRouteMode((prev) => (prev === resolved.mode ? prev : resolved.mode));
   }, []);
 
-  // Re-probe fastest standalone channel (LAN <-> Tailscale <-> Relay) whenever app returns to foreground
+  // Re-probe fastest standalone channel (LAN <-> Tailscale <-> Relay) whenever app returns to foreground,
+  // and gently check for higher-priority route upgrade (e.g. arriving on home Wi-Fi) while on Tailscale/Relay.
   useEffect(() => {
     if (!ready || !standaloneProfile || !token) return;
     let lastState = AppState.currentState;
@@ -170,8 +172,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       lastState = nextState;
     });
-    return () => sub.remove();
-  }, [ready, standaloneProfile, token, reprobeRoute]);
+    const upgradeTimer =
+      routeMode === "relay" || routeMode === "tailscale"
+        ? setInterval(() => {
+            if (AppState.currentState !== "active" || !profileRef.current) return;
+            void maybeUpgradeStandaloneRoute(profileRef.current, routeMode).then((upgraded) => {
+              if (!upgraded) return;
+              setServer((prev) => (prev === upgraded.webOrigin ? prev : upgraded.webOrigin));
+              setApiBase((prev) => (prev === upgraded.apiBase ? prev : upgraded.apiBase));
+              setCustomApiBase((prev) => (prev === upgraded.customApiBase ? prev : upgraded.customApiBase));
+              setRouteMode(upgraded.mode);
+            });
+          }, 60_000)
+        : null;
+    return () => {
+      sub.remove();
+      if (upgradeTimer) clearInterval(upgradeTimer);
+    };
+  }, [ready, standaloneProfile, token, routeMode, reprobeRoute]);
 
   // Whenever a valid user token is available, ensure mobile push token is registered to the server
   useEffect(() => {

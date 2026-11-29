@@ -50,7 +50,7 @@ import {
   type ModelChoice,
 } from "./model-limits.js";
 import { probeAllQuotas } from "./quotas.js";
-import { homeDir } from "./config.js";
+import { homeDir, loadConfig } from "./config.js";
 import { LineDecoder, windowsConsoleEncoding } from "./console-text.js";
 import { executionEnvironment, findExecutable, killProcessTree, prepareCommand, withExeDirOnPath } from "./exec-env.js";
 import { HookBridge, type ToolUse } from "./hook-bridge.js";
@@ -855,7 +855,13 @@ export class TaskRunner {
       isAntigravity = binary.includes("agy") || binary.includes("antigravity");
       const isWorkbuddy = binary.includes("workbuddy") || binary.includes("codebuddy");
       if (isWorkbuddy) await ensureWorkbuddyCliInstalled();
-      const acp = acpAgent(binary);
+      let customAcpAgents: import("./acp-runner/protocol.js").AcpAgent[] | undefined;
+      try {
+        customAcpAgents = (await loadConfig()).customAcpAgents;
+      } catch {
+        // ignore
+      }
+      const acp = acpAgent(binary, customAcpAgents);
       const candidates = binary === "workbuddy" ? ["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"] : acp ? acp.bins : [binary];
       const resolved = isAntigravity ? await antigravityExecutable() : await findExecutable(candidates);
       if (!resolved) {
@@ -885,14 +891,35 @@ export class TaskRunner {
       }
       if (!this.eventLogs.has(taskId)) this.eventLogs.set(taskId, new AgentEventLog());
 
-      // Its own worktree and branch, so parallel tasks on one repository don't collide.
-      // (A clone of another device's code is a separate checkout already.)
+      // Persistent conversation-scoped worktree (or task-scoped fallback), with `.worktreeinclude` & setup script support.
       if (payload.worktree === true && workDir && !wsRun) {
-        const made = await TaskWorktree.create(workDir, taskId, { env: await executionEnvironment() });
+        const made = await TaskWorktree.ensureForConversation(workDir, {
+          taskId,
+          conversationId: text("conversation_id") || undefined,
+          worktreePath: text("worktree_path") || undefined,
+          worktreeBranch: text("worktree_branch") || undefined,
+          env: await executionEnvironment(),
+        });
         if (made.tree) {
           worktree = made.tree;
           workDir = made.tree.workDir;
-          this.emitEvent(taskId, { kind: "worktree", status: "created", branch: made.tree.branch, path: made.tree.path });
+          this.emitEvent(taskId, {
+            kind: "worktree",
+            status: made.reused ? "reused" : "created",
+            persistent: made.tree.persistent,
+            branch: made.tree.branch,
+            path: made.tree.path,
+            repo: made.tree.repoRoot,
+            ...(made.copiedFiles?.length ? { copied_files: made.copiedFiles } : {}),
+            ...(made.setup?.ran
+              ? {
+                  setup_ran: true,
+                  setup_ok: made.setup.ok,
+                  setup_command: made.setup.command,
+                  ...(made.setup.output ? { setup_output: made.setup.output } : {}),
+                }
+              : {}),
+          });
         } else {
           this.emitEvent(taskId, { kind: "worktree", status: "skipped", reason: made.reason });
         }

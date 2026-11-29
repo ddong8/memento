@@ -3,6 +3,7 @@ import { hostname, platform as osPlatform } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { managedPolicy } from "./managed-policy.js";
+import { normalizeCustomAcpAgents, type AcpAgent } from "./acp-runner/protocol.js";
 
 /**
  * The daemon's settings, in ~/.memento (collector.json, device_id, remote_exec_key).
@@ -25,6 +26,8 @@ export interface CollectorConfig {
   lastRoute?: string;
   /** Desktop frosted glass / native vibrancy window effect (default true). */
   glassEnabled?: boolean;
+  /** User-registered custom ACP agents (e.g. `{ id, label, bins, args }`). */
+  customAcpAgents?: AcpAgent[];
 }
 
 export const DEFAULT_SERVER_URL = "https://mem.ihasy.com";
@@ -87,6 +90,7 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
   let webUrl = env.MEMENTO_WEB_URL || undefined;
   let lastRoute: string | undefined;
   let glassEnabled: boolean | undefined;
+  let customAcpAgents: AcpAgent[] | undefined;
 
   let deviceId = (await readText(paths.deviceId))?.trim() ?? "";
   if (!deviceId) {
@@ -115,6 +119,8 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
         if (!webUrl && nonEmpty(map.web_url)) webUrl = map.web_url;
         if (nonEmpty(map.last_route)) lastRoute = map.last_route;
         if (typeof map.glass_enabled === "boolean") glassEnabled = map.glass_enabled;
+        const customAcp = normalizeCustomAcpAgents(map.custom_acp_agents);
+        if (customAcp.length) customAcpAgents = customAcp;
       } else if (nonEmpty(map.obsidian_vault_path)) {
         extraWatchDirs.push(map.obsidian_vault_path);
       }
@@ -147,6 +153,7 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
     ...(webUrl ? { webUrl: webUrl.replace(/\/+$/, "") } : {}),
     ...(lastRoute ? { lastRoute } : {}),
     ...(glassEnabled !== undefined ? { glassEnabled } : {}),
+    ...(customAcpAgents?.length ? { customAcpAgents } : {}),
   };
 }
 
@@ -174,6 +181,7 @@ export async function saveConfig(config: CollectorConfig, home = homeDir()): Pro
     ...(config.webUrl ? { web_url: config.webUrl } : {}),
     ...(config.lastRoute ? { last_route: config.lastRoute } : {}),
     ...(config.glassEnabled !== undefined ? { glass_enabled: config.glassEnabled } : {}),
+    ...(config.customAcpAgents?.length ? { custom_acp_agents: config.customAcpAgents } : {}),
     updated_at: new Date().toISOString(),
   };
   await writeFile(paths.config, JSON.stringify(data, null, 2));

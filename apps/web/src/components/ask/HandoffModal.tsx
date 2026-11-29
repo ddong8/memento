@@ -36,6 +36,14 @@ interface HandoffModalProps {
   cwd: string;
   devices: DeviceSummary[];
   onHandoffCreated: (res: ConversationHandoffResponse, autoSend: boolean) => void;
+  onInThreadSwitch?: (opts: {
+    targetMode: string;
+    targetDeviceId?: string;
+    targetModel?: string;
+    targetEffort?: string;
+    instruction?: string;
+    autoSend: boolean;
+  }) => void;
   isZh: boolean;
 }
 
@@ -49,6 +57,7 @@ export function HandoffModal({
   cwd,
   devices,
   onHandoffCreated,
+  onInThreadSwitch,
   isZh,
 }: HandoffModalProps) {
   const defaultTarget = (): HandoffModeOption["id"] => {
@@ -58,6 +67,7 @@ export function HandoffModal({
     return "claude";
   };
 
+  const [switchScope, setSwitchScope] = useState<"in_thread" | "new_thread">(() => (onInThreadSwitch ? "in_thread" : "new_thread"));
   const [targetMode, setTargetMode] = useState<HandoffModeOption["id"]>(defaultTarget);
   const [targetDevice, setTargetDevice] = useState<string>(currentDeviceId);
   const [targetModel, setTargetModel] = useState<string>("");
@@ -109,6 +119,18 @@ export function HandoffModal({
 
   const handleSubmit = async () => {
     if (!conversationId || submitting) return;
+    if (switchScope === "in_thread" && onInThreadSwitch) {
+      onClose();
+      onInThreadSwitch({
+        targetMode,
+        targetDeviceId: targetDevice || undefined,
+        targetModel: targetModel || undefined,
+        targetEffort: targetEffort || undefined,
+        instruction: instruction.trim() || undefined,
+        autoSend,
+      });
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await api.handoffAskConversation(conversationId, {
@@ -176,6 +198,36 @@ export function HandoffModal({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
+          {/* Switch Mode Selector: In-Thread vs New Thread */}
+          {onInThreadSwitch && (
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)]">
+              <button
+                type="button"
+                data-testid="handoff-scope-in-thread"
+                onClick={() => setSwitchScope("in_thread")}
+                className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition-colors"
+                style={{
+                  background: switchScope === "in_thread" ? "var(--aurora-surface-solid)" : "transparent",
+                  color: switchScope === "in_thread" ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+                }}
+              >
+                {isZh ? "当前对话内无缝切换" : "Switch in this thread"}
+              </button>
+              <button
+                type="button"
+                data-testid="handoff-scope-new-thread"
+                onClick={() => setSwitchScope("new_thread")}
+                className="px-2.5 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer transition-colors"
+                style={{
+                  background: switchScope === "new_thread" ? "var(--aurora-surface-solid)" : "transparent",
+                  color: switchScope === "new_thread" ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+                }}
+              >
+                {isZh ? "新建独立对话移交" : "Fork into new thread"}
+              </button>
+            </div>
+          )}
+
           {/* Source Summary Strip */}
           <div
             className="rounded-xl px-3 py-2 border border-[var(--aurora-border)] text-[12px] flex flex-col gap-0.5"

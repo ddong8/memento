@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   claimPairingCode,
   DEFAULT_UI_ORIGIN,
+  maybeUpgradeStandaloneRoute,
   parsePairingUrl,
   resolveBestStandaloneRoute,
   routeModeLabel,
@@ -101,5 +102,24 @@ describe("mobile standalone pairing & 3-channel auto-routing", () => {
     expect(res.route.mode).toBe("relay");
     expect(calls).toContain("http://192.168.1.10:8771/api/auth/pair/claim");
     expect(calls).toContain("https://mem.ihasy.com/api/relay/t/t_abcdefghijklmnopqrstuv/api/auth/pair/claim");
+  });
+
+  it("auto-upgrades from relay to LAN when the phone returns to home Wi-Fi", async () => {
+    const profile = {
+      deviceName: "Mac-mini",
+      lanUrl: "http://192.168.1.10:8771",
+      tsUrl: "https://mac.tail.ts.net",
+      relayApiUrl: "https://mem.ihasy.com/api/relay/t/t_abcdefghijklmnopqrstuv",
+      uiOrigin: DEFAULT_UI_ORIGIN,
+    };
+    const up = await maybeUpgradeStandaloneRoute(profile, "relay", {
+      fetchImpl: (url) => (url.startsWith("http://192.168.1.10") ? okHealth() : failHealth()),
+    });
+    expect(up?.mode).toBe("lan");
+    expect(typeof up?.latencyMs).toBe("number");
+
+    // Already on LAN: no upgrade probe needed
+    const noop = await maybeUpgradeStandaloneRoute(profile, "lan", { fetchImpl: () => failHealth() });
+    expect(noop).toBeNull();
   });
 });

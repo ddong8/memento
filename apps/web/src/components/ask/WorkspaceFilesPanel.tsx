@@ -1,0 +1,295 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "@/lib/api-client";
+import { Icon } from "@/components/aurora/Icon";
+import { Btn } from "@/components/aurora/primitives";
+import { formatApiError, formatWorkspaceFileCommentPrompt } from "@/lib/ask/git-review";
+import { showInAppToast } from "@/lib/native-notify";
+
+interface WorkspaceFilesPanelProps {
+  deviceId: string;
+  cwd: string;
+  isZh: boolean;
+  onSendToAgent?: (prompt: string) => void;
+}
+
+export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: WorkspaceFilesPanelProps) {
+  const [files, setFiles] = useState<string[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [loadingList, setLoadingList] = useState(false);
+  const [listError, setListError] = useState("");
+  const [query, setQuery] = useState("");
+
+  const [selectedPath, setSelectedPath] = useState("");
+  const [fileContent, setFileContent] = useState("");
+  const [fileBinary, setFileBinary] = useState(false);
+  const [loadingFile, setLoadingFile] = useState(false);
+  const [fileError, setFileError] = useState("");
+
+  const [editing, setEditing] = useState(false);
+  const [draftContent, setDraftContent] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const [commentLine, setCommentLine] = useState<{ line: number; text: string } | null>(null);
+  const [commentText, setCommentText] = useState("");
+
+  const loadList = useCallback(async () => {
+    if (!deviceId || !cwd) return;
+    setLoadingList(true);
+    setListError("");
+    try {
+      const res = await api.listWorkspaceFiles({ device_id: deviceId, cwd });
+      setFiles(res.files || []);
+      setTruncated(Boolean(res.truncated));
+    } catch (e) {
+      setListError(formatApiError(e, isZh ? "读取文件列表失败" : "Failed to list files"));
+      setFiles(null);
+    } finally {
+      setLoadingList(false);
+    }
+  }, [cwd, deviceId, isZh]);
+
+  useEffect(() => {
+    setSelectedPath("");
+    setFileContent("");
+    setEditing(false);
+    void loadList();
+  }, [loadList]);
+
+  const openFile = useCallback(
+    async (relPath: string) => {
+      setSelectedPath(relPath);
+      setEditing(false);
+      setCommentLine(null);
+      setCommentText("");
+      setLoadingFile(true);
+      setFileError("");
+      try {
+        const res = await api.readWorkspaceFile({ device_id: deviceId, cwd, path: relPath });
+        setFileBinary(Boolean(res.binary));
+        setFileContent(res.content || "");
+        setDraftContent(res.content || "");
+      } catch (e) {
+        setFileError(formatApiError(e, isZh ? "读取文件失败" : "Failed to read file"));
+        setFileContent("");
+      } finally {
+        setLoadingFile(false);
+      }
+    },
+    [cwd, deviceId, isZh],
+  );
+
+  const handleSave = async () => {
+    if (!selectedPath) return;
+    setSaving(true);
+    try {
+      await api.writeWorkspaceFile({ device_id: deviceId, cwd, path: selectedPath, content: draftContent });
+      setFileContent(draftContent);
+      setEditing(false);
+      showInAppToast(isZh ? "已保存" : "Saved", selectedPath);
+    } catch (e) {
+      showInAppToast(isZh ? "保存失败" : "Save failed", formatApiError(e, ""));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSendLineComment = () => {
+    if (!selectedPath || !commentLine || !commentText.trim() || !onSendToAgent) return;
+    const prompt = formatWorkspaceFileCommentPrompt(selectedPath, commentLine.line, commentLine.text, commentText, isZh);
+    onSendToAgent(prompt);
+    setCommentLine(null);
+    setCommentText("");
+  };
+
+  const filtered = useMemo(() => {
+    const list = files || [];
+    const q = query.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((p) => p.toLowerCase().includes(q));
+  }, [files, query]);
+
+  const lines = useMemo(() => fileContent.split("\n"), [fileContent]);
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden" data-testid="workspace-files-panel">
+      {/* Left file explorer */}
+      <aside className="sm:w-64 shrink-0 border-b sm:border-b-0 sm:border-r border-[var(--aurora-border)] flex flex-col min-h-0 max-h-[38vh] sm:max-h-none bg-[var(--aurora-surface-mute)]">
+        <div className="p-2 border-b border-[var(--aurora-border)] flex items-center gap-1.5">
+          <div className="relative flex-1 min-w-0">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={isZh ? "筛选文件路径..." : "Filter files..."}
+              className="w-full px-2.5 py-1 rounded-lg text-[12px] bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadList()}
+            className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] cursor-pointer"
+            title={isZh ? "刷新文件列表" : "Refresh files"}
+          >
+            <Icon name="refresh" size={13} className={loadingList ? "animate-spin" : ""} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+          {loadingList && !files && (
+            <div className="text-[12px] text-[var(--aurora-fg3)] p-4 text-center">{isZh ? "读取工作区文件中…" : "Loading files…"}</div>
+          )}
+          {listError && <div className="text-[12px] text-[#EF4444] p-2.5 break-words">{listError}</div>}
+          {!loadingList && !listError && filtered.length === 0 && (
+            <div className="text-[12px] text-[var(--aurora-fg3)] p-4 text-center">{isZh ? "没有匹配的文件" : "No matching files"}</div>
+          )}
+          {filtered.map((p) => {
+            const active = p === selectedPath;
+            const slash = p.lastIndexOf("/");
+            const base = slash >= 0 ? p.slice(slash + 1) : p;
+            const dir = slash >= 0 ? p.slice(0, slash) : ".";
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => void openFile(p)}
+                className="w-full text-left px-2 py-1.5 rounded-lg flex flex-col gap-0.5 cursor-pointer transition-colors"
+                style={{
+                  background: active ? "var(--aurora-accent-soft)" : "transparent",
+                  border: active ? "1px solid color-mix(in srgb, var(--aurora-accent) 30%, transparent)" : "1px solid transparent",
+                }}
+              >
+                <span className="text-[12px] font-mono font-medium text-[var(--aurora-fg1)] truncate">{base}</span>
+                <span className="text-[10.5px] font-mono text-[var(--aurora-fg4)] truncate">{dir}</span>
+              </button>
+            );
+          })}
+          {truncated && (
+            <div className="text-[10.5px] text-[var(--aurora-fg4)] px-2 py-1.5">
+              {isZh ? "仅展示前 800 个文件，可用上方搜索过滤" : "Showing first 800 files"}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Right file viewer / lightweight editor */}
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        {!selectedPath ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-[12.5px] text-[var(--aurora-fg3)] gap-2">
+            <Icon name="file_text" size={20} style={{ color: "var(--aurora-fg4)" }} />
+            <span>{isZh ? "从左侧选择任意工作区文件查看、直接编辑，或点击代码行发送修改意见给智能体" : "Pick a file on the left to inspect, edit, or send line feedback to the agent"}</span>
+          </div>
+        ) : (
+          <>
+            <div className="px-3 py-2 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] flex items-center justify-between gap-2 shrink-0">
+              <span className="font-mono text-[12px] font-semibold text-[var(--aurora-fg1)] truncate min-w-0">{selectedPath}</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!fileBinary && !loadingFile && !fileError && (
+                  editing ? (
+                    <>
+                      <Btn variant="glass" size="sm" onClick={() => { setEditing(false); setDraftContent(fileContent); }} disabled={saving}>
+                        {isZh ? "取消" : "Cancel"}
+                      </Btn>
+                      <button
+                        type="button"
+                        disabled={saving || draftContent === fileContent}
+                        onClick={() => void handleSave()}
+                        className="px-2.5 py-1 rounded-lg text-[12px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-50 cursor-pointer"
+                      >
+                        {saving ? (isZh ? "保存中…" : "Saving…") : isZh ? "保存到设备" : "Save"}
+                      </button>
+                    </>
+                  ) : (
+                    <Btn variant="glass" size="sm" icon="code" onClick={() => setEditing(true)}>
+                      {isZh ? "编辑" : "Edit"}
+                    </Btn>
+                  )
+                )}
+              </div>
+            </div>
+
+            {loadingFile ? (
+              <div className="flex-1 flex items-center justify-center text-[12.5px] text-[var(--aurora-fg3)] gap-2">
+                <Icon name="refresh" size={15} className="animate-spin" style={{ color: "var(--aurora-accent)" }} />
+                <span>{isZh ? "读取文件中…" : "Reading file…"}</span>
+              </div>
+            ) : fileError ? (
+              <div className="p-4 text-[12.5px] text-[#EF4444]">{fileError}</div>
+            ) : fileBinary ? (
+              <div className="p-6 text-[12.5px] text-[var(--aurora-fg3)] text-center">
+                {isZh ? "二进制文件，不支持文本查看与编辑。" : "Binary file cannot be previewed as text."}
+              </div>
+            ) : editing ? (
+              <textarea
+                value={draftContent}
+                onChange={(e) => setDraftContent(e.target.value)}
+                spellCheck={false}
+                className="flex-1 w-full p-3 font-mono text-[12px] leading-[1.6] bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] outline-none resize-none"
+              />
+            ) : (
+              <div className="flex-1 overflow-auto font-mono text-[12px] leading-[1.55]">
+                {lines.map((ln, idx) => {
+                  const lineNum = idx + 1;
+                  const active = commentLine?.line === lineNum;
+                  return (
+                    <div key={lineNum}>
+                      <div
+                        role={onSendToAgent ? "button" : undefined}
+                        tabIndex={onSendToAgent ? 0 : undefined}
+                        onClick={() => {
+                          if (!onSendToAgent) return;
+                          setCommentLine((prev) => (prev?.line === lineNum ? null : { line: lineNum, text: ln }));
+                          setCommentText("");
+                        }}
+                        className={`flex items-stretch ${onSendToAgent ? "hover:bg-[var(--aurora-chip)] cursor-pointer group" : ""}`}
+                      >
+                        <span className="w-11 px-2 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
+                          {lineNum}
+                        </span>
+                        <span className="flex-1 px-3 whitespace-pre text-[var(--aurora-fg1)]">{ln || " "}</span>
+                        {onSendToAgent && (
+                          <span className="px-2 opacity-0 group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center">
+                            <Icon name="plus" size={11} />
+                          </span>
+                        )}
+                      </div>
+                      {active && onSendToAgent && (
+                        <div className="mx-3 my-2 p-2.5 rounded-xl border border-[var(--aurora-accent)] bg-[var(--aurora-surface-solid)] font-sans shadow-sm">
+                          <div className="text-[11px] font-mono text-[var(--aurora-accent)] font-semibold mb-1">
+                            {selectedPath}:{lineNum}
+                          </div>
+                          <textarea
+                            value={commentText}
+                            onChange={(e) => setCommentText(e.target.value)}
+                            rows={2}
+                            autoFocus
+                            placeholder={isZh ? "输入针对该行的修改意见，直接发给智能体…" : "Describe what to change here…"}
+                            className="w-full p-2 rounded-lg text-[12px] bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
+                          />
+                          <div className="flex justify-end gap-1.5 mt-1.5">
+                            <Btn variant="glass" size="sm" onClick={() => setCommentLine(null)}>
+                              {isZh ? "取消" : "Cancel"}
+                            </Btn>
+                            <button
+                              type="button"
+                              disabled={!commentText.trim()}
+                              onClick={handleSendLineComment}
+                              className="px-2.5 py-1 rounded-lg text-[12px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-50 cursor-pointer"
+                            >
+                              {isZh ? "发送给智能体" : "Send to Agent"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

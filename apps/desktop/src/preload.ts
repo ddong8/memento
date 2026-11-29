@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   setGlass: (on: boolean) => ipcRenderer.invoke("app:set-glass", on),
   popupMenu: (items: unknown[], pos?: { x: number; y: number }) => ipcRenderer.invoke("app:popup-menu", items, pos),
   checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),
+  captureSnapshot: () => ipcRenderer.invoke("desktop:capture-snapshot"),
   notify: (options: { title: string; body: string; url?: string }) =>
     ipcRenderer.invoke("app:notify", options),
   openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
@@ -87,4 +88,7 @@ ipcRenderer.on("server:open-switch", () => {
 });
 ipcRenderer.on("mobile-connect:open", () => {
   window.dispatchEvent(new CustomEvent("memento:open-mobile-connect"));
+});
+ipcRenderer.on("desktop:snapshot", (_e, payload: unknown) => {
+  window.dispatchEvent(new CustomEvent("memento:attach-snapshot", { detail: payload }));
 });

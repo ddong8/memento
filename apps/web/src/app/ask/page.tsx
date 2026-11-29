@@ -5224,6 +5224,81 @@ function AskPageContent() {
     [sendFollowUp],
   );
 
+  const handleInThreadProviderSwitch = useCallback(
+    async (opts: {
+      targetMode: string;
+      targetDeviceId?: string;
+      targetModel?: string;
+      targetEffort?: string;
+      instruction?: string;
+      autoSend: boolean;
+    }) => {
+      const nextMode = opts.targetMode as ExecutionMode;
+      setExecutionMode(nextMode);
+      if (opts.targetDeviceId) setSelectedDevice(opts.targetDeviceId);
+      setSelectedModel(opts.targetModel || "");
+      setSelectedEffort(opts.targetEffort || "");
+      // Clear incompatible previous provider session_id on the client; server preserves per-provider sessions and injects portable context.
+      setSelectedSessionId("");
+      persistCurrentConfig({
+        execution_mode: nextMode,
+        ...(opts.targetDeviceId ? { device_id: opts.targetDeviceId } : {}),
+        model: opts.targetModel || "",
+        effort: opts.targetEffort || "",
+        session_id: "",
+      });
+      showInAppToast(
+        isZh ? "已在当前对话切换智能体" : "Switched agent in this thread",
+        isZh
+          ? `已切换至 ${handoffModeLabel(nextMode, true)}，下一条消息自动携带前序上下文`
+          : `Switched to ${handoffModeLabel(nextMode, false)} with portable context`,
+      );
+      if (opts.instruction) {
+        if (opts.autoSend) {
+          setTimeout(() => {
+            void sendWithTextRef.current(opts.instruction!);
+          }, 80);
+        } else {
+          composerRef.current?.setValue(opts.instruction);
+          composerRef.current?.focus();
+        }
+      } else {
+        composerRef.current?.focus();
+      }
+    },
+    [persistCurrentConfig, isZh],
+  );
+
+  // Desktop SnapShots: receive captured desktop window image & title from Electron global shortcut / tray.
+  useEffect(() => {
+    const onSnap = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ title?: string; dataUrl?: string }>).detail;
+      if (!detail?.dataUrl) return;
+      const title = detail.title || (isZh ? "桌面窗口截图" : "Desktop Snapshot");
+      setAttachedImages((prev) => {
+        if (prev.length >= 6) return prev;
+        return [
+          ...prev,
+          {
+            id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: `${title.slice(0, 32)}.png`,
+            dataUrl: detail.dataUrl!,
+            size: Math.round((detail.dataUrl!.length * 3) / 4),
+          },
+        ];
+      });
+      const existing = composerRef.current?.getValue?.() || "";
+      const tag = isZh ? `[桌面窗口截图: ${title}] ` : `[Desktop Snapshot: ${title}] `;
+      if (!existing.includes(tag)) {
+        composerRef.current?.setValue(existing ? `${tag}\n${existing}` : tag);
+      }
+      composerRef.current?.focus();
+      showInAppToast(isZh ? "已抓取桌面窗口到对话" : "Desktop snapshot attached", title);
+    };
+    window.addEventListener("memento:attach-snapshot", onSnap);
+    return () => window.removeEventListener("memento:attach-snapshot", onSnap);
+  }, [isZh]);
+
   const handleHandoffCreated = useCallback(
     async (res: ConversationHandoffResponse, autoSend: boolean) => {
       const newConv = res.conversation;
@@ -7125,9 +7200,47 @@ function AskPageContent() {
         onClose={() => setGitDiffOpen(false)}
         deviceId={effectiveGitDevice}
         deviceName={effectiveGitDeviceName}
-        cwd={effectiveGitCwd}
+        cwd={
+          (typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path === "string"
+            ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path)
+            : "") || effectiveGitCwd
+        }
+        conversationId={activeConversationId}
+        turns={turns as Array<{ role: string; task_id?: string; toolCalls?: Array<{ result?: { task_id?: string } }> }>}
+        worktreePath={
+          typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path === "string"
+            ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path)
+            : null
+        }
+        worktreeBranch={
+          typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_branch === "string"
+            ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_branch)
+            : null
+        }
+        worktreeRepo={
+          typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_repo === "string"
+            ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_repo)
+            : null
+        }
         initialScope={gitDiffInit}
         onSendReviewComments={handleSendGitReviewComments}
+        onRewound={(keepTurns) => {
+          setTurns((prev) => prev.slice(0, keepTurns));
+          setSelectedSessionId("");
+          if (activeConversationId) {
+            invalidateApiCache(`/api/ask/conversations/${activeConversationId}`);
+            void loadConversation(activeConversationId, { force: true });
+          }
+          void loadConversations(undefined, { force: true });
+        }}
+        onWorktreeChanged={() => {
+          setWorktreeMode(false);
+          if (activeConversationId) {
+            invalidateApiCache(`/api/ask/conversations/${activeConversationId}`);
+            void loadConversation(activeConversationId, { force: true });
+          }
+          void loadConversations(undefined, { force: true });
+        }}
         isZh={isZh}
       />
 
@@ -7142,6 +7255,7 @@ function AskPageContent() {
         cwd={effectiveGitCwd}
         devices={devices}
         onHandoffCreated={(res, autoSend) => void handleHandoffCreated(res, autoSend)}
+        onInThreadSwitch={(opts) => void handleInThreadProviderSwitch(opts)}
         isZh={isZh}
       />
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, MenuItem, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, shell, Tray, utilityProcess } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, MenuItem, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, shell, Tray, utilityProcess } from "electron";
 import { autoUpdater } from "electron-updater";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -1093,6 +1093,35 @@ function setOpenAtLogin(open: boolean): boolean {
   return getOpenAtLogin();
 }
 
+async function captureDesktopSnapshotAndAttach(): Promise<{ ok: boolean; title?: string; error?: string }> {
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ["window", "screen"],
+      thumbnailSize: { width: 1440, height: 900 },
+      fetchWindowIcons: false,
+    });
+    const picked =
+      sources.find((s) => s.id.startsWith("window:") && s.name && !/^Memento\b/i.test(s.name) && !s.thumbnail.isEmpty()) ??
+      sources.find((s) => s.id.startsWith("screen:") && !s.thumbnail.isEmpty()) ??
+      sources.find((s) => !s.thumbnail.isEmpty());
+    if (!picked) return { ok: false, error: "未捕获到可用屏幕或窗口（macOS 请在系统设置中允许 Memento 录屏权限）" };
+    const dataUrl = picked.thumbnail.toDataURL();
+    const title = picked.name || "桌面窗口";
+    showWindow();
+    if (win && !win.isDestroyed()) {
+      void navigateApp("/ask");
+      setTimeout(() => {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send("desktop:snapshot", { title, dataUrl, capturedAt: Date.now() });
+        }
+      }, 150);
+    }
+    return { ok: true, title };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 function refreshTray(): void {
   if (!tray) return;
   const openAtLogin = getOpenAtLogin();
@@ -1104,6 +1133,11 @@ function refreshTray(): void {
         label: "AI 执事",
         accelerator: "CmdOrCtrl+Shift+A",
         click: () => void navigateApp("/ask"),
+      },
+      {
+        label: "抓取当前窗口到对话 (SnapShot)",
+        accelerator: "CmdOrCtrl+Shift+9",
+        click: () => void captureDesktopSnapshotAndAttach(),
       },
       {
         label: "认知大脑",
@@ -1623,6 +1657,7 @@ function setupIpc(): void {
     return setOpenAtLogin(on === true);
   });
   handle("app:check-updates", () => checkForUpdates(true));
+  handle("desktop:capture-snapshot", () => captureDesktopSnapshotAndAttach());
   handle("app:notify", (_e, options: unknown) => {
     const opt = options as { title?: string; body?: string; url?: string } | undefined;
     if (opt?.title) {
@@ -2125,6 +2160,11 @@ if (!app.requestSingleInstanceLock()) {
       globalShortcut.register("Alt+Space", () => toggleButlerWindow());
     } catch (e) {
       console.warn("Failed to register shortcut Alt+Space", e);
+    }
+    try {
+      globalShortcut.register("CommandOrControl+Shift+9", () => void captureDesktopSnapshotAndAttach());
+    } catch (e) {
+      console.warn("Failed to register shortcut CommandOrControl+Shift+9", e);
     }
     // Only start hidden if explicitly passed --hidden (e.g. silent auto-start at boot).
     // Avoid false positives from app.getLoginItemSettings().wasOpenedAtLogin on macOS.

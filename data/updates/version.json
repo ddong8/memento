@@ -1,7 +1,7 @@
 {
   "version": "1.0.174",
   "title": "Memento v1.0.174",
-  "release_notes": "1. 会话级持久化 Worktree 与仓库初始化：同一对话自动复用独立 Worktree，支持读取 .worktreeinclude、.memento.json、t3.json、orca.sh 完成环境准备，并可在审查抽屉一键查看状态、Merge/Squash/Rebase 回主分支或清理\n2. 线程内无缝切模型与原子联动 Rewind：同一会话内可直接切换 Claude、Codex、Antigravity、OpenCode、Gemini、Cursor、Kiro、Copilot 及自定义 ACP Agent（自动生成上下文交接摘要）；恢复代码快照时可同步回退对话记录到该回合前\n3. 代码审查与预览体验全面升级：Diff 抽屉新增分屏双栏视图、关键词过滤高亮与工作区文件浏览/在线编辑；PR 面板支持一键拉取失败 CI 日志与评审意见交回 Agent 修复；预览区新增桌面/平板/手机视口切换与 Design Mode 视觉元素拾取\n4. 桌面端与移动端体验优化：桌面端新增 Cmd/Ctrl+Shift+9 全局截屏与托盘抓窗直接附带到对话；移动端单机直连支持在局域网恢复时自动切回 LAN 直连；优化从其他应用切回后的会话增量同步速度并移除顶部浏览器式加载进度条",
+  "release_notes": "1. AI 编排升级为多机并发总控与异常自愈中枢：新增实时额度/可用模型查询、多 Agent 并发派发与聚合等待、运行中审批回复与强停、结构化故障诊断（自动识别额度耗尽、登录失效、会话损坏、审批阻塞、超时与冲突），并支持同工具降级切模型、换 Agent/换设备自动携带失败现场与 Worktree 接力修复\n2. 协作计划（Agent Plans）全面接入全量内置与自定义 ACP Agent（OpenCode、Gemini CLI、Cursor、Kiro、Copilot 等），失败重试时优先在同一工具下切换可用备用模型，耗尽后再自动换其他 Agent 或设备\n3. MCP 跨 Agent 编排工具集全面升级：device_list 展示实时额度与受限模型；task_start 支持自定义 ACP、指定模型、独立 Worktree 并发隔离与失败接力；新增 task_wait_all、task_list、plan_create、plan_status 四个编排工具\n4. 跨 Agent 安全治理：守护进程自动向子 Agent 注入父任务与递归深度上下文，服务端与 MCP 联合拦截深层循环套娃，取消父任务时自动级联停止全部在途子任务",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.174-win-x64.zip",

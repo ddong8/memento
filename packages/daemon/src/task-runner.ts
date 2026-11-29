@@ -748,8 +748,17 @@ export class TaskRunner {
     let worktree: TaskWorktree | undefined;
     let turnCheckpoint: TurnCheckpoint | null = null;
     let checkpointFinished = false;
-    /** Added to the agent's environment (the WorkBuddy gateway to use). */
-    const env0: NodeJS.ProcessEnv = {};
+    /** Added to the agent's environment (the WorkBuddy gateway, delegation context, etc.). */
+    const env0: NodeJS.ProcessEnv = {
+      MEMENTO_TASK_ID: taskId,
+      MEMENTO_DELEGATION_DEPTH: String(
+        Number.isFinite(Number(payload.delegation_depth)) && Number(payload.delegation_depth) >= 0
+          ? Math.floor(Number(payload.delegation_depth))
+          : 0,
+      ),
+    };
+    const convEnvId = text("conversation_id");
+    if (convEnvId) env0.MEMENTO_CONVERSATION_ID = convEnvId;
     /** Set for Codex tasks: memento's runner and the Codex binary it drives. */
     let codex: { runner: string; codex: string } | undefined;
     /** Set for ACP agents (OpenCode, Gemini CLI, ...): the agent's own executable, which memento's runner starts. */
@@ -891,13 +900,14 @@ export class TaskRunner {
       }
       if (!this.eventLogs.has(taskId)) this.eventLogs.set(taskId, new AgentEventLog());
 
-      // Persistent conversation-scoped worktree (or task-scoped fallback), with `.worktreeinclude` & setup script support.
+      // Persistent conversation-scoped worktree (or isolated per-task worktree when parallel sub-agents run on the same repo).
       if (payload.worktree === true && workDir && !wsRun) {
+        const isolated = payload.isolated_worktree === true;
         const made = await TaskWorktree.ensureForConversation(workDir, {
           taskId,
-          conversationId: text("conversation_id") || undefined,
-          worktreePath: text("worktree_path") || undefined,
-          worktreeBranch: text("worktree_branch") || undefined,
+          conversationId: isolated ? undefined : text("conversation_id") || undefined,
+          worktreePath: isolated ? undefined : text("worktree_path") || undefined,
+          worktreeBranch: isolated ? undefined : text("worktree_branch") || undefined,
           env: await executionEnvironment(),
         });
         if (made.tree) {

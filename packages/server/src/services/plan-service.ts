@@ -10,7 +10,7 @@ import { withoutNul, type Db } from "../db/client";
 import { agentPlans, deviceTasks, users } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { pgToIso } from "../pytime";
-import { markUsageLimit } from "./agent-limits";
+import { classifyAgentFailure, markUsageLimit } from "./agent-limits";
 import { callPlainChat } from "./ai-provider";
 import { cluster } from "./cluster";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas } from "./device-reports";
@@ -35,17 +35,54 @@ const OPEN = ["planning", "running", "integrating"] as const;
 const DONE = new Set(["succeeded", "failed", "cancelled"]);
 const STEP_DONE = new Set(["succeeded", "failed", "cancelled", "skipped"]);
 
-const AGENTS = ["claude", "codex", "antigravity"] as const;
-const AGENT_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+const CORE_AGENTS = ["claude", "codex", "antigravity"] as const;
+const BUILTIN_ACP_AGENTS = ["opencode", "gemini", "cursor", "kiro", "copilot"] as const;
+const KNOWN_AGENTS = new Set<string>([...CORE_AGENTS, ...BUILTIN_ACP_AGENTS]);
+const AGENT_NAMES: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  opencode: "OpenCode",
+  gemini: "Gemini CLI",
+  cursor: "Cursor",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
+};
 const BINARY_MAP: Record<string, string> = { claude: "claude", codex: "codex", antigravity: "agy" };
-const BY_BINARY: Record<string, string> = { claude: "claude", codex: "codex", agy: "antigravity" };
+const BY_BINARY: Record<string, string> = { claude: "claude", codex: "codex", agy: "antigravity", antigravity: "antigravity" };
 const CAPS_KEY: Record<string, string> = { claude: "claude", codex: "codex", antigravity: "antigravity" };
 const QUOTA_KEY: Record<string, string> = { claude: "claude_code", codex: "codex", antigravity: "antigravity" };
 const AGENT_STRENGTHS: Record<string, string> = {
   claude: "跨文件重构、排查疑难问题、架构设计、复杂逻辑、代码审查，最聪明；但 Claude 订阅的 5 小时和每周额度整个账号共用，留给最难的活",
   codex: "按明确规格实现、大量机械性改动、批量修改、补测试、跑命令，速度快、额度宽裕，优先多用",
   antigravity: "前端界面与样式、看图和截图、网页相关、文档整理，额度单独计算，优先多用",
+  opencode: "通用多模型编程代理（ACP），适合并行分摊常规功能开发、排查与重构",
+  gemini: "长上下文代码分析、文档与多文件理解（ACP），额度独立，适合大仓库梳理与并行任务",
+  cursor: "通用代码修改与重构（ACP），适合并行补齐独立模块",
+  kiro: "按规格拆分实现与测试编写（ACP）",
+  copilot: "日常脚本、单测与接口补齐（ACP）",
 };
+
+export function agentDisplayName(agent: string): string {
+  const key = (agent || "").trim().toLowerCase();
+  if (!key) return "";
+  if (AGENT_NAMES[key]) return AGENT_NAMES[key]!;
+  return key
+    .split(/[-_]+/)
+    .map((p) => (p ? p[0]!.toUpperCase() + p.slice(1) : ""))
+    .join(" ");
+}
+
+export function agentBinary(agent: string): string {
+  const key = (agent || "").trim().toLowerCase();
+  if (!key) return "claude";
+  return BINARY_MAP[key] ?? key;
+}
+
+function agentFromBinary(bin: string): string {
+  const key = (bin || "claude").trim().toLowerCase();
+  return BY_BINARY[key] ?? key;
+}
 
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const QUOTA_MAX_AGE_SEC = Number(process.env.MEMENTO_PLAN_QUOTA_MAX_AGE || "60") || 60;
@@ -70,6 +107,7 @@ export interface PlanStep {
   status: string;
   attempts: number;
   tried: [string, string][];
+  tried_models?: [string, string, string][];
   history: Record<string, unknown>[];
   task_id: string | null;
   result: string | null;
@@ -227,6 +265,133 @@ export function stepModel(info: Record<string, unknown> | null | undefined, want
   return String(inf.model ?? "");
 }
 
+/** Picks an untried usable fallback model on the same (device, agent), or null when exhausted. */
+export function pickFallbackModel(
+  info: Record<string, unknown> | null | undefined,
+  triedModels: readonly string[],
+  failedModel?: string | null,
+): string | null {
+  if (!agentUsable(info)) return null;
+  const inf = info ?? {};
+  const out = (inf.out && typeof inf.out === "object" ? inf.out : {}) as Record<string, unknown>;
+  const models = Array.isArray(inf.models) ? (inf.models as string[]).filter(Boolean) : [];
+  const tried = new Set(triedModels.map((m) => m.trim().toLowerCase()).filter(Boolean));
+  const failedNorm = (failedModel || "").trim().toLowerCase();
+  if (failedNorm) tried.add(failedNorm);
+  const failedFam = failedNorm ? modelFamily("", failedNorm) : "";
+  // Prefer a different model that is not out of quota and not previously tried
+  for (const m of models) {
+    const low = m.trim().toLowerCase();
+    if (!low || m in out || tried.has(low)) continue;
+    if (failedFam && low === failedFam) continue;
+    return m;
+  }
+  return null;
+}
+
+export interface RecoveryCandidate {
+  strategy: "switch_model" | "switch_agent" | "switch_device";
+  device_id: string;
+  device_name: string;
+  agent: string;
+  model: string;
+  remaining_percent: number | null;
+  reason: string;
+}
+
+/** Suggests ranked fallback targets (same-agent model downgrade -> same-device other agent -> other online device). */
+export function suggestRecoveryCandidates(
+  snapshot: CapabilitySnapshot,
+  opts: {
+    failedDeviceId?: string | null;
+    failedAgent?: string | null;
+    failedModel?: string | null;
+    failureCategory?: string | null;
+    triedModels?: readonly string[];
+    limit?: number;
+  } = {},
+): RecoveryCandidate[] {
+  const limit = Math.max(1, Math.min(opts.limit ?? 5, 10));
+  const out: RecoveryCandidate[] = [];
+  const seen = new Set<string>();
+  const failedDev = findDevice(snapshot, opts.failedDeviceId);
+  const failedAgent = (opts.failedAgent || "").trim().toLowerCase();
+  const cat = opts.failureCategory || "";
+  const pairDead = cat === "device_offline" || cat === "auth_expired" || cat === "binary_missing";
+
+  const push = (c: RecoveryCandidate) => {
+    const key = `${c.device_id}|${c.agent}|${c.model}`;
+    if (seen.has(key) || out.length >= limit) return;
+    seen.add(key);
+    out.push(c);
+  };
+
+  // 1) Same device + same agent, alternate usable model (cheapest & preserves local context)
+  if (failedDev && failedAgent && !pairDead) {
+    const info = failedDev.agents[failedAgent];
+    const altModel = pickFallbackModel(info, opts.triedModels ?? [], opts.failedModel);
+    if (altModel) {
+      push({
+        strategy: "switch_model",
+        device_id: failedDev.device_id,
+        device_name: failedDev.name,
+        agent: failedAgent,
+        model: altModel,
+        remaining_percent: typeof info?.remaining_percent === "number" ? info.remaining_percent : null,
+        reason: `同设备同工具降级切换可用模型 ${altModel}`,
+      });
+    }
+  }
+
+  // 2) Same device, other usable agents (keeps local files/worktree directly accessible)
+  if (failedDev && cat !== "device_offline") {
+    const others = Object.entries(failedDev.agents)
+      .filter(([a, info]) => a !== failedAgent && agentUsable(info))
+      .sort((a, b) => {
+        const ra = typeof a[1].remaining_percent === "number" ? a[1].remaining_percent : 60;
+        const rb = typeof b[1].remaining_percent === "number" ? b[1].remaining_percent : 60;
+        return rb - ra;
+      });
+    for (const [a, info] of others) {
+      push({
+        strategy: "switch_agent",
+        device_id: failedDev.device_id,
+        device_name: failedDev.name,
+        agent: a,
+        model: stepModel(info),
+        remaining_percent: typeof info.remaining_percent === "number" ? info.remaining_percent : null,
+        reason: `同设备切换至可用智能体 ${agentDisplayName(a)}（可直接复用本地目录/Worktree）`,
+      });
+    }
+  }
+
+  // 3) Other online healthy devices
+  for (const dev of snapshot.devices) {
+    if (failedDev && dev.device_id === failedDev.device_id) continue;
+    const entries = Object.entries(dev.agents)
+      .filter(([, info]) => agentUsable(info))
+      .sort((a, b) => {
+        const sameBonusA = a[0] === failedAgent ? 20 : 0;
+        const sameBonusB = b[0] === failedAgent ? 20 : 0;
+        const ra = (typeof a[1].remaining_percent === "number" ? a[1].remaining_percent : 60) + sameBonusA;
+        const rb = (typeof b[1].remaining_percent === "number" ? b[1].remaining_percent : 60) + sameBonusB;
+        return rb - ra;
+      });
+    for (const [a, info] of entries) {
+      push({
+        strategy: "switch_device",
+        device_id: dev.device_id,
+        device_name: dev.name,
+        agent: a,
+        model: stepModel(info),
+        remaining_percent: typeof info.remaining_percent === "number" ? info.remaining_percent : null,
+        reason: `切换至在线设备「${dev.name}」的 ${agentDisplayName(a)}`,
+      });
+    }
+  }
+  return out;
+}
+
 function findDevice(snapshot: CapabilitySnapshot, deviceId: string | null | undefined): SnapshotDevice | null {
   if (!deviceId) return null;
   for (const d of snapshot.devices) if (d.device_id === deviceId || d.name === deviceId) return d;
@@ -274,7 +439,7 @@ export function chooseAssignment(
       let score = 0;
       if (opts.preferAgent && agent === opts.preferAgent && !penalty[agent]) score += 40;
       if (preferDevObj && preferDevObj === dev) score += 25;
-      score += agent === "codex" ? 6 : agent === "antigravity" ? 4 : agent === "claude" ? 3 : 0;
+      score += agent === "codex" ? 6 : agent === "antigravity" ? 4 : agent === "claude" ? 3 : 3;
       if (opts.code && opts.sourceDeviceId && dev.device_id === opts.sourceDeviceId) score += 3;
       const busy = dev.running + (load[dev.device_id] ?? 0);
       score -= 8 * busy;
@@ -347,7 +512,7 @@ export async function capabilitySnapshot(deps: Deps, user: UserRow, fresh = fals
 
   const stats: Record<string, { runs: number; ok: number; avg_seconds: number }> = {};
   for (const r of statRows) {
-    const agent = BY_BINARY[String(r.bin || "claude")];
+    const agent = agentFromBinary(String(r.bin || "claude"));
     if (agent) stats[`${r.device_id}/${agent}`] = { runs: Number(r.runs ?? 0), ok: Number(r.ok ?? 0), avg_seconds: Number(r.avg_sec ?? 0) };
   }
 
@@ -361,7 +526,7 @@ export async function capabilitySnapshot(deps: Deps, user: UserRow, fresh = fals
     const asOfMs = parseMs(report.timestamp ?? report.updated_at);
     const env = (caps.environment && typeof caps.environment === "object" ? caps.environment : {}) as Record<string, unknown>;
     const agents: Record<string, Record<string, unknown>> = {};
-    for (const agent of AGENTS) {
+    for (const agent of CORE_AGENTS) {
       const c = caps[CAPS_KEY[agent]!];
       if (!c || typeof c !== "object" || (c as Record<string, unknown>).available === false) continue;
       const qRaw = quotas[QUOTA_KEY[agent]!];
@@ -373,6 +538,23 @@ export async function capabilitySnapshot(deps: Deps, user: UserRow, fresh = fals
         : [];
       agents[agent] = modelRoster(agent, rawModels, q, {
         defaultModel: String(q.default_model || cObj.default_model || ""),
+        asOfMs,
+      });
+    }
+    // Dynamically include built-in & custom ACP agents reported by this device
+    for (const [key, rawCap] of Object.entries(caps)) {
+      const normKey = key.trim().toLowerCase();
+      if (!normKey || normKey in agents || normKey === "environment") continue;
+      if (!rawCap || typeof rawCap !== "object") continue;
+      const cObj = rawCap as Record<string, unknown>;
+      if (cObj.protocol !== "acp" || cObj.available === false) continue;
+      const rawModels = Array.isArray(cObj.models)
+        ? cObj.models
+            .map((m) => (typeof m === "string" ? m : m && typeof m === "object" ? String((m as { id?: string }).id ?? "") : ""))
+            .filter(Boolean)
+        : [];
+      agents[normKey] = modelRoster(normKey, rawModels, {}, {
+        defaultModel: String(cObj.default_model || ""),
         asOfMs,
       });
     }
@@ -504,7 +686,11 @@ export function normalizeSteps(
 ): PlanStep[] {
   const steps: PlanStep[] = [];
   const seen = new Set<string>();
-  const aliases: Record<string, string> = { claude_code: "claude", agy: "antigravity", gemini: "antigravity" };
+  const aliases: Record<string, string> = { claude_code: "claude", agy: "antigravity" };
+  const availableSnapshotAgents = new Set<string>();
+  for (const d of snapshot.devices) {
+    for (const a of Object.keys(d.agents)) availableSnapshotAgents.add(a);
+  }
 
   for (let i = 0; i < Math.min(raw.length, MAX_STEPS); i++) {
     const r = raw[i];
@@ -517,7 +703,7 @@ export function normalizeSteps(
     seen.add(sid);
     let agent = String(rec.agent ?? "").trim().toLowerCase();
     agent = aliases[agent] ?? agent;
-    if (!(AGENTS as readonly string[]).includes(agent)) agent = "";
+    if (!KNOWN_AGENTS.has(agent) && !availableSnapshotAgents.has(agent)) agent = "";
     const dev = findDevice(snapshot, String(rec.device ?? rec.device_id ?? "").trim());
     let deviceId = dev ? dev.device_id : "";
     if (dev && agent && !canRun(snapshot, dev, agent, opts)) deviceId = "";
@@ -679,7 +865,11 @@ export function buildStepPrompt(plan: Pick<AgentPlanRow, "goal">, step: PlanStep
   if (step.history?.length) {
     const last = step.history[step.history.length - 1]!;
     const a = String(last.agent ?? "");
-    parts.push(`上一次尝试（${AGENT_NAMES[a] ?? a}）没有成功：${tail(String(last.error ?? ""), 800)}\n这次请换个思路完成。`);
+    const m = last.model ? ` / ${String(last.model)}` : "";
+    const cat = last.failure_category ? ` [${String(last.failure_category)}]` : "";
+    parts.push(
+      `上一次尝试（${agentDisplayName(a)}${m}${cat}）没有成功：${tail(String(last.error ?? ""), 1000)}\n请先检查当前工作目录的已有改动（git status / diff），避开上述失败原因并接续完成任务。`,
+    );
   }
   parts.push("要求：只做你负责的部分；不要 git commit / push；做完按验收标准自检。最后用中文简洁说明做了什么、改了哪些文件、验收结果。");
   return parts.join("\n\n");
@@ -831,6 +1021,14 @@ async function finishStep(db: Db, planId: string, sid: string, attempt: number, 
       s.error = "已停止";
       return {};
     }
+    const diag = classifyAgentFailure({
+      action: "agent",
+      status: kept.status,
+      error: kept.error,
+      stderr: String(r.stderr ?? ""),
+      error_type: kept.error_type,
+      events: r.events,
+    });
     s.error = kept.error;
     s.history = [
       ...(s.history ?? []),
@@ -843,16 +1041,23 @@ async function finishStep(db: Db, planId: string, sid: string, attempt: number, 
         task_id: s.task_id,
         error: kept.error,
         error_type: kept.error_type,
+        failure_category: diag.category,
         status: kept.status,
         at: s.finished_at,
       },
     ];
-    s.tried = [...(s.tried ?? []), [s.device_id, s.agent]];
+    s.tried_models = [...(s.tried_models ?? []), [s.device_id, s.agent, s.model || ""]];
+    const pairDead = diag.category === "device_offline" || diag.category === "auth_expired" || diag.category === "binary_missing";
+    if (pairDead) {
+      s.tried = [...(s.tried ?? []), [s.device_id, s.agent]];
+    }
     if (attempt < MAX_ATTEMPTS) {
       s.status = "pending";
       s.task_id = null;
-      s.device_id = "";
-      s.agent = "";
+      if (pairDead) {
+        s.device_id = "";
+        s.agent = "";
+      }
       s.model = "";
     } else {
       s.status = "failed";
@@ -874,7 +1079,7 @@ async function runStep(deps: Deps, planId: string, sid: string, attempt: number,
     result = await runOnDevice(deps, user, {
       device: step.device_id,
       action: "agent",
-      binary: BINARY_MAP[step.agent || "claude"] ?? "claude",
+      binary: agentBinary(step.agent || "claude"),
       prompt: buildStepPrompt(plan, step, steps),
       cwd: plan.cwd,
       model: step.model || null,
@@ -1061,9 +1266,25 @@ async function advancePlan(deps: Deps, planId: string): Promise<void> {
     if (curRunning + starts.length >= parallel) break;
     const s = steps.find((x) => x.id === sid)!;
     let pick: [string, string] | null = null;
+    let forcedModel: string | null = null;
     const dev = findDevice(snapshot, s.device_id);
     const triedHas = (s.tried ?? []).some((e) => e[0] === dev?.device_id && e[1] === s.agent);
-    if (dev && s.agent && !triedHas && !penalty[s.agent] && canRun(snapshot, dev, s.agent, { sourceDeviceId: plan.sourceDeviceId, code: Boolean(plan.cwd) })) {
+
+    // If this step just failed on (dev, agent), try switching to an untried usable model on the same agent first!
+    if (dev && s.agent && !triedHas && (s.history?.length ?? 0) > 0 && canRun(snapshot, dev, s.agent, { sourceDeviceId: plan.sourceDeviceId, code: Boolean(plan.cwd) })) {
+      const triedForPair = (s.tried_models ?? [])
+        .filter((e) => e[0] === dev.device_id && e[1] === s.agent)
+        .map((e) => e[2]);
+      const lastHist = s.history[s.history.length - 1];
+      const altModel = pickFallbackModel(dev.agents[s.agent], triedForPair, String(lastHist?.model ?? ""));
+      if (altModel) {
+        pick = [dev.device_id, s.agent];
+        forcedModel = altModel;
+      } else {
+        // No alternate model left on this (device, agent); exclude the pair for subsequent assignment
+        s.tried = [...(s.tried ?? []), [dev.device_id, s.agent]];
+      }
+    } else if (dev && s.agent && !triedHas && !penalty[s.agent] && canRun(snapshot, dev, s.agent, { sourceDeviceId: plan.sourceDeviceId, code: Boolean(plan.cwd) })) {
       pick = [dev.device_id, s.agent];
     }
     if (!pick) {
@@ -1087,7 +1308,7 @@ async function advancePlan(deps: Deps, planId: string): Promise<void> {
     load[pick[0]] = (load[pick[0]] ?? 0) + 1;
     const picked = findDevice(snapshot, pick[0]);
     const same = pick[0] === s.device_id && pick[1] === s.agent;
-    const model = stepModel(picked?.agents[pick[1]], same ? s.model : null);
+    const model = forcedModel ?? stepModel(picked?.agents[pick[1]], same ? s.model : null);
     starts.push([sid, pick[0], pick[1], picked?.name ?? "", model]);
   }
 
@@ -1112,6 +1333,7 @@ async function advancePlan(deps: Deps, planId: string): Promise<void> {
   }
 
   for (const [sid, deviceId, agent, name, model] of starts) {
+    const localStep = steps.find((i) => i.id === sid);
     const p = await mutatePlan(deps.db, planId, (pl, st) => {
       const x = st.find((i) => i.id === sid);
       if (pl.status !== "running" || !x || x.status !== "pending") return false;
@@ -1120,6 +1342,7 @@ async function advancePlan(deps: Deps, planId: string): Promise<void> {
       x.agent = agent;
       x.device_name = name;
       x.model = model;
+      if (localStep?.tried?.length) x.tried = localStep.tried;
       x.task_id = null;
       x.attempts = (x.attempts ?? 0) + 1;
       x.started_at = nowIso();

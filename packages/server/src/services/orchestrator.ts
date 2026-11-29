@@ -8,11 +8,13 @@ import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
 import { withoutNul } from "../db/client";
 import { deviceTasks, machines } from "../db/pulled/schema";
+import { normalizeUuid } from "../http";
+import { pgToIso } from "../pytime";
 import { cleanSessionId, deviceOs } from "./agent-ids";
-import { markUsageLimit } from "./agent-limits";
+import { buildRecoveryHandoff, classifyAgentFailure, extractWorktreeFromEvents, findWaitingQuestion, markUsageLimit } from "./agent-limits";
 import { callChatCompletion, splitThinking, streamChatCompletion } from "./ai-provider";
 import { deliverTask } from "./device-dispatch";
-import { getCachedDeviceCapabilities, getDeviceEnvironmentSummary } from "./device-reports";
+import { getCachedDeviceCapabilities, getCachedDeviceQuotas, getDeviceEnvironmentSummary } from "./device-reports";
 import { HEARTBEAT_WRITE_EVERY_MS } from "./device-service";
 import {
   cleanGuardrailOutput,
@@ -31,33 +33,66 @@ import { normalizeDeviceName } from "./user-filter";
 import { seesAll } from "./visibility";
 import { wsManager } from "./ws-manager";
 
-const MAX_AGENT_ITERATIONS = 16;
+const MAX_AGENT_ITERATIONS = 24;
 const REPEAT_TOOL_LIMIT = 4;
+const TERMINAL_TASK_STATUSES = new Set(["succeeded", "failed", "cancelled", "timeout", "still_running"]);
+const AGENT_BINARY_MAP: Record<string, string> = {
+  antigravity: "agy",
+  claude_code: "claude",
+};
+
+/** Maps user/LLM-facing agent names (e.g. `antigravity`, `claude_code`, or custom ACP ids) to device executable ids. */
+export function resolveAgentBinary(raw?: string | null): string {
+  const key = (raw || "claude").trim().toLowerCase();
+  if (!key) return "claude";
+  return AGENT_BINARY_MAP[key] ?? key;
+}
 
 export const ORCHESTRATOR_SYSTEM_PROMPT = `你是用户的智能总控大脑（Memento Agent Orchestrator）。你可以：
 1) 检索用户的全量历史对话、笔记、项目蓝图、长期核心记忆与知识图谱；
-2) 在用户授权并在线的远程电脑上执行 shell 命令或调度本地 AI 编程代理（Claude Code / Codex / Antigravity / WorkBuddy）；
-3) 查询与维护待办、检查操作前规矩与踩坑记录。
+2) 查看全部在线设备、实时订阅额度与可用模型，在多台电脑上并发指挥任意本地编码代理（Claude Code / Codex / Antigravity / WorkBuddy / OpenCode / Gemini CLI / Cursor / Kiro / Copilot CLI 及自定义 ACP）或执行 shell 命令；
+3) 监控运行中的 Agent、回答审批/提问、强停卡死进程、诊断故障根因并自动切模型/换 Agent/换设备接力修复，必要时创建多步并行协作计划（Plan）；
+4) 查询与维护待办、检查操作前规矩与踩坑记录。
 
-核心行为准则：
-- 需要核查项目、历史记录、代码或文件时，主动调用相应工具查证事实，严禁凭记忆臆测或编造路径与结论。
-- 动手执行部署、迁移、删改数据等重要操作前，先检查规则与踩坑。
-- 回复始终简洁直接，先给结论再给依据；用纯文本列表 1), 2), 3) 组织要点，避免多余客套。`;
+核心编排与异常自愈准则：
+- 并发编排：多个互不阻塞的子任务先调 get_agent_quotas 避开无额度模型，再在同一轮并发调用多个 start_agent_task（改同一代码库时设 use_worktree=true 防止互相踩文件），随后调用 wait_tasks 聚合等待结果；大而长的多步任务可用 create_plan 托管。
+- 异常诊断与自愈闭环：任何 Agent 返回失败、超时、无响应或卡在审批时，先调用 diagnose_agent 定位根因：
+  1) 审批阻塞（approval_blocked）：操作安全且符合用户预期时直接用 reply_task 放行；高危操作暂停并请用户确认；
+  2) 额度耗尽（usage_limit）：按 diagnose_agent 建议优先同工具降级切可用 model，若整工具耗尽则切同设备其他 Agent 或其他在线设备，并传 recover_from_task_id 自动携带失败现场与工作树上下文接力；
+  3) 会话损坏（session_corrupted）：丢弃旧 session_id，传 recover_from_task_id 新开会话接力；
+  4) 进程超时/卡死：先 stop_task 释放进程，再用 recover_from_task_id 缩小任务粒度或更换 Agent 重试；
+  5) 登录失效/环境缺失/设备离线：必要时用 shell 检查日志与环境，或切换健康设备；无法代为完成的（如重新登录）明确告知根因与操作步骤。
+- 动手执行部署、迁移、删改数据等重要操作前，先检查规则与踩坑；必须核实结果生效后再汇报完成。
+- 回复始终简洁直接，先给结论再给依据；不用加粗符号，用纯文本列表 1), 2), 3) 组织要点。`;
 
 const DEVICE_TOOLS_SCHEMA: Record<string, unknown>[] = [
   {
     type: "function",
     function: {
       name: "list_devices",
-      description: "列出用户当前已绑定的所有电脑设备（含在线状态、支持的工具代理、工作目录与推荐亲和场景）。",
+      description: "列出用户当前已绑定的所有电脑设备（含在线状态、支持的工具与 ACP 代理、工作目录与推荐亲和场景）。",
       parameters: { type: "object", properties: {} },
     },
   },
   {
     type: "function",
     function: {
+      name: "get_agent_quotas",
+      description: "实时拉取并汇总所有在线设备上各 Agent（Claude/Codex/Antigravity/ACP）的剩余订阅额度、可用模型、受限模型与近期成功率。",
+      parameters: {
+        type: "object",
+        properties: {
+          device: { type: "string", description: "可选：只查看指定设备名或 device_id" },
+          refresh: { type: "boolean", description: "是否向在线设备请求最新实时额度，默认 true" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "run_on_device",
-      description: "在指定在线设备上执行 shell 命令，或派发给本地编程代理（claude / codex / antigravity / workbuddy）执行任务。",
+      description: "在指定在线设备上同步执行单条 shell 命令或单个本地编程代理（等待其完成后返回）。多个子任务需要并行时请优先用 start_agent_task + wait_tasks。",
       parameters: {
         type: "object",
         properties: {
@@ -65,12 +100,135 @@ const DEVICE_TOOLS_SCHEMA: Record<string, unknown>[] = [
           action: { type: "string", enum: ["shell", "agent"], description: "shell 执行命令；agent 启动本地编程代理" },
           command: { type: "string", description: "当 action=shell 时执行的命令" },
           prompt: { type: "string", description: "当 action=agent 时发给代理的指令" },
-          binary: { type: "string", description: "agent 引擎：claude / codex / antigravity / workbuddy，默认 claude" },
+          binary: { type: "string", description: "agent 引擎：claude / codex / antigravity / workbuddy / opencode / gemini / cursor / kiro / copilot 或自定义 ACP ID，默认 claude" },
+          model: { type: "string", description: "可选：指定模型 ID（从 get_agent_quotas 获取）" },
           cwd: { type: "string", description: "工作目录绝对路径" },
+          use_worktree: { type: "boolean", description: "可选：为本次任务开启独立 Git Worktree 隔离，避免污染主分支" },
+          permission_mode: { type: "string", enum: ["full", "auto_edits", "supervised", "auto"], description: "可选：权限模式，默认 full" },
           session_id: { type: "string", description: "可选：续接已有会话 ID" },
           timeout_seconds: { type: "integer", description: "超时时间（秒），默认 600" },
         },
         required: ["device", "action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "start_agent_task",
+      description: "异步派发一个 Agent 或 shell 任务到指定在线设备并立即返回 task_id（不阻塞）。可在同一轮并发调用多次同时启动多个 Agent，随后配合 wait_tasks 等待结果；支持传 recover_from_task_id 自动携带失败现场接力修复。",
+      parameters: {
+        type: "object",
+        properties: {
+          device: { type: "string", description: "目标设备名或 device_id" },
+          agent: { type: "string", description: "代理或 shell：claude / codex / antigravity / workbuddy / opencode / gemini / cursor / kiro / copilot / 自定义 ACP / shell" },
+          prompt: { type: "string", description: "发给代理的任务指令，或当 agent=shell 时执行的命令" },
+          cwd: { type: "string", description: "工作目录绝对路径（当传 recover_from_task_id 且省略 cwd 时自动继承前任工作目录/Worktree）" },
+          model: { type: "string", description: "可选：指定模型 ID" },
+          use_worktree: { type: "boolean", description: "并发修改同一代码库时强烈建议设为 true，自动创建独立 Git Worktree 防止文件冲突" },
+          permission_mode: { type: "string", enum: ["full", "auto_edits", "supervised", "auto"], description: "可选：权限模式，默认 full" },
+          session_id: { type: "string", description: "可选：续接已有会话 ID" },
+          recover_from_task_id: { type: "string", description: "可选：前一个失败/超时/额度耗尽的 task_id；传入后自动打包前任错误、产出与 Worktree 现场注入给新 Agent 接力" },
+          timeout_seconds: { type: "integer", description: "超时时间（秒），默认 agent 1800 / shell 300" },
+        },
+        required: ["device", "agent", "prompt"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "wait_tasks",
+      description: "同时等待一个或多个已启动的 task_id。任一任务遇到审批提问，或满足 mode（all 全部完成 / any 任一完成），或到达 wait_seconds 时立即返回各任务最新状态、报错诊断与尾部输出。",
+      parameters: {
+        type: "object",
+        properties: {
+          task_ids: { type: "array", items: { type: "string" }, description: "要等待的 task_id 列表" },
+          mode: { type: "string", enum: ["all", "any"], description: "all 等全部结束；any 任一结束即返回，默认 all" },
+          wait_seconds: { type: "integer", description: "最长等待秒数（1-600），默认 120" },
+        },
+        required: ["task_ids"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_tasks",
+      description: "查看近期或正在运行中的设备任务列表（含设备、Agent、状态、失败分类、是否卡在提问审批、已耗时），用于巡检卡死/失败任务。",
+      parameters: {
+        type: "object",
+        properties: {
+          device: { type: "string", description: "可选：按设备名过滤" },
+          status: { type: "string", description: "可选：running / failed / timeout / succeeded / queued" },
+          running_only: { type: "boolean", description: "可选：只看运行中/排队中的任务" },
+          limit: { type: "integer", description: "返回条数，默认 15，最大 50" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "reply_task",
+      description: "回复正在运行中任务的审批请求/提问（如 允许 / 拒绝 / 具体选项），或向运行中的 Agent 发送中途追问纠偏指令。",
+      parameters: {
+        type: "object",
+        properties: {
+          task_id: { type: "string", description: "目标 task_id" },
+          text: { type: "string", description: "回复内容或追问指令" },
+          question_id: { type: "string", description: "可选：具体问题 ID" },
+        },
+        required: ["task_id", "text"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "stop_task",
+      description: "强停正在运行/卡死的任务进程树，并自动级联取消它派出的所有子任务。",
+      parameters: {
+        type: "object",
+        properties: {
+          task_id: { type: "string", description: "目标 task_id" },
+        },
+        required: ["task_id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "diagnose_agent",
+      description: "诊断某个失败/超时/卡住的 task_id（或指定设备与 Agent）的异常根因：检查在线状态、实时额度与受限模型、错误分类（usage_limit/auth_expired/session_corrupted/approval_blocked/timeout 等），并返回按优先级排序的备用模型/Agent/设备恢复方案。",
+      parameters: {
+        type: "object",
+        properties: {
+          task_id: { type: "string", description: "可选：要诊断的具体 task_id" },
+          device: { type: "string", description: "可选：目标设备名或 device_id" },
+          agent: { type: "string", description: "可选：目标 Agent 名称" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "create_plan",
+      description: "创建一个带自动拆解、多机多 Agent 并行 DAG 调度、额度感知与失败自动换模型/换 Agent 重试的多步协作计划（Agent Plan）。适合需要长程自治执行的大型多模块任务。",
+      parameters: {
+        type: "object",
+        properties: {
+          goal: { type: "string", description: "清晰完整的总目标与验收要求" },
+          cwd: { type: "string", description: "可选：代码仓库绝对路径" },
+          source_device: { type: "string", description: "可选：代码所在源设备名" },
+          title: { type: "string", description: "可选：短标题" },
+          max_parallel: { type: "integer", description: "可选：最大并行步骤数（1-8），默认 4" },
+          review: { type: "boolean", description: "是否自动安排最后交叉复查步骤，默认 true" },
+          auto_start: { type: "boolean", description: "规划完是否自动开始执行，默认 true" },
+        },
+        required: ["goal"],
       },
     },
   },
@@ -147,6 +305,10 @@ export async function runOnDevice(
     timeoutSeconds?: number;
     systemPromptAppend?: string | null;
     model?: string | null;
+    worktree?: boolean;
+    isolatedWorktree?: boolean;
+    parentTaskId?: string | null;
+    delegationDepth?: number;
     signal?: AbortSignal;
     onEvent?: (ev: Record<string, unknown>) => void;
   },
@@ -164,8 +326,9 @@ export async function runOnDevice(
   }
 
   const deviceId = machine.collectorTokenHash || machine.name;
+  const resolvedBinary = opts.action === "agent" ? resolveAgentBinary(opts.binary) : undefined;
   const effectiveCwd = deviceCwd(machine.name, opts.cwd);
-  const cleanSid = cleanSessionId(opts.sessionId, opts.binary);
+  const cleanSid = cleanSessionId(opts.sessionId, resolvedBinary);
   let sysAppend = (opts.systemPromptAppend ?? "").trim();
   if (opts.action === "agent" && !cleanSid) {
     const envSummary =
@@ -179,13 +342,17 @@ export async function runOnDevice(
   const timeoutSec = Math.min(3600, Math.max(30, opts.timeoutSeconds ?? 600));
   const taskId = randomUUID();
   const payload: Record<string, unknown> = {
-    ...(opts.action === "shell" ? { command: opts.command || "" } : { prompt: opts.prompt || "", binary: opts.binary || "claude" }),
+    ...(opts.action === "shell" ? { command: opts.command || "" } : { prompt: opts.prompt || "", binary: resolvedBinary || "claude" }),
     ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
     ...(cleanSid ? { session_id: cleanSid } : {}),
     ...(opts.permissionMode ? { permission_mode: opts.permissionMode } : {}),
     ...(opts.conversationId ? { conversation_id: opts.conversationId } : {}),
     ...(sysAppend ? { system_prompt_append: sysAppend } : {}),
     ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.worktree ? { worktree: true } : {}),
+    ...(opts.isolatedWorktree ? { isolated_worktree: true } : {}),
+    ...(opts.parentTaskId ? { parent_task_id: opts.parentTaskId } : {}),
+    ...(typeof opts.delegationDepth === "number" ? { delegation_depth: opts.delegationDepth } : {}),
   };
 
   const nowIso = new Date().toISOString();
@@ -302,6 +469,386 @@ export async function runOnDevice(
   } finally {
     wsManager.unsubscribeTask(taskId);
   }
+}
+
+export async function startTaskOnDevice(
+  deps: Deps,
+  user: UserRow,
+  opts: {
+    device: string;
+    agent: string;
+    prompt: string;
+    cwd?: string | null;
+    model?: string | null;
+    useWorktree?: boolean;
+    permissionMode?: string | null;
+    sessionId?: string | null;
+    conversationId?: string | null;
+    recoverFromTaskId?: string | null;
+    timeoutSeconds?: number;
+    onEvent?: (ev: Record<string, unknown>) => void;
+  },
+): Promise<Record<string, unknown>> {
+  const { db, settings } = deps;
+  if (!settings.remoteExec) {
+    return { status: "failed", error: "远程执行未开启（MEMENTO_REMOTE_EXEC=0）" };
+  }
+  const machine = await resolveDeviceForUser(deps, user, opts.device);
+  if (!machine) return { status: "failed", error: `未找到设备「${opts.device}」` };
+
+  const agentNorm = (opts.agent || "claude").trim().toLowerCase();
+  const action: "shell" | "agent" = agentNorm === "shell" ? "shell" : "agent";
+  const resolvedBinary = action === "agent" ? resolveAgentBinary(agentNorm) : undefined;
+  let effectivePrompt = (opts.prompt || "").trim();
+  let inheritedCwd = opts.cwd ?? null;
+  let recoveredFrom: string | null = null;
+
+  if (opts.recoverFromTaskId) {
+    const prevUuid = normalizeUuid(opts.recoverFromTaskId);
+    if (prevUuid) {
+      const [prev] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, prevUuid)).limit(1);
+      if (prev && (seesAll(user, settings) || prev.userId === user.id)) {
+        recoveredFrom = String(prev.id);
+        const prevPl = prev.payload && typeof prev.payload === "object" && !Array.isArray(prev.payload) ? (prev.payload as Record<string, unknown>) : {};
+        if (!inheritedCwd) {
+          const prevWt = extractWorktreeFromEvents(prev.events);
+          inheritedCwd = prevWt?.path || (typeof prevPl.cwd === "string" ? prevPl.cwd : null);
+        }
+        if (action === "agent") {
+          const handoff = buildRecoveryHandoff(
+            {
+              id: String(prev.id),
+              action: prev.action,
+              status: prev.status,
+              error: prev.error,
+              stderr: prev.stderr,
+              stdout: prev.stdout,
+              payload: prevPl,
+              events: prev.events,
+            },
+            effectivePrompt,
+          );
+          effectivePrompt = handoff;
+        }
+      }
+    }
+  }
+
+  if (action === "shell") {
+    const [allowed, warning] = validateShellCommandAgainstIronRules(effectivePrompt, machine.name);
+    if (!allowed) return { status: "failed", error: warning || "命令被安全策略拦截" };
+  }
+
+  const deviceId = machine.collectorTokenHash || machine.name;
+  const effectiveCwd = deviceCwd(machine.name, inheritedCwd);
+  const cleanSid = cleanSessionId(opts.sessionId, resolvedBinary);
+  let sysAppend = "";
+  if (action === "agent" && !cleanSid) {
+    const envSummary =
+      getDeviceEnvironmentSummary(deviceId, user, settings) ??
+      getDeviceEnvironmentSummary(machine.name, user, settings);
+    if (envSummary) {
+      sysAppend = `【目标设备就绪环境指纹画像】\n${envSummary}`;
+    }
+  }
+  const timeoutSec = Math.min(7200, Math.max(30, opts.timeoutSeconds ?? (action === "shell" ? 300 : 1800)));
+  const taskId = randomUUID();
+  const payload: Record<string, unknown> = {
+    ...(action === "shell"
+      ? { command: effectivePrompt }
+      : {
+          prompt: effectivePrompt,
+          user_question: (opts.prompt || "").slice(0, 600),
+          title: (opts.prompt || "").split("\n")[0]!.slice(0, 60),
+          binary: resolvedBinary || "claude",
+        }),
+    ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+    ...(cleanSid ? { session_id: cleanSid } : {}),
+    ...(opts.permissionMode ? { permission_mode: opts.permissionMode } : {}),
+    ...(opts.conversationId ? { conversation_id: opts.conversationId } : {}),
+    ...(sysAppend ? { system_prompt_append: sysAppend } : {}),
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.useWorktree ? { worktree: true, isolated_worktree: true } : {}),
+    ...(recoveredFrom ? { recovered_from_task_id: recoveredFrom } : {}),
+  };
+
+  const nowIso = new Date().toISOString();
+  const [task] = await db
+    .insert(deviceTasks)
+    .values(
+      withoutNul({
+        id: taskId,
+        deviceId,
+        machineId: machine.id,
+        userId: user.id,
+        action,
+        payload,
+        status: "queued",
+        alerts: [],
+        events: [],
+        sessionId: cleanSid,
+        timeoutSeconds: timeoutSec,
+        createdAt: nowIso,
+      }),
+    )
+    .returning();
+
+  const { sent: delivered } = await deliverTask(db, task!, machine);
+  if (!delivered) {
+    return {
+      status: "failed",
+      task_id: taskId,
+      device_id: deviceId,
+      device_name: machine.name,
+      action,
+      ...(resolvedBinary ? { binary: resolvedBinary } : {}),
+      error: `设备「${machine.name}」当前离线或无法连接。`,
+    };
+  }
+  opts.onEvent?.({
+    type: "task_progress",
+    task_id: taskId,
+    device_id: deviceId,
+    device_name: machine.name,
+    action,
+    status: "running",
+  });
+  return {
+    status: "running",
+    task_id: taskId,
+    device_id: deviceId,
+    device_name: machine.name,
+    action,
+    ...(resolvedBinary ? { binary: resolvedBinary } : {}),
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+    ...(opts.useWorktree ? { worktree_requested: true } : {}),
+    ...(recoveredFrom ? { recovered_from_task_id: recoveredFrom } : {}),
+  };
+}
+
+function summarizeTaskRow(t: typeof deviceTasks.$inferSelect) {
+  const pl = t.payload && typeof t.payload === "object" && !Array.isArray(t.payload) ? (t.payload as Record<string, unknown>) : {};
+  const events = Array.isArray(t.events) ? t.events : [];
+  const waiting = findWaitingQuestion(events);
+  const worktree = extractWorktreeFromEvents(events);
+  const marked = markUsageLimit({
+    action: t.action,
+    status: t.status,
+    exit_code: t.exitCode,
+    error: t.error,
+    stderr: t.stderr,
+    events,
+  });
+  const diag = classifyAgentFailure(marked);
+  const createdMs = t.createdAt ? Date.parse(pgToIso(t.createdAt) || "") : Number.NaN;
+  const finishedMs = t.finishedAt ? Date.parse(pgToIso(t.finishedAt) || "") : Number.NaN;
+  const elapsedSec = Number.isFinite(createdMs) ? Math.max(0, Math.round(((Number.isFinite(finishedMs) ? finishedMs : Date.now()) - createdMs) / 1000)) : null;
+  const stdout = String(t.stdout || "").trim();
+  const stderr = String(t.stderr || "").trim();
+  return {
+    task_id: String(t.id),
+    device_id: t.deviceId,
+    action: t.action,
+    binary: typeof pl.binary === "string" ? pl.binary : t.action,
+    model: typeof pl.model === "string" ? pl.model : null,
+    cwd: typeof pl.cwd === "string" ? pl.cwd : null,
+    status: String(marked.status || t.status),
+    exit_code: t.exitCode,
+    session_id: t.sessionId,
+    elapsed_seconds: elapsedSec,
+    ...(typeof pl.parent_task_id === "string" && pl.parent_task_id ? { parent_task_id: pl.parent_task_id } : {}),
+    ...(worktree ? { worktree } : {}),
+    ...(waiting ? { waiting_question: waiting } : {}),
+    ...(marked.error ? { error: String(marked.error) } : {}),
+    ...(marked.error_type ? { error_type: String(marked.error_type) } : {}),
+    diagnosis: diag,
+    ...(stderr && diag.category !== "none" ? { stderr_tail: stderr.slice(-2000) } : {}),
+    ...(stdout ? { stdout_tail: stdout.slice(-3000) } : {}),
+  };
+}
+
+export async function waitForTasks(
+  deps: Deps,
+  user: UserRow,
+  opts: {
+    taskIds: string[];
+    mode?: "all" | "any";
+    waitSeconds?: number;
+    signal?: AbortSignal;
+    onEvent?: (ev: Record<string, unknown>) => void;
+  },
+): Promise<Record<string, unknown>> {
+  const { db, settings } = deps;
+  const validIds = [...new Set(opts.taskIds.map((id) => normalizeUuid(id)).filter((x): x is string => Boolean(x)))];
+  if (!validIds.length) return { error: "没有提供有效的 task_id", tasks: [] };
+
+  const mode = opts.mode === "any" ? "any" : "all";
+  const waitSec = Math.min(600, Math.max(1, opts.waitSeconds ?? 120));
+  const deadline = Date.now() + waitSec * 1000;
+
+  const loadRows = async () => {
+    const rows = await db.select().from(deviceTasks).where(inArray(deviceTasks.id, validIds));
+    return rows.filter((r) => seesAll(user, settings) || r.userId === user.id);
+  };
+
+  // Subscribe to live WS events while waiting so UI sees real-time progress across parallel agents
+  const subs = new Map<string, Awaited<ReturnType<typeof wsManager.subscribeTask>>>();
+  const liveQuestions = new Map<string, { id: string; question: string; options: string[] }>();
+  const finishedLive = new Set<string>();
+  const stopPumps: boolean[] = [false];
+
+  for (const tid of validIds) {
+    const q = await wsManager.subscribeTask(tid);
+    subs.set(tid, q);
+    void (async () => {
+      while (!stopPumps[0] && !opts.signal?.aborted) {
+        const ev = await q.get(1500);
+        if (!ev) continue;
+        const t = String(ev.type ?? "");
+        if (t === "task_event" && ev.event && typeof ev.event === "object") {
+          const inner = ev.event as Record<string, unknown>;
+          if (inner.kind === "question" && (inner.status === "waiting" || inner.status === undefined || inner.status === null)) {
+            const qObj = findWaitingQuestion([inner]);
+            if (qObj) liveQuestions.set(tid, qObj);
+          }
+          opts.onEvent?.({ type: "task_event", task_id: tid, event: inner });
+        } else if (t === "task_chunk") {
+          opts.onEvent?.({ type: "task_chunk", task_id: tid, stream: ev.stream ?? "stdout", text: ev.text ?? "" });
+        } else if (t === "task_progress") {
+          opts.onEvent?.({ type: "task_progress", task_id: tid, status: ev.status ?? "running" });
+        } else if (t === "task_alert") {
+          opts.onEvent?.({ type: "task_alert", task_id: tid, alert: ev.alert });
+        } else if (t === "task_finished" || t === "task_result") {
+          finishedLive.add(tid);
+          break;
+        }
+      }
+    })();
+  }
+
+  try {
+    for (;;) {
+      const rows = await loadRows();
+      const summaries = rows.map((r) => {
+        const s = summarizeTaskRow(r);
+        if (!s.waiting_question && liveQuestions.has(s.task_id) && !TERMINAL_TASK_STATUSES.has(s.status)) {
+          s.waiting_question = liveQuestions.get(s.task_id)!;
+          s.diagnosis = classifyAgentFailure({
+            action: r.action,
+            status: s.status,
+            events: [{ kind: "question", status: "waiting", ...s.waiting_question }],
+          });
+        }
+        return s;
+      });
+      const doneCount = summaries.filter((s) => TERMINAL_TASK_STATUSES.has(s.status) || finishedLive.has(s.task_id)).length;
+      const waitingCount = summaries.filter((s) => Boolean(s.waiting_question) && !TERMINAL_TASK_STATUSES.has(s.status)).length;
+      const ready =
+        opts.signal?.aborted ||
+        waitingCount > 0 ||
+        (mode === "any" && doneCount > 0) ||
+        (mode === "all" && summaries.length > 0 && doneCount >= summaries.length) ||
+        Date.now() >= deadline;
+      if (ready) {
+        return {
+          mode,
+          done_count: doneCount,
+          pending_count: Math.max(0, summaries.length - doneCount),
+          waiting_question_count: waitingCount,
+          timed_out_waiting: Date.now() >= deadline && doneCount < summaries.length && waitingCount === 0,
+          tasks: summaries,
+        };
+      }
+      await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(250, deadline - Date.now()))));
+    }
+  } finally {
+    stopPumps[0] = true;
+    for (const tid of subs.keys()) wsManager.unsubscribeTask(tid);
+  }
+}
+
+export async function diagnoseAgent(
+  deps: Deps,
+  user: UserRow,
+  opts: { taskId?: string | null; device?: string | null; agent?: string | null },
+): Promise<Record<string, unknown>> {
+  const { db, settings } = deps;
+  const planMod = await import("./plan-service");
+  const snapshot = await planMod.capabilitySnapshot(deps, user, true);
+
+  let taskSummary: ReturnType<typeof summarizeTaskRow> | null = null;
+  let targetDeviceId = opts.device ?? null;
+  let targetAgent = opts.agent ? opts.agent.trim().toLowerCase() : null;
+  let targetModel: string | null = null;
+  let failureCategory: string | null = null;
+
+  if (opts.taskId) {
+    const tid = normalizeUuid(opts.taskId);
+    if (!tid) return { error: `无效的 task_id：${opts.taskId}` };
+    const [row] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
+    if (!row || (!seesAll(user, settings) && row.userId !== user.id)) {
+      return { error: `未找到任务 ${opts.taskId}` };
+    }
+    taskSummary = summarizeTaskRow(row);
+    targetDeviceId = targetDeviceId || row.deviceId;
+    const bin = String(taskSummary.binary || "");
+    targetAgent = targetAgent || (bin === "agy" ? "antigravity" : bin.toLowerCase());
+    targetModel = taskSummary.model;
+    failureCategory = taskSummary.diagnosis.category;
+  }
+
+  const resolvedMachine = targetDeviceId ? await resolveDeviceForUser(deps, user, targetDeviceId) : null;
+  const resolvedDevId = resolvedMachine ? resolvedMachine.collectorTokenHash || resolvedMachine.name : targetDeviceId;
+  const wsOnline = resolvedDevId
+    ? wsManager.isOnline(resolvedDevId) || (resolvedMachine ? wsManager.isOnline(resolvedMachine.name) || wsManager.isOnline(resolvedMachine.id) : false)
+    : false;
+  const snapDev = snapshot.devices.find((d) => d.device_id === resolvedDevId || (resolvedMachine && d.name === resolvedMachine.name)) ?? null;
+  const agentInfo = targetAgent && snapDev ? snapDev.agents[targetAgent] ?? null : null;
+  const rawQuotas = resolvedDevId ? getCachedDeviceQuotas(resolvedDevId, user, settings) : null;
+
+  const recoveryCandidates = planMod.suggestRecoveryCandidates(snapshot, {
+    failedDeviceId: resolvedDevId,
+    failedAgent: targetAgent,
+    failedModel: targetModel,
+    failureCategory,
+    limit: 5,
+  });
+
+  // Also check recent active/failed tasks on that device if no specific taskId was provided
+  let recentTasks: ReturnType<typeof summarizeTaskRow>[] = [];
+  if (!taskSummary && resolvedDevId) {
+    const conds = [eq(deviceTasks.deviceId, resolvedDevId)];
+    if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));
+    const rows = await db.select().from(deviceTasks).where(and(...conds)).orderBy(desc(deviceTasks.createdAt)).limit(6);
+    recentTasks = rows.map(summarizeTaskRow);
+  }
+
+  return {
+    ...(taskSummary ? { task: taskSummary } : {}),
+    device_health: resolvedDevId
+      ? {
+          device_id: resolvedDevId,
+          device_name: resolvedMachine?.name || snapDev?.name || resolvedDevId,
+          ws_online: wsOnline,
+          in_capability_snapshot: Boolean(snapDev),
+          running_tasks: snapDev?.running ?? 0,
+          target_agent: targetAgent,
+          target_agent_status: agentInfo,
+          quota_updated_at: snapDev?.quota_at ?? rawQuotas?.updated_at ?? null,
+        }
+      : null,
+    online_devices_summary: snapshot.devices.map((d) => ({
+      device_id: d.device_id,
+      name: d.name,
+      running: d.running,
+      usable_agents: Object.entries(d.agents)
+        .filter(([, info]) => info.usable !== false)
+        .map(([a, info]) => ({ agent: a, model: info.model || "", remaining_percent: info.remaining_percent ?? null })),
+    })),
+    recovery_candidates: recoveryCandidates,
+    ...(recentTasks.length ? { recent_device_tasks: recentTasks } : {}),
+  };
 }
 
 export async function stopOrphanedAgentTasks(deps: Deps, userId: string, convId: string): Promise<string[]> {
@@ -564,6 +1111,185 @@ export async function* runAgentLoop(
           resultObj: { devices: list },
         };
       }
+      if (c.name === "get_agent_quotas") {
+        const planMod = await import("./plan-service");
+        const refresh = c.args.refresh !== false;
+        const snap = await planMod.capabilitySnapshot(deps, user, refresh);
+        const filterDev = typeof c.args.device === "string" ? c.args.device.trim().toLowerCase() : "";
+        const filteredDevices = filterDev
+          ? snap.devices.filter((d) => d.device_id.toLowerCase().includes(filterDev) || d.name.toLowerCase().includes(filterDev))
+          : snap.devices;
+        const resultObj = { devices: filteredDevices, stats: snap.stats };
+        return {
+          id: c.id,
+          name: c.name,
+          args: c.args,
+          output: JSON.stringify(resultObj, null, 2).slice(0, 12_000),
+          resultObj,
+        };
+      }
+      if (c.name === "start_agent_task") {
+        const res = await startTaskOnDevice(deps, user, {
+          device: String(c.args.device ?? c.args.device_id ?? ""),
+          agent: String(c.args.agent ?? c.args.binary ?? "claude"),
+          prompt: String(c.args.prompt ?? c.args.command ?? ""),
+          cwd: typeof c.args.cwd === "string" ? c.args.cwd : null,
+          model: typeof c.args.model === "string" ? c.args.model : null,
+          useWorktree: c.args.use_worktree === true,
+          permissionMode: typeof c.args.permission_mode === "string" ? c.args.permission_mode : null,
+          sessionId: typeof c.args.session_id === "string" ? c.args.session_id : null,
+          conversationId: opts.conversationId ?? null,
+          recoverFromTaskId: typeof c.args.recover_from_task_id === "string" ? c.args.recover_from_task_id : null,
+          timeoutSeconds: typeof c.args.timeout_seconds === "number" ? c.args.timeout_seconds : undefined,
+          onEvent: (rawEv) => {
+            onLive?.({ ...(rawEv as AgentLoopEvent), tool_call_id: c.id });
+          },
+        });
+        return {
+          id: c.id,
+          name: c.name,
+          args: c.args,
+          output: JSON.stringify(res, null, 2).slice(0, 8_000),
+          resultObj: res,
+          deviceName: typeof res.device_name === "string" ? res.device_name : undefined,
+        };
+      }
+      if (c.name === "wait_tasks") {
+        const rawIds = Array.isArray(c.args.task_ids) ? c.args.task_ids.map(String) : [];
+        const res = await waitForTasks(deps, user, {
+          taskIds: rawIds,
+          mode: c.args.mode === "any" ? "any" : "all",
+          waitSeconds: typeof c.args.wait_seconds === "number" ? c.args.wait_seconds : 120,
+          signal: opts.signal,
+          onEvent: (rawEv) => {
+            if (!onLive) return;
+            const rt = String(rawEv.type ?? "");
+            if (rt === "task_event" && rawEv.event && typeof rawEv.event === "object") {
+              const inner = rawEv.event as Record<string, unknown>;
+              if (inner.kind === "thinking" && typeof inner.text === "string" && inner.text) {
+                thinkingParts.push(inner.text);
+                onLive({ type: "thinking", text: inner.text });
+              }
+              onLive({ type: "task_event", task_id: rawEv.task_id, tool_call_id: c.id, event: inner });
+            } else if (rt === "task_chunk" || rt === "task_progress" || rt === "task_alert") {
+              onLive({ ...(rawEv as AgentLoopEvent), tool_call_id: c.id });
+            }
+          },
+        });
+        return {
+          id: c.id,
+          name: c.name,
+          args: c.args,
+          output: JSON.stringify(res, null, 2).slice(0, 12_000),
+          resultObj: res,
+        };
+      }
+      if (c.name === "list_tasks") {
+        const limit = Math.min(50, Math.max(1, typeof c.args.limit === "number" ? c.args.limit : 15));
+        const conds = [];
+        if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));
+        if (typeof c.args.device === "string" && c.args.device.trim()) {
+          const m = await resolveDeviceForUser(deps, user, c.args.device.trim());
+          if (m) conds.push(eq(deviceTasks.deviceId, m.collectorTokenHash || m.name));
+        }
+        if (c.args.running_only === true) {
+          conds.push(inArray(deviceTasks.status, ["queued", "running", "still_running", "pending", "dispatched"]));
+        } else if (typeof c.args.status === "string" && c.args.status.trim()) {
+          conds.push(eq(deviceTasks.status, c.args.status.trim()));
+        }
+        const rows = await db
+          .select()
+          .from(deviceTasks)
+          .where(conds.length ? and(...conds) : undefined)
+          .orderBy(desc(deviceTasks.createdAt))
+          .limit(limit);
+        const tasks = rows.map(summarizeTaskRow);
+        const resultObj = { count: tasks.length, tasks };
+        return {
+          id: c.id,
+          name: c.name,
+          args: c.args,
+          output: JSON.stringify(resultObj, null, 2).slice(0, 12_000),
+          resultObj,
+        };
+      }
+      if (c.name === "reply_task") {
+        const tid = normalizeUuid(String(c.args.task_id ?? ""));
+        if (!tid) {
+          const errObj = { ok: false, error: "无效的 task_id" };
+          return { id: c.id, name: c.name, args: c.args, output: JSON.stringify(errObj), resultObj: errObj };
+        }
+        const [task] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
+        if (!task || (!seesAll(user, settings) && task.userId !== user.id)) {
+          const errObj = { ok: false, error: `未找到任务 ${tid}` };
+          return { id: c.id, name: c.name, args: c.args, output: JSON.stringify(errObj), resultObj: errObj };
+        }
+        const textReply = String(c.args.text ?? "");
+        const qid = typeof c.args.question_id === "string" && c.args.question_id ? c.args.question_id : null;
+        const sent = await wsManager.sendInput(task.deviceId, String(task.id), textReply, qid);
+        const resultObj = { ok: sent, task_id: String(task.id), status: task.status };
+        return { id: c.id, name: c.name, args: c.args, output: JSON.stringify(resultObj), resultObj };
+      }
+      if (c.name === "stop_task") {
+        const tid = normalizeUuid(String(c.args.task_id ?? ""));
+        if (!tid) {
+          const errObj = { ok: false, error: "无效的 task_id" };
+          return { id: c.id, name: c.name, args: c.args, output: JSON.stringify(errObj), resultObj: errObj };
+        }
+        const [task] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
+        if (!task || (!seesAll(user, settings) && task.userId !== user.id)) {
+          const errObj = { ok: false, error: `未找到任务 ${tid}` };
+          return { id: c.id, name: c.name, args: c.args, output: JSON.stringify(errObj), resultObj: errObj };
+        }
+        await wsManager.sendCancel(task.deviceId, String(task.id));
+        if (!TERMINAL_TASK_STATUSES.has(task.status)) {
+          await db.update(deviceTasks).set({ status: "cancelled", error: "Cancelled by orchestrator", finishedAt: new Date().toISOString() }).where(eq(deviceTasks.id, tid));
+        }
+        const { cancelDescendantTasks } = await import("../routes/tasks");
+        const cancelledChildren = await cancelDescendantTasks(db, user, settings, String(task.id));
+        const resultObj = { ok: true, task_id: String(task.id), cancelled_children: cancelledChildren };
+        return { id: c.id, name: c.name, args: c.args, output: JSON.stringify(resultObj), resultObj };
+      }
+      if (c.name === "diagnose_agent") {
+        const res = await diagnoseAgent(deps, user, {
+          taskId: typeof c.args.task_id === "string" ? c.args.task_id : null,
+          device: typeof c.args.device === "string" ? c.args.device : null,
+          agent: typeof c.args.agent === "string" ? c.args.agent : null,
+        });
+        return {
+          id: c.id,
+          name: c.name,
+          args: c.args,
+          output: JSON.stringify(res, null, 2).slice(0, 12_000),
+          resultObj: res,
+        };
+      }
+      if (c.name === "create_plan") {
+        const goal = String(c.args.goal ?? "").trim();
+        if (!goal) {
+          const errObj = { error: "goal 不能为空" };
+          return { id: c.id, name: c.name, args: c.args, output: JSON.stringify(errObj), resultObj: errObj };
+        }
+        const planMod = await import("./plan-service");
+        const plan = await planMod.createPlan(deps, user, goal, {
+          cwd: typeof c.args.cwd === "string" ? c.args.cwd : null,
+          sourceDeviceId: typeof c.args.source_device === "string" ? c.args.source_device : null,
+          title: typeof c.args.title === "string" ? c.args.title : "",
+          autoStart: c.args.auto_start !== false,
+          options: {
+            review: c.args.review !== false,
+            ...(typeof c.args.max_parallel === "number" ? { max_parallel: Math.max(1, Math.min(8, Math.floor(c.args.max_parallel))) } : {}),
+          },
+        });
+        const out = planMod.planOut(plan);
+        return {
+          id: c.id,
+          name: c.name,
+          args: c.args,
+          output: JSON.stringify(out, null, 2).slice(0, 8_000),
+          resultObj: out,
+        };
+      }
       if (c.name === "run_on_device") {
         const res = await runOnDevice(deps, user, {
           device: String(c.args.device ?? c.args.device_id ?? ""),
@@ -571,6 +1297,10 @@ export async function* runAgentLoop(
           command: typeof c.args.command === "string" ? c.args.command : undefined,
           prompt: typeof c.args.prompt === "string" ? c.args.prompt : undefined,
           binary: typeof c.args.binary === "string" ? c.args.binary : undefined,
+          model: typeof c.args.model === "string" ? c.args.model : null,
+          worktree: c.args.use_worktree === true,
+          isolatedWorktree: c.args.use_worktree === true,
+          permissionMode: typeof c.args.permission_mode === "string" ? c.args.permission_mode : null,
           cwd: typeof c.args.cwd === "string" ? c.args.cwd : null,
           sessionId: typeof c.args.session_id === "string" ? c.args.session_id : null,
           conversationId: opts.conversationId ?? null,
@@ -591,7 +1321,9 @@ export async function* runAgentLoop(
             }
           },
         });
-        const forLlm: Record<string, unknown> = {};
+        const forLlm: Record<string, unknown> = { diagnosis: classifyAgentFailure(res) };
+        const wt = extractWorktreeFromEvents(res.events);
+        if (wt) forLlm.worktree = wt;
         for (const [k, v] of Object.entries(res)) {
           if (k !== "events") forLlm[k] = v;
         }
@@ -618,13 +1350,15 @@ export async function* runAgentLoop(
       };
     };
 
-    const allReadOnly = parsedCalls.every((c) => READ_ONLY_TOOL_NAMES.has(c.name));
+    const allConcurrentSafe = parsedCalls.every((c) => READ_ONLY_TOOL_NAMES.has(c.name) || c.name === "start_agent_task");
     const results: Awaited<ReturnType<typeof runOne>>[] = [];
-    if (allReadOnly) {
-      results.push(...(await Promise.all(parsedCalls.map((c) => runOne(c)))));
+    if (allConcurrentSafe) {
+      const bufferedEvents: AgentLoopEvent[] = [];
+      results.push(...(await Promise.all(parsedCalls.map((c) => runOne(c, (ev) => bufferedEvents.push(ev))))));
+      for (const ev of bufferedEvents) yield ev;
     } else {
       for (const c of parsedCalls) {
-        if (c.name === "run_on_device") {
+        if (c.name === "run_on_device" || c.name === "wait_tasks") {
           const liveQ: AgentLoopEvent[] = [];
           let wake: (() => void) | null = null;
           let done = false;

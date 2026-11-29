@@ -809,10 +809,11 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
     },
   );
 
-  // ---- running agents on the user's devices (for outside agents: a terminal Claude Code, Codex, ChatGPT) ----
+  // ---- running & orchestrating agents on the user's devices (for outside agents: Claude Code, Codex, Antigravity, ACP) ----
 
-  const AGENT_BINARIES: Record<string, string> = { antigravity: "agy" };
+  const AGENT_BINARIES: Record<string, string> = { antigravity: "agy", claude_code: "claude" };
   const TERMINAL = new Set(["succeeded", "failed", "cancelled", "timeout", "still_running"]);
+  const maxDelegationDepth = () => Math.max(1, Number(process.env.MEMENTO_MAX_DELEGATION_DEPTH || "2") || 2);
 
   async function resolveDevice(name: string): Promise<Json> {
     const list = await remote.get<Json[]>("/api/devices");
@@ -823,16 +824,32 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
     return hits.find((d) => s(d.name).toLowerCase() === q) ?? hits[0]!;
   }
 
-  /** A task as a short report: status, a question waiting for an answer, and the output's tail. */
+  function extractWorktree(t: Json): { branch?: string; path?: string } | null {
+    const wt = obj(t.worktree);
+    if (s(wt.branch) || s(wt.path)) return { branch: s(wt.branch) || undefined, path: s(wt.path) || undefined };
+    const ev = [...arr(t.events)].reverse().find((e) => e.kind === "worktree" && (s(e.branch) || s(e.path)));
+    if (!ev) return null;
+    return { branch: s(ev.branch) || undefined, path: s(ev.path) || undefined };
+  }
+
+  /** A task as a compact diagnostic report: status, waiting question, failure category, worktree, stderr & output tail. */
   function taskReport(t: Json): string {
     const events = arr(t.events);
     const waitingQ = [...events].reverse().find((e) => e.kind === "question" && (e.status === "waiting" || !e.status));
+    const pl = obj(t.payload);
     const out = s(t.stdout).trim();
+    const errOut = s(t.stderr).trim();
+    const wt = extractWorktree(t);
+    const failed = s(t.status) === "failed" || s(t.status) === "timeout" || Boolean(t.error);
+    const failureTag = [s(t.failure_category), s(t.error_type)].filter(Boolean).join(" / ");
     return [
-      `Task ${s(t.id)} on ${s(obj(t.payload).binary) || s(t.action)}: ${s(t.status)}${t.exit_code != null ? ` (exit ${s(t.exit_code)})` : ""}`,
+      `Task ${s(t.id)} on ${s(pl.binary) || s(t.action)}${s(pl.model) ? ` (${s(pl.model)})` : ""}: ${s(t.status)}${t.exit_code != null ? ` (exit ${s(t.exit_code)})` : ""}`,
       t.session_id ? `Session: ${s(t.session_id)}` : "",
+      wt ? `Worktree: ${wt.branch || "-"} (${wt.path || "-"})` : "",
       waitingQ ? `WAITING FOR AN ANSWER (question_id ${s(waitingQ.id)}): ${s(waitingQ.question)}${arr(waitingQ.options).length ? `\nOptions: ${arr(waitingQ.options).map((o) => s(o.label)).join(" | ")}` : ""}\nReply with task_reply.` : "",
+      failureTag ? `Failure category: ${failureTag}` : "",
       t.error ? `Error: ${s(t.error)}` : "",
+      failed && errOut ? `Stderr (last part):\n${errOut.length > 2000 ? `…${errOut.slice(-2000)}` : errOut}` : "",
       out ? `Output (last part):\n${out.length > 4000 ? `…${out.slice(-4000)}` : out}` : "",
     ].filter(Boolean).join("\n");
   }
@@ -840,14 +857,43 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
   server.registerTool(
     "device_list",
     {
-      description: "The user's devices Memento can run agents on: name, online, and the ACP agents installed there. Use a device's name with task_start.",
+      description: "The user's devices Memento can run agents on: name, online status, installed built-in & custom ACP agents, plus live subscription quotas and available/limited models when available. Use a device's name with task_start or plan_create.",
       inputSchema: {},
     },
     async () => {
       try {
-        const list = (await remote.get<Json[]>("/api/devices")).filter((d) => !d.is_archived);
+        const [rawList, capSnap] = await Promise.all([
+          remote.get<Json[]>("/api/devices"),
+          remote.get<Json>("/api/plans/capabilities").catch(() => null),
+        ]);
+        const list = rawList.filter((d) => !d.is_archived);
         if (!list.length) return text("No devices.");
-        return text(list.map((d) => `- ${s(d.name)} — ${d.online ? "online" : "offline"} — Memento ${s(d.collector_version) || "?"}${arr(d.acp_agents).length || (Array.isArray(d.acp_agents) && d.acp_agents.length) ? ` — ACP: ${(d.acp_agents as string[]).join(", ")}` : ""}`).join("\n"));
+        const capByDev = new Map<string, Json>();
+        for (const cd of arr(capSnap?.devices)) {
+          if (s(cd.device_id)) capByDev.set(s(cd.device_id), cd);
+          if (s(cd.name)) capByDev.set(s(cd.name).toLowerCase(), cd);
+        }
+        return text(
+          list
+            .map((d) => {
+              const base = `- ${s(d.name)} — ${d.online ? "online" : "offline"} — Memento ${s(d.collector_version) || "?"}${Array.isArray(d.acp_agents) && d.acp_agents.length ? ` — ACP: ${(d.acp_agents as string[]).join(", ")}` : ""}`;
+              const cap = capByDev.get(s(d.device_id)) ?? capByDev.get(s(d.name).toLowerCase());
+              const agentsObj = cap ? obj(cap.agents) : {};
+              const agentEntries = Object.entries(agentsObj);
+              if (!agentEntries.length) return base;
+              const details = agentEntries.map(([name, rawInfo]) => {
+                const info = obj(rawInfo);
+                const usable = info.usable !== false;
+                const rem = typeof info.remaining_percent === "number" ? `${info.remaining_percent}%` : "";
+                const model = s(info.model);
+                const limited = Array.isArray(info.limited) && info.limited.length ? `limited: ${(info.limited as string[]).slice(0, 4).join(",")}` : "";
+                const bits = [usable ? "ready" : "exhausted", rem, model, limited].filter(Boolean);
+                return `${name}(${bits.join(" · ")})`;
+              });
+              return `${base}\n  Agents & Quotas: ${details.join(" | ")}`;
+            })
+            .join("\n"),
+        );
       } catch (e) {
         return failed("Device list failed", e);
       }
@@ -858,33 +904,74 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
     "task_start",
     {
       description:
-        "Run a coding agent (or a shell command) on one of the user's devices, in a project folder there. Returns the task id at once; follow it with task_status (wait_seconds to block until it ends or asks something), answer with task_reply, stop with task_stop. Doesn't create a conversation in the Memento app.",
+        "Run any coding agent (claude, codex, antigravity, workbuddy, opencode, gemini, cursor, kiro, copilot, custom ACP agent id, or shell) on one of the user's devices. Returns the task id immediately so you can launch multiple agents in parallel and wait with task_status or task_wait_all. Pass use_worktree=true when running multiple agents on the same repository in parallel; pass recover_from_task_id to automatically hand off a failed task's error & worktree context to a replacement agent/model.",
       inputSchema: {
         device: z.string().describe("Device name (from device_list), or a unique prefix"),
         agent: z
-          .enum(["claude", "codex", "antigravity", "workbuddy", "opencode", "gemini", "cursor", "kiro", "copilot", "shell"])
-          .describe("Which agent runs it; shell runs `prompt` as a command"),
+          .string()
+          .min(1)
+          .describe("Which agent runs it: claude, codex, antigravity, workbuddy, opencode, gemini, cursor, kiro, copilot, any custom ACP agent id, or shell"),
         prompt: z.string().describe("The task for the agent, or the shell command"),
-        cwd: z.string().optional().describe("Project folder on that device (absolute path); the agent's default if omitted"),
+        cwd: z.string().optional().describe("Project folder on that device (absolute path); inherits failed task's worktree/cwd if recover_from_task_id is set"),
+        model: z.string().optional().describe("Specific model id (see device_list quotas/models)"),
+        use_worktree: z.boolean().optional().describe("Run inside an isolated Git Worktree so parallel agents on the same repo never overwrite each other"),
         permission_mode: z.enum(["full", "auto_edits", "supervised", "auto"]).optional().describe("When the agent must ask before acting (default full: never). Questions show up in task_status."),
         session_id: z.string().optional().describe("Continue this agent session (from an earlier task_status)"),
+        recover_from_task_id: z.string().optional().describe("Optional failed/timed-out task_id to inherit error diagnostics, output tail & worktree context from"),
         timeout_seconds: z.number().int().positive().optional().describe("Give up after this long (default 2 hours for agents, 60 s for shell)"),
       },
     },
-    async ({ device, agent, prompt, cwd, permission_mode, session_id, timeout_seconds }) => {
+    async ({ device, agent, prompt, cwd, model, use_worktree, permission_mode, session_id, recover_from_task_id, timeout_seconds }) => {
       try {
+        const parentTaskId = (process.env.MEMENTO_TASK_ID || "").trim();
+        const curDepth = Number.isFinite(Number(process.env.MEMENTO_DELEGATION_DEPTH)) ? Math.max(0, Math.floor(Number(process.env.MEMENTO_DELEGATION_DEPTH))) : 0;
+        const nextDepth = parentTaskId ? curDepth + 1 : curDepth;
+        if (parentTaskId && nextDepth > maxDelegationDepth()) {
+          return text(`Blocked: cross-agent delegation depth (${nextDepth}) exceeds limit (${maxDelegationDepth()}). Finish the work directly or report back to the parent task instead of nesting deeper.`);
+        }
+
         const dev = await resolveDevice(device);
-        const isShell = agent === "shell";
+        const normAgent = agent.trim().toLowerCase();
+        const isShell = normAgent === "shell";
+        let effectivePrompt = prompt;
+        let effectiveCwd = cwd;
+
+        if (recover_from_task_id && !isShell) {
+          const prev = await remote.get<Json>(`/api/tasks/${encodeURIComponent(recover_from_task_id)}`).catch(() => null);
+          if (prev) {
+            const prevPl = obj(prev.payload);
+            const prevWt = extractWorktree(prev);
+            if (!effectiveCwd) effectiveCwd = prevWt?.path || s(prevPl.cwd) || undefined;
+            const handoffLines = [
+              `【前任 Agent 异常接力上下文】前任任务 ${s(prev.id)} (${s(prevPl.binary) || s(prev.action)}${s(prevPl.model) ? ` / ${s(prevPl.model)}` : ""}) 状态 ${s(prev.status)}${s(prev.failure_category) ? ` [${s(prev.failure_category)}]` : ""}`,
+              prevWt ? `前任 Worktree：分支 ${prevWt.branch || "-"} · 路径 ${prevWt.path || "-"}` : "",
+              s(prev.error) ? `前任报错：${s(prev.error).slice(0, 600)}` : "",
+              s(prev.stderr) ? `前任 stderr 尾部：${s(prev.stderr).slice(-1000)}` : "",
+              s(prev.stdout) ? `前任已有产出尾部：${s(prev.stdout).slice(-1500)}` : "",
+              `接续任务指令：\n${prompt}`,
+            ].filter(Boolean);
+            effectivePrompt = handoffLines.join("\n\n");
+          }
+        }
+
         const payload: Json = isShell
-          ? { command: prompt, ...(cwd ? { cwd } : {}) }
+          ? {
+              command: effectivePrompt,
+              ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+              ...(parentTaskId ? { parent_task_id: parentTaskId, delegation_depth: nextDepth } : {}),
+            }
           : {
-              binary: AGENT_BINARIES[agent] ?? agent,
-              prompt,
+              binary: AGENT_BINARIES[normAgent] ?? normAgent,
+              prompt: effectivePrompt,
               user_question: prompt,
               title: prompt.split("\n")[0]!.slice(0, 60),
-              ...(cwd ? { cwd } : {}),
+              ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+              ...(model ? { model } : {}),
+              ...(use_worktree ? { worktree: true, isolated_worktree: true } : {}),
               ...(permission_mode && permission_mode !== "full" ? { permission_mode } : {}),
               ...(session_id ? { session_id } : {}),
+              ...(recover_from_task_id ? { recovered_from_task_id: recover_from_task_id } : {}),
+              ...(parentTaskId ? { parent_task_id: parentTaskId, delegation_depth: nextDepth } : {}),
             };
         const t = await remote.post<Json>(`/api/tasks/dispatch/${encodeURIComponent(s(dev.device_id) || s(dev.name))}`, {
           action: isShell ? "shell" : "agent",
@@ -901,7 +988,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
   server.registerTool(
     "task_status",
     {
-      description: "A task's status, a question it's waiting on (answer with task_reply) and the tail of its output. wait_seconds blocks until it finishes, asks something, or that many seconds pass (max 600).",
+      description: "A task's status, waiting question (answer with task_reply), failure category, worktree branch/path, stderr and output tail. wait_seconds blocks until it finishes, asks something, or that many seconds pass (max 600).",
       inputSchema: {
         task_id: z.string().describe("Task id from task_start"),
         wait_seconds: z.number().int().min(0).max(600).optional().describe("Wait up to this long for it to end or ask"),
@@ -918,6 +1005,79 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
         }
       } catch (e) {
         return failed("Task status failed", e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "task_wait_all",
+    {
+      description: "Wait for multiple parallel tasks started via task_start. Returns as soon as any task waits for an answer, or mode='all' (all finish) / mode='any' (first finishes) is satisfied, or wait_seconds expires.",
+      inputSchema: {
+        task_ids: z.array(z.string().min(1)).min(1).max(20).describe("Task ids to monitor together"),
+        mode: z.enum(["all", "any"]).optional().describe("'all' waits for every task to reach terminal state (default); 'any' returns on the first completion"),
+        wait_seconds: z.number().int().min(0).max(600).optional().describe("Max seconds to wait (default 120)"),
+      },
+    },
+    async ({ task_ids, mode, wait_seconds }) => {
+      try {
+        const ids = [...new Set(task_ids)];
+        const waitMode = mode ?? "all";
+        const deadline = Date.now() + (wait_seconds ?? 120) * 1000;
+        for (;;) {
+          const rows = await Promise.all(ids.map((id) => remote.get<Json>(`/api/tasks/${encodeURIComponent(id)}`)));
+          const done = rows.filter((t) => TERMINAL.has(s(t.status))).length;
+          const asking = rows.some((t) => !TERMINAL.has(s(t.status)) && arr(t.events).some((e) => e.kind === "question" && (e.status === "waiting" || !e.status)));
+          const ready = asking || (waitMode === "any" && done > 0) || (waitMode === "all" && done >= rows.length) || Date.now() >= deadline;
+          if (ready) {
+            return text(`# Tasks (${done}/${rows.length} finished${asking ? ", waiting for reply" : ""})\n\n${rows.map(taskReport).join("\n\n---\n\n")}`);
+          }
+          await new Promise((r) => setTimeout(r, Math.min(3000, Math.max(250, deadline - Date.now()))));
+        }
+      } catch (e) {
+        return failed("Task wait failed", e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "task_list",
+    {
+      description: "List recent or currently running agent/shell tasks across the user's devices to inspect progress, detect stuck/failed agents, or locate child tasks.",
+      inputSchema: {
+        device: z.string().optional().describe("Optional device name filter"),
+        status: z.string().optional().describe("Optional status filter: running, queued, failed, timeout, succeeded, cancelled"),
+        parent_task_id: z.string().optional().describe("Optional parent task id to list its child tasks"),
+        running_only: z.boolean().optional().describe("Only list queued/running tasks"),
+        limit: z.number().int().min(1).max(50).optional().describe("Max tasks to return (default 15)"),
+      },
+    },
+    async ({ device, status, parent_task_id, running_only, limit }) => {
+      try {
+        let deviceId: string | undefined;
+        if (device) {
+          const dev = await resolveDevice(device);
+          deviceId = s(dev.device_id) || s(dev.name);
+        }
+        const rows = await remote.get<Json[]>("/api/tasks", {
+          device_id: deviceId,
+          status: running_only ? undefined : status,
+          parent_task_id,
+          running_only: running_only ? "1" : undefined,
+          limit: limit ?? 15,
+        });
+        if (!rows.length) return text("No matching tasks.");
+        const lines = rows.map((t) => {
+          const pl = obj(t.payload);
+          const bin = s(pl.binary) || s(t.action);
+          const model = s(pl.model) ? ` (${s(pl.model)})` : "";
+          const title = s(pl.title) || s(pl.command) || s(pl.prompt);
+          const fail = s(t.failure_category) ? ` [${s(t.failure_category)}]` : "";
+          return `- ${s(t.id)} · ${bin}${model} · ${s(t.status)}${fail} · ${title.slice(0, 80)}${s(t.error) ? ` — ${s(t.error).slice(0, 120)}` : ""}`;
+        });
+        return text(`# Tasks (${rows.length})\n${lines.join("\n")}`);
+      } catch (e) {
+        return failed("Task list failed", e);
       }
     },
   );
@@ -945,15 +1105,94 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
   server.registerTool(
     "task_stop",
     {
-      description: "Stop a running task (and the agent's process tree on the device).",
+      description: "Stop a running task (and its agent process tree + any delegated child tasks on the user's devices).",
       inputSchema: { task_id: z.string().describe("Task id") },
     },
     async ({ task_id }) => {
       try {
-        await remote.post<Json>(`/api/tasks/${encodeURIComponent(task_id)}/cancel`, {});
-        return text("Stopping.");
+        const res = await remote.post<Json>(`/api/tasks/${encodeURIComponent(task_id)}/cancel`, {});
+        const kids = Array.isArray(res.cancelled_children) ? (res.cancelled_children as string[]) : [];
+        return text(kids.length ? `Stopping (also cancelled ${kids.length} child task(s): ${kids.join(", ")}).` : "Stopping.");
       } catch (e) {
         return failed("Task stop failed", e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "plan_create",
+    {
+      description: "Create a managed multi-agent collaborative plan (DAG) on Memento: automatically splits a large goal across devices & agents with quota-aware scheduling, model-fallback & cross-agent retry, and optional final review.",
+      inputSchema: {
+        goal: z.string().min(1).describe("Detailed goal and acceptance criteria"),
+        cwd: z.string().optional().describe("Project directory absolute path on source_device"),
+        source_device: z.string().optional().describe("Device name holding the repository"),
+        title: z.string().optional().describe("Short title for the plan"),
+        max_parallel: z.number().int().min(1).max(8).optional().describe("Max concurrent steps (default 4)"),
+        review: z.boolean().optional().describe("Add an automatic final cross-review step (default true)"),
+        auto_start: z.boolean().optional().describe("Start running immediately after planning (default true)"),
+      },
+    },
+    async ({ goal, cwd, source_device, title, max_parallel, review, auto_start }) => {
+      try {
+        let sourceDeviceId: string | undefined;
+        if (source_device) {
+          const dev = await resolveDevice(source_device);
+          sourceDeviceId = s(dev.device_id) || s(dev.name);
+        }
+        const plan = await remote.post<Json>("/api/plans", {
+          goal,
+          ...(cwd ? { cwd } : {}),
+          ...(sourceDeviceId ? { source_device_id: sourceDeviceId } : {}),
+          ...(title ? { title } : {}),
+          ...(max_parallel ? { max_parallel } : {}),
+          review: review !== false,
+          auto_start: auto_start !== false,
+        });
+        return text(`Created plan ${s(plan.id)} (${s(plan.status)}): ${s(plan.title) || goal.slice(0, 80)}\nTrack with plan_status(plan_id="${s(plan.id)}").`);
+      } catch (e) {
+        return failed("Plan create failed", e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "plan_status",
+    {
+      description: "Check a collaborative plan's steps, assigned devices/agents/models, retry history and summary; omit plan_id to list recent plans.",
+      inputSchema: {
+        plan_id: z.string().optional().describe("Specific plan UUID; omit to list recent plans"),
+        limit: z.number().int().min(1).max(30).optional().describe("Max plans when listing (default 10)"),
+      },
+    },
+    async ({ plan_id, limit }) => {
+      try {
+        if (!plan_id) {
+          const plans = await remote.get<Json[]>("/api/plans", { limit: limit ?? 10 });
+          if (!plans.length) return text("No plans.");
+          return text(
+            `# Plans (${plans.length})\n` +
+              plans.map((p) => `- ${s(p.id)} · ${s(p.status)} · ${s(p.title) || s(p.goal).slice(0, 60)}`).join("\n"),
+          );
+        }
+        const p = await remote.get<Json>(`/api/plans/${encodeURIComponent(plan_id)}`);
+        const steps = arr(p.steps).map((st) => {
+          const tries = arr(st.history).length;
+          return `- [${s(st.id)}] ${s(st.title)} — ${s(st.status)} — ${s(st.agent) || "?"}${s(st.model) ? ` (${s(st.model)})` : ""} @ ${s(st.device_name) || "?"}${tries ? ` (retries: ${tries})` : ""}${s(st.error) ? ` — Error: ${s(st.error).slice(0, 160)}` : ""}`;
+        });
+        return text(
+          [
+            `# Plan ${s(p.id)}: ${s(p.title) || s(p.goal).slice(0, 60)}`,
+            `Status: ${s(p.status)}`,
+            p.error ? `Error: ${s(p.error)}` : "",
+            steps.length ? `Steps:\n${steps.join("\n")}` : "",
+            p.summary ? `Summary:\n${s(p.summary)}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+        );
+      } catch (e) {
+        return failed("Plan status failed", e);
       }
     },
   );

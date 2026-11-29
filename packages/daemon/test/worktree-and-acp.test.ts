@@ -111,6 +111,16 @@ describe("Conversation-persistent Worktree & Custom ACP Registry", () => {
     expect(merged.cleaned).toBe(true);
     expect(existsSync(second.tree!.path)).toBe(false);
     expect(await readFile(join(repo, "feature.txt"), "utf8")).toBe("hello from worktree\n");
+
+    // Isolated per-task worktrees (omitting conversationId) let parallel sub-agents run on the same repo simultaneously
+    const isoA = await TaskWorktree.ensureForConversation(repo, { taskId: "subtask-aaaa1111", home });
+    const isoB = await TaskWorktree.ensureForConversation(repo, { taskId: "subtask-bbbb2222", home });
+    expect(isoA.tree).not.toBeNull();
+    expect(isoB.tree).not.toBeNull();
+    expect(isoA.tree!.path).not.toBe(isoB.tree!.path);
+    expect(isoA.tree!.branch).not.toBe(isoB.tree!.branch);
+    await TaskWorktree.cleanup({ repoRoot: isoA.tree!.repoRoot, worktreePath: isoA.tree!.path, branch: isoA.tree!.branch, deleteBranch: true });
+    await TaskWorktree.cleanup({ repoRoot: isoB.tree!.repoRoot, worktreePath: isoB.tree!.path, branch: isoB.tree!.branch, deleteBranch: true });
   });
 
   it("normalizes and merges custom ACP agents while rejecting reserved/invalid ids", () => {

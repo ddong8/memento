@@ -59,6 +59,9 @@ export const READ_ONLY_TOOL_NAMES = new Set([
   "list_plans",
   "fetch_url",
   "list_devices",
+  "get_agent_quotas",
+  "list_tasks",
+  "diagnose_agent",
 ]);
 
 export const KNOWLEDGE_TOOLS_SCHEMA: Record<string, unknown>[] = [

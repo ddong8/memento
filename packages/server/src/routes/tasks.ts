@@ -3,7 +3,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
 
-import { and, desc, eq, isNull, like, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -16,7 +16,7 @@ import { deviceTasks, machines, users } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { cleanSessionId, reportedSessionId } from "../services/agent-ids";
-import { markUsageLimit } from "../services/agent-limits";
+import { classifyAgentFailure, extractWorktreeFromEvents, markUsageLimit, usageLimitMessage } from "../services/agent-limits";
 import { addFollowup, noteSteer } from "../services/ask-followups";
 import { cluster } from "../services/cluster";
 import { deliverTask, type DeviceTaskRow } from "../services/device-dispatch";
@@ -32,6 +32,7 @@ import { wsManager } from "../services/ws-manager";
 export const EXEC_ACTIONS = new Set(["shell", "agent"]);
 export const MAX_OUTPUT_CHARS = 200_000;
 export const MAX_TASK_EVENTS = 800;
+export const MAX_DELEGATION_DEPTH = Math.max(1, Number(process.env.MEMENTO_MAX_DELEGATION_DEPTH || "2") || 2);
 export const LOST_TASK_MARGIN_SECONDS = 10;
 export const LOST_TASK_ERROR =
   "设备上的 Memento 在任务运行中重启了（升级或退出），这个任务的进程和它断开了，结果回不来。会话本身还在：重新发送，或说“继续”接着做。";
@@ -96,11 +97,24 @@ export function serializeTask(t: DeviceTaskRow, opts: { truncateOutput?: boolean
   let stdout = t.stdout;
   let stderr = t.stderr;
   let payload: unknown = t.payload;
+  const rawPayload = t.payload && typeof t.payload === "object" && !Array.isArray(t.payload) ? (t.payload as Record<string, unknown>) : null;
   if (opts.truncateOutput) {
     if (stdout && stdout.length > 2000) stdout = `${stdout.slice(0, 1000)}\n...[truncated]...\n${stdout.slice(-1000)}`;
     if (stderr && stderr.length > 2000) stderr = `${stderr.slice(0, 1000)}\n...[truncated]...\n${stderr.slice(-1000)}`;
     payload = listPayload(payload);
   }
+  const eventsArr = Array.isArray(t.events) ? t.events : [];
+  const limitHit = usageLimitMessage({ action: t.action, status: t.status, error: t.error, stderr: t.stderr });
+  const diag = classifyAgentFailure({
+    action: t.action,
+    status: t.status,
+    exit_code: t.exitCode,
+    error: t.error,
+    stderr: t.stderr,
+    events: eventsArr,
+    ...(limitHit ? { error_type: "usage_limit" } : {}),
+  });
+  const worktree = extractWorktreeFromEvents(eventsArr);
   return {
     id: String(t.id),
     device_id: t.deviceId,
@@ -111,14 +125,126 @@ export function serializeTask(t: DeviceTaskRow, opts: { truncateOutput?: boolean
     stdout,
     stderr,
     error: t.error,
+    ...(limitHit ? { error_type: "usage_limit" } : {}),
+    ...(diag.category !== "none" ? { failure_category: diag.category } : {}),
+    ...(worktree ? { worktree } : {}),
+    ...(typeof rawPayload?.parent_task_id === "string" && rawPayload.parent_task_id ? { parent_task_id: rawPayload.parent_task_id } : {}),
+    ...(typeof rawPayload?.delegation_depth === "number" ? { delegation_depth: rawPayload.delegation_depth } : {}),
     timeout_seconds: t.timeoutSeconds,
     created_at: pgToIso(t.createdAt),
     dispatched_at: pgToIso(t.dispatchedAt),
     finished_at: pgToIso(t.finishedAt),
     alerts: Array.isArray(t.alerts) ? t.alerts : [],
-    events: opts.includeEvents === false ? [] : Array.isArray(t.events) ? t.events : [],
+    events: opts.includeEvents === false ? [] : eventsArr,
     session_id: t.sessionId,
   };
+}
+
+/** Validates and computes parent/root/depth delegation metadata to prevent infinite agent recursion loops. */
+export async function resolveDelegationMeta(
+  db: Db,
+  user: UserRow,
+  settings: Settings,
+  payload: Record<string, unknown>,
+  maxDepth = MAX_DELEGATION_DEPTH,
+): Promise<{ parent_task_id?: string; root_task_id?: string; delegation_depth?: number }> {
+  const rawParent = typeof payload.parent_task_id === "string" ? payload.parent_task_id.trim() : "";
+  const claimedDepth = Number.isFinite(Number(payload.delegation_depth)) ? Math.max(0, Math.floor(Number(payload.delegation_depth))) : 0;
+
+  if (!rawParent) {
+    if (claimedDepth > maxDepth) {
+      throw new HttpError(400, `跨 Agent 嵌套委派深度超过上限（当前 ${claimedDepth}，最大允许 ${maxDepth} 层），已拦截以防止循环调用`);
+    }
+    return claimedDepth > 0 ? { delegation_depth: claimedDepth } : {};
+  }
+
+  const parentUuid = normalizeUuid(rawParent);
+  if (!parentUuid) {
+    if (claimedDepth + 1 > maxDepth) {
+      throw new HttpError(400, `跨 Agent 嵌套委派深度超过上限（最大允许 ${maxDepth} 层），已拦截以防止循环调用`);
+    }
+    return { parent_task_id: rawParent.slice(0, 128), delegation_depth: claimedDepth + 1 };
+  }
+
+  let curId: string | null = parentUuid;
+  let rootId: string = parentUuid;
+  let hops = 0;
+  let storedDepth: number | null = null;
+  const visited = new Set<string>();
+
+  while (curId && hops <= maxDepth + 4) {
+    const lookupId: string = curId;
+    if (visited.has(lookupId)) {
+      throw new HttpError(400, "检测到跨 Agent 委派祖先环路，已拒绝派发");
+    }
+    visited.add(lookupId);
+    const rows: { id: string; userId: string | null; payload: unknown }[] = await db
+      .select({ id: deviceTasks.id, userId: deviceTasks.userId, payload: deviceTasks.payload })
+      .from(deviceTasks)
+      .where(eq(deviceTasks.id, lookupId))
+      .limit(1);
+    const row = rows[0];
+    if (!row || (!seesAll(user, settings) && row.userId !== user.id)) break;
+    const pl: Record<string, unknown> = row.payload && typeof row.payload === "object" && !Array.isArray(row.payload) ? (row.payload as Record<string, unknown>) : {};
+    if (hops === 0 && typeof pl.delegation_depth === "number" && Number.isFinite(pl.delegation_depth)) {
+      storedDepth = Math.max(0, Math.floor(pl.delegation_depth));
+    }
+    if (typeof pl.root_task_id === "string" && pl.root_task_id) {
+      rootId = pl.root_task_id;
+    } else {
+      rootId = String(row.id);
+    }
+    const nextParent: string | null = typeof pl.parent_task_id === "string" ? normalizeUuid(pl.parent_task_id) : null;
+    hops += 1;
+    curId = nextParent;
+  }
+
+  const computedDepth = Math.max(hops, storedDepth !== null ? storedDepth + 1 : 0, claimedDepth > 0 ? claimedDepth : 1);
+  if (computedDepth > maxDepth) {
+    throw new HttpError(400, `跨 Agent 嵌套委派深度达到第 ${computedDepth} 层（最大允许 ${maxDepth} 层），已拦截以防止 Agent 互相递归调用`);
+  }
+  return {
+    parent_task_id: parentUuid,
+    root_task_id: rootId,
+    delegation_depth: computedDepth,
+  };
+}
+
+/** Recursively cancels all active child/descendant tasks spawned under `parentTaskId`. */
+export async function cancelDescendantTasks(db: Db, user: UserRow, settings: Settings, parentTaskId: string): Promise<string[]> {
+  const activeStatuses = ["queued", "running", "still_running", "pending", "dispatched"];
+  const cancelled: string[] = [];
+  const queue = [parentTaskId];
+  const seen = new Set<string>([parentTaskId]);
+  const nowIso = new Date().toISOString();
+
+  while (queue.length > 0 && cancelled.length < 100) {
+    const cur = queue.shift()!;
+    const conds = [
+      sql`(${deviceTasks.payload}->>'parent_task_id' = ${cur} OR ${deviceTasks.payload}->>'root_task_id' = ${cur})`,
+      inArray(deviceTasks.status, activeStatuses),
+    ];
+    if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));
+    const children = await db
+      .select({ id: deviceTasks.id, deviceId: deviceTasks.deviceId })
+      .from(deviceTasks)
+      .where(and(...conds))
+      .limit(50);
+
+    for (const ch of children) {
+      const cid = String(ch.id);
+      if (seen.has(cid)) continue;
+      seen.add(cid);
+      await wsManager.sendCancel(ch.deviceId, cid).catch(() => {});
+      await db
+        .update(deviceTasks)
+        .set({ status: "cancelled", error: "Parent task cancelled", finishedAt: nowIso })
+        .where(eq(deviceTasks.id, ch.id));
+      cancelled.push(cid);
+      queue.push(cid);
+    }
+  }
+  return cancelled;
 }
 
 async function noteTaskSession(db: Db, taskId: string, sessionId: string): Promise<void> {
@@ -450,6 +576,10 @@ taskRoutes.post("/dispatch/:device_id", async (c) => {
   const taskPayload: Record<string, unknown> =
     body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? { ...(body.payload as Record<string, unknown>) } : {};
 
+  // Server-enforced cross-agent delegation depth & loop guard
+  const delegationMeta = await resolveDelegationMeta(db, user, settings, taskPayload);
+  Object.assign(taskPayload, delegationMeta);
+
   if (action === "agent" && mindResonanceInjector) {
     try {
       const subProj = String(taskPayload.project_id ?? taskPayload.cwd ?? "");
@@ -498,12 +628,16 @@ taskRoutes.get("", async (c) => {
   const { db, settings } = c.var.deps;
   const deviceId = c.req.query("device_id");
   const status = c.req.query("status");
+  const parentTaskId = c.req.query("parent_task_id");
+  const runningOnly = c.req.query("running_only") === "1" || c.req.query("running_only") === "true";
   const limit = Math.min(queryInt(c, "limit", 50), 200);
 
   const conds = [];
   if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));
   if (deviceId) conds.push(eq(deviceTasks.deviceId, deviceId));
-  if (status) conds.push(eq(deviceTasks.status, status));
+  if (runningOnly) conds.push(inArray(deviceTasks.status, ["queued", "running", "still_running", "pending", "dispatched"]));
+  else if (status) conds.push(eq(deviceTasks.status, status));
+  if (parentTaskId) conds.push(sql`${deviceTasks.payload}->>'parent_task_id' = ${parentTaskId}`);
 
   const rows = await db
     .select({
@@ -554,7 +688,8 @@ taskRoutes.post("/:task_id/cancel", async (c) => {
     throw new HttpError(404, "Not Found");
   }
   if (["succeeded", "failed", "timeout", "cancelled"].includes(task.status)) {
-    return c.json(serializeTask(task));
+    const cancelledChildren = await cancelDescendantTasks(c.var.deps.db, user, c.var.deps.settings, String(task.id));
+    return c.json({ ...serializeTask(task), ...(cancelledChildren.length ? { cancelled_children: cancelledChildren } : {}) });
   }
   await wsManager.sendCancel(task.deviceId, String(task.id));
   const [updated] = await c.var.deps.db
@@ -562,7 +697,8 @@ taskRoutes.post("/:task_id/cancel", async (c) => {
     .set({ status: "cancelled", finishedAt: new Date().toISOString() })
     .where(eq(deviceTasks.id, tid))
     .returning();
-  return c.json(serializeTask(updated ?? task));
+  const cancelledChildren = await cancelDescendantTasks(c.var.deps.db, user, c.var.deps.settings, String(task.id));
+  return c.json({ ...serializeTask(updated ?? task), ...(cancelledChildren.length ? { cancelled_children: cancelledChildren } : {}) });
 });
 
 taskRoutes.post("/:task_id/input", async (c) => {

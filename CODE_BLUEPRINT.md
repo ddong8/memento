@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `eac5498a` · Updated: `2026-12-03`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7865014e` · Updated: `2026-12-03`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `833ac51e` (2026-12-03): feat(standalone): 单机模式手机配对二维码一步可达，手机登录页可直接扫码
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 78（✅ 78 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-LLM-IN-PROFILE`, `S-CLIENT-VERSION`, `T-PLAN`
+- 最近改动 (Latest): `7865014e` (2026-12-03): chore(mobile): iOS 构建号升到 25（1.0.176 已传 TestFlight）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 79（✅ 79 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-LLM-IN-PROFILE`, `S-CLIENT-VERSION`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L322 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L321 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `7865014e` (2026-12-03): chore(mobile): iOS 构建号升到 25（1.0.176 已传 TestFlight）
 - `833ac51e` (2026-12-03): feat(standalone): 单机模式手机配对二维码一步可达，手机登录页可直接扫码
 - `114c7551` (2026-11-29): chore(release): 发布 v1.0.175
 - `84bd30f2` (2026-11-29): feat(orchestrator,mcp,plans,daemon): 升级 AI 编排并发指挥与异常自愈、Plan 全量 ACP 切模型重试及 MCP 跨 Agent 安全互编排
 - `a1a51cdc` (2026-11-29): chore(release): 发布 v1.0.174 与 iOS TestFlight Build 24
 - `b19f619d` (2026-11-29): fix(server-ts): 预览 Design Mode 仅注入完整 HTML 文档，不污染局部 HTML 片段
-- `619329f9` (2026-11-29): feat(ask,daemon,server-ts,desktop,mobile): 补齐会话级 Worktree、线程内无缝切模型与联动 Rewind、PR/CI 一键修复、分屏 Diff、Design 拾取及桌面抓窗
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,14 +312,13 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 78（✅ 78 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 79（✅ 79 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `833ac51e` feat(standalone): 单机模式手机配对二维码一步可达，手机登录页可直接扫码 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-LLM-IN-PROFILE`, `S-CLIENT-VERSION`
 - `114c7551` chore(release): 发布 v1.0.175 → `R-APP-NAME`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
-- `84bd30f2` feat(orchestrator,mcp,plans,daemon): 升级 AI 编排并发指挥与异常自愈、Plan 全量 ACP 切模型重试及 MCP 跨  → `T-PLAN`, `F-PLAN`, `F-CLIENT-UPGRADE`, `R-AGY-WORKDIR`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-NO-RETRY`, `R-PLAN-QUOTA-GATE`, `R-DEVICE-ENV-PROFILE`, `S-QUOTA`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

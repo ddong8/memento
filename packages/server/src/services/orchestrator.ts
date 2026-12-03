@@ -265,15 +265,41 @@ export async function listUserDevices(deps: Deps, user: UserRow, queryHint = "")
   return enrichDeviceListing(rawList, scen);
 }
 
-export async function resolveDeviceForUser(deps: Deps, user: UserRow, target: string) {
+/** Device ids the page sends for "no particular device": the server picks one (pickAutoDevice). */
+export const AUTO_DEVICE_IDS = new Set(["", "auto", "ask_only", "all"]);
+
+/**
+ * "Auto" means: run it on the user's device that can take it now. A device with a live task socket first,
+ * then the most recent heartbeat. The Python server did this (_select_affinity_machine); the TS port looked
+ * "auto" up as a device name, so every auto run failed at once as 设备离线, and a fresh 单机模式 page always
+ * starts on auto (its localStorage is empty) — "单机版发送对话，对应的agent没有响应" (2026-12-03).
+ */
+export function pickAutoDevice<M extends { id: string; name: string; collectorTokenHash: string; lastHeartbeat: string | null; mergedInto?: string | null }>(
+  rows: M[],
+  connected: (alias: string) => boolean = (a) => wsManager.hasDevice(a),
+): M | null {
+  const live = (m: M) => [m.collectorTokenHash, m.name, normalizeDeviceName(m.name), String(m.id)].some((a) => Boolean(a) && connected(a));
+  const beat = (m: M) => Date.parse(pgToIso(m.lastHeartbeat) ?? "") || 0;
+  const ranked = rows.filter((m) => !m.mergedInto).sort((a, b) => Number(live(b)) - Number(live(a)) || beat(b) - beat(a));
+  return ranked[0] ?? null;
+}
+
+export async function resolveDeviceForUser(deps: Deps, user: UserRow, target: string, opts: { pickAuto?: boolean } = {}) {
   const { db, settings } = deps;
   const rows = seesAll(user, settings)
     ? await db.select().from(machines).where(eq(machines.isArchived, false))
     : await db.select().from(machines).where(and(eq(machines.userId, user.id), eq(machines.isArchived, false)));
-  const norm = normalizeDeviceName(target);
+  const raw = (target ?? "").trim();
+  if (AUTO_DEVICE_IDS.has(raw)) {
+    if (opts.pickAuto === false) return null;
+    // An admin sees everyone's devices; auto still means one of their own when they have any
+    const own = rows.filter((m) => m.userId === user.id);
+    return pickAutoDevice(own.length ? own : rows);
+  }
+  const norm = normalizeDeviceName(raw);
   return (
-    rows.find((m) => m.id === target || m.collectorTokenHash === target || m.name === target || normalizeDeviceName(m.name) === norm) ??
-    rows.find((m) => m.name.toLowerCase().includes(target.toLowerCase())) ??
+    rows.find((m) => m.id === raw || m.collectorTokenHash === raw || m.name === raw || normalizeDeviceName(m.name) === norm) ??
+    rows.find((m) => m.name.toLowerCase().includes(raw.toLowerCase())) ??
     null
   );
 }
@@ -1189,7 +1215,7 @@ export async function* runAgentLoop(
         const conds = [];
         if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));
         if (typeof c.args.device === "string" && c.args.device.trim()) {
-          const m = await resolveDeviceForUser(deps, user, c.args.device.trim());
+          const m = await resolveDeviceForUser(deps, user, c.args.device.trim(), { pickAuto: false });
           if (m) conds.push(eq(deviceTasks.deviceId, m.collectorTokenHash || m.name));
         }
         if (c.args.running_only === true) {

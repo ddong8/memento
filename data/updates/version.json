@@ -1,25 +1,25 @@
 {
-  "version": "1.0.175",
-  "title": "Memento v1.0.175",
+  "version": "1.0.176",
+  "title": "Memento v1.0.176",
   "release_notes": "1. 单机模式连接手机更顺手：电脑端用户菜单和个人设置里新增「连接手机 App」，一点就弹出配对二维码，不用再进切换服务器里找；Docker 单机模式的托盘菜单也有这个入口\n2. 手机 App 登录页「电脑直连」新增「扫码连接电脑」，直接用 App 相机扫电脑上的二维码完成配对和登录，安卓手机不再受系统相机打不开链接的限制",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.175-win-x64.zip",
-      "size": 225259153,
-      "sha256": "f8a6c908cba61ae6843f2da26018757f518fec2fa529eaa4d883f36fed64240f",
-      "sha512": "DSEKOtxVHCt9BvxJiFUscxLe1VqroQFUcRfGw7nsebb01lrhr3HMB+QGFXQq6IRwgeNwAAT57O5uoObkNZTaHw=="
+      "asset_name": "Memento-1.0.176-win-x64.zip",
+      "size": 225264491,
+      "sha256": "582163a75e9264931d7dce40deef7ab08e26f5f27d5f8705bbe5ca94a0def512",
+      "sha512": "koRaLezJx/RrBmc4a02WUW3Gd40P/RIcLD5HBlg3PVebpJh8BO1SdcQ7f6MLu+kq46d62u50iuPCWYaebUsimg=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.175-mac-arm64.zip",
-      "size": 220191456,
-      "sha256": "be53102870ccdb9f000f158347d565e876eca0c97686310e55ebd9f54f2b8791",
-      "sha512": "gGfsexwuIxsUPGKccmD2hEEo1LZe3W8vKH5GH51f4h/uJGQkQmxM4eca5bO43SHN211HvKmF7UcXSuqSnMngSQ=="
+      "asset_name": "Memento-1.0.176-mac-arm64.zip",
+      "size": 220197165,
+      "sha256": "921af2034a1d7b08a146f222a6b58cc8a0b68ffd1ee672b5bb5b462a8efeeea7",
+      "sha512": "+0EXjzdO38LnfY/n8x1EwgHdAdxrLeSZNsmSmora+VG0lQPXCZzi3M153hrf48KXSTnqwRECCSD3wK4piVK++g=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.175-linux-x64.tar.gz",
-      "size": 193061045,
-      "sha256": "eac9b699f5b3e568a1919e556607394c9cf7e5e485651bc614ff4ebf9b711bf7",
-      "sha512": "js7SmG2qk3SWVnwjLpJhtEI84Jo2pt2s42fE75HZL3dLQ86UR3z9t2+55bMB8y1xaufVJo0P6QIWOATiACHxkw=="
+      "asset_name": "Memento-1.0.176-linux-x64.tar.gz",
+      "size": 193048713,
+      "sha256": "203ba682f1ab3525e40129ee3b2fb64ae5c3e4397be67f8d5ee291ad23904759",
+      "sha512": "Hgb51skk7fVLkE0TaFSwNiqGFt6V4Ffm8f9nnKBPaaR0kVJxLC0tFVaAKcycEqsa6rIrAm9YtkT6Xf12OxQiDA=="
     }
   }
 }

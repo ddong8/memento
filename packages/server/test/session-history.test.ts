@@ -82,3 +82,29 @@ describe("images for an agent on a device", () => {
     expect(out).toEqual({ data: [], names: [], paths: [], note: "" });
   });
 });
+
+describe("the same question twice", () => {
+  it("keeps one question with the real reply when a stopped run and the session's copy both landed", () => {
+    const stored: TimelineTurn[] = [
+      { role: "user", content: "还有memento切换到单机版后，单机版发送对话，对应的agent没有响应", created_at: "2026-12-03T09:11:05.992Z", task_id: "a218" },
+      { role: "assistant", content: "⏹ 任务已被用户停止。", created_at: "2026-12-03T10:22:23.790Z", task_id: "a218" },
+      { role: "user", content: "还有memento切换到单机版后，单机版发送对话，对应的agent没有响应", created_at: "2026-12-03T09:11:06.580Z", line_number: 6870 },
+      { role: "assistant", content: "根因：单机网页默认设备是自动……", created_at: "2026-12-03T09:22:38.271Z", line_number: 6871 },
+      { role: "user", content: "下一句", created_at: "2026-12-03T10:17:20Z" },
+    ];
+    const { turns, changed } = normalizeTimeline(stored);
+    expect(changed).toBe(true);
+    expect(turns.map((t) => t.content)).toEqual(["还有memento切换到单机版后，单机版发送对话，对应的agent没有响应", "根因：单机网页默认设备是自动……", "下一句"]);
+    expect(turns[0]).toMatchObject({ task_id: "a218", line_number: 6870 });
+  });
+
+  it("the same words asked again much later are two questions", () => {
+    const stored: TimelineTurn[] = [
+      { role: "user", content: "继续", created_at: "2026-12-03T09:00:00Z" },
+      { role: "assistant", content: "好" },
+      { role: "user", content: "继续", created_at: "2026-12-03T10:00:00Z" },
+      { role: "assistant", content: "好的" },
+    ];
+    expect(normalizeTimeline(stored).changed).toBe(false);
+  });
+});

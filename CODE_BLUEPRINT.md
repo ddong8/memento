@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `33c87efb` · Updated: `2026-12-03`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b1b5304f` · Updated: `2026-12-03`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `57f66d29` (2026-12-03): fix(desktop): 从单机模式切回服务器后本机设备离线，守护进程自动跟随当前服务器
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 82（✅ 82 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `F-BLUEPRINT`, `R-DEVICE-LIVE-STATUS`
+- 最近改动 (Latest): `ab3b262c` (2026-12-03): fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 82（✅ 82 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L321 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L322 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -264,15 +264,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`packages/server/src/app.ts`](packages/server/src/app.ts) (12 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (11 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`docs/ts-server-migration.md`](docs/ts-server-migration.md) (10 commits)
 - [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (10 commits)
 - [`packages/server/src/main.ts`](packages/server/src/main.ts) (10 commits)
 - [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) (9 commits)
-- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
 - [`packages/server/src/config.ts`](packages/server/src/config.ts) (7 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
 - [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (6 commits)
+- [`apps/desktop/scripts/build.mjs`](apps/desktop/scripts/build.mjs) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `ab3b262c` (2026-12-03): fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体
 - `57f66d29` (2026-12-03): fix(desktop): 从单机模式切回服务器后本机设备离线，守护进程自动跟随当前服务器
 - `2bee9263` (2026-12-03): fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线
 - `d822623d` (2026-12-03): fix(server): 已在某台设备上跑过的对话再选「自动」时留在原设备
 - `a289bba9` (2026-12-03): fix(server): 对话设备为「自动」时由服务端挑选在线设备，修复单机模式发送后智能体无响应
 - `7865014e` (2026-12-03): chore(mobile): iOS 构建号升到 25（1.0.176 已传 TestFlight）
-- `833ac51e` (2026-12-03): feat(standalone): 单机模式手机配对二维码一步可达，手机登录页可直接扫码
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,6 +317,7 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `ab3b262c` fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体 → `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`
 - `57f66d29` fix(desktop): 从单机模式切回服务器后本机设备离线，守护进程自动跟随当前服务器 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 - `2bee9263` fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线 → `F-BLUEPRINT`, `R-APP-NAME`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 

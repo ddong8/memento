@@ -58,8 +58,9 @@ const BINARY_OF_TOOL: Record<string, string> = {
 };
 
 // 3: compaction summaries dropped and late-arriving older turns put back in time order (normalizeTimeline);
-// bumping it makes every conversation re-merge, which repairs the ones already stored that way.
-const TIMELINE_FMT_VERSION = 3;
+// bumping it makes every conversation re-merge, which repairs the ones already stored that way. 4: the same
+// question stored twice (a stopped run plus the session copy) folds into one.
+const TIMELINE_FMT_VERSION = 4;
 
 const TOOL_DETAIL_KEYS = [
   "command",
@@ -501,7 +502,44 @@ export function normalizeTimeline(turns: TimelineTurn[]): { turns: TimelineTurn[
   }
   const sorted = [...groups].sort((a, b) => a.ms - b.ms || a.idx - b.idx);
   if (sorted.some((g, i) => g !== groups[i])) changed = true;
-  return { turns: changed ? sorted.flatMap((g) => g.turns) : turns, changed };
+  // The same question twice: the run memento started for a message that went into the agent's turn instead
+  // (stopped, "⏹ 任务已被用户停止") and the session's own copy with the real reply (the user, 2026-12-03: "回复收到了两次")
+  const deduped: typeof sorted = [];
+  for (const g of sorted) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && sameQuestion(prev, g)) {
+      deduped[deduped.length - 1] = combineGroups(prev, g);
+      changed = true;
+      continue;
+    }
+    deduped.push(g);
+  }
+  return { turns: changed ? deduped.flatMap((g) => g.turns) : turns, changed };
+}
+
+const STOPPED_REPLY_RE = /^\s*⏹/;
+
+function sameQuestion(a: { ms: number; turns: TimelineTurn[] }, b: { ms: number; turns: TimelineTurn[] }): boolean {
+  const ua = a.turns[0];
+  const ub = b.turns[0];
+  if (ua?.role !== "user" || ub?.role !== "user") return false;
+  const key = normKey(String(ua.content ?? ""));
+  if (!key || key !== normKey(String(ub.content ?? ""))) return false;
+  return Number.isFinite(a.ms) && Number.isFinite(b.ms) && Math.abs(a.ms - b.ms) <= MERGE_MATCH_WINDOW_MS;
+}
+
+/** One question with the fuller of the two replies; ids either copy had are kept. */
+function combineGroups(a: { ms: number; idx: number; turns: TimelineTurn[] }, b: { ms: number; idx: number; turns: TimelineTurn[] }) {
+  const [ua, ...ra] = a.turns;
+  const [ub, ...rb] = b.turns;
+  const user: TimelineTurn = { ...ub!, ...ua!, line_number: ua!.line_number ?? ub!.line_number, task_id: ua!.task_id ?? ub!.task_id, images: ua!.images ?? ub!.images };
+  const worth = (rs: TimelineTurn[]) => rs.filter((r) => !STOPPED_REPLY_RE.test(String(r.content ?? ""))).reduce((n, r) => n + String(r.content ?? "").length + turnStepCount(r) * 50, 0);
+  const replies = worth(rb) > worth(ra) ? rb : ra;
+  const other = replies === ra ? rb : ra;
+  if (replies[0] && other[0]) {
+    replies[0] = { ...replies[0], task_id: replies[0].task_id ?? other[0].task_id, duration_ms: replies[0].duration_ms ?? other[0].duration_ms };
+  }
+  return { ms: Math.min(a.ms, b.ms), idx: a.idx, turns: [user, ...replies] };
 }
 
 export async function syncConversation(

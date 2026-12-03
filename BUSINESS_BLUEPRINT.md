@@ -433,9 +433,9 @@
 
 ### R-SESSION-HISTORY 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到
 - 来源: 用户 2026-12-03「会话的历史消息显示不正常」「我带了截图啊」
-- 说明: Claude Code 压缩上下文后的英文摘要不是用户说的话，不进对话；合并会话时对不上的旧消息原来一律追加到末尾，现在每条用户消息连同它后面的回复按时间排回原位（时间线格式升到 3，已有对话打开时自动重整，改前备份在 ask_conversations_turns_bak_20261203）。发给设备的图片是图片数据本身加文件名（存储里的路径先读回来），提问前写明图片在设备上的路径；任务列表和详情里图片数据换成占位。
+- 说明: Claude Code 压缩上下文后的英文摘要不是用户说的话，不进对话；合并会话时对不上的旧消息原来一律追加到末尾，现在每条用户消息连同它后面的回复按时间排回原位；同一句话 10 分钟内出现两次（Memento 为插进运行中的追问单独建的「已停止」运行，加上会话自己的那份）合成一条、保留完整回复（时间线格式升到 4，已有对话打开时自动重整，改前备份在 ask_conversations_turns_bak_20261203）。发给设备的图片是图片数据本身加文件名（存储里的路径先读回来），提问前写明图片在设备上的路径；任务列表和详情里图片数据换成占位。
 - 代码: `packages/server/src/services/session-timeline.ts#normalizeTimeline`, `packages/server/src/services/session-timeline.ts#foldExchange`, `packages/server/src/services/chat-images.ts#prepareAgentImages`, `packages/server/src/services/ask-stream.ts`, `packages/server/src/routes/tasks.ts#serializeTask`
-- 测试: `packages/server/test/session-history.test.ts#doesn't turn Claude Code's compaction summary into a user message`, `packages/server/test/session-history.test.ts#drops stored summaries and puts a late older exchange back in time order, replies staying with their question`, `packages/server/test/session-history.test.ts#a path already in storage is read back and sent as data (never the bare path)`
+- 测试: `packages/server/test/session-history.test.ts#doesn't turn Claude Code's compaction summary into a user message`, `packages/server/test/session-history.test.ts#drops stored summaries and puts a late older exchange back in time order, replies staying with their question`, `packages/server/test/session-history.test.ts#a path already in storage is read back and sent as data (never the bare path)`, `packages/server/test/session-history.test.ts#keeps one question with the real reply when a stopped run and the session's copy both landed`
 - 要求: `prepareAgentImages(settings, db, user.id, opts.convId, deviceId, opts.images)` @ `packages/server/src/services/ask-stream.ts`
 
 ### R-DAEMON-FOLLOWS-SERVER 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器
@@ -779,7 +779,7 @@
 | `R-CLIENT-VERSION-REAL` | 侧边栏显示客户端实际版本，不被服务端最新版本盖掉 | 1/1 | 1/1 | — | ✅ |
 | `R-APP-NAME` | 客户端名称不带 desktop 后缀 | 2/2 | — | 1/1 | ✅ |
 | `R-MOBILE-DEVICE-SCOPED` | 手机端切换设备只拉该设备的项目和对话 | 1/1 | 1/1 | — | ✅ |
-| `R-SESSION-HISTORY` | 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到 | 5/5 | 3/3 | 1/1 | ✅ |
+| `R-SESSION-HISTORY` | 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到 | 5/5 | 4/4 | 1/1 | ✅ |
 | `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 2/2 | 3/3 | 1/1 | ✅ |
 | `R-DEVICE-LIVE-STATUS` | 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面 | 3/3 | 2/2 | — | ✅ |
 | `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |

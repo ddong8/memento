@@ -1,25 +1,25 @@
 {
-  "version": "1.0.180",
-  "title": "Memento v1.0.180",
+  "version": "1.0.181",
+  "title": "Memento v1.0.181",
   "release_notes": "1. 客户端更新改为后台静默下载，没有任务运行、电脑空闲时自动安装，托盘菜单可立即重启更新；网页设备列表会标出待升级的设备\n2. 长对话打开更快：较早轮次的工具步骤按页面显示的样子保存，最大的对话从 70MB 降到原来的一小部分\n3. 智能体的回复会持续遵守你设定的语言和格式规则，长会话里也不再漂成英文\n4. 侧栏的在线设备数、待办数在手机上会及时刷新",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.180-win-x64.zip",
-      "size": 225279933,
-      "sha256": "d1b21b10779c1d74ef805c86434bcb4d34b0bc65bef2d559051c11d47e01e21c",
-      "sha512": "0nJGyj8Qp5/ehpaClGX/Whiayf09tCgM3gzbMQHf0ekRQzCWuIhkPTCx7XheBRz3shtwX8kkA8iXm7QdTFuG1A=="
+      "asset_name": "Memento-1.0.181-win-x64.zip",
+      "size": 225321300,
+      "sha256": "70355d64f874e3e4b21e053d82d26140a0578857566948f3f69f4e6858e8b234",
+      "sha512": "D2ZTK+II1x/FapyksZUrrxboQw1s44n8/lspvP24/4vuXlO7gOtwRi1KKS9aFOyYdUkhCoODAhHQQ36Qy5LN5A=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.180-mac-arm64.zip",
-      "size": 220213207,
-      "sha256": "fd62b772b0ee7317be11a717f1819a28324506c4a18af8560bd1ffa59ec91348",
-      "sha512": "ZyrAfWKMyWuVBLfJINA6EFgmkEbFoE7zK3bG/rCeftwb+Yltl839l07mGu2JxzGo7I1CurrpjsLbMKPVpg7yWQ=="
+      "asset_name": "Memento-1.0.181-mac-arm64.zip",
+      "size": 220261531,
+      "sha256": "f9162c226adf8f16234780987b3be80948a452ef43c497ae8d70303fb97fa96e",
+      "sha512": "dLxmNkDQOf8N4HVp+gUaE/3Z+ZrFKJmtuRZFa5NWyfEzwxDDkNBGCOd3d8DjUbYN/S/phlUB8eBCuJb1x72uAw=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.180-linux-x64.tar.gz",
-      "size": 193054734,
-      "sha256": "dae011c5d85dbd26ae42cb548b563d002b350a992bf677358d234789491cb939",
-      "sha512": "CWo29fhzLML6rp2bCcGGqPUVvqtwAPCHrPUzndTD/HTQMZBd0B7f7uwqNtMNZMCxdxszc/0arHBgtH//8TIkMQ=="
+      "asset_name": "Memento-1.0.181-linux-x64.tar.gz",
+      "size": 193103849,
+      "sha256": "173dae03682959b9b0644585e5353a17e30c8e7e8c8288772473b81e1c55b0ad",
+      "sha512": "tOqKyZoFQFklHKpgL74DsBpxlMwg5IEyKLaFEgozbNtvDodKyBRecrVxqhdFdLtcZ0kDtwpXIicIM30WwYwLdw=="
     }
   }
 }

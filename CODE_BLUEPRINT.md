@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e465de90` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e8a4877b` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `e465de90` (2026-12-04): refactor(web): 对话页拆出设备与环境选择区（AskEnvironmentToolbelt）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 92（✅ 92 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-RESUME`, `R-CONFIG-LOCK`, `R-DEVICE-LIVE-STATUS`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-WS-BIG-UNTRACKED`
+- 最近改动 (Latest): `e8a4877b` (2026-12-04): fix(server): 补回迁移丢掉的压缩上传解压和 AI 编排目标设备，移植第二批 Python 测试
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 92（✅ 92 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-OBSERVABILITY`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-GZIP-UPLOAD`, `F-RESUME`, `R-CONFIG-LOCK`, `R-DEVICE-LIVE-STATUS`, `S-MODEL-CHOICE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -263,16 +263,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`packages/server/src/app.ts`](packages/server/src/app.ts) (12 commits)
+- [`packages/server/src/app.ts`](packages/server/src/app.ts) (13 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (10 commits)
 - [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (9 commits)
 - [`packages/server/src/main.ts`](packages/server/src/main.ts) (9 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
 - [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) (8 commits)
+- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
 - [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (7 commits)
-- [`docs/ts-server-migration.md`](docs/ts-server-migration.md) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `e8a4877b` (2026-12-04): fix(server): 补回迁移丢掉的压缩上传解压和 AI 编排目标设备，移植第二批 Python 测试
 - `e465de90` (2026-12-04): refactor(web): 对话页拆出设备与环境选择区（AskEnvironmentToolbelt）
 - `cf9d12b1` (2026-12-04): refactor(web): 网页端代码检查警告清零，之后有警告即挡 CI
 - `9e708879` (2026-12-04): fix(server): 会话去重只合并真正的副本，开头相同的不同提示不再被并成一条
 - `3af93022` (2026-12-03): feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分
 - `c4aaab33` (2026-12-03): test(server): 单机链路端到端测试：设备心跳拿密钥、错密钥被拒、自动设备派发并保存回复
-- `ed367a64` (2026-12-03): test(server): 用原 Python 测试做行为对照，补服务端和守护进程代码检查，清零 React 依赖警告
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,9 +317,9 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `e8a4877b` fix(server): 补回迁移丢掉的压缩上传解压和 AI 编排目标设备，移植第二批 Python 测试 → `R-OBSERVABILITY`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-GZIP-UPLOAD`
 - `e465de90` refactor(web): 对话页拆出设备与环境选择区（AskEnvironmentToolbelt） → `F-RESUME`, `R-CONFIG-LOCK`, `R-DEVICE-LIVE-STATUS`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
 - `cf9d12b1` refactor(web): 网页端代码检查警告清零，之后有警告即挡 CI → `F-ASK`, `R-ISLAND-CLEANUP`, `R-WS-BIG-UNTRACKED`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-STANDALONE-PHONE-QR`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-LLM-IN-PROFILE`, `R-WECHAT-DRAFT`, `S-RUN-STATE`
-- `3af93022` feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分 → `T-RESUME`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

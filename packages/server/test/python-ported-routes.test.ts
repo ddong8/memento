@@ -94,6 +94,7 @@ describe.skipIf(!TEST_DB)("ported from the Python server's route tests (against 
   });
 
   // test_rate_limit.py / test_security_and_stability.py
+  // Each login checks a password hash: tens of them take seconds on a CI runner
   describe("attempt limits", () => {
     const login = (email: string, password: string, ip: string) => ctx.app.request("/api/auth/login", json({ email, password }, { "x-real-ip": ip }));
 
@@ -102,7 +103,7 @@ describe.skipIf(!TEST_DB)("ported from the Python server's route tests (against 
       for (let i = 0; i < LOGIN_MAX_PER_ACCOUNT - 1; i++) expect((await login(u.email, "wrong", "203.0.113.21")).status).toBe(401);
       expect((await login(u.email, "pass-123456", "203.0.113.21")).status).toBe(200);
       for (let i = 0; i < LOGIN_MAX_PER_ACCOUNT - 1; i++) expect((await login(u.email, "wrong", "203.0.113.21")).status).toBe(401);
-    });
+    }, 30_000);
 
     it("registration counts every attempt per address; another address is unaffected", async () => {
       const body = { email: owner.email, password: "pass-123456" };
@@ -111,7 +112,7 @@ describe.skipIf(!TEST_DB)("ported from the Python server's route tests (against 
       }
       expect((await ctx.app.request("/api/auth/register", json(body, { "x-real-ip": "203.0.113.9" }))).status).toBe(429);
       expect((await ctx.app.request("/api/auth/register", json(body, { "x-real-ip": "203.0.113.10" }))).status).toBe(400);
-    });
+    }, 30_000);
 
     it("token exchange with wrong tokens is limited per address", async () => {
       const ex = (ip: string) => ctx.app.request("/api/auth/token-exchange", { method: "POST", headers: { "x-collector-token": "not-a-token", "x-real-ip": ip } });
@@ -120,7 +121,7 @@ describe.skipIf(!TEST_DB)("ported from the Python server's route tests (against 
       expect(locked.status).toBe(429);
       expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(0);
       expect((await ex("198.51.100.78")).status).toBe(401);
-    });
+    }, 30_000);
   });
 
   // test_ask_conversation_detail.py / test_ask_continuation.py

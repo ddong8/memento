@@ -1161,10 +1161,10 @@ function refreshTray(): void {
       },
       { type: "separator" },
       {
-        label: isSameLocalOrigin(config?.serverUrl, localServer.embedded.url()) ? "当前：单机模式（本机）" : "当前：服务端模式",
+        label: isSameLocalOrigin(config?.serverUrl, localServer.url()) ? "当前：单机模式（本机）" : "当前：服务端模式",
         enabled: false,
       },
-      ...(isSameLocalOrigin(config?.serverUrl, localServer.embedded.url())
+      ...(isSameLocalOrigin(config?.serverUrl, localServer.url())
         ? [
             {
               label: "连接手机 App（扫码直连 / 远程）...",

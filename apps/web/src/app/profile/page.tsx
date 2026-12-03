@@ -12,6 +12,7 @@ import { useIsDesktopApp } from "@/hooks/useClientEnv";
 import { Btn, Chip, Glass, TopBar, SectionLabel, GhostInput } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import NotifySettings from "@/components/notify/NotifySettings";
+import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/MobileConnectModal";
 import { DevicesView } from "@/components/devices/DevicesView";
 import { CollectorView } from "@/components/collector/CollectorView";
 import { StatusView } from "@/components/status/StatusView";
@@ -177,6 +178,7 @@ function AccountTab() {
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [currentServerUrl, setCurrentServerUrl] = useState<string>("");
+  const standalone = useStandaloneMobileConnect();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
@@ -450,9 +452,16 @@ function AccountTab() {
               {currentServerUrl || getApiBase()}
             </div>
           </div>
-          <Btn variant="primary" size="sm" icon="server" onClick={() => openServerSwitchModal()}>
-            切换服务器
-          </Btn>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {standalone && (
+              <Btn variant="primary" size="sm" icon="smartphone" onClick={() => openMobileConnect()}>
+                连接手机 App
+              </Btn>
+            )}
+            <Btn variant={standalone ? "ghost" : "primary"} size="sm" icon="server" onClick={() => openServerSwitchModal()}>
+              切换服务器
+            </Btn>
+          </div>
         </div>
       </Glass>
 

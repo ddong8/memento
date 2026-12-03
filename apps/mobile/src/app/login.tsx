@@ -5,6 +5,7 @@ import { AppState, KeyboardAvoidingView, Linking, Platform, Pressable, Text, Tex
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
+import { PairScanner } from "../components/PairScanner";
 import { Button, Note } from "../components/ui";
 import { describeError } from "../lib/api";
 import { DEFAULT_SERVER, useSession } from "../lib/session";
@@ -45,6 +46,7 @@ export default function LoginScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [pairInput, setPairInput] = useState("");
+  const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showServer, setShowServer] = useState(false);
@@ -390,14 +392,18 @@ export default function LoginScreen() {
               <View style={{ backgroundColor: t.surface, borderRadius: radius.card, padding: 16, borderWidth: 1, borderColor: t.borderStrong, gap: 8 }}>
                 <Text style={{ fontSize: 14, fontWeight: "700", color: t.fg1 }}>免建服直连你的电脑</Text>
                 <Text style={{ fontSize: 12.5, color: t.fg2, lineHeight: 19 }}>
-                  1) 在电脑端 Memento 单机模式点击「连接手机 App」{"\n"}
-                  2) 用手机系统相机直接扫二维码，点击横幅即自动登录{"\n"}
+                  1) 电脑端 Memento 点头像打开用户菜单，选「连接手机 App」，屏幕上会出现二维码{"\n"}
+                  2) 点下面「扫码连接电脑」对准二维码，自动完成配对和登录{"\n"}
                   3) 同 Wi-Fi 自动局域网直连，出门 4G/5G 自动走无状态盲隧道
                 </Text>
               </View>
 
-              <Button onPress={() => void pasteAndPair()} busy={busy || pairingBusy}>
-                从剪贴板粘贴配对链接并连接
+              <Button icon="scan" onPress={() => setScanning(true)} busy={busy || pairingBusy}>
+                扫码连接电脑
+              </Button>
+
+              <Button variant="soft" onPress={() => void pasteAndPair()} disabled={busy || pairingBusy}>
+                从剪贴板粘贴配对链接
               </Button>
 
               <TextInput
@@ -440,6 +446,15 @@ export default function LoginScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+      <PairScanner
+        visible={scanning}
+        onClose={() => setScanning(false)}
+        onScanned={(link) => {
+          setScanning(false);
+          setPairInput(link);
+          void submitPair(link);
+        }}
+      />
     </SafeAreaView>
   );
 }

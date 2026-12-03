@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.175",
+    "version": "1.0.176",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -15,7 +15,7 @@
         "NSMicrophoneUsageDescription": "Memento 需要使用麦克风以支持语音吩咐与实时听写功能。",
         "NSSpeechRecognitionUsageDescription": "Memento 需要语音识别权限以将您的语音吩咐实时转录为文字。",
         "NSPhotoLibraryUsageDescription": "Memento 需要访问相册以选取照片生成专属卡通数字孪生形象或更换头像。",
-        "NSCameraUsageDescription": "Memento 需要使用相机以拍摄照片生成专属卡通数字孪生形象或头像。",
+        "NSCameraUsageDescription": "Memento 需要使用相机扫描电脑上的配对二维码，以及拍摄照片生成专属卡通形象或头像。",
         "NSPhotoLibraryAddUsageDescription": "Memento 需要保存生成的数字孪生形象卡片或导出的知识图谱至相册。",
         "NSLocalNetworkUsageDescription": "Memento 需要在同一局域网下直连您电脑上的单机版服务，以获得最低延迟且数据不出内网的体验。",
         "NSAppTransportSecurity": {
@@ -49,6 +49,12 @@
       "expo-router",
       "expo-status-bar",
       "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "recordAudioAndroid": false
+        }
+      ],
       [
         "expo-notifications",
         {

@@ -13,6 +13,7 @@ import { AuroraBackdrop } from "@/components/aurora/AuroraBackdrop";
 import CommandPalette from "@/components/CommandPalette";
 import ActiveRunsMonitor from "@/components/agent/ActiveRunsMonitor";
 import ServerSwitchModal from "@/components/server/ServerSwitchModal";
+import MobileConnectModal from "@/components/server/MobileConnectModal";
 import { reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
 
 /** Detect the best initial locale: user's saved choice → browser preference → zh-CN default. */
@@ -227,6 +228,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     return (
       <>
         <ServerSwitchModal />
+        <MobileConnectModal />
         <main className="min-h-screen">{children}</main>
       </>
     );
@@ -236,6 +238,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     <SidebarProvider>
       <DeviceProvider>
         <ServerSwitchModal />
+        <MobileConnectModal />
         {/* Global Cmd/Ctrl+K search. Inside DeviceProvider (it reads the device
             filter) and inside the authed branch, so it never mounts on the
             landing or public share pages. */}

@@ -10,6 +10,7 @@ import { useTheme, type Skin } from "@/lib/theme-context";
 import { Icon } from "@/components/aurora/Icon";
 import { useIsDesktopApp } from "@/hooks/useClientEnv";
 import { openServerSwitchModal } from "@/lib/api-client";
+import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/MobileConnectModal";
 
 type IconName = Parameters<typeof Icon>[0]["name"];
 
@@ -35,6 +36,8 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<Element | null>(null);
+  // Desktop on its own built-in server: the phone has to pair with this computer, so the QR is one click away.
+  const standalone = useStandaloneMobileConnect(open && isDesktop);
 
   useEffect(() => {
     if (!open) return;
@@ -324,6 +327,14 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
             setOpen(false);
             openServerSwitchModal();
           }}
+          onMobileConnect={
+            standalone
+              ? () => {
+                  setOpen(false);
+                  openMobileConnect();
+                }
+              : undefined
+          }
           onLogout={() => {
             setOpen(false);
             logout();
@@ -461,6 +472,7 @@ function UserMenuPanel({
   isDesktop,
   onNav,
   onServer,
+  onMobileConnect,
   onLogout,
   lang,
   look,
@@ -478,6 +490,7 @@ function UserMenuPanel({
   isDesktop: boolean;
   onNav: () => void;
   onServer: () => void;
+  onMobileConnect?: () => void;
   onLogout: () => void;
   lang: Segment;
   look: Segment;
@@ -590,6 +603,53 @@ function UserMenuPanel({
           <Icon name="chevron_right" size={12} />
         </span>
       </Link>
+
+      {onMobileConnect && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={onMobileConnect}
+          className="um-btn"
+          data-testid="user-menu-mobile-connect"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            width: "100%",
+            marginTop: 8,
+            padding: "9px 12px",
+            borderRadius: 12,
+            border: "1px solid color-mix(in srgb, var(--aurora-accent) 30%, transparent)",
+            background: "transparent",
+            color: "var(--aurora-fg1)",
+            cursor: "pointer",
+            textAlign: "left",
+          }}
+        >
+          <span
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 8,
+              flexShrink: 0,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              background: "var(--aurora-accent)",
+              color: "#fff",
+            }}
+          >
+            <Icon name="smartphone" size={15} />
+          </span>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ display: "block", fontSize: 12.5, fontWeight: 600 }}>连接手机 App</span>
+            <span style={{ display: "block", fontSize: 11, color: "var(--aurora-fg3)", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              显示二维码，手机扫码直连这台电脑
+            </span>
+          </span>
+          <Icon name="chevron_right" size={13} />
+        </button>
+      )}
 
       {/* Shortcuts */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, marginTop: 8 }}>

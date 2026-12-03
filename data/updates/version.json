@@ -1,25 +1,25 @@
 {
-  "version": "1.0.179",
-  "title": "Memento v1.0.179",
+  "version": "1.0.180",
+  "title": "Memento v1.0.180",
   "release_notes": "1. 在单机模式和服务器之间切换后，本机任务连接立即可用：设备密钥按服务器分别保存，被拒时自动换密钥重连\n2. 停止正在运行的任务时，保留智能体已经给出的回复和步骤，不再只剩一句「任务已被用户停止」\n3. Windows 上发送截图后，智能体能按本机真实路径读到图片\n4. 新增设备日志远程查看，设备离线或任务不执行时便于排查",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.179-win-x64.zip",
-      "size": 225270857,
-      "sha256": "576cb731137b8c953c3c6767da93e00883a4e90f161992103dec9e3e39f8eddf",
-      "sha512": "5DHd/YUzcfjwKbCXPBk/9C8f0feBAhqjoYLv67Ajq8pLNYydlQCbGjrRrfyCjOcypoA8/2N92+SSQJKE+HkoeA=="
+      "asset_name": "Memento-1.0.180-win-x64.zip",
+      "size": 225279933,
+      "sha256": "d1b21b10779c1d74ef805c86434bcb4d34b0bc65bef2d559051c11d47e01e21c",
+      "sha512": "0nJGyj8Qp5/ehpaClGX/Whiayf09tCgM3gzbMQHf0ekRQzCWuIhkPTCx7XheBRz3shtwX8kkA8iXm7QdTFuG1A=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.179-mac-arm64.zip",
-      "size": 220201554,
-      "sha256": "5ebd33e02214651c114495311417a978ddd5643942e7e44076985476f64c779b",
-      "sha512": "VZ2xNl2o6kRYQbgYAXKZXNePPkHGs9d30R7hT64TxuUnWrHR0SSKuQwsfrANVX8gt0Pi7+RyNZbYZOIvarijZw=="
+      "asset_name": "Memento-1.0.180-mac-arm64.zip",
+      "size": 220213207,
+      "sha256": "fd62b772b0ee7317be11a717f1819a28324506c4a18af8560bd1ffa59ec91348",
+      "sha512": "ZyrAfWKMyWuVBLfJINA6EFgmkEbFoE7zK3bG/rCeftwb+Yltl839l07mGu2JxzGo7I1CurrpjsLbMKPVpg7yWQ=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.179-linux-x64.tar.gz",
-      "size": 193050789,
-      "sha256": "d666d72d2094d272af69d535dd552b99ddb64c95bcd1bec287d6f6c0d0834283",
-      "sha512": "OlGDYsvSBJalGzCV9rkGgfl9/eScIEW3J+PE5KK/kzyvpjAm823FncHeHm8MtUh+HhyCatGBKi3j/UoHFUNXwA=="
+      "asset_name": "Memento-1.0.180-linux-x64.tar.gz",
+      "size": 193054734,
+      "sha256": "dae011c5d85dbd26ae42cb548b563d002b350a992bf677358d234789491cb939",
+      "sha512": "CWo29fhzLML6rp2bCcGGqPUVvqtwAPCHrPUzndTD/HTQMZBd0B7f7uwqNtMNZMCxdxszc/0arHBgtH//8TIkMQ=="
     }
   }
 }

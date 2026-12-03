@@ -1,25 +1,25 @@
 {
-  "version": "1.0.176",
-  "title": "Memento v1.0.176",
+  "version": "1.0.177",
+  "title": "Memento v1.0.177",
   "release_notes": "1. 修复单机模式下发送对话后智能体没有响应：对话设备为「自动」时，服务端会自动挑选当前在线的设备执行，不再直接报设备离线\n2. 服务版同样受益：选择「自动」设备发起的对话会派给正在连接的设备",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.176-win-x64.zip",
-      "size": 225264491,
-      "sha256": "582163a75e9264931d7dce40deef7ab08e26f5f27d5f8705bbe5ca94a0def512",
-      "sha512": "koRaLezJx/RrBmc4a02WUW3Gd40P/RIcLD5HBlg3PVebpJh8BO1SdcQ7f6MLu+kq46d62u50iuPCWYaebUsimg=="
+      "asset_name": "Memento-1.0.177-win-x64.zip",
+      "size": 225265535,
+      "sha256": "a574ac527ddd2cb35f833f5b578ddf44b21977bbc76ebdac86c9327785359eb5",
+      "sha512": "MY9fycNmqcPniT/afQTt0uINt4R9V8ppdRXCFz7dkGJxUkL+ldAVumIdmYALtR1YcHVy1PDs/42zxPNdf3dGog=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.176-mac-arm64.zip",
-      "size": 220197165,
-      "sha256": "921af2034a1d7b08a146f222a6b58cc8a0b68ffd1ee672b5bb5b462a8efeeea7",
-      "sha512": "+0EXjzdO38LnfY/n8x1EwgHdAdxrLeSZNsmSmora+VG0lQPXCZzi3M153hrf48KXSTnqwRECCSD3wK4piVK++g=="
+      "asset_name": "Memento-1.0.177-mac-arm64.zip",
+      "size": 220198108,
+      "sha256": "9278103c2542689c4afdcd378421bcfba8be513148b11b44a104ebcf353b203a",
+      "sha512": "E56EBFVQvJqEYX9S4XsKhksY96noVZSteumFLSxWfagXnd+8phCB9m0im+Y8e6eHikLHRvybfSbO+nosZdmK7g=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.176-linux-x64.tar.gz",
-      "size": 193048713,
-      "sha256": "203ba682f1ab3525e40129ee3b2fb64ae5c3e4397be67f8d5ee291ad23904759",
-      "sha512": "Hgb51skk7fVLkE0TaFSwNiqGFt6V4Ffm8f9nnKBPaaR0kVJxLC0tFVaAKcycEqsa6rIrAm9YtkT6Xf12OxQiDA=="
+      "asset_name": "Memento-1.0.177-linux-x64.tar.gz",
+      "size": 193049209,
+      "sha256": "cd239539af76b1aea634fc540387954974f424f6ed9f46ff4f00f46e2e1eeab4",
+      "sha512": "eSCTXWoDpt/Kg+OPDgx9VtV4fj7g+cSfj4j8m+OqWNa54v9aD7hln+Q/JNzhpdvRZ+51dVi7zAXmEyGzCUi6lQ=="
     }
   }
 }

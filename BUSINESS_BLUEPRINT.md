@@ -433,8 +433,8 @@
 
 ### R-AUTO-DEVICE 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名
 - 来源: 用户 2026-12-03「memento切换到单机版后，单机版发送对话，对应的agent没有响应」
-- 说明: 单机模式的网页在新的地址上，本地存储是空的，设备默认就是「自动」。TS 服务端把 auto 当设备名去查，查不到就按设备离线立刻失败（Python 版有按亲和度挑设备，迁移时丢了）。现在 auto/空/ask_only/all 一律挑设备：有任务连接的优先，其次心跳最近；管理员也先挑自己的设备；已合并的设备不挑。只按设备过滤任务列表时不挑。
-- 代码: `packages/server/src/services/orchestrator.ts#pickAutoDevice`, `packages/server/src/services/orchestrator.ts#resolveDeviceForUser`, `packages/server/src/services/ask-stream.ts`
+- 说明: 单机模式的网页在新的地址上，本地存储是空的，设备默认就是「自动」。TS 服务端把 auto 当设备名去查，查不到就按设备离线立刻失败（Python 版有按亲和度挑设备，迁移时丢了）。现在 auto/空/ask_only/all 一律挑设备：有任务连接的优先，其次心跳最近；管理员也先挑自己的设备；已合并的设备不挑。只按设备过滤任务列表时不挑。对话已经在某台设备上跑过，再选「自动」时留在那台设备。
+- 代码: `packages/server/src/services/orchestrator.ts#pickAutoDevice`, `packages/server/src/services/orchestrator.ts#resolveDeviceForUser`, `packages/server/src/services/ask-store.ts#resolveConcreteDeviceForConv`, `packages/server/src/services/ask-stream.ts`
 - 测试: `packages/server/test/auto-device.test.ts#picks the device with a live task socket first, then the latest heartbeat (Postgres text timestamps)`, `packages/server/test/auto-device.test.ts#treats the page's no-device values as auto`
 - 要求: `AUTO_DEVICE_IDS.has(raw)` @ `packages/server/src/services/orchestrator.ts`
 
@@ -759,7 +759,7 @@
 | `R-CLIENT-VERSION-REAL` | 侧边栏显示客户端实际版本，不被服务端最新版本盖掉 | 1/1 | 1/1 | — | ✅ |
 | `R-APP-NAME` | 客户端名称不带 desktop 后缀 | 2/2 | — | 1/1 | ✅ |
 | `R-MOBILE-DEVICE-SCOPED` | 手机端切换设备只拉该设备的项目和对话 | 1/1 | 1/1 | — | ✅ |
-| `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 3/3 | 2/2 | 1/1 | ✅ |
+| `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-BLUEPRINT-NEWEST` | 蓝图只来自设备上传，多份设备副本取代码最新的那份 | 2/2 | 1/1 | — | ✅ |
 | `R-CODE-BLUEPRINT-NAME` | 代码蓝图叫 CODE_BLUEPRINT.md，和业务蓝图成对；旧名字照常能读，旧客户端不被打断 | 6/6 | 4/4 | 2/2 | ✅ |

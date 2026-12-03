@@ -428,9 +428,12 @@ export async function resolveConcreteDeviceForConv(
   requestedDevice: string | null | undefined,
   conv?: { deviceId?: string | null; config?: unknown } | null,
 ): Promise<{ deviceId: string | null; machineId: string | null; deviceName: string | null }> {
-  const raw = (requestedDevice || conv?.deviceId || (conv?.config as Record<string, unknown> | undefined)?.device_id || "") as string;
+  // "Auto" on a conversation that already ran somewhere stays on that device (the Python server did the same)
+  const isAuto = (v: unknown) => !v || ["auto", "cloud", "ask_only", "all"].includes(String(v).trim());
+  const convDevice = [conv?.deviceId, (conv?.config as Record<string, unknown> | undefined)?.device_id].find((v) => !isAuto(v));
+  const raw = (!isAuto(requestedDevice) ? requestedDevice : convDevice || "") as string;
   const trimmed = String(raw || "").trim();
-  if (!trimmed || trimmed === "auto" || trimmed === "cloud") {
+  if (isAuto(trimmed)) {
     return { deviceId: null, machineId: null, deviceName: null };
   }
   const userMachines = await db

@@ -901,6 +901,38 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
   );
 
   server.registerTool(
+    "device_logs",
+    {
+      description:
+        "A device's own log (the Memento daemon's lines and the desktop app's decisions about it: starts, stops, server switches, refusals). Asks the device to upload it and waits up to 30 s; a device that can't reach this server returns the last log it uploaded. Use it when a device shows offline or tasks on it don't run.",
+      inputSchema: {
+        device: z.string().describe("Device name (from device_list), or a unique prefix"),
+        lines: z.number().int().min(20).max(600).optional().describe("How many of the latest lines to show (default 150)"),
+      },
+    },
+    async ({ device, lines }) => {
+      try {
+        const d = await resolveDevice(device);
+        const before = await remote.get<Json>(`/api/devices/${s(d.id)}/logs`).catch(() => ({}) as Json);
+        await remote.post<Json>(`/api/devices/${s(d.id)}/command?action=upload_logs`, {});
+        let log = before;
+        for (let i = 0; i < 15; i++) {
+          await new Promise((r) => setTimeout(r, 2000));
+          log = await remote.get<Json>(`/api/devices/${s(d.id)}/logs`).catch(() => log);
+          if (s(log.uploaded_at) && s(log.uploaded_at) !== s(before.uploaded_at)) break;
+        }
+        const all = Array.isArray(log.lines) ? (log.lines as unknown[]).filter((l): l is string => typeof l === "string") : [];
+        if (!all.length) return text(`${s(d.name)}: no log uploaded yet (the device ${d.online ? "didn't answer in 30 s" : "is offline"}).`);
+        const fresh = s(log.uploaded_at) !== s(before.uploaded_at);
+        const head = `${s(d.name)} — log uploaded ${s(log.uploaded_at)}${fresh ? "" : " (the device didn't send a new one; this is the last it sent)"}`;
+        return text(`${head}\n${all.slice(-(lines ?? 150)).join("\n")}`);
+      } catch (e) {
+        return failed("Device log failed", e);
+      }
+    },
+  );
+
+  server.registerTool(
     "task_start",
     {
       description:

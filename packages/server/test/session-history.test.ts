@@ -108,3 +108,54 @@ describe("the same question twice", () => {
     expect(normalizeTimeline(stored).changed).toBe(false);
   });
 });
+
+// A run stopped from the page: the device's result arrives after the stop and used to be thrown away, leaving
+// "⏹ 任务已被用户停止" in place of 70 minutes of the agent's work (2026-12-03).
+import { askConversations, deviceTasks } from "../src/db/pulled/schema";
+import { saveFinishedTask } from "../src/routes/tasks";
+import { fillStoppedTurn, recordStoppedOrphans } from "../src/services/ask-store";
+import { addUser, setupApp, TEST_DB } from "./helpers";
+import { eq } from "drizzle-orm";
+
+describe.skipIf(!TEST_DB)("a stopped run keeps what the agent said (against Postgres)", () => {
+  let ctx: Awaited<ReturnType<typeof setupApp>>;
+  afterAll(async () => {
+    await ctx?.sql.end();
+  });
+
+  it("saves the late result of a cancelled task and puts the reply into the stopped turn", async () => {
+    ctx = await setupApp();
+    const u = await addUser(ctx.db);
+    const convId = crypto.randomUUID();
+    const taskId = crypto.randomUUID();
+    await ctx.db.insert(askConversations).values({ id: convId, userId: u.id, title: "t", turns: [], config: {} });
+    await ctx.db.insert(deviceTasks).values({
+      id: taskId,
+      deviceId: "dev-1",
+      userId: u.id,
+      action: "agent",
+      payload: { conversation_id: convId, prompt: "单机版发送对话，agent 没有响应", binary: "claude" },
+      status: "running",
+      timeoutSeconds: 7200,
+    });
+    // Stopped from the page: marked cancelled, a placeholder turn written
+    await ctx.db.update(deviceTasks).set({ status: "cancelled", finishedAt: new Date().toISOString() }).where(eq(deviceTasks.id, taskId));
+    await recordStoppedOrphans(ctx.db, convId, [taskId]);
+    let [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
+    expect((conv!.turns as TimelineTurn[]).at(-1)!.content).toMatch(/^⏹/);
+
+    // The device's result comes in afterwards
+    const stdout = JSON.stringify({ type: "result", subtype: "success", result: "根因：单机网页默认设备是自动，服务端把 auto 当设备名。" });
+    expect(await saveFinishedTask(ctx.db, taskId, { status: "cancelled", stdout, events: [{ kind: "text", text: "根因：单机网页默认设备是自动" }], session_id: "8855b66e-e6ac-4f49-a32c-20e08ecdcbab" })).toBe(false);
+    const [task] = await ctx.db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId));
+    expect(task!.status).toBe("cancelled");
+    expect(task!.stdout).toBe(stdout);
+    expect(task!.sessionId).toBe("8855b66e-e6ac-4f49-a32c-20e08ecdcbab");
+
+    expect(await fillStoppedTurn(ctx.db, taskId)).toBe(true);
+    [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
+    const last = (conv!.turns as TimelineTurn[]).at(-1)!;
+    expect(last.content).toContain("根因");
+    expect(last.content).toMatch(/⏹ 任务已被用户停止。$/);
+  });
+});

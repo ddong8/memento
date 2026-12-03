@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import {
@@ -262,13 +262,19 @@ export class TaskRunner {
     if (proc || pid) {
       killProcessTree(proc ?? pid);
     }
-    // 立即向服务端发送 task_finished (status: cancelled)，防止服务端、灵动岛挂死等待
+    // 立即向服务端发送 task_finished (status: cancelled)，防止服务端、灵动岛挂死等待。带上到停止为止的回复和步骤：
+    // 服务端那边接着流的运行可能已经换过副本，没有这些，对话里就只剩一句「已停止」(2026-12-03)
+    const soFar = (this.taskLogBuffer.get(taskId) ?? []).filter((m) => m.stream === "stdout").map((m) => m.text).join("").trim();
+    const events = this.eventLogs.get(taskId)?.events;
     this.send(
       taskFinishedMessage({
         taskId,
         status: "cancelled",
         exitCode: 130,
         error: "任务已由用户手动停止",
+        ...(soFar ? { stdout: smartTruncateOutput(soFar) } : {}),
+        ...(events?.length ? { events: [...events] } : {}),
+        ...(sessionInfo?.sessionId ? { sessionId: sessionInfo.sessionId } : {}),
       }),
     );
     return true;
@@ -848,6 +854,9 @@ export class TaskRunner {
       } catch (err) {
         this.log(`Failed to materialize local image attachments: ${err instanceof Error ? err.message : String(err)}`);
       }
+      // The prompt names /tmp/memento_images/<conv>/…; on Windows that's C:\tmp\… (the process's drive), so
+      // give the agent the real absolute path it can open
+      if (process.platform === "win32") prompt = localImagePaths(prompt, convId, resolve(imgDir));
     }
 
     if (action === "shell") {
@@ -1574,4 +1583,11 @@ export class TaskRunner {
       }, 30_000);
     }
   }
+}
+
+/** The prompt's /tmp/memento_images/<conv>/ paths pointed at where the images really are on this device. */
+export function localImagePaths(prompt: string, convId: string, realDir: string): string {
+  const from = `/tmp/memento_images/${convId}/`;
+  const to = `${realDir.replace(/\\/g, "/").replace(/\/+$/, "")}/`;
+  return from === to ? prompt : prompt.split(from).join(to);
 }

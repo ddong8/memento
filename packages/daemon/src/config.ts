@@ -19,6 +19,12 @@ export interface CollectorConfig {
   /** "Darwin" | "Windows" | "Linux" */
   platform: string;
   remoteExecKey?: string;
+  /**
+   * Each server hands out its own remote-exec key (单机模式 and the cloud are two servers). One key for both
+   * meant every switch started with the other server's key, refused (4003) until a heartbeat brought the
+   * right one. Keyed by server origin (serverOrigin()).
+   */
+  remoteExecKeys?: Record<string, string>;
   extraWatchDirs: string[];
   /** Where the web app is when it isn't on the server's own origin (self-hosted: :3001 next to the API on :8001). */
   webUrl?: string;
@@ -31,6 +37,15 @@ export interface CollectorConfig {
 }
 
 export const DEFAULT_SERVER_URL = "https://mem.ihasy.com";
+
+/** A server's identity for its exec key: the origin, localhost and 127.0.0.1 being the same machine. */
+export function serverOrigin(url: string): string {
+  try {
+    return new URL(url).origin.replace("://localhost", "://127.0.0.1");
+  } catch {
+    return url.trim().replace(/\/+$/, "");
+  }
+}
 
 /** The real home directory, also from inside a sandboxed macOS app container. */
 export function homeDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -91,6 +106,7 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
   let lastRoute: string | undefined;
   let glassEnabled: boolean | undefined;
   let customAcpAgents: AcpAgent[] | undefined;
+  let execKeys: Record<string, string> = {};
 
   let deviceId = (await readText(paths.deviceId))?.trim() ?? "";
   if (!deviceId) {
@@ -115,6 +131,7 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
       else if (nonEmpty(map.server_token)) token = map.server_token;
       if (json !== undefined) {
         if (nonEmpty(map.remote_exec_key)) execKey = map.remote_exec_key;
+        execKeys = readExecKeys(map.remote_exec_keys);
         if (Array.isArray(map.extra_watch_dirs)) extraWatchDirs.push(...map.extra_watch_dirs.filter(nonEmpty));
         if (!webUrl && nonEmpty(map.web_url)) webUrl = map.web_url;
         if (nonEmpty(map.last_route)) lastRoute = map.last_route;
@@ -141,6 +158,13 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
   const managed = managedPolicy(env).serverUrl;
   if (managed) serverUrl = managed;
 
+  // The key this server gave; the single legacy key only when no per-server keys were kept yet (it was
+  // the key of whichever server the device used last)
+  const origin = serverOrigin(serverUrl);
+  if (env.MEMENTO_REMOTE_EXEC_KEY) execKey = env.MEMENTO_REMOTE_EXEC_KEY;
+  else if (Object.keys(execKeys).length) execKey = execKeys[origin];
+  else if (execKey) execKeys = { [origin]: execKey };
+
   const plat = platformLabel();
   return {
     serverUrl: serverUrl.replace(/\/+$/, ""),
@@ -149,6 +173,7 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
     deviceName: `${hostname()} (${plat})`,
     platform: plat,
     remoteExecKey: execKey || undefined,
+    ...(Object.keys(execKeys).length ? { remoteExecKeys: execKeys } : {}),
     extraWatchDirs,
     ...(webUrl ? { webUrl: webUrl.replace(/\/+$/, "") } : {}),
     ...(lastRoute ? { lastRoute } : {}),
@@ -164,19 +189,40 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
  */
 export function withRemoteExecKey(config: CollectorConfig, key: string | undefined): CollectorConfig | null {
   if (!key || key === config.remoteExecKey) return null;
-  return { ...config, remoteExecKey: key };
+  return { ...config, remoteExecKey: key, remoteExecKeys: { ...(config.remoteExecKeys ?? {}), [serverOrigin(config.serverUrl)]: key } };
 }
 
-export async function saveConfig(config: CollectorConfig, home = homeDir()): Promise<void> {
+function readExecKeys(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, string] => nonEmpty(e[1])));
+}
+
+/**
+ * Writes the config. The desktop app keeps its own copy in memory and saves it whole: its exec keys may be
+ * older than what the daemon has saved since, so the file's keys win unless `freshExecKey` (the daemon just
+ * got this server's key from a heartbeat).
+ */
+export async function saveConfig(config: CollectorConfig, home = homeDir(), opts: { freshExecKey?: boolean } = {}): Promise<void> {
   const paths = configPaths(home);
   await mkdir(paths.dir, { recursive: true });
+  let onDisk: Record<string, string> = {};
+  try {
+    onDisk = readExecKeys((JSON.parse((await readText(paths.config)) ?? "{}") as Record<string, unknown>).remote_exec_keys);
+  } catch {
+    onDisk = {};
+  }
+  const origin = serverOrigin(config.serverUrl);
+  const keys: Record<string, string> = { ...(config.remoteExecKeys ?? {}), ...onDisk };
+  if (config.remoteExecKey && (opts.freshExecKey || !keys[origin])) keys[origin] = config.remoteExecKey;
+  const currentKey = keys[origin];
   const data = {
     server_url: config.serverUrl,
     token: config.token,
     device_id: config.deviceId,
     device_name: config.deviceName,
     platform: config.platform,
-    ...(config.remoteExecKey ? { remote_exec_key: config.remoteExecKey } : {}),
+    ...(currentKey ? { remote_exec_key: currentKey } : {}),
+    ...(Object.keys(keys).length ? { remote_exec_keys: keys } : {}),
     extra_watch_dirs: config.extraWatchDirs,
     ...(config.webUrl ? { web_url: config.webUrl } : {}),
     ...(config.lastRoute ? { last_route: config.lastRoute } : {}),
@@ -185,5 +231,5 @@ export async function saveConfig(config: CollectorConfig, home = homeDir()): Pro
     updated_at: new Date().toISOString(),
   };
   await writeFile(paths.config, JSON.stringify(data, null, 2));
-  if (config.remoteExecKey) await writeFile(paths.remoteExecKey, config.remoteExecKey);
+  if (currentKey) await writeFile(paths.remoteExecKey, currentKey);
 }

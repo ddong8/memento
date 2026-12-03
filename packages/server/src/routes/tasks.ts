@@ -7,6 +7,7 @@ import { and, desc, eq, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
 
+import { logLine } from "../access-log";
 import { record as recordAudit } from "../audit";
 import { currentUser, type UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
@@ -18,6 +19,7 @@ import { pgToIso } from "../pytime";
 import { cleanSessionId, reportedSessionId } from "../services/agent-ids";
 import { classifyAgentFailure, extractWorktreeFromEvents, markUsageLimit, usageLimitMessage } from "../services/agent-limits";
 import { addFollowup, noteSteer } from "../services/ask-followups";
+import { fillStoppedTurn } from "../services/ask-store";
 import { cluster } from "../services/cluster";
 import { deliverTask, type DeviceTaskRow } from "../services/device-dispatch";
 import type { MachineRow } from "../services/device-merge";
@@ -273,7 +275,13 @@ export async function saveFinishedTask(db: Db, tidStr: string, data: Record<stri
   for (const attempt of FINISH_ATTEMPTS) {
     try {
       const [t] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
-      if (!t || t.status === "cancelled") return false;
+      if (!t) return false;
+      if (t.status === "cancelled") {
+        // Stopped here first, then the device's result arrived: keep what the agent said and did (it used to be
+        // dropped, leaving the conversation with only "⏹ 任务已被用户停止" after 70 minutes of work, 2026-12-03)
+        await saveCancelledOutput(db, t, data, attempt === "full");
+        return false;
+      }
       const patch: Partial<typeof deviceTasks.$inferInsert> = {
         exitCode: typeof data.exit_code === "number" ? data.exit_code : null,
         finishedAt: new Date().toISOString(),
@@ -305,6 +313,19 @@ export async function saveFinishedTask(db: Db, tidStr: string, data: Record<stri
     }
   }
   return false;
+}
+
+async function saveCancelledOutput(db: Db, t: DeviceTaskRow, data: Record<string, unknown>, withEvents: boolean): Promise<void> {
+  if (t.stdout || (Array.isArray(t.events) && t.events.length)) return;
+  const pl = t.payload && typeof t.payload === "object" ? (t.payload as Record<string, unknown>) : null;
+  const runBinary = typeof pl?.binary === "string" ? pl.binary : null;
+  const patch: Partial<typeof deviceTasks.$inferInsert> = {
+    stdout: typeof data.stdout === "string" && data.stdout ? data.stdout.slice(0, MAX_OUTPUT_CHARS) : null,
+    stderr: typeof data.stderr === "string" && data.stderr ? data.stderr.slice(0, MAX_OUTPUT_CHARS) : null,
+    sessionId: t.sessionId ?? cleanSessionId(data.session_id, runBinary),
+  };
+  if (withEvents && Array.isArray(data.events)) patch.events = withoutNul(data.events.slice(-MAX_TASK_EVENTS));
+  await db.update(deviceTasks).set(withoutNul(patch)).where(eq(deviceTasks.id, t.id));
 }
 
 export async function settleLostTasks(deps: Deps, deviceId: string, data: Record<string, unknown>): Promise<string[]> {
@@ -410,9 +431,12 @@ export async function handleDeviceWsConnection(
 
   const machine = await authenticateDeviceWs(deps.db, deps.settings, deviceId, collectorToken, execKey).catch(() => null);
   if (!machine) {
+    logLine("device_ws", { ev: "refused", dev: deviceId, why: !collectorToken ? "no token" : !execKey ? "no exec key" : "token or exec key not this server's", ver: headers["x-collector-version"] });
     ws.close(4003, "unauthorized");
     return;
   }
+  logLine("device_ws", { ev: "connected", dev: deviceId, name: machine.name });
+  ws.on("close", (code) => logLine("device_ws", { ev: "closed", dev: deviceId, code }));
 
   const realDeviceId = machine.collectorTokenHash;
   const aliases = [realDeviceId, deviceId, machine.name, machine.name ? normalizeDeviceName(machine.name) : null, String(machine.id)];
@@ -507,6 +531,11 @@ export async function handleDeviceWsConnection(
             const saved = await saveFinishedTask(deps.db, tidStr, data);
             if (saved) {
               for (const hook of taskFinishedHooks) cluster.spawn(() => hook(deps, tidStr, watched));
+            } else {
+              // A stopped run's placeholder turn gets the reply the agent had given by then
+              cluster.spawn(async () => {
+                await fillStoppedTurn(deps.db, tidStr);
+              });
             }
             cluster.spawn(() => handleTaskFinished(deps, tidStr, typeof data.status === "string" ? data.status : null, machine.name, watched));
           }

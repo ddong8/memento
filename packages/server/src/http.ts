@@ -17,7 +17,8 @@ export function errorResponse(c: Context, err: unknown) {
     for (const [k, v] of Object.entries(err.headers)) c.header(k, v);
     return c.json({ detail: err.detail }, err.status);
   }
-  console.error("unhandled error", c.req.method, c.req.path, err);
+  const e = err instanceof Error ? err : new Error(String(err));
+  console.error(JSON.stringify({ t: new Date().toISOString(), kind: "error", m: c.req.method, p: c.req.path, dev: c.req.header("x-device-id"), err: e.message, stack: e.stack?.split("\n").slice(0, 6).join(" | ") }));
   return c.text("Internal Server Error", 500);
 }
 

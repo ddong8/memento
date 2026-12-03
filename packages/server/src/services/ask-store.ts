@@ -736,6 +736,37 @@ export async function recordStoppedOrphans(
   }
 }
 
+const STOPPED_PLACEHOLDER_RE = /^\s*⏹/;
+
+/**
+ * A run stopped from the page is recorded at once as "⏹ 任务已被用户停止。" (recordStoppedOrphans); the device's
+ * result comes in after. Put what the agent had said and done into that turn, still marked as stopped.
+ */
+export async function fillStoppedTurn(db: Db, taskId: string): Promise<boolean> {
+  const tid = normalizeUuid(taskId);
+  if (!tid) return false;
+  const [task] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
+  if (!task || task.status !== "cancelled") return false;
+  const pl = (task.payload && typeof task.payload === "object" ? task.payload : {}) as Record<string, unknown>;
+  const convId = typeof pl.conversation_id === "string" ? pl.conversation_id : "";
+  const out = extractRealAssistantContent(task.stdout, Array.isArray(task.events) ? task.events : []);
+  if (!convId || !out) return false;
+  const [conv] = await db.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+  const turns = Array.isArray(conv?.turns) ? [...(conv!.turns as TimelineTurn[])] : [];
+  const idx = turns.findIndex((t) => t.role === "assistant" && t.task_id === tid && STOPPED_PLACEHOLDER_RE.test(String(t.content ?? "")));
+  if (idx < 0) return false;
+  const { toolCall, thinking } = buildToolCallFromDeviceTask(task);
+  turns[idx] = {
+    ...turns[idx]!,
+    content: `${out}\n\n> ⏹ 任务已被用户停止。`,
+    toolCalls: [toolCall],
+    ...(thinking && !turns[idx]!.thinking ? { thinking } : {}),
+    ...(task.sessionId ? { agent_session_id: task.sessionId } : {}),
+  };
+  await db.update(askConversations).set({ turns: withoutNul(turns), updatedAt: new Date().toISOString() }).where(eq(askConversations.id, convId));
+  return true;
+}
+
 export async function recoverOrphanedTasksForConv(db: Db, convId: string): Promise<number> {
   // Fast zero-TOAST precheck: only query candidate task IDs + lightweight conv.config first.
   const [taskMeta, convMetaRows] = await Promise.all([

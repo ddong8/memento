@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 82（✅ 82 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 85（✅ 85 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L651 |
-| 4. 状态归属 | L653-L703 |
-| 自动核对 (Auto Check) | L706-L830 |
+| 3. 业务规则 | L130-L670 |
+| 4. 状态归属 | L672-L722 |
+| 自动核对 (Auto Check) | L725-L852 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -431,6 +431,25 @@
 - 代码: `apps/web/src/lib/api-client.ts#listProjects`
 - 测试: `packages/server/test/p1-batch1.test.ts#dashboard & hierarchy: owner sees all, viewer only sees own devices, merged machines resolve`
 
+### R-OBSERVABILITY 服务端和设备出问题时有据可查
+- 来源: 用户 2026-12-03「完整，仔细的分析一下，整个memento 项目还有哪些需要优化的」→「全部都做完吧」（服务端出问题时没有日志可查）
+- 说明: 服务端每个请求一行 JSON（方法、路径、状态码、耗时、设备号），高频接口只记失败和慢的；未处理异常带堆栈；设备任务连接的接入、被拒（附原因）、断开都记。设备日志可远程取：给设备发 upload_logs 命令，后台服务上传应用日志文件末尾和本次运行的日志，服务端存 7 天，网页接口和 MCP 的 device_logs 都能看。
+- 代码: `packages/server/src/access-log.ts#shouldLogRequest`, `packages/server/src/app.ts`, `packages/server/src/routes/tasks.ts#handleDeviceWsConnection`, `packages/server/src/services/device-logs.ts`, `packages/daemon/src/daemon.ts#uploadLogs`, `packages/mcp/src/server.ts`
+- 测试: `packages/server/test/observability.test.ts#logs device and API calls, failures and slow answers; not health checks or busy polling that went fine`, `packages/server/test/observability.test.ts#keeps the latest lines, cleaned, per device (memory without Redis)`
+- 要求: `"device_logs"` @ `packages/mcp/src/server.ts`
+
+### R-EXEC-KEY-PER-SERVER 设备密钥按服务器分开保存，切换服务器后任务连接立即可用
+- 来源: 同上（单机和服务器来回切换后第一次任务连接必被拒）
+- 说明: 单机和云端各发一把设备密钥，按服务器地址分开存；保存配置时以文件里的密钥为准，只有守护进程刚从心跳拿到的才能覆盖（桌面端内存里的旧副本不再盖掉新密钥）；任务连接被拒（4003）时立即发心跳换密钥并马上重连。
+- 代码: `packages/daemon/src/config.ts#saveConfig`, `packages/daemon/src/config.ts#loadConfig`, `packages/daemon/src/ws-client.ts`, `packages/daemon/src/daemon.ts`
+- 测试: `packages/daemon/test/exec-keys.test.ts#the daemon's fresh key is saved; the desktop's stale copy doesn't overwrite it`, `packages/daemon/test/exec-keys.test.ts#keeps one key per server and picks the current server's on load`
+
+### R-STOPPED-RUN-KEEPS-REPLY 被停止的运行保留智能体已经给出的回复
+- 来源: 同上（运行中追问出现「任务已被用户停止」的空记录）
+- 说明: 停止时守护进程把到停止为止的回复、步骤和会话号随「已停止」一起发回；服务端对已停止的任务照样保存这些（状态仍是已停止），并把对话里「⏹ 任务已被用户停止」的占位换成真正的回复，结尾注明已停止。
+- 代码: `packages/daemon/src/task-runner.ts#cancel`, `packages/server/src/routes/tasks.ts#saveFinishedTask`, `packages/server/src/services/ask-store.ts#fillStoppedTurn`
+- 测试: `packages/daemon/test/cancel-output.test.ts#sends the reply so far with the cancelled result`, `packages/server/test/session-history.test.ts#saves the late result of a cancelled task and puts the reply into the stopped turn`
+
 ### R-SESSION-HISTORY 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到
 - 来源: 用户 2026-12-03「会话的历史消息显示不正常」「我带了截图啊」
 - 说明: Claude Code 压缩上下文后的英文摘要不是用户说的话，不进对话；合并会话时对不上的旧消息原来一律追加到末尾，现在每条用户消息连同它后面的回复按时间排回原位；同一句话 10 分钟内出现两次（Memento 为插进运行中的追问单独建的「已停止」运行，加上会话自己的那份）合成一条、保留完整回复（时间线格式升到 4，已有对话打开时自动重整，改前备份在 ask_conversations_turns_bak_20261203）。发给设备的图片是图片数据本身加文件名（存储里的路径先读回来），提问前写明图片在设备上的路径；任务列表和详情里图片数据换成占位。
@@ -707,7 +726,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 82（✅ 82 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 85（✅ 85 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -779,6 +798,9 @@
 | `R-CLIENT-VERSION-REAL` | 侧边栏显示客户端实际版本，不被服务端最新版本盖掉 | 1/1 | 1/1 | — | ✅ |
 | `R-APP-NAME` | 客户端名称不带 desktop 后缀 | 2/2 | — | 1/1 | ✅ |
 | `R-MOBILE-DEVICE-SCOPED` | 手机端切换设备只拉该设备的项目和对话 | 1/1 | 1/1 | — | ✅ |
+| `R-OBSERVABILITY` | 服务端和设备出问题时有据可查 | 6/6 | 2/2 | 1/1 | ✅ |
+| `R-EXEC-KEY-PER-SERVER` | 设备密钥按服务器分开保存，切换服务器后任务连接立即可用 | 4/4 | 2/2 | — | ✅ |
+| `R-STOPPED-RUN-KEEPS-REPLY` | 被停止的运行保留智能体已经给出的回复 | 3/3 | 2/2 | — | ✅ |
 | `R-SESSION-HISTORY` | 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到 | 5/5 | 4/4 | 1/1 | ✅ |
 | `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 2/2 | 3/3 | 1/1 | ✅ |
 | `R-DEVICE-LIVE-STATUS` | 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面 | 3/3 | 2/2 | — | ✅ |

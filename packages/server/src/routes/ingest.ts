@@ -11,6 +11,7 @@ import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { machines, syncState } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, parseOptionalJsonObject } from "../http";
+import { cleanLogLines, storeDeviceLog } from "../services/device-logs";
 import { ensureDevice } from "../services/device-service";
 import {
   claimSlice,
@@ -409,6 +410,19 @@ ingestRoutes.post("/heartbeat", async (c) => {
     }
     return c.json(resp);
   });
+});
+
+// The device's log, sent when the user (or an agent through MCP) asked for it
+ingestRoutes.post("/device-log", async (c) => {
+  const user = await verifyCollectorToken(c);
+  const deviceId = c.req.header("x-device-id") ?? "unknown";
+  const deviceName = c.req.header("x-device-name") ?? "unknown";
+  const devicePlatform = c.req.header("x-device-platform") ?? "unknown";
+  const body = await parseJsonObject(c);
+  const machine = await ensureDevice(c.var.deps.db, deviceId, deviceName, devicePlatform, user.id);
+  const lines = cleanLogLines(body.lines);
+  await storeDeviceLog(c.var.deps, String(machine.id), lines);
+  return c.json({ status: "ok", lines: lines.length });
 });
 
 ingestRoutes.get("/lan-hello", (c) => {

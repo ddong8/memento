@@ -1,5 +1,6 @@
 // Registered collector devices API: list (ETag/304/lag/audit), discovery, archive/purge, commands, P2P, agent-login & Range file streaming (server/server/api/devices.py).
 import { createHash } from "node:crypto";
+import { loadDeviceLog } from "../services/device-logs";
 import { mkdir, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join, sep } from "node:path";
@@ -876,6 +877,15 @@ deviceRoutes.post("/:device_db_id/command", async (c) => {
   const cmdId = await enqueueCommand(machine.collectorTokenHash, action);
   await wsManager.sendJson(machine.collectorTokenHash, { type: "commands_pending" }).catch(() => {});
   return c.json({ status: "queued", command_id: cmdId, action, device: machine.name });
+});
+
+// The log the device uploaded last (ask for a fresh one with POST /:id/command?action=upload_logs)
+deviceRoutes.get("/:device_db_id/logs", async (c) => {
+  const user = await currentUser(c);
+  const deviceDbId = pathUuid(c, "device_db_id");
+  const machine = await verifyDeviceOwnership(c.var.deps.db, c.var.deps.settings, deviceDbId, user);
+  const log = await loadDeviceLog(c.var.deps, String(machine.id));
+  return c.json({ device: machine.name, uploaded_at: log?.at ?? null, lines: log?.lines ?? [] });
 });
 
 // 6. File locate & P2P offer & Agent CLI login

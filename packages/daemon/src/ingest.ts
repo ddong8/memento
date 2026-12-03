@@ -300,6 +300,16 @@ export class IngestClient {
     }
   }
 
+  /** Sends this device's log lines (asked for with the upload_logs command). */
+  async uploadDeviceLog(lines: string[]): Promise<boolean> {
+    try {
+      const res = await this.request("/api/ingest/device-log", { method: "POST", body: { lines } });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   /** The published profile block and the tools this device carries it in; null when unreachable. */
   async fetchProfileInjection(): Promise<{
     version?: number | null;

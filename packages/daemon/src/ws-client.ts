@@ -53,6 +53,7 @@ export class WsTaskClient {
   /** Whether the open connection goes over the LAN address. */
   private viaLan = false;
   private commandsPending: (() => void) | undefined;
+  private unauthorized: (() => Promise<boolean>) | undefined;
   /** Requests this device made to the server (ws_relay), waiting for its ws_relay_reply. */
   private readonly relayWaiting = new Map<string, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private pendingPatchTimer: NodeJS.Timeout | undefined;
@@ -119,6 +120,11 @@ export class WsTaskClient {
     this.route = route;
   }
 
+  /** Refused with 4003: refresh the exec key; true when it changed (reconnect at once). */
+  onUnauthorized(fn: () => Promise<boolean>): void {
+    this.unauthorized = fn;
+  }
+
   /** The server queued a control command (resync, …): fetch it now instead of at the next HTTP poll. */
   onCommandsPending(fn: () => void): void {
     this.commandsPending = fn;
@@ -163,6 +169,13 @@ export class WsTaskClient {
           attempt = 0;
         });
         if (reason === 4003) {
+          const refreshed = await this.unauthorized?.().catch(() => false);
+          if (refreshed) {
+            this.log("Server rejected the device (4003); got this server's exec key, reconnecting now");
+            attempt = 0;
+            if (this.disposed) break;
+            continue;
+          }
           this.log("Server rejected the device (4003 unauthorized); retrying with backoff");
         }
       } catch (e) {

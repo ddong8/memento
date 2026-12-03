@@ -15,7 +15,8 @@ const base: CollectorConfig = {
 // every heartbeat's key is taken, not only the first one's (else the task socket stayed refused until a restart)
 describe("withRemoteExecKey", () => {
   it("takes a key the daemon didn't have", () => {
-    expect(withRemoteExecKey(base, "k1")).toEqual({ ...base, remoteExecKey: "k1" });
+    // ...kept as this server's key too (each server hands out its own)
+    expect(withRemoteExecKey(base, "k1")).toEqual({ ...base, remoteExecKey: "k1", remoteExecKeys: { "https://memento.example": "k1" } });
   });
 
   it("takes a key that replaced the one held", () => {

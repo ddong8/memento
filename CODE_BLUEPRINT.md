@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b1b5304f` · Updated: `2026-12-03`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `71c5e2e3` · Updated: `2026-12-03`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `ab3b262c` (2026-12-03): fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 82（✅ 82 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
+- 最近改动 (Latest): `f57980e7` (2026-12-03): fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 85（✅ 85 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-SESSION-HISTORY`, `R-SESSION-TIMELINE`, `R-AUTO-DEVICE`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -164,6 +164,7 @@ flowchart TD
 | `device-commands` | [`packages/server/src/services/device-commands.ts`](packages/server/src/services/device-commands.ts) | Redis-backed command queue for collectors (server/server/services/device_commands.py). |
 | `device-dispatch` | [`packages/server/src/services/device-dispatch.ts`](packages/server/src/services/device-dispatch.ts) | Handing a device_tasks row to its device over WebSocket (server/server/services/device_dispatch.py). |
 | `device-files` | [`packages/server/src/services/device-files.ts`](packages/server/src/services/device-files.ts) | Device file path normalization, RFC 9110 byte-range parsing, and scoped cache helpers (server/server/services/ |
+| `device-logs` | [`packages/server/src/services/device-logs.ts`](packages/server/src/services/device-logs.ts) | A device's own log, uploaded when asked (devices/:id/command?action=upload_logs): the daemon's lines and the |
 | `device-merge` | [`packages/server/src/services/device-merge.ts`](packages/server/src/services/device-merge.ts) | Device merge resolution (server/server/services/device_merge.py resolve_merged). |
 | `device-reports` | [`packages/server/src/services/device-reports.ts`](packages/server/src/services/device-reports.ts) | Device capabilities and AI subscription quotas shared across replicas (server/server/services/device_reports.p |
 | `device-service` | [`packages/server/src/services/device-service.ts`](packages/server/src/services/device-service.ts) | Device registration & heartbeat throttling (server/server/services/device_service.py). |
@@ -176,7 +177,6 @@ flowchart TD
 | `eval-service` | [`packages/server/src/services/eval-service.ts`](packages/server/src/services/eval-service.ts) | Retrieval evaluation against a frozen grounded question set (server/server/services/eval_service.py). |
 | `export` | [`packages/server/src/services/export.ts`](packages/server/src/services/export.ts) | Account-level portable ZIP export, wire-compatible with server/server/services/export_service.py. |
 | `fulltext` | [`packages/server/src/services/fulltext.ts`](packages/server/src/services/fulltext.ts) | Keyword matching over document_search through its GIN index with BM25 IDF term weighting (server/server/servic |
-| `geoip` | [`packages/server/src/services/geoip.ts`](packages/server/src/services/geoip.ts) | Offline GeoIP lookup (server/server/services/geoip.py). |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `f57980e7` (2026-12-03): fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍
 - `ab3b262c` (2026-12-03): fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体
 - `57f66d29` (2026-12-03): fix(desktop): 从单机模式切回服务器后本机设备离线，守护进程自动跟随当前服务器
 - `2bee9263` (2026-12-03): fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线
 - `d822623d` (2026-12-03): fix(server): 已在某台设备上跑过的对话再选「自动」时留在原设备
 - `a289bba9` (2026-12-03): fix(server): 对话设备为「自动」时由服务端挑选在线设备，修复单机模式发送后智能体无响应
-- `7865014e` (2026-12-03): chore(mobile): iOS 构建号升到 25（1.0.176 已传 TestFlight）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,14 +312,14 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 82（✅ 82 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 85（✅ 85 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `f57980e7` fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍 → `R-SESSION-HISTORY`
 - `ab3b262c` fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体 → `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`
 - `57f66d29` fix(desktop): 从单机模式切回服务器后本机设备离线，守护进程自动跟随当前服务器 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
-- `2bee9263` fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线 → `F-BLUEPRINT`, `R-APP-NAME`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

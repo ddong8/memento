@@ -54,6 +54,7 @@ import { terminalRoutes } from "./routes/terminal";
 import { todoRoutes } from "./routes/todos";
 import { publicRoutes, toolRoutes } from "./routes/tools";
 import { updateRoutes } from "./routes/updates";
+import { accessLogEnabled, logLine, shouldLogRequest } from "./access-log";
 
 /** Paths this server answers, for the entrance and the contract check (scripts/contract.mts). */
 export const MIGRATED_PATHS = [
@@ -227,9 +228,18 @@ export function createApp(deps: Deps) {
   } catch {
     originRe = /^$/;
   }
+  const accessLog = accessLogEnabled();
   app.use("*", async (c, next) => {
     c.set("deps", deps);
+    const started = performance.now();
     await next();
+    if (accessLog) {
+      const ms = Math.round(performance.now() - started);
+      const path = c.req.path;
+      if (shouldLogRequest(c.req.method, path, c.res.status, ms)) {
+        logLine("req", { m: c.req.method, p: path, s: c.res.status, ms, dev: c.req.header("x-device-id"), ver: c.req.header("x-collector-version") });
+      }
+    }
     // Which server answered: the deploy job checks the migrated paths are live on this build
     c.header("x-memento-server", `ts ${deps.settings.buildSha}`);
   });

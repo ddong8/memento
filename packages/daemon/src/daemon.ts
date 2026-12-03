@@ -47,6 +47,8 @@ export interface DaemonStatus {
 const COMMAND_POLL_MS = 30_000;
 // Also how the server learns how collection is going here (backlog, failures), shown on the devices page
 const HEARTBEAT_MS = 2 * 60_000;
+/** Lines of the app's log file sent with upload_logs (the server keeps 600 in all). */
+const DEVICE_LOG_FILE_LINES = 400;
 const WORKBUDDY_GATEWAY_SWEEP_MS = 5 * 60_000;
 const LOG_LIMIT = 200;
 
@@ -161,6 +163,12 @@ export class Daemon extends EventEmitter {
       }
     });
     this.ws.useRoute(route);
+    // Refused (4003): most often a key from the other server after a switch. Ask for this server's key now
+    // instead of at the next heartbeat (up to two minutes away), and reconnect at once when it changed.
+    this.ws.onUnauthorized(async () => {
+      const next = await this.adoptExecKey(await ingest.sendHeartbeat(this.watcher?.stats()));
+      return next !== null;
+    });
     // Commands are queued for HTTP polling; the server nudges over the socket so they don't wait for it
     this.ws.onCommandsPending(() => this.scheduleCommandPoll(0));
     void this.ws.start();
@@ -201,7 +209,7 @@ export class Daemon extends EventEmitter {
     this.config = next;
     this.ingest?.updateConfig(next);
     this.ws?.updateConfig(next);
-    await saveConfig(next).catch(() => {});
+    await saveConfig(next, undefined, { freshExecKey: true }).catch(() => {});
     this.log("Enrolled for remote execution (key verified)");
     return next;
   }
@@ -404,6 +412,7 @@ export class Daemon extends EventEmitter {
       this.log(`Server command: ${action}`);
       if (action === "resync") await this.watcher?.resync();
       else if (action === "rediscover") await this.rediscover();
+      else if (action === "upload_logs") await this.uploadLogs();
       else if (action === "resync_files") {
         const files = (cmd.payload as { files?: unknown } | undefined)?.files;
         if (Array.isArray(files)) {
@@ -414,6 +423,24 @@ export class Daemon extends EventEmitter {
         }
       }
     }
+  }
+
+  /**
+   * The device's log for whoever asked (the device page, or an agent through MCP's device_logs): the tail of
+   * the desktop app's log file (its decisions about this daemon, kept across restarts and server switches)
+   * and this daemon's recent lines.
+   */
+  async uploadLogs(): Promise<void> {
+    let fileLines: string[] = [];
+    try {
+      const text = await readFile(join(mementoDir(homeDir()), "logs", "desktop-daemon.log"), "utf8");
+      fileLines = text.split("\n").filter(Boolean).slice(-DEVICE_LOG_FILE_LINES);
+    } catch {
+      // headless daemon: no app log file
+    }
+    const lines = [...fileLines, "---- daemon (this run) ----", ...this.logs];
+    const ok = await this.ingest?.uploadDeviceLog(lines);
+    this.log(ok ? `Uploaded ${lines.length} log lines` : "Uploading the log failed");
   }
 
   /**

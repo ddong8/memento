@@ -116,3 +116,45 @@ export async function storeImages(
   }
   return out;
 }
+
+/**
+ * Images for an agent on a device: the data itself (the device writes it under /tmp/memento_images/<conv>/<name>),
+ * the names to write them under, and a note for the prompt saying where they are. The TS port sent the device the
+ * object-storage path instead of the data, with no names and no note, so the agent never saw the screenshot (the
+ * user, 2026-12-03: "我带了截图啊"). A path already stored (a resumed run) is read back from storage.
+ */
+export async function prepareAgentImages(
+  settings: Settings,
+  db: Db,
+  userId: string,
+  convId: string,
+  deviceId: string | null | undefined,
+  images: string[],
+): Promise<{ data: string[]; names: string[]; paths: string[]; note: string }> {
+  const data: string[] = [];
+  const exts: string[] = [];
+  for (const raw of images) {
+    let url = raw;
+    if (!DATA_URL_IMG_RE.test(raw)) {
+      const loaded = await loadChatImage(settings, userId, raw).catch(() => null);
+      if (!loaded) continue;
+      url = `data:${loaded[1]};base64,${loaded[0].toString("base64")}`;
+    }
+    const m = DATA_URL_IMG_RE.exec(url);
+    if (!m) continue;
+    const extRaw = m[1]!.toLowerCase().replace("jpeg", "jpg");
+    exts.push(["png", "jpg", "webp", "gif", "bmp", "avif"].includes(extRaw) ? extRaw : "png");
+    data.push(url);
+  }
+  if (!data.length) return { data, names: [], paths: [], note: "" };
+  const names = imageNames(exts, await deviceNamesImages(db, deviceId));
+  const paths = names.map((n) => agentPath(convId, n));
+  // A copy every replica can serve: the workbench opens these paths
+  await Promise.all(
+    data.map((url, i) => keepChatImage(settings, userId, convId, names[i]!, Buffer.from(DATA_URL_IMG_RE.exec(url)![2]!, "base64")).catch(() => false)),
+  );
+  const note = paths
+    .map((p, i) => `【用户上传了图片 #${i + 1}】\n本地文件路径: ${p}\n提示: 你可以使用视觉/文件查看工具（如 Read / view_file）直接读取该文件进行图像分析。`)
+    .join("\n\n");
+  return { data, names, paths, note };
+}

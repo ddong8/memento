@@ -103,6 +103,11 @@ export function serializeTask(t: DeviceTaskRow, opts: { truncateOutput?: boolean
     if (stderr && stderr.length > 2000) stderr = `${stderr.slice(0, 1000)}\n...[truncated]...\n${stderr.slice(-1000)}`;
     payload = listPayload(payload);
   }
+  // An agent task carries its images as data (the device writes them out); callers only need to know they're there
+  if (payload && typeof payload === "object" && !Array.isArray(payload) && Array.isArray((payload as Record<string, unknown>).images)) {
+    const imgs = (payload as Record<string, unknown>).images as unknown[];
+    payload = { ...(payload as Record<string, unknown>), images: imgs.map((v, i) => (typeof v === "string" && v.startsWith("data:") ? `<image ${i + 1}>` : v)) };
+  }
   const eventsArr = Array.isArray(t.events) ? t.events : [];
   const limitHit = usageLimitMessage({ action: t.action, status: t.status, error: t.error, stderr: t.stderr });
   const diag = classifyAgentFailure({

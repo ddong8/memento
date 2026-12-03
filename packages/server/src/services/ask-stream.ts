@@ -19,7 +19,7 @@ import {
   reconcileSession,
   sanitizeToolCallEntry,
 } from "./ask-store";
-import { storeImages } from "./chat-images";
+import { prepareAgentImages, storeImages } from "./chat-images";
 import { deliverTask } from "./device-dispatch";
 import { renderMindResonanceMarkdown, senseResonance } from "./mind-resonance-service";
 import { resolveDeviceForUser } from "./orchestrator";
@@ -457,19 +457,17 @@ export async function* directAgentStream(
 
       taskId = randomUUID();
       const timeoutSec = Math.min(14400, Math.max(60, opts.timeoutSeconds ?? (action === "agent" ? 7200 : 60)));
-      let storedImgs: string[] | undefined;
+      // The device gets the image data and the names to write it under; the prompt says where it is
+      let agentImages: Awaited<ReturnType<typeof prepareAgentImages>> | null = null;
       if (opts.images?.length) {
-        try {
-          storedImgs = await storeImages(settings, user.id, opts.convId, opts.images);
-        } catch {
-          storedImgs = opts.images;
-        }
+        agentImages = await prepareAgentImages(settings, db, user.id, opts.convId, deviceId, opts.images).catch(() => null);
       }
       const combinedSysAppend = [opts.portableContext?.trim(), resonanceAppend.trim()].filter(Boolean).join("\n\n");
       const payload: Record<string, unknown> = {
         ...runArgs,
         timeout_seconds: timeoutSec,
-        ...(storedImgs?.length ? { images: storedImgs } : {}),
+        ...(agentImages?.data.length ? { images: agentImages.data, image_names: agentImages.names } : {}),
+        ...(agentImages?.note && action === "agent" ? { prompt: `${agentImages.note}\n\n${String(runArgs.prompt ?? "")}` } : {}),
         ...(combinedSysAppend ? { system_prompt_append: combinedSysAppend } : {}),
       };
       const [task] = await db

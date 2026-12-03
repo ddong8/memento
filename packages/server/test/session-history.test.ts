@@ -1,0 +1,84 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+import type { Settings } from "../src/config";
+import type { Db } from "../src/db/client";
+import { keepChatImage, prepareAgentImages } from "../src/services/chat-images";
+import { foldExchange, normalizeTimeline, type RawMessageRow, type TimelineTurn } from "../src/services/session-timeline";
+
+// "会话的历史消息显示不正常" + "我带了截图啊" (2026-12-03): Claude Code's compaction summary showed as a huge user
+// bubble, older session turns were appended after today's, and the screenshot never reached the agent.
+const SUMMARY = "This session is being continued from a previous conversation that ran out of context. The summary below covers ```tsx\nconst a = 1;";
+
+describe("conversation history from an agent session", () => {
+  it("doesn't turn Claude Code's compaction summary into a user message", () => {
+    const rows: RawMessageRow[] = [
+      { lineNumber: 1, role: "user", messageType: "user", content: "修一下登录", metadata: {}, timestamp: "2026-11-12 14:00:00+00" },
+      { lineNumber: 2, role: "assistant", messageType: "assistant", content: "好的", metadata: {}, timestamp: "2026-11-12 14:00:05+00" },
+      { lineNumber: 3, role: "user", messageType: "user", content: SUMMARY, metadata: {}, timestamp: "2026-11-12 15:00:00+00" },
+      { lineNumber: 4, role: "user", messageType: "user", content: "继续", metadata: {}, timestamp: "2026-11-12 15:01:00+00" },
+    ];
+    const turns = foldExchange(rows, "claude_code");
+    expect(turns.map((t) => t.content)).toEqual(["修一下登录", "好的", "继续"]);
+  });
+
+  it("drops stored summaries and puts a late older exchange back in time order, replies staying with their question", () => {
+    const stored: TimelineTurn[] = [
+      { role: "user", content: "11-12 的问题", created_at: "2026-11-12T14:00:00Z" },
+      { role: "assistant", content: "11-12 的回答", created_at: "2026-11-12T14:05:00Z" },
+      { role: "user", content: "12-03 的问题", created_at: "2026-12-03T11:18:25.838Z" },
+      { role: "assistant", content: "12-03 的回答", created_at: "2026-12-03T11:51:00.072Z" },
+      { role: "user", content: SUMMARY, created_at: "2026-11-16T06:00:24.687000+00:00" },
+      { role: "user", content: "11-13 的旧问题", created_at: "2026-11-13T17:41:52.851000+00:00" },
+      { role: "assistant", content: "11-13 的旧回答" },
+    ];
+    const { turns, changed } = normalizeTimeline(stored);
+    expect(changed).toBe(true);
+    expect(turns.map((t) => t.content)).toEqual(["11-12 的问题", "11-12 的回答", "11-13 的旧问题", "11-13 的旧回答", "12-03 的问题", "12-03 的回答"]);
+  });
+
+  it("leaves an already clean, ordered history untouched", () => {
+    const stored: TimelineTurn[] = [
+      { role: "user", content: "a", created_at: "2026-12-01T00:00:00Z" },
+      { role: "assistant", content: "b" },
+      { role: "user", content: "c" }, // no time: stays after the one before
+      { role: "user", content: "d", created_at: "2026-12-02T00:00:00Z" },
+    ];
+    const { turns, changed } = normalizeTimeline(stored);
+    expect(changed).toBe(false);
+    expect(turns).toBe(stored);
+  });
+});
+
+describe("images for an agent on a device", () => {
+  const storageDir = mkdtempSync(join(tmpdir(), "memento-img-"));
+  afterAll(() => rmSync(storageDir, { recursive: true, force: true }));
+  const settings = { storageDir } as unknown as Settings;
+  const db = {} as Db; // the device-version lookup fails → plain image_<n> names
+  const conv = "40858dab-df70-409b-a1ee-ec51a8b50e7d";
+  const png = `data:image/png;base64,${Buffer.from("fake-png").toString("base64")}`;
+
+  it("sends the data with names, keeps a copy, and tells the agent where the file is", async () => {
+    const out = await prepareAgentImages(settings, db, "u1", conv, "memento-dev", [png]);
+    expect(out.data).toEqual([png]);
+    expect(out.names).toEqual(["image_1.png"]);
+    expect(out.paths).toEqual([`/tmp/memento_images/${conv}/image_1.png`]);
+    expect(out.note).toContain("【用户上传了图片 #1】");
+    expect(out.note).toContain(`/tmp/memento_images/${conv}/image_1.png`);
+  });
+
+  it("a path already in storage is read back and sent as data (never the bare path)", async () => {
+    await keepChatImage(settings, "u1", conv, "image_6b1157f829e0_1.jpg", Buffer.from("jpeg-bytes"));
+    const out = await prepareAgentImages(settings, db, "u1", conv, "memento-dev", [`/tmp/memento_images/${conv}/image_6b1157f829e0_1.jpg`]);
+    expect(out.data).toHaveLength(1);
+    expect(out.data[0]).toMatch(/^data:image\/jpeg;base64,/);
+    expect(Buffer.from(out.data[0]!.split(",")[1]!, "base64").toString()).toBe("jpeg-bytes");
+  });
+
+  it("an image it can't read is left out rather than sent as a path", async () => {
+    const out = await prepareAgentImages(settings, db, "u1", conv, "memento-dev", [`/tmp/memento_images/${conv}/image_missing_1.png`]);
+    expect(out).toEqual({ data: [], names: [], paths: [], note: "" });
+  });
+});

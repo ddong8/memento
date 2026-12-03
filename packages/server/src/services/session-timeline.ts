@@ -10,7 +10,7 @@ import { withoutNul, type Db } from "../db/client";
 import { askConversations, conversationMessages, documents, machines } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
 import { isJunkOrUuidTitle, stripInjectedContext } from "./ingest-service";
-import { cleanText } from "./session-compactor";
+import { cleanText, isCompactSummaryText } from "./session-compactor";
 import { publishEvent } from "./sse";
 
 export const MERGE_MATCH_WINDOW_MS = 10 * 60 * 1000;
@@ -57,7 +57,9 @@ const BINARY_OF_TOOL: Record<string, string> = {
   workbuddy: "workbuddy",
 };
 
-const TIMELINE_FMT_VERSION = 2;
+// 3: compaction summaries dropped and late-arriving older turns put back in time order (normalizeTimeline);
+// bumping it makes every conversation re-merge, which repairs the ones already stored that way.
+const TIMELINE_FMT_VERSION = 3;
 
 const TOOL_DETAIL_KEYS = [
   "command",
@@ -290,6 +292,8 @@ export function foldExchange(msgs: RawMessageRow[], origin = "agent"): TimelineT
       flushAssistant();
       const cleaned = stripInjectedContext(raw).trim();
       if (!cleaned) continue;
+      // Claude Code's compaction summary: thousands of words nobody typed, shown as the user's bubble (2026-12-03)
+      if (isCompactSummaryText(cleaned)) continue;
       lastUserPrompt = cleaned;
       lastUserTs = ts;
       turns.push({ role: "user", content: cleaned, created_at: ts, line_number: m.lineNumber });
@@ -475,6 +479,31 @@ export function mergeSession(existingTurns: TimelineTurn[], incomingTurns: Timel
   return { turns: merged, changed };
 }
 
+/**
+ * The conversation as the user lived it: no compaction summaries in the user's name, and turns in time order.
+ * Merging appended any session turn it couldn't match at the end, so an older message (11-13) showed up after
+ * today's (the user, 2026-12-03: "会话的历史消息显示不正常"). Each user turn and the replies after it move as one
+ * group, ordered by the user turn's time; a group without a time stays after the one before it.
+ */
+export function normalizeTimeline(turns: TimelineTurn[]): { turns: TimelineTurn[]; changed: boolean } {
+  const kept = turns.filter((t) => !(t.role === "user" && isCompactSummaryText(String(t.content ?? ""))));
+  let changed = kept.length !== turns.length;
+  const groups: { ms: number; idx: number; turns: TimelineTurn[] }[] = [];
+  let lastMs = -Infinity;
+  for (const t of kept) {
+    if (t.role === "user" || !groups.length) {
+      const ms = toMs(t.created_at ?? null) ?? lastMs;
+      groups.push({ ms, idx: groups.length, turns: [t] });
+      lastMs = ms;
+    } else {
+      groups[groups.length - 1]!.turns.push(t);
+    }
+  }
+  const sorted = [...groups].sort((a, b) => a.ms - b.ms || a.idx - b.idx);
+  if (sorted.some((g, i) => g !== groups[i])) changed = true;
+  return { turns: changed ? sorted.flatMap((g) => g.turns) : turns, changed };
+}
+
 export async function syncConversation(
   db: Db,
   convId: string,
@@ -556,7 +585,10 @@ export async function syncConversation(
   if (!rows.length) return false;
   const incoming = messagesToTurns(rows, docToolId);
   const currentTurns = Array.isArray(fullConvRows[0]?.turns) ? (fullConvRows[0]!.turns as TimelineTurn[]) : [];
-  const { turns: merged, changed } = mergeSession(currentTurns, incoming);
+  const mergedRaw = mergeSession(currentTurns, incoming);
+  const normalized = normalizeTimeline(mergedRaw.turns);
+  const merged = normalized.turns;
+  const changed = mergedRaw.changed || normalized.changed;
 
   const hash = docHash || createHash("sha1").update(String(rows.length)).digest("hex");
   const nextCfg = { ...cfg, document_id: docId, _timeline_hash: hash, _timeline_fmt: TIMELINE_FMT_VERSION };

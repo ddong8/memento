@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 81（✅ 81 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 82（✅ 82 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L644 |
-| 4. 状态归属 | L646-L696 |
-| 自动核对 (Auto Check) | L699-L822 |
+| 3. 业务规则 | L130-L651 |
+| 4. 状态归属 | L653-L703 |
+| 自动核对 (Auto Check) | L706-L830 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -431,6 +431,13 @@
 - 代码: `apps/web/src/lib/api-client.ts#listProjects`
 - 测试: `packages/server/test/p1-batch1.test.ts#dashboard & hierarchy: owner sees all, viewer only sees own devices, merged machines resolve`
 
+### R-SESSION-HISTORY 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到
+- 来源: 用户 2026-12-03「会话的历史消息显示不正常」「我带了截图啊」
+- 说明: Claude Code 压缩上下文后的英文摘要不是用户说的话，不进对话；合并会话时对不上的旧消息原来一律追加到末尾，现在每条用户消息连同它后面的回复按时间排回原位（时间线格式升到 3，已有对话打开时自动重整，改前备份在 ask_conversations_turns_bak_20261203）。发给设备的图片是图片数据本身加文件名（存储里的路径先读回来），提问前写明图片在设备上的路径；任务列表和详情里图片数据换成占位。
+- 代码: `packages/server/src/services/session-timeline.ts#normalizeTimeline`, `packages/server/src/services/session-timeline.ts#foldExchange`, `packages/server/src/services/chat-images.ts#prepareAgentImages`, `packages/server/src/services/ask-stream.ts`, `packages/server/src/routes/tasks.ts#serializeTask`
+- 测试: `packages/server/test/session-history.test.ts#doesn't turn Claude Code's compaction summary into a user message`, `packages/server/test/session-history.test.ts#drops stored summaries and puts a late older exchange back in time order, replies staying with their question`, `packages/server/test/session-history.test.ts#a path already in storage is read back and sent as data (never the bare path)`
+- 要求: `prepareAgentImages(settings, db, user.id, opts.convId, deviceId, opts.images)` @ `packages/server/src/services/ask-stream.ts`
+
 ### R-DAEMON-FOLLOWS-SERVER 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器
 - 来源: 用户 2026-12-03「从单机版切回服务器版，本机显示设备离线」
 - 说明: 单机模式和服务器之间切换时，旧守护进程 5 秒没停完会被强杀，pid 文件留下来，Windows 很快复用这个 pid，下次启动就误判「另一个采集进程在运行」而不启动；或者附着到的还是连着旧服务器的进程。现在：强杀后清掉属于它的 pid 文件；超过一分钟、又没有对应本机接口的 pid 文件视为残留并删除；应用每 20 秒检查一次，已登录但守护进程没在跑就启动，连的服务器和应用不一致就重启（切换中、退出中不动）。守护进程日志和切换记录写到 ~/.memento/logs/desktop-daemon.log（2MB 轮换），设备掉线时可远程查。
@@ -700,7 +707,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 81（✅ 81 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 82（✅ 82 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -772,6 +779,7 @@
 | `R-CLIENT-VERSION-REAL` | 侧边栏显示客户端实际版本，不被服务端最新版本盖掉 | 1/1 | 1/1 | — | ✅ |
 | `R-APP-NAME` | 客户端名称不带 desktop 后缀 | 2/2 | — | 1/1 | ✅ |
 | `R-MOBILE-DEVICE-SCOPED` | 手机端切换设备只拉该设备的项目和对话 | 1/1 | 1/1 | — | ✅ |
+| `R-SESSION-HISTORY` | 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到 | 5/5 | 3/3 | 1/1 | ✅ |
 | `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 2/2 | 3/3 | 1/1 | ✅ |
 | `R-DEVICE-LIVE-STATUS` | 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面 | 3/3 | 2/2 | — | ✅ |
 | `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |

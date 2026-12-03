@@ -15,7 +15,12 @@ import { parseConversation } from "./conversation-parser";
 const BASE64_DATA_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{60,}/gi;
 const RAW_BASE64_BLOB_RE = /[A-Za-z0-9+/]{120,}={0,2}/g;
 const FILE_PATH_RE = /(?:^|[\s"'`(])((?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9_]{1,10})(?:$|[\s"'`)])/g;
-const CC_SUMMARY_MARK = "This session is being continued from a previous conversation";
+export const CC_SUMMARY_MARK = "This session is being continued from a previous conversation";
+
+/** Claude Code's own summary after a context compaction (a "user" line in its transcript nobody typed). */
+export function isCompactSummaryText(content: string | null | undefined): boolean {
+  return (content || "").slice(0, 2000).includes(CC_SUMMARY_MARK);
+}
 const CC_SUMMARY_TAIL_RE = /\n\s*If you need specific details from before compaction[\s\S]*$/;
 const INJECTED_CONTEXT_RE = /^【前序会话核心记忆快照[\s\S]*?当前用户指令[：:]\s*/;
 const INJECTED_HEAD_RE = /^【前序会话核心记忆快照[^】]*】\s*/;
@@ -121,7 +126,7 @@ export function isDialogue(m: CompactMessage): boolean {
 }
 
 function isCcSummary(m: CompactMessage): boolean {
-  return m.role === "user" && (m.content || "").slice(0, 2000).includes(CC_SUMMARY_MARK);
+  return m.role === "user" && isCompactSummaryText(m.content);
 }
 
 export function cleanText(content: string): string {

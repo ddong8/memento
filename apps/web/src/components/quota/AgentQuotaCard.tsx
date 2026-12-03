@@ -68,6 +68,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
 
   useEffect(() => {
     loadQuotas(false);
+    // loadQuotas reads deviceId, the only thing that should reload it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId]);
 
   const tools = data?.tools || {};

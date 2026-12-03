@@ -417,6 +417,8 @@ export default function MemoryPage() {
   };
 
   const effectiveTree = filterTree(memoryTree, treeFilter);
+  // countLeaves is a pure helper (only walks node.children)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const totalLeaves = useMemo(() => effectiveTree.reduce((acc, n) => acc + countLeaves(n), 0), [effectiveTree]);
 
   // 7. Search Handler

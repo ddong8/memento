@@ -3,14 +3,17 @@
 // MEMENTO_ACCESS_LOG=0 turns the request lines off; errors and device events are always written.
 
 /** Paths hit many times a minute: only their failures and slow answers are worth a line. */
-const QUIET_PATHS = [
-  /^\/api\/ingest\/files?$/,
-  /^\/api\/ingest\/reconcile$/,
-  /^\/api\/ask\/conversations\/[^/]+\/run$/,
-  /^\/api\/notify\/feed$/,
-  /^\/api\/devices$/,
-  /^\/api\/ask\/conversations$/,
-  /^\/api\/events/,
+const QUIET: { re: RegExp; method?: string }[] = [
+  { re: /^\/api\/ingest\/files?$/ },
+  { re: /^\/api\/ingest\/reconcile$/ },
+  { re: /^\/api\/ask\/conversations\/[^/]+\/run$/, method: "GET" },
+  { re: /^\/api\/notify\/feed$/, method: "GET" },
+  { re: /^\/api\/devices$/, method: "GET" },
+  { re: /^\/api\/ask\/conversations$/, method: "GET" },
+  { re: /^\/api\/events/ },
+  { re: /^\/api\/studio\/publish\/agent\// },
+  { re: /^\/api\/todos$/, method: "GET" },
+  { re: /^\/api\/agent\/quotas$/, method: "GET" },
 ];
 const SLOW_MS = 2000;
 
@@ -18,7 +21,7 @@ export function shouldLogRequest(method: string, path: string, status: number, m
   if (path === "/health" || method === "OPTIONS") return false;
   if (!path.startsWith("/api/") && !path.startsWith("/install")) return status >= 500;
   if (status >= 400 || ms >= SLOW_MS) return true;
-  return !QUIET_PATHS.some((re) => re.test(path));
+  return !QUIET.some((q) => q.re.test(path) && (!q.method || q.method === method));
 }
 
 export function logLine(kind: string, fields: Record<string, unknown>): void {

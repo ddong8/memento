@@ -715,6 +715,7 @@ function AskPageContent() {
       cascadeDone: cascadeDoneRef.current,
     };
   }, [
+    quotasData,
     activeConversationId,
     turns,
     conversations,
@@ -738,9 +739,11 @@ function AskPageContent() {
 
   // Snapshot exact scroll position on unmount so switching away preserves position
   useEffect(() => {
+    // The scroller as mounted: by cleanup time the ref may already be cleared
+    const scroller = chatScrollRef.current;
     return () => {
-      if (chatScrollRef.current && askCache) {
-        askCache.scrollTop = chatScrollRef.current.scrollTop;
+      if (scroller && askCache) {
+        askCache.scrollTop = scroller.scrollTop;
       }
     };
   }, []);
@@ -971,7 +974,7 @@ function AskPageContent() {
     } catch (e) {
       console.error("Failed to load ask conversations:", e);
     }
-  }, [conversations.length]);
+  }, []);
 
   // Keep the local conversations list synchronized whenever a single conversation is loaded or created
   // (e.g. via ensure-by-session or direct URL open), so TopBar / Banner / HistoryDrawer never show stale or fallback titles.
@@ -1636,7 +1639,7 @@ function AskPageContent() {
     } finally {
       endRestore(gen);
     }
-  }, [applyCachedCascade, beginRestore, detachStream, endRestore, restoreCascade, upsertConversationSummary]);
+  }, [applyCachedCascade, beginRestore, detachStream, endRestore, restoreCascade, upsertConversationSummary, scrollConversationToBottom, setInput, setTurns]);
 
   // Load earlier history for long conversation (Cursor Pagination)
   const loadEarlierHistoryTurns = useCallback(async () => {
@@ -1682,7 +1685,7 @@ function AskPageContent() {
     } finally {
       setLoadingMoreTurns(false);
     }
-  }, [loadingMoreTurns, totalTurns]);
+  }, [loadingMoreTurns, totalTurns, setTurns]);
   const loadAllHistoryTurns = loadEarlierHistoryTurns;
 
   // Start fresh chat
@@ -1744,7 +1747,7 @@ function AskPageContent() {
     askCache = null;
     setHistoryOpen(false);
     setSourcesOpen(false);
-  }, [detachStream, router, takeOverCascade]);
+  }, [detachStream, router, takeOverCascade, setInput, setTurns]);
   useEffect(() => {
     startNewChatRef.current = startNewChat;
   }, [startNewChat]);
@@ -2157,6 +2160,9 @@ function AskPageContent() {
     };
 
     checkAndRestore();
+    // Runs when the page is opened or navigated (idParam/qParam), reading the turns as they are then; on every turn
+    // change it would restore the conversation again mid-reply.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idParam, qParam, scrollConversationToBottom, beginRestore, endRestore]);
 
   // Support instantaneous chat navigation / switching via notifications or banners
@@ -2607,7 +2613,7 @@ function AskPageContent() {
       window.removeEventListener("memento_wake_stream", onWake);
       window.removeEventListener("memento_app_active", onWake);
     };
-  }, [activeConversationId, scrollConversationToBottom]);
+  }, [activeConversationId, scrollConversationToBottom, loadConversations, setTurns]);
 
   // Mobile touch gestures & smooth keyboard dismissal without interrupting iOS WebKit inertia
   const touchStartY = useRef<number | null>(null);
@@ -2804,7 +2810,7 @@ function AskPageContent() {
       if (speechHintTimer.current) clearTimeout(speechHintTimer.current);
       speechHintTimer.current = setTimeout(() => setSpeechHint(null), 5000);
     }
-  }, [isRecordingVoice, isZh]);
+  }, [isRecordingVoice, isZh, setInput]);
 
   useEffect(() => {
     if (deviceParam) {
@@ -3572,7 +3578,7 @@ function AskPageContent() {
       } catch {}
     }
     return sawDone;
-  }, [patchLast, persistCurrentConfig, t, executionMode, selectedDevice, normalizeDeviceId]);
+  }, [patchLast, persistCurrentConfig, t, selectedDevice, normalizeDeviceId, postNativeLiveActivity, updateFollowUps]);
 
   const followRun = useCallback(async (cursor: RunCursor, ctrl: AbortController) => {
     // The run has ended: show the saved conversation, unless this page has moved on meanwhile
@@ -3665,7 +3671,7 @@ function AskPageContent() {
       await interruptibleSleep(sleepTime, ctrl.signal);
     }
     setIsReconnecting(false);
-  }, [consumeRun, scrollConversationToBottom]);
+  }, [consumeRun, scrollConversationToBottom, postNativeLiveActivity, setTurns]);
 
   const finishStream = useCallback((ctrl: AbortController) => {
     setIsReconnecting(false);
@@ -3738,6 +3744,7 @@ function AskPageContent() {
       });
     }
   }, [
+    setTurns,
     loadConversations,
     scrollConversationToBottom,
     executionMode,
@@ -3847,7 +3854,7 @@ function AskPageContent() {
         );
       }
     }
-  }, []);
+  }, [postNativeLiveActivity]);
 
   const sendWithText = useCallback(async (
     textToSend: string,
@@ -3997,7 +4004,7 @@ function AskPageContent() {
     } finally {
       finishStream(ctrl);
     }
-  }, [activeConversationId, compactMode, consumeRun, cwd, executionMode, finishStream, followRun, locale, patchLast, selectedDevice, selectedEffort, selectedModel, selectedProjectId, selectedSessionId, turns, t, worktreeMode, codeDevice, permissionMode]);
+  }, [activeConversationId, consumeRun, cwd, executionMode, finishStream, followRun, locale, patchLast, selectedDevice, selectedEffort, selectedModel, selectedProjectId, selectedSessionId, turns, t, worktreeMode, codeDevice, permissionMode, scrollConversationToBottom, setInput]);
 
   // A follow-up while the reply runs: into the running agent when it reads input mid-run (it sees it at its
   // next step), else queued and sent as the next message when this reply ends. Any number, one after another.
@@ -4089,7 +4096,7 @@ function AskPageContent() {
         flushingFollowUpsRef.current = false;
       }
     })();
-  }, [streaming, updateFollowUps]);
+  }, [streaming, updateFollowUps, setInput]);
 
   const handleRetryLastTurn = useCallback(() => {
     if (streamingRef.current) return;
@@ -4103,7 +4110,7 @@ function AskPageContent() {
       return prev;
     });
     sendWithText(lastUserTurn.content, { images: lastUserTurn.images });
-  }, [turns, sendWithText]);
+  }, [turns, sendWithText, setTurns]);
 
   const handleSmartCompactAndRetry = useCallback(
     (targetSid?: string) => {
@@ -4249,7 +4256,7 @@ function AskPageContent() {
       window.removeEventListener("keydown", handleGlobalKeyDown);
       window.removeEventListener("memento_fill_input", handleFillInput);
     };
-  }, [historyOpen, streaming, sendWithText, startNewChat, handleExportMarkdown, stopRun, persistCurrentConfig, isZh]);
+  }, [historyOpen, streaming, sendWithText, startNewChat, handleExportMarkdown, stopRun, persistCurrentConfig, isZh, setInput]);
 
   // Expose global task cancellation for Native App / Live Activity bridge
   useEffect(() => {
@@ -4647,7 +4654,7 @@ function AskPageContent() {
       setEmptyConvId(activeConversationIdRef.current || null);
       setSessionPreview({ convId: activeConversationIdRef.current || "", sid, turns: loadedTurns });
     },
-    [conversations, normalizeDeviceId, sessions, startNewChat, takeOverCascade, upsertConversationSummary]
+    [conversations, normalizeDeviceId, sessions, startNewChat, takeOverCascade, upsertConversationSummary, detachStream, loadConversation, persistCurrentConfig, setTurns]
   );
 
   // A conversation that continues a session but has no turns of its own yet (opened from the URL or the

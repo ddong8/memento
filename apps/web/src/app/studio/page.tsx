@@ -325,6 +325,8 @@ function StudioInner() {
       } catch {}
     }, 3500);
     return () => clearInterval(timer);
+    // Polls while the compute is up; restarts only when its status changes, not on every status object
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compute?.status]);
 
   // Poll render task if active

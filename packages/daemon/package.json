@@ -27,7 +27,8 @@
     "build": "node scripts/build-runners.mjs && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "lint": "eslint src test"
   },
   "dependencies": {
     "node-datachannel": "^0.33.4",
@@ -37,7 +38,9 @@
     "@types/node": "^22.10.0",
     "@types/ws": "^8.18.1",
     "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
     "typescript": "^5.9.0",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^3.2.4"
   },
   "optionalDependencies": {

@@ -1049,6 +1049,9 @@ export const HistoryDrawer = memo(function HistoryDrawer({
       window.removeEventListener("memento_ask_done", handleDone);
       window.removeEventListener("memento_active_runs_update", handleUpdate);
     };
+  // Subscribed while the drawer is open; triggerDebouncedRefresh only schedules onRefreshConversations, which the
+  // parent keeps stable
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const handleToggleBatch = useCallback((id: string) => {

@@ -9,7 +9,7 @@ import { cacheDeletePrefix } from "../cache";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { withoutNul } from "../db/client";
-import { askConversations, todos } from "../db/pulled/schema";
+import { todos } from "../db/pulled/schema";
 import { localDate, localMidnight, pgToIso, pyDateFromIso } from "../pytime";
 import * as aiHealth from "./ai-health";
 import { callPlainChat } from "./ai-provider";

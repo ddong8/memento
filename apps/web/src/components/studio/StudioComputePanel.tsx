@@ -137,6 +137,8 @@ export function StudioComputePanel({
       }
     }, interval);
     return () => clearInterval(timer);
+    // Polls faster while the compute is starting/working; restarts only when its status changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compute?.status, onComputeChange]);
 
   const st = compute?.status || "offline";

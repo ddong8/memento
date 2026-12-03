@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 85（✅ 85 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 87（✅ 87 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L670 |
-| 4. 状态归属 | L672-L722 |
-| 自动核对 (Auto Check) | L725-L852 |
+| 3. 业务规则 | L130-L682 |
+| 4. 状态归属 | L684-L734 |
+| 自动核对 (Auto Check) | L737-L866 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -431,6 +431,18 @@
 - 代码: `apps/web/src/lib/api-client.ts#listProjects`
 - 测试: `packages/server/test/p1-batch1.test.ts#dashboard & hierarchy: owner sees all, viewer only sees own devices, merged machines resolve`
 
+### R-PYTHON-PARITY TS 服务端的行为与原 Python 服务端一致，差异必须写明
+- 来源: 用户 2026-12-03「全部都做完吧」（服务端迁到 TypeScript 后测试只剩约十分之一，迁移丢掉的逻辑没人拦）
+- 说明: 用原 Python 服务端（05e94ed6^）自己的单元测试跑一遍，记录各纯函数的输入和输出，存成 test/fixtures/python-parity.json；TS 同样的输入必须给出同样的结果（会话解析、标题判断、风险策略、会话压缩、纠正、实体归一、心领神会、AI 返回解析、夜间整理、项目归属）。有意的差异（个人化的场景表和项目别名表改为按用户从数据库加载）在测试里写明并跳过。会话合并另有按原测试移植的用例。记录脚本在 scripts/python-parity/record.py。
+- 代码: `packages/server/src/services/session-timeline.ts#parsePyDict`, `packages/server/src/services/mind-resonance-service.ts#termSpecificity`, `scripts/python-parity/record.py`
+- 测试: `packages/server/test/python-parity.test.ts`, `packages/server/test/session-timeline-port.test.ts#exchanges in the app go in between memento's runs by time`, `packages/server/test/session-timeline-port.test.ts#an answer written as many messages is one answer, its commands as steps`
+
+### R-LINT-EVERYWHERE 服务端和守护进程的代码也做静态检查，错误级挡 CI
+- 来源: 同上（服务端没有配代码检查，CI 只检查网页端）
+- 说明: packages/server 和 packages/daemon 用 typescript-eslint 推荐规则，属于 bug 的规则是错误级（挡 CI），风格类先是警告；网页端 React hooks 依赖缺失清零，故意不写的依赖都注明了原因。
+- 代码: `packages/server/eslint.config.mjs`, `packages/daemon/eslint.config.mjs`, `.github/workflows/ci.yml`
+- 要求: `npm run lint -w @memento/server` @ `.github/workflows/ci.yml`; `npm run lint -w @memento/daemon` @ `.github/workflows/ci.yml`
+
 ### R-OBSERVABILITY 服务端和设备出问题时有据可查
 - 来源: 用户 2026-12-03「完整，仔细的分析一下，整个memento 项目还有哪些需要优化的」→「全部都做完吧」（服务端出问题时没有日志可查）
 - 说明: 服务端每个请求一行 JSON（方法、路径、状态码、耗时、设备号），高频接口只记失败和慢的；未处理异常带堆栈；设备任务连接的接入、被拒（附原因）、断开都记。设备日志可远程取：给设备发 upload_logs 命令，后台服务上传应用日志文件末尾和本次运行的日志，服务端存 7 天，网页接口和 MCP 的 device_logs 都能看。
@@ -726,7 +738,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 85（✅ 85 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 87（✅ 87 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -798,6 +810,8 @@
 | `R-CLIENT-VERSION-REAL` | 侧边栏显示客户端实际版本，不被服务端最新版本盖掉 | 1/1 | 1/1 | — | ✅ |
 | `R-APP-NAME` | 客户端名称不带 desktop 后缀 | 2/2 | — | 1/1 | ✅ |
 | `R-MOBILE-DEVICE-SCOPED` | 手机端切换设备只拉该设备的项目和对话 | 1/1 | 1/1 | — | ✅ |
+| `R-PYTHON-PARITY` | TS 服务端的行为与原 Python 服务端一致，差异必须写明 | 3/3 | 3/3 | — | ✅ |
+| `R-LINT-EVERYWHERE` | 服务端和守护进程的代码也做静态检查，错误级挡 CI | 3/3 | — | 2/2 | ✅ |
 | `R-OBSERVABILITY` | 服务端和设备出问题时有据可查 | 6/6 | 2/2 | 1/1 | ✅ |
 | `R-EXEC-KEY-PER-SERVER` | 设备密钥按服务器分开保存，切换服务器后任务连接立即可用 | 4/4 | 2/2 | — | ✅ |
 | `R-STOPPED-RUN-KEEPS-REPLY` | 被停止的运行保留智能体已经给出的回复 | 3/3 | 2/2 | — | ✅ |

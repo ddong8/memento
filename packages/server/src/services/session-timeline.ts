@@ -94,6 +94,65 @@ const TOOL_DETAIL_KEYS = [
   "message",
 ];
 
+/**
+ * A flat Python dict literal, as Antigravity writes tool inputs: {'CommandLine': '"git status"', 'Cwd': '"/x"'}
+ * (string values are themselves JSON-encoded). The Python server read them with ast.literal_eval; the TS port
+ * only tried JSON and showed the whole literal as the step (2026-12-03, caught by the ported tests).
+ */
+export function parsePyDict(text: string): Record<string, unknown> | null {
+  const src = text.trim();
+  if (!src.startsWith("{") || !src.endsWith("}")) return null;
+  let i = 1;
+  const out: Record<string, unknown> = {};
+  const ws = () => {
+    while (i < src.length && /\s/.test(src[i]!)) i++;
+  };
+  const str = (): string | null => {
+    const q = src[i];
+    if (q !== "'" && q !== '"') return null;
+    i++;
+    let v = "";
+    while (i < src.length && src[i] !== q) {
+      if (src[i] === "\\" && i + 1 < src.length) {
+        const n = src[i + 1]!;
+        v += n === "n" ? "\n" : n === "t" ? "\t" : n === "r" ? "\r" : n;
+        i += 2;
+      } else v += src[i++];
+    }
+    if (src[i] !== q) return null;
+    i++;
+    return v;
+  };
+  for (;;) {
+    ws();
+    if (src[i] === "}") return out;
+    const key = str();
+    if (key === null) return null;
+    ws();
+    if (src[i] !== ":") return null;
+    i++;
+    ws();
+    let value: unknown = str();
+    if (value === null) {
+      const m = /^(-?\d+(?:\.\d+)?|True|False|None)/.exec(src.slice(i));
+      if (!m) return null;
+      i += m[0].length;
+      value = m[0] === "True" ? true : m[0] === "False" ? false : m[0] === "None" ? null : Number(m[0]);
+    } else if (typeof value === "string" && value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      try {
+        const inner = JSON.parse(value) as unknown;
+        if (typeof inner === "string") value = inner;
+      } catch {
+        /* keep as written */
+      }
+    }
+    out[key] = value;
+    ws();
+    if (src[i] === ",") i++;
+    else if (src[i] !== "}") return null;
+  }
+}
+
 function extractToolDetail(rawInput: unknown): string {
   if (!rawInput) return "";
   if (typeof rawInput === "string") {
@@ -103,7 +162,8 @@ function extractToolDetail(rawInput: unknown): string {
         const parsed = JSON.parse(trimmed) as Record<string, unknown>;
         return extractToolDetail(parsed);
       } catch {
-        /* use raw string */
+        const py = parsePyDict(trimmed);
+        if (py) return extractToolDetail(py);
       }
     }
     return trimmed.slice(0, TOOL_DETAIL_MAX);

@@ -2,7 +2,7 @@
 // (server/server/services/orchestrator.py).
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";

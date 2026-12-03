@@ -782,6 +782,8 @@ function MarkdownDocViewer({ item }: { item: MediaItem }) {
     } catch {
       // ignore
     }
+    // Restores the draft when another file opens (or on reload), not on every edit of content
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.url, reloadTick]);
 
   // 2. 润色编辑发生变动时自动持久化到 localStorage
@@ -1561,6 +1563,8 @@ function OfficeDocViewer({ item }: { item: MediaItem }) {
     return () => {
       active = false;
     };
+    // resolved is a new object each render; its playUrl is what decides where the text comes from
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.url, ext, isLocal, resolved.playUrl]);
 
   const handleOpenNative = async () => {

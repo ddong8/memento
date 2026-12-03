@@ -870,7 +870,7 @@ export function VideoPlayer({
     setIsLoading(false);
     setIsRecovering(false);
     setHasError(true);
-  }, [currentTime, videoSrc, direct, resolved.playUrl, activeSrc, cachedBlobUrl, relayMedia.playUrl, localPath, resolvedFilename]);
+  }, [currentTime, videoSrc, direct, resolved.playUrl, resolved.relayUrl, activeSrc, cachedBlobUrl, relayMedia.playUrl, localPath, resolvedFilename]);
 
   const togglePlay = useCallback(() => {
     markPreloadActive();
@@ -1281,6 +1281,15 @@ export function VideoPlayer({
     triggerFlashAction("全屏播放", "⛶");
   };
 
+  // Stable handles for the latest toggleFullscreen/toggleMute: they read current state and are made anew each
+  // render, so listing them made every effect below re-subscribe its key listeners on every render
+  const toggleFullscreenRef = useRef(toggleFullscreen);
+  const toggleMuteRef = useRef(toggleMute);
+  useEffect(() => {
+    toggleFullscreenRef.current = toggleFullscreen;
+    toggleMuteRef.current = toggleMute;
+  });
+
   const handleEnterFullscreenAndPlay = useCallback(async () => {
     triggerHapticFeedback();
     const v = videoRef.current;
@@ -1290,20 +1299,20 @@ export function VideoPlayer({
         setIsPlaying(true);
       } catch {}
     }
-    await toggleFullscreen();
-  }, [toggleFullscreen]);
+    await toggleFullscreenRef.current();
+  }, []);
 
   useEffect(() => {
     if (!isPseudoFullscreen) return;
     const handleWindowKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        toggleFullscreen();
+        toggleFullscreenRef.current();
       }
     };
     window.addEventListener("keydown", handleWindowKeyDown);
     return () => window.removeEventListener("keydown", handleWindowKeyDown);
-  }, [isPseudoFullscreen, toggleFullscreen]);
+  }, [isPseudoFullscreen]);
 
   const togglePiP = async () => {
     const v = videoRef.current;
@@ -1441,16 +1450,16 @@ export function VideoPlayer({
         }
         case "m":
           e.preventDefault();
-          toggleMute();
+          toggleMuteRef.current();
           break;
         case "f":
           e.preventDefault();
-          toggleFullscreen();
+          toggleFullscreenRef.current();
           break;
         case "escape":
           if (effectiveFullscreen) {
             e.preventDefault();
-            toggleFullscreen();
+            toggleFullscreenRef.current();
           }
           break;
         case "c":
@@ -1535,8 +1544,6 @@ export function VideoPlayer({
     return () => container.removeEventListener("keydown", handleKeyDown);
   }, [
     togglePlay,
-    toggleMute,
-    toggleFullscreen,
     volume,
     hasSubtitles,
     triggerControlsActivity,

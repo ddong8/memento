@@ -1,7 +1,7 @@
 // Document embeddings, query vector cache & HNSW semantic search (server/server/services/embedding_service.py).
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheGet, cacheSet } from "../cache";

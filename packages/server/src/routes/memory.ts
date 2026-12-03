@@ -19,9 +19,7 @@ import {
   knowledgeEntities,
   knowledgeObservations,
   knowledgeRelations,
-  machines,
-  userMemories,
-} from "../db/pulled/schema";
+  userMemories } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { cluster } from "../services/cluster";

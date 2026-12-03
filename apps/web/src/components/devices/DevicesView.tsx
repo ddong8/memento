@@ -107,6 +107,8 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
 
   useEffect(() => {
     fetchDevices(showArchived);
+    // Reloads when the archived filter changes; fetchDevices only reads its argument and setters
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showArchived]);
 
   const handleUnbindKeepData = async (d: Device) => {

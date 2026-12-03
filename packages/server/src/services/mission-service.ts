@@ -322,8 +322,8 @@ export async function stepMission(deps: Deps, initial: AgentMissionRow): Promise
   }
 
   let mission = await saveMission(db, initial, { lastHeartbeat: nowIso });
-  let ctx = asObj(mission.context);
-  let steps = asSteps(mission.steps);
+  const ctx = asObj(mission.context);
+  const steps = asSteps(mission.steps);
   let curStep = mission.currentStep ?? 0;
 
   let recorded = false;

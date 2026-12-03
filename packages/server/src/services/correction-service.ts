@@ -1,13 +1,13 @@
 // Learn from user corrections & measure repeat-correction rate (server/server/services/correction_service.py).
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, count, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
-import { askConversations, correctionEvents, correctionTopics, userMemories, userProfiles } from "../db/pulled/schema";
+import { correctionEvents, correctionTopics, userMemories, userProfiles } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
 import * as aiHealth from "./ai-health";
 import { callPlainChat } from "./ai-provider";

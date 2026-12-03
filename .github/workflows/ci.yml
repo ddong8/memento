@@ -44,6 +44,7 @@ jobs:
         run: |
           docker run --rm --network host -e PGPASSWORD=test pgvector/pgvector:pg16 psql -h localhost -U postgres -c "CREATE DATABASE memento_ts_test"
           npm run typecheck -w @memento/server
+          npm run lint -w @memento/server
           npm run test -w @memento/server
           npm run build -w @memento/server
 
@@ -81,6 +82,7 @@ jobs:
       - name: daemon · typecheck & test
         run: |
           npm run typecheck -w @memento/daemon
+          npm run lint -w @memento/daemon
           npm run test -w @memento/daemon
           # scripts/project_blueprint.mjs is committed (the server serves it, git hooks run it)
           node packages/daemon/scripts/build-runners.mjs --check

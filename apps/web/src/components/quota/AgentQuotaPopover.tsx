@@ -235,6 +235,8 @@ export function AgentQuotaPopover({
     if (isOpen) {
       loadQuotas(false);
     }
+    // loadQuotas reads deviceId; it reloads when the popover opens or the device changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, deviceId]);
 
   if (!isOpen) return null;

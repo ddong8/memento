@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `71c5e2e3` · Updated: `2026-12-03`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b912ead8` · Updated: `2026-12-03`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `f57980e7` (2026-12-03): fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 85（✅ 85 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-SESSION-HISTORY`, `R-SESSION-TIMELINE`, `R-AUTO-DEVICE`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
+- 最近改动 (Latest): `e0a4cb87` (2026-12-03): feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 87（✅ 87 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -263,16 +263,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`packages/server/src/app.ts`](packages/server/src/app.ts) (12 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
+- [`packages/server/src/app.ts`](packages/server/src/app.ts) (13 commits)
 - [`docs/ts-server-migration.md`](docs/ts-server-migration.md) (10 commits)
 - [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (10 commits)
 - [`packages/server/src/main.ts`](packages/server/src/main.ts) (10 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
 - [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) (9 commits)
+- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
 - [`packages/server/src/config.ts`](packages/server/src/config.ts) (7 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
 - [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (6 commits)
-- [`apps/desktop/scripts/build.mjs`](apps/desktop/scripts/build.mjs) (6 commits)
+- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `e0a4cb87` (2026-12-03): feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复
 - `f57980e7` (2026-12-03): fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍
 - `ab3b262c` (2026-12-03): fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体
 - `57f66d29` (2026-12-03): fix(desktop): 从单机模式切回服务器后本机设备离线，守护进程自动跟随当前服务器
 - `2bee9263` (2026-12-03): fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线
 - `d822623d` (2026-12-03): fix(server): 已在某台设备上跑过的对话再选「自动」时留在原设备
-- `a289bba9` (2026-12-03): fix(server): 对话设备为「自动」时由服务端挑选在线设备，修复单机模式发送后智能体无响应
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,14 +312,14 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 85（✅ 85 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 87（✅ 87 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `e0a4cb87` feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复 → `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `S-RUN-STATE`, `S-CLIENT-VERSION`
 - `f57980e7` fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍 → `R-SESSION-HISTORY`
 - `ab3b262c` fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体 → `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`
-- `57f66d29` fix(desktop): 从单机模式切回服务器后本机设备离线，守护进程自动跟随当前服务器 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

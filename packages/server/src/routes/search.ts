@@ -6,7 +6,7 @@ import { currentUser } from "../auth/current-user";
 import { cacheGet, cacheSet } from "../cache";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
-import { documents, machines } from "../db/pulled/schema";
+import { documents } from "../db/pulled/schema";
 import { HttpError, queryInt, queryRequiredString } from "../http";
 import { pgToIso } from "../pytime";
 import { documentHappenedAt, RRF_K, semanticDocRanks } from "../services/ask-retrieval";

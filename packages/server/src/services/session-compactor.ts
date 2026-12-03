@@ -168,7 +168,7 @@ function splitInjectedContext(content: string): [string, string] | null {
   return [carried.replace(INJECTED_HEAD_RE, "").trim(), prompt.trim()];
 }
 
-function splitAtLatestSummary(messages: CompactMessage[]): [string, string, CompactMessage[]] {
+export function splitAtLatestSummary(messages: CompactMessage[]): [string, string, CompactMessage[]] {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
     if (isCcSummary(m)) {
@@ -189,7 +189,7 @@ function splitAtLatestSummary(messages: CompactMessage[]): [string, string, Comp
   return ["", "", messages];
 }
 
-function splitSlidingWindow(messages: CompactMessage[], recentTurns = 6): [CompactMessage[], CompactMessage[]] {
+export function splitSlidingWindow(messages: CompactMessage[], recentTurns = 6): [CompactMessage[], CompactMessage[]] {
   const users: number[] = [];
   for (let i = 0; i < messages.length; i++) {
     if (messages[i]!.role === "user" && !isCcSummary(messages[i]!)) users.push(i);
@@ -199,7 +199,7 @@ function splitSlidingWindow(messages: CompactMessage[], recentTurns = 6): [Compa
   return [messages.slice(0, splitIdx), messages.slice(splitIdx)];
 }
 
-function buildDigest(messages: CompactMessage[]): string {
+export function buildDigest(messages: CompactMessage[]): string {
   const detail: string[] = [];
   const outline: string[] = [];
   let used = 0;
@@ -373,7 +373,7 @@ ${sections.join("\n\n")}
   return md;
 }
 
-function formatInjectedContext(checkpointSummary: string, recentMessages: CompactMessage[], originalSessionId = ""): string {
+export function formatInjectedContext(checkpointSummary: string, recentMessages: CompactMessage[], originalSessionId = ""): string {
   const parts: string[] = [];
   const sidHint = originalSessionId ? `（原会话 ID: ${originalSessionId.slice(0, 8)}...）` : "";
   parts.push(`【前序会话核心记忆快照${sidHint}】`);

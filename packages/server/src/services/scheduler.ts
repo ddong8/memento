@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
 import { Cron } from "croner";
-import { and, asc, desc, eq, inArray, isNull, lt, notLike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, notLike, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix } from "../cache";

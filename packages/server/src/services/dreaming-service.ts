@@ -2,27 +2,14 @@
 // (server/server/services/dreaming_service.py + server/server/tasks/dreaming_tasks.py).
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
 import { cacheDeletePrefix } from "../cache";
 import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
-import {
-  askConversations,
-  conversationMessages,
-  dailySummaries,
-  documents,
-  dreamJournals,
-  knowledgeEntities,
-  knowledgeObservations,
-  knowledgeRelations,
-  machines,
-  projects,
-  userMemories,
-  users,
-} from "../db/pulled/schema";
+import { dailySummaries, dreamJournals, knowledgeEntities, knowledgeRelations, userMemories, users } from "../db/pulled/schema";
 import * as aiHealth from "./ai-health";
 import { callPlainChat, getAiProviders } from "./ai-provider";
 import { fetchAskUserTurnsSince } from "./ask-store";

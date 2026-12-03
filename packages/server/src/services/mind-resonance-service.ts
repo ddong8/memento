@@ -1,6 +1,7 @@
 // Mind resonance: user context injected before an agent/ask works on a request
 // (server/server/services/mind_resonance_service.py).
 import { createHash, randomUUID } from "node:crypto";
+import zhCommonWords from "../data/zh-common-words.json";
 
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
@@ -430,11 +431,11 @@ const FILLER_EN = new Set(
     "over same such sure take thing those through upon well were while who why year"
   ).split(" "),
 );
-const COMMON_ZH_LOW = new Set([
-  "完成", "继续", "开始", "解决", "问题", "处理", "查看", "检查", "确认", "修改", "更新", "运行", "执行", "测试",
-  "代码", "文件", "系统", "服务", "功能", "数据", "信息", "内容", "结果", "情况", "状态", "时间", "方法", "方式",
-]);
-const COMMON_ZH_MID = new Set(["部署", "优化", "提交", "发布", "构建", "同步", "接口", "配置", "日志", "数据库", "前端", "后端"]);
+// How common a Chinese word is, from jieba's IDF table as the Python server read it (filler < 6 ≤ common < 8).
+// The TS port had two hand lists of 40 words, so "全部" or "客户" counted as naming something (2026-12-03,
+// caught by the Python parity tests).
+const COMMON_ZH_LOW = new Set<string>(zhCommonWords.low);
+const COMMON_ZH_MID = new Set<string>(zhCommonWords.mid);
 const CJK_RE = /[\u4e00-\u9fff]/;
 const PARTICLES_RE = /[了吗呢吧啊呀么的嘛哦]+$/;
 

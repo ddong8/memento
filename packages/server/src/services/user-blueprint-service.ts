@@ -1,7 +1,7 @@
 // User Living Blueprint synthesizer (USER_BLUEPRINT.md) (server/server/services/user_blueprint_service.py).
 import { createHash } from "node:crypto";
 
-import { and, desc, eq, inArray, isNull, like, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, notInArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";

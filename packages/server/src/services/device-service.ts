@@ -27,7 +27,7 @@ export async function ensureDevice(
   const nowIso = now.toISOString();
   const nowMs = now.getTime();
 
-  let [machine] = await db.select().from(machines).where(eq(machines.collectorTokenHash, deviceId)).limit(1);
+  const [machine] = await db.select().from(machines).where(eq(machines.collectorTokenHash, deviceId)).limit(1);
 
   if (machine && machine.mergedInto) {
     const resolved = await resolveMerged(db, machine);

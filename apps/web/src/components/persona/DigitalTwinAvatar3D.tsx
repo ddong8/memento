@@ -350,6 +350,8 @@ export default function DigitalTwinAvatar3D({
       }, 4000);
       return () => clearTimeout(timer);
     }
+    // Speaks once per new synapse; speakPhrase only reads the voice settings at call time
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSynapse]);
 
   useEffect(() => {
@@ -1348,6 +1350,9 @@ export default function DigitalTwinAvatar3D({
       });
       renderer.dispose();
     };
+    // The scene is built once: colour changes are applied by the effect that watches them, and a new gender or
+    // preset remounts the component (its key)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const DIMENSIONS_CONFIG = [

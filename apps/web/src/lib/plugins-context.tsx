@@ -184,6 +184,8 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
     }
     lastFetchedAuthKeyRef.current = authKey;
     void refreshPlugins();
+    // Keyed on the user's id: the user object itself is new on every auth refresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, token, refreshPlugins]);
 
   const installPlugin = useCallback(

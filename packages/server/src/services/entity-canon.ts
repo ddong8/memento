@@ -2,7 +2,7 @@
 import { and, asc, eq, isNull, notInArray, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { knowledgeEntities, knowledgeObservations, knowledgeRelations } from "../db/pulled/schema";
+import { knowledgeEntities, knowledgeObservations } from "../db/pulled/schema";
 
 export type KnowledgeEntityRow = typeof knowledgeEntities.$inferSelect;
 

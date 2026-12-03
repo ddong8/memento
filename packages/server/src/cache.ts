@@ -39,7 +39,11 @@ export function l1Set(key: string, value: unknown, ttlSeconds: number): void {
 
 export function l1DeletePrefix(prefix: string): number {
   let n = 0;
-  for (const k of [...l1.keys()]) if (k.startsWith(prefix)) l1.delete(k), n++;
+  for (const k of [...l1.keys()]) {
+    if (!k.startsWith(prefix)) continue;
+    l1.delete(k);
+    n++;
+  }
   return n;
 }
 

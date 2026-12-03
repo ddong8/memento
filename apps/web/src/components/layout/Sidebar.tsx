@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { getApiBase, authFetch, api } from "@/lib/api-client";
@@ -30,6 +30,12 @@ export function formatVersionTag(version: string): string {
 type IconName = Parameters<typeof Icon>[0]["name"];
 
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // The timers below read whether the drawer is open now: a closure kept the first value (closed on a
+  // phone), so the device and todo counts never refreshed while it was open
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
   const pathname = usePathname();
   const router = useRouter();
   const { t } = useI18n();
@@ -93,8 +99,9 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
     const fetchDevices = (force = false) => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (!force && typeof window !== "undefined" && window.innerWidth < 1024 && !open) return;
-      api.getDevices()
+      if (!force && typeof window !== "undefined" && window.innerWidth < 1024 && !openRef.current) return;
+      // Who is online changes by the minute: not through the 60 s response cache
+      api.getDevicesFresh()
         .then((devs) => {
           if (!Array.isArray(devs)) return;
           setTotalDevices(devs.length);
@@ -121,7 +128,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
     const fetchTodos = async (force = false) => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (!force && typeof window !== "undefined" && window.innerWidth < 1024 && !open) return;
+      if (!force && typeof window !== "undefined" && window.innerWidth < 1024 && !openRef.current) return;
       try {
         const data = (await api.getTodos()) as { counts?: Record<string, number>; open?: unknown[] };
         const counts = data?.counts;

@@ -32,3 +32,12 @@ describe("device log", () => {
     expect(await loadDeviceLog(deps, "m2")).toBeNull();
   });
 });
+
+describe("request log: polling that went fine stays quiet", () => {
+  it("studio publish agent, todos badge, quotas", () => {
+    expect(shouldLogRequest("POST", "/api/studio/publish/agent/claim", 200, 4)).toBe(false);
+    expect(shouldLogRequest("GET", "/api/todos", 304, 4)).toBe(false);
+    expect(shouldLogRequest("GET", "/api/agent/quotas", 304, 4)).toBe(false);
+    expect(shouldLogRequest("POST", "/api/todos", 200, 4)).toBe(true);
+  });
+});

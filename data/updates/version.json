@@ -1,25 +1,25 @@
 {
-  "version": "1.0.178",
-  "title": "Memento v1.0.178",
+  "version": "1.0.179",
+  "title": "Memento v1.0.179",
   "release_notes": "1. 修复从单机模式切回服务器版后本机显示设备离线：客户端每 20 秒自动检查本机后台服务，没在运行就自动启动，还连着旧服务器就自动重启到当前服务器\n2. 修复后台服务被强制结束后残留的进程记录导致下次不启动的问题（Windows 上更常见）\n3. 本机后台服务日志保存到 ~/.memento/logs/desktop-daemon.log，便于排查掉线问题",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.178-win-x64.zip",
-      "size": 225267759,
-      "sha256": "9d319d3b87ac347d7948c6e716aa4c0cf6ed780f8088a38d76eaa8d29f1361b3",
-      "sha512": "iiWVvDbFsS9Fv0NR13lqdLsvYL5L+BLYNL84LD5R5r5kXJm6+Q0X66xj7m/Lp1sNGKXob+grriOPtSZhZc1NAg=="
+      "asset_name": "Memento-1.0.179-win-x64.zip",
+      "size": 225270857,
+      "sha256": "576cb731137b8c953c3c6767da93e00883a4e90f161992103dec9e3e39f8eddf",
+      "sha512": "5DHd/YUzcfjwKbCXPBk/9C8f0feBAhqjoYLv67Ajq8pLNYydlQCbGjrRrfyCjOcypoA8/2N92+SSQJKE+HkoeA=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.178-mac-arm64.zip",
-      "size": 220198643,
-      "sha256": "43305815a5f5358902b6943613fb4d87cd4510bcdfc0bf614111b91113538301",
-      "sha512": "JuaC3MRvK05gko/zGAEyYcbctWOauOXbw4yDElM7elcjPMuKnYB1WSnZlCasJOq+LwpFqM0q6bERNwWzN6RESg=="
+      "asset_name": "Memento-1.0.179-mac-arm64.zip",
+      "size": 220201554,
+      "sha256": "5ebd33e02214651c114495311417a978ddd5643942e7e44076985476f64c779b",
+      "sha512": "VZ2xNl2o6kRYQbgYAXKZXNePPkHGs9d30R7hT64TxuUnWrHR0SSKuQwsfrANVX8gt0Pi7+RyNZbYZOIvarijZw=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.178-linux-x64.tar.gz",
-      "size": 193046639,
-      "sha256": "826e680959df2170cd16281c4253cbe9769cd07ad95cee2432c6f5751a8fda3e",
-      "sha512": "ndb/1FZEUSt+rqod2o0uOr4Mkg6IiI/PlDrKziQGGuc4/6pAKIbcYcs0yjtKFSrzXVDrFjGZTvEVwlDmgHno+Q=="
+      "asset_name": "Memento-1.0.179-linux-x64.tar.gz",
+      "size": 193050789,
+      "sha256": "d666d72d2094d272af69d535dd552b99ddb64c95bcd1bec287d6f6c0d0834283",
+      "sha512": "OlGDYsvSBJalGzCV9rkGgfl9/eScIEW3J+PE5KK/kzyvpjAm823FncHeHm8MtUh+HhyCatGBKi3j/UoHFUNXwA=="
     }
   }
 }

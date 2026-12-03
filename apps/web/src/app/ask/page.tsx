@@ -69,6 +69,7 @@ import {
 } from "@/lib/ask/sessions";
 import { CONVERSATIONS_CACHE_KEY, CachedAskState, FALLBACK_AGENT_MODELS, LocalConvSnapshot, QUOTAS_CACHE_KEY, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, resolveSafeProjectName, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveLocalConvSnapshot, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
 import { modelLimitLabel, modelLimitOf, modelQuotaOf } from "@/lib/ask/model-limits";
+import { startDevicePolling } from "@/lib/ask/device-polling";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
 import { cleanProjectPath, homeDeviceOf, isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
 import { isLiveConnected, onLiveEvent } from "@/lib/live-events";
@@ -1846,6 +1847,20 @@ function AskPageContent() {
         return [] as DeviceSummary[];
       });
   }, []);
+
+  // Keep who is online current (a freshly signed-in 单机模式 page caught the daemon still starting)
+  useEffect(
+    () =>
+      startDevicePolling({
+        fetch: () => api.getDevicesFresh(),
+        current: () => devicesRef.current,
+        apply: (list) => {
+          devicesRef.current = list;
+          setDevices(list);
+        },
+      }),
+    []
+  );
 
   // Normalize selectedDevice once devices load; a conversation stuck on 'auto' takes the device its turns ran on.
   // The device picked is never changed to match the folder: the folder follows the device.

@@ -131,12 +131,14 @@ export class Daemon extends EventEmitter {
     const route = new ServerRoute(config.serverUrl, config.deviceId, this.log, () => this.ws?.reroute());
     ingest.useRoute(route);
 
+    // Heartbeat first: the server counts the device online from it, and the tool scan below can take a while
+    // (Windows especially). Scanning first left a freshly signed-in 单机模式 page showing the device offline.
+    this.log(`Connecting to server ${config.serverUrl}...`);
+    config = (await this.adoptExecKey(await ingest.sendHeartbeat())) ?? config;
+
     this.log(`Discovering installed AI tools on ${config.deviceName}...`);
     this.tools = await discoverAll();
     this.log(`Discovered ${Object.keys(this.tools).length} tools: ${Object.keys(this.tools).join(", ")}`);
-
-    this.log(`Connecting to server ${config.serverUrl}...`);
-    config = (await this.adoptExecKey(await ingest.sendHeartbeat())) ?? config;
     await ingest.reportDiscovery(this.tools);
 
     this.watcher = new FileWatcher(config, ingest, this.log);

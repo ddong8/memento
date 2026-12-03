@@ -808,6 +808,8 @@ export const api = {
 
   // === Devices ===
   getDevices: () => apiFetch<DeviceSummary[]>("/api/devices"),
+  /** The device list straight from the server (who is online changes by the second; the 60 s cache would hide it). */
+  getDevicesFresh: () => fresh<DeviceSummary[]>("/api/devices"),
 
   // === Push notifications ===
   getNotifySettings: () => fresh<Json>("/api/notify/settings"),

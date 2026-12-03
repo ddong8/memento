@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition, useMemo } from "react";
-import { api, type AgentQuotasResponse, type ToolQuotaInfo } from "@/lib/api-client";
+import { api, type AgentQuotasResponse } from "@/lib/api-client";
 import { Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";

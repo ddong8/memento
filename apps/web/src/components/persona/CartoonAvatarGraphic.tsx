@@ -35,7 +35,6 @@ export default function CartoonAvatarGraphic({
           background: `radial-gradient(circle, ${color}20 0%, #090A10 100%)`,
         }}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={customPhotoUrl}
           alt="Custom User Avatar"

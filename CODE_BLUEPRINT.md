@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `3af93022` · Updated: `2026-12-03`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9e708879` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `3af93022` (2026-12-03): feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分
+- 最近改动 (Latest): `9e708879` (2026-12-04): fix(server): 会话去重只合并真正的副本，开头相同的不同提示不再被并成一条
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RESUME`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L322 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L320 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -263,16 +263,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`packages/server/src/app.ts`](packages/server/src/app.ts) (13 commits)
+- [`packages/server/src/app.ts`](packages/server/src/app.ts) (12 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
-- [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (10 commits)
-- [`packages/server/src/main.ts`](packages/server/src/main.ts) (10 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (10 commits)
 - [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) (9 commits)
+- [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (9 commits)
+- [`packages/server/src/main.ts`](packages/server/src/main.ts) (9 commits)
 - [`docs/ts-server-migration.md`](docs/ts-server-migration.md) (8 commits)
-- [`packages/server/src/config.ts`](packages/server/src/config.ts) (7 commits)
+- [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
 - [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (7 commits)
-- [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (7 commits)
+- [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `9e708879` (2026-12-04): fix(server): 会话去重只合并真正的副本，开头相同的不同提示不再被并成一条
 - `3af93022` (2026-12-03): feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分
 - `c4aaab33` (2026-12-03): test(server): 单机链路端到端测试：设备心跳拿密钥、错密钥被拒、自动设备派发并保存回复
 - `ed367a64` (2026-12-03): test(server): 用原 Python 测试做行为对照，补服务端和守护进程代码检查，清零 React 依赖警告
 - `e0a4cb87` (2026-12-03): feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复
 - `f57980e7` (2026-12-03): fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍
-- `ab3b262c` (2026-12-03): fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,9 +317,7 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `3af93022` feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分 → `T-RESUME`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
-- `ed367a64` test(server): 用原 Python 测试做行为对照，补服务端和守护进程代码检查，清零 React 依赖警告 → `F-ASK`, `F-RESUME`, `F-STOP`, `F-BLUEPRINT`, `R-RESTORE-CONFIG`, `R-REPLY-VISIBLE`, `R-NEWCHAT-WORKS`, `R-TURN-SLIM`, `R-PYTHON-PARITY`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-DEVICE-LIVE-STATUS`, `R-SELF-EVOLVE`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-PLUGIN-MARKETPLACE`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
-- `e0a4cb87` feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复 → `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-TURN-SLIM`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `S-RUN-STATE`, `S-CLIENT-VERSION`
+- `3af93022` feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分 → `T-RESUME`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

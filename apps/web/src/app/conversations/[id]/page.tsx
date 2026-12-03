@@ -77,7 +77,7 @@ export default function ConversationPage() {
             icon="share"
             onClick={() => setShareOpen(true)}
           >
-            {(t.share as any)?.shareConversation || "分享"}
+            {t.share.shareConversation || "分享"}
           </Btn>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 12, color: "var(--aurora-fg3)" }}>

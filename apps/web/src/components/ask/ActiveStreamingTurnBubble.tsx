@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translations } from "@/lib/i18n/zh-CN";
 import { memo, useEffect, useState } from "react";
 import { AssistantBubble } from "@/components/ask/bubbles";
 import type { Source, Turn } from "@/lib/ask/turns";
@@ -49,7 +50,7 @@ export const ActiveStreamingTurnBubble = memo(function ActiveStreamingTurnBubble
   onSmartCompactAndRetry: (sid?: string) => void;
   onShareTurn?: (index: number) => void;
   pendingFollowUps?: readonly string[];
-  t: any;
+  t: Translations;
 }) {
   const [turn, setTurn] = useState<Turn | null>(() => store.get());
 

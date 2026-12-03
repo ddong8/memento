@@ -37,7 +37,7 @@ export default function CartoonPersonaStage({
   onToggleCollapse,
   onToggleFullscreen,
   avatarSettings,
-  evolutionLevel = 1,
+  evolutionLevel: _evolutionLevel = 1,
   onOpenAvatarCustomizer,
   onSparkEvolution,
   onToggle3D,

@@ -19,6 +19,9 @@ import {
 export interface ToolCallItem {
   id?: string;
   name: string;
+  /** Older stored calls carry their state and agent on the call itself */
+  status?: string;
+  binary?: string;
   args: Record<string, unknown>;
   device_name?: string;
   result?: {
@@ -41,6 +44,7 @@ export interface ToolCallItem {
     /** The device's session for this conversation is gone: the next question starts a new one. */
     session_reset?: boolean;
     alerts?: Array<{ label: string; detail?: string; tool?: string; level?: string }>;
+    binary?: string;
   };
 }
 
@@ -130,8 +134,8 @@ const ExecutionCard = memo(function ExecutionCard({
 
   const binary = (
     (args?.binary as string) ||
-    ((call as any).binary as string) ||
-    (result as any)?.binary ||
+    call.binary ||
+    result?.binary ||
     ""
   ).toLowerCase();
 
@@ -182,7 +186,7 @@ const ExecutionCard = memo(function ExecutionCard({
     agentColor = toolMeta.color;
   }
 
-  const callStatus = (call as any).status;
+  const callStatus = call.status;
   const hasParentContent = Boolean(parentContent && parentContent.trim().length > 0);
   const nonDeviceDone = isNonDevice && Boolean(result);
   const isTerminal =
@@ -210,8 +214,8 @@ const ExecutionCard = memo(function ExecutionCard({
     !isTerminal &&
     (result?.events || []).some(
       (e) =>
-        (e.kind === "background" && Array.isArray((e as any).tasks) && (e as any).tasks.length > 0) ||
-        (e.kind === "tool" && (e as any).status === "background"),
+        (e.kind === "background" && Array.isArray(e.tasks) && e.tasks.length > 0) ||
+        (e.kind === "tool" && e.status === "background"),
     );
 
   // While the underlying device task is still running/queued or tracking active background work, keep the
@@ -282,7 +286,6 @@ const ExecutionCard = memo(function ExecutionCard({
     (result && result.exit_code === 0 && !result.error) ||
     hasParentContent
   );
-  const hasStructuredEvents = Boolean(result?.events && result.events.length > 0);
 
   // 当已有主回复内容 (hasParentContent)、或属于 Agent 回复场景、或任务正常成功时，彻底屏蔽 stderr 输出
   // 仅在任务真正彻底失败且无主回复内容时才展示实质性错误信息
@@ -697,7 +700,7 @@ const ExecutionCard = memo(function ExecutionCard({
           {/* Safety Alerts Banner */}
           {result?.alerts && result.alerts.length > 0 && (
             <div style={{ marginBottom: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-              {result.alerts.map((alt: any, idx: number) => {
+              {result.alerts.map((alt, idx: number) => {
                 const isCrit = alt.level === "critical";
                 const isDanger = alt.level === "danger" || !alt.level;
                 const bg = isCrit ? "rgba(239, 68, 68, 0.12)" : isDanger ? "rgba(249, 115, 22, 0.12)" : "rgba(245, 158, 11, 0.12)";
@@ -1043,7 +1046,7 @@ const ExecutionCard = memo(function ExecutionCard({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      const sid = (result as any)?.session_id || (args?.session_id as string) || "";
+                      const sid = result?.session_id || (args?.session_id as string) || "";
                       onSmartCompactAndRetry(sid);
                     }}
                     style={{

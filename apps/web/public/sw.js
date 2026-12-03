@@ -3,7 +3,7 @@ const CACHE_NAME = "memento-static-v2";
 const STATIC_EXTENSIONS = /\.(?:js|css|woff2?|ttf|png|jpe?g|webp|svg|ico)$/i;
 const BYPASS_ICON_PATH = /^\/(?:favicon|apple-touch-icon)/i;
 
-self.addEventListener("install", (event) => {
+self.addEventListener("install", () => {
   self.skipWaiting();
 });
 

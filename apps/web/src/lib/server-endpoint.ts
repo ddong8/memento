@@ -151,10 +151,6 @@ export function authFetch(url: string, init?: RequestInit): Promise<Response> {
   });
 }
 
-interface FetchOptions extends RequestInit {
-  token?: string;
-  skipCache?: boolean;
-}
 
 export function _getToken(): string | null {
   if (typeof window === "undefined") return null;

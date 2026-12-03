@@ -458,9 +458,9 @@
 
 ### R-LINT-EVERYWHERE 服务端和守护进程的代码也做静态检查，错误级挡 CI
 - 来源: 同上（服务端没有配代码检查，CI 只检查网页端）
-- 说明: packages/server 和 packages/daemon 用 typescript-eslint 推荐规则，属于 bug 的规则是错误级（挡 CI），风格类先是警告；网页端 React hooks 依赖缺失清零，故意不写的依赖都注明了原因。
-- 代码: `packages/server/eslint.config.mjs`, `packages/daemon/eslint.config.mjs`, `.github/workflows/ci.yml`
-- 要求: `npm run lint -w @memento/server` @ `.github/workflows/ci.yml`; `npm run lint -w @memento/daemon` @ `.github/workflows/ci.yml`
+- 说明: packages/server 和 packages/daemon 用 typescript-eslint 推荐规则，属于 bug 的规则是错误级（挡 CI），风格类先是警告；网页端 React hooks 依赖缺失清零，故意不写的依赖都注明了原因。2026-12-04 网页端警告全部清零（any 改成正式类型、未用变量删除），之后网页端有一条警告也挡 CI。
+- 代码: `packages/server/eslint.config.mjs`, `packages/daemon/eslint.config.mjs`, `.github/workflows/ci.yml`, `apps/web/package.json`
+- 要求: `npm run lint -w @memento/server` @ `.github/workflows/ci.yml`; `npm run lint -w @memento/daemon` @ `.github/workflows/ci.yml`; `eslint --max-warnings 0` @ `apps/web/package.json`
 
 ### R-OBSERVABILITY 服务端和设备出问题时有据可查
 - 来源: 用户 2026-12-03「完整，仔细的分析一下，整个memento 项目还有哪些需要优化的」→「全部都做完吧」（服务端出问题时没有日志可查）
@@ -833,7 +833,7 @@
 | `R-REPLY-RULES-LAST` | 智能体每次运行的系统提示末尾附上用户的回复语言和格式规则 | 2/2 | 1/1 | — | ✅ |
 | `R-TURN-SLIM` | 对话历史里较早轮次的工具步骤按页面显示的样子存 | 3/3 | 1/1 | — | ✅ |
 | `R-PYTHON-PARITY` | TS 服务端的行为与原 Python 服务端一致，差异必须写明 | 3/3 | 3/3 | — | ✅ |
-| `R-LINT-EVERYWHERE` | 服务端和守护进程的代码也做静态检查，错误级挡 CI | 3/3 | — | 2/2 | ✅ |
+| `R-LINT-EVERYWHERE` | 服务端和守护进程的代码也做静态检查，错误级挡 CI | 4/4 | — | 3/3 | ✅ |
 | `R-OBSERVABILITY` | 服务端和设备出问题时有据可查 | 6/6 | 2/2 | 1/1 | ✅ |
 | `R-EXEC-KEY-PER-SERVER` | 设备密钥按服务器分开保存，切换服务器后任务连接立即可用 | 4/4 | 2/2 | — | ✅ |
 | `R-STOPPED-RUN-KEEPS-REPLY` | 被停止的运行保留智能体已经给出的回复 | 3/3 | 2/2 | — | ✅ |

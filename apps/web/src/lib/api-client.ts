@@ -121,7 +121,7 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
       if (cacheKey) _cache.set(cacheKey, { ts: Date.now(), data });
       if (resEtag) {
         if (data && typeof data === "object") {
-          (data as any)._etag = resEtag;
+          (data as { _etag?: string })._etag = resEtag;
         }
         _etagCache.set(fullUrl, { etag: resEtag, data });
       }
@@ -937,7 +937,7 @@ export const api = {
   getMissions: (status?: string) =>
     fresh<AgentMissionItem[]>(status ? `/api/missions?status=${encodeURIComponent(status)}` : "/api/missions"),
   getMissionDetail: (id: string) => fresh<AgentMissionItem>(`/api/missions/${id}`),
-  createMission: (body: { title: string; goal: string; risk_level?: string; context?: any }) =>
+  createMission: (body: { title: string; goal: string; risk_level?: string; context?: unknown }) =>
     apiFetch<{ id: string; status: string; title: string }>("/api/missions", {
       method: "POST",
       body: JSON.stringify(body),
@@ -983,7 +983,7 @@ export const api = {
       method: "POST",
     }),
   parseScreenTimeImage: (image: string) =>
-    apiFetch<{ status: string; log_date: string; apps_count: number; total_screen_minutes: number; apps: any[] }>("/api/life/rhythm/parse-image", {
+    apiFetch<{ status: string; log_date: string; apps_count: number; total_screen_minutes: number; apps: unknown[] }>("/api/life/rhythm/parse-image", {
       method: "POST",
       body: JSON.stringify({ image }),
     }),
@@ -1185,11 +1185,11 @@ export const api = {
       source_device_id: string;
       compact_mode: boolean;
       pinned: boolean;
-      config: Record<string, any>;
+      config: ConversationConfig;
     }>
   ) => {
     invalidateApiCache(`/api/ask/conversations/${id}`);
-    return apiFetch<{ ok: boolean; config?: Record<string, any> }>(`/api/ask/conversations/${id}`, {
+    return apiFetch<{ ok: boolean; config?: ConversationConfig }>(`/api/ask/conversations/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
@@ -1592,7 +1592,26 @@ export interface ToolQuotaInfo {
   /** The model the agent runs when given none, as its last run named it. */
   default_model?: string;
   error?: string;
-  details?: Record<string, any>;
+  details?: ToolQuotaDetails;
+}
+
+/** What a device reports beside the headline numbers; each agent fills in its own part. */
+export interface ToolQuotaDetails {
+  five_hour_utilization?: number | null;
+  five_hour_resets_at?: string | null;
+  seven_day_utilization?: number | null;
+  seven_day_resets_at?: string | null;
+  severity?: string;
+  gateway_online?: boolean;
+  gateway_alive?: boolean;
+  custom_gateway?: boolean | string;
+  /** Google's agy CLI: each group's limits, shared by the models in it */
+  quota_groups?: Array<{ name: string; buckets: Array<{ label: string; remaining_percent: number; reset_time?: string }> }>;
+  available_prompt_credits?: number | null;
+  monthly_prompt_credits?: number | null;
+  available_flow_credits?: number | null;
+  monthly_flow_credits?: number | null;
+  [field: string]: unknown;
 }
 
 export interface LimitedModelInfo {
@@ -1681,6 +1700,27 @@ export interface ProjectSummary {
   devices?: ProjectDevice[];
 }
 
+/** A conversation's saved settings: what the page restores when it's opened again. */
+export interface ConversationConfig {
+  execution_mode?: string;
+  executionMode?: string;
+  model?: string;
+  selectedModel?: string;
+  effort?: string;
+  cwd?: string;
+  device_id?: string;
+  project_id?: string;
+  project_title?: string;
+  session_id?: string;
+  source_device_id?: string;
+  permission_mode?: string;
+  origin_session_id?: string;
+  pinned?: boolean;
+  compact_mode?: boolean;
+  worktree?: boolean;
+  [field: string]: unknown;
+}
+
 export interface AskConversationSummary {
   id: string;
   title: string;
@@ -1691,8 +1731,12 @@ export interface AskConversationSummary {
   project_id?: string | null;
   project_title?: string | null;
   cwd?: string | null;
-  config?: Record<string, any>;
+  config?: ConversationConfig;
   message_count: number;
+  /** Older list rows carried these at the top level, not in config */
+  execution_mode?: string;
+  executionMode?: string;
+  model?: string;
 }
 
 export interface PullRequestChecks {
@@ -1741,8 +1785,8 @@ export interface AskConversationDetail {
     content: string;
     images?: string[];
     thinking?: string;
-    sources?: any[];
-    toolCalls?: any[];
+    sources?: import("@/lib/ask/turns").Source[];
+    toolCalls?: import("@/components/ExecutionCard").ToolCallItem[];
     created_at?: string;
     started_at?: string;
     duration_ms?: number;
@@ -1775,7 +1819,7 @@ export interface AskConversationDetail {
     updated_at?: string | null;
     compact_recommended?: boolean;
   };
-  config?: Record<string, any>;
+  config?: ConversationConfig;
   created_at: string | null;
   updated_at: string | null;
   _etag?: string;
@@ -1822,8 +1866,8 @@ export interface AgentMissionItem {
   risk_level: string;
   current_step: number;
   steps_count?: number;
-  steps?: any[];
-  pending_action?: any;
+  steps?: unknown[];
+  pending_action?: { action?: string; prompt?: string; command?: string } | null;
   summary?: string;
   error?: string;
   last_heartbeat?: string;

@@ -73,6 +73,8 @@ export default function ScheduledTasksPanel() {
   }, []);
 
   useEffect(() => {
+    // load() sets the list when the request answers, after an await, not during the effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
     void api.getDevices().then((d: DeviceSummary[]) => setDevices((Array.isArray(d) ? d : []).filter((x) => !(x as { is_archived?: boolean }).is_archived)));
   }, [load]);

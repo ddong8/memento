@@ -83,7 +83,7 @@ describe("live-activity helpers", () => {
   it("never sends a bogus done end from ask page effect cleanup", () => {
     const repoRoot = path.resolve(__dirname, "../../..");
     const askPage = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8");
-    const stopIdx = askPage.indexOf("(window as any).__memento_stop_task");
+    const stopIdx = askPage.indexOf("window.__memento_stop_task");
     expect(stopIdx).toBeGreaterThan(-1);
     const effectBlock = askPage.slice(stopIdx, stopIdx + 1200);
     expect(effectBlock).not.toContain('currentStep: "任务完成"');

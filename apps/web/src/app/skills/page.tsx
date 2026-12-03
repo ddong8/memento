@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api-client";
 import { fmt, useI18n } from "@/lib/i18n";
-import { Btn, Chip, Glass } from "@/components/aurora/primitives";
+import { Btn, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
@@ -352,8 +352,6 @@ export default function SkillsPage() {
     error: s.outcomeError,
     unknown: s.outcomeUnknown,
   };
-  const outcomeTone = (o: string) =>
-    o === "done" ? "success" : o === "failed" || o === "error" ? "danger" : o === "partial" ? "warn" : "neutral";
 
   const renderSkillCard = (skill: Obj) => {
     const id = str(skill.id);

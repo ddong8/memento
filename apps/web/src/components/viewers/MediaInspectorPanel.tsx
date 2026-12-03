@@ -1,8 +1,9 @@
 "use client";
 
+import type { LockableOrientation } from "@/lib/vendor-dom";
 import { Icon } from "@/components/aurora/Icon";
 import Link from "next/link";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
   FiX,
@@ -11,9 +12,7 @@ import {
   FiMusic,
   FiImage,
   FiFileText,
-  FiMaximize,
   FiMaximize2,
-  FiMinimize,
   FiMinimize2,
   FiFolder,
   FiCopy,
@@ -26,8 +25,6 @@ import {
   FiShare2,
   FiEdit3,
   FiEye,
-  FiSend,
-  FiRotateCcw,
   FiRotateCw,
   FiRefreshCw,
   FiSmartphone,
@@ -91,7 +88,7 @@ interface MediaInspectorPanelProps {
   mode?: "docked" | "overlay";
 }
 
-export function MediaInspectorPanel({ className = "", mode = "overlay" }: MediaInspectorPanelProps) {
+export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps) {
   const inspector = useMediaInspector();
   const { isPluginReady } = usePlugins();
   const studioReady = isPluginReady("studio");
@@ -171,17 +168,17 @@ export function MediaInspectorPanel({ className = "", mode = "overlay" }: MediaI
 
   const handleRevealFolder = () => {
     const d = desktop();
-    if (resolved.localPath && d && typeof (d as any).showItemInFolder === "function") {
-      (d as any).showItemInFolder(resolved.localPath);
+    if (resolved.localPath && d && typeof d.showItemInFolder === "function") {
+      d.showItemInFolder(resolved.localPath);
       showInAppToast("已在访达/资源管理器中显示", displayTitle);
     }
   };
 
   const handleExternalOpen = async () => {
     const d = desktop();
-    if (resolved.localPath && d && typeof (d as any).openPath === "function") {
+    if (resolved.localPath && d && typeof d.openPath === "function") {
       try {
-        const err = await (d as any).openPath(resolved.localPath);
+        const err = await d.openPath(resolved.localPath);
         if (!err) {
           showInAppToast(activeMedia.type === "markdown" ? "已在系统编辑器中打开" : "已在系统程序中打开", displayTitle);
           return;
@@ -190,8 +187,8 @@ export function MediaInspectorPanel({ className = "", mode = "overlay" }: MediaI
         console.warn("openPath failed", e);
       }
     }
-    if (d && typeof (d as any).openExternal === "function") {
-      (d as any).openExternal(resolved.downloadUrl || activeMedia.url);
+    if (d && typeof d.openExternal === "function") {
+      d.openExternal(resolved.downloadUrl || activeMedia.url);
     } else {
       window.open(resolved.downloadUrl || activeMedia.url, "_blank", "noopener,noreferrer");
     }
@@ -199,9 +196,9 @@ export function MediaInspectorPanel({ className = "", mode = "overlay" }: MediaI
 
   const handleShare = async () => {
     const url = resolved.downloadUrl || activeMedia.url;
-    if (typeof navigator !== "undefined" && typeof (navigator as any).share === "function") {
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
-        await (navigator as any).share({
+        await navigator.share({
           title: displayTitle,
           text: `分享媒体：${displayTitle}`,
           url,
@@ -301,7 +298,6 @@ export function MediaInspectorPanel({ className = "", mode = "overlay" }: MediaI
     }
   };
 
-  const isDocked = mode === "docked";
   // Pictures, video and sound sit on a dark stage; text and documents on the theme's own surface
   // (a log on black was grey on near-black in the light theme)
   const darkStage = activeMedia.type === "video" || activeMedia.type === "audio" || activeMedia.type === "image";
@@ -529,11 +525,11 @@ export function MediaInspectorPanel({ className = "", mode = "overlay" }: MediaI
                   triggerHapticFeedback();
                   showInAppToast(next ? "已切换为横屏放映" : "已切换为竖屏模式", "16:9 沉浸满屏查看");
                   try {
-                    if (screen.orientation && typeof (screen.orientation as any).lock === "function") {
+                    if (screen.orientation && typeof (screen.orientation as LockableOrientation).lock === "function") {
                       if (next) {
-                        (screen.orientation as any).lock("landscape").catch(() => {});
-                      } else if (typeof (screen.orientation as any).unlock === "function") {
-                        (screen.orientation as any).unlock();
+                        (screen.orientation as LockableOrientation).lock?.("landscape").catch(() => {});
+                      } else if (typeof (screen.orientation as LockableOrientation).unlock === "function") {
+                        (screen.orientation as LockableOrientation).unlock?.();
                       }
                     }
                   } catch {}
@@ -950,10 +946,11 @@ function MarkdownDocViewer({ item }: { item: MediaItem }) {
           setOriginalContent(text);
           setLoading(false);
         }
-      } catch (err: any) {
-        lastLoadRef.current = { at: Date.now(), missing: /\b404\b/.test(String(err?.message ?? "")) };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "";
+        lastLoadRef.current = { at: Date.now(), missing: /\b404\b/.test(message) };
         if (active) {
-          setError(err?.message || "无法加载文档内容");
+          setError(message || "无法加载文档内容");
           setLoading(false);
         }
       }
@@ -1393,15 +1390,15 @@ function MarkdownDocViewer({ item }: { item: MediaItem }) {
             <div
               className="px-5 py-3 overflow-y-auto max-h-[580px] text-[14px] leading-[1.8] text-[#2c3e50] font-sans select-text text-left prose prose-slate max-w-none prose-headings:text-slate-900 prose-p:my-2 prose-blockquote:my-3"
               style={{
-                ["--aurora-accent" as any]: activeTheme.color,
-                ["--aurora-accent-soft" as any]: `${activeTheme.color}18`,
-                ["--aurora-border" as any]: "#e2e8f0",
-                ["--aurora-surface-solid" as any]: "#f8fafc",
-                ["--aurora-fg1" as any]: "#1e293b",
-                ["--aurora-fg2" as any]: "#334155",
-                ["--aurora-fg3" as any]: "#64748b",
-                ["--aurora-chip" as any]: "#f1f5f9",
-              }}
+                "--aurora-accent": activeTheme.color,
+                "--aurora-accent-soft": `${activeTheme.color}18`,
+                "--aurora-border": "#e2e8f0",
+                "--aurora-surface-solid": "#f8fafc",
+                "--aurora-fg1": "#1e293b",
+                "--aurora-fg2": "#334155",
+                "--aurora-fg3": "#64748b",
+                "--aurora-chip": "#f1f5f9",
+              } as CSSProperties}
             >
               <MarkdownViewer content={content} baseDir={docDir} />
             </div>
@@ -1470,7 +1467,6 @@ function OfficeInline({ url, ext, fullscreen = false, onOpenNative }: { url: str
 }
 
 function OfficeDocViewer({ item }: { item: MediaItem }) {
-  const inspector = useMediaInspector();
   const resolved = resolveMediaUrl(item.url);
   const displayTitle = item.title || resolved.filename || "办公文档";
   const ext = (/\.([a-z0-9]{1,8})$/i.exec(displayTitle)?.[1] ?? /\.([a-z0-9]{1,8})$/i.exec(resolved.filename || "")?.[1] ?? item.type).toLowerCase();
@@ -1481,8 +1477,8 @@ function OfficeDocViewer({ item }: { item: MediaItem }) {
   const officeOnline = /^https?:\/\//.test(item.url) && !isOwnUrl(item.url);
 
   const [textData, setTextData] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(["csv", "tsv", "txt", "log"].includes(ext));
-  const [error, setError] = useState<string | null>(null);
+  const [, setLoading] = useState<boolean>(["csv", "tsv", "txt", "log"].includes(ext));
+  const [, setError] = useState<string | null>(null);
   const [search, setSearch] = useState<string>("");
   const [copied, setCopied] = useState<boolean>(false);
   const [viewEngine, setViewEngine] = useState<"embed" | "office" | "meta">("embed");
@@ -1551,9 +1547,9 @@ function OfficeDocViewer({ item }: { item: MediaItem }) {
           setTextData(txt);
           setLoading(false);
         }
-      } catch (e: any) {
+      } catch (e) {
         if (active) {
-          setError(e?.message || "无法读取文本内容");
+          setError((e instanceof Error && e.message) || "无法读取文本内容");
           setLoading(false);
         }
       }
@@ -1569,9 +1565,9 @@ function OfficeDocViewer({ item }: { item: MediaItem }) {
 
   const handleOpenNative = async () => {
     const d = desktop();
-    if (resolved.localPath && d && typeof (d as any).openPath === "function") {
+    if (resolved.localPath && d && typeof d.openPath === "function") {
       try {
-        const err = await (d as any).openPath(resolved.localPath);
+        const err = await d.openPath(resolved.localPath);
         if (!err) {
           showInAppToast("已在本地系统程序中打开", displayTitle);
           return;
@@ -1580,8 +1576,8 @@ function OfficeDocViewer({ item }: { item: MediaItem }) {
         console.warn("openPath failed", e);
       }
     }
-    if (d && typeof (d as any).openExternal === "function") {
-      (d as any).openExternal(resolved.downloadUrl || item.url);
+    if (d && typeof d.openExternal === "function") {
+      d.openExternal(resolved.downloadUrl || item.url);
     } else {
       window.open(resolved.downloadUrl || item.url, "_blank", "noopener,noreferrer");
     }
@@ -1589,8 +1585,8 @@ function OfficeDocViewer({ item }: { item: MediaItem }) {
 
   const handleRevealFolder = () => {
     const d = desktop();
-    if (resolved.localPath && d && typeof (d as any).showItemInFolder === "function") {
-      (d as any).showItemInFolder(resolved.localPath);
+    if (resolved.localPath && d && typeof d.showItemInFolder === "function") {
+      d.showItemInFolder(resolved.localPath);
       showInAppToast("已在访达/资源管理器中显示", displayTitle);
     }
   };
@@ -1823,11 +1819,11 @@ function OfficeDocViewer({ item }: { item: MediaItem }) {
                   triggerHapticFeedback();
                   showInAppToast(next ? "已切换为横屏放映" : "已切换为竖屏模式", "16:9 幻灯片满屏放映");
                   try {
-                    if (screen.orientation && typeof (screen.orientation as any).lock === "function") {
+                    if (screen.orientation && typeof (screen.orientation as LockableOrientation).lock === "function") {
                       if (next) {
-                        (screen.orientation as any).lock("landscape").catch(() => {});
-                      } else if (typeof (screen.orientation as any).unlock === "function") {
-                        (screen.orientation as any).unlock();
+                        (screen.orientation as LockableOrientation).lock?.("landscape").catch(() => {});
+                      } else if (typeof (screen.orientation as LockableOrientation).unlock === "function") {
+                        (screen.orientation as LockableOrientation).unlock?.();
                       }
                     }
                   } catch {}
@@ -2192,7 +2188,6 @@ function OfficeDocViewer({ item }: { item: MediaItem }) {
   // 4. PPTX / XLSX / DOCX 专用工作台看板
   const isPpt = item.type === "presentation" || ["pptx", "ppt", "key", "potx"].includes(ext);
   const isXls = item.type === "spreadsheet" || ["xlsx", "xls"].includes(ext);
-  const isDoc = item.type === "document" || ["docx", "doc", "rtf"].includes(ext);
 
   const formatMeta = isPpt
     ? {

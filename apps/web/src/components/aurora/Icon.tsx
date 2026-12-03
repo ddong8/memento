@@ -4,7 +4,7 @@ import type { CSSProperties, SVGProps } from "react";
 import { BrandMark } from "./BrandMark";
 import { useTheme } from "@/lib/theme-context";
 
-type IconName =
+export type IconName =
   | "home" | "calendar" | "search" | "devices" | "folder" | "brain"
   | "lock" | "sparkles" | "arrow_right" | "arrow_left"
   | "chevron_right" | "chevron_left" | "chevron_down" | "chevron_up"

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
-import { useAuth } from "@/lib/auth-context";
 import { getApiBase, authFetch, api } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
@@ -39,7 +38,6 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   const pathname = usePathname();
   const router = useRouter();
   const { t } = useI18n();
-  const { user } = useAuth();
   const { collapsed, toggleCollapsed } = useSidebar();
   const [onlineCount, setOnlineCount] = useState<number>(0);
   const [totalDevices, setTotalDevices] = useState<number>(0);
@@ -64,6 +62,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     const mobileVer =
       typeof navigator !== "undefined" ? parseMobileAppVersion(navigator.userAgent) : null;
     if (mobileVer) {
+      // The app's version is in the phone's user agent, known only in the browser (not at server render)
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setAppVersion(formatVersionTag(mobileVer));
     }
   }, []);

@@ -1,16 +1,15 @@
 "use client";
 
 import { ShortcutsDialog } from "@/components/ask/ShortcutsDialog";
-import { ACP_MODES, acpModesFor, isCliAgentMode } from "@/lib/ask/agent-modes";
+import { acpModesFor, isCliAgentMode } from "@/lib/ask/agent-modes";
 import { PERMISSION_MODE_OPTIONS, defaultPermissionMode, normalizePermissionMode, permissionModeLabel, rememberPermissionMode, supportsPermissionModes, type PermissionMode } from "@/lib/ask/permission-mode";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getApiBase, authFetch, api, forgetRunStatus, DeviceSummary, AskConversationSummary, ProjectSummary, seedApiEtagCache, invalidateApiCache, type AgentQuotasResponse, type AskConversationDetail } from "@/lib/api-client";
+import { getApiBase, authFetch, api, forgetRunStatus, DeviceSummary, AskConversationSummary, ProjectSummary, seedApiEtagCache, invalidateApiCache, type AgentQuotasResponse, type AskConversationDetail, type AskRunSummary } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
-import { Btn } from "@/components/aurora/primitives";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { MediaInspectorProvider, useMediaInspectorActions } from "@/components/viewers/MediaInspectorContext";
@@ -72,11 +71,11 @@ import { modelLimitLabel, modelLimitOf, modelQuotaOf } from "@/lib/ask/model-lim
 import { startDevicePolling } from "@/lib/ask/device-polling";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
-import { cleanProjectPath, homeDeviceOf, isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
+import { cleanProjectPath, homeDeviceOf, isConcreteDevice, pathWithin, projectPathOn } from "@/lib/ask/devices";
 import { isLiveConnected, onLiveEvent } from "@/lib/live-events";
 import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
 import { type FollowUp, nextMessage, requeue, steerableTaskId } from "@/lib/ask/followups";
-import { AiContextStats, ExecutionMode, RunCursor, Source, Turn, TurnCompactionNotice, compressImageToDataUrl, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp, turnsChanged } from "@/lib/ask/turns";
+import { AiContextStats, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, compressImageToDataUrl, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp, turnsChanged } from "@/lib/ask/turns";
 import {
   formatLiveActivityProgressStep,
   formatLiveActivityTaskEvent,
@@ -573,18 +572,18 @@ function AskPageContent() {
     const recent: string[] = [];
     for (let i = turns.length - 1; i >= 0; i--) {
       const turn = turns[i];
-      const calls = turn.toolCalls || (turn as any).tool_calls || [];
+      const calls: LooseToolCall[] = turn.toolCalls || turn.tool_calls || [];
       for (let j = calls.length - 1; j >= 0; j--) {
         const call = calls[j];
         if (!call) continue;
         const b = (
-          (call.args as any)?.binary ||
-          (call as any).binary ||
-          (call as any).call?.binary ||
-          (call as any).result?.binary ||
+          (call.args?.binary as string | undefined) ||
+          call.binary ||
+          call.call?.binary ||
+          ((call.result as { binary?: string } | undefined)?.binary) ||
           ""
         ).toLowerCase();
-        const name = (call.name || (call as any).call?.name || "").toLowerCase();
+        const name = (call.name || call.call?.name || "").toLowerCase();
         if (b.includes("claude") || name === "claude") recent.push("claude_code");
         else if (b.includes("codex") || name === "codex") recent.push("codex");
         else if (b.includes("agy") || b.includes("antigravity") || name === "antigravity") recent.push("antigravity");
@@ -814,7 +813,7 @@ function AskPageContent() {
 
   const scrollRafRef = useRef<number>(0);
 
-  const scrollConversationToBottom = useCallback((instant = true, force = false) => {
+  const scrollConversationToBottom = useCallback((_instant = true, force = false) => {
     // 1. 如果用户正在手动滑动/触摸屏幕，且不是用户显式指令（如点击回到底部/发送消息），绝不抢夺滚动权
     if (!force && isUserInteractingRef.current) {
       scrollSettleTimersRef.current.forEach(clearTimeout);
@@ -934,7 +933,7 @@ function AskPageContent() {
     }
   }, []);
 
-  const [historyFilterDevice, setHistoryFilterDevice] = useState<boolean>(false);
+  const [, setHistoryFilterDevice] = useState<boolean>(false);
 
   // Load conversation list
   const loadConversations = useCallback(async (filterDev?: string, opts?: { force?: boolean }) => {
@@ -967,7 +966,7 @@ function AskPageContent() {
           });
         };
         if ("requestIdleCallback" in window) {
-          (window as any).requestIdleCallback(prefetchRecent, { timeout: 3000 });
+          window.requestIdleCallback(prefetchRecent, { timeout: 3000 });
         } else {
           setTimeout(prefetchRecent, 1500);
         }
@@ -1048,12 +1047,12 @@ function AskPageContent() {
   // Declared further down; loadConversation reaches it through this ref.
   const attachRunRef = useRef<((convId: string, question: string, baseTurns: Turn[], runImages?: string[]) => Promise<void>) | null>(null);
 
-  const pendingConfigPatchRef = useRef<{ convId: string; patch: Record<string, any> } | null>(null);
+  const pendingConfigPatchRef = useRef<{ convId: string; patch: Record<string, unknown> } | null>(null);
   // Helper to persist updated configuration for current conversation if one is active
-  const persistCurrentConfig = useCallback((patch: Record<string, any>) => {
+  const persistCurrentConfig = useCallback((patch: Record<string, unknown>) => {
     const convId = activeConversationIdRef.current;
     if (!convId || isRestoringRef.current) return;
-    const normalizedPatch: Record<string, any> = { ...patch };
+    const normalizedPatch: Record<string, unknown> = { ...patch };
     if ("execution_mode" in patch && !("executionMode" in patch)) {
       normalizedPatch.executionMode = patch.execution_mode;
     } else if ("executionMode" in patch && !("execution_mode" in patch)) {
@@ -1064,7 +1063,7 @@ function AskPageContent() {
         c.id === convId
           ? {
               ...c,
-              ...(patch.device_id ? { device_id: patch.device_id } : {}),
+              ...(typeof patch.device_id === "string" && patch.device_id ? { device_id: patch.device_id } : {}),
               config: { ...(c.config || {}), ...normalizedPatch },
             }
           : c
@@ -1126,33 +1125,30 @@ function AskPageContent() {
 
     for (let i = turnsList.length - 1; i >= 0; i--) {
       const turn = turnsList[i];
-      const calls = turn.toolCalls || (turn as any).tool_calls || [];
+      const calls: LooseToolCall[] = turn.toolCalls || turn.tool_calls || [];
       for (let j = calls.length - 1; j >= 0; j--) {
         const call = calls[j];
         if (!call) continue;
 
-        let args: Record<string, any> = {};
+        let args: Record<string, unknown> = {};
         if (typeof call.args === "object" && call.args !== null) {
-          args = call.args as Record<string, any>;
+          args = call.args;
         } else if (typeof call.args === "string") {
           try { args = JSON.parse(call.args); } catch {}
         }
 
-        let resObj: Record<string, any> = {};
+        let resObj: Record<string, unknown> = {};
         if (typeof call.result === "object" && call.result !== null) {
-          resObj = call.result as Record<string, any>;
+          resObj = call.result as Record<string, unknown>;
         } else if (typeof call.result === "string") {
           try { resObj = JSON.parse(call.result); } catch {}
         }
 
-        let callObj: Record<string, any> = {};
-        if (typeof (call as any).call === "object" && (call as any).call !== null) {
-          callObj = (call as any).call as Record<string, any>;
-        }
+        const callObj: NonNullable<LooseToolCall["call"]> = call.call && typeof call.call === "object" ? call.call : {};
 
         const binary = (
           (args.binary as string) ||
-          ((call as any).binary as string) ||
+          call.binary ||
           (callObj.binary as string) ||
           (resObj.binary as string) ||
           ""
@@ -1170,7 +1166,7 @@ function AskPageContent() {
           (args.command as string) ||
           (args.prompt as string) ||
           (callObj.command as string) ||
-          ((call as any).command as string) ||
+          call.command ||
           ""
         ).toLowerCase().trim();
 
@@ -1653,7 +1649,7 @@ function AskPageContent() {
       const prevScrollTop = scrollEl?.scrollTop || 0;
 
       // 找到当前前端已有轮次的最早 index
-      const earliestTurn = turnsRef.current[0] as any;
+      const earliestTurn = turnsRef.current[0];
       const beforeIndex = typeof earliestTurn?.index === "number"
         ? earliestTurn.index
         : Math.max(0, (totalTurns || turnsRef.current.length) - turnsRef.current.length);
@@ -1997,7 +1993,7 @@ function AskPageContent() {
       userCancelledRef.current = false;
 
       // Check for any active runs: start with in-memory askCache.activeRun
-      let activeRunToAttach: any = askCache?.activeRun
+      let activeRunToAttach: Pick<AskRunSummary, "conversation_id" | "question"> & Partial<AskRunSummary> | null = askCache?.activeRun
         ? {
             conversation_id: askCache.activeRun.convId,
             question: askCache.activeRun.question,
@@ -2009,7 +2005,7 @@ function AskPageContent() {
         const activeRuns = await api.listAskRuns(0);
         if (Array.isArray(activeRuns)) {
           const serverMatch = resolvedTargetId
-            ? activeRuns.find((r: any) => r.conversation_id === resolvedTargetId && !r.done && !r.cancelled)
+            ? activeRuns.find((r) => r.conversation_id === resolvedTargetId && !r.done && !r.cancelled)
             : null;
           if (serverMatch) {
             activeRunToAttach = serverMatch;
@@ -2193,7 +2189,7 @@ function AskPageContent() {
       // 0ms Zero-Latency Return: If we are already on this conversation (e.g. returning from Dynamic Island or Live Activity)
       if (activeConversationIdRef.current === targetId) {
         if (!window.location.pathname.startsWith("/ask")) {
-          const pushFn = (window as any).__memento_client_push;
+          const pushFn = window.__memento_client_push;
           if (typeof pushFn === "function") {
             pushFn(`/ask?id=${encodeURIComponent(targetId)}`);
           }
@@ -2210,7 +2206,7 @@ function AskPageContent() {
     };
     window.addEventListener("memento_switch_chat", handleSwitchChat);
 
-    (window as any).__memento_open_chat = (id: string, options?: { force?: boolean }) => {
+    window.__memento_open_chat = (id: string, options?: { force?: boolean }) => {
       if (!id) return;
       try {
         localStorage.setItem("memento_last_ask_conv_id", id);
@@ -2218,7 +2214,7 @@ function AskPageContent() {
       // 0ms Zero-Latency: If already active
       if (activeConversationIdRef.current === id) {
         if (!window.location.pathname.startsWith("/ask")) {
-          const pushFn = (window as any).__memento_client_push;
+          const pushFn = window.__memento_client_push;
           if (typeof pushFn === "function") {
             pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
           }
@@ -2228,7 +2224,7 @@ function AskPageContent() {
       }
       lastRestoredIdRef.current = null;
       if (!window.location.pathname.startsWith("/ask")) {
-        const pushFn = (window as any).__memento_client_push;
+        const pushFn = window.__memento_client_push;
         if (typeof pushFn === "function") {
           pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
         }
@@ -2238,7 +2234,7 @@ function AskPageContent() {
       loadConversation(id, { force: Boolean(options?.force), preserveScroll: false });
     };
 
-    (window as any).__memento_navigate = (url: string) => {
+    window.__memento_navigate = (url: string) => {
       if (url.includes("/ask")) {
         try {
           const parsed = new URL(url, window.location.origin);
@@ -2250,7 +2246,7 @@ function AskPageContent() {
             // 0ms Zero-Latency: If already on this conversation (e.g. tapping Dynamic Island)
             if (activeConversationIdRef.current === id) {
               if (!window.location.pathname.startsWith("/ask")) {
-                const pushFn = (window as any).__memento_client_push;
+                const pushFn = window.__memento_client_push;
                 if (typeof pushFn === "function") {
                   pushFn(`/ask?id=${encodeURIComponent(id)}${parsed.searchParams.get("scroll") === "bottom" ? "&scroll=bottom" : ""}`);
                 }
@@ -2263,7 +2259,7 @@ function AskPageContent() {
             }
             lastRestoredIdRef.current = null;
             if (!window.location.pathname.startsWith("/ask")) {
-              const pushFn = (window as any).__memento_client_push;
+              const pushFn = window.__memento_client_push;
               if (typeof pushFn === "function") {
                 pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
               } else {
@@ -2278,7 +2274,7 @@ function AskPageContent() {
           }
         } catch {}
       }
-      const pushFn = (window as any).__memento_client_push;
+      const pushFn = window.__memento_client_push;
       if (typeof pushFn === "function" && url.startsWith(window.location.origin)) {
         pushFn(url.slice(window.location.origin.length) || "/");
         return;
@@ -2686,13 +2682,13 @@ function AskPageContent() {
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [speechHint, setSpeechHint] = useState<string | null>(null);
   const speechHintTimer = useRef<NodeJS.Timeout | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const recognitionRef = useRef<MementoSpeechRecognition | null>(null);
 
   const toggleVoiceInput = useCallback(() => {
     // 1. Instant tactile feedback
-    if (typeof window !== "undefined" && (window as any).__memento_haptic) {
+    if (typeof window !== "undefined" && window.__memento_haptic) {
       try {
-        (window as any).__memento_haptic("medium");
+        window.__memento_haptic("medium");
       } catch {}
     }
 
@@ -2713,7 +2709,7 @@ function AskPageContent() {
 
     const isMobileShell =
       typeof window !== "undefined" &&
-      (!!(window as any).ReactNativeWebView ||
+      (!!window.ReactNativeWebView ||
         (typeof navigator !== "undefined" && navigator.userAgent.includes("MementoMobile")));
 
     // On iOS or within Mobile App, Apple strictly restricts third-party webviews from running
@@ -2737,7 +2733,7 @@ function AskPageContent() {
 
     const SpeechRecognition =
       typeof window !== "undefined"
-        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+        ? window.SpeechRecognition || window.webkitSpeechRecognition
         : null;
 
     if (!SpeechRecognition) {
@@ -2760,7 +2756,7 @@ function AskPageContent() {
         setSpeechHint(null);
       };
 
-      recognition.onresult = (event: any) => {
+      recognition.onresult = (event) => {
         let transcript = "";
         for (let i = event.resultIndex; i < event.results.length; i++) {
           transcript += event.results[i][0].transcript;
@@ -2777,7 +2773,7 @@ function AskPageContent() {
         }
       };
 
-      recognition.onerror = (e: any) => {
+      recognition.onerror = (e) => {
         console.warn("Speech recognition error:", e);
         setIsRecordingVoice(false);
         const errType = e?.error;
@@ -2932,7 +2928,7 @@ function AskPageContent() {
     },
   ) => {
     try {
-      const w = typeof window !== "undefined" ? (window as any) : null;
+      const w = typeof window !== "undefined" ? window : null;
       if (!w?.ReactNativeWebView?.postMessage) return;
       const cid = patch.conversationId || activeConversationIdRef.current;
       if (!cid) return;
@@ -3171,7 +3167,7 @@ function AskPageContent() {
       } else if (evt.type === "tool_call") {
         laStepCount += 1;
         laLastStatus = "tool";
-        const callObj = evt.call || ({} as any);
+        const callObj: Partial<ToolCallItem> = evt.call || {};
         const tName = evt.name || callObj.name || "tool";
         const tArgs = (evt.args || callObj.args || {}) as Record<string, unknown>;
         const stepDesc = formatLiveActivityToolStep(tName, tArgs);
@@ -3224,7 +3220,7 @@ function AskPageContent() {
           if (idx === -1 && evt.device_name) {
             idx = calls.findIndex(
               (c) =>
-                (c.device_name === evt.device_name || (c.args as Record<string, any>)?.device_id === evt.device_id) &&
+                (c.device_name === evt.device_name || c.args?.device_id === evt.device_id) &&
                 (!c.result || !c.result.status || c.result.status === "queued" || c.result.status === "running")
             );
           }
@@ -3268,7 +3264,7 @@ function AskPageContent() {
           if (idx === -1 && evt.device_name) {
             idx = calls.findIndex(
               (c) =>
-                (c.device_name === evt.device_name || (c.args as Record<string, any>)?.device_id === evt.device_id) &&
+                (c.device_name === evt.device_name || c.args?.device_id === evt.device_id) &&
                 (!c.result || (c.result.status !== "succeeded" && c.result.status !== "failed" && c.result.status !== "timeout"))
             );
           }
@@ -3329,7 +3325,7 @@ function AskPageContent() {
           if (idx === -1 && res?.device_name) {
             idx = calls.findIndex(
               (c) =>
-                (c.device_name === res.device_name || (c.args as Record<string, any>)?.device_id === res.device_id) &&
+                (c.device_name === res.device_name || c.args?.device_id === res.device_id) &&
                 (!c.result || !c.result.status || c.result.status === "queued" || c.result.status === "running")
             );
           }
@@ -3394,10 +3390,11 @@ function AskPageContent() {
         });
 
         // 智能瘦身或新会话生成时，无缝同步最新的底层 session_id 与实际执行设备，并复位瘦身模式
-        const newSid = (evt.result as any)?.session_id;
-        const resDevRaw = (evt.result as any)?.device_id || (evt.result as any)?.device_name;
-        const patchCfg: Record<string, any> = { compact_mode: false };
-        if ((evt.result as any)?.session_reset) {
+        const evtResult = evt.result as { session_id?: string; device_id?: string; device_name?: string; session_reset?: boolean } | undefined;
+            const newSid = evtResult?.session_id;
+        const resDevRaw = evtResult?.device_id || evtResult?.device_name;
+        const patchCfg: Record<string, unknown> = { compact_mode: false };
+        if (evtResult?.session_reset) {
           // 设备上的会话已失效：下一问开新会话，而不是再去续接它
           setSelectedSessionId("");
           patchCfg.session_id = "";
@@ -4139,9 +4136,10 @@ function AskPageContent() {
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    const handleFillInput = (e: any) => {
-      const text = e?.detail?.text;
-      const autoSubmit = Boolean(e?.detail?.autoSubmit);
+    const handleFillInput = (e: Event) => {
+      const detail = (e as CustomEvent<{ text?: unknown; autoSubmit?: unknown } | undefined>).detail;
+      const text = detail?.text;
+      const autoSubmit = Boolean(detail?.autoSubmit);
       if (typeof text === "string" && text.trim()) {
         setInput(text);
         if (autoSubmit) {
@@ -4262,7 +4260,7 @@ function AskPageContent() {
   // Expose global task cancellation for Native App / Live Activity bridge
   useEffect(() => {
     if (typeof window === "undefined") return;
-    (window as any).__memento_stop_task = (convId?: string) => {
+    window.__memento_stop_task = (convId?: string) => {
       const targetId = convId || activeConversationIdRef.current;
       if (targetId) {
         postNativeLiveActivity("end", {
@@ -4278,7 +4276,7 @@ function AskPageContent() {
       }
     };
     return () => {
-      delete (window as any).__memento_stop_task;
+      delete window.__memento_stop_task;
       // Never end Live Activity on effect cleanup: runs outlive the page (R-RUN-OUTLIVES-PAGE)
       // and state changes / route switches must not mark a running background task as done.
     };
@@ -4777,8 +4775,8 @@ function AskPageContent() {
           const events = tc.result?.events;
           if (events && Array.isArray(events)) {
             const q = events.find(
-              (e: any) => e.kind === "question" && (e.status === "waiting" || !e.status) && !e.answer
-            ) as any;
+              (e) => e.kind === "question" && (e.status === "waiting" || !e.status) && !e.answer
+            );
             if (q) {
               return {
                 question: q,
@@ -4831,7 +4829,7 @@ function AskPageContent() {
     let turnInferredMode = "";
     let turnInferredModel = "";
     for (let i = turns.length - 1; i >= 0; i--) {
-      const t = turns[i] as any;
+      const t = turns[i];
       const tMode = String(t?.execution_mode || t?.executionMode || "").toLowerCase().trim();
       if (!turnInferredModel && t?.model) {
         turnInferredModel = String(t.model);
@@ -4845,9 +4843,9 @@ function AskPageContent() {
       const tcs = t?.toolCalls || t?.tool_calls;
       if (!turnInferredMode && Array.isArray(tcs)) {
         for (let j = tcs.length - 1; j >= 0; j--) {
-          const tc = tcs[j];
+          const tc: LooseToolCall | undefined = tcs[j];
           const bin = String(
-            tc?.args?.binary || tc?.binary || tc?.call?.binary || tc?.result?.binary || tc?.name || ""
+            tc?.args?.binary || tc?.binary || tc?.call?.binary || (tc?.result as { binary?: string } | undefined)?.binary || tc?.name || ""
           ).toLowerCase();
           if (bin.includes("agy") || bin.includes("antigravity")) {
             turnInferredMode = "antigravity";
@@ -4895,7 +4893,7 @@ function AskPageContent() {
         execution_mode: effectiveMode,
         model: effectiveModel,
       },
-    } as any);
+    } as AskConversationSummary);
   }, [activeConversation, activeConversationId, displayConvTitle, executionMode, selectedModel, turns]);
 
   const activeConvAgentColor = useMemo(() => {
@@ -4916,7 +4914,7 @@ function AskPageContent() {
 
   const getTurnAbsIndex = useCallback((localIdx: number) => {
     const curTurns = turnsRef.current;
-    const t = curTurns[localIdx] as any;
+    const t = curTurns[localIdx];
     if (t && typeof t.index === "number") {
       return t.index;
     }
@@ -5024,7 +5022,7 @@ function AskPageContent() {
 
       const isSelected = selectedTurnIndices.includes(i);
       const convKeyPrefix = activeConversationId || "new";
-      const stableKey = `${convKeyPrefix}-${(turn as any).id || (turn.created_at ? `${turn.role}-${turn.created_at}-${i}` : `turn-${i}`)}`;
+      const stableKey = `${convKeyPrefix}-${turn.id || (turn.created_at ? `${turn.role}-${turn.created_at}-${i}` : `turn-${i}`)}`;
       const isNearEnd = i >= turns.length - 3;
 
       return (
@@ -5146,8 +5144,8 @@ function AskPageContent() {
           res.reason || (isZh ? "当前上下文仍在轻量化范围内" : "Context is already compact"),
         );
       }
-    } catch (e: any) {
-      showInAppToast(isZh ? "压缩失败" : "Compaction failed", e?.message || String(e));
+    } catch (e) {
+      showInAppToast(isZh ? "压缩失败" : "Compaction failed", e instanceof Error ? e.message : String(e));
     } finally {
       setIsCompactingAi(false);
     }
@@ -5171,8 +5169,8 @@ function AskPageContent() {
       );
       setAiCompactSavedText(null);
       showInAppToast(isZh ? "已清除压缩快照" : "Checkpoint cleared", isZh ? "后续对话将重新基于原始上下文计算" : "History context reset");
-    } catch (e: any) {
-      showInAppToast(isZh ? "操作失败" : "Failed", e?.message || String(e));
+    } catch (e) {
+      showInAppToast(isZh ? "操作失败" : "Failed", e instanceof Error ? e.message : String(e));
     }
   }, [isCompactingAi, isZh]);
 

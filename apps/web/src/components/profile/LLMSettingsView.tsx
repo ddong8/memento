@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import {
   api,
+  type LLMPreset,
   type LLMProfileResponse,
   type LLMSettingsData,
-  type LLMPreset,
   type LLMTestResponse,
 } from "@/lib/api-client";
 import { Glass, Btn, SectionLabel } from "@/components/aurora/primitives";
@@ -47,8 +47,9 @@ export function LLMSettingsView() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const res = (await api.getLLMSettings()) as any;
-      const s = res?.settings || res || {};
+      // Older servers answered with the settings themselves, not wrapped in {settings}
+      const res = (await api.getLLMSettings()) as Partial<LLMProfileResponse> & Partial<LLMSettingsData> & { model?: string; system_defaults?: LLMProfileResponse["system_default"] };
+      const s: Partial<LLMSettingsData> & { model?: string } = res?.settings || res || {};
       setEnabled(Boolean(s.custom_enabled));
       setProvider(s.provider || "custom");
       setBaseUrl(s.base_url || "");
@@ -106,7 +107,7 @@ export function LLMSettingsView() {
         fallback_model: fallbackModel,
         temperature,
         max_tokens: maxTokens,
-      })) as any;
+      })) as { settings?: LLMSettingsData } & Partial<LLMSettingsData>;
       const savedSettings = res.settings || res;
       setMaskedKey(savedSettings.api_key_masked || "");
       setApiKey(savedSettings.api_key_masked || "");
@@ -140,7 +141,7 @@ export function LLMSettingsView() {
         base_url: targetBase,
         api_key: apiKey.trim(),
         primary_model: targetModel,
-      })) as any;
+      })) as LLMTestResponse & { ok?: boolean };
 
       const isSuccess = Boolean(res.success ?? res.ok);
       setTestResult({

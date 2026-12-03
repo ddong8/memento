@@ -2,13 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getApiBase, authFetch, api, type ProfileState } from "@/lib/api-client";
 import { type EntityDetail, fetchEntityDetail, findEntityDetail, type MemoryGet, parseScenario } from "@/lib/memory-entity";
-import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Glass, GhostInput, Chip } from "@/components/aurora/primitives";
+import { Btn, Glass } from "@/components/aurora/primitives";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import DreamingPanel from "@/components/memory/DreamingPanel";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
@@ -89,7 +87,6 @@ interface SearchResult {
 }
 
 export default function MemoryPage() {
-  const { t } = useI18n();
   const pathname = usePathname();
   const isRouteActive = pathname === "/memory";
 
@@ -97,7 +94,7 @@ export default function MemoryPage() {
   const [activeTab, setActiveTab] = useState<"tree" | "entity" | "dreaming" | "search" | "markdown">("tree");
 
   // Profile & stats
-  const [profileState, setProfileState] = useState<ProfileState | null>(() => cachedMemoryData?.profileState ?? null);
+  const [, setProfileState] = useState<ProfileState | null>(() => cachedMemoryData?.profileState ?? null);
   const [stats, setStats] = useState<MemoryStats | null>(() => cachedMemoryData?.stats ?? null);
 
   // 3D Galaxy Graph State

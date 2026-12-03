@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translations } from "@/lib/i18n/zh-CN";
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
@@ -38,12 +39,12 @@ export function resolveConversationAgent(c: AskConversationSummary): Conversatio
     cfg.mode ||
     cfg.agent ||
     cfg.tool ||
-    (c as any).execution_mode ||
-    (c as any).executionMode ||
+    c.execution_mode ||
+    c.executionMode ||
     ""
   ).toLowerCase().trim();
 
-  const model = String(cfg.model || cfg.selectedModel || (c as any).model || "").toLowerCase();
+  const model = String(cfg.model || cfg.selectedModel || c.model || "").toLowerCase();
   const title = (c.title || "").toLowerCase();
 
   // Tier 1: Explicit execution mode / agent tool takes highest priority
@@ -145,7 +146,7 @@ interface HistoryDrawerProps {
   onFilterDeviceChange?: (filterCurrent: boolean) => void;
   onRefreshConversations?: () => void;
   isZh: boolean;
-  t: any;
+  t: Translations;
   runningConversationIds?: Set<string>;
 }
 
@@ -212,7 +213,7 @@ const ConversationItem = memo(function ConversationItem({
   onRename: (id: string, newTitle: string) => void;
   onDelete: (e: React.MouseEvent, id: string) => void;
   isZh: boolean;
-  t: any;
+  t: Translations;
 }) {
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(sanitizeConversationTitle(c.title, ""));
@@ -930,7 +931,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
     onRefreshConversations?.();
   }, [open, onRefreshConversations]);
 
-  const refreshTimerRef = useRef<any>(null);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triggerDebouncedRefresh = useCallback(() => {
     if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
     refreshTimerRef.current = setTimeout(() => {
@@ -1010,15 +1011,15 @@ export const HistoryDrawer = memo(function HistoryDrawer({
     }, 30_000);
 
     // 监听实时任务启动、完成和全局广播事件，达成 0ms 零延迟更新
-    const handleStart = (e: any) => {
-      const convId = e?.detail?.conversation_id;
+    const handleStart = (e: Event) => {
+      const convId = (e as CustomEvent<{ id?: string; conversation_id?: string; conversation_ids?: unknown } | undefined>).detail?.conversation_id;
       if (convId) {
         setPolledRunningIds((prev) => new Set([...prev, convId]));
         triggerDebouncedRefresh();
       }
     };
-    const handleDone = (e: any) => {
-      const convId = e?.detail?.conversation_id;
+    const handleDone = (e: Event) => {
+      const convId = (e as CustomEvent<{ id?: string; conversation_id?: string; conversation_ids?: unknown } | undefined>).detail?.conversation_id;
       if (convId) {
         setPolledRunningIds((prev) => {
           const next = new Set(prev);
@@ -1028,8 +1029,8 @@ export const HistoryDrawer = memo(function HistoryDrawer({
         triggerDebouncedRefresh();
       }
     };
-    const handleUpdate = (e: any) => {
-      const ids = e?.detail?.conversation_ids;
+    const handleUpdate = (e: Event) => {
+      const ids = (e as CustomEvent<{ id?: string; conversation_id?: string; conversation_ids?: unknown } | undefined>).detail?.conversation_ids;
       if (Array.isArray(ids)) {
         const set = new Set<string>(ids);
         setPolledRunningIds(set);

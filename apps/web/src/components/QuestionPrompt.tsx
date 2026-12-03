@@ -3,7 +3,7 @@
 import { useState, useId, useRef, useEffect } from "react";
 import type { TaskEvent } from "@memento/core";
 import { authFetch, getApiBase } from "@/lib/api-client";
-import { useI18n, fmt } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n";
 import { Icon } from "./aurora/Icon";
 
 interface NormalizedOption {
@@ -12,7 +12,7 @@ interface NormalizedOption {
   value: string;
 }
 
-interface QuestionPromptProps {
+export interface QuestionPromptProps {
   questionEvent: TaskEvent & {
     id?: string;
     tool?: string;
@@ -30,7 +30,7 @@ interface QuestionPromptProps {
 }
 
 export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: QuestionPromptProps) {
-  const { t, locale } = useI18n();
+  const { locale } = useI18n();
   const isZh = locale === "zh-CN";
   const inputId = useId();
 

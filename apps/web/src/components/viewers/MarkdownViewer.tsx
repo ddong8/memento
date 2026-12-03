@@ -1,9 +1,9 @@
 "use client";
 
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps, type Options as MarkdownOptions } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import "highlight.js/styles/github-dark.min.css";
-import { Children, cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { MermaidBlock } from "./MermaidBlock";
 import { Icon } from "@/components/aurora/Icon";
 import {
@@ -11,7 +11,6 @@ import {
   VideoPlayer,
   AudioPlayer,
   ImagePreview,
-  MediaAttachmentCard,
   getFilenameFromUrl,
   isLocalFilePath,
   resolveInternalAppLink,
@@ -32,13 +31,16 @@ interface MarkdownViewerProps {
   baseDir?: string | null;
 }
 
-function PreBlock({ children, ...props }: any) {
+/** What a rendered child element looks like from outside: enough to read a code block's language and text. */
+type ElementLike = { props?: { className?: string; children?: ReactNode } } | null | undefined;
+
+function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
   const [copied, setCopied] = useState(false);
   const [copiedApply, setCopiedApply] = useState(false);
   const [isWrap, setIsWrap] = useState(false);
   const preRef = useRef<HTMLPreElement>(null);
 
-  const codeElement = Array.isArray(children) ? children[0] : children;
+  const codeElement = (Array.isArray(children) ? children[0] : children) as ElementLike;
   const langMatch = codeElement?.props?.className?.match(/language-([a-zA-Z0-9_-]+)/);
   const lang = (langMatch ? langMatch[1] : "").toLowerCase();
 
@@ -48,7 +50,7 @@ function PreBlock({ children, ...props }: any) {
     }
     if (Array.isArray(codeElement?.props?.children)) {
       return codeElement.props.children
-        .map((c: any) => (typeof c === "string" ? c : c?.props?.children || ""))
+        .map((c: ReactNode) => (typeof c === "string" ? c : (c as ElementLike)?.props?.children || ""))
         .join("");
     }
     return "";
@@ -200,12 +202,13 @@ function StatusStepItem({ icon, text }: { icon: string; text: string }) {
   );
 }
 
-function extractPlainText(children: any): string {
+function extractPlainText(children: unknown): string {
   if (children == null) return "";
   if (typeof children === "string" || typeof children === "number") return String(children);
   if (Array.isArray(children)) return children.map(extractPlainText).join("");
-  if (typeof children === "object" && children.props?.children) {
-    return extractPlainText(children.props.children);
+  const inner = typeof children === "object" ? (children as ElementLike)?.props?.children : undefined;
+  if (inner) {
+    return extractPlainText(inner);
   }
   return "";
 }
@@ -408,15 +411,16 @@ function VideoInspectorCard({
 // stack, so they load once the first markdown needing them is on screen rather than with every page's first JS.
 // Both plugins return stateless transformers; caching the compiled transformer avoids calling
 // createLowlight(common) (37x registerLanguage) on every single message render (40 messages = 1480 registrations).
+type PluginList = NonNullable<MarkdownOptions["rehypePlugins"]>;
 type RehypeExtras = {
-  raw: any;
-  highlight: any;
-  pluginsRaw: any[];
-  pluginsHighlight: any[];
-  pluginsBoth: any[];
+  raw: () => ReturnType<typeof import("rehype-raw").default>;
+  highlight: () => ReturnType<typeof import("rehype-highlight").default>;
+  pluginsRaw: PluginList;
+  pluginsHighlight: PluginList;
+  pluginsBoth: PluginList;
 };
-const REMARK_PLUGINS: any[] = [remarkGfm];
-const EMPTY_REHYPE_PLUGINS: any[] = [];
+const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm];
+const EMPTY_REHYPE_PLUGINS: PluginList = [];
 const INLINE_HTML_RE = /<[a-zA-Z!/]/;
 
 let rehypeExtras: RehypeExtras | null = null;
@@ -425,8 +429,8 @@ let rehypeExtrasLoading: Promise<RehypeExtras> | null = null;
 export function loadRehypeExtras(): Promise<RehypeExtras> {
   rehypeExtrasLoading ??= Promise.all([import("rehype-raw"), import("rehype-highlight")]).then(
     ([rawMod, highlightMod]) => {
-      const rawTransformer = (rawMod.default as any)();
-      const highlightTransformer = (highlightMod.default as any)();
+      const rawTransformer = rawMod.default();
+      const highlightTransformer = highlightMod.default();
       const raw = () => rawTransformer;
       const highlight = () => highlightTransformer;
       rehypeExtras = {
@@ -470,6 +474,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
   const inspectorActions = useMediaInspectorActions();
   // Per-render deduplication tracker for inline videos (cleared on every render)
   const renderedVideosRef = useRef<Set<string>>(new Set());
+  // Written during render on purpose: the link renderers below read it in the same pass to show each video once
+  // eslint-disable-next-line react-hooks/refs
   renderedVideosRef.current.clear();
 
   // 流式渲染节流：在 SSE 高频传输时将 DOM 重构频率约束在 50ms 一次，大幅降低主线程 CPU 开销
@@ -528,10 +534,10 @@ const MarkdownViewer = memo(function MarkdownViewer({
     ? extras.pluginsHighlight
     : EMPTY_REHYPE_PLUGINS;
 
-  const components = useMemo(
+  const components = useMemo<Components>(
     () => ({
           pre: PreBlock,
-          img: ({ node, src: rawSrc, alt, ...props }: any) => {
+          img: ({ src: rawSrc, alt }) => {
             const src = rawSrc ? resolveRelativeLink(String(rawSrc), baseDir) : null;
             if (!src) return null;
             const type = detectMediaType(src);
@@ -559,7 +565,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
             }
             return <ImagePreview src={src} alt={alt} className={compactText ? "my-1.5" : "my-2.5"} />;
           },
-          a: ({ node, children, href: rawHref, ...props }: any) => {
+          a: ({ node, children, href: rawHref, ...props }) => {
             // A relative link with nothing to resolve it against opens no file: plain text, not a link
             // that would open the site's 404 (or the system browser)
             const href = rawHref ? resolveRelativeLink(String(rawHref), baseDir) : null;
@@ -769,7 +775,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
               </a>
             );
           },
-          blockquote: ({ node, children, ...props }: any) => {
+          blockquote: ({ node, children, ...props }) => {
             const text = extractPlainText(children).trim();
             // 如果引用块内部实际上是执行状态或进度提示，直接展开子元素，不再嵌套大块引用框
             if (/^(?:⚡|⏳|✅|⏹️|❌)/.test(text)) {
@@ -876,7 +882,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
               </blockquote>
             );
           },
-          code: ({ node, className, children, ...props }: any) => {
+          code: ({ node, className, children, ...props }) => {
             const isCodeBlock = Boolean(className && (className.includes("hljs") || className.includes("language-")));
             if (isCodeBlock) {
               return (
@@ -960,37 +966,37 @@ const MarkdownViewer = memo(function MarkdownViewer({
               </code>
             );
           },
-          h1: ({ node, children, ...props }: any) => (
+          h1: ({ node, children, ...props }) => (
             <h1 className={compactText ? "text-[16px] font-semibold text-[var(--aurora-fg1)] mt-2 mb-1 first:mt-0 tracking-tight" : "text-[18px] font-semibold text-[var(--aurora-fg1)] mt-3.5 mb-1.5 first:mt-0 tracking-tight"} {...props}>
               {children}
             </h1>
           ),
-          h2: ({ node, children, ...props }: any) => (
+          h2: ({ node, children, ...props }) => (
             <h2 className={compactText ? "text-[15px] font-semibold text-[var(--aurora-fg1)] mt-2 mb-1 first:mt-0 tracking-tight" : "text-[16px] font-semibold text-[var(--aurora-fg1)] mt-3 mb-1 first:mt-0 tracking-tight"} {...props}>
               {children}
             </h2>
           ),
-          h3: ({ node, children, ...props }: any) => (
+          h3: ({ node, children, ...props }) => (
             <h3 className={compactText ? "text-[14px] font-semibold text-[var(--aurora-fg1)] mt-1.5 mb-0.5 first:mt-0" : "text-[15px] font-semibold text-[var(--aurora-fg1)] mt-2.5 mb-1 first:mt-0"} {...props}>
               {children}
             </h3>
           ),
-          h4: ({ node, children, ...props }: any) => (
+          h4: ({ node, children, ...props }) => (
             <h4 className="text-[14px] font-semibold text-[var(--aurora-fg2)] mt-2 mb-0.5 first:mt-0" {...props}>
               {children}
             </h4>
           ),
-          h5: ({ node, children, ...props }: any) => (
+          h5: ({ node, children, ...props }) => (
             <h5 className="text-[13px] font-semibold text-[var(--aurora-fg2)] mt-1.5 mb-0.5 first:mt-0" {...props}>
               {children}
             </h5>
           ),
-          h6: ({ node, children, ...props }: any) => (
+          h6: ({ node, children, ...props }) => (
             <h6 className="text-[12px] font-semibold text-[var(--aurora-fg3)] mt-1.5 mb-0.5 first:mt-0 uppercase" {...props}>
               {children}
             </h6>
           ),
-          p: ({ node, children, ...props }: any) => {
+          p: ({ node, children, ...props }) => {
             const textContent = extractPlainText(children).trim();
             const statusMatch = textContent.match(/^(⚡|⏳|✅|⏹\uFE0F?|❌|🈳)\s*(?:\[([^\]]+)\]|(.*))$/u);
             if (statusMatch && (statusMatch[2] || statusMatch[3])) {
@@ -1007,23 +1013,24 @@ const MarkdownViewer = memo(function MarkdownViewer({
               </p>
             );
           },
-          ul: ({ node, children, ...props }: any) => (
+          ul: ({ node, children, ...props }) => (
             <ul className={compactText ? "list-disc pl-4 my-1 space-y-0.5 text-[13px] leading-[1.5]" : "list-disc pl-5 my-1.5 space-y-1 text-[14px] leading-[1.625]"} {...props}>
               {children}
             </ul>
           ),
-          ol: ({ node, children, ...props }: any) => (
+          ol: ({ node, children, ...props }) => (
             <ol className={compactText ? "list-decimal pl-4 my-1 space-y-0.5 text-[13px] leading-[1.5]" : "list-decimal pl-5 my-1.5 space-y-1 text-[14px] leading-[1.625]"} {...props}>
               {children}
             </ol>
           ),
-          li: ({ node, children, ...props }: any) => (
+          li: ({ node, children, ...props }) => (
             <li className={compactText ? "text-[13px] leading-[1.5] break-words" : "text-[14px] leading-[1.625] break-words"} {...props}>
               {children}
             </li>
           ),
-          hr: (props: any) => <hr className="my-2.5 border-[var(--aurora-border)]" {...props} />,
-          div: ({ node, align, className, children, style, ...props }: any) => {
+          hr: (props) => <hr className="my-2.5 border-[var(--aurora-border)]" {...props} />,
+          // rehype-raw passes HTML's old align attribute through (<div align="center"> in READMEs)
+          div: ({ node, align, className, children, style, ...props }: ComponentProps<"div"> & ExtraProps & { align?: string }) => {
             const mergedStyle = align === "center" ? { textAlign: "center" as const, ...style } : style;
             return (
               <div className={className} style={mergedStyle} {...props}>
@@ -1031,17 +1038,17 @@ const MarkdownViewer = memo(function MarkdownViewer({
               </div>
             );
           },
-          details: ({ node, children, className, ...props }: any) => (
+          details: ({ node, children, className, ...props }) => (
             <details className={`my-2 p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)]/50 ${className || ""}`} {...props}>
               {children}
             </details>
           ),
-          summary: ({ node, children, className, ...props }: any) => (
+          summary: ({ node, children, className, ...props }) => (
             <summary className={`font-semibold cursor-pointer select-none text-[var(--aurora-fg1)] hover:text-[var(--aurora-accent)] transition-colors ${className || ""}`} {...props}>
               {children}
             </summary>
           ),
-          kbd: ({ node, children, className, ...props }: any) => (
+          kbd: ({ node, children, className, ...props }) => (
             <kbd className={`px-1.5 py-0.5 text-[11px] font-mono rounded bg-white/10 border border-white/10 text-[var(--aurora-fg2)] shadow-sm ${className || ""}`} {...props}>
               {children}
             </kbd>

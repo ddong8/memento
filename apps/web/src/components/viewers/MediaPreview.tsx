@@ -1,5 +1,6 @@
 "use client";
 
+import type { VendorDocument, LockableOrientation, VendorWindow, VendorVideo, VendorElement } from "@/lib/vendor-dom";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useIsClient } from "@/hooks/useClientEnv";
@@ -8,8 +9,6 @@ import {
   FiPause,
   FiVolume2,
   FiVolumeX,
-  FiMaximize,
-  FiMinimize,
   FiMaximize2,
   FiMinimize2,
   FiDownload,
@@ -17,20 +16,16 @@ import {
   FiCopy,
   FiCheck,
   FiAlertCircle,
-  FiMusic,
   FiVideo,
   FiImage,
   FiFileText,
   FiRotateCw,
   FiZoomIn,
-  FiZoomOut,
   FiX,
   FiFolder,
   FiSidebar,
   FiShare2,
-  FiSun,
   FiRepeat,
-  FiRefreshCw,
   FiLayers,
   FiCamera,
   FiLock,
@@ -41,8 +36,8 @@ import {
 } from "react-icons/fi";
 import { desktop } from "@/lib/desktop";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
-import { deviceRelayUrl, fileDevice, foreignPathStyle, onThisDevice } from "@/lib/file-devices";
-import { directMediaUrl, markDirectFailed, viaRelay as isRelayed } from "@/lib/p2p";
+import { deviceRelayUrl, fileDevice } from "@/lib/file-devices";
+import { directMediaUrl, markDirectFailed } from "@/lib/p2p";
 import { cacheVideoInBackground, evictCachedVideo, getCachedVideoUrl, peekCachedVideoUrl } from "@/lib/video-cache";
 import { useMediaInspector } from "./MediaInspectorContext";
 import { ImageViewerModal } from "./ImageViewerModal";
@@ -70,14 +65,12 @@ export {
 import {
   detectMediaType,
   formatTime,
-  getFilenameFromUrl,
   isLocalFilePath,
   parseVttCues,
   resolveMediaUrl,
   safeDecodePath,
   srtToVtt,
   useDirectSrc,
-  type MediaType,
   type SubtitleCue,
   type ResolvedMedia,
 } from "./media-utils";
@@ -1001,7 +994,7 @@ export function VideoPlayer({
     if (!v) return;
     try {
       if (!audioCtxRef.current) {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const AudioCtx = window.AudioContext || (window as VendorWindow).webkitAudioContext;
         if (AudioCtx) {
           const ctx = new AudioCtx();
           const source = ctx.createMediaElementSource(v);
@@ -1086,9 +1079,9 @@ export function VideoPlayer({
     const handleFullscreenChange = () => {
       const isNativeFull = Boolean(
         document.fullscreenElement ||
-          (document as any).webkitFullscreenElement ||
-          (document as any).mozFullScreenElement ||
-          (document as any).msFullscreenElement
+          (document as VendorDocument).webkitFullscreenElement ||
+          (document as VendorDocument).mozFullScreenElement ||
+          (document as VendorDocument).msFullscreenElement
       );
       setIsFullscreen(isNativeFull);
       if (!isNativeFull && !isPseudoFullscreen) {
@@ -1143,11 +1136,11 @@ export function VideoPlayer({
       const next = !prev;
       triggerFlashAction(next ? "已切换为横屏满屏" : "已切换为竖屏模式", "🔄");
       try {
-        if (screen.orientation && typeof (screen.orientation as any).lock === "function") {
+        if (screen.orientation && typeof (screen.orientation as LockableOrientation).lock === "function") {
           if (next) {
-            (screen.orientation as any).lock("landscape").catch(() => {});
-          } else if (typeof (screen.orientation as any).unlock === "function") {
-            (screen.orientation as any).unlock();
+            (screen.orientation as LockableOrientation).lock?.("landscape").catch(() => {});
+          } else if (typeof (screen.orientation as LockableOrientation).unlock === "function") {
+            (screen.orientation as LockableOrientation).unlock?.();
           }
         }
       } catch {}
@@ -1157,9 +1150,9 @@ export function VideoPlayer({
 
   const enterNativeFullscreen = useCallback(() => {
     const v = videoRef.current;
-    if (v && typeof (v as any).webkitEnterFullscreen === "function") {
+    if (v && typeof (v as VendorVideo).webkitEnterFullscreen === "function") {
       try {
-        (v as any).webkitEnterFullscreen();
+        (v as VendorVideo).webkitEnterFullscreen?.();
         triggerFlashAction("原生全屏", "📱");
         return true;
       } catch (e) {
@@ -1184,8 +1177,8 @@ export function VideoPlayer({
       setIsLandscapeRotated(false);
       triggerFlashAction("退出全屏", "⛶");
       try {
-        if (screen.orientation && typeof (screen.orientation as any).unlock === "function") {
-          (screen.orientation as any).unlock();
+        if (screen.orientation && typeof (screen.orientation as LockableOrientation).unlock === "function") {
+          (screen.orientation as LockableOrientation).unlock?.();
         }
       } catch {}
       return;
@@ -1194,20 +1187,20 @@ export function VideoPlayer({
     // 2. 如果已经是原生全屏，则退出
     const hasNativeFull = Boolean(
       document.fullscreenElement ||
-        (document as any).webkitFullscreenElement ||
-        (document as any).mozFullScreenElement ||
-        (document as any).msFullscreenElement
+        (document as VendorDocument).webkitFullscreenElement ||
+        (document as VendorDocument).mozFullScreenElement ||
+        (document as VendorDocument).msFullscreenElement
     );
     if (hasNativeFull) {
       try {
         if (document.exitFullscreen) {
           await document.exitFullscreen();
-        } else if ((document as any).webkitExitFullscreen) {
-          await (document as any).webkitExitFullscreen();
-        } else if ((document as any).mozCancelFullScreen) {
-          await (document as any).mozCancelFullScreen();
-        } else if ((document as any).msExitFullscreen) {
-          await (document as any).msExitFullscreen();
+        } else if ((document as VendorDocument).webkitExitFullscreen) {
+          await (document as VendorDocument).webkitExitFullscreen?.();
+        } else if ((document as VendorDocument).mozCancelFullScreen) {
+          await (document as VendorDocument).mozCancelFullScreen?.();
+        } else if ((document as VendorDocument).msExitFullscreen) {
+          await (document as VendorDocument).msExitFullscreen?.();
         }
         setIsFullscreen(false);
         setIsLandscapeRotated(false);
@@ -1219,10 +1212,10 @@ export function VideoPlayer({
     }
 
     // 3. 如果当前处于 iOS 原生视频全屏中，退出
-    if (v && (v as any).webkitDisplayingFullscreen) {
+    if (v && (v as VendorVideo).webkitDisplayingFullscreen) {
       try {
-        if (typeof (v as any).webkitExitFullscreen === "function") {
-          (v as any).webkitExitFullscreen();
+        if (typeof (v as VendorVideo).webkitExitFullscreen === "function") {
+          (v as VendorVideo).webkitExitFullscreen?.();
           setIsFullscreen(false);
           setIsLandscapeRotated(false);
           triggerFlashAction("退出全屏", "⛶");
@@ -1239,18 +1232,18 @@ export function VideoPlayer({
           setIsFullscreen(true);
           triggerFlashAction("全屏", "⛶");
           return;
-        } else if ((el as any).webkitRequestFullscreen) {
-          await (el as any).webkitRequestFullscreen();
+        } else if ((el as VendorElement).webkitRequestFullscreen) {
+          await (el as VendorElement).webkitRequestFullscreen?.();
           setIsFullscreen(true);
           triggerFlashAction("全屏", "⛶");
           return;
-        } else if ((el as any).mozRequestFullScreen) {
-          await (el as any).mozRequestFullScreen();
+        } else if ((el as VendorElement).mozRequestFullScreen) {
+          await (el as VendorElement).mozRequestFullScreen?.();
           setIsFullscreen(true);
           triggerFlashAction("全屏", "⛶");
           return;
-        } else if ((el as any).msRequestFullscreen) {
-          await (el as any).msRequestFullscreen();
+        } else if ((el as VendorElement).msRequestFullscreen) {
+          await (el as VendorElement).msRequestFullscreen?.();
           setIsFullscreen(true);
           triggerFlashAction("全屏", "⛶");
           return;
@@ -1261,9 +1254,9 @@ export function VideoPlayer({
     }
 
     // 5. iOS Safari 原生播放器全屏兜底
-    if (v && typeof (v as any).webkitEnterFullscreen === "function") {
+    if (v && typeof (v as VendorVideo).webkitEnterFullscreen === "function") {
       try {
-        (v as any).webkitEnterFullscreen();
+        (v as VendorVideo).webkitEnterFullscreen?.();
         setIsFullscreen(true);
         triggerFlashAction("原生全屏", "📱");
         return;
@@ -1341,9 +1334,9 @@ export function VideoPlayer({
 
   const handleExternalOpen = async () => {
     const d = desktop();
-    if (localPath && d && typeof (d as any).openPath === "function") {
+    if (localPath && d && typeof d.openPath === "function") {
       try {
-        const err = await (d as any).openPath(localPath);
+        const err = await d.openPath(localPath);
         if (!err) {
           showInAppToast("已在本地播放器打开", displayTitle);
           return;
@@ -1352,8 +1345,8 @@ export function VideoPlayer({
         console.warn("openPath failed, falling back to openExternal", e);
       }
     }
-    if (d && typeof (d as any).openExternal === "function") {
-      (d as any).openExternal(finalDownloadUrl);
+    if (d && typeof d.openExternal === "function") {
+      d.openExternal(finalDownloadUrl);
     } else {
       window.open(finalDownloadUrl, "_blank", "noopener,noreferrer");
     }
@@ -1361,17 +1354,17 @@ export function VideoPlayer({
 
   const handleRevealFolder = () => {
     const d = desktop();
-    if (localPath && d && typeof (d as any).showItemInFolder === "function") {
-      (d as any).showItemInFolder(localPath);
+    if (localPath && d && typeof d.showItemInFolder === "function") {
+      d.showItemInFolder(localPath);
       showInAppToast("已在访达中显示", displayTitle);
     }
   };
 
   const handleShare = async () => {
     const shareUrl = finalDownloadUrl;
-    if (typeof navigator !== "undefined" && typeof (navigator as any).share === "function") {
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
-        await (navigator as any).share({
+        await navigator.share({
           title: displayTitle,
           text: `分享视频：${displayTitle}`,
           url: shareUrl,
@@ -1814,7 +1807,7 @@ export function VideoPlayer({
           poster={effectivePoster}
           autoPlay={autoPlay}
           playsInline
-          {...({ "webkit-playsinline": "true", "x-webkit-airplay": "allow" } as any)}
+          {...({ "webkit-playsinline": "true", "x-webkit-airplay": "allow" } as Record<string, string>)}
           preload={shouldPreload ? "auto" : "metadata"}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
@@ -2064,7 +2057,7 @@ export function VideoPlayer({
                 : "此格式可能受当前桌面沙箱/浏览器解码器策略限制，您可以直接下载原片并在本地媒体播放器中查看。"}
             </p>
             <div className="flex items-center gap-2.5 flex-wrap justify-center">
-              {localPath && desktop() && typeof (desktop() as any).openPath === "function" && (
+              {localPath && desktop() && typeof desktop()?.openPath === "function" && (
                 <button
                   type="button"
                   onClick={handleExternalOpen}
@@ -2074,7 +2067,7 @@ export function VideoPlayer({
                   <span>在系统播放器中打开</span>
                 </button>
               )}
-              {localPath && desktop() && typeof (desktop() as any).showItemInFolder === "function" && (
+              {localPath && desktop() && typeof desktop()?.showItemInFolder === "function" && (
                 <button
                   type="button"
                   onClick={handleRevealFolder}
@@ -2549,7 +2542,7 @@ export function VideoPlayer({
             </button>
 
             {/* iOS Native Fullscreen Button (if supported) */}
-            {typeof HTMLVideoElement !== "undefined" && typeof (HTMLVideoElement.prototype as any).webkitEnterFullscreen === "function" && (
+            {typeof HTMLVideoElement !== "undefined" && typeof (HTMLVideoElement.prototype as VendorVideo).webkitEnterFullscreen === "function" && (
               <button
                 type="button"
                 onClick={enterNativeFullscreen}
@@ -2848,7 +2841,6 @@ export function ImagePreview({ src, alt, className = "" }: ImagePreviewProps) {
         className={`relative group my-3 inline-block overflow-hidden rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 shadow-xs cursor-zoom-in transition-all hover:border-[var(--aurora-accent)] hover:shadow-md ${className}`}
         title="点击放大查看图片"
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={playUrl ?? undefined}
           alt={displayTitle}

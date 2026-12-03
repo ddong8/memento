@@ -6,7 +6,7 @@ import { SearchHit, getApiBase, authFetch, openServerSwitchModal, invalidateApiC
 import { useI18n } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
 import { useTheme } from "@/lib/theme-context";
-import { Icon, ToolGlyph } from "@/components/aurora/Icon";
+import { Icon, ToolGlyph, type IconName } from "@/components/aurora/Icon";
 
 const RECENT_KEY = "dr_recent_searches";
 const MAX_RECENT = 6;
@@ -549,7 +549,7 @@ export default function CommandPalette() {
                         transition: "all 0.12s ease",
                       }}
                     >
-                      <Icon name={action.icon as any} size={15} />
+                      <Icon name={action.icon as IconName} size={15} />
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13.5, color: "var(--aurora-fg1)", fontWeight: 500 }} className="truncate">
@@ -628,7 +628,7 @@ export default function CommandPalette() {
                         transition: "all 0.12s ease",
                       }}
                     >
-                      <Icon name={jump.icon as any} size={15} />
+                      <Icon name={jump.icon as IconName} size={15} />
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13.5, color: "var(--aurora-fg1)", fontWeight: 500 }} className="truncate">

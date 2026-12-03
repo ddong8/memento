@@ -152,10 +152,7 @@ export const AskComposer = memo(
     // Debounced copy for OS-path device recommendation so regexes don't run synchronously on every key
     const [debouncedInput, setDebouncedInput] = useState<string>(initialValue);
     useEffect(() => {
-      if (!input) {
-        setDebouncedInput("");
-        return;
-      }
+      if (!input) return;
       const timer = setTimeout(() => setDebouncedInput(input), 220);
       return () => clearTimeout(timer);
     }, [input]);
@@ -243,8 +240,9 @@ export const AskComposer = memo(
     }, []);
 
     const suggestedDevice = useMemo(
-      () => computeSuggestedDevice(debouncedInput, devices, selectedDevice, isZh),
-      [debouncedInput, devices, selectedDevice, isZh]
+      // An emptied box clears the suggestion at once, without waiting for the debounce
+      () => computeSuggestedDevice(input ? debouncedInput : "", devices, selectedDevice, isZh),
+      [input, debouncedInput, devices, selectedDevice, isZh]
     );
 
     const handleSend = useCallback(() => {

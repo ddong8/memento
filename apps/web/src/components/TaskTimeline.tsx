@@ -5,7 +5,7 @@ import { formatTokenCount, steerNote, taskRunSummary, taskToolKind, taskToolLabe
 import type { FileDevice } from "@/lib/file-devices";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Icon } from "./aurora/Icon";
-import { QuestionPrompt } from "./QuestionPrompt";
+import { QuestionPrompt, type QuestionPromptProps } from "./QuestionPrompt";
 import { useMediaInspector } from "./viewers/MediaInspectorContext";
 import { detectMediaType, isLocalFilePath } from "./viewers/MediaPreview";
 import { dispatchOpenGitDiff } from "@/lib/ask/git-review";
@@ -126,9 +126,9 @@ export default function TaskTimeline({
   const kept = [...events].reverse().find((e) => e.kind === "worktree" && e.status === "kept") as (TaskEvent & Record<string, unknown>) | undefined;
 
   const isPinnedRow = (e: TaskEvent) =>
-    (e.kind === "question" && ((e as any).status === "waiting" || !(e as any).status)) ||
-    (e.kind === "subagent" && ((e as any).status === "running" || !(e as any).status)) ||
-    (e.kind === "tool" && (e as any).status === "background") ||
+    (e.kind === "question" && (e.status === "waiting" || !e.status)) ||
+    (e.kind === "subagent" && (e.status === "running" || !e.status)) ||
+    (e.kind === "tool" && e.status === "background") ||
     e.kind === "checkpoint";
 
   // Guaranteed unhide protection: any active question or running subagent is never hidden
@@ -842,7 +842,7 @@ export default function TaskTimeline({
         return (
           <QuestionPrompt
             key={str(ev.id) || i}
-            questionEvent={ev as any}
+            questionEvent={ev as QuestionPromptProps["questionEvent"]}
             taskId={taskId}
             disabled={!running}
           />

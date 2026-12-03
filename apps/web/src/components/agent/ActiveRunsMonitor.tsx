@@ -28,8 +28,8 @@ export default function ActiveRunsMonitor() {
       setActiveChatId(newId || urlId || storedId || null);
     };
 
-    const handleActiveChat = (e: any) => {
-      syncCurrentId(e?.detail?.id);
+    const handleActiveChat = (e: Event) => {
+      syncCurrentId((e as CustomEvent<{ id?: string; conversation_id?: string; conversation_ids?: unknown } | undefined>).detail?.id);
     };
     const handlePopState = () => syncCurrentId();
 
@@ -193,8 +193,8 @@ export default function ActiveRunsMonitor() {
 
   // 监听任务结束与启动事件，实现零延迟即时响应，打破 1.5s~4s 纯轮询固有滞后
   useEffect(() => {
-    const handleAskDone = (e: any) => {
-      const convId = e?.detail?.conversation_id;
+    const handleAskDone = (e: Event) => {
+      const convId = (e as CustomEvent<{ id?: string; conversation_id?: string; conversation_ids?: unknown } | undefined>).detail?.conversation_id;
       forgetRunStatus(convId);
       if (convId) {
         locallyFinishedMapRef.current.set(convId, Date.now());
@@ -233,8 +233,8 @@ export default function ActiveRunsMonitor() {
       setTimeout(fetchRuns, 150);
     };
 
-    const handleAskStart = (e: any) => {
-      const convId = e?.detail?.conversation_id;
+    const handleAskStart = (e: Event) => {
+      const convId = (e as CustomEvent<{ id?: string; conversation_id?: string; conversation_ids?: unknown } | undefined>).detail?.conversation_id;
       forgetRunStatus(convId);
       if (convId) {
         locallyFinishedMapRef.current.delete(convId);
@@ -400,8 +400,8 @@ export default function ActiveRunsMonitor() {
           }
           seenFinishedWhileVisibleRef.current.add(convId);
           setDismissedNotificationIds((prev) => new Set([...prev, convId]));
-          if (typeof (window as any).__memento_open_chat === "function") {
-            (window as any).__memento_open_chat(convId, { force: true });
+          if (typeof window.__memento_open_chat === "function") {
+            window.__memento_open_chat(convId, { force: true });
           }
         }
       } catch {}
@@ -500,8 +500,8 @@ export default function ActiveRunsMonitor() {
         localStorage.setItem("memento_last_ask_conv_id", convId);
         localStorage.setItem("memento_pending_jump_conv_id", convId);
       } catch {}
-      if (typeof (window as any).__memento_open_chat === "function") {
-        (window as any).__memento_open_chat(convId);
+      if (typeof window.__memento_open_chat === "function") {
+        window.__memento_open_chat(convId);
       } else {
         const targetUrl = `/ask?id=${encodeURIComponent(convId)}&scroll=bottom`;
         if (!window.location.pathname.startsWith("/ask")) {

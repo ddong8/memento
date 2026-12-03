@@ -201,8 +201,8 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   const handleCopy = async () => {
     if (!publicUrl) return;
     const ok = await copyTextToClipboard(publicUrl);
-    if (typeof window !== "undefined" && (window as any).__memento_haptic) {
-      try { (window as any).__memento_haptic("selection"); } catch {}
+    if (typeof window !== "undefined" && window.__memento_haptic) {
+      try { window.__memento_haptic("selection"); } catch {}
     }
     if (ok) {
       setNotice(t.share.copied);
@@ -216,23 +216,23 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     if (!publicUrl) return;
 
     // Trigger haptic feedback
-    if (typeof window !== "undefined" && (window as any).__memento_haptic) {
-      try { (window as any).__memento_haptic("medium"); } catch {}
+    if (typeof window !== "undefined" && window.__memento_haptic) {
+      try { window.__memento_haptic("medium"); } catch {}
     }
 
     // Always copy URL to clipboard as guaranteed fallback
     await copyTextToClipboard(publicUrl);
 
     // 1. Native app bridge
-    if (typeof window !== "undefined" && (window as any).ReactNativeWebView?.postMessage) {
+    if (typeof window !== "undefined" && window.ReactNativeWebView?.postMessage) {
       try {
-        (window as any).ReactNativeWebView.postMessage(JSON.stringify({
+        window.ReactNativeWebView.postMessage(JSON.stringify({
           type: "share",
           url: publicUrl,
           title: title || "Memento",
         }));
       } catch {}
-      setNotice((t.share as any).systemShareTriggered || "已发起分享（链接已复制到剪贴板）");
+      setNotice(t.share.systemShareTriggered || "已发起分享（链接已复制到剪贴板）");
       setTimeout(() => setNotice(""), 3000);
       return;
     }
@@ -245,8 +245,8 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
           url: publicUrl,
         });
         return;
-      } catch (err: any) {
-        if (err && err.name === "AbortError") {
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
           return;
         }
       }
@@ -258,7 +258,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
   const canSystemShare =
     typeof window !== "undefined" &&
-    (!!(window as any).ReactNativeWebView?.postMessage || (typeof navigator !== "undefined" && typeof navigator.share === "function"));
+    (!!window.ReactNativeWebView?.postMessage || (typeof navigator !== "undefined" && typeof navigator.share === "function"));
 
   const handleLoadViews = async () => {
     if (!existing) return;
@@ -341,7 +341,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   const targetDescription =
     kind === "timeline" ? t.share.targetTimeline :
     kind === "daily" ? t.share.targetDaily :
-    kind === "conversation" ? ((t.share as any).targetConversation || "对话分享") :
+    kind === "conversation" ? (t.share.targetConversation || "对话分享") :
     t.share.targetMemory;
 
   return (
@@ -710,7 +710,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 {canSystemShare && (
                   <Btn variant="primary" size="sm" icon="share" onClick={handleSystemShare}>
-                    {(t.share as any).systemShare || "系统分享"}
+                    {t.share.systemShare || "系统分享"}
                   </Btn>
                 )}
                 <Btn size="sm" icon="copy" onClick={handleCopy}>{t.share.copy}</Btn>

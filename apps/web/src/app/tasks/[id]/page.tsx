@@ -41,8 +41,8 @@ export default function TaskPage() {
       const loaded = await api.getDeviceTask(taskId);
       const convId = String((loaded?.payload as Record<string, unknown> | undefined)?.conversation_id || "").trim();
       if (convId) {
-        if (typeof window !== "undefined" && typeof (window as any).__memento_navigate === "function") {
-          (window as any).__memento_navigate(`/ask?id=${encodeURIComponent(convId)}&scroll=bottom`);
+        if (typeof window !== "undefined" && typeof window.__memento_navigate === "function") {
+          window.__memento_navigate(`/ask?id=${encodeURIComponent(convId)}&scroll=bottom`);
         } else {
           router.replace(`/ask?id=${encodeURIComponent(convId)}&scroll=bottom`);
         }

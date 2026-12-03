@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, type ProactiveSettings, type AgentMissionItem } from "@/lib/api-client";
-import { Glass, Btn, SectionLabel } from "@/components/aurora/primitives";
+import { Glass, SectionLabel } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { SmoothToggle } from "@/components/aurora/SmoothToggle";
 import { sendLocalNotification } from "@/lib/native-notify";
@@ -25,9 +25,9 @@ function TimePickerBadge({
 
   const openPicker = () => {
     if (inputRef.current) {
-      if (typeof (inputRef.current as any).showPicker === "function") {
+      if (inputRef.current && typeof inputRef.current.showPicker === "function") {
         try {
-          (inputRef.current as any).showPicker();
+          inputRef.current.showPicker();
           return;
         } catch {}
       }
@@ -204,7 +204,7 @@ export function ProactiveAgentView() {
       setApprovingId(id);
       await api.approveMission(id);
       await loadData();
-    } catch (e) {
+    } catch {
       alert("审批失败");
     } finally {
       setApprovingId(null);
@@ -215,7 +215,7 @@ export function ProactiveAgentView() {
     try {
       await api.rejectMission(id, "用户在控制台驳回");
       await loadData();
-    } catch (e) {
+    } catch {
       alert("驳回失败");
     }
   };

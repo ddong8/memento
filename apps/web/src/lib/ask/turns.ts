@@ -1,6 +1,13 @@
 import { stripTransientStatusPrefix } from "@/components/viewers/MarkdownViewer";
 import { ToolCallItem } from "@/components/ExecutionCard";
 
+/** A tool call as older turns and other agents stored it: binary/command sometimes on the call or a nested call. */
+export type LooseToolCall = ToolCallItem & {
+  binary?: string;
+  command?: string;
+  call?: { name?: string; binary?: string; command?: string; [field: string]: unknown } | null;
+};
+
 export type ExecutionMode = "ai" | "claude" | "codex" | "antigravity" | "workbuddy" | "opencode" | "gemini" | "cursor" | "kiro" | "copilot" | "shell";
 export interface Source {
   id: string;
@@ -50,6 +57,12 @@ export interface Turn {
   thinking?: string;
   sources?: Source[];
   toolCalls?: ToolCallItem[];
+  /** Older stored turns spelled it in snake case */
+  tool_calls?: ToolCallItem[];
+  id?: string;
+  /** Its place in the whole conversation, when the page holds only the latest turns */
+  index?: number;
+  executionMode?: string;
   compaction?: TurnCompactionNotice;
   error?: boolean;
   created_at?: string;

@@ -29,7 +29,7 @@ export interface MediaInspectorActions {
   nextMedia: () => void;
   prevMedia: () => void;
   registerMedia: (item: { url: string; title?: string; type?: MediaType; localPath?: string | null; id?: string; content?: string | null }) => void;
-  syncTurnsMedia: (turns: Array<{ content?: string | null; role?: string | null; toolCalls?: any[]; thinking?: string | null }>) => void;
+  syncTurnsMedia: (turns: Array<{ content?: string | null; role?: string | null; toolCalls?: unknown[]; thinking?: string | null }>) => void;
   refreshActiveMedia: () => void;
 }
 
@@ -249,7 +249,7 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
     });
   }, []);
 
-  const syncTurnsMedia = useCallback((turns: Array<{ content?: string | null; role?: string | null; toolCalls?: any[]; thinking?: string | null }>) => {
+  const syncTurnsMedia = useCallback((turns: Array<{ content?: string | null; role?: string | null; toolCalls?: unknown[]; thinking?: string | null }>) => {
     const discovered: MediaItem[] = [];
     const seen = new Set<string>();
 
@@ -274,17 +274,18 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
       }
     };
 
-    const scanDeep = (obj: any, device?: FileDevice, baseDir?: string) => {
+    const scanDeep = (obj: unknown, device?: FileDevice, baseDir?: string) => {
       if (!obj) return;
       if (typeof obj === "string") {
         scanAndAdd(obj, device, baseDir);
       } else if (Array.isArray(obj)) {
         for (const item of obj) scanDeep(item, device, baseDir);
       } else if (typeof obj === "object") {
+        const step = obj as { kind?: unknown; detail?: unknown };
         const own = deviceOfCall(obj) ?? device;
         // A step of an agent run on a file ({kind: "tool", detail: <its path>, output}): links in what it
         // printed are relative to that file's folder
-        const base = obj.kind === "tool" && typeof obj.detail === "string" && isLocalFilePath(obj.detail) ? dirOfPath(obj.detail) : baseDir;
+        const base = step.kind === "tool" && typeof step.detail === "string" && isLocalFilePath(step.detail) ? dirOfPath(step.detail) : baseDir;
         for (const [k, val] of Object.entries(obj)) {
           if (k === "image_base64" || k === "bytes") continue;
           scanDeep(val, own, base);

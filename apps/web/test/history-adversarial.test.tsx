@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HistoryDrawer } from "../src/components/ask/HistoryDrawer";
 import { resolveSafeProjectName } from "../src/lib/ask/cache";
 import type { AskConversationSummary, DeviceSummary, ProjectSummary } from "../src/lib/api-client";
+import type { Translations } from "../src/lib/i18n/zh-CN";
+import type { MockInstance } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,7 +19,7 @@ const mockI18n = {
     newChat: "新建会话",
     noHistory: "暂无历史会话",
   },
-};
+} as unknown as Translations; // only the strings the drawer reads
 
 const mockProjects: ProjectSummary[] = [
   {
@@ -66,8 +68,8 @@ const mockDevices: DeviceSummary[] = [
 describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalability", () => {
   let host: HTMLElement;
   let root: Root | null = null;
-  let consoleErrorSpy: any;
-  let consoleWarnSpy: any;
+  let consoleErrorSpy: MockInstance<typeof console.error>;
+  let consoleWarnSpy: MockInstance<typeof console.warn>;
 
   beforeEach(() => {
     vi.stubGlobal("localStorage", {
@@ -87,8 +89,9 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
     );
 
     // Location for /ask path check in HistoryDrawer
-    delete (window as any).location;
-    (window as any).location = { pathname: "/ask" };
+    const win = window as unknown as { location?: unknown };
+    delete win.location;
+    win.location = { pathname: "/ask" };
 
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -858,7 +861,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
             <HistoryDrawer
               open={i % 2 === 0}
               onClose={() => {}}
-              conversations={mockProjects as any}
+              conversations={mockProjects as unknown as AskConversationSummary[]}
               activeConversationId={null}
               selectedDevice="DESKTOP-KR9IPP4"
               devices={mockDevices}
@@ -879,7 +882,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       }
 
       // Assert no setState in useEffect warnings or uncaught errors
-      const errorCalls = consoleErrorSpy.mock.calls.filter((c: any[]) =>
+      const errorCalls = consoleErrorSpy.mock.calls.filter((c: unknown[]) =>
         String(c[0]).includes("react-hooks/set-state-in-effect")
       );
       expect(errorCalls.length).toBe(0);

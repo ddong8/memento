@@ -8,7 +8,6 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { api, getApiBase, openServerSwitchModal } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
-import { useIsDesktopApp } from "@/hooks/useClientEnv";
 import { Btn, Chip, Glass, TopBar, SectionLabel, GhostInput } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import NotifySettings from "@/components/notify/NotifySettings";
@@ -43,7 +42,7 @@ export default function ProfilePage() {
 }
 
 function ProfileContent() {
-  const { user, token, logout, setUser } = useAuth();
+  const { user } = useAuth();
   const { t } = useI18n();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -62,7 +61,6 @@ function ProfileContent() {
     return "account";
   });
   const activeTab: TabKey = paramTab ?? selectedTab;
-  const isDesktopEnv = useIsDesktopApp();
   const activeTabBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -323,7 +321,6 @@ function AccountTab() {
             }}
           >
             {user.avatar_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={user.avatar_url}
                 alt={user.name || user.email}

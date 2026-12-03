@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { colIndex, colName, excelDate, officeKind, parseDocx, parsePptx, parseXlsx, parseXml, resolvePart, textOf, unzipOffice } from "@/lib/office-preview";
+import { colIndex, colName, excelDate, officeKind, parseDocx, parsePptx, parseXlsx, parseXml, resolvePart, textOf, unzipOffice, type DocBlock, type XNode } from "@/lib/office-preview";
 
 const pkg = (parts: Record<string, string>) => unzipOffice(zipSync(Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, strToU8(v)]))));
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="r"';
@@ -8,7 +8,7 @@ const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main
 describe("parseXml", () => {
   it("reads elements, attributes without prefixes, entities and CDATA", () => {
     const root = parseXml('<?xml version="1.0"?><!-- c --><a:x b:k="1 &amp; 2" q=\'>\'><a:t>A &lt;b&gt; &#x4e2d;</a:t><y/><![CDATA[<raw>]]></a:x>');
-    const x = root.children[0] as any;
+    const x = root.children[0] as XNode;
     expect(x.name).toBe("x");
     expect(x.attrs).toEqual({ k: "1 & 2", q: ">" });
     expect(textOf(x)).toBe("A <b> 中<raw>");
@@ -41,7 +41,7 @@ describe("docx", () => {
     expect(blocks[2]).toMatchObject({ list: { level: 0, ordered: true, number: 1 } });
     expect(blocks[3]).toMatchObject({ list: { number: 2 } });
     expect(blocks[4]).toMatchObject({ kind: "table" });
-    expect((blocks[4] as any).rows[0][1][0].runs[0].text).toBe("B1");
+    expect(((blocks[4] as Extract<DocBlock, { kind: "table" }>).rows[0]![1]![0] as Extract<DocBlock, { kind: "p" }>).runs[0]!.text).toBe("B1");
     expect(blocks[5]).toEqual({ kind: "image", part: "word/media/image1.png", width: 100, height: 50 });
   });
   it("says what's wrong with a file that isn't one", () => {

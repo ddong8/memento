@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Chip } from "@/components/aurora/primitives";
 import { api, AvatarSettings } from "@/lib/api-client";
 import { AVATAR_PRESETS, getPresetsByGender, getPresetById, AvatarPreset } from "./avatarPresets";
 import CartoonAvatarGraphic from "./CartoonAvatarGraphic";
@@ -47,7 +46,7 @@ export default function AvatarOnboardingModal({
   const [features, setFeatures] = useState<string[]>(["黑框眼镜", "连帽卫衣", "代码全息环"]);
 
   // 照片上传与 AI 处理状态
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [, setPhotoFile] = useState<File | null>(null);
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState<boolean>(false);
   const [analysisSummary, setAnalysisSummary] = useState<string>("");
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -831,7 +830,7 @@ export default function AvatarOnboardingModal({
           <div>
             {step > 1 && (
               <button
-                onClick={() => setStep((s) => (s - 1) as any)}
+                onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3)}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-white/70 hover:text-white bg-white/5 hover:bg-white/10 transition-all"
               >
                 ← 上一步
@@ -860,7 +859,7 @@ export default function AvatarOnboardingModal({
 
             {step < 3 ? (
               <button
-                onClick={() => setStep((s) => (s + 1) as any)}
+                onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
                 className="px-5 py-2.5 rounded-xl text-xs font-bold bg-white text-black hover:bg-white/90 transition-all flex items-center gap-1.5 shadow-lg"
               >
                 <span>下一步</span>

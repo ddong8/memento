@@ -16,6 +16,11 @@ const eslintConfig = defineConfig([
   {
     rules: {
       "@typescript-eslint/no-explicit-any": "warn",
+      // Every <img> here shows user content (pasted screenshots, data:/blob: URLs, files relayed from a device,
+      // memento-media:// in the desktop app), which next/image's optimizer can't fetch or resize
+      "@next/next/no-img-element": "off",
+      // {node, ...props} drops a prop on purpose; _x marks a parameter a signature needs but the body doesn't
+      "@typescript-eslint/no-unused-vars": ["warn", { ignoreRestSiblings: true, argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
       "react-hooks/set-state-in-effect": "warn",
       "react-hooks/refs": "warn",
       "react-hooks/purity": "warn",

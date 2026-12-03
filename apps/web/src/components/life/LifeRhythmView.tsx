@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type DailyLifeRhythm } from "@/lib/api-client";
-import { Glass, Btn, Chip, SectionLabel } from "@/components/aurora/primitives";
+import { Glass, Btn, SectionLabel } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 
@@ -38,9 +38,9 @@ export function LifeRhythmView() {
         text: `采集器同步完成！已基于全终端事件流推导 ${res.synced_days} 天真实作息与工具精力分布。`,
       });
       setTimeout(() => setFeedback(null), 4000);
-    } catch (e: any) {
+    } catch (e) {
       setFeedback({
-        text: `同步失败: ${e.message || "请确认后端服务连接"}`,
+        text: `同步失败: ${(e instanceof Error && e.message) || "请确认后端服务连接"}`,
         error: true,
       });
     } finally {
@@ -57,7 +57,7 @@ export function LifeRhythmView() {
       setGeneratingAdvice(true);
       await api.getLifeAdvice(dateStr);
       await loadData();
-    } catch (e) {
+    } catch {
       alert("AI 决策建议生成失败，请确认后端 AI 服务配置");
     } finally {
       setGeneratingAdvice(false);
@@ -71,7 +71,7 @@ export function LifeRhythmView() {
       await loadData();
       setFeedback({ text: "已载入示例作息与时间分配数据！" });
       setTimeout(() => setFeedback(null), 3000);
-    } catch (e) {
+    } catch {
       alert("生成示例数据失败");
     } finally {
       setPopulating(false);
@@ -86,7 +86,7 @@ export function LifeRhythmView() {
       await loadData();
       setFeedback({ text: "已清空作息数据，等待设备真实数据同步..." });
       setTimeout(() => setFeedback(null), 3000);
-    } catch (e) {
+    } catch {
       alert("清空数据失败");
     } finally {
       setClearing(false);
@@ -113,9 +113,9 @@ export function LifeRhythmView() {
         text: `成功解析屏幕时间截图！已识别 ${res.apps_count} 个应用，总屏幕时长 ${Math.floor(res.total_screen_minutes / 60)}h ${res.total_screen_minutes % 60}m。`,
       });
       setTimeout(() => setFeedback(null), 5000);
-    } catch (err: any) {
+    } catch (err) {
       setFeedback({
-        text: `截图解析失败: ${err.message || "请确保截图中清晰展示了应用时长"}`,
+        text: `截图解析失败: ${(err instanceof Error && err.message) || "请确保截图中清晰展示了应用时长"}`,
         error: true,
       });
     } finally {

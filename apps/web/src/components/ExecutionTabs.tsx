@@ -26,7 +26,7 @@ function getDeviceIcon(name: string, groupKey = ""): Parameters<typeof Icon>[0][
 }
 
 function isCallRunning(call: ToolCallItem, hasParentContent?: boolean): boolean {
-  const callStatus = (call as any).status;
+  const callStatus = call.status;
   if (
     ((isNonDeviceTool(call.name) || call.name === "list_devices") && Boolean(call.result)) ||
     call.result?.status === "succeeded" ||
@@ -45,7 +45,7 @@ function isCallRunning(call: ToolCallItem, hasParentContent?: boolean): boolean 
 }
 
 function isCallFailed(call: ToolCallItem): boolean {
-  const callStatus = (call as any).status;
+  const callStatus = call.status;
   if (call.result?.status === "failed" || callStatus === "failed") return true;
   if (isNonDeviceTool(call.name) && Boolean(call.result?.error)) return true;
   const command = (call.args?.command as string) || (call.args?.prompt as string) || "";
@@ -62,7 +62,7 @@ function isCallFailed(call: ToolCallItem): boolean {
 function isCallSuccess(call: ToolCallItem, hasParentContent?: boolean): boolean {
   if (isCallRunning(call, hasParentContent)) return false;
   if (isCallFailed(call)) return false;
-  const callStatus = (call as any).status;
+  const callStatus = call.status;
   return Boolean(
     ((isNonDeviceTool(call.name) || call.name === "list_devices") && Boolean(call.result) && !call.result?.error) ||
     call.result?.status === "succeeded" ||

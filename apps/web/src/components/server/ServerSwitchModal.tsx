@@ -41,7 +41,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }
 
   const [currentServer, setCurrentServer] = useState<string>(DEFAULT_OFFICIAL_SERVER);
   const [customInput, setCustomInput] = useState("");
-  const [customLabel, setCustomLabel] = useState("");
+  const [customLabel] = useState("");
   const [resetAuth, setResetAuth] = useState(true);
   const [history, setHistory] = useState<ServerHistoryItem[]>([]);
   const [latencies, setLatencies] = useState<Record<string, LatencyState>>({});
@@ -137,7 +137,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }
   }, [isOpen, currentServer, ping]);
 
   // Switch server handler
-  const handleSwitch = async (targetUrl: string, label?: string) => {
+  const handleSwitch = async (targetUrl: string, _label?: string) => {
     let clean = targetUrl.trim().replace(/\/+$/, "");
     if (!clean) return;
 

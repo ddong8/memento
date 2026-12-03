@@ -149,7 +149,6 @@ function DocBlockView({ block, images }: { block: DocBlock; images: Record<strin
     if (!src) return null;
     return (
       <p className="my-3 text-center">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={src} alt="" style={{ width: block.width ? `${block.width}px` : undefined, maxWidth: "100%", height: "auto" }} className="inline-block" />
       </p>
     );
@@ -259,7 +258,6 @@ function SlideShapeView({ shape, images, slideWidth }: { shape: SlideShape; imag
   if (shape.kind === "image") {
     const src = images[shape.part];
     if (!src) return null;
-    // eslint-disable-next-line @next/next/no-img-element
     return <img src={src} alt="" style={{ ...pos, objectFit: "contain" }} />;
   }
   if (shape.kind === "table") {

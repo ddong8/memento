@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translations } from "@/lib/i18n/zh-CN";
 import { deliveredFollowUps } from "@/lib/ask/followups";
 import { memo,useEffect,useMemo,useRef,useState } from "react";
 import { useI18n } from "@/lib/i18n";
@@ -374,7 +375,7 @@ export interface AssistantBubbleProps {
   onShareTurn?: (index: number) => void;
   /** Follow-ups the running agent was given whose steer event hasn't come in yet (the live turn only). */
   pendingFollowUps?: readonly string[];
-  t: any;
+  t: Translations;
 }
 
 function areAssistantPropsEqual(prev: AssistantBubbleProps, next: AssistantBubbleProps) {
@@ -420,7 +421,7 @@ export const AssistantBubble = memo(function AssistantBubble({
     const parts: string[] = [];
     for (const c of turn.toolCalls) {
       const act = c.result?.action || (c.args?.action as string) || (c.name === "run_on_device" ? "shell" : c.name);
-      const bin = ((c.args?.binary as string) || (c as any).binary || (c.result as any)?.binary || "").toLowerCase();
+      const bin = ((c.args?.binary as string) || c.binary || c.result?.binary || "").toLowerCase();
       const isAgentCall = act === "agent" || bin.length > 0;
       if (isAgentCall && c.result?.stdout?.trim()) {
         parts.push(c.result.stdout);

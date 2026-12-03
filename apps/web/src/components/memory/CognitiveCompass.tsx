@@ -3,7 +3,6 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/aurora/Icon";
-import { Chip } from "@/components/aurora/primitives";
 
 let hasScheduled3DPreload = false;
 

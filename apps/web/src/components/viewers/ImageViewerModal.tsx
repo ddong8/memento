@@ -13,7 +13,7 @@ import {
   FiChevronRight,
   FiMaximize2,
 } from "react-icons/fi";
-import { resolveMediaUrl, safeDecodePath, getFilenameFromUrl } from "./MediaPreview";
+import { resolveMediaUrl, getFilenameFromUrl } from "./MediaPreview";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 
 export interface ImageViewerItem {
@@ -484,7 +484,6 @@ export function ImageViewerModal({
             </p>
           </div>
         ) : (
-          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             key={currentItem.src}
             src={currentItem.src}
@@ -530,7 +529,6 @@ export function ImageViewerModal({
                       : "border-transparent opacity-50 hover:opacity-85 hover:border-white/30"
                   }`}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={item.src}
                     alt={`Thumbnail ${idx + 1}`}

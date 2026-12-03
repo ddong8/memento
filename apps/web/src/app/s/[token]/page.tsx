@@ -28,10 +28,10 @@ export interface SharedTurn {
   thinking?: string | null;
   toolCalls?: Array<{
     name?: string;
-    args?: any;
-    result?: any;
+    args?: unknown;
+    result?: unknown;
   }>;
-  sources?: any[];
+  sources?: unknown[];
   created_at?: string | null;
 }
 
@@ -207,7 +207,7 @@ export default function PublicSharePage() {
   const kindLabel =
     meta.kind === "timeline" ? t.share.targetTimeline :
     meta.kind === "daily" ? t.share.targetDaily :
-    meta.kind === "conversation" ? ((t.share as any).targetConversation || "对话分享") :
+    meta.kind === "conversation" ? (t.share.targetConversation || "对话分享") :
     t.share.targetMemory;
 
   return (
@@ -388,7 +388,7 @@ function MemoryView({ data }: { data: MemoryData }) {
 function ConversationShareView({
   data,
   locale,
-  t,
+  t: _t,
 }: {
   data: ConversationShareData;
   locale: string;

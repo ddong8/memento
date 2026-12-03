@@ -444,11 +444,11 @@ if (typeof window !== "undefined") {
 export function saveToRecentConvTurnsCache(
   id: string,
   turns: Turn[],
-  data?: Partial<AskConversationDetail> | Record<string, any> | null
+  data?: Partial<AskConversationDetail> | null
 ) {
   if (!id || !Array.isArray(turns) || turns.length === 0) return;
   try {
-    const d = data as (Partial<AskConversationDetail> & { config?: Record<string, any> }) | undefined;
+    const d = data ?? undefined;
     const config: CachedConversationConfig = {
       executionMode: (d?.execution_mode || d?.config?.execution_mode) as ExecutionMode | undefined,
       model: d?.model ?? d?.config?.model,

@@ -11,6 +11,7 @@ import { askConversations, conversationMessages, documents, machines } from "../
 import { pgToIso } from "../pytime";
 import { isJunkOrUuidTitle, stripInjectedContext } from "./ingest-service";
 import { cleanText, isCompactSummaryText } from "./session-compactor";
+import { slimOlderTurnsForStorage } from "./turn-slim";
 import { publishEvent } from "./sse";
 
 export const MERGE_MATCH_WINDOW_MS = 10 * 60 * 1000;
@@ -60,7 +61,8 @@ const BINARY_OF_TOOL: Record<string, string> = {
 // 3: compaction summaries dropped and late-arriving older turns put back in time order (normalizeTimeline);
 // bumping it makes every conversation re-merge, which repairs the ones already stored that way. 4: the same
 // question stored twice (a stopped run plus the session copy) folds into one.
-const TIMELINE_FMT_VERSION = 4;
+// 5: older turns' tool steps stored cut down like the page shows them (turn-slim.ts).
+const TIMELINE_FMT_VERSION = 5;
 
 const TOOL_DETAIL_KEYS = [
   "command",
@@ -242,6 +244,12 @@ export function stepsToToolCalls(
 
 function turnStepCount(t: TimelineTurn | undefined): number {
   if (!t) return 0;
+  // Stored cut down (turn-slim.ts): it had this many
+  if (typeof t.steps_total === "number" && t.steps_total > 0) return Math.max(t.steps_total, rawStepCount(t));
+  return rawStepCount(t);
+}
+
+function rawStepCount(t: TimelineTurn): number {
   if (Array.isArray(t.toolCalls) && t.toolCalls.length) {
     let n = 0;
     for (const tc of t.toolCalls) {
@@ -685,8 +693,9 @@ export async function syncConversation(
   const currentTurns = Array.isArray(fullConvRows[0]?.turns) ? (fullConvRows[0]!.turns as TimelineTurn[]) : [];
   const mergedRaw = mergeSession(currentTurns, incoming);
   const normalized = normalizeTimeline(mergedRaw.turns);
-  const merged = normalized.turns;
-  const changed = mergedRaw.changed || normalized.changed;
+  const slimmed = slimOlderTurnsForStorage(normalized.turns);
+  const merged = slimmed.turns;
+  const changed = mergedRaw.changed || normalized.changed || slimmed.changed;
 
   const hash = docHash || createHash("sha1").update(String(rows.length)).digest("hex");
   const nextCfg = { ...cfg, document_id: docId, _timeline_hash: hash, _timeline_fmt: TIMELINE_FMT_VERSION };

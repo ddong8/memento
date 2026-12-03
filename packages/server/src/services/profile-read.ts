@@ -250,3 +250,26 @@ export async function getPublishedProfileContent(db: Db, redis: Redis | null, us
   await cacheSet(redis, cacheKey, { content }, 3600).catch(() => {});
   return content || null;
 }
+
+const REPLY_RULE_RE = /中文|英文|语言|加粗|\*\*|编号|Markdown|markdown|格式|chinese|english|bold|language/i;
+
+/**
+ * The user's rules about how replies read (language, bold, numbering), from the 沟通 section of their profile,
+ * as a block for the end of an agent's system prompt. In a long session the profile (in CLAUDE.md) is far back
+ * and the agent drifted into English with bold text after a compaction (the user, 2026-12-03: "为什么历史消息
+ * 都是这种格式的？"); the end of the system prompt is read last on every run.
+ */
+export function replyRulesBlock(profileContent: string | null | undefined): string {
+  if (!profileContent) return "";
+  const lines = profileContent.split("\n");
+  const start = lines.findIndex((l) => /^#{2,4}\s*(沟通|Communication)/i.test(l.trim()));
+  if (start < 0) return "";
+  const rules: string[] = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    const l = lines[i]!.trim();
+    if (/^#{1,4}\s/.test(l)) break;
+    if (/^[-*]\s+/.test(l) && REPLY_RULE_RE.test(l)) rules.push(l.replace(/^[-*]\s+/, "- "));
+  }
+  if (!rules.length) return "";
+  return `【回复约束（每条给用户看的文字都要遵守：进度说明、结论都算，长会话和续接后也一样）】\n${rules.slice(0, 6).join("\n")}`;
+}

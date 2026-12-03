@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 87（✅ 87 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L682 |
-| 4. 状态归属 | L684-L734 |
-| 自动核对 (Auto Check) | L737-L866 |
+| 3. 业务规则 | L130-L701 |
+| 4. 状态归属 | L703-L753 |
+| 自动核对 (Auto Check) | L756-L888 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -267,7 +267,7 @@
 - 代码: `apps/web/src/lib/ask/model-limits.ts#modelQuotaOf`, `apps/web/src/app/ask/page.tsx#quotaModelId`, `apps/web/src/components/quota/AgentQuotaPopover.tsx#AgentQuotaPopover`
 - 测试: `apps/web/test/model-limits.test.ts#gives the quota of the model a conversation runs on, not the default model's`
 - 说明: 输入框上方收起的配置栏里，点智能体胶囊（如「Claude Code 94%」）打开额度详情，点栏的其它地方才展开配置；3b1f1013 曾去掉胶囊的点击，导致点它弹出配置表单（用户 2026-11-16 截图反馈）。
-- 要求: `modelQuotaOf(quotasData` @ `apps/web/src/app/ask/page.tsx`; `/onClick=\{\(e\) => \{ if \(isAgentMode\) \{ e\.stopPropagation\(\)[^}]*setQuotaOpen\(true\)/` @ `apps/web/src/app/ask/page.tsx`
+- 要求: `modelQuotaOf(quotasData` @ `apps/web/src/app/ask/page.tsx`; `/onClick=\{\(e\) => \{ if \(isAgentMode\) \{ e\.stopPropagation\(\)[^}]*setQuotaOpen\(true\)/` @ `apps/web/src/components/ask/AskConfigSummaryBar.tsx`
 
 ### R-QUOTA-AGY-GROUPS Antigravity 每个模型都显示额度，并显示各组的周额度和 5 小时额度
 - 来源: 用户 2026-11-19「为什么antigravity的有些模型额度没显示，而且没有周额度使用量呢」（vps3 截图：Gemini 4 Neon/Argon 显示「额度未公开」）
@@ -308,7 +308,7 @@
 ### R-RESUME-LABEL 只有从历史里挑的会话才叫「续」
 - 来源: 用户 2026-11-14「我选择antigravity的项目新建一个回话，怎么会出现续会话的？」
 - 代码: `apps/web/src/app/ask/page.tsx#sessionPicked`, `apps/web/src/components/ask/SessionResumeBanner.tsx#SessionResumeBanner`
-- 要求: `sessionPicked ? (isZh ? "续: "` @ `apps/web/src/app/ask/page.tsx`; `picked ?` @ `apps/web/src/components/ask/SessionResumeBanner.tsx`
+- 要求: `sessionPicked ? (isZh ? "续: "` @ `apps/web/src/components/ask/AskConfigSummaryBar.tsx`; `picked ?` @ `apps/web/src/components/ask/SessionResumeBanner.tsx`
 
 ### R-PREVIEW-ONLY-EMPTY 会话预览只在服务端确认对话没有回合时显示
 - 来源: 用户 2026-11-14「为什么初次选择续接某个设备某个项目某个会话时，会出现这种前续会话，要根治这种问题」
@@ -430,6 +430,25 @@
 - 来源: CLAUDE.md（memento）「手机端切换设备只拉该设备的项目和对话」
 - 代码: `apps/web/src/lib/api-client.ts#listProjects`
 - 测试: `packages/server/test/p1-batch1.test.ts#dashboard & hierarchy: owner sees all, viewer only sees own devices, merged machines resolve`
+
+### R-AUTO-UPDATE-IDLE 客户端新版本后台静默下载，空闲时自动安装，网页标出待升级的设备
+- 来源: 用户 2026-12-03「全部都做完吧」（自动升级要人点弹窗，常有任务在跑的机器很难升上去：两台 Mac 停在 1.0.175，最新 1.0.179）
+- 说明: 每小时的自动检查发现新版本就在后台下载，不弹窗；下载好后在没有智能体任务、窗口不在前台、电脑空闲超过 5 分钟时自动安装并重启（Windows 静默安装）；托盘菜单有「立即重启并更新」。手动「检查更新」照旧弹窗确认。网页设备列表里版本落后的设备标「待升级」。
+- 代码: `apps/desktop/src/main.ts#setupUpdater`, `apps/web/src/components/devices/DevicesView.tsx#versionBehind`
+- 测试: `apps/web/test/device-version.test.ts#compares dotted versions`
+- 要求: `IDLE_INSTALL_SECONDS` @ `apps/desktop/src/main.ts`
+
+### R-REPLY-RULES-LAST 智能体每次运行的系统提示末尾附上用户的回复语言和格式规则
+- 来源: 用户 2026-12-03「为什么历史消息都是这种格式的？」（长会话压缩后回复漂成英文、带加粗）
+- 说明: 从用户画像「沟通」一节取出语言、加粗、编号这类规则，作为最后一段放进派给智能体的系统提示，长会话里也是最近读到的。
+- 代码: `packages/server/src/services/profile-read.ts#replyRulesBlock`, `packages/server/src/services/ask-stream.ts`
+- 测试: `packages/server/test/observability.test.ts#takes the language and format rules of the 沟通 section, nothing else`
+
+### R-TURN-SLIM 对话历史里较早轮次的工具步骤按页面显示的样子存
+- 来源: 用户 2026-12-03「全部都做完吧」（一个对话的历史 70MB，其中工具输出 60MB，每次打开整块读）
+- 说明: 最近 40 轮原样保存，更早的轮次工具步骤截成页面展示的样子（最多 60 步、每步输出 600 字），记下原来的步数，会话同步不会把完整副本当成「更好的」反复写回；完整输出仍在会话消息表和任务表里。时间线格式升到 5，已有对话下次同步时瘦身。
+- 代码: `packages/server/src/services/turn-slim.ts#slimOlderTurnsForStorage`, `packages/server/src/services/session-timeline.ts#syncConversation`, `packages/server/src/services/ask-store.ts`
+- 测试: `packages/server/test/session-timeline-port.test.ts#cuts old steps like the page shows them, keeps the latest turns whole, and a second sync writes nothing`
 
 ### R-PYTHON-PARITY TS 服务端的行为与原 Python 服务端一致，差异必须写明
 - 来源: 用户 2026-12-03「全部都做完吧」（服务端迁到 TypeScript 后测试只剩约十分之一，迁移丢掉的逻辑没人拦）
@@ -738,7 +757,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 87（✅ 87 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -810,6 +829,9 @@
 | `R-CLIENT-VERSION-REAL` | 侧边栏显示客户端实际版本，不被服务端最新版本盖掉 | 1/1 | 1/1 | — | ✅ |
 | `R-APP-NAME` | 客户端名称不带 desktop 后缀 | 2/2 | — | 1/1 | ✅ |
 | `R-MOBILE-DEVICE-SCOPED` | 手机端切换设备只拉该设备的项目和对话 | 1/1 | 1/1 | — | ✅ |
+| `R-AUTO-UPDATE-IDLE` | 客户端新版本后台静默下载，空闲时自动安装，网页标出待升级的设备 | 2/2 | 1/1 | 1/1 | ✅ |
+| `R-REPLY-RULES-LAST` | 智能体每次运行的系统提示末尾附上用户的回复语言和格式规则 | 2/2 | 1/1 | — | ✅ |
+| `R-TURN-SLIM` | 对话历史里较早轮次的工具步骤按页面显示的样子存 | 3/3 | 1/1 | — | ✅ |
 | `R-PYTHON-PARITY` | TS 服务端的行为与原 Python 服务端一致，差异必须写明 | 3/3 | 3/3 | — | ✅ |
 | `R-LINT-EVERYWHERE` | 服务端和守护进程的代码也做静态检查，错误级挡 CI | 3/3 | — | 2/2 | ✅ |
 | `R-OBSERVABILITY` | 服务端和设备出问题时有据可查 | 6/6 | 2/2 | 1/1 | ✅ |

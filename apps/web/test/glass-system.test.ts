@@ -48,7 +48,9 @@ describe("frosted glass architecture", () => {
 
   it("keeps Ask footer in solid flex flow with clean device formatting and compact mobile composer controls", () => {
     const repoRoot = path.resolve(__dirname, "../../..");
-    const askPage = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8");
+    const askPage =
+      fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8") +
+      fs.readFileSync(path.join(repoRoot, "apps/web/src/components/ask/AskConfigSummaryBar.tsx"), "utf8");
     const composer = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/ask/AskComposer.tsx"), "utf8");
 
     expect(askPage).toContain('data-ask-footer="true"');
@@ -102,7 +104,9 @@ describe("frosted glass architecture", () => {
   it("lines the phone composer up with the floating tab bar and keeps its summary row to one readable line", () => {
     const repoRoot = path.resolve(__dirname, "../../..");
     const css = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/globals.css"), "utf8");
-    const ask = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8");
+    const ask =
+      fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8") +
+      fs.readFileSync(path.join(repoRoot, "apps/web/src/components/ask/AskConfigSummaryBar.tsx"), "utf8");
     expect(css).toContain("padding-bottom: max(2px, calc(var(--memento-tabbar-inset, 0px) - 2px))");
     expect(css).toContain("html.memento-glass-tabbar .ask-footer-card {\n  border-radius: 22px");
     // tab bar stays permanently full-width while scrolling (never shrinks into a corner pill)
@@ -111,7 +115,7 @@ describe("frosted glass architecture", () => {
     expect(css).not.toContain("memento-tabbar-compact footer[data-ask-footer=\"true\"]");
     // phones: device as a dot, model without the vendor prefix, effort/session in the panel
     expect(ask).toContain('selectedModel.replace(/^(claude|gpt|gemini)-/i, "")');
-    expect(ask).toContain('className="hidden sm:inline-flex"\n                      style={{\n                        alignItems: "center",');
+    expect(ask).toMatch(/className="hidden sm:inline-flex"\s*style=\{\{\s*alignItems: "center",/);
   });
 
   it("defines scrollbar hiding utilities, clears floating tab bar in overlays, and preserves brand contrast", () => {

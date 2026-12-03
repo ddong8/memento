@@ -1198,6 +1198,9 @@ function refreshTray(): void {
           setOpenAtLogin(item.checked);
         },
       },
+      ...(pendingUpdate
+        ? [{ label: `立即重启并更新到 ${pendingUpdate.version}`, click: () => void pendingUpdate?.install() }]
+        : []),
       { label: "检查更新", enabled: app.isPackaged, click: () => void checkForUpdates(true) },
       { type: "separator" },
       {
@@ -1241,6 +1244,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
       provider: "generic",
       url: `${baseUrl}/api/system/update`,
     });
+    manualUpdateCheck = manual;
     const result = await autoUpdater.checkForUpdates();
     if (manual && !result?.isUpdateAvailable) {
       void dialog.showMessageBox({ message: "已是最新版本", detail: `Memento ${app.getVersion()}` });
@@ -1345,6 +1349,12 @@ rm -f "$0"
 }
 
 let updateWhenIdleTimer: NodeJS.Timeout | null = null;
+/** The check under way was asked for from the menu (dialogs) rather than the hourly one (silent). */
+let manualUpdateCheck = false;
+/** An update downloaded and waiting: the tray offers to restart into it; installs on its own when idle. */
+let pendingUpdate: { version: string; install: () => Promise<void> } | null = null;
+/** Installed by itself only when nothing runs and nobody is at the computer for this long. */
+const IDLE_INSTALL_SECONDS = 300;
 
 /** Agent tasks running on this device now (0 when the daemon can't be asked: nothing to wait for then). */
 async function runningAgentTasks(): Promise<number> {
@@ -1364,10 +1374,23 @@ function setupUpdater(): void {
   let lastPromptedVersion: string | null = null;
   let downloadingVersion: string | null = null;
 
+  let downloadAsked = false;
   autoUpdater.on("update-available", async (info) => {
     if (downloadingVersion === info.version || downloadedInfo?.version === info.version) {
       return;
     }
+    // The hourly check downloads quietly: a dialog for every release meant devices that always have a task
+    // running stayed versions behind (2026-12-03: two Macs on 1.0.175 with 1.0.179 out)
+    if (!manualUpdateCheck) {
+      downloadingVersion = info.version;
+      downloadAsked = false;
+      void autoUpdater.downloadUpdate().catch((err) => {
+        downloadingVersion = null;
+        console.warn("Background update download failed; the next check tries again:", err);
+      });
+      return;
+    }
+    downloadAsked = true;
     const releaseNotesText = typeof info.releaseNotes === "string" 
       ? info.releaseNotes 
       : Array.isArray(info.releaseNotes) 
@@ -1442,9 +1465,30 @@ function setupUpdater(): void {
       if (process.platform === "darwin") {
         await installMacUpdate(info);
       } else {
-        autoUpdater.quitAndInstall();
+        // Silent installer, and start again after it
+        autoUpdater.quitAndInstall(true, true);
       }
     };
+    pendingUpdate = { version: String(info.version), install };
+    refreshTray();
+    if (!downloadAsked) {
+      // Downloaded by itself: installs when no agent runs and nobody is at the computer, or from the tray now
+      showNotification(`Memento ${info.version} 已下载`, "会在没有任务运行、电脑空闲时自动安装；也可以在托盘菜单里立即重启更新。");
+      if (updateWhenIdleTimer) clearInterval(updateWhenIdleTimer);
+      updateWhenIdleTimer = setInterval(() => {
+        if (quitting) return;
+        const idle = typeof powerMonitor?.getSystemIdleTime === "function" ? powerMonitor.getSystemIdleTime() : 0;
+        const focused = Boolean(win && !win.isDestroyed() && win.isFocused());
+        if (idle < IDLE_INSTALL_SECONDS || focused) return;
+        void runningAgentTasks().then((n) => {
+          if (n !== 0 || quitting) return;
+          if (updateWhenIdleTimer) clearInterval(updateWhenIdleTimer);
+          updateWhenIdleTimer = null;
+          void install();
+        });
+      }, 60_000);
+      return;
+    }
     // Restarting ends the daemon, and with it the pipe of every agent running on this device: the agent goes
     // on orphaned, and its reply stops reaching the conversation (11-14: a Claude Code run cut off this way).
     // So with agents running, the restart waits for them by default.

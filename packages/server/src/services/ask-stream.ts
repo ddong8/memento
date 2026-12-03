@@ -1,6 +1,7 @@
 // Direct agent SSE streaming (with 20ms chunk coalescing, session reconciliation & handover resume)
 // and runResponse helper (server/server/services/ask_stream.py).
 import { randomUUID } from "node:crypto";
+import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
 
 import { eq } from "drizzle-orm";
 
@@ -462,7 +463,9 @@ export async function* directAgentStream(
       if (opts.images?.length) {
         agentImages = await prepareAgentImages(settings, db, user.id, opts.convId, deviceId, opts.images).catch(() => null);
       }
-      const combinedSysAppend = [opts.portableContext?.trim(), resonanceAppend.trim()].filter(Boolean).join("\n\n");
+      // The user's reply rules last: what the agent reads most recently on every run
+      const replyRules = action === "agent" ? replyRulesBlock(await getPublishedProfileContent(db, redis, user).catch(() => null)) : "";
+      const combinedSysAppend = [opts.portableContext?.trim(), resonanceAppend.trim(), replyRules].filter(Boolean).join("\n\n");
       const payload: Record<string, unknown> = {
         ...runArgs,
         timeout_seconds: timeoutSec,

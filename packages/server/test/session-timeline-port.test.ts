@@ -126,3 +126,38 @@ describe("tool inputs (ported tool_detail)", () => {
     expect(parsePyDict("{'a': }")).toBeNull();
   });
 });
+
+describe("older turns stored cut down (turn-slim)", () => {
+  it("cuts old steps like the page shows them, keeps the latest turns whole, and a second sync writes nothing", async () => {
+    const { slimOlderTurnsForStorage } = await import("../src/services/turn-slim");
+    // 50 exchanges, each answer with 70 commands and long outputs
+    const msgs: RawMessageRow[] = [];
+    let line = 0;
+    for (let q = 0; q < 50; q++) {
+      msgs.push({ lineNumber: line++, role: "user", messageType: "user", content: `问题 ${q}`, metadata: {}, timestamp: iso(q * 10) });
+      for (let k = 0; k < 70; k++) {
+        msgs.push({ lineNumber: line++, role: "assistant", messageType: "assistant", content: "", metadata: { tool_name: "run_command", tool_input: `{"command": "step ${k}"}` }, timestamp: iso(q * 10 + 1) });
+        msgs.push({ lineNumber: line++, role: "tool", messageType: "tool_result", content: `Command exited with code 0.\nCommand output:\n${"x".repeat(3000)}`, metadata: {}, timestamp: iso(q * 10 + 1) });
+      }
+      msgs.push({ lineNumber: line++, role: "assistant", messageType: "assistant", content: `回答 ${q}`, metadata: {}, timestamp: iso(q * 10 + 2) });
+    }
+    const first = sync([], msgs, "claude_code");
+    const stored = slimOlderTurnsForStorage(first.turns);
+    expect(stored.changed).toBe(true);
+    const size = (v: unknown) => JSON.stringify(v).length;
+    expect(size(stored.turns.slice(0, -40))).toBeLessThan(size(first.turns.slice(0, -40)) / 4);
+    // The latest 40 turns are as they were; an old one is cut to 60 steps of 600 characters, its count kept
+    expect(stored.turns.slice(-40)).toEqual(first.turns.slice(-40));
+    const old = stored.turns.find((t) => t.role === "assistant" && Array.isArray(t.toolCalls))!;
+    const events = (old.toolCalls![0] as { result: { events: { output?: string }[] } }).result.events;
+    expect(events.length).toBeLessThanOrEqual(60);
+    expect(events.every((e) => (e.output ?? "").length <= 600)).toBe(true);
+    expect(old.steps_total).toBe(70);
+
+    // Synced again with the same session: the full copies don't look "better" than the stored ones
+    const merged = mergeSession(stored.turns, foldExchange(msgs, "claude_code"));
+    const norm = normalizeTimeline(merged.turns);
+    const again = slimOlderTurnsForStorage(norm.turns);
+    expect(merged.changed || norm.changed || again.changed).toBe(false);
+  });
+});

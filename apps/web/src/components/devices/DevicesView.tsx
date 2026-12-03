@@ -48,6 +48,19 @@ export interface Device {
 
 const MCP_TOOL_LABELS: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor" };
 
+/** a < b, comparing dotted numbers (1.0.175 < 1.0.179). */
+export function versionBehind(a: string | null | undefined, b: string | null | undefined): boolean {
+  const pa = (a ?? "").match(/\d+/g)?.map(Number) ?? [];
+  const pb = (b ?? "").match(/\d+/g)?.map(Number) ?? [];
+  if (!pa.length || !pb.length) return false;
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? 0;
+    const y = pb[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+
 function versionLabel(version: string | null | undefined, old: string): string | null {
   if (!version) return null;
   if (version.startsWith("node-")) return old;
@@ -76,6 +89,18 @@ function useTimeAgo(t: ReturnType<typeof useI18n>["t"]) {
 
 export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const [devices, setDevices] = useState<Device[]>([]);
+  // The latest release, to mark devices still on an older one (they install it by themselves when idle)
+  const [latestVersion, setLatestVersion] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    authFetch(`${getApiBase()}/api/system/update/check?platform=windows&version=0.0.0`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { latest_version?: string } | null) => alive && j?.latest_version && setLatestVersion(j.latest_version))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [discoveries, setDiscoveries] = useState<Record<string, Record<string, { root?: string }>>>({});
   const { t, locale } = useI18n();
   const timeAgo = useTimeAgo(t);
@@ -310,6 +335,15 @@ node packages/daemon/dist/cli.js install-service`}
                           <span style={{ fontFamily: "var(--font-mono)", color: "var(--aurora-fg4)" }}>
                             {versionLabel(d.collector_version, t.devices.versionOld)}
                           </span>
+                          {versionBehind(d.collector_version, latestVersion) && (
+                            <span
+                              data-testid="device-update-pending"
+                              title={`最新版本 v${latestVersion}：桌面客户端会在没有任务运行、电脑空闲时自动安装`}
+                              style={{ fontSize: 11, padding: "1px 6px", borderRadius: 4, background: "rgba(217,119,6,0.12)", color: "#D97706", fontWeight: 600 }}
+                            >
+                              待升级 v{latestVersion}
+                            </span>
+                          )}
                         </>
                       )}
                       <span style={{ color: "var(--aurora-fg5)" }}>·</span>

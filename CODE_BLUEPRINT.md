@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b42b92dd` · Updated: `2026-12-03`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `724e8a86` · Updated: `2026-12-03`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `ed367a64` (2026-12-03): test(server): 用原 Python 测试做行为对照，补服务端和守护进程代码检查，清零 React 依赖警告
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 87（✅ 87 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-RESUME`, `F-STOP`, `F-BLUEPRINT`, `R-RESTORE-CONFIG`, `R-REPLY-VISIBLE`, `R-NEWCHAT-WORKS`, `R-PYTHON-PARITY`
+- 最近改动 (Latest): `c4aaab33` (2026-12-03): test(server): 单机链路端到端测试：设备心跳拿密钥、错密钥被拒、自动设备派发并保存回复
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-RESUME`, `F-STOP`, `F-BLUEPRINT`, `R-RESTORE-CONFIG`, `R-REPLY-VISIBLE`, `R-NEWCHAT-WORKS`, `R-TURN-SLIM`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L323 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L321 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -255,8 +255,8 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 75 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-performance-guards.test.tsx`, `ask-reading-and-persona-rules.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 60 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 77 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-performance-guards.test.tsx` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 58 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 8 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 5 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `standalone-route.test.ts`, `webview-props.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 2 | `ask-stream.test.ts`, `task-events.test.ts` |
@@ -264,11 +264,11 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`packages/server/src/app.ts`](packages/server/src/app.ts) (13 commits)
-- [`docs/ts-server-migration.md`](docs/ts-server-migration.md) (10 commits)
 - [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (10 commits)
 - [`packages/server/src/main.ts`](packages/server/src/main.ts) (10 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
 - [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) (9 commits)
+- [`docs/ts-server-migration.md`](docs/ts-server-migration.md) (9 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (9 commits)
 - [`packages/server/src/config.ts`](packages/server/src/config.ts) (7 commits)
 - [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (7 commits)
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `c4aaab33` (2026-12-03): test(server): 单机链路端到端测试：设备心跳拿密钥、错密钥被拒、自动设备派发并保存回复
 - `ed367a64` (2026-12-03): test(server): 用原 Python 测试做行为对照，补服务端和守护进程代码检查，清零 React 依赖警告
 - `e0a4cb87` (2026-12-03): feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复
 - `f57980e7` (2026-12-03): fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍
 - `ab3b262c` (2026-12-03): fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体
 - `57f66d29` (2026-12-03): fix(desktop): 从单机模式切回服务器后本机设备离线，守护进程自动跟随当前服务器
-- `2bee9263` (2026-12-03): fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,15 +312,13 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 87（✅ 87 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `ed367a64` test(server): 用原 Python 测试做行为对照，补服务端和守护进程代码检查，清零 React 依赖警告 → `F-ASK`, `F-RESUME`, `F-STOP`, `F-BLUEPRINT`, `R-RESTORE-CONFIG`, `R-REPLY-VISIBLE`, `R-NEWCHAT-WORKS`, `R-PYTHON-PARITY`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-DEVICE-LIVE-STATUS`, `R-SELF-EVOLVE`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-PLUGIN-MARKETPLACE`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
-- `e0a4cb87` feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复 → `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `S-RUN-STATE`, `S-CLIENT-VERSION`
-- `f57980e7` fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍 → `R-SESSION-HISTORY`
-- `ab3b262c` fix(server): 会话历史显示压缩摘要且顺序错乱、用户截图没送到智能体 → `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`
+- `ed367a64` test(server): 用原 Python 测试做行为对照，补服务端和守护进程代码检查，清零 React 依赖警告 → `F-ASK`, `F-RESUME`, `F-STOP`, `F-BLUEPRINT`, `R-RESTORE-CONFIG`, `R-REPLY-VISIBLE`, `R-NEWCHAT-WORKS`, `R-TURN-SLIM`, `R-PYTHON-PARITY`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-DEVICE-LIVE-STATUS`, `R-SELF-EVOLVE`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-PLUGIN-MARKETPLACE`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
+- `e0a4cb87` feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复 → `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-TURN-SLIM`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `S-RUN-STATE`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

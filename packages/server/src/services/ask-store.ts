@@ -1,6 +1,7 @@
 // AskConversation persistence, config inference, session reconciliation & orphaned task recovery
 // (server/server/services/ask_store.py).
 import { randomUUID } from "node:crypto";
+import { slimHistoricalToolCall } from "./turn-slim";
 
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
@@ -278,10 +279,6 @@ export function buildToolCallFromDeviceTask(
 }
 
 const RECENT_FULL_TURNS = 6;
-const OLDER_TURN_MAX_EVENTS = 60;
-const OLDER_EVENT_DETAIL_CHARS = 400;
-const OLDER_EVENT_OUTPUT_CHARS = 600;
-const OLDER_STDOUT_CHARS = 8_000;
 const MAX_CHECKED_TASK_IDS = 30;
 
 function mergeCheckedTaskIds(existing: unknown, added: Iterable<string>): string[] {
@@ -297,62 +294,6 @@ function mergeCheckedTaskIds(existing: unknown, added: Iterable<string>): string
   return next.slice(-MAX_CHECKED_TASK_IDS);
 }
 
-function slimHistoricalToolCall(tc: Record<string, unknown>, turnContent: string): Record<string, unknown> {
-  const res = tc.result;
-  if (!res || typeof res !== "object" || Array.isArray(res)) return tc;
-  const r = res as Record<string, unknown>;
-  let changed = false;
-  const nextRes: Record<string, unknown> = { ...r };
-
-  if (Array.isArray(r.events) && r.events.length > 0) {
-    const compacted: unknown[] = [];
-    for (const ev of r.events) {
-      if (!ev || typeof ev !== "object" || Array.isArray(ev)) continue;
-      const rec = ev as Record<string, unknown>;
-      // Historical turns already carry full `turn.thinking`: skip redundant thinking events inside toolCalls
-      if (rec.kind === "thinking") {
-        changed = true;
-        continue;
-      }
-      const nextEv: Record<string, unknown> = { ...rec };
-      if (typeof nextEv.detail === "string" && nextEv.detail.length > OLDER_EVENT_DETAIL_CHARS) {
-        nextEv.detail = `${nextEv.detail.slice(0, OLDER_EVENT_DETAIL_CHARS)}…`;
-        changed = true;
-      }
-      if (typeof nextEv.output === "string" && nextEv.output.length > OLDER_EVENT_OUTPUT_CHARS) {
-        nextEv.output = `${nextEv.output.slice(-OLDER_EVENT_OUTPUT_CHARS)}`;
-        changed = true;
-      }
-      if (typeof nextEv.text === "string" && nextEv.text.length > OLDER_EVENT_OUTPUT_CHARS) {
-        nextEv.text = `${nextEv.text.slice(0, OLDER_EVENT_OUTPUT_CHARS)}…`;
-        changed = true;
-      }
-      compacted.push(nextEv);
-    }
-    if (compacted.length > OLDER_TURN_MAX_EVENTS) {
-      changed = true;
-      nextRes.events = compacted.slice(-OLDER_TURN_MAX_EVENTS);
-    } else if (changed) {
-      nextRes.events = compacted;
-    }
-  }
-
-  if (typeof r.stdout === "string" && r.stdout.length > 0) {
-    if (turnContent && r.stdout.trim() === turnContent.trim()) {
-      nextRes.stdout = "";
-      changed = true;
-    } else if (r.stdout.length > OLDER_STDOUT_CHARS) {
-      nextRes.stdout = r.stdout.slice(-OLDER_STDOUT_CHARS);
-      changed = true;
-    }
-  }
-  if (typeof r.stderr === "string" && r.stderr.length > OLDER_STDOUT_CHARS) {
-    nextRes.stderr = r.stderr.slice(-OLDER_STDOUT_CHARS);
-    changed = true;
-  }
-
-  return changed ? { ...tc, result: nextRes } : tc;
-}
 
 export function sanitizeTurnsForResponse(turns: unknown, secretKey?: string, opts: { slimOlder?: boolean } = {}): TimelineTurn[] {
   if (!Array.isArray(turns)) return [];
@@ -578,7 +519,9 @@ export async function appendConversationTurns(
     if (idx >= keepRichFrom || !Array.isArray(turn.toolCalls) || !turn.toolCalls.length) return turn;
     return {
       ...turn,
-      toolCalls: turn.toolCalls.map((tc) => (tc && typeof tc === "object" ? slimToolCallEntry(tc as Record<string, unknown>) : tc)),
+      toolCalls: turn.toolCalls.map((tc) =>
+        tc && typeof tc === "object" ? slimHistoricalToolCall(slimToolCallEntry(tc as Record<string, unknown>), typeof turn.content === "string" ? turn.content : "") : tc,
+      ),
     };
   });
 

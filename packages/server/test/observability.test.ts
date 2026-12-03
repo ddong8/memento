@@ -41,3 +41,34 @@ describe("request log: polling that went fine stays quiet", () => {
     expect(shouldLogRequest("POST", "/api/todos", 200, 4)).toBe(true);
   });
 });
+
+import { replyRulesBlock } from "../src/services/profile-read";
+
+// After a compaction the agent replied in English with bold text: the user's reply rules now close the system prompt
+describe("reply rules for the agent's system prompt", () => {
+  const profile = [
+    "## 关于我（Memento 长期记忆）",
+    "",
+    "### 沟通",
+    "- 始终用中文回复，长会话中也不得切换为英文。",
+    "- 直接给结论和指令，不绕弯子。",
+    "- 回复中不要用 ** 这类 Markdown 加粗符号，编号统一用 1),2),3)。",
+    "",
+    "### 铁律",
+    "- 结论必须有详细调研依据。",
+  ].join("\n");
+
+  it("takes the language and format rules of the 沟通 section, nothing else", () => {
+    const block = replyRulesBlock(profile);
+    expect(block).toContain("始终用中文回复");
+    expect(block).toContain("不要用 ** 这类 Markdown 加粗符号");
+    expect(block).not.toContain("直接给结论");
+    expect(block).not.toContain("调研依据");
+    expect(block.startsWith("【回复约束")).toBe(true);
+  });
+
+  it("no profile or no such rules: nothing added", () => {
+    expect(replyRulesBlock(null)).toBe("");
+    expect(replyRulesBlock("### 沟通\n- 直接给结论")).toBe("");
+  });
+});

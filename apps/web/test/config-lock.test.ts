@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { conversationConfigLocked } from "../src/lib/ask/config-lock";
 
-const page = readFileSync(join(__dirname, "../src/app/ask/page.tsx"), "utf8");
+// The device/folder/model row moved to its own component (2026-12-04); the rules hold across both
+const page =
+  readFileSync(join(__dirname, "../src/app/ask/page.tsx"), "utf8") +
+  readFileSync(join(__dirname, "../src/components/ask/AskEnvironmentToolbelt.tsx"), "utf8");
 
 describe("a started conversation keeps its agent, device, project and session", () => {
   it("is locked once it has a turn, open to any choice before", () => {
@@ -16,7 +19,7 @@ describe("a started conversation keeps its agent, device, project and session", 
       expect(page).toMatch(new RegExp(`const ${handler} = \\([^)]*\\) => \\{\\n\\s*if \\(configLockedRef\\.current\\) return;`));
     }
     expect(page).toContain('].filter((m) => !configLocked || m.id === executionMode)');
-    expect(page).toContain("value={selectedProjectId}\n                    disabled={configLocked}");
+    expect(page).toMatch(/value=\{selectedProjectId\}\s*\n\s*disabled=\{configLocked\}/);
     expect(page).toContain("disabled={loadingSessions || configLocked}");
     expect(page).toContain("readOnly={configLocked}");
     expect(page).toContain('onExit={configLocked ? undefined : () => handleSelectSession("")}');

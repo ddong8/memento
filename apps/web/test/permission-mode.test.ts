@@ -16,7 +16,8 @@ describe("permission modes", () => {
     // The summary bar moved to its own component (split out of the 7300-line page)
     const ask =
       fs.readFileSync(path.join(__dirname, "../src/app/ask/page.tsx"), "utf8") +
-      fs.readFileSync(path.join(__dirname, "../src/components/ask/AskConfigSummaryBar.tsx"), "utf8");
+      fs.readFileSync(path.join(__dirname, "../src/components/ask/AskConfigSummaryBar.tsx"), "utf8") +
+      fs.readFileSync(path.join(__dirname, "../src/components/ask/AskEnvironmentToolbelt.tsx"), "utf8");
     expect(ask).toContain("permission_mode: permissionMode,");
     expect(ask).toContain("setPermissionMode(normalizePermissionMode(data.permission_mode ?? cfg.permission_mode));");
     expect(ask).toContain('data-testid="ask-permission-mode"');

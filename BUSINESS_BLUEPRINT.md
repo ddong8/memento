@@ -333,9 +333,9 @@
 ### R-CONFIG-LOCK 对话开始后不能再换智能体、设备、项目和会话
 - 来源: 用户 2026-11-20「当我新起了一个会话以后，并有对话后是不是配置区域就不应该让用户换agent,项目，会话了，因为这样上下文会乱」
 - 说明: 对话有了回合，它的回合就是这个智能体在这台设备、这个目录里的会话。之后智能体、设备、代码所在设备、项目、会话和工作目录都固定，不能再选；模型和思考强度照常能换（同一个会话可以换模型接着跑）。配置区显示一行说明和「新建对话」按钮，要用别的就新建对话。打开历史对话时按 R-RESTORE-CONFIG 恢复当时的配置，同样固定。
-- 代码: `apps/web/src/lib/ask/config-lock.ts#conversationConfigLocked`, `apps/web/src/app/ask/page.tsx#handleSelectMode`, `apps/web/src/app/ask/page.tsx#handleDeviceChange`, `apps/web/src/components/ask/SessionResumeBanner.tsx#SessionResumeBanner`
+- 代码: `apps/web/src/lib/ask/config-lock.ts#conversationConfigLocked`, `apps/web/src/app/ask/page.tsx#handleSelectMode`, `apps/web/src/app/ask/page.tsx#handleDeviceChange`, `apps/web/src/components/ask/SessionResumeBanner.tsx#SessionResumeBanner`, `apps/web/src/components/ask/AskEnvironmentToolbelt.tsx#AskEnvironmentToolbelt`
 - 测试: `apps/web/test/config-lock.test.ts#is locked once it has a turn, open to any choice before`, `apps/web/test/config-lock.test.ts#the agent, device, code device, project, session and folder can't be switched; model and effort still can`
-- 要求: `conversationConfigLocked(turns)` @ `apps/web/src/app/ask/page.tsx`; `if (configLockedRef.current) return;` @ `apps/web/src/app/ask/page.tsx`
+- 要求: `conversationConfigLocked(turns)` @ `apps/web/src/app/ask/page.tsx`; `if (configLockedRef.current) return;` @ `apps/web/src/app/ask/page.tsx`; `disabled={loadingSessions || configLocked}` @ `apps/web/src/components/ask/AskEnvironmentToolbelt.tsx`
 
 ### R-DEVICE-SESSION-MAP 设备与会话映射正确：会话只在它所在的设备上续
 - 来源: CLAUDE.md（memento）「设备与会话映射正确」
@@ -812,7 +812,7 @@
 | `R-PREVIEW-ONLY-EMPTY` | 会话预览只在服务端确认对话没有回合时显示 | 2/2 | 2/2 | 1/1 | ✅ |
 | `R-SESSION-TIMELINE` | 在工具自己的应用里接着聊的，也出现在续接它的对话里 | 7/7 | 1/1 | 3/3 | ✅ |
 | `R-RESTORE-CONFIG` | 选中历史会话恢复当时的工具、项目、会话配置 | 4/4 | 3/3 | — | ✅ |
-| `R-CONFIG-LOCK` | 对话开始后不能再换智能体、设备、项目和会话 | 4/4 | 2/2 | 2/2 | ✅ |
+| `R-CONFIG-LOCK` | 对话开始后不能再换智能体、设备、项目和会话 | 5/5 | 2/2 | 3/3 | ✅ |
 | `R-DEVICE-SESSION-MAP` | 设备与会话映射正确：会话只在它所在的设备上续 | 6/6 | 5/5 | — | ✅ |
 | `R-DEVICE-ENV-PROFILE` | 新会话拿到的环境信息是它实际所在设备的 | 2/2 | 1/1 | 1/1 | ✅ |
 | `R-TITLE-CONSISTENT` | 会话标题所有设备一致，以用户提问提取的标题为准 | 3/3 | 2/2 | — | ✅ |

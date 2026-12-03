@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9e708879` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `cf9d12b1` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `9e708879` (2026-12-04): fix(server): 会话去重只合并真正的副本，开头相同的不同提示不再被并成一条
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RESUME`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`
+- 最近改动 (Latest): `cf9d12b1` (2026-12-04): refactor(web): 网页端代码检查警告清零，之后有警告即挡 CI
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-WS-BIG-UNTRACKED`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-STANDALONE-PHONE-QR`, `R-THINKING-FULL`, `R-MEDIA-VIEW`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L320 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L321 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -255,8 +255,8 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 77 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-performance-guards.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 58 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 78 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 57 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 8 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 5 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `standalone-route.test.ts`, `webview-props.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 2 | `ask-stream.test.ts`, `task-events.test.ts` |
@@ -269,10 +269,10 @@ flowchart TD
 - [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) (9 commits)
 - [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (9 commits)
 - [`packages/server/src/main.ts`](packages/server/src/main.ts) (9 commits)
-- [`docs/ts-server-migration.md`](docs/ts-server-migration.md) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
-- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (7 commits)
-- [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (6 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
+- [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (7 commits)
+- [`docs/ts-server-migration.md`](docs/ts-server-migration.md) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `cf9d12b1` (2026-12-04): refactor(web): 网页端代码检查警告清零，之后有警告即挡 CI
 - `9e708879` (2026-12-04): fix(server): 会话去重只合并真正的副本，开头相同的不同提示不再被并成一条
 - `3af93022` (2026-12-03): feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分
 - `c4aaab33` (2026-12-03): test(server): 单机链路端到端测试：设备心跳拿密钥、错密钥被拒、自动设备派发并保存回复
 - `ed367a64` (2026-12-03): test(server): 用原 Python 测试做行为对照，补服务端和守护进程代码检查，清零 React 依赖警告
 - `e0a4cb87` (2026-12-03): feat(server,daemon,mcp): 可观测性、设备密钥按服务器分存、停止的运行保留回复
-- `f57980e7` (2026-12-03): fix(server): 同一句话被存两次（已停止的运行加会话副本）时合成一条，修复回复显示两遍
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,6 +317,7 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `cf9d12b1` refactor(web): 网页端代码检查警告清零，之后有警告即挡 CI → `F-ASK`, `R-ISLAND-CLEANUP`, `R-WS-BIG-UNTRACKED`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-STANDALONE-PHONE-QR`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-LLM-IN-PROFILE`, `R-WECHAT-DRAFT`, `S-RUN-STATE`
 - `3af93022` feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分 → `T-RESUME`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
 
 ---

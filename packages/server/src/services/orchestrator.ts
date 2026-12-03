@@ -10,6 +10,7 @@ import { withoutNul } from "../db/client";
 import { deviceTasks, machines } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { pgToIso } from "../pytime";
+import { analyzeContinuation, deviceContextSection, followUpPrompt } from "./ask-prompt";
 import { cleanSessionId, deviceOs } from "./agent-ids";
 import { buildRecoveryHandoff, classifyAgentFailure, extractWorktreeFromEvents, findWaitingQuestion, markUsageLimit } from "./agent-limits";
 import { callChatCompletion, splitThinking, streamChatCompletion } from "./ai-provider";
@@ -929,6 +930,9 @@ export async function* runAgentLoop(
     conversationId?: string | null;
     liveRules?: string[] | null;
     enableDeviceTools?: boolean;
+    /** The device the page chose ("auto"/"ask_only"/empty: none) and the folder, said to the model as the target */
+    deviceId?: string | null;
+    cwd?: string | null;
     signal?: AbortSignal;
     onCompactUpdate?: (state: CompactState) => Promise<void>;
   },
@@ -953,6 +957,18 @@ export async function* runAgentLoop(
   }
   sysParts.push(`\n当前 UTC 时间：${new Date().toISOString()}`);
 
+  // Which device to act on, and whether this is a follow-up of the last answer (api/ask.py in the Python server)
+  const [isCont, isAction, contCtx] = analyzeContinuation(opts.question, opts.history ?? []);
+  let chosen: { name: string; deviceId: string } | null = null;
+  const pageDevice = (opts.deviceId ?? "").trim();
+  if (opts.enableDeviceTools !== false && pageDevice && !AUTO_DEVICE_IDS.has(pageDevice)) {
+    const mach = await resolveDeviceForUser(deps, user, pageDevice).catch(() => null);
+    chosen = { name: mach?.name || pageDevice, deviceId: mach?.collectorTokenHash || pageDevice };
+  }
+  const deviceSection = opts.enableDeviceTools === false ? "" : deviceContextSection({ chosen, previous: contCtx, cwd: opts.cwd ?? null });
+  if (deviceSection) sysParts.push(deviceSection);
+  const questionText = opts.enableDeviceTools === false ? opts.question : followUpPrompt(opts.question, isCont, isAction, contCtx);
+
   const prep = await prepareAiHistory(settings, redis, opts.history ?? [], {
     user,
     compactState: opts.compactState,
@@ -971,7 +987,7 @@ export async function* runAgentLoop(
 
   let messages: Record<string, unknown>[] = [{ role: "system", content: sysParts.join("\n") }, ...prep.messages];
   if (opts.images?.length) {
-    const parts: Record<string, unknown>[] = [{ type: "text", text: opts.question }];
+    const parts: Record<string, unknown>[] = [{ type: "text", text: questionText }];
     for (const img of opts.images.slice(0, 6)) {
       if (img.startsWith("data:image/") || img.startsWith("http://") || img.startsWith("https://")) {
         parts.push({ type: "image_url", image_url: { url: img } });
@@ -979,7 +995,7 @@ export async function* runAgentLoop(
     }
     messages.push({ role: "user", content: parts });
   } else {
-    messages.push({ role: "user", content: opts.question });
+    messages.push({ role: "user", content: questionText });
   }
 
   const tools = opts.enableDeviceTools !== false && settings.remoteExec ? [...KNOWLEDGE_TOOLS_SCHEMA, ...DEVICE_TOOLS_SCHEMA] : KNOWLEDGE_TOOLS_SCHEMA;

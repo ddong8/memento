@@ -633,6 +633,8 @@ askRoutes.post("/", async (c) => {
           conversationId: convId,
           liveRules,
           enableDeviceTools: deviceIdRaw !== "ask_only",
+          deviceId: deviceIdRaw || null,
+          cwd: cwd || conv.cwd || (typeof effCfg.cwd === "string" ? effCfg.cwd : null),
           signal,
           onCompactUpdate: async (state) => {
             const nextCfg = { ...effCfg, [CHECKPOINT_CONFIG_KEY]: state };

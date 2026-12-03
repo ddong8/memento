@@ -9,6 +9,7 @@ import { cors } from "hono/cors";
 import { etag } from "hono/etag";
 
 import type { AppEnv, Deps } from "./context";
+import { gzipRequest } from "./gzip-request";
 import { errorResponse, HttpError } from "./http";
 import { adminRoutes } from "./routes/admin";
 import { agentCapabilitiesRoutes, askRoutes } from "./routes/ask";
@@ -244,6 +245,8 @@ export function createApp(deps: Deps) {
     c.header("x-memento-server", `ts ${deps.settings.buildSha}`);
   });
   app.use("*", cors({ origin: (origin) => (origin && originRe.test(origin) ? origin : null), credentials: true, allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allowHeaders: [], maxAge: 600 }));
+  // Collectors gzip what they upload: inflated here so every route reads plain JSON
+  app.use("*", gzipRequest());
   app.use("*", async (c, next) => {
     if (skipStreamMiddleware(c.req.path) || (webUpstream && !isServerOwnedPath(c.req.path))) return next();
     return compress({ threshold: 1000 })(c, next);

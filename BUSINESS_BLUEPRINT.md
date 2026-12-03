@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 92（✅ 92 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L701 |
-| 4. 状态归属 | L703-L753 |
-| 自动核对 (Auto Check) | L756-L888 |
+| 3. 业务规则 | L130-L715 |
+| 4. 状态归属 | L717-L767 |
+| 自动核对 (Auto Check) | L770-L904 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -508,6 +508,20 @@
 - 测试: `packages/server/test/auto-device.test.ts#picks the device with a live task socket first, then the latest heartbeat (Postgres text timestamps)`, `packages/server/test/auto-device.test.ts#treats the page's no-device values as auto`
 - 要求: `AUTO_DEVICE_IDS.has(raw)` @ `packages/server/src/services/orchestrator.ts`
 
+
+### R-AI-TARGET-DEVICE AI 编排在页面选的设备上执行，跟进指令留在上一轮的设备
+- 来源: 2026-12-04 移植 Python 测试时查出（Python 版 api/ask.py 有，TS 迁移丢了）
+- 说明: AI 编排模式下，页面选了具体设备，系统提示写明「用户已指定操作设备」和工作目录，直接在这台上 run_on_device，不再先列设备；没选设备时，上一轮在哪台设备上执行过，「把它杀了」「关掉」这类跟进就留在那台，并带上上一轮提到的进程号等对象，要求真的去执行。只问答（ask_only）不加这些。
+- 代码: `packages/server/src/services/ask-prompt.ts#analyzeContinuation`, `packages/server/src/services/ask-prompt.ts#deviceContextSection`, `packages/server/src/services/ask-prompt.ts#followUpPrompt`, `packages/server/src/services/orchestrator.ts#runAgentLoop`, `packages/server/src/routes/ask.ts`
+- 测试: `packages/server/test/orchestrator-device-context.test.ts#the device the page chose, with its folder, and no listing devices first`, `packages/server/test/orchestrator-device-context.test.ts#no device chosen: the one the last answer ran on, for a follow-up`
+- 要求: `deviceId: deviceIdRaw || null,` @ `packages/server/src/routes/ask.ts`; `deviceContextSection({ chosen, previous: contCtx` @ `packages/server/src/services/orchestrator.ts`
+
+### R-GZIP-UPLOAD 设备压缩上传的数据服务端解压后再读
+- 来源: 2026-12-04 移植 Python 测试时查出（Python 版有 middleware/gzip_request.py，TS 迁移丢了）
+- 说明: 守护进程 8KB 以上的上传用 gzip 压缩（日志切片约压到六分之一，入口上行约 400KB/s）。服务端在所有接口前解压：压缩体解压后交给接口，原文不动，解压后超过 64MB 回 413，不是 gzip 或数据被截断回 400。之前 TS 服务端不解压，压缩上传一律 422，守护进程退回原文、一小时内都发原文，压缩形同虚设。
+- 代码: `packages/server/src/gzip-request.ts#gzipRequest`, `packages/server/src/app.ts`, `packages/daemon/src/ingest.ts`
+- 测试: `packages/server/test/gzip-request.test.ts#a compressed body reaches the route inflated`, `packages/server/test/gzip-request.test.ts#stores what a gzip-compressed device log says, as the daemon sends it`
+- 要求: `app.use("*", gzipRequest());` @ `packages/server/src/app.ts`
 ### R-STANDALONE-PHONE-QR 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码
 - 来源: 用户 2026-12-03「单机版，手机登录时没有二维码可扫」
 - 说明: 二维码原来只在「切换服务器 → 单机模式 → 连接手机 App」里，手机登录页让人去电脑上找却找不到；安卓系统相机和微信多半打不开 memento:// 链接。现在单机模式下用户菜单、个人设置、托盘菜单都能直接打开二维码窗口（Docker 单机也算），手机登录页「电脑直连」有「扫码连接电脑」，用 App 自己的相机扫。
@@ -757,7 +771,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 90（✅ 90 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 92（✅ 92 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -841,6 +855,8 @@
 | `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 2/2 | 3/3 | 1/1 | ✅ |
 | `R-DEVICE-LIVE-STATUS` | 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面 | 3/3 | 2/2 | — | ✅ |
 | `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |
+| `R-AI-TARGET-DEVICE` | AI 编排在页面选的设备上执行，跟进指令留在上一轮的设备 | 5/5 | 2/2 | 2/2 | ✅ |
+| `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-BLUEPRINT-NEWEST` | 蓝图只来自设备上传，多份设备副本取代码最新的那份 | 2/2 | 1/1 | — | ✅ |
 | `R-CODE-BLUEPRINT-NAME` | 代码蓝图叫 CODE_BLUEPRINT.md，和业务蓝图成对；旧名字照常能读，旧客户端不被打断 | 6/6 | 4/4 | 2/2 | ✅ |

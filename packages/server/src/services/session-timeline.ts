@@ -62,7 +62,8 @@ const BINARY_OF_TOOL: Record<string, string> = {
 // bumping it makes every conversation re-merge, which repairs the ones already stored that way. 4: the same
 // question stored twice (a stopped run plus the session copy) folds into one.
 // 5: older turns' tool steps stored cut down like the page shows them (turn-slim.ts).
-const TIMELINE_FMT_VERSION = 5;
+// 6: only true copies fold (same text at the same moment, or a run and its session copy).
+const TIMELINE_FMT_VERSION = 6;
 
 const TOOL_DETAIL_KEYS = [
   "command",
@@ -587,13 +588,30 @@ export function normalizeTimeline(turns: TimelineTurn[]): { turns: TimelineTurn[
 
 const STOPPED_REPLY_RE = /^\s*⏹/;
 
+const EXACT_COPY_MS = 2000;
+
+const fullKey = (t: TimelineTurn | undefined) => cleanText(stripInjectedContext(String(t?.content ?? ""))).replace(/\s+/g, " ").trim();
+
+/**
+ * The same message stored twice, and only that: (1) the same text at the same moment (a session re-read
+ * under new line numbers was appended again), or (2) memento's run of a question and the session's copy of
+ * it (one has the task, the other a line of the session), within the merge window. Two session lines, or
+ * two runs, at different moments are two messages even with the same words ("继续" twice): an earlier
+ * version compared only the first 80 characters and folded different subagent prompts into one (2026-12-03).
+ */
 function sameQuestion(a: { ms: number; turns: TimelineTurn[] }, b: { ms: number; turns: TimelineTurn[] }): boolean {
   const ua = a.turns[0];
   const ub = b.turns[0];
   if (ua?.role !== "user" || ub?.role !== "user") return false;
-  const key = normKey(String(ua.content ?? ""));
-  if (!key || key !== normKey(String(ub.content ?? ""))) return false;
-  return Number.isFinite(a.ms) && Number.isFinite(b.ms) && Math.abs(a.ms - b.ms) <= MERGE_MATCH_WINDOW_MS;
+  const key = fullKey(ua);
+  if (!key || key !== fullKey(ub)) return false;
+  if (!Number.isFinite(a.ms) || !Number.isFinite(b.ms)) return false;
+  const apart = Math.abs(a.ms - b.ms);
+  if (apart <= EXACT_COPY_MS) return true;
+  const fromRun = (t: TimelineTurn) => Boolean(t.task_id) && typeof t.line_number !== "number";
+  const fromSession = (t: TimelineTurn) => typeof t.line_number === "number" && !t.task_id;
+  const runAndCopy = (fromRun(ua) && fromSession(ub)) || (fromRun(ub) && fromSession(ua));
+  return runAndCopy && apart <= MERGE_MATCH_WINDOW_MS;
 }
 
 /** One question with the fuller of the two replies; ids either copy had are kept. */

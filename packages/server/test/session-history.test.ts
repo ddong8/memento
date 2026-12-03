@@ -107,6 +107,29 @@ describe("the same question twice", () => {
     ];
     expect(normalizeTimeline(stored).changed).toBe(false);
   });
+
+  it("two subagent prompts that begin alike are two questions, not one", () => {
+    const head = "你是子任务执行者。请在仓库 /Users/x/dev/memento 中完成以下工作，完成后汇报改了哪些文件、如何验证、还有哪些没做。任务：";
+    const stored: TimelineTurn[] = [
+      { role: "user", content: `${head}拆出设备选择区`, created_at: "2026-12-03T09:00:00Z", line_number: 10 },
+      { role: "assistant", content: "拆好了" },
+      { role: "user", content: `${head}清理 any 类型`, created_at: "2026-12-03T09:01:00Z", line_number: 12 },
+      { role: "assistant", content: "清好了" },
+    ];
+    expect(normalizeTimeline(stored).changed).toBe(false);
+  });
+
+  it("the same session line read twice at the same moment folds into one", () => {
+    const stored: TimelineTurn[] = [
+      { role: "user", content: "看下日志", created_at: "2026-12-03T09:00:00.000Z", line_number: 10 },
+      { role: "assistant", content: "好" },
+      { role: "user", content: "看下日志", created_at: "2026-12-03T09:00:00.500Z", line_number: 40 },
+      { role: "assistant", content: "日志里有 3 条错误" },
+    ];
+    const { turns, changed } = normalizeTimeline(stored);
+    expect(changed).toBe(true);
+    expect(turns.filter((t) => t.role === "user")).toHaveLength(1);
+  });
 });
 
 // A run stopped from the page: the device's result arrives after the stop and used to be thrown away, leaving

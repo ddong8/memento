@@ -110,7 +110,7 @@ describe("Ask resume sync performance optimizations", () => {
             config: {
               document_id: "doc-1",
               _timeline_hash: "sha-unchanged",
-              _timeline_fmt: 5,
+              _timeline_fmt: 6,
             },
           },
         ],

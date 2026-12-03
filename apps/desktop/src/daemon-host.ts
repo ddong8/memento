@@ -1,8 +1,20 @@
 import { app, utilityProcess, type UtilityProcess } from "electron";
 import { EventEmitter } from "node:events";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 
-import { readLocalApiInfo, runningCollectorPid, type LocalApiInfo } from "@memento/daemon";
+import { isProcessAlive, mementoDir, pidFile, readLocalApiInfo, runningCollectorPid, type LocalApiInfo } from "@memento/daemon";
+
+/** Where the daemon's lines and the app's daemon decisions go, so a device that went offline can be looked into later. */
+export const daemonLogFile = () => join(mementoDir(), "logs", "desktop-daemon.log");
+const LOG_FILE_MAX = 2 * 1024 * 1024;
+/** A collector writes its loopback-API file right after the pid file; a pid file this old without one is stale. */
+const STALE_PID_AFTER_MS = 60_000;
+
+const sameServer = (a: string | undefined, b: string | undefined) => {
+  const norm = (u: string | undefined) => (u ?? "").trim().replace(/\/+$/, "").replace("://localhost", "://127.0.0.1");
+  return norm(a) === norm(b);
+};
 
 export type DaemonMode = "starting" | "running" | "external" | "stopped" | "no-token" | "crashed";
 
@@ -16,6 +28,7 @@ export class DaemonHost extends EventEmitter {
   private restarts = 0;
   private stopping = false;
   private events: AbortController | undefined;
+  private ensuring = false;
   mode: DaemonMode = "stopped";
   private readonly logs: string[] = [];
 
@@ -24,11 +37,23 @@ export class DaemonHost extends EventEmitter {
     this.emit("mode", mode);
   }
 
-  private log(line: string): void {
+  log(line: string): void {
     console.log(`[daemon] ${line}`);
     this.logs.push(line);
     if (this.logs.length > 300) this.logs.shift();
     this.emit("log", line);
+    try {
+      const file = daemonLogFile();
+      mkdirSync(join(mementoDir(), "logs"), { recursive: true });
+      try {
+        if (statSync(file).size > LOG_FILE_MAX) renameSync(file, `${file}.1`);
+      } catch {
+        /* no file yet */
+      }
+      appendFileSync(file, `${new Date().toISOString()} ${line}\n`);
+    } catch {
+      /* logging must never break the daemon */
+    }
   }
 
   get recentLogs(): readonly string[] {
@@ -64,13 +89,86 @@ export class DaemonHost extends EventEmitter {
         this.setMode("external");
         this.log(`Using the daemon already running (pid ${other})`);
         this.subscribe();
+        return;
+      }
+      // A pid file left by a daemon that was killed (no exit hook ran), whose pid Windows has since handed to
+      // another process: it would keep this device offline for good ("not starting a second one").
+      if (this.stalePidFile(other)) {
+        this.log(`Removing a stale collector.pid (pid ${other} is not a Memento daemon)`);
+        rmSync(pidFile(), { force: true });
       } else {
         this.setMode("external");
         this.log(`Another Memento collector is running (pid ${other}); not starting a second one`);
+        return;
       }
-      return;
     }
     this.spawn();
+  }
+
+  /** The pid file is older than a minute and no loopback API belongs to that pid. */
+  private stalePidFile(pid: number): boolean {
+    try {
+      if (readFileSync(pidFile(), "utf8").trim() !== String(pid)) return false;
+      return Date.now() - statSync(pidFile()).mtimeMs > STALE_PID_AFTER_MS;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Called on a timer by the app: signed in, so a daemon should be running against `serverUrl`. Starts one
+   * that isn't (stopped, or left without a token by a switch), and restarts one still talking to the server
+   * it was on before (the user, 2026-12-03: "从单机版切回服务器版，本机显示设备离线").
+   */
+  async ensure(serverUrl: string): Promise<void> {
+    if (this.ensuring || this.mode === "starting" || this.mode === "crashed") return;
+    this.ensuring = true;
+    try {
+      if (this.mode === "stopped" || this.mode === "no-token") {
+        this.log(`Signed in but the daemon is ${this.mode}: starting it`);
+        await this.start();
+        return;
+      }
+      let status: { serverUrl?: string; running?: boolean } | null = null;
+      try {
+        status = (await this.call("GET", "/status")) as { serverUrl?: string; running?: boolean };
+      } catch {
+        status = null;
+      }
+      if (!status) {
+        // Attached to a daemon that has gone away: start our own
+        if (this.mode === "external" && !(await runningCollectorPid())) {
+          this.log("The daemon this app attached to has exited: starting one");
+          await this.start();
+        }
+        return;
+      }
+      if (status.serverUrl && !sameServer(status.serverUrl, serverUrl)) {
+        this.log(`The daemon still talks to ${status.serverUrl}, the app is on ${serverUrl}: restarting it`);
+        await this.restart();
+      }
+    } finally {
+      this.ensuring = false;
+    }
+  }
+
+  /** Stops whichever daemon runs (ours, or one this app attached to) and starts a fresh one. */
+  async restart(): Promise<void> {
+    if (this.child) {
+      await this.stop();
+    } else {
+      const pid = await runningCollectorPid();
+      if (pid) {
+        try {
+          process.kill(pid);
+        } catch {
+          /* gone already */
+        }
+        for (let i = 0; i < 40 && isProcessAlive(pid); i++) await new Promise((r) => setTimeout(r, 200));
+        rmSync(pidFile(), { force: true });
+      }
+    }
+    await this.start();
   }
 
   private spawn(): void {
@@ -182,17 +280,34 @@ export class DaemonHost extends EventEmitter {
     this.events?.abort();
     const child = this.child;
     if (!child) return;
+    const pid = child.pid;
+    let killed = false;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
+        killed = true;
+        this.log(`Daemon did not stop within 5s (pid ${pid ?? "?"}): killing it`);
         child.kill();
-        resolve();
+        // Wait for the exit too, so the next start doesn't find it still alive
+        const hard = setTimeout(resolve, 5000);
+        child.once("exit", () => {
+          clearTimeout(hard);
+          resolve();
+        });
       }, 5000);
       child.once("exit", () => {
         clearTimeout(timer);
-        resolve();
+        if (!killed) resolve();
       });
       // The daemon shuts down cleanly (saves offsets, removes its pid file) on this message.
       child.postMessage({ type: "stop" });
     });
+    // Killed, its exit hook didn't run: the pid file would name a dead pid that Windows may reuse
+    if (killed && pid) {
+      try {
+        if (readFileSync(pidFile(), "utf8").trim() === String(pid)) rmSync(pidFile(), { force: true });
+      } catch {
+        /* no pid file */
+      }
+    }
   }
 }

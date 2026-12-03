@@ -49,6 +49,9 @@ const HIDDEN_ARG = "--hidden";
 let win: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let quitting = false;
+/** A server switch is under way: the daemon watchdog keeps its hands off until it is done. */
+let switchingServer = false;
+const DAEMON_WATCHDOG_MS = 20_000;
 let config: CollectorConfig;
 const daemon = new DaemonHost();
 // Zero-Docker embedded server (runs PG16 + Next.js standalone + @memento/server via Electron utilityProcess) with Docker compose fallback
@@ -197,6 +200,7 @@ async function adoptWebLogin(): Promise<void> {
     if (!me.collector_token) return;
     config = { ...config, token: me.collector_token };
     await saveConfig(config);
+    daemon.log(`Signed in on ${config.serverUrl}: starting the daemon`);
     await daemon.start();
   } catch {
     // try again on the next navigation
@@ -1526,6 +1530,16 @@ function clearCacheOnNewVersion(): void {
 
 /** Point the app and this device's daemon at another server (the user already confirmed). */
 async function switchServer(cleanUrl: string, resetAuth: boolean): Promise<void> {
+  switchingServer = true;
+  try {
+    await doSwitchServer(cleanUrl, resetAuth);
+  } finally {
+    switchingServer = false;
+  }
+}
+
+async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<void> {
+  daemon.log(`Switching server: ${config?.serverUrl ?? "?"} -> ${cleanUrl}${resetAuth ? " (sign in again)" : ""}`);
   const switchingToEmbedded = isSameLocalOrigin(cleanUrl, localServer.embedded.url());
   if (switchingToEmbedded) {
     void mobileConnect.startIfEnabled(cleanUrl).catch(() => {});
@@ -2196,6 +2210,12 @@ if (!app.requestSingleInstanceLock()) {
     setupUpdater();
     void startNotificationFeedPoller();
     void startActiveAppTracker();
+    // Signed in means a daemon runs against this server. A switch between 单机模式 and the server could leave
+    // none (killed old daemon's pid file, a start that saw it still alive) or one still on the old server.
+    setInterval(() => {
+      if (quitting || switchingServer || !config?.token) return;
+      void daemon.ensure(config.serverUrl).catch(() => {});
+    }, DAEMON_WATCHDOG_MS);
   });
 
 }

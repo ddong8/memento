@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 80（✅ 80 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 81（✅ 81 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L637 |
-| 4. 状态归属 | L639-L689 |
-| 自动核对 (Auto Check) | L692-L814 |
+| 3. 业务规则 | L130-L644 |
+| 4. 状态归属 | L646-L696 |
+| 自动核对 (Auto Check) | L699-L822 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -431,6 +431,13 @@
 - 代码: `apps/web/src/lib/api-client.ts#listProjects`
 - 测试: `packages/server/test/p1-batch1.test.ts#dashboard & hierarchy: owner sees all, viewer only sees own devices, merged machines resolve`
 
+### R-DAEMON-FOLLOWS-SERVER 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器
+- 来源: 用户 2026-12-03「从单机版切回服务器版，本机显示设备离线」
+- 说明: 单机模式和服务器之间切换时，旧守护进程 5 秒没停完会被强杀，pid 文件留下来，Windows 很快复用这个 pid，下次启动就误判「另一个采集进程在运行」而不启动；或者附着到的还是连着旧服务器的进程。现在：强杀后清掉属于它的 pid 文件；超过一分钟、又没有对应本机接口的 pid 文件视为残留并删除；应用每 20 秒检查一次，已登录但守护进程没在跑就启动，连的服务器和应用不一致就重启（切换中、退出中不动）。守护进程日志和切换记录写到 ~/.memento/logs/desktop-daemon.log（2MB 轮换），设备掉线时可远程查。
+- 代码: `apps/desktop/src/daemon-host.ts#DaemonHost`, `apps/desktop/src/main.ts#switchServer`
+- 测试: `apps/desktop/test/daemon-host.test.ts#ensure: starts a daemon a switch left stopped, and restarts one still on the old server`, `apps/desktop/test/daemon-host.test.ts#a pid file older than a minute naming a live non-daemon process is stale: removed, and the daemon starts`, `apps/desktop/test/daemon-host.test.ts#a daemon that doesn't stop in time is killed and its pid file cleared`
+- 要求: `daemon.ensure(config.serverUrl)` @ `apps/desktop/src/main.ts`
+
 ### R-DEVICE-LIVE-STATUS 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面
 - 来源: 用户 2026-12-03「单机版的第一次登录时显示设备离线」
 - 说明: 对话页原来只在打开时读一次设备列表；单机模式第一次登录后页面马上打开，守护进程这时才启动，页面就一直显示离线直到刷新。现在没有在线设备时每 5 秒、有在线设备后每 30 秒绕过缓存重读一次，回到窗口立即重读，窗口隐藏时不读，列表没变不重绘；守护进程启动时先发心跳再扫描工具，服务端立刻就知道设备在线。
@@ -693,7 +700,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 80（✅ 80 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 81（✅ 81 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -765,6 +772,7 @@
 | `R-CLIENT-VERSION-REAL` | 侧边栏显示客户端实际版本，不被服务端最新版本盖掉 | 1/1 | 1/1 | — | ✅ |
 | `R-APP-NAME` | 客户端名称不带 desktop 后缀 | 2/2 | — | 1/1 | ✅ |
 | `R-MOBILE-DEVICE-SCOPED` | 手机端切换设备只拉该设备的项目和对话 | 1/1 | 1/1 | — | ✅ |
+| `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 2/2 | 3/3 | 1/1 | ✅ |
 | `R-DEVICE-LIVE-STATUS` | 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面 | 3/3 | 2/2 | — | ✅ |
 | `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |

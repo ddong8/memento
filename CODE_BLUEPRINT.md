@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e297efc4` · Updated: `2026-12-03`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4d108086` · Updated: `2026-12-03`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `d822623d` (2026-12-03): fix(server): 已在某台设备上跑过的对话再选「自动」时留在原设备
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 80（✅ 80 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-AUTO-DEVICE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `R-ENT-DEVICE-POLICY`, `R-STANDALONE-PHONE-QR`, `R-MENU-KEEPALIVE`, `R-LLM-IN-PROFILE`
+- 最近改动 (Latest): `2bee9263` (2026-12-03): fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 81（✅ 81 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-APP-NAME`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `R-AUTO-DEVICE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -256,8 +256,8 @@ flowchart TD
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
 | apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 75 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-performance-guards.test.tsx`, `ask-reading-and-persona-rules.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 61 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 7 | `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts`, `mobile-connect.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 60 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 8 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 5 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `standalone-route.test.ts`, `webview-props.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 2 | `ask-stream.test.ts`, `task-events.test.ts` |
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `2bee9263` (2026-12-03): fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线
 - `d822623d` (2026-12-03): fix(server): 已在某台设备上跑过的对话再选「自动」时留在原设备
 - `a289bba9` (2026-12-03): fix(server): 对话设备为「自动」时由服务端挑选在线设备，修复单机模式发送后智能体无响应
 - `7865014e` (2026-12-03): chore(mobile): iOS 构建号升到 25（1.0.176 已传 TestFlight）
 - `833ac51e` (2026-12-03): feat(standalone): 单机模式手机配对二维码一步可达，手机登录页可直接扫码
 - `114c7551` (2026-11-29): chore(release): 发布 v1.0.175
-- `84bd30f2` (2026-11-29): feat(orchestrator,mcp,plans,daemon): 升级 AI 编排并发指挥与异常自愈、Plan 全量 ACP 切模型重试及 MCP 跨 Agent 安全互编排
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,13 +312,13 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 80（✅ 80 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 81（✅ 81 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `2bee9263` fix(ask,daemon): 单机模式第一次登录后对话页显示设备离线 → `F-BLUEPRINT`, `R-APP-NAME`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 - `a289bba9` fix(server): 对话设备为「自动」时由服务端挑选在线设备，修复单机模式发送后智能体无响应 → `R-APP-NAME`, `R-AUTO-DEVICE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
-- `833ac51e` feat(standalone): 单机模式手机配对二维码一步可达，手机登录页可直接扫码 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-LLM-IN-PROFILE`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

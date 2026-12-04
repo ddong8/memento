@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 96（✅ 96 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 97（✅ 97 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L743 |
-| 4. 状态归属 | L745-L795 |
-| 自动核对 (Auto Check) | L798-L936 |
+| 3. 业务规则 | L130-L750 |
+| 4. 状态归属 | L752-L802 |
+| 自动核对 (Auto Check) | L805-L944 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -544,6 +544,13 @@
 - 测试: `packages/server/test/session-history.test.ts#a copy synced half-way through is dropped whole when the run saves, the run's question and answer kept in order`, `packages/server/test/session-history.test.ts#waits: nothing is read or written until the run is over`
 - 要求: `if (await runningInConversation(convId)) return false;` @ `packages/server/src/services/session-timeline.ts`
 
+### R-RUN-STALL-ENDS 卡死的运行会被结束，停止按钮和灵动岛不会一直挂着
+- 来源: 用户 2026-12-04「按钮和灵动岛与真实回复状态不同步」；Python 版 ask_runs.STALL_SECONDS，TS 迁移丢了
+- 说明: 运行超过 15 分钟连心跳都没有（等设备时每 15 秒有一次心跳），就判为卡死：标失败、告诉所有读者（错误帧）、结束灵动岛、停掉设备上的任务，对话可以接新的提问。正常结束和卡死结束走同一个只执行一次的收尾。运行在等后台任务时状态写「后台运行中」，后台结果回来写「后台结果已返回，继续推理中...」，从不写「完成」。页面收到 cancelled（别处停止、同一对话有了新提问）立即结束按钮和灵动岛。
+- 代码: `packages/server/src/services/ask-runs.ts#checkStall`, `packages/server/src/services/ask-runs.ts#finalize`, `apps/web/src/app/ask/page.tsx`
+- 测试: `packages/server/test/ask-runs.test.ts#pings keep a quiet run alive; one silent past the stall limit is ended, said so, and the conversation is free`, `packages/server/test/ask-runs.test.ts#background work is said as such, never 完成; when it returns the run goes back to thinking`
+- 要求: `checkStall(nowS = nowSec()): boolean {` @ `packages/server/src/services/ask-runs.ts`; `evt.type === "cancelled"` @ `apps/web/src/app/ask/page.tsx`
+
 ### R-GZIP-UPLOAD 设备压缩上传的数据服务端解压后再读
 - 来源: 2026-12-04 移植 Python 测试时查出（Python 版有 middleware/gzip_request.py，TS 迁移丢了）
 - 说明: 守护进程 8KB 以上的上传用 gzip 压缩（日志切片约压到六分之一，入口上行约 400KB/s）。服务端在所有接口前解压：压缩体解压后交给接口，原文不动，解压后超过 64MB 回 413，不是 gzip 或数据被截断回 400。之前 TS 服务端不解压，压缩上传一律 422，守护进程退回原文、一小时内都发原文，压缩形同虚设。
@@ -799,7 +806,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 96（✅ 96 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 97（✅ 97 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -888,6 +895,7 @@
 | `R-PG-TIMESTAMPS` | 读数据库里的时间统一用 pgMs，不直接 Date.parse | 5/5 | 2/2 | 2/2 | ✅ |
 | `R-DEVICE-RECONNECT-WAIT` | 设备刚掉线（重启、升级）时，派给它的智能体任务等它重连再发 | 4/4 | 2/2 | 2/2 | ✅ |
 | `R-RUN-NOT-COPIED-MIDWAY` | 正在运行的回复不被会话同步提前存成「已完成」，结束后也不留半截副本 | 3/3 | 2/2 | 1/1 | ✅ |
+| `R-RUN-STALL-ENDS` | 卡死的运行会被结束，停止按钮和灵动岛不会一直挂着 | 3/3 | 2/2 | 2/2 | ✅ |
 | `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-BLUEPRINT-NEWEST` | 蓝图只来自设备上传，多份设备副本取代码最新的那份 | 2/2 | 1/1 | — | ✅ |

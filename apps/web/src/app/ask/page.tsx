@@ -3518,6 +3518,19 @@ function AskPageContent() {
             })
           );
         }
+      } else if (evt.type === "cancelled") {
+        // Stopped elsewhere (another device, a new question in this conversation): the button and the island end now,
+        // not after the reconnect loop asks the server (2026-12-04)
+        sawDone = true;
+        streamingRef.current = false;
+        setStreaming(false);
+        setIsReconnecting(false);
+        if (askCache) {
+          askCache.streaming = false;
+          askCache.activeRun = null;
+        }
+        postLiveActivity("end", { status: "cancelled", currentStep: "已停止" });
+        patchLast((x) => ({ ...x, created_at: x.created_at || new Date().toISOString() }), true);
       } else if (evt.type === "error") {
         sawDone = true;
         streamingRef.current = false;

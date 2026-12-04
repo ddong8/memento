@@ -12,7 +12,7 @@ import { normalizeUuid } from "../http";
 import { peekFollowups, popFollowups } from "./ask-followups";
 import { recordStoppedOrphans } from "./ask-store";
 import { cluster, PREFIX } from "./cluster";
-import { notifyUser, pushLiveActivityEvent } from "./notify";
+import { notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
 import { publishEvent } from "./sse";
 import { wsManager } from "./ws-manager";
 
@@ -29,6 +29,15 @@ const MIRROR_TTL_S = 1800;
 const RETAIN_AFTER_DONE_S = 600;
 const HANDOVER_TTL_S = 300;
 const IDLE_HEARTBEAT_MS = 15_000;
+/** A run that hasn't sent even a ping for this long is stuck (one waiting on a device pings every 15 s): it is ended.
+ * The Python server did this (ask_runs.STALL_SECONDS); without it a hung run stayed "running" for good, its stop
+ * button and Dynamic Island with it (2026-12-04). */
+export let STALL_SECONDS = 900;
+export const STALLED = "这次回答超过 15 分钟没有任何进展，已停止";
+/** For tests */
+export function setStallSeconds(v: number): void {
+  STALL_SECONDS = v;
+}
 const CLAIM_PREFIX = "askrun:";
 
 const K_CUR = `${PREFIX}askrun-cur:`;
@@ -114,6 +123,8 @@ export class AskRun {
   private stepCount = 1;
   private lastToolName: string | null = null;
   private doneResolve!: () => void;
+  private finalized = false;
+  private stallTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly deps: Deps,
@@ -241,6 +252,33 @@ export class AskRun {
       const kind = String(inner.kind ?? "");
       if (kind === "session" && typeof inner.session_id === "string" && inner.session_id) {
         this.checkpoint.session_id = inner.session_id;
+      } else if (kind === "background" && Array.isArray(inner.tasks)) {
+        // What the run still waits on: the reply is written, the agent's background work keeps it going. Said as
+        // such (never "完成") to the run list and the island (ask_runs.py in the Python server, 2026-12-04)
+        const tasks = (inner.tasks as unknown[]).filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object");
+        if (tasks.length) {
+          let desc = String(tasks[0]!.description || tasks[0]!.id || "").replace(/\n/g, " ").trim();
+          if (desc.length > 30) desc = `${desc.slice(0, 27)}...`;
+          this.stepType = "background";
+          this.lastToolName = "background";
+          this.currentStep = sanitizeLiveActivityStep(desc ? `后台运行中（${tasks.length}个）: ${desc}` : `后台任务运行中（${tasks.length} 个）`, "background", "update");
+        } else {
+          this.stepType = "thinking";
+          this.lastToolName = null;
+          this.currentStep = "后台结果已返回，继续推理中...";
+        }
+        this.lastIslandPushMs = Date.now();
+        void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "update", {
+          status: this.stepType === "background" ? "background" : "thinking",
+          currentStep: this.currentStep,
+          stepCount: this.stepCount,
+          toolName: this.lastToolName,
+          elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
+          title: this.title || this.question.slice(0, 40),
+          engine: this.executionMode || "AI",
+          deviceName: this.deviceName || "云端",
+          startedAtEpoch: this.startedAt,
+        });
       } else if (kind === "thinking") {
         this.stepType = "thinking";
         this.currentStep = "正在深度思考与推演...";
@@ -364,9 +402,12 @@ export class AskRun {
       startedAtEpoch: this.startedAt,
     });
 
+    this.stallTimer = setInterval(() => this.checkStall(), Math.min(60_000, Math.max(50, STALL_SECONDS * 250)));
+    this.stallTimer.unref?.();
     void (async () => {
       try {
         for await (const frame of factory(this.deps, user, this.abortController.signal)) {
+          if (this.finalized) break;
           if (this.abortController.signal.aborted && this.status === "handed_over") break;
           this.pushFrame(frame);
         }
@@ -384,46 +425,71 @@ export class AskRun {
           }
         }
       } finally {
-        this.finishedAt = nowSec();
-        if (this.status !== "handed_over") {
-          this.mirrorEnd();
-          publishEvent("ask_run_finished", this.summary() as unknown as Record<string, unknown>, this.userId);
-          // R-ISLAND-CLEANUP: always end Live Activity when run finishes/errors/cancels
-          const laStatus = this.status === "done" ? "done" : this.status === "cancelled" ? "cancelled" : "error";
-          const laStep = this.status === "done" ? "已完成" : this.status === "cancelled" ? "已停止" : "执行异常";
-          void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "end", {
-            status: laStatus,
-            currentStep: laStep,
-            stepCount: this.stepCount,
-            toolName: this.lastToolName,
-            elapsedSeconds: Math.max(0, Math.round(this.finishedAt - this.startedAt)),
-            title: this.title || this.question.slice(0, 40),
-            engine: this.executionMode || "AI",
-            deviceName: this.deviceName || "云端",
-            startedAtEpoch: this.startedAt,
-          });
-          if (this.status === "done" && this.finishedAt - this.startedAt >= 20) {
-            void notifyUser(
-              this.deps,
-              this.userId,
-              "task_done",
-              `${this.executionMode || "AI"} 回复完成`,
-              `${this.title || this.question.slice(0, 40)}`,
-              { url: `/ask?conversation=${this.conversationId}` },
-            );
-          }
-          // Process any queued followups automatically when done
-          if (this.status === "done") {
-            void this.registry.drainFollowupsIfAny(this.conversationId, this.userId);
-          } else if (this.status === "cancelled") {
-            void popFollowups(this.userId, this.conversationId);
-          }
-        }
-        this.notifyWaiters();
-        this.doneResolve();
-        this.registry.schedulePrune(this.runId);
+        this.finalize();
       }
     })();
+  }
+
+
+  /** The run's end, once: mirrored, announced, the island closed, readers released (the generator's own end, or
+   * the stall watchdog's when the generator never comes back). */
+  private finalize(): void {
+    if (this.finalized) return;
+    this.finalized = true;
+    if (this.stallTimer) clearInterval(this.stallTimer);
+    this.stallTimer = null;
+    this.finishedAt = nowSec();
+    if (this.status !== "handed_over") {
+      this.mirrorEnd();
+      publishEvent("ask_run_finished", this.summary() as unknown as Record<string, unknown>, this.userId);
+      // R-ISLAND-CLEANUP: always end Live Activity when run finishes/errors/cancels
+      const laStatus = this.status === "done" ? "done" : this.status === "cancelled" ? "cancelled" : "error";
+      const laStep = this.status === "done" ? "已完成" : this.status === "cancelled" ? "已停止" : "执行异常";
+      void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "end", {
+        status: laStatus,
+        currentStep: laStep,
+        stepCount: this.stepCount,
+        toolName: this.lastToolName,
+        elapsedSeconds: Math.max(0, Math.round(this.finishedAt - this.startedAt)),
+        title: this.title || this.question.slice(0, 40),
+        engine: this.executionMode || "AI",
+        deviceName: this.deviceName || "云端",
+        startedAtEpoch: this.startedAt,
+      });
+      if (this.status === "done" && this.finishedAt - this.startedAt >= 20) {
+        void notifyUser(
+          this.deps,
+          this.userId,
+          "task_done",
+          `${this.executionMode || "AI"} 回复完成`,
+          `${this.title || this.question.slice(0, 40)}`,
+          { url: `/ask?conversation=${this.conversationId}` },
+        );
+      }
+      // Process any queued followups automatically when done
+      if (this.status === "done") {
+        void this.registry.drainFollowupsIfAny(this.conversationId, this.userId);
+      } else if (this.status === "cancelled") {
+        void popFollowups(this.userId, this.conversationId);
+      }
+    }
+    this.notifyWaiters();
+    this.doneResolve();
+    this.registry.schedulePrune(this.runId);
+  }
+
+  /** Ends a run silent past STALL_SECONDS: failed, said so to its readers, and the generator told to stop. */
+  checkStall(nowS = nowSec()): boolean {
+    if (this.done || nowS - this.lastActiveAt <= STALL_SECONDS) return false;
+    this.status = "error";
+    this.error = STALLED;
+    this.pushFrame(`data: ${JSON.stringify({ type: "error", message: STALLED })}\n\n`);
+    this.stepType = "error";
+    this.currentStep = STALLED;
+    this.abortController.abort();
+    void this.registry.cancelConversationDeviceTasks(this.conversationId, this.userId).catch(() => {});
+    this.finalize();
+    return true;
   }
 
   async cancel(reason = "任务已被用户停止"): Promise<boolean> {

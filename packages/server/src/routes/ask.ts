@@ -12,7 +12,16 @@ import { addFollowup, peekFollowups, popFollowups, removeFollowup } from "../ser
 import { buildMessages, classifyContinuation } from "../services/ask-prompt";
 import { retrieveDocuments } from "../services/ask-retrieval";
 import { askRuns, type RunStreamFactory } from "../services/ask-runs";
-import { appendConversationTurns, getOrCreateConversation, inferConversationConfig, reconcileSessionDevice, resolveConcreteDeviceForConv } from "../services/ask-store";
+import {
+  appendConversationTurns,
+  getOrCreateConversation,
+  inferConversationConfig,
+  loadConversationTurns,
+  reconcileSessionDevice,
+  resolveConcreteDeviceForConv,
+  tailTurns,
+  turnCount,
+} from "../services/ask-store";
 import { directAgentStream, runResponse, SSE_HEADERS } from "../services/ask-stream";
 import { getAiProviders, streamChatCompletion } from "../services/ai-provider";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas } from "../services/device-reports";
@@ -453,32 +462,31 @@ askRoutes.post("/", async (c) => {
   };
 
   const reqConvId = typeof body.conversation_id === "string" ? body.conversation_id : null;
-  // Peek previous provider & turns BEFORE getOrCreateConversation merges reqConfig.execution_mode.
+  // Peek previous provider metadata BEFORE getOrCreateConversation merges reqConfig.execution_mode.
+  // Never pull the multi-MB `turns` JSONB column on this hot path unless actually needed.
   let prevExecutionMode: string | null = null;
   let prevProviderSessions: Record<string, string> = {};
   let prevRewoundAt: string | null = null;
+  let prevMessageCount = 0;
+  let prevConfigMode: string | null = null;
+  let prevConvFound = false;
   if (reqConvId) {
     try {
       const [prevRow] = await deps.db
-        .select({ config: askConversations.config, turns: askConversations.turns })
+        .select({ config: askConversations.config, messageCount: askConversations.messageCount })
         .from(askConversations)
         .where(eq(askConversations.id, reqConvId))
         .limit(1);
       if (prevRow) {
+        prevConvFound = true;
+        prevMessageCount = Number(prevRow.messageCount ?? 0);
         const pCfg = (prevRow.config && typeof prevRow.config === "object" ? prevRow.config : {}) as Record<string, unknown>;
-        const pTurns = Array.isArray(prevRow.turns) ? (prevRow.turns as Record<string, unknown>[]) : [];
-        let lastTurnMode: string | null = null;
-        for (let i = pTurns.length - 1; i >= 0; i--) {
-          const m = pTurns[i]?.execution_mode;
-          if (typeof m === "string" && m.trim()) {
-            lastTurnMode = m.trim().toLowerCase();
-            break;
-          }
+        if (typeof pCfg.last_execution_mode === "string" && pCfg.last_execution_mode.trim()) {
+          prevExecutionMode = pCfg.last_execution_mode.trim().toLowerCase();
         }
-        prevExecutionMode =
-          (typeof pCfg.last_execution_mode === "string" && pCfg.last_execution_mode.trim().toLowerCase()) ||
-          lastTurnMode ||
-          (typeof pCfg.execution_mode === "string" && pTurns.length > 0 ? pCfg.execution_mode.trim().toLowerCase() : null);
+        if (typeof pCfg.execution_mode === "string" && pCfg.execution_mode.trim()) {
+          prevConfigMode = pCfg.execution_mode.trim().toLowerCase();
+        }
         if (pCfg.provider_sessions && typeof pCfg.provider_sessions === "object" && !Array.isArray(pCfg.provider_sessions)) {
           prevProviderSessions = { ...(pCfg.provider_sessions as Record<string, string>) };
         }
@@ -500,9 +508,53 @@ askRoutes.post("/", async (c) => {
   });
   const convId = conv.id;
   const convTitle = conv.title;
-  const effCfg = inferConversationConfig(conv);
+  const convCfgObj = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
+  const hasKnownTurns = prevMessageCount > 0 || conv.messageCount > 0;
+  const needsLegacySample =
+    prevConvFound &&
+    !prevExecutionMode &&
+    (hasKnownTurns || Boolean(prevConfigMode && prevConfigMode !== executionMode));
+  const needsConfigSample =
+    prevConvFound &&
+    hasKnownTurns &&
+    (!convCfgObj.execution_mode || convCfgObj.execution_mode === "ai") &&
+    convCfgObj.session_id === undefined;
+
+  let sampledTail: Record<string, unknown>[] | null = null;
+  if (needsLegacySample || needsConfigSample) {
+    sampledTail = (await tailTurns(deps.db, convId, 6)) as unknown as Record<string, unknown>[];
+  }
+  if (!prevExecutionMode && prevConvFound) {
+    let lastTurnMode: string | null = null;
+    if (sampledTail) {
+      for (let i = sampledTail.length - 1; i >= 0; i--) {
+        const m = sampledTail[i]?.execution_mode;
+        if (typeof m === "string" && m.trim()) {
+          lastTurnMode = m.trim().toLowerCase();
+          break;
+        }
+      }
+    }
+    const hadTurns = hasKnownTurns || (sampledTail ? sampledTail.length > 0 : false);
+    prevExecutionMode = lastTurnMode || (prevConfigMode && hadTurns ? prevConfigMode : null);
+  }
+
+  const effCfg = inferConversationConfig(conv, sampledTail);
   const effMode = String(effCfg.execution_mode || executionMode || "ai").toLowerCase();
-  const existingTurns = Array.isArray(conv.turns) ? (conv.turns as HistoryTurn[]) : [];
+
+  let loadedTurns: HistoryTurn[] | null = Array.isArray(conv.turns) ? (conv.turns as HistoryTurn[]) : null;
+  const getTurns = async (): Promise<HistoryTurn[]> => {
+    if (loadedTurns !== null) return loadedTurns;
+    loadedTurns = (await loadConversationTurns(deps.db, convId)) as HistoryTurn[];
+    return loadedTurns;
+  };
+  const hasPriorTurns = async (): Promise<boolean> => {
+    if (hasKnownTurns) return true;
+    if (loadedTurns !== null) return loadedTurns.length > 0;
+    if (sampledTail !== null) return sampledTail.length > 0;
+    if (!prevConvFound) return false;
+    return (await turnCount(deps.db, convId)) > 0;
+  };
 
   // Extract live correction directives from user prompt
   const liveExtracted = extractLiveCorrectionRules(question);
@@ -534,23 +586,22 @@ askRoutes.post("/", async (c) => {
     const effEffort = chosen(body.effort, "effort");
     const effSourceDeviceId = effMode !== "shell" ? chosen(body.source_device_id, "source_device_id") : null;
 
-    const switchedProvider =
-      effMode !== "shell" &&
-      Boolean(prevExecutionMode) &&
-      prevExecutionMode !== effMode &&
-      existingTurns.length > 0;
-    const isRewoundContinuation = effMode !== "shell" && Boolean(prevRewoundAt) && existingTurns.length > 0;
+    const maySwitch = effMode !== "shell" && Boolean(prevExecutionMode) && prevExecutionMode !== effMode;
+    const mayRewind = effMode !== "shell" && Boolean(prevRewoundAt);
+    const priorExist = maySwitch || mayRewind ? await hasPriorTurns() : false;
+    const switchedProvider = maySwitch && priorExist;
+    const isRewoundContinuation = mayRewind && priorExist;
 
     let effSid = effMode === "shell" ? null : chosen(body.session_id, "session_id");
     let portableContext: string | null = null;
     if (isRewoundContinuation) {
       effSid = null;
-      portableContext = buildPortableHandoffContext(existingTurns, { toMode: effMode, rewound: true });
+      portableContext = buildPortableHandoffContext(await getTurns(), { toMode: effMode, rewound: true });
     } else if (switchedProvider) {
       // Never pass the previous provider's incompatible session_id to a different provider;
       // reuse this provider's own stored session_id if returning, and carry budgeted portable context.
       effSid = sessionId && sessionId !== effCfg.session_id ? sessionId : prevProviderSessions[effMode] || null;
-      portableContext = buildPortableHandoffContext(existingTurns, { fromMode: prevExecutionMode, toMode: effMode });
+      portableContext = buildPortableHandoffContext(await getTurns(), { fromMode: prevExecutionMode, toMode: effMode });
     }
 
     if (effMode !== "shell" && effSid) {
@@ -638,7 +689,7 @@ askRoutes.post("/", async (c) => {
   }
 
   // Mode 2: Multi-tool AI Orchestrator (default "ai" or "agent")
-  const turns = Array.isArray(conv.turns) ? (conv.turns as HistoryTurn[]) : [];
+  const turns = await getTurns();
   if (effMode === "ai" || effMode === "agent" || body.use_agent !== false) {
     const factory: RunStreamFactory = async function* (runDeps, runUser, signal) {
       const started = Date.now();

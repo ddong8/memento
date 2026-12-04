@@ -952,41 +952,16 @@ export async function getProjectConversationsData(
   const shownByDoc = new Map<string, number>();
 
   if (neededIds.length) {
-    const msgConds: SQL[] = [
-      inArray(conversationMessages.documentId, neededIds),
-      inArray(conversationMessages.role, ["user", "assistant"]),
-      notLike(conversationMessages.content, "[Result]%"),
-      notLike(conversationMessages.content, "[Tool:%"),
-    ];
-    if (asOfIso) msgConds.push(or(isNull(conversationMessages.timestamp), lte(conversationMessages.timestamp, asOfIso))!);
-
-    const rows = await db
-      .select({
-        documentId: conversationMessages.documentId,
-        role: conversationMessages.role,
-        content: conversationMessages.content,
-        messageType: conversationMessages.messageType,
-        timestamp: conversationMessages.timestamp,
-        lineNumber: conversationMessages.lineNumber,
-        metadata: conversationMessages.metadata,
-      })
-      .from(conversationMessages)
-      .where(and(...msgConds));
-
-    rows.sort((a, b) => {
-      const cmp = a.documentId < b.documentId ? -1 : a.documentId > b.documentId ? 1 : (a.lineNumber ?? 0) - (b.lineNumber ?? 0);
-      return order === "desc" ? -cmp : cmp;
-    });
-
-    for (const r of rows) {
+    const pushRow = (r: {
+      documentId: string;
+      role: string | null;
+      content: string | null;
+      messageType: string | null;
+      timestamp: string | Date | null;
+      metadata: unknown;
+    }) => {
       const content = r.content || "";
-      if (r.role === "user" && (content.startsWith("[Result]") || content.startsWith("[Tool:") || content.startsWith('{"tool_use_id"'))) {
-        continue;
-      }
-      if (r.role === "assistant" && (content.startsWith("[Tool:") || content.startsWith("[Result]"))) continue;
-      shownByDoc.set(r.documentId, (shownByDoc.get(r.documentId) ?? 0) + 1);
       const list = msgsByDoc.get(r.documentId) ?? [];
-      if (maxMessagesPerSession > 0 && list.length >= Math.max(maxMessagesPerSession * 5, 50)) continue;
       const meta = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<string, unknown>;
       list.push({
         role: r.role,
@@ -995,12 +970,123 @@ export async function getProjectConversationsData(
         tool_name: typeof meta.tool_name === "string" ? meta.tool_name : "",
         tool_input: typeof meta.tool_input === "string" ? meta.tool_input : "",
         raw_type: r.messageType || "",
-        timestamp: pgToIso(r.timestamp),
+        timestamp: pgToIso(r.timestamp instanceof Date ? r.timestamp.toISOString() : r.timestamp),
       });
       msgsByDoc.set(r.documentId, list);
-    }
-    if (order === "desc") {
-      for (const list of msgsByDoc.values()) list.reverse();
+    };
+
+    if (maxMessagesPerSession > 0) {
+      // Slice per-document in PostgreSQL via LATERAL + idx_conv_msg_doc_dialogue instead of shipping every row of
+      // multi-thousand-message sessions into Node. Fetch cap+1 to know which docs actually need an exact count query.
+      const perDocCap = Math.max(maxMessagesPerSession * 5, 50);
+      const idsLit = `{${neededIds.join(",")}}`;
+      const asOfFilter = asOfIso
+        ? sql`AND (cm.timestamp IS NULL OR cm.timestamp <= ${asOfIso}::timestamptz)`
+        : sql``;
+      const orderDir = order === "desc" ? sql.raw("DESC") : sql.raw("ASC");
+
+      const lateralRows = (await db.execute(sql`
+        SELECT m.document_id, m.role, m.content, m.message_type, m.timestamp, m.line_number, m.metadata
+        FROM unnest(${idsLit}::uuid[]) AS doc(id)
+        CROSS JOIN LATERAL (
+          SELECT cm.document_id, cm.role, cm.content, cm.message_type, cm.timestamp, cm.line_number, cm.metadata
+          FROM conversation_messages cm
+          WHERE cm.document_id = doc.id
+            AND cm.role IN ('user', 'assistant')
+            AND cm.content NOT LIKE '[Result]%'
+            AND cm.content NOT LIKE '[Tool:%'
+            AND NOT (cm.role = 'user' AND cm.content LIKE '{"tool_use_id"%')
+            ${asOfFilter}
+          ORDER BY cm.line_number ${orderDir}
+          LIMIT ${perDocCap + 1}
+        ) m
+      `)) as unknown as {
+        document_id: string;
+        role: string | null;
+        content: string | null;
+        message_type: string | null;
+        timestamp: string | Date | null;
+        line_number: number;
+        metadata: unknown;
+      }[];
+
+      const truncatedDocIds: string[] = [];
+      for (const r of lateralRows) {
+        const docId = String(r.document_id);
+        const list = msgsByDoc.get(docId) ?? [];
+        if (list.length >= perDocCap) {
+          if (!truncatedDocIds.includes(docId)) truncatedDocIds.push(docId);
+          continue;
+        }
+        pushRow({
+          documentId: docId,
+          role: r.role,
+          content: r.content,
+          messageType: r.message_type,
+          timestamp: r.timestamp,
+          metadata: r.metadata,
+        });
+      }
+      for (const docId of neededIds) {
+        if (!truncatedDocIds.includes(docId)) {
+          shownByDoc.set(docId, (msgsByDoc.get(docId) ?? []).length);
+        }
+      }
+      if (truncatedDocIds.length) {
+        const truncLit = `{${truncatedDocIds.join(",")}}`;
+        const cntRows = (await db.execute(sql`
+          SELECT cm.document_id, count(*)::int AS cnt
+          FROM conversation_messages cm
+          WHERE cm.document_id = ANY(${truncLit}::uuid[])
+            AND cm.role IN ('user', 'assistant')
+            AND cm.content NOT LIKE '[Result]%'
+            AND cm.content NOT LIKE '[Tool:%'
+            AND NOT (cm.role = 'user' AND cm.content LIKE '{"tool_use_id"%')
+            ${asOfFilter}
+          GROUP BY cm.document_id
+        `)) as unknown as { document_id: string; cnt: number }[];
+        for (const cr of cntRows) {
+          shownByDoc.set(String(cr.document_id), Number(cr.cnt ?? 0));
+        }
+      }
+      if (order === "desc") {
+        for (const list of msgsByDoc.values()) list.reverse();
+      }
+    } else {
+      const msgConds: SQL[] = [
+        inArray(conversationMessages.documentId, neededIds),
+        inArray(conversationMessages.role, ["user", "assistant"]),
+        notLike(conversationMessages.content, "[Result]%"),
+        notLike(conversationMessages.content, "[Tool:%"),
+        sql`NOT (${conversationMessages.role} = 'user' AND ${conversationMessages.content} LIKE '{"tool_use_id"%')`,
+      ];
+      if (asOfIso) msgConds.push(or(isNull(conversationMessages.timestamp), lte(conversationMessages.timestamp, asOfIso))!);
+
+      const rows = await db
+        .select({
+          documentId: conversationMessages.documentId,
+          role: conversationMessages.role,
+          content: conversationMessages.content,
+          messageType: conversationMessages.messageType,
+          timestamp: conversationMessages.timestamp,
+          lineNumber: conversationMessages.lineNumber,
+          metadata: conversationMessages.metadata,
+        })
+        .from(conversationMessages)
+        .where(and(...msgConds));
+
+      rows.sort((a, b) => {
+        const cmp = a.documentId < b.documentId ? -1 : a.documentId > b.documentId ? 1 : (a.lineNumber ?? 0) - (b.lineNumber ?? 0);
+        return order === "desc" ? -cmp : cmp;
+      });
+
+      for (const r of rows) {
+        shownByDoc.set(r.documentId, (shownByDoc.get(r.documentId) ?? 0) + 1);
+        pushRow(r);
+      }
+      if (order === "desc") {
+        for (const list of msgsByDoc.values()) list.reverse();
+      }
     }
   }
 

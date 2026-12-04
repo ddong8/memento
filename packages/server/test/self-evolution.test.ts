@@ -38,7 +38,7 @@ describe("self-evolution upgrades", () => {
     const evalSrc = readFileSync(join(srcDir, "services/eval-service.ts"), "utf8");
     const learningSrc = readFileSync(join(srcDir, "services/learning-eval-service.ts"), "utf8");
 
-    expect(evalSrc).toContain("'\\\\s+'");
+    expect(evalSrc).toContain("translate(");
     expect(evalSrc).not.toContain("'\\s+'");
     expect(learningSrc).toContain("'^\\\\s*<'");
     expect(learningSrc).not.toContain("'^\\s*<'");

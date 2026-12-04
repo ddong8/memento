@@ -22,6 +22,32 @@ import { markUsageLimit } from "./agent-limits";
 
 export type AskConversationRow = typeof askConversations.$inferSelect;
 
+export const ASK_CONV_META_COLUMNS = {
+  id: askConversations.id,
+  userId: askConversations.userId,
+  title: askConversations.title,
+  messageCount: askConversations.messageCount,
+  deviceId: askConversations.deviceId,
+  cwd: askConversations.cwd,
+  config: askConversations.config,
+  createdAt: askConversations.createdAt,
+  updatedAt: askConversations.updatedAt,
+};
+
+export type AskConversationMeta = Pick<
+  AskConversationRow,
+  "id" | "userId" | "title" | "messageCount" | "deviceId" | "cwd" | "config" | "createdAt" | "updatedAt"
+> & { turns?: unknown };
+
+export async function loadConversationTurns(db: Db, convId: string): Promise<Record<string, unknown>[]> {
+  const [row] = await db
+    .select({ turns: askConversations.turns })
+    .from(askConversations)
+    .where(eq(askConversations.id, convId))
+    .limit(1);
+  return Array.isArray(row?.turns) ? (row.turns as Record<string, unknown>[]) : [];
+}
+
 const DEFAULT_TITLE = "新对话";
 
 export function storedTurnCount(conv: { messageCount?: number | null; turns?: unknown }): number {
@@ -475,8 +501,11 @@ export function inferConversationConfigDetail(
   return [cfg, inferred];
 }
 
-export function inferConversationConfig(conv: { deviceId?: string | null; cwd?: string | null; config?: unknown; turns?: unknown }): Record<string, unknown> {
-  return inferConversationConfigDetail(conv)[0];
+export function inferConversationConfig(
+  conv: { deviceId?: string | null; cwd?: string | null; config?: unknown; turns?: unknown },
+  sampleTurns?: unknown[] | null,
+): Record<string, unknown> {
+  return inferConversationConfigDetail(conv, sampleTurns)[0];
 }
 
 export async function resolveConcreteDeviceForConv(
@@ -522,15 +551,22 @@ export async function getOrCreateConversation(
     deviceId?: string | null;
     cwd?: string | null;
     config?: Record<string, unknown> | null;
+    includeTurns?: boolean;
   } = {},
-): Promise<AskConversationRow> {
+): Promise<AskConversationMeta> {
   const cid = normalizeUuid(opts.conversationId);
   if (cid) {
-    const [existing] = await db
-      .select()
-      .from(askConversations)
-      .where(and(eq(askConversations.id, cid), eq(askConversations.userId, user.id)))
-      .limit(1);
+    const [existing] = opts.includeTurns
+      ? await db
+          .select()
+          .from(askConversations)
+          .where(and(eq(askConversations.id, cid), eq(askConversations.userId, user.id)))
+          .limit(1)
+      : await db
+          .select(ASK_CONV_META_COLUMNS)
+          .from(askConversations)
+          .where(and(eq(askConversations.id, cid), eq(askConversations.userId, user.id)))
+          .limit(1);
     if (existing) {
       const nextCfg = {
         ...((existing.config && typeof existing.config === "object" ? existing.config : {}) as Record<string, unknown>),
@@ -541,7 +577,9 @@ export async function getOrCreateConversation(
       if (opts.cwd && opts.cwd !== existing.cwd) patch.cwd = opts.cwd.slice(0, 500);
       if (opts.config && Object.keys(opts.config).length) patch.config = withoutNul(nextCfg);
       if (Object.keys(patch).length) {
-        const [updated] = await db.update(askConversations).set(patch).where(eq(askConversations.id, existing.id)).returning();
+        const [updated] = opts.includeTurns
+          ? await db.update(askConversations).set(patch).where(eq(askConversations.id, existing.id)).returning()
+          : await db.update(askConversations).set(patch).where(eq(askConversations.id, existing.id)).returning(ASK_CONV_META_COLUMNS);
         return updated ?? existing;
       }
       return existing;
@@ -565,8 +603,8 @@ export async function getOrCreateConversation(
       createdAt: nowIso,
       updatedAt: nowIso,
     })
-    .returning();
-  return created!;
+    .returning(ASK_CONV_META_COLUMNS);
+  return { ...created!, turns: [] };
 }
 
 /**

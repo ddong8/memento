@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `63c08fee` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0fc77b3f` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `4b8ec186` (2026-12-04): test(server): Python 对照测试里读时钟的函数按录制时刻运行，不随当天时间漂移
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 105（✅ 105 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `S-RUN-STATE`, `F-CLIENT-UPGRADE`
+- 最近改动 (Latest): `6dd86f7c` (2026-12-04): fix(server,web): 实时额度面板如实标注离线与过期、刷新等待新上报并杜绝设备名子串误匹配
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 105（✅ 105 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-QUOTA`, `R-QUOTA-PER-MODEL`, `R-QUOTA-PANEL-TRUE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `S-QUOTA`, `T-RUN`, `F-ASK`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -264,15 +264,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (11 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (9 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (7 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
 - [`packages/server/test/ask-sync-perf.test.ts`](packages/server/test/ask-sync-perf.test.ts) (7 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
 - [`packages/server/test/session-history.test.ts`](packages/server/test/session-history.test.ts) (5 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (4 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (4 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `6dd86f7c` (2026-12-04): fix(server,web): 实时额度面板如实标注离线与过期、刷新等待新上报并杜绝设备名子串误匹配
 - `4b8ec186` (2026-12-04): test(server): Python 对照测试里读时钟的函数按录制时刻运行，不随当天时间漂移
 - `e4e8050b` (2026-12-04): fix(server): 跨副本查看运行不再卡住 Redis，补回对话认领
 - `22adf7cb` (2026-12-04): fix(daemon,server,web): 识别 Claude 5 小时额度用完、Windows 命令按写法选解释器、子进程默认 UTF-8、正文媒体不嵌在段落里
 - `2f2061a0` (2026-12-04): fix(server): 审查 96ce0f38：已解除关联的设备不参与自动合并，内联图片限大小
 - `96ce0f38` (2026-12-04): fix(server): 修复对话图片存储签名、提问预检与跨设备续接、重复设备合并及权限规范化并补齐测试
-- `58e20a3e` (2026-12-04): test(server): 移植设备登录、蓝图避坑、后台记忆、项目待办、预览终端、插件鉴权与解析器测试
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,9 +317,9 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `6dd86f7c` fix(server,web): 实时额度面板如实标注离线与过期、刷新等待新上报并杜绝设备名子串误匹配 → `T-QUOTA`, `R-QUOTA-PER-MODEL`, `R-QUOTA-PANEL-TRUE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `S-QUOTA`
 - `e4e8050b` fix(server): 跨副本查看运行不再卡住 Redis，补回对话认领 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `S-RUN-STATE`
 - `22adf7cb` fix(daemon,server,web): 识别 Claude 5 小时额度用完、Windows 命令按写法选解释器、子进程默认 UTF-8、正文媒体不嵌在 → `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-NO-RETRY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-THINKING-FULL`, `S-CLIENT-VERSION`
-- `2f2061a0` fix(server): 审查 96ce0f38：已解除关联的设备不参与自动合并，内联图片限大小 → `T-DEVICE`, `R-TURN-SLIM`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

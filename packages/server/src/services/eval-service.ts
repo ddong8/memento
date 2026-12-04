@@ -204,9 +204,25 @@ async function questionsFor(
   return out;
 }
 
-async function answerStillThere(db: Db, docId: string, category: string, content: string | null, evidence: string): Promise<boolean> {
+const WS_CHARS = " \t\r\n\f\v\u00a0\u3000";
+const WS_SPLIT_RE = /[\s\u00a0\u3000]+/;
+
+/** Longest non-whitespace verbatim chunk (>=4 chars) escaped for SQL ILIKE pre-filtering before full normalize. */
+export function evidenceAnchor(evidence: string): string | null {
+  const tokens = (evidence || "").trim().split(WS_SPLIT_RE).filter(Boolean);
+  let longest = "";
+  for (const tok of tokens) {
+    if (tok.length > longest.length) longest = tok;
+  }
+  if (longest.length < 4) return null;
+  return `%${longest.replace(/[\\%_]/g, "\\$&")}%`;
+}
+
+export async function answerStillThere(db: Db, docId: string, category: string, content: string | null, evidence: string): Promise<boolean> {
   const e = norm(evidence);
   if (category !== "conversation") return norm(content || "").includes(e);
+  const anchor = evidenceAnchor(evidence);
+  const anchorClause = anchor ? sql`AND content ILIKE ${anchor} ESCAPE '\\'` : sql``;
   const rows = (await db.execute(sql`
     SELECT 1 FROM conversation_messages
     WHERE document_id = ${docId}::uuid
@@ -214,30 +230,60 @@ async function answerStillThere(db: Db, docId: string, category: string, content
       AND content NOT LIKE '[Result]%'
       AND content NOT LIKE '[Tool:%'
       AND timestamp IS NOT NULL
-      AND strpos(lower(regexp_replace(content, '\\s+', '', 'g')), ${e}) > 0
+      AND length(content) >= ${e.length}
+      ${anchorClause}
+      AND strpos(lower(translate(content, ${WS_CHARS}, '')), ${e}) > 0
     LIMIT 1
   `)) as unknown as unknown[];
   return rows.length > 0;
 }
 
-async function holdersOf(db: Db, docIds: string[], evidence: string): Promise<Set<string>> {
+export async function holdersOf(db: Db, docIds: string[], evidence: string): Promise<Set<string>> {
   const e = norm(evidence || "");
   if (!docIds.length || e.length < MIN_EVIDENCE) return new Set();
-  const idList = sql.join(docIds.map((id) => sql`${id}::uuid`), sql`, `);
-  const rows = (await db.execute(sql`
-    SELECT id AS doc_id FROM documents
-    WHERE id IN (${idList}) AND category != 'conversation'
-      AND strpos(lower(regexp_replace(coalesce(content, ''), '\\s+', '', 'g')), ${e}) > 0
-    UNION
-    SELECT document_id AS doc_id FROM conversation_messages
-    WHERE document_id IN (${idList})
-      AND role IN ('user', 'assistant')
-      AND content NOT LIKE '[Result]%'
-      AND content NOT LIKE '[Tool:%'
-      AND timestamp IS NOT NULL
-      AND strpos(lower(regexp_replace(content, '\\s+', '', 'g')), ${e}) > 0
-  `)) as unknown as { doc_id: string }[];
-  return new Set(rows.map((r) => String(r.doc_id)));
+  const uniqueIds = [...new Set(docIds)];
+  const idsLit = `{${uniqueIds.join(",")}}`;
+  const anchor = evidenceAnchor(evidence);
+  const docAnchorClause = anchor ? sql`AND coalesce(content, '') ILIKE ${anchor} ESCAPE '\\'` : sql``;
+  const cmAnchorClause = anchor ? sql`AND cm.content ILIKE ${anchor} ESCAPE '\\'` : sql``;
+
+  const docRows = (await db.execute(sql`
+    SELECT id, category,
+      (category != 'conversation'
+        AND length(coalesce(content, '')) >= ${e.length}
+        ${docAnchorClause}
+        AND strpos(lower(translate(coalesce(content, ''), ${WS_CHARS}, '')), ${e}) > 0) AS hit
+    FROM documents
+    WHERE id = ANY(${idsLit}::uuid[])
+  `)) as unknown as { id: string; category: string; hit: boolean }[];
+
+  const matched = new Set<string>();
+  const convIds: string[] = [];
+  for (const r of docRows) {
+    if (r.hit) matched.add(String(r.id));
+    else if (r.category === "conversation") convIds.push(String(r.id));
+  }
+
+  if (convIds.length) {
+    const convLit = `{${convIds.join(",")}}`;
+    const msgRows = (await db.execute(sql`
+      SELECT d.id AS doc_id
+      FROM unnest(${convLit}::uuid[]) AS d(id)
+      WHERE EXISTS (
+        SELECT 1 FROM conversation_messages cm
+        WHERE cm.document_id = d.id
+          AND cm.role IN ('user', 'assistant')
+          AND cm.content NOT LIKE '[Result]%'
+          AND cm.content NOT LIKE '[Tool:%'
+          AND cm.timestamp IS NOT NULL
+          AND length(cm.content) >= ${e.length}
+          ${cmAnchorClause}
+          AND strpos(lower(translate(cm.content, ${WS_CHARS}, '')), ${e}) > 0
+      )
+    `)) as unknown as { doc_id: string }[];
+    for (const r of msgRows) matched.add(String(r.doc_id));
+  }
+  return matched;
 }
 
 export async function buildSet(

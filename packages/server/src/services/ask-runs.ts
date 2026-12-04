@@ -49,6 +49,7 @@ const K_FRAMES = `${PREFIX}askrun-frames:`;
 const K_USER = `${PREFIX}askrun-user:`;
 const K_REQ = `${PREFIX}askrun-req:`;
 const K_HANDOVER = `${PREFIX}askrun-handover:`;
+const HANDING_OVER_STEP = "服务更新中，正在交给新的服务副本继续…";
 const K_HANDOVERS = `${PREFIX}askrun-handovers`;
 const CH_HANDOVER = `${PREFIX}askrun-handover`;
 
@@ -211,10 +212,13 @@ export class AskRun {
       started_at: this.startedAt,
       finished_at: this.finishedAt,
       elapsed_seconds: elapsed,
-      done: this.done,
+      // Handed over at a release: still going, on the replica that adopts it. Saying "done" here made the page show
+      // the run as finished, then flip back to running once it was adopted ("本来是已经完成的状态，突然就变成任务在
+      // 运行中", 2026-12-04)
+      done: this.status !== "running" && this.status !== "handed_over",
       cancelled: this.status === "cancelled",
       failed: this.status === "error",
-      current_step: this.currentStep,
+      current_step: this.status === "handed_over" ? HANDING_OVER_STEP : this.currentStep,
       step_type: this.stepType,
       tool_name: this.lastToolName,
       step_count: this.stepCount,
@@ -592,6 +596,11 @@ export class RemoteRun {
     return Boolean(this.summaryData.done);
   }
 
+  markHandingOver(): void {
+    this.summaryData.done = false;
+    this.summaryData.current_step = HANDING_OVER_STEP;
+  }
+
   markLost(): void {
     this.lost = true;
     this.summaryData.done = true;
@@ -740,7 +749,10 @@ export class AskRunRegistry {
       if (!meta || !meta.summary || !meta.user_id) return null;
       const remote = new RemoteRun(runId, meta);
       if (!remote.done && !(await this.isRemoteAlive(remote))) {
-        remote.markLost();
+        // Its replica is gone at a release and the run waits to be adopted: not lost (it was marked failed and
+        // finished here, until a replica took it a few seconds later)
+        if (await r.exists(K_HANDOVER + runId)) remote.markHandingOver();
+        else remote.markLost();
       }
       return remote;
     } catch {
@@ -825,7 +837,8 @@ export class AskRunRegistry {
     if (r) {
       try {
         const curId = await r.get(K_CUR + convId);
-        if (curId && curId !== local?.runId) {
+        // A run this replica handed over is the adopting replica's now, under the same id
+        if (curId && (curId !== local?.runId || local.status === "handed_over")) {
           const remote = await this.readRemoteMeta(curId);
           if (remote) return remote;
         }

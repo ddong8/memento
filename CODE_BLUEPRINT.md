@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `68b80551` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `81120c39` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `68b80551` (2026-12-04): fix(server): fetch_url 和推送的地址检查合并到文档代理那份，堵住 IPv6 方括号与内嵌 IPv4 绕过
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 104（✅ 104 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PUSH-PUBLIC-ONLY`, `R-BIZ-AUTO`, `R-ONCE-GUARDS-WITHOUT-REDIS`
+- 最近改动 (Latest): `81120c39` (2026-12-04): fix(server): 仅查资料模式拒绝模型硬调设备工具，长任务压缩上下文按整轮丢弃
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 104（✅ 104 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-DEVICE-RECONNECT-WAIT`, `R-ASK-ONLY-NO-DEVICE`, `R-PUSH-PUBLIC-ONLY`, `R-BIZ-AUTO`, `R-ONCE-GUARDS-WITHOUT-REDIS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -263,14 +263,14 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
+- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (10 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
-- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (9 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (7 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
-- [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (6 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/test/ask-sync-perf.test.ts`](packages/server/test/ask-sync-perf.test.ts) (6 commits)
+- [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (5 commits)
 - [`apps/web/src/components/server/ServerSwitchModal.tsx`](apps/web/src/components/server/ServerSwitchModal.tsx) (5 commits)
 - [`packages/server/test/session-history.test.ts`](packages/server/test/session-history.test.ts) (5 commits)
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `81120c39` (2026-12-04): fix(server): 仅查资料模式拒绝模型硬调设备工具，长任务压缩上下文按整轮丢弃
 - `68b80551` (2026-12-04): fix(server): fetch_url 和推送的地址检查合并到文档代理那份，堵住 IPv6 方括号与内嵌 IPv4 绕过
 - `e9699b56` (2026-12-04): fix(server): 没有 Redis 时晨报、离线提醒、业务蓝图自动生成不再每分钟重复
 - `32ed25e5` (2026-12-04): test(server): 移植多副本协调测试（跨副本调用、消息顺序、归属与认领、锁与租约、有序写、无 Redis 时本地）
 - `6cb2776c` (2026-12-04): test(server): 移植向量化流水线、会话归属项目、画像注入与设备状态、业务蓝图测试
 - `34ff2227` (2026-12-04): fix(server): 协作任务后台步骤出错时记日志，不再成为未处理的异常
-- `dfe53bb3` (2026-12-04): fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,9 +317,9 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `81120c39` fix(server): 仅查资料模式拒绝模型硬调设备工具，长任务压缩上下文按整轮丢弃 → `R-DEVICE-RECONNECT-WAIT`, `R-ASK-ONLY-NO-DEVICE`
 - `68b80551` fix(server): fetch_url 和推送的地址检查合并到文档代理那份，堵住 IPv6 方括号与内嵌 IPv4 绕过 → `R-PUSH-PUBLIC-ONLY`
 - `e9699b56` fix(server): 没有 Redis 时晨报、离线提醒、业务蓝图自动生成不再每分钟重复 → `R-BIZ-AUTO`, `R-ONCE-GUARDS-WITHOUT-REDIS`
-- `dfe53bb3` fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行 → `R-PUSH-PUBLIC-ONLY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

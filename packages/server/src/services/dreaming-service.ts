@@ -519,6 +519,12 @@ export async function runDreamingPipeline(
         touchedIds.push({ id, content: scenContent });
       }
       learnedScenariosCount++;
+      // Said in the journal, as the Python server did: the port learned the scenario without telling anyone (2026-12-04)
+      promotedDetails.push(`- 🧬 自主学习新兴心智场景【${reg.name} (${reg.id})】: 沉淀 ${(reg.defense_rules ?? []).length} 条避雷规则`);
+    }
+    if (learnedScenariosCount) {
+      remNotes += `\n- 🧠 场景自进化：提炼并注册 ${learnedScenariosCount} 个新兴业务心智场景。`;
+      deepNotes += `\n- 心智共鸣：已将 ${learnedScenariosCount} 个自主演化场景固化至 L3 Core Memory 并激活动态匹配。`;
     }
   } catch {
     /* non-blocking */

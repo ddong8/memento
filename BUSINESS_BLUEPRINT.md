@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L799 |
-| 4. 状态归属 | L801-L851 |
-| 自动核对 (Auto Check) | L854-L1000 |
+| 3. 业务规则 | L130-L800 |
+| 4. 状态归属 | L802-L852 |
+| 自动核对 (Auto Check) | L855-L1001 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -562,7 +562,8 @@
 - 来源: 用户 2026-12-04「按钮和灵动岛与真实回复状态不同步」（每次发版都会出现）
 - 说明: 旧副本退出时先把进行中的运行交接出去并发出通知，之后才关 Redis 和数据库（原来同时进行，通知可能发不出去）；每个副本每 15 秒扫一次待接手列表（滚动发版时新副本先启动，启动那一刻还没有可接手的），接手后页面、灵动岛看到的仍是运行中；过期没人接的从列表清掉，设备任务结束时其结果仍由恢复逻辑补进对话。
 - 代码: `packages/server/src/services/ask-runs.ts#adoptPendingHandovers`, `packages/server/src/services/ask-runs.ts#drain`, `packages/server/src/main.ts`
-- 测试: `packages/server/test/ask-runs-replicas.test.ts#a run handed over at a deploy that nobody took is picked up by the sweep; an expired one is cleared`
+- 交接期间（旧副本还在退出、或已退出而新副本还没接手）查运行状态仍是「运行中（服务更新中，正在交给新的服务副本继续）」，不会先显示成已完成、接手后又变回运行中（用户 2026-12-04「本来是已经完成的状态，突然就变成任务在运行中」）。
+- 测试: `packages/server/test/ask-runs-replicas.test.ts#a run handed over at a deploy that nobody took is picked up by the sweep; an expired one is cleared`, `packages/server/test/ask-runs-replicas.test.ts#while a run is being handed over at a release, it reads as still going, not finished`
 - 要求: `await askRuns.drain().catch(() => {});` @ `packages/server/src/main.ts`; `setInterval(() => void this.adoptPendingHandovers(), ADOPT_SWEEP_MS)` @ `packages/server/src/services/ask-runs.ts`
 
 ### R-PLAN-STEP-SURVIVES-RELEASE 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务
@@ -946,7 +947,7 @@
 | `R-RUN-NOT-COPIED-MIDWAY` | 正在运行的回复不被会话同步提前存成「已完成」，结束后也不留半截副本 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-RUN-STALL-ENDS` | 卡死的运行会被结束，停止按钮和灵动岛不会一直挂着 | 3/3 | 3/3 | 2/2 | ✅ |
 | `R-ORPHAN-TASK-TAKEOVER` | 新提问前先停掉同一对话里没人跟进的旧任务，并接着它的会话 | 3/3 | 2/2 | 1/1 | ✅ |
-| `R-HANDOVER-ADOPTED` | 发版时进行中的回答一定被别的副本接手，不会显示成已结束 | 3/3 | 1/1 | 2/2 | ✅ |
+| `R-HANDOVER-ADOPTED` | 发版时进行中的回答一定被别的副本接手，不会显示成已结束 | 3/3 | 2/2 | 2/2 | ✅ |
 | `R-PLAN-STEP-SURVIVES-RELEASE` | 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务 | 5/5 | 3/3 | 2/2 | ✅ |
 | `R-RELEASE-KEEPS-AGENTS-RUNNING` | 发版或服务重启不停掉设备上正在跑的智能体 | 4/4 | 1/1 | 3/3 | ✅ |
 | `R-PUSH-PUBLIC-ONLY` | 推送、抓取网页、文档代理只访问公网地址 | 5/5 | 3/3 | 2/2 | ✅ |

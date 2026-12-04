@@ -325,9 +325,9 @@ function normalizePlainMarkdownProse(text: string): string {
 function normalizeMarkdownContent(content: string, isStreaming = false): { content: string; hasMath: boolean } {
   if (!content) return { content: "", hasMath: false };
   // 保护主线程：若单篇文本超过 80,000 字符（~2000行），跳过昂贵的多次正则全量扫描，防止正则回溯锁死 JS 主线程；
-  // 线性 O(n) 公式识别仍在 200,000 字符内工作，让长文档中的 LaTeX 公式也能正常排版。
+  // 线性 O(n) 公式识别在 1,000,000 字符内保持可用，确保长篇数学/科研文档中的 LaTeX 公式也能正常排版。
   if (content.length > 80_000) {
-    if (content.length > 200_000) return { content, hasMath: false };
+    if (content.length > 1_000_000) return { content, hasMath: false };
     return prepareMarkdownWithMath(content, (s) => s, { isStreaming });
   }
 
@@ -472,16 +472,24 @@ export function loadRehypeExtras(): Promise<RehypeExtras> {
   return rehypeExtrasLoading;
 }
 
+const KATEX_MACROS: Record<string, string> = {
+  "\\mathbbm": "\\mathbb{#1}",
+  "\\argmax": "\\operatorname*{arg\\,max}",
+  "\\argmin": "\\operatorname*{arg\\,min}",
+};
+
 export function loadMathPlugins(): Promise<MathPlugins> {
   mathPluginsLoading ??= Promise.all([
     import("remark-math"),
     import("rehype-katex"),
+    import("katex/contrib/mhchem"),
     import("katex/dist/katex.min.css"),
   ]).then(
     ([remarkMathMod, rehypeKatexMod]) => {
       const katexTransformer = rehypeKatexMod.default({
         strict: "ignore",
         errorColor: "var(--aurora-danger, #DC2626)",
+        macros: KATEX_MACROS,
       });
       const katex = () => katexTransformer;
       mathPlugins = {
@@ -517,7 +525,12 @@ function useMathPlugins(needed: boolean): MathPlugins | null {
   useEffect(() => {
     if (!needed || loaded) return;
     let alive = true;
-    loadMathPlugins().then((m) => alive && setLoaded(m), () => {});
+    loadMathPlugins().then(
+      (m) => alive && setLoaded(m),
+      (err) => {
+        console.warn("[MarkdownViewer] failed to load LaTeX math plugins:", err);
+      }
+    );
     return () => {
       alive = false;
     };

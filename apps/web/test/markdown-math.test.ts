@@ -155,6 +155,52 @@ describe("MarkdownViewer LaTeX rendering", () => {
     expect(html).toContain('class="katex"');
   });
 
+  it("renders spaced inline math, digit-adjacent scientific notation, bare LaTeX environments, indented display math, table pipes, double-escaped delimiters, bare bracket display math, chemistry mhchem, and custom macros", async () => {
+    await loadMathPlugins();
+    await loadRehypeExtras();
+
+    // 1. Spaced inline math (`$ E = mc^2 $`, `$ \Delta E $`) while still keeping currency untouched
+    const spaced = renderMd("公式 $ E = mc^2 $ 与 $ \\Delta E $，单价 $100 到 $200。");
+    expect((spaced.match(/class="katex"/g) || []).length).toBe(2);
+    expect(spaced).toContain("$100 到 $200");
+    expect(spaced).not.toContain("katex-error");
+
+    // 2. Digit-adjacent scientific notation (`3$\sigma$`, `10$\mu$m`, `$sp^2$1`, `$\alpha$1`) without breaking currency ranges
+    const digitAdj = renderMd("阈值 3$\\sigma$、10$\\mu$m、2$\\pi$，碳原子 $sp^2$1 与 $\\alpha$1，区间 $100-$200。");
+    expect((digitAdj.match(/class="katex"/g) || []).length).toBe(5);
+    expect(digitAdj).toContain("$100-$200");
+    expect(digitAdj).not.toContain("katex-error");
+
+    // 3. Unescaped `|` and `\|` inside math in GFM Markdown table cells
+    const tablePipes = renderMd("| 指标 | 公式 |\n| --- | --- |\n| 条件概率 | $P(A | B)$ |\n| 范数 | $\\|x\\| + |y|$ |");
+    expect(tablePipes).toContain("<table");
+    expect((tablePipes.match(/class="katex"/g) || []).length).toBe(2);
+    expect(tablePipes).not.toContain("katex-error");
+
+    // 4. Bare LaTeX environments without `$$` (`\begin{equation}`, `\begin{align}`, `\begin{eqnarray}`)
+    const bareEnv = renderMd(
+      "\\begin{equation}\nE = mc^2\n\\end{equation}\n\n\\begin{align*}\na &= b + c \\\\\nd &= e + f\n\\end{align*}\n\n\\begin{eqnarray}\nx &=& 1\n\\end{eqnarray}",
+    );
+    expect((bareEnv.match(/class="katex-display"/g) || []).length).toBe(3);
+    expect(bareEnv).not.toContain("katex-error");
+
+    // 5. 4+ space indented display math & nested list display math never fall back to `<pre><code>`
+    const indented = renderMd("    $$E = mc^2$$\n\n1. 第一层\n   - 第二层：\n      $$\\Delta E_{\\text{gap}} > 0$$");
+    expect((indented.match(/class="katex-display"/g) || []).length).toBe(2);
+    expect(indented).not.toContain("<pre");
+
+    // 6. Double-escaped `\\( ... \\)` / `\\[ ... \\]` and standalone bare `[ \frac{...} ]`
+    const extraDelims = renderMd("行内 \\\\( 2x + 1 \\\\) 与 \\(dx\\)\n\n\\\\[ \\frac{a}{b} \\\\]\n\n[\n\\sum_{i=1}^n i = \\frac{n(n+1)}{2}\n]");
+    expect((extraDelims.match(/class="katex"/g) || []).length).toBe(4);
+    expect((extraDelims.match(/class="katex-display"/g) || []).length).toBe(2);
+    expect(extraDelims).not.toContain("katex-error");
+
+    // 7. Chemistry mhchem (`\ce`, `\pu`) and common ML/math macros (`\mathbbm`, `\argmax`, `\argmin`)
+    const chemAndMacros = renderMd("$\\ce{H2O + CO2 -> H2CO3}$，焓变 $\\pu{123 kJ/mol}$，指示函数 $\\mathbbm{1}_{x>0}$ 与 $\\argmax_u f(u)$");
+    expect((chemAndMacros.match(/class="katex"/g) || []).length).toBe(4);
+    expect(chemAndMacros).not.toContain("katex-error");
+  });
+
   it("keeps KaTeX display formulas horizontally scrollable on narrow mobile screens", () => {
     const css = readFileSync(join(__dirname, "../src/app/globals.css"), "utf8");
     expect(css).toContain(".prose .katex-display");

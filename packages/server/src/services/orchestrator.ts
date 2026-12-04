@@ -9,7 +9,7 @@ import type { Deps } from "../context";
 import { withoutNul } from "../db/client";
 import { deviceTasks, machines } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
-import { pgToIso } from "../pytime";
+import { pgToIso, pgMs } from "../pytime";
 import { analyzeContinuation, deviceContextSection, followUpPrompt } from "./ask-prompt";
 import { cleanSessionId, deviceOs } from "./agent-ids";
 import { buildRecoveryHandoff, classifyAgentFailure, extractWorktreeFromEvents, findWaitingQuestion, markUsageLimit } from "./agent-limits";
@@ -250,7 +250,7 @@ export async function listUserDevices(deps: Deps, user: UserRow, queryHint = "")
   const rawList = rows.map((m) => {
     const devKey = m.collectorTokenHash || m.name;
     const wsConnected = onlineIds.has(m.collectorTokenHash) || onlineIds.has(m.name) || onlineIds.has(m.id);
-    const hbMs = m.lastHeartbeat ? Date.parse(m.lastHeartbeat) : Number.NaN;
+    const hbMs = pgMs(m.lastHeartbeat) ?? Number.NaN;
     const online = wsConnected || (Number.isFinite(hbMs) && nowMs - hbMs <= HEARTBEAT_WRITE_EVERY_MS * 3);
     const caps = getCachedDeviceCapabilities(m.collectorTokenHash, null, user, settings) ?? getCachedDeviceCapabilities(m.name, null, user, settings) ?? null;
     return {

@@ -7,7 +7,7 @@ import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { conversationMessages, documents } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
-import { pgToIso } from "../pytime";
+import { pgToIso, pgMs } from "../pytime";
 import { callPlainChat, getAiProviders } from "./ai-provider";
 import { resumeCost, sessionActivity } from "./claude-session";
 import { parseConversation } from "./conversation-parser";
@@ -141,9 +141,8 @@ function clipHeadTail(text: string, limit: number): string {
 }
 
 function stampUtc8(ts: string | null | undefined): string {
-  if (!ts) return "";
-  const t = Date.parse(ts);
-  if (Number.isNaN(t)) return "";
+  const t = pgMs(ts);
+  if (t === null) return "";
   const d = new Date(t + 8 * 3600_000);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;

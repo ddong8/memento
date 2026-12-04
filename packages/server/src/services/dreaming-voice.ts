@@ -1,4 +1,5 @@
 // User voice sanitization, batching & signal extraction for Dreaming & Learning (server/server/services/dreaming_voice.py).
+import { pgMs } from "../pytime";
 import { sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
@@ -116,7 +117,7 @@ export function planUserVoiceBatches(rows: VoiceRow[]): { batches: string[][]; s
     if (seen.has(low)) continue;
     seen.add(low);
     const tagged = row.source ? `[${row.source}] ${text}` : text;
-    const ts = row.timestamp ? Date.parse(row.timestamp.includes("T") ? row.timestamp : row.timestamp.replace(" ", "T")) : 0;
+    const ts = pgMs(row.timestamp) ?? 0;
     const item: [number, string] = [Number.isFinite(ts) ? ts : 0, tagged];
     if (CORRECTION_RE.test(text)) corrections.push(item);
     else others.push(item);

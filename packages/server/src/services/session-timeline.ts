@@ -8,7 +8,7 @@ import type { Redis } from "ioredis";
 import { cacheDeletePrefix } from "../cache";
 import { withoutNul, type Db } from "../db/client";
 import { askConversations, conversationMessages, documents, machines } from "../db/pulled/schema";
-import { pgToIso } from "../pytime";
+import { pgToIso, pgMs } from "../pytime";
 import { isJunkOrUuidTitle, stripInjectedContext } from "./ingest-service";
 import { cleanText, isCompactSummaryText } from "./session-compactor";
 import { slimOlderTurnsForStorage } from "./turn-slim";
@@ -269,9 +269,7 @@ function normKey(text: string): string {
 }
 
 function toMs(ts: string | null | undefined): number | null {
-  if (!ts) return null;
-  const n = Date.parse(ts);
-  return Number.isNaN(n) ? null : n;
+  return pgMs(ts);
 }
 
 function parseToolCall(content: string, meta: Record<string, unknown>, at: string | null): Record<string, unknown> {

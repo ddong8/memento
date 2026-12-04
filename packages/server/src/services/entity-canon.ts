@@ -1,4 +1,5 @@
 // Canonical knowledge-graph entity resolution, dedup & stale marking (server/server/services/entity_canon.py).
+import { pgMs } from "../pytime";
 import { and, asc, eq, isNull, notInArray, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
@@ -87,9 +88,7 @@ export interface MergePlan {
 }
 
 function tsOf(d: string | null | undefined): number {
-  if (!d) return Number.POSITIVE_INFINITY;
-  const t = Date.parse(d);
-  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+  return pgMs(d) ?? Number.POSITIVE_INFINITY;
 }
 
 export function planMerges(rows: EntityRow[], now = new Date()): MergePlan[] {

@@ -1,6 +1,7 @@
 // All 21 scheduled jobs (replacing Celery Beat + Celery Workers in server/server/tasks/celery_app.py).
 // Uses croner (Asia/Shanghai timezone) + cluster.holdLease so only one replica runs each tick,
 // and in single-process desktop mode (no Redis) runs locally without locks.
+import { pgMs } from "../pytime";
 import { randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
@@ -398,7 +399,7 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
   let closed = 0;
   const nowIso = new Date(nowMs).toISOString();
   for (const t of openTasks) {
-    const createdMs = Date.parse(t.createdAt.includes("T") ? t.createdAt : t.createdAt.replace(" ", "T"));
+    const createdMs = pgMs(t.createdAt) ?? nowMs;
     let reason: string | null = null;
     if (t.status === "queued" && nowMs - createdMs > openEndedMs) {
       reason = "设备一直没有领取这个任务（超过 24 小时），已由服务端结束";
@@ -406,7 +407,7 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
       reason = "后台任务超过 24 小时没有新的回报，已由服务端结束跟踪";
     } else if (t.status === "running") {
       const startedRaw = t.dispatchedAt || t.createdAt;
-      const startedMs = Date.parse(startedRaw.includes("T") ? startedRaw : startedRaw.replace(" ", "T"));
+      const startedMs = pgMs(startedRaw) ?? nowMs;
       const budgetMs = t.timeoutSeconds && t.timeoutSeconds > 0 ? t.timeoutSeconds * 1000 : openEndedMs;
       if (nowMs - startedMs > budgetMs + graceMs) {
         reason = "超过超时时间仍未收到设备回报（设备可能已离线或重启），已由服务端结束";
@@ -643,7 +644,7 @@ export async function runEvaluateRetrieval(deps: SchedulerDeps) {
       .orderBy(desc(evalRuns.createdAt))
       .limit(1);
     if (last?.createdAt) {
-      const ms = Date.parse(last.createdAt.includes("T") ? last.createdAt : last.createdAt.replace(" ", "T"));
+      const ms = pgMs(last.createdAt) ?? Number.NaN;
       if (Number.isFinite(ms) && nowMs - ms < EVAL_EVERY_MS) {
         out[user.id] = { skipped: "ran this week" };
         continue;

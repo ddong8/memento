@@ -1,5 +1,6 @@
 // 24/7 Proactive Pulse Service: advances missions, auto-generates business blueprints,
 // sends morning briefs, evening recaps and device offline alerts (server/server/services/pulse_service.py).
+import { pgMs } from "../pytime";
 import { and, asc, count, eq, gte, inArray, isNull, lt, ne, notLike, sql } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
@@ -37,8 +38,7 @@ async function activeMachines(deps: Deps, userId: string): Promise<MachineRow[]>
 
 function hbMs(m: MachineRow): number | null {
   if (!m.lastHeartbeat) return null;
-  const t = Date.parse(m.lastHeartbeat);
-  return Number.isNaN(t) ? null : t;
+  return pgMs(m.lastHeartbeat);
 }
 
 function isOnline(m: MachineRow, nowMs: number): boolean {

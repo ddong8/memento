@@ -1,5 +1,6 @@
 // Mind resonance: user context injected before an agent/ask works on a request
 // (server/server/services/mind_resonance_service.py).
+import { pgMs } from "../pytime";
 import { createHash, randomUUID } from "node:crypto";
 import zhCommonWords from "../data/zh-common-words.json";
 
@@ -555,7 +556,7 @@ async function fetchGraphEntities(
     const nowMs = Date.now();
     const affinity = (ent: typeof knowledgeEntities.$inferSelect) => {
       const base = score(`${ent.name} ${ent.summary || ""}`, rk) + 2 * score(ent.name, rk);
-      const tMs = Date.parse(ent.updatedAt || ent.createdAt || "");
+      const tMs = pgMs(ent.updatedAt || ent.createdAt) ?? Number.NaN;
       const temporal = Number.isFinite(tMs) ? 1 / (1 + Math.max(0, (nowMs - tMs) / 86_400_000) / 7) : 0.5;
       let decayed = base * (0.4 + 0.6 * temporal);
       if (targetProject) {

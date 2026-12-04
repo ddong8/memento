@@ -1,4 +1,5 @@
 // User Living Blueprint synthesizer (USER_BLUEPRINT.md) (server/server/services/user_blueprint_service.py).
+import { pgMs } from "../pytime";
 import { createHash } from "node:crypto";
 
 import { and, desc, eq, inArray, isNull, like, notInArray, sql } from "drizzle-orm";
@@ -243,7 +244,7 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
   const deviceList = machineRows
     .filter((m) => !m.mergedInto && !m.isArchived)
     .map((m) => {
-      const hb = m.lastHeartbeat ? Date.parse(m.lastHeartbeat.includes("T") ? m.lastHeartbeat : m.lastHeartbeat.replace(" ", "T")) : 0;
+      const hb = pgMs(m.lastHeartbeat) ?? 0;
       const os = deviceOs(m.name);
       return { name: m.name, platform: os ? (PLATFORM_LABELS[os] ?? "unknown") : "unknown", online: Boolean(hb && nowMs - hb < 180_000) };
     });
@@ -272,7 +273,7 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
       idToKey.set(r.id, k);
       const prev = projectMap.get(k) ?? { name: r.title.trim(), docs: 0, last: 0, path: "", pinned: false, blueprint: null, business: null, scoped: [] as string[] };
       prev.docs = Number(prev.docs) + Number(r.cnt || 0);
-      const lastMs = r.last ? Date.parse(String(r.last).includes("T") ? String(r.last) : String(r.last).replace(" ", "T")) : 0;
+      const lastMs = r.last ? (pgMs(String(r.last)) ?? 0) : 0;
       if (lastMs > Number(prev.last)) prev.last = lastMs;
       if (r.sourcePath && !prev.path) prev.path = r.sourcePath.trim();
       projectMap.set(k, prev);

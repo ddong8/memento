@@ -1,5 +1,6 @@
 // Which of several devices' copies of a project's code blueprint describes the newest code
 // (server/server/services/blueprint_pick.py).
+import { pgMs } from "../pytime";
 import { eq, like, or, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
@@ -39,9 +40,7 @@ export interface BlueprintCopy {
 
 function toMs(v: Date | string | null | undefined): number | null {
   if (!v) return null;
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.getTime();
-  const t = Date.parse(v);
-  return Number.isNaN(t) ? null : t;
+  return pgMs(v);
 }
 
 export function blueprintCopy(content: string | null | undefined, synced: Date | string | null | undefined): BlueprintCopy {

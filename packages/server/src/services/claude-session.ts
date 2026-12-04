@@ -1,4 +1,5 @@
 // Claude Code session context & resume-cost metadata (server/server/services/claude_session.py).
+import { pgMs } from "../pytime";
 import type { Settings } from "../config";
 
 export const CACHE_TTL_MINUTES = 60;
@@ -49,8 +50,8 @@ export function sessionActivity(content: string): Record<string, unknown> {
 
 function minutesSince(iso: unknown, nowMs: number): number | null {
   if (!iso || typeof iso !== "string") return null;
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return null;
+  const t = pgMs(iso);
+  if (t === null) return null;
   return Math.max(0, Math.floor((nowMs - t) / 60_000));
 }
 

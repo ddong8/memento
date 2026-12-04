@@ -10,7 +10,7 @@ import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { withoutNul } from "../db/client";
 import { todos } from "../db/pulled/schema";
-import { localDate, localMidnight, pgToIso, pyDateFromIso } from "../pytime";
+import { localDate, localMidnight, pgToIso, pyDateFromIso, pgMs } from "../pytime";
 import * as aiHealth from "./ai-health";
 import { callPlainChat } from "./ai-provider";
 import { fetchAskUserTurnsSince } from "./ask-store";
@@ -274,7 +274,7 @@ export async function learnTodos(
     if (!text) continue;
     if (LATER_RE.test(text) || (hasOpen && CLOSE_RE.test(text))) {
       seenTexts.add(text);
-      const ts = Date.parse(String(r.timestamp).includes("T") ? String(r.timestamp) : String(r.timestamp).replace(" ", "T"));
+      const ts = pgMs(r.timestamp ? String(r.timestamp) : null) ?? Number.NaN;
       found.push({ messageId: Number(r.id), text, saidAtMs: Number.isFinite(ts) ? ts : nowMs, docId: String(r.doc_id), project: r.project });
     }
   }
@@ -291,7 +291,7 @@ export async function learnTodos(
     if (Number.isFinite(uMs) && uMs > latestAskMs) latestAskMs = uMs;
   }
   for (const turn of askData.turns) {
-    const updMs = Date.parse(turn.updatedAt);
+    const updMs = pgMs(turn.updatedAt) ?? Number.NaN;
     const saidMs = turn.createdAt ? Date.parse(turn.createdAt.replace("Z", "+00:00")) : updMs;
     if (!Number.isFinite(saidMs) || saidMs <= safeAskSinceMs) continue;
     const text = cleanUserVoice(turn.content);

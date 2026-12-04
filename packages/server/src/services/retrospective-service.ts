@@ -10,7 +10,7 @@ import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { deviceTasks, documents, sessionReviews, skills, userMemories } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
-import { pgToIso } from "../pytime";
+import { pgToIso, pgMs } from "../pytime";
 import * as aiHealth from "./ai-health";
 import { callPlainChat } from "./ai-provider";
 import { safeJsonLoads } from "./dreaming-core";
@@ -623,7 +623,7 @@ export async function learnFromTasks(
   const blocks: string[] = [];
   for (const t of failed) {
     const finIso = t.finishedAt || t.createdAt;
-    const finMs = Date.parse(finIso.includes("T") ? finIso : finIso.replace(" ", "T"));
+    const finMs = pgMs(finIso) ?? Number.NaN;
     const afterEndIso = new Date((Number.isFinite(finMs) ? finMs : nowMs) + 60 * 60_000).toISOString();
     const [after] = await db
       .select()

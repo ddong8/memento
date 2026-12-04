@@ -8,7 +8,7 @@ import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { documents, evalCases, evalRuns } from "../db/pulled/schema";
-import { pgToIso } from "../pytime";
+import { pgToIso, pgMs } from "../pytime";
 import { callPlainChat } from "./ai-provider";
 import { hybridRank, RRF_K, TOP_K } from "./ask-retrieval";
 import { safeJsonLoads } from "./dreaming-core";
@@ -459,7 +459,7 @@ export function regression(runs: EvalRunRow[]): Record<string, unknown> | null {
 export async function evalSummary(db: Db, user: Pick<UserRow, "id">) {
   const runs = await recentRuns(db, user);
   const latest = runs[0] ?? null;
-  const latestMs = latest?.createdAt ? Date.parse(latest.createdAt.includes("T") ? latest.createdAt : latest.createdAt.replace(" ", "T")) : 0;
+  const latestMs = pgMs(latest?.createdAt) ?? 0;
   return {
     set_version: await currentVersion(db, user),
     latest: latest ? runOut(latest) : null,

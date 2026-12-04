@@ -10,7 +10,7 @@ export function pgToIso(value: string | null | undefined): string | null {
   const [, date, time, frac, tzh, tzm] = m;
   if (tzh && (tzh !== "+00" || (tzm && tzm !== "00"))) {
     // Not UTC text (a session that wasn't set to UTC): go through Date, losing only sub-millisecond digits
-    return utcIso(new Date(value.replace(" ", "T")), frac);
+    return utcIso(new Date(pgMs(value) ?? Number.NaN), frac);
   }
   const f = frac ? frac.padEnd(6, "0").slice(0, 6) : "";
   return `${date}T${time}${f && !/^0+$/.test(f) ? "." + f : ""}+00:00`;
@@ -20,6 +20,20 @@ function utcIso(d: Date, frac?: string): string {
   const ms = frac ? frac.padEnd(6, "0").slice(0, 6) : String(d.getUTCMilliseconds() * 1000).padStart(6, "0");
   const base = d.toISOString().slice(0, 19);
   return `${base}${/^0+$/.test(ms) ? "" : "." + ms}+00:00`;
+}
+
+/**
+ * Milliseconds of a timestamp as the database hands it back ("2026-12-03 10:00:00.123+00") or as ISO text; null when
+ * it can't be read. Date.parse alone answers NaN for Postgres text ("+00" with no minutes, a space for "T"), and NaN
+ * compares false with everything: close-stale-tasks never closed a task that way (found 2026-12-04).
+ */
+export function pgMs(value: string | Date | null | undefined): number | null {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.getTime();
+  const s = value.trim();
+  const norm = s.includes("T") ? s : s.replace(" ", "T");
+  const t = Date.parse(norm.replace(/([+-]\d{2})$/, "$1:00"));
+  return Number.isNaN(t) ? null : t;
 }
 
 /** The calendar date of a timestamptz in UTC+8 (the server's LOCAL_TZ, China has no DST): "2026-11-27". */

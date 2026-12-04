@@ -546,9 +546,9 @@
 
 ### R-RUN-STALL-ENDS 卡死的运行会被结束，停止按钮和灵动岛不会一直挂着
 - 来源: 用户 2026-12-04「按钮和灵动岛与真实回复状态不同步」；Python 版 ask_runs.STALL_SECONDS，TS 迁移丢了
-- 说明: 运行超过 15 分钟连心跳都没有（等设备时每 15 秒有一次心跳），就判为卡死：标失败、告诉所有读者（错误帧）、结束灵动岛、停掉设备上的任务，对话可以接新的提问。正常结束和卡死结束走同一个只执行一次的收尾。运行在等后台任务时状态写「后台运行中」，后台结果回来写「后台结果已返回，继续推理中...」，从不写「完成」。页面收到 cancelled（别处停止、同一对话有了新提问）立即结束按钮和灵动岛。
+- 说明: 运行超过 15 分钟连心跳都没有（等设备时每 15 秒有一次心跳），就判为卡死：标失败、告诉所有读者（错误帧）、结束灵动岛、停掉设备上的任务，对话可以接新的提问。正常结束和卡死结束走同一个只执行一次的收尾。运行在等后台任务时状态写「后台运行中」，后台结果回来写「后台结果已返回，继续推理中...」，从不写「完成」。页面收到 cancelled（别处停止、同一对话有了新提问）立即结束按钮和灵动岛。运行开始、结束推送事件 ask_run，步骤推送 ask_run_step（页面、历史侧栏、运行监视器监听的名字；TS 迁移曾发成 ask_run_started/ask_run_finished、不发步骤，页面只能慢速轮询）。
 - 代码: `packages/server/src/services/ask-runs.ts#checkStall`, `packages/server/src/services/ask-runs.ts#finalize`, `apps/web/src/app/ask/page.tsx`
-- 测试: `packages/server/test/ask-runs.test.ts#pings keep a quiet run alive; one silent past the stall limit is ended, said so, and the conversation is free`, `packages/server/test/ask-runs.test.ts#background work is said as such, never 完成; when it returns the run goes back to thinking`
+- 测试: `packages/server/test/ask-runs.test.ts#pings keep a quiet run alive; one silent past the stall limit is ended, said so, and the conversation is free`, `packages/server/test/ask-runs.test.ts#background work is said as such, never 完成; when it returns the run goes back to thinking`, `packages/server/test/ask-runs.test.ts#as ask_run and ask_run_step, to that user only`
 - 要求: `checkStall(nowS = nowSec()): boolean {` @ `packages/server/src/services/ask-runs.ts`; `evt.type === "cancelled"` @ `apps/web/src/app/ask/page.tsx`
 
 ### R-ORPHAN-TASK-TAKEOVER 新提问前先停掉同一对话里没人跟进的旧任务，并接着它的会话
@@ -902,7 +902,7 @@
 | `R-PG-TIMESTAMPS` | 读数据库里的时间统一用 pgMs，不直接 Date.parse | 5/5 | 2/2 | 2/2 | ✅ |
 | `R-DEVICE-RECONNECT-WAIT` | 设备刚掉线（重启、升级）时，派给它的智能体任务等它重连再发 | 4/4 | 2/2 | 2/2 | ✅ |
 | `R-RUN-NOT-COPIED-MIDWAY` | 正在运行的回复不被会话同步提前存成「已完成」，结束后也不留半截副本 | 3/3 | 2/2 | 1/1 | ✅ |
-| `R-RUN-STALL-ENDS` | 卡死的运行会被结束，停止按钮和灵动岛不会一直挂着 | 3/3 | 2/2 | 2/2 | ✅ |
+| `R-RUN-STALL-ENDS` | 卡死的运行会被结束，停止按钮和灵动岛不会一直挂着 | 3/3 | 3/3 | 2/2 | ✅ |
 | `R-ORPHAN-TASK-TAKEOVER` | 新提问前先停掉同一对话里没人跟进的旧任务，并接着它的会话 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |

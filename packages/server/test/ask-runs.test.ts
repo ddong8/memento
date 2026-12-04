@@ -165,3 +165,62 @@ describe.skipIf(!TEST_DB)("ask runs (against Postgres for the user row)", () => 
     await run.waitDone(2000);
   });
 });
+
+import { subscribeStream } from "../src/services/sse";
+// The page, the history drawer and the running monitor listen for "ask_run" (start/end) and "ask_run_step"
+// (/api/events/stream). The TS port sent "ask_run_started"/"ask_run_finished" and no steps: nothing arrived, they fell
+// back to slow polling and showed a run's state late (2026-12-04).
+describe.skipIf(!TEST_DB)("a run's start, steps and end reach the user's open pages", () => {
+  let ctx: Awaited<ReturnType<typeof setupApp>>;
+  afterAll(async () => {
+    await ctx?.sql.end();
+  });
+
+  it("as ask_run and ask_run_step, to that user only", async () => {
+    ctx = await setupApp();
+    const me = await addUser(ctx.db);
+    const other = await addUser(ctx.db);
+    const deps = { settings: ctx.settings, db: ctx.db, redis: () => null } as never;
+    const ac = new AbortController();
+    const read = async (stream: ReadableStream<Uint8Array>, into: { type: string; data: Record<string, unknown> }[]) => {
+      const reader = stream.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value);
+          let i;
+          while ((i = buf.indexOf("\n\n")) >= 0) {
+            const block = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            const line = block.split("\n").find((l) => l.startsWith("data: "));
+            if (line) into.push(JSON.parse(line.slice(6)));
+          }
+        }
+      } catch {
+        /* aborted */
+      }
+    };
+    const mine: { type: string; data: Record<string, unknown> }[] = [];
+    const theirs: { type: string; data: Record<string, unknown> }[] = [];
+    void read(subscribeStream(me.id, Date.now() / 1000, ac.signal), mine);
+    void read(subscribeStream(other.id, Date.now() / 1000, ac.signal), theirs);
+    const reg = new AskRunRegistry();
+    const c = crypto.randomUUID();
+    const run = await reg.start(deps, c, me, "修一下登录", async function* () {
+      yield frame({ type: "tool_call", name: "run_command", args: { command: "git status" } });
+      await sleep(20);
+      yield frame({ type: "done" });
+    });
+    await run.waitDone(2000);
+    await sleep(50);
+    ac.abort();
+    const runs = mine.filter((e) => e.type === "ask_run");
+    expect(runs.map((e) => e.data.done)).toEqual([false, true]);
+    expect(runs[0]!.data).toMatchObject({ conversation_id: c, title: "修一下登录" });
+    expect(mine.some((e) => e.type === "ask_run_step" && e.data.conversation_id === c && String(e.data.current_step).includes("run_command"))).toBe(true);
+    expect(theirs.filter((e) => e.type.startsWith("ask_run"))).toEqual([]);
+  });
+});

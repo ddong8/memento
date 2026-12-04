@@ -95,6 +95,34 @@ function parseSseData(frame: string): Record<string, unknown> | null {
   }
 }
 
+/** A run started or ended, to the user's open pages (event "ask_run": the running monitor, the history drawer and
+ * the open conversation refresh on it). The TS port sent "ask_run_started"/"ask_run_finished", which no page listens
+ * to, and never "ask_run_step": they fell back to slow polling and showed a run's state late (2026-12-04). */
+function publishRun(run: AskRun): void {
+  const s = run.summary();
+  publishEvent(
+    "ask_run",
+    {
+      conversation_id: s.conversation_id,
+      done: s.done,
+      failed: s.failed,
+      cancelled: s.cancelled,
+      title: s.title,
+      device_name: s.device_name,
+      execution_mode: s.execution_mode,
+      started_at: s.started_at,
+      finished_at: s.finished_at,
+    },
+    run.userId,
+  );
+}
+
+/** A running run moved on (event "ask_run_step"): the monitor shows the step without fetching the list */
+function publishStep(run: AskRun): void {
+  const s = run.summary();
+  publishEvent("ask_run_step", { conversation_id: s.conversation_id, current_step: s.current_step, step_type: s.step_type, tool_name: s.tool_name, step_count: s.step_count }, run.userId);
+}
+
 export class AskRun {
   readonly runId: string;
   readonly conversationId: string;
@@ -124,6 +152,7 @@ export class AskRun {
   private lastToolName: string | null = null;
   private doneResolve!: () => void;
   private finalized = false;
+  private lastStepEventMs = 0;
   private stallTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -222,7 +251,13 @@ export class AskRun {
     } else {
       this.frames[this.frames.length - 1] = frame;
     }
+    const before = `${this.stepType}|${this.currentStep}`;
     this.inspectFrame(frame);
+    const nowMs = Date.now();
+    if (!this.done && `${this.stepType}|${this.currentStep}` !== before && (nowMs - this.lastStepEventMs >= 1800 || ["tool", "background", "error"].includes(this.stepType))) {
+      this.lastStepEventMs = nowMs;
+      publishStep(this);
+    }
     this.mirrorFrame(idx, frame);
     this.notifyWaiters();
   }
@@ -390,7 +425,7 @@ export class AskRun {
 
   start(factory: RunStreamFactory, user: UserRow): void {
     this.mirrorMeta();
-    publishEvent("ask_run_started", this.summary() as unknown as Record<string, unknown>, this.userId);
+    publishRun(this);
     void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "start", {
       status: "running",
       currentStep: this.question.slice(0, 60) || "开始执行任务",
@@ -441,7 +476,7 @@ export class AskRun {
     this.finishedAt = nowSec();
     if (this.status !== "handed_over") {
       this.mirrorEnd();
-      publishEvent("ask_run_finished", this.summary() as unknown as Record<string, unknown>, this.userId);
+      publishRun(this);
       // R-ISLAND-CLEANUP: always end Live Activity when run finishes/errors/cancels
       const laStatus = this.status === "done" ? "done" : this.status === "cancelled" ? "cancelled" : "error";
       const laStep = this.status === "done" ? "已完成" : this.status === "cancelled" ? "已停止" : "执行异常";

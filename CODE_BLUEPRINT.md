@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9d8fd701` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `34c69b3c` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `9d8fd701` (2026-12-04): fix(server): 协作任务的子任务不再被发版取消，停止协作任务能停掉设备上的子任务
+- 最近改动 (Latest): `34c69b3c` (2026-12-04): test(server): 移植后台长任务测试（等待、模型回复不可用退避、设备命令、审批、智能体会话续接）
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 100（✅ 100 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-DEVICE-ENV-PROFILE`, `R-DEVICE-RECONNECT-WAIT`, `R-PLAN-STEP-SURVIVES-RELEASE`, `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L324 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L322 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -271,8 +271,8 @@ flowchart TD
 - [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (7 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
 - [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (6 commits)
-- [`packages/server/src/app.ts`](packages/server/src/app.ts) (6 commits)
-- [`packages/server/src/main.ts`](packages/server/src/main.ts) (6 commits)
+- [`packages/server/test/ask-sync-perf.test.ts`](packages/server/test/ask-sync-perf.test.ts) (6 commits)
+- [`apps/desktop/scripts/build.mjs`](apps/desktop/scripts/build.mjs) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `34c69b3c` (2026-12-04): test(server): 移植后台长任务测试（等待、模型回复不可用退避、设备命令、审批、智能体会话续接）
 - `9d8fd701` (2026-12-04): fix(server): 协作任务的子任务不再被发版取消，停止协作任务能停掉设备上的子任务
 - `c9d56d14` (2026-12-04): fix(server): 发版时进行中的回答一定被接手，不再显示成已结束
 - `15e569f4` (2026-12-04): fix(server): 运行开始/结束/步骤按页面监听的事件名推送（ask_run、ask_run_step）
 - `8f3e41e4` (2026-12-04): test(server): 移植多副本运行协作测试，CI 接上 Redis 一起跑
 - `52aec3b8` (2026-12-04): fix(server): 新提问前先停掉同一对话里没人跟进的旧任务并接着它的会话
-- `5d9b1183` (2026-12-04): fix: 卡死的运行会被结束，停止按钮和灵动岛不再一直挂着；后台任务阶段如实显示
 
 ## 10. Key Environment Variables & Configuration
 
@@ -320,8 +320,6 @@ npm run build
 - `9d8fd701` fix(server): 协作任务的子任务不再被发版取消，停止协作任务能停掉设备上的子任务 → `R-DEVICE-ENV-PROFILE`, `R-DEVICE-RECONNECT-WAIT`, `R-PLAN-STEP-SURVIVES-RELEASE`
 - `c9d56d14` fix(server): 发版时进行中的回答一定被接手，不再显示成已结束 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `S-RUN-STATE`
 - `15e569f4` fix(server): 运行开始/结束/步骤按页面监听的事件名推送（ask_run、ask_run_step） → `T-RUN`, `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-RUN-STALL-ENDS`, `S-RUN-STATE`
-- `8f3e41e4` test(server): 移植多副本运行协作测试，CI 接上 Redis 一起跑 → `F-BLUEPRINT`, `R-LINT-EVERYWHERE`
-- `52aec3b8` fix(server): 新提问前先停掉同一对话里没人跟进的旧任务并接着它的会话 → `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-ORPHAN-TASK-TAKEOVER`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

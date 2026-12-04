@@ -314,7 +314,7 @@ export function cleanSourcePath(path: string | null | undefined): string | null 
   return cleaned || null;
 }
 
-function extractWorkspaceFromContent(content: string): [string | null, string | null] {
+export function extractWorkspaceFromContent(content: string): [string | null, string | null] {
   const ui = /<user_information>([\s\S]*?)<\/user_information>/.exec(content);
   if (ui) {
     const uiText = ui[1]!;
@@ -480,7 +480,7 @@ export async function claimSlice(
   throw new OffsetMismatch(end);
 }
 
-function latestTime(msgs: StoredMessage[]): Date | null {
+export function latestTime(msgs: StoredMessage[]): Date | null {
   let best: Date | null = null;
   for (const m of msgs) {
     if (m.timestamp && (!best || m.timestamp.getTime() > best.getTime())) best = m.timestamp;
@@ -488,7 +488,7 @@ function latestTime(msgs: StoredMessage[]): Date | null {
   return best;
 }
 
-function computeSourceTime(
+export function computeSourceTime(
   prevStr: string | null | undefined,
   category: string,
   timestamp: number | null | undefined,

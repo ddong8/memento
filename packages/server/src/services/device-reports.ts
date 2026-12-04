@@ -12,6 +12,12 @@ export function recordOwner(names: Iterable<string | null | undefined>, userId: 
   owners.set(names, userId);
 }
 
+export function clearDeviceReportsForTests(): void {
+  capabilities.data.clear();
+  quotas.data.clear();
+  owners.data.clear();
+}
+
 export function visibleTo(name: string, user: UserRow | null | undefined, settings?: Settings): boolean {
   if (!user) return true;
   if (settings ? seesAll(user, settings) : user.role === "admin" || user.role === "owner") return true;

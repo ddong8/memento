@@ -15,6 +15,7 @@ import { cluster, PREFIX } from "./cluster";
 import { DETACH_DEVICE_TASK } from "./detach";
 import { notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
 import { publishEvent } from "./sse";
+import { signMediaUrl } from "./storage";
 import { wsManager } from "./ws-manager";
 
 export class RunConflict extends Error {
@@ -205,7 +206,9 @@ export class AskRun {
       conversation_id: this.conversationId,
       title: this.title || (this.question ? this.question.slice(0, 40) : ""),
       question: this.question,
-      images: [...this.images],
+      // Signed: the page shows them with <img>, which can't send the login header — a run opened while it went on
+      // (the phone, a reconnect) showed the pasted image broken (storage_service.sign_media_url, 2026-12-04)
+      images: this.images.map((i) => signMediaUrl(i, this.deps.settings.secretKey)),
       execution_mode: this.executionMode,
       model: this.model,
       device_name: this.deviceName,

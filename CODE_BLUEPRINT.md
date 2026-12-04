@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `efec7f8b` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `58e20a3e` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `6263f985` (2026-12-04): fix(server): 发版交接期间运行状态仍是运行中，页面不再先显示已完成又变回运行中
+- 最近改动 (Latest): `58e20a3e` (2026-12-04): test(server): 移植设备登录、蓝图避坑、后台记忆、项目待办、预览终端、插件鉴权与解析器测试
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 104（✅ 104 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `R-SELF-EVOLVE`, `S-RUN-STATE`, `R-DEVICE-RECONNECT-WAIT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L323 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L322 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `58e20a3e` (2026-12-04): test(server): 移植设备登录、蓝图避坑、后台记忆、项目待办、预览终端、插件鉴权与解析器测试
 - `6263f985` (2026-12-04): fix(server): 发版交接期间运行状态仍是运行中，页面不再先显示已完成又变回运行中
 - `81120c39` (2026-12-04): fix(server): 仅查资料模式拒绝模型硬调设备工具，长任务压缩上下文按整轮丢弃
 - `68b80551` (2026-12-04): fix(server): fetch_url 和推送的地址检查合并到文档代理那份，堵住 IPv6 方括号与内嵌 IPv4 绕过
 - `e9699b56` (2026-12-04): fix(server): 没有 Redis 时晨报、离线提醒、业务蓝图自动生成不再每分钟重复
 - `32ed25e5` (2026-12-04): test(server): 移植多副本协调测试（跨副本调用、消息顺序、归属与认领、锁与租约、有序写、无 Redis 时本地）
-- `6cb2776c` (2026-12-04): test(server): 移植向量化流水线、会话归属项目、画像注入与设备状态、业务蓝图测试
 
 ## 10. Key Environment Variables & Configuration
 
@@ -320,7 +320,6 @@ npm run build
 - `6263f985` fix(server): 发版交接期间运行状态仍是运行中，页面不再先显示已完成又变回运行中 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `R-SELF-EVOLVE`, `S-RUN-STATE`
 - `81120c39` fix(server): 仅查资料模式拒绝模型硬调设备工具，长任务压缩上下文按整轮丢弃 → `R-DEVICE-RECONNECT-WAIT`, `R-ASK-ONLY-NO-DEVICE`
 - `68b80551` fix(server): fetch_url 和推送的地址检查合并到文档代理那份，堵住 IPv6 方括号与内嵌 IPv4 绕过 → `R-PUSH-PUBLIC-ONLY`
-- `e9699b56` fix(server): 没有 Redis 时晨报、离线提醒、业务蓝图自动生成不再每分钟重复 → `R-BIZ-AUTO`, `R-ONCE-GUARDS-WITHOUT-REDIS`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

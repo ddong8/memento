@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
 import { withoutNul } from "../db/client";
-import { deviceTasks } from "../db/pulled/schema";
+import { deviceTasks, machines } from "../db/pulled/schema";
 import { HttpError, normalizeUuid } from "../http";
 import { pgMs } from "../pytime";
 import { cleanSessionId, reportedSessionId } from "./agent-ids";
@@ -20,13 +20,20 @@ import {
   reconcileSession,
   recordStoppedOrphans,
   sanitizeToolCallEntry,
+  storeImages,
 } from "./ask-store";
-import { prepareAgentImages, storeImages } from "./chat-images";
+import { prepareAgentImages } from "./chat-images";
 import { isDetached } from "./detach";
 import { deliverTask } from "./device-dispatch";
+import { resolveMerged, type MachineRow } from "./device-merge";
+import { deviceHasFeature } from "./device-reports";
 import { renderMindResonanceMarkdown, senseResonance } from "./mind-resonance-service";
-import { ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
+import { deviceEnvBlock, ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
 import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
+import { buildCompactedContinuation, sessionMachineId } from "./session-compactor";
+import { displayDeviceName } from "./task-alerts";
+import { findMachineByIdOrHash } from "./user-filter";
+import { userMachineIds } from "./visibility";
 import { wsManager } from "./ws-manager";
 
 export const SSE_HEADERS: Record<string, string> = {
@@ -63,7 +70,7 @@ const STDERR_NOISE_RE = new RegExp(
   "i",
 );
 
-function cleanStderrNoise(stderr: string): string {
+export function cleanStderrNoise(stderr: string): string {
   if (!stderr) return "";
   return stderr
     .split(/\r?\n/)
@@ -100,7 +107,7 @@ function continuedNote(compactedFrom?: string | null, nextSession?: string | nul
   return `\n\n> 🔀 已新开会话 \`${nextSession.slice(0, 8)}\`，接续自 \`${compactedFrom.slice(0, 8)}\`。`;
 }
 
-function nextSession(result: Record<string, unknown> | null, curSession?: string | null, origSession?: string | null, binary?: string | null): string | null {
+export function nextSession(result: Record<string, unknown> | null, curSession?: string | null, origSession?: string | null, binary?: string | null): string | null {
   if (!result) return cleanSessionId(curSession, binary) ?? cleanSessionId(origSession, binary);
   const asked = new Set([curSession, origSession].filter((s): s is string => Boolean(s)));
   const reported =
@@ -214,6 +221,28 @@ function formatSummaryText(
   return answer + continuedNote(compactedFrom, finalSid);
 }
 
+async function workspaceSpec(
+  deps: Deps,
+  user: UserRow,
+  targetMachine: MachineRow | null,
+  sourceDeviceId: string,
+  path: string,
+): Promise<{ source_device_id: string; source_path: string; source_name: string } | null> {
+  const src = await resolveMerged(deps.db, await findMachineByIdOrHash(deps.db, deps.settings, sourceDeviceId, user));
+  if (!src?.collectorTokenHash) return null;
+  if (targetMachine && targetMachine.id === src.id) return null;
+  return {
+    source_device_id: src.collectorTokenHash,
+    source_path: path,
+    source_name: displayDeviceName(src.name || "") || "源设备",
+  };
+}
+
+function canCarrySession(home: MachineRow, target: MachineRow, user: UserRow, settings: Deps["settings"]): boolean {
+  if (!home.collectorTokenHash || !wsManager.isOnline(home.collectorTokenHash)) return false;
+  return deviceHasFeature(home.name, "session_sync", user, settings) && deviceHasFeature(target.name, "session_sync", user, settings);
+}
+
 export async function* directAgentStream(
   deps: Deps,
   user: UserRow,
@@ -230,6 +259,8 @@ export async function* directAgentStream(
     effort?: string | null;
     projectId?: string | null;
     fork?: boolean | null;
+    compactMode?: boolean | null;
+    sourceDeviceId?: string | null;
     worktree?: boolean;
     worktreePath?: string | null;
     worktreeBranch?: string | null;
@@ -277,6 +308,61 @@ export async function* directAgentStream(
   const deviceId = machine?.collectorTokenHash || machine?.name || opts.device;
   const deviceName = machine?.name || opts.device;
 
+  // Cross-device workspace relay & session continuation (matching Python ask_stream.py _prepare_agent_args)
+  let compactedFrom: string | null =
+    (typeof ckpt.compacted_from === "string" && ckpt.compacted_from) || opts.compactedFrom || null;
+  let effectiveCompact = opts.compactMode ?? null;
+  let compactReason: string | null = null;
+  let sessionHomeId: string | null = null;
+  let agentPrompt = opts.question;
+  let parentSessionId: string | null = null;
+  let workspace: { source_device_id: string; source_path: string; source_name: string } | null = null;
+
+  if (!opts.resume && action === "agent") {
+    if (opts.sourceDeviceId && opts.cwd) {
+      try {
+        workspace = await workspaceSpec(deps, user, machine, opts.sourceDeviceId, opts.cwd);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (effectiveCompact === null && sessionId && !opts.fork && machine) {
+      try {
+        const mids = await userMachineIds(db, user, settings);
+        const homeId = await sessionMachineId(db, sessionId, mids);
+        if (homeId && homeId !== machine.id) {
+          const [homeRow] = await db.select().from(machines).where(eq(machines.id, homeId)).limit(1);
+          const home = await resolveMerged(db, homeRow);
+          if (home && home.id !== machine.id) {
+            if (binary === "claude" && canCarrySession(home, machine, user, settings)) {
+              sessionHomeId = home.id;
+            } else {
+              effectiveCompact = true;
+              compactReason = "elsewhere";
+            }
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (effectiveCompact === true && sessionId) {
+      try {
+        const mids = await userMachineIds(db, user, settings);
+        const comp = await buildCompactedContinuation(db, settings, redis, user, sessionId, opts.question, 6, mids);
+        const injected = typeof comp.injected_context === "string" ? comp.injected_context.trim() : "";
+        if (injected) {
+          parentSessionId = sessionId;
+          compactedFrom = sessionId;
+          agentPrompt = `${injected}\n\n当前用户指令：\n${opts.question}`;
+          sessionId = null;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   // Tasks of this conversation still going with no run following them: stopped before this question starts a
   // second agent beside them in the same session; their questions kept in the conversation; this question goes on
   // in the session the stopped task ran in when it asked for the one that task set out from (ask_stream.py)
@@ -291,7 +377,7 @@ export async function* directAgentStream(
     for (const old of orphans) {
       const setOut = String(((old.payload ?? {}) as Record<string, unknown>).session_id ?? "");
       const ran = cleanSessionId(old.sessionId, binary);
-      if (!opts.fork && !opts.compactedFrom && ran && setOut === (sessionId ?? "")) sessionId = ran;
+      if (!opts.fork && !compactedFrom && ran && setOut === (sessionId ?? "")) sessionId = ran;
     }
   }
 
@@ -302,11 +388,15 @@ export async function* directAgentStream(
     timeout_seconds: Math.min(14400, Math.max(0, opts.timeoutSeconds ?? (action === "agent" ? 7200 : 60))),
     conversation_id: opts.convId,
     user_question: opts.question,
-    ...(action === "shell" ? { command: opts.question } : { prompt: opts.question, binary }),
+    ...(action === "shell" ? { command: opts.question } : { prompt: agentPrompt, binary }),
     ...(opts.model ? { model: opts.model } : {}),
     ...(opts.effort ? { effort: opts.effort } : {}),
     ...(action === "agent" && opts.permissionMode && opts.permissionMode !== "full" ? { permission_mode: opts.permissionMode } : {}),
     ...(sessionId ? { session_id: sessionId } : {}),
+    ...(sessionHomeId ? { session_home: sessionHomeId } : {}),
+    ...(parentSessionId ? { compact_mode: true, parent_session_id: parentSessionId } : {}),
+    ...(compactReason ? { compact_reason: compactReason } : {}),
+    ...(workspace ? { workspace } : {}),
     ...(opts.projectId ? { project_id: opts.projectId } : {}),
     ...(opts.fork != null ? { fork: opts.fork } : {}),
     ...(opts.worktree && action === "agent" ? { worktree: true } : {}),
@@ -369,7 +459,7 @@ export async function* directAgentStream(
       summaryTextFinal ||
       (cancelled
         ? "⏹ 已停止"
-        : formatSummaryText(resultDict, streamError, streamedText, action, binary, opts.compactedFrom, finalSid));
+        : formatSummaryText(resultDict, streamError, streamedText, action, binary, compactedFrom, finalSid));
 
     const savedCall: Record<string, unknown> = sanitizeToolCallEntry({ ...toolCallItem });
     if (resultDict) {
@@ -417,6 +507,7 @@ export async function* directAgentStream(
 
     const configPatch: Record<string, unknown> = {
       _rewound_at: null,
+      ...(opts.permissionMode ? { permission_mode: opts.permissionMode } : {}),
       ...(activeWorktree?.path ? { worktree_path: activeWorktree.path } : {}),
       ...(activeWorktree?.branch ? { worktree_branch: activeWorktree.branch } : {}),
       ...(activeWorktree?.repo ? { worktree_repo: activeWorktree.repo } : {}),
@@ -458,6 +549,13 @@ export async function* directAgentStream(
         device_name: deviceName,
         call: toolCallItem,
       })}\n\n`;
+      if (compactedFrom) {
+        const note =
+          compactReason === "elsewhere"
+            ? `\n⚡ [跨设备续接] 原会话 ${compactedFrom.slice(0, 8)} 不在这台设备上，它所在的设备现在取不到（不在线、Memento 版本低于 1.0.118，或不是 Claude Code 的会话）；这次用它的核心记忆快照在这台设备上新开一个会话，之后这个对话都在新会话里原样继续。\n\n`
+            : `\n⚡ [瘦身续接] 这次从原会话 ${compactedFrom.slice(0, 8)} 的核心记忆快照新开一个会话接着做，之后这个对话都在新会话里继续，原会话不会再写入。\n\n`;
+        yield `data: ${JSON.stringify({ type: "task_chunk", task_id: null, tool_call_id: callId, device_name: deviceName, stream: "stdout", text: note })}\n\n`;
+      }
       for (const old of orphans) {
         const pl = (old.payload ?? {}) as Record<string, unknown>;
         let asked = String(pl.user_question ?? "").trim().replace(/\n/g, " ");
@@ -498,9 +596,11 @@ export async function* directAgentStream(
       if (opts.images?.length) {
         agentImages = await prepareAgentImages(settings, db, user.id, opts.convId, deviceId, opts.images).catch(() => null);
       }
+      // Device environment fingerprint for a brand-new agent session (not resumed)
+      const envBlock = action === "agent" && !sessionId ? deviceEnvBlock(machine, user, settings) : "";
       // The user's reply rules last: what the agent reads most recently on every run
       const replyRules = action === "agent" ? replyRulesBlock(await getPublishedProfileContent(db, redis, user).catch(() => null)) : "";
-      const combinedSysAppend = [opts.portableContext?.trim(), resonanceAppend.trim(), replyRules].filter(Boolean).join("\n\n");
+      const combinedSysAppend = [opts.portableContext?.trim(), resonanceAppend.trim(), envBlock, replyRules].filter(Boolean).join("\n\n");
       const payload: Record<string, unknown> = {
         ...runArgs,
         timeout_seconds: timeoutSec,
@@ -568,6 +668,7 @@ export async function* directAgentStream(
         action,
         user_created_at: userCreatedAt,
         started_at: startedAt / 1000,
+        compacted_from: compactedFrom,
       },
     })}\n\n`;
 
@@ -725,7 +826,7 @@ export async function* directAgentStream(
     }
 
     const finalSid = nextSession(resultDict, sessionId, origSessionId, binary);
-    summaryTextFinal = formatSummaryText(resultDict, streamError, streamedText, action, binary, opts.compactedFrom, finalSid);
+    summaryTextFinal = formatSummaryText(resultDict, streamError, streamedText, action, binary, compactedFrom, finalSid);
     yield `data: ${JSON.stringify({ type: "delta", text: summaryTextFinal })}\n\n`;
   } finally {
     await persist();
@@ -751,7 +852,7 @@ askRuns.resumers["direct_agent"] = (kwargs, ckpt): RunStreamFactory => {
         model: typeof kwargs.model === "string" ? kwargs.model : null,
         effort: typeof kwargs.effort === "string" ? kwargs.effort : null,
         projectId: typeof kwargs.project_id === "string" ? kwargs.project_id : null,
-        compactedFrom: typeof kwargs.compacted_from === "string" ? kwargs.compacted_from : null,
+        compactedFrom: typeof ckpt.compacted_from === "string" ? ckpt.compacted_from : typeof kwargs.compacted_from === "string" ? kwargs.compacted_from : null,
         checkpoint: ckpt,
         resume: true,
       },
@@ -774,17 +875,23 @@ export async function runResponse(
     images?: string[] | null;
     resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
     signal?: AbortSignal;
+    storeImagesTimeoutMs?: number;
   } = {},
 ): Promise<Response> {
   let images = opts.images ?? [];
   if (images.length) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       images = await Promise.race([
-        storeImages(deps.settings, user.id, convId, images),
-        new Promise<string[]>((r) => setTimeout(() => r(images), 5000)),
+        storeImages(deps.settings, images),
+        new Promise<string[]>((r) => {
+          timer = setTimeout(() => r(images), opts.storeImagesTimeoutMs ?? 5000);
+        }),
       ]);
     } catch {
       /* keep original */
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   let run;

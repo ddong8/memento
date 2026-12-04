@@ -387,10 +387,30 @@ export async function runAuditRetention(deps: SchedulerDeps) {
 }
 
 // 12) close-stale-tasks (9,19,29,39,49,59 * * * *)
+export function overdueTaskReason(
+  t: { status: string; createdAt: string | null; dispatchedAt: string | null; timeoutSeconds: number | null },
+  nowMs = Date.now(),
+): string | null {
+  const graceMs = 3600_000;
+  const openEndedMs = 24 * 3600_000;
+  const createdMs = pgMs(t.createdAt) ?? nowMs;
+  if (t.status === "queued") {
+    return nowMs - createdMs > openEndedMs ? "设备一直没有领取这个任务（超过 24 小时），已由服务端结束" : null;
+  }
+  if (t.status === "still_running") {
+    return nowMs - createdMs > openEndedMs ? "后台任务超过 24 小时没有新的回报，已由服务端结束跟踪" : null;
+  }
+  const startedMs = pgMs(t.dispatchedAt || t.createdAt) ?? nowMs;
+  const budgetMs = t.timeoutSeconds && t.timeoutSeconds > 0 ? t.timeoutSeconds * 1000 : openEndedMs;
+  if (nowMs - startedMs > budgetMs + graceMs) {
+    return "超过超时时间仍未收到设备回报（设备可能已离线或重启），已由服务端结束";
+  }
+  return null;
+}
+
 export async function runCloseStaleTasks(deps: SchedulerDeps) {
   const nowMs = Date.now();
   const graceMs = 3600_000;
-  const openEndedMs = 24 * 3600_000;
   const cutoffIso = new Date(nowMs - graceMs).toISOString();
   const openTasks = await deps.db
     .select()
@@ -399,20 +419,7 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
   let closed = 0;
   const nowIso = new Date(nowMs).toISOString();
   for (const t of openTasks) {
-    const createdMs = pgMs(t.createdAt) ?? nowMs;
-    let reason: string | null = null;
-    if (t.status === "queued" && nowMs - createdMs > openEndedMs) {
-      reason = "设备一直没有领取这个任务（超过 24 小时），已由服务端结束";
-    } else if (t.status === "still_running" && nowMs - createdMs > openEndedMs) {
-      reason = "后台任务超过 24 小时没有新的回报，已由服务端结束跟踪";
-    } else if (t.status === "running") {
-      const startedRaw = t.dispatchedAt || t.createdAt;
-      const startedMs = pgMs(startedRaw) ?? nowMs;
-      const budgetMs = t.timeoutSeconds && t.timeoutSeconds > 0 ? t.timeoutSeconds * 1000 : openEndedMs;
-      if (nowMs - startedMs > budgetMs + graceMs) {
-        reason = "超过超时时间仍未收到设备回报（设备可能已离线或重启），已由服务端结束";
-      }
-    }
+    const reason = overdueTaskReason(t, nowMs);
     if (!reason) continue;
     await deps.db
       .update(deviceTasks)

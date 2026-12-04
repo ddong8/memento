@@ -6,7 +6,7 @@ import { eq, like, or } from "drizzle-orm";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { machines } from "../db/pulled/schema";
-import { getBytes, uploadBytes } from "./storage";
+import { getBytes, MEDIA_IMAGE_PREFIX, mediaKey, uploadBytes } from "./storage";
 import { normalizeDeviceName } from "./user-filter";
 
 export const NAMED_IMAGES_FROM: readonly [number, number, number] = [1, 0, 125];
@@ -91,37 +91,28 @@ export async function loadChatImage(settings: Settings, userId: string, path: st
 
 const DATA_URL_IMG_RE = /^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/s;
 
-export async function storeImages(
-  settings: Settings,
-  userId: string,
-  convId: string,
-  images: string[],
-): Promise<string[]> {
-  if (!images.length) return [];
-  const out: string[] = [];
-  const tag = `${Math.floor(Date.now() / 1000).toString(16)}${randomUUID().replaceAll("-", "").slice(0, 4)}`;
-  for (let i = 0; i < images.length; i++) {
-    const raw = images[i] ?? "";
-    const m = DATA_URL_IMG_RE.exec(raw);
-    if (!m) {
-      if (raw) out.push(raw);
-      continue;
-    }
-    const extRaw = m[1]!.toLowerCase().replace("jpeg", "jpg");
-    const ext = ["png", "jpg", "webp", "gif", "bmp", "avif"].includes(extRaw) ? extRaw : "png";
-    const name = `image_${tag}_${i + 1}.${ext}`;
-    const buf = Buffer.from(m[2]!, "base64");
-    const ok = await keepChatImage(settings, userId, convId, name, buf).catch(() => false);
-    out.push(ok ? agentPath(convId, name) : raw);
+async function loadMediaImage(settings: Settings, userId: string, raw: string): Promise<[Buffer, string] | null> {
+  if (!raw.startsWith(MEDIA_IMAGE_PREFIX)) return null;
+  const path = raw.split("?", 1)[0]!;
+  let key: string;
+  try {
+    key = mediaKey(path.slice(MEDIA_IMAGE_PREFIX.length));
+  } catch {
+    return null;
   }
-  return out;
+  const parts = key.split("/");
+  if (parts.length >= 4 && parts[1] === "u" && parts[2] !== userId) return null;
+  const [data, contentType] = await getBytes(settings, key);
+  if (!data || !data.length) return null;
+  const ext = key.split(".").pop()?.toLowerCase() ?? "";
+  return [data, contentType.startsWith("image/") ? contentType : (MIME[ext] ?? "application/octet-stream")];
 }
 
 /**
  * Images for an agent on a device: the data itself (the device writes it under /tmp/memento_images/<conv>/<name>),
  * the names to write them under, and a note for the prompt saying where they are. The TS port sent the device the
  * object-storage path instead of the data, with no names and no note, so the agent never saw the screenshot (the
- * user, 2026-12-03: "我带了截图啊"). A path already stored (a resumed run) is read back from storage.
+ * user, 2026-12-03: "我带了截图啊"). A path already stored (a resumed run or retried turn) is read back from storage.
  */
 export async function prepareAgentImages(
   settings: Settings,
@@ -136,7 +127,9 @@ export async function prepareAgentImages(
   for (const raw of images) {
     let url = raw;
     if (!DATA_URL_IMG_RE.test(raw)) {
-      const loaded = await loadChatImage(settings, userId, raw).catch(() => null);
+      const loaded =
+        (await loadMediaImage(settings, userId, raw).catch(() => null)) ??
+        (await loadChatImage(settings, userId, raw).catch(() => null));
       if (!loaded) continue;
       url = `data:${loaded[1]};base64,${loaded[0].toString("base64")}`;
     }

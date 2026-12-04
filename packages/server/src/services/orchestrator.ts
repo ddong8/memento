@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql, isNull } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
+import type { Settings } from "../config";
 import type { Deps } from "../context";
 import { withoutNul } from "../db/client";
 import { deviceTasks, machines } from "../db/pulled/schema";
@@ -16,6 +17,7 @@ import { buildRecoveryHandoff, classifyAgentFailure, extractWorktreeFromEvents, 
 import { callChatCompletion, splitThinking, streamChatCompletion } from "./ai-provider";
 import { isDetached } from "./detach";
 import { deliverTask } from "./device-dispatch";
+import type { MachineRow } from "./device-merge";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas, getDeviceEnvironmentSummary } from "./device-reports";
 import { HEARTBEAT_WRITE_EVERY_MS } from "./device-service";
 import {
@@ -321,6 +323,15 @@ export function deviceCwd(machineName: string, requestedCwd?: string | null): st
 
 
 
+export function deviceEnvBlock(machine: MachineRow | null | undefined, user: UserRow, settings: Settings): string {
+  if (!machine) return "";
+  const deviceId = machine.collectorTokenHash || machine.name;
+  const envSummary =
+    getDeviceEnvironmentSummary(deviceId, user, settings) ??
+    getDeviceEnvironmentSummary(machine.name, user, settings);
+  return envSummary ? `【目标设备就绪环境指纹画像】\n${envSummary}` : "";
+}
+
 export async function runOnDevice(
   deps: Deps,
   user: UserRow,
@@ -363,12 +374,9 @@ export async function runOnDevice(
   const cleanSid = cleanSessionId(opts.sessionId, resolvedBinary);
   let sysAppend = (opts.systemPromptAppend ?? "").trim();
   if (opts.action === "agent" && !cleanSid) {
-    const envSummary =
-      getDeviceEnvironmentSummary(deviceId, user, settings) ??
-      getDeviceEnvironmentSummary(machine.name, user, settings);
-    if (envSummary) {
-      const envBlock = `【目标设备就绪环境指纹画像】\n${envSummary}`;
-      sysAppend = sysAppend ? `${envBlock}\n\n${sysAppend}` : envBlock;
+    const envBlock = deviceEnvBlock(machine, user, settings);
+    if (envBlock) {
+      sysAppend = sysAppend ? `${sysAppend}\n\n${envBlock}` : envBlock;
     }
   }
   const timeoutSec = Math.min(3600, Math.max(30, opts.timeoutSeconds ?? 600));

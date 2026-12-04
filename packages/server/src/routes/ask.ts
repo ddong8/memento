@@ -12,9 +12,9 @@ import { addFollowup, peekFollowups, popFollowups, removeFollowup } from "../ser
 import { buildMessages, classifyContinuation } from "../services/ask-prompt";
 import { retrieveDocuments } from "../services/ask-retrieval";
 import { askRuns, type RunStreamFactory } from "../services/ask-runs";
-import { appendConversationTurns, getOrCreateConversation, inferConversationConfig, resolveConcreteDeviceForConv } from "../services/ask-store";
+import { appendConversationTurns, getOrCreateConversation, inferConversationConfig, reconcileSessionDevice, resolveConcreteDeviceForConv } from "../services/ask-store";
 import { directAgentStream, runResponse, SSE_HEADERS } from "../services/ask-stream";
-import { streamChatCompletion } from "../services/ai-provider";
+import { getAiProviders, streamChatCompletion } from "../services/ai-provider";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas } from "../services/device-reports";
 import {
   cleanGuardrailOutput,
@@ -26,6 +26,7 @@ import {
 import { runAgentLoop } from "../services/orchestrator";
 import type { CompactState, HistoryTurn } from "../services/orchestrator-context";
 import { getPublishedProfile } from "../services/profile-read";
+import { normalizePermissionMode } from "../services/scheduled-tasks";
 import { wsManager } from "../services/ws-manager";
 import { askConversationRoutes, bustConvList, CHECKPOINT_CONFIG_KEY } from "./ask-conversations";
 
@@ -435,7 +436,7 @@ askRoutes.post("/", async (c) => {
   const cwd = typeof body.cwd === "string" ? body.cwd.trim() || null : null;
   const model = typeof body.model === "string" ? body.model.trim() || null : null;
   const sessionId = typeof body.session_id === "string" ? body.session_id.trim() || null : null;
-  const permissionMode = typeof body.permission_mode === "string" ? body.permission_mode.trim() || "full" : "full";
+  const permissionMode = normalizePermissionMode(typeof body.permission_mode === "string" ? body.permission_mode : "full");
   const projectId = typeof body.project_id === "string" ? body.project_id.trim() || null : null;
   const images = Array.isArray(body.images) ? body.images.filter((x): x is string => typeof x === "string") : [];
 
@@ -443,7 +444,7 @@ askRoutes.post("/", async (c) => {
     execution_mode: executionMode,
     ...(body.model !== undefined ? { model: body.model } : {}),
     ...(body.effort !== undefined ? { effort: body.effort } : {}),
-    ...(body.permission_mode !== undefined ? { permission_mode: body.permission_mode } : {}),
+    ...(body.permission_mode !== undefined ? { permission_mode: permissionMode } : {}),
     ...(body.project_id !== undefined ? { project_id: body.project_id } : {}),
     ...(body.session_id !== undefined ? { session_id: body.session_id } : {}),
     ...(body.worktree !== undefined ? { worktree: Boolean(body.worktree) } : {}),
@@ -512,10 +513,26 @@ askRoutes.post("/", async (c) => {
   // Mode 1: Direct remote agent / shell / ACP execution
   const deviceCapsForMode = deviceIdRaw ? getCachedDeviceCapabilities(deviceIdRaw, null, user, deps.settings) : null;
   if (isDirectAgentMode(effMode, deviceCapsForMode)) {
+    // Sent "" is an explicit choice (no session / no project / device default folder), so it must not fall back
+    // to what the conversation used before; omitted (undefined/null) falls back when continuing an existing conversation.
+    const chosen = (sent: unknown, key: string, fallback?: string | null): string | null => {
+      if (sent !== undefined && sent !== null) {
+        const s = String(sent).trim();
+        return s || null;
+      }
+      if (!reqConvId) return null;
+      const saved = effCfg[key];
+      if (typeof saved === "string" && saved.trim()) return saved.trim();
+      return fallback && fallback.trim() ? fallback.trim() : null;
+    };
+
     const resolved = await resolveConcreteDeviceForConv(deps.db, user, deviceIdRaw || null, conv);
-    const targetDevice = resolved.deviceId || deviceIdRaw;
-    if (!targetDevice) throw new HttpError(400, "直接调度本地智能体模式必须指定目标设备 (device_id)");
-    const effCwd = cwd || conv.cwd || (typeof effCfg.cwd === "string" ? effCfg.cwd : null);
+    let targetDevice = resolved.deviceId || deviceIdRaw;
+    const effCwd = chosen(body.cwd, "cwd", conv.cwd);
+    const effProjectId = chosen(body.project_id, "project_id");
+    const effModel = chosen(body.model, "model");
+    const effEffort = chosen(body.effort, "effort");
+    const effSourceDeviceId = effMode !== "shell" ? chosen(body.source_device_id, "source_device_id") : null;
 
     const switchedProvider =
       effMode !== "shell" &&
@@ -524,7 +541,7 @@ askRoutes.post("/", async (c) => {
       existingTurns.length > 0;
     const isRewoundContinuation = effMode !== "shell" && Boolean(prevRewoundAt) && existingTurns.length > 0;
 
-    let effSid = sessionId ?? (typeof effCfg.session_id === "string" && effCfg.session_id ? effCfg.session_id : null);
+    let effSid = effMode === "shell" ? null : chosen(body.session_id, "session_id");
     let portableContext: string | null = null;
     if (isRewoundContinuation) {
       effSid = null;
@@ -536,8 +553,15 @@ askRoutes.post("/", async (c) => {
       portableContext = buildPortableHandoffContext(existingTurns, { fromMode: prevExecutionMode, toMode: effMode });
     }
 
-    const effort = typeof body.effort === "string" ? body.effort.trim() || null : typeof effCfg.effort === "string" ? effCfg.effort || null : null;
+    if (effMode !== "shell" && effSid) {
+      const [recSid, recDev] = await reconcileSessionDevice(deps.db, user, deps.settings, effMode, targetDevice || null, effSid, { allowCrossDevice: true });
+      effSid = recSid;
+      if (recDev) targetDevice = recDev;
+    }
+    if (!targetDevice) throw new HttpError(400, "直接调度本地智能体模式必须指定目标设备 (device_id)");
+
     const fork = typeof body.fork === "boolean" ? body.fork : null;
+    const compactMode = typeof body.compact_mode === "boolean" ? body.compact_mode : null;
     const worktree = typeof body.worktree === "boolean" ? body.worktree : Boolean(effCfg.worktree);
     const worktreePath = worktree && typeof effCfg.worktree_path === "string" && effCfg.worktree_path ? effCfg.worktree_path : null;
     const worktreeBranch = worktree && typeof effCfg.worktree_branch === "string" && effCfg.worktree_branch ? effCfg.worktree_branch : null;
@@ -559,10 +583,12 @@ askRoutes.post("/", async (c) => {
           cwd: effCwd,
           sessionId: effSid,
           permissionMode,
-          model,
-          effort,
-          projectId,
+          model: effModel,
+          effort: effEffort,
+          projectId: effProjectId,
           fork,
+          compactMode,
+          sourceDeviceId: effSourceDeviceId,
           worktree,
           worktreePath,
           worktreeBranch,
@@ -582,7 +608,7 @@ askRoutes.post("/", async (c) => {
 
     return runResponse(deps, convId, user, question, requestId, factory, {
       executionMode: effMode,
-      model,
+      model: effModel,
       deviceName: resolved.deviceName || targetDevice,
       title: convTitle,
       images,
@@ -597,13 +623,18 @@ askRoutes.post("/", async (c) => {
           cwd: effCwd,
           session_id: effSid,
           permission_mode: permissionMode,
-          model,
-          effort,
-          project_id: projectId,
+          model: effModel,
+          effort: effEffort,
+          project_id: effProjectId,
         },
       },
       signal: c.req.raw.signal,
     });
+  }
+
+  // Pre-check that either system AI or the user's own enabled model is configured before starting a run.
+  if (!getAiProviders(deps.settings, { user }).length) {
+    throw new HttpError(503, "AI provider not configured");
   }
 
   // Mode 2: Multi-tool AI Orchestrator (default "ai" or "agent")

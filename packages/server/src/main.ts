@@ -14,6 +14,7 @@ import { attachDeviceWebSocket, registerMindResonanceInjector, registerTaskFinis
 import { askRuns } from "./services/ask-runs";
 import { recoverFinishedTaskHook } from "./services/ask-store";
 import { cluster } from "./services/cluster";
+import { mergeDuplicateMachines } from "./services/device-merge";
 import { renderMindResonanceMarkdown, senseResonance, startDynamicScenarioReloader, stopDynamicScenarioReloader } from "./services/mind-resonance-service";
 import { wakeForTask } from "./services/mission-service";
 import { startPlanRunner, stopPlanRunner } from "./services/plan-service";
@@ -48,6 +49,18 @@ registerMindResonanceInjector(async (d, user, query, project) => {
 const app = createApp(deps);
 const busts = listenForBusts(settings.redisUrl);
 await cluster.start(settings.redisUrl);
+void (async () => {
+  try {
+    if (await cluster.tryLock("merge-device-records", 600)) {
+      const merged = await mergeDuplicateMachines(db);
+      for (const m of merged) {
+        console.warn("[devices] merged duplicate machine", m.from, m.name, "->", m.into, m.moved_counts, m.kept_counts);
+      }
+    }
+  } catch (err) {
+    console.warn("[devices] device record merge skipped:", (err as Error).message);
+  }
+})();
 startScheduledTaskRunner(db);
 startDynamicScenarioReloader(db);
 scheduler.start(deps);

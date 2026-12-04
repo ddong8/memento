@@ -3,20 +3,21 @@
 import { randomUUID } from "node:crypto";
 import { slimHistoricalToolCall } from "./turn-slim";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
-import { askConversations, deviceTasks, machines } from "../db/pulled/schema";
+import { askConversations, deviceTasks, documents, machines } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { pgToIso } from "../pytime";
 import { cleanSessionId, reportedSessionId } from "./agent-ids";
-import { storeImages } from "./chat-images";
+import { resolveMerged, type MachineRow } from "./device-merge";
 import { isJunkOrUuidTitle } from "./ingest-service";
 import { dropCopiesOfRun, stepsToToolCalls, type TimelineTurn } from "./session-timeline";
-import { signMediaUrl, signVideoLinksInText } from "./storage";
-import { normalizeDeviceName } from "./user-filter";
+import { MEDIA_IMAGE_PREFIX, signMediaUrl, signVideoLinksInText, storeImageB64 } from "./storage";
+import { findMachineByIdOrHash, normalizeDeviceName } from "./user-filter";
+import { userMachineIds } from "./visibility";
 import { markUsageLimit } from "./agent-limits";
 
 export type AskConversationRow = typeof askConversations.$inferSelect;
@@ -303,7 +304,7 @@ export function sanitizeTurnsForResponse(turns: unknown, secretKey?: string, opt
     const out: TimelineTurn = { ...t };
     const isOlder = idx < slimBefore;
     if (Array.isArray(out.images)) {
-      const imgs = out.images.filter((img): img is string => typeof img === "string" && !img.startsWith("data:")).slice(0, 12);
+      const imgs = out.images.filter((img): img is string => typeof img === "string").slice(0, 12);
       out.images = secretKey ? imgs.map((img) => signMediaUrl(img, secretKey)) : imgs;
     }
     if (secretKey && typeof out.content === "string") {
@@ -374,8 +375,8 @@ export function inferConversationConfigDetail(
 ): [Record<string, unknown>, Record<string, unknown>] {
   const cfg = { ...asObj(conv.config) };
   const turns = (sampleTurns ?? (Array.isArray(conv.turns) ? conv.turns : [])) as Record<string, unknown>[];
-  // Older turns carry the agent's own session id there
-  if (!cfg.session_id && !cfg.agent_session_id) {
+  // Older turns carry the agent's own session id there; never override an explicit "" choice
+  if ((cfg.session_id === undefined || cfg.session_id === null) && !cfg.agent_session_id) {
     for (let i = turns.length - 1; i >= 0; i--) {
       const sid = cleanSessionId(turns[i]?.agent_session_id);
       if (sid) {
@@ -557,6 +558,26 @@ export async function getOrCreateConversation(
   return created!;
 }
 
+/**
+ * Pasted images as stored /api/media/image links (matching Python ask_store.store_images).
+ * One that cannot be stored stays as its original data URI so the caller/UI does not lose it.
+ */
+export async function storeImages(settings: Settings, images: string[] | null | undefined): Promise<string[]> {
+  if (!images?.length) return [];
+  const out: string[] = [];
+  for (const img of images) {
+    if (typeof img !== "string" || !img) continue;
+    if (img.startsWith("data:image")) {
+      out.push(await storeImageB64(settings, img));
+    } else if (img.startsWith(MEDIA_IMAGE_PREFIX)) {
+      out.push(img.split("?", 1)[0]!);
+    } else {
+      out.push(img);
+    }
+  }
+  return out;
+}
+
 export async function appendConversationTurns(
   db: Db,
   convId: string,
@@ -594,10 +615,9 @@ export async function appendConversationTurns(
   let storedImgs: string[] | undefined;
   if (opts.images?.length) {
     try {
-      const uid = opts.userId || conv.userId;
-      storedImgs = opts.settings && uid ? await storeImages(opts.settings, uid, convId, opts.images) : opts.images.filter((s) => !s.startsWith("data:"));
+      storedImgs = opts.settings ? await storeImages(opts.settings, opts.images) : opts.images;
     } catch {
-      storedImgs = opts.images.filter((s) => !s.startsWith("data:"));
+      storedImgs = opts.images;
     }
   }
 
@@ -715,6 +735,80 @@ export async function appendConversationTurns(
     const messageCount = await writeTurns(cleanToolCalls.map(slimToolCallEntry));
     return { assistantCreatedAt: assistantAt, messageCount };
   }
+}
+
+const MODE_TOOL: Record<string, string> = {
+  claude: "claude_code",
+  codex: "codex",
+  antigravity: "antigravity",
+  workbuddy: "workbuddy",
+};
+const KNOWN_AGENT_TOOLS = new Set(Object.values(MODE_TOOL));
+
+export async function sessionHome(
+  db: Db,
+  user: UserRow,
+  settings: Settings,
+  sessionId: string,
+): Promise<[string | null, MachineRow] | null> {
+  const mids = await userMachineIds(db, user, settings);
+  const conds = [
+    isNotNull(documents.machineId),
+    or(
+      sql`${documents.metadata}->>'session_id' = ${sessionId}`,
+      sql`${documents.metadata}->>'cascade_id' = ${sessionId}`,
+    ),
+  ];
+  if (mids !== null) {
+    if (!mids.length) return null;
+    conds.push(inArray(documents.machineId, mids));
+  }
+  const [row] = await db
+    .select({ toolId: documents.toolId, machineId: documents.machineId })
+    .from(documents)
+    .where(and(...conds))
+    .orderBy(desc(documents.updatedAt))
+    .limit(1);
+  if (!row?.machineId) return null;
+  const [m] = await db.select().from(machines).where(eq(machines.id, row.machineId)).limit(1);
+  const live = await resolveMerged(db, m);
+  return live ? [row.toolId ?? null, live] : null;
+}
+
+/**
+ * Make the session to resume and the device to run on belong together (Python ask_store.reconcile_session):
+ * - A session belonging to a different tool (e.g. antigravity in claude mode) is never resumed.
+ * - With no device picked ("auto"), routes to the machine holding the session.
+ * - With a specific different device picked, drops the session when allowCrossDevice is false,
+ *   or keeps it when allowCrossDevice is true so directAgentStream can carry/compact it.
+ */
+export async function reconcileSessionDevice(
+  db: Db,
+  user: UserRow,
+  settings: Settings,
+  execMode: string,
+  deviceId: string | null | undefined,
+  sessionId: string | null | undefined,
+  opts: { allowCrossDevice?: boolean } = {},
+): Promise<[string | null, string | null]> {
+  const tool = MODE_TOOL[execMode];
+  const dev = deviceId ?? null;
+  const sid = sessionId ?? null;
+  if (!sid || !tool) return [sid, dev];
+  const home = await sessionHome(db, user, settings, sid);
+  if (!home) return [sid, dev];
+  const [sessionTool, holder] = home;
+  if (sessionTool && KNOWN_AGENT_TOOLS.has(sessionTool) && sessionTool !== tool) {
+    return [null, dev];
+  }
+  if (dev && !["auto", "ask_only", "all"].includes(dev)) {
+    if (!opts.allowCrossDevice) {
+      const target = await resolveMerged(db, await findMachineByIdOrHash(db, settings, dev, user));
+      if (target && target.id !== holder.id) return [null, dev];
+    }
+    return [sid, dev];
+  }
+  return [sid, holder.collectorTokenHash || dev];
 }
 
 export async function reconcileSession(db: Db, convId: string, sessionId: string | null | undefined, binary?: string | null): Promise<void> {

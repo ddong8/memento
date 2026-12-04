@@ -382,7 +382,7 @@ function extractCoreBody(body: string): string {
   return core;
 }
 
-async function isDuplicatePush(redis: Redis | null, userId: string, title: string, body: string): Promise<boolean> {
+export async function isDuplicatePush(redis: Redis | null, userId: string, title: string, body: string): Promise<boolean> {
   const cleanTitle = (title || "").trim();
   const cleanBody = (body || "").trim();
   const key = `${userId}:${cleanTitle}:${cleanBody}`;

@@ -479,7 +479,7 @@ export async function handleDeviceWsConnection(
         }
       } else if (msgType === "agent_capabilities") {
         const caps = data.capabilities && typeof data.capabilities === "object" ? (data.capabilities as Record<string, unknown>) : {};
-        setDeviceCapabilities([realDeviceId, machine.name, String(machine.id)], caps);
+        setDeviceCapabilities([realDeviceId, machine.name, machine.name ? normalizeDeviceName(machine.name) : null, String(machine.id)], caps);
       } else if (msgType === "agent_quotas") {
         const quotas = data.quotas && typeof data.quotas === "object" ? (data.quotas as Record<string, unknown>) : {};
         setCachedDeviceQuotas(realDeviceId, quotas, machine.name, String(machine.id));

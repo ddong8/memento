@@ -278,11 +278,11 @@
 
 ### R-QUOTA-PANEL-TRUE 实时额度面板如实反映各设备上智能体的真实状态，不显示错误状态
 - 来源: CLAUDE.md（memento）「实时额度面板必须准确反映各设备上 agent 的真实运行状态，不得显示错误状态」
-- 说明: 已做到的：额度只来自设备现场探测（服务端不猜），四个工具各自读真实账号和用量（Codex 免费档不假装 100%、id_token 过期但有 refresh_token 仍算已登录、Claude 显示套餐名而不是限流档位、过了重置时间的用量窗口重新算）；设备连上就报一次、之后约每 5 分钟（25 秒心跳 × 12）报一次，面板点「重新探测」时设备强制现查，任务里模型额度用完立刻补报；服务端按设备分开存，只给能看这台设备的人；从没收到上报时返回「未接收到设备实时额度上报」并把各工具标成不可用，不编数字；面板底部显示这份数据的上报时间。
-  还没做到的（代码与规则对不上，待修）：1) 设备离线后 `get_agent_quotas` 仍原样返回它最后一次上报，面板继续显示「在线」和旧额度，没有按设备在线状态或上报时间标成离线/过期；2) `refresh_agent_quotas` 发出现查后，只要缓存里已有旧报告，第一个 0.1 秒就把旧的返回，没有像协作任务的 `plan_service.refresh_quotas` 那样等 updated_at 变了再回，所以「重新探测」常常显示的还是旧数据；3) `get_cached_device_quotas` 精确匹配不到时按设备名子串模糊匹配，同一用户名字互相包含的两台设备（如 Mac 和 Mac-mini）里没上报过的那台会拿到另一台的额度。
-- 代码: `packages/daemon/src/quotas.ts#probeAllQuotas`, `packages/daemon/src/ws-client.ts#reportQuotas`, `packages/daemon/src/task-runner.ts#reportModelLimits`, `packages/server/src/services/device-reports.ts#setCachedDeviceQuotas`, `packages/server/src/services/device-reports.ts#getCachedDeviceQuotas`, `packages/server/src/routes/quotas.ts#quotaRoutes`, `packages/server/src/routes/quotas.ts#makeFallbackReport`, `apps/web/src/components/quota/AgentQuotaPopover.tsx#AgentQuotaPopover`
-- 测试: `packages/daemon/test/quotas.test.ts#probes Codex real plan and does not fake 100% on free tier`, `packages/daemon/test/quotas.test.ts#treats an expired Codex id_token as signed in while a refresh_token can renew it`, `packages/daemon/test/quotas.test.ts#names the Claude plan, not its rate tier`, `packages/daemon/test/quotas.test.ts#starts a remembered usage window over once its reset time has passed`, `packages/server/test/p3.test.ts#connects device WS, dispatches task, streams chunks, finishes, reports quotas/caps, proxies files & preview & terminal`
-- 要求: `void this.reportQuotas({ force: true, nonBlocking: false });` @ `packages/daemon/src/ws-client.ts`; `未接收到设备实时额度上报` @ `packages/server/src/routes/quotas.ts`
+- 说明: 额度只来自设备现场探测（服务端不猜），四个工具各自读真实账号和用量（Codex 免费档不假装 100%、id_token 过期但有 refresh_token 仍算已登录、Claude 显示套餐名而不是限流档位、过了重置时间的用量窗口重新算）；设备连上就报一次、之后约每 5 分钟（25 秒心跳 × 12）报一次，任务里模型额度用完立刻补报。服务端按设备分开存，只给能看这台设备的人，且按精确键与去掉平台后缀后的规范化主机名匹配（绝不做子串模糊匹配，避免 Mac 与 Mac-mini 互相串台）；返回额度时按全集群 WebSocket 在线状态与 15 分钟鲜度阈值如实标注 `device_online`、`stale`、`stale_reason`（设备离线时明确标为离线缓存，在线且超过 15 分钟未更新时标过期并后台补探，auto 模式优先返回在线设备）；点击「重新探测」（`POST /api/agent/quotas/refresh`）按设备 WebSocket 别名下发现查并等待 `updated_at` 变化后才返回新报告（离线或超时如实返回 `refreshed: false`）。从没收到上报时返回「未接收到设备实时额度上报」并把各工具标成不可用，不编数字。前端弹窗、卡片、顶栏与摘要条统一按设备隔离缓存，离线/不可用时不再显示「在线 / 可用 / PRO / Live 探测」。
+- 代码: `packages/daemon/src/quotas.ts#probeAllQuotas`, `packages/daemon/src/ws-client.ts#reportQuotas`, `packages/daemon/src/task-runner.ts#reportModelLimits`, `packages/server/src/services/device-reports.ts#setCachedDeviceQuotas`, `packages/server/src/services/device-reports.ts#getCachedDeviceQuotas`, `packages/server/src/services/device-reports.ts#deviceKeyMatches`, `packages/server/src/routes/quotas.ts#quotaRoutes`, `packages/server/src/routes/quotas.ts#decorateQuotaReport`, `packages/server/src/routes/quotas.ts#makeFallbackReport`, `apps/web/src/lib/ask/quota-status.ts#quotaDeviceBadge`, `apps/web/src/lib/ask/quota-status.ts#summarizeModeQuota`, `apps/web/src/components/quota/AgentQuotaPopover.tsx#AgentQuotaPopover`, `apps/web/src/components/quota/AgentQuotaCard.tsx#AgentQuotaCard`
+- 测试: `packages/daemon/test/quotas.test.ts#probes Codex real plan and does not fake 100% on free tier`, `packages/daemon/test/quotas.test.ts#treats an expired Codex id_token as signed in while a refresh_token can renew it`, `packages/daemon/test/quotas.test.ts#names the Claude plan, not its rate tier`, `packages/daemon/test/quotas.test.ts#starts a remembered usage window over once its reset time has passed`, `packages/server/test/p3.test.ts#connects device WS, dispatches task, streams chunks, finishes, reports quotas/caps, proxies files & preview & terminal`, `packages/server/test/quotas-accuracy.test.ts#never cross-matches substring-overlapping device names such as Mac vs Mac-mini`, `packages/server/test/quotas-accuracy.test.ts#marks offline cached quotas as device_online=false and stale=true, and prevents Mac from inheriting Mac-mini`, `packages/server/test/quotas-accuracy.test.ts#POST /api/agent/quotas/refresh waits for updated_at to advance instead of returning the old cache at 100ms`, `apps/web/test/quota-status.test.tsx#AgentQuotaPopover marks offline cached quotas as offline instead of online and isolates localStorage per device`, `apps/web/test/quota-status.test.tsx#AgentQuotaCard shows 设备离线 and 离线缓存 instead of Live 探测 when device is offline`
+- 禁止: `kl.includes(low)` @ `packages/server/src/services/device-reports.ts`
+- 要求: `void this.reportQuotas({ force: true, nonBlocking: false });` @ `packages/daemon/src/ws-client.ts`; `未接收到设备实时额度上报` @ `packages/server/src/routes/quotas.ts`; `deviceKeyMatches(` @ `packages/server/src/services/device-reports.ts`; `decorateQuotaReport(` @ `packages/server/src/routes/quotas.ts`; `hitUpdatedAt !== prevUpdatedAt` @ `packages/server/src/routes/quotas.ts`; `quotaDeviceBadge(` @ `apps/web/src/components/quota/AgentQuotaPopover.tsx`
 
 ### R-MODEL-SWITCH 某个模型额度用完，能换同一工具的其它模型，三个工具都要支持
 - 来源: 用户 2026-11-11「antigravity有多个模型可以选择啊……是不是应该可以切换模型？」「还有你目前只处理了antigravity，codex和Claude处理了吗」
@@ -822,7 +822,7 @@
 ### S-QUOTA 额度
 - 事实源: 设备现场探测 `packages/daemon/src/quotas.ts#probeAntigravityQuota`，用完的模型记在设备上 `packages/daemon/src/model-limits.ts#noteModelLimit`
 - 副本: 服务端按设备缓存上报 `packages/server/src/services/device-reports.ts#getCachedDeviceQuotas`；网页 localStorage `apps/web/src/lib/ask/cache.ts#QUOTAS_CACHE_KEY`
-- 同步: 设备连上报一次、之后约每 5 分钟报一次，收到 get_agent_quotas 强制现查 `packages/daemon/src/ws-client.ts#reportQuotas`；任务里模型额度用完立刻补报 `packages/daemon/src/task-runner.ts#reportModelLimits`；协作任务规划前现要一次并等新报告 `packages/server/src/services/plan-service.ts#refreshQuotas`、`packages/server/src/services/plan-service.ts#modelRoster`。设备离线后服务端缓存不会标过期（见 R-QUOTA-PANEL-TRUE 的待修项）
+- 同步: 设备连上报一次、之后约每 5 分钟报一次，收到 get_agent_quotas 强制现查 `packages/daemon/src/ws-client.ts#reportQuotas`；任务里模型额度用完立刻补报 `packages/daemon/src/task-runner.ts#reportModelLimits`；协作任务规划前现要一次并等新报告 `packages/server/src/services/plan-service.ts#refreshQuotas`、`packages/server/src/services/plan-service.ts#modelRoster`；额度接口按全集群 WebSocket 在线状态与 15 分钟鲜度阈值实时标注 device_online / stale，刷新接口等待 updated_at 刷新后返回 `packages/server/src/routes/quotas.ts#decorateQuotaReport`
 
 ### S-MODEL-CHOICE 对话用的模型
 - 事实源: 对话 config.model `packages/server/src/db/pulled/schema.ts#askConversations`；为空表示跟随客户端默认，实际跑的模型记在每个回答回合上
@@ -910,7 +910,7 @@
 | `R-RUN-OUTLIVES-PAGE` | 运行不因页面关闭、切后台、发版而中断 | 2/2 | 1/1 | — | ✅ |
 | `R-QUOTA-PER-MODEL` | 额度按当前对话用的模型显示 | 3/3 | 1/1 | 2/2 | ✅ |
 | `R-QUOTA-AGY-GROUPS` | Antigravity 每个模型都显示额度，并显示各组的周额度和 5 小时额度 | 4/4 | 2/2 | 2/2 | ✅ |
-| `R-QUOTA-PANEL-TRUE` | 实时额度面板如实反映各设备上智能体的真实状态，不显示错误状态 | 8/8 | 5/5 | 2/2 | ✅ |
+| `R-QUOTA-PANEL-TRUE` | 实时额度面板如实反映各设备上智能体的真实状态，不显示错误状态 | 13/13 | 10/10 | 7/7 | ✅ |
 | `R-MODEL-SWITCH` | 某个模型额度用完，能换同一工具的其它模型，三个工具都要支持 | 4/4 | 3/3 | — | ✅ |
 | `R-MODELS-DYNAMIC` | 模型列表从工具实际能力动态获取，不硬编码过时模型 | 3/3 | 2/2 | — | ✅ |
 | `R-QUOTA-NO-RETRY` | 账号额度用完就停，不反复重试 | 4/4 | 3/3 | — | ✅ |
@@ -996,7 +996,7 @@
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 6/6 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |
-| `S-QUOTA` | 额度 | 8/8 | — | — | ✅ |
+| `S-QUOTA` | 额度 | 9/9 | — | — | ✅ |
 | `S-MODEL-CHOICE` | 对话用的模型 | 4/4 | — | — | ✅ |
 | `S-AGENT-SESSION` | 对话接着哪个智能体会话 | 7/7 | — | — | ✅ |
 | `S-CONV-TITLE` | 会话标题 | 4/4 | — | — | ✅ |

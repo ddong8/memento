@@ -298,9 +298,27 @@ export const AskTopBar = memo(function AskTopBar({
             }
           >
             <span className="flex items-center gap-1">
-              <span className="hidden 2xl:inline-block w-1.5 h-1.5 rounded-full bg-cyan-400" />
+              <span
+                className={`hidden 2xl:inline-block w-1.5 h-1.5 rounded-full ${
+                  quotasData?.device_online === false ? "bg-amber-400" : "bg-cyan-400"
+                }`}
+              />
               <span className="hidden 2xl:inline text-xs font-medium">AI 额度</span>
               {(() => {
+                if (quotasData?.device_online === false) {
+                  return (
+                    <span className="quota-badge-amber text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
+                      离线
+                    </span>
+                  );
+                }
+                if (quotasData?.is_fallback) {
+                  return (
+                    <span className="quota-badge-neutral text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
+                      未上报
+                    </span>
+                  );
+                }
                 const targetTool = executionMode === "claude"
                   ? quotasData?.tools?.claude_code
                   : executionMode === "codex"
@@ -308,6 +326,13 @@ export const AskTopBar = memo(function AskTopBar({
                   : executionMode === "workbuddy"
                   ? quotasData?.tools?.workbuddy
                   : quotasData?.tools?.antigravity;
+                if (!targetTool?.available) {
+                  return (
+                    <span className="quota-badge-neutral text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
+                      未启动
+                    </span>
+                  );
+                }
                 const percent = modelQuota?.percent ?? targetTool?.remaining_percent;
                 if (percent != null) {
                   return (
@@ -328,12 +353,8 @@ export const AskTopBar = memo(function AskTopBar({
                   );
                 }
                 return (
-                  <span
-                    className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full ${
-                      targetTool?.available ? "quota-badge-emerald" : "quota-badge-neutral"
-                    }`}
-                  >
-                    {targetTool?.available ? "可用" : "未启动"}
+                  <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full quota-badge-emerald">
+                    可用
                   </span>
                 );
               })()}

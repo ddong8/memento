@@ -67,6 +67,7 @@ import {
 } from "@/lib/ask/sessions";
 import { CONVERSATIONS_CACHE_KEY, CachedAskState, FALLBACK_AGENT_MODELS, LocalConvSnapshot, QUOTAS_CACHE_KEY, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveLocalConvSnapshot, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
 import { modelQuotaOf } from "@/lib/ask/model-limits";
+import { summarizeModeQuota } from "@/lib/ask/quota-status";
 import { startDevicePolling } from "@/lib/ask/device-polling";
 import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
@@ -647,44 +648,8 @@ function AskPageContent() {
   }, [selectedModel, turns, executionMode]);
   const currentModelQuota = useMemo(() => modelQuotaOf(quotasData, executionMode, quotaModelId), [quotasData, executionMode, quotaModelId]);
 
-  const getModeQuotaSummary = (mode: ExecutionMode): { label: string; percent?: number; isPro?: boolean } | null => {
-    if (mode === executionMode && currentModelQuota?.perModel && currentModelQuota.percent != null) {
-      return { label: `${Math.round(currentModelQuota.percent)}%`, percent: currentModelQuota.percent, isPro: true };
-    }
-    if (mode === "antigravity") {
-      const agy = quotasData?.tools?.antigravity;
-      return {
-        label: agy?.remaining_percent != null ? `${Math.round(agy.remaining_percent)}%` : "可用",
-        percent: agy?.remaining_percent != null ? agy.remaining_percent : undefined,
-        isPro: true,
-      };
-    }
-    if (mode === "claude") {
-      const c = quotasData?.tools?.claude_code;
-      return {
-        label: c?.remaining_percent != null ? `${Math.round(c.remaining_percent)}%` : (c?.tier || "PRO"),
-        percent: c?.remaining_percent != null ? c.remaining_percent : undefined,
-        isPro: (c?.tier || "PRO").toUpperCase().includes("PRO"),
-      };
-    }
-    if (mode === "codex") {
-      const cx = quotasData?.tools?.codex;
-      return {
-        label: cx?.tier || (cx?.plan_name ? cx.plan_name.replace("ChatGPT ", "") : "PLUS"),
-        percent: cx?.remaining_percent != null ? cx.remaining_percent : undefined,
-        isPro: (cx?.tier || "PRO").toUpperCase().includes("PRO") || (cx?.tier || "").toUpperCase().includes("PLUS"),
-      };
-    }
-    if (mode === "workbuddy") {
-      const wb = quotasData?.tools?.workbuddy;
-      return {
-        label: wb?.tier || "CN",
-        percent: wb?.remaining_percent != null ? wb.remaining_percent : undefined,
-        isPro: true,
-      };
-    }
-    return null;
-  };
+  const getModeQuotaSummary = (mode: ExecutionMode) =>
+    summarizeModeQuota(quotasData, mode, executionMode, currentModelQuota);
 
   // Sync state continuously into in-memory cache so switching tabs/menus retains all data
   useEffect(() => {

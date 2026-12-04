@@ -2,7 +2,17 @@
 import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import { cluster, SharedDict } from "./cluster";
+import { normalizeDeviceName } from "./user-filter";
 import { seesAll } from "./visibility";
+
+export function deviceKeyMatches(storedKey: string, queryKey: string): boolean {
+  if (!storedKey || !queryKey) return false;
+  if (storedKey === queryKey) return true;
+  if (storedKey.toLowerCase() === queryKey.toLowerCase()) return true;
+  const sNorm = normalizeDeviceName(storedKey).toLowerCase();
+  const qNorm = normalizeDeviceName(queryKey).toLowerCase();
+  return Boolean(sNorm && qNorm && sNorm === qNorm);
+}
 
 const capabilities = new SharedDict<Record<string, unknown>>(cluster, "device_capabilities");
 const quotas = new SharedDict<Record<string, unknown>>(cluster, "device_quotas");
@@ -57,7 +67,7 @@ export function getCachedDeviceCapabilities(
   let caps = reports.get(deviceId) ?? null;
   if (!caps) {
     for (const [k, v] of reports.entries()) {
-      if (k === deviceId || deviceId.startsWith(k) || k.startsWith(deviceId)) {
+      if (deviceKeyMatches(k, deviceId)) {
         caps = v;
         break;
       }
@@ -113,6 +123,7 @@ export function setCachedDeviceQuotas(
   report: Record<string, unknown>,
   machineName?: string | null,
   machineId?: string | null,
+  updatedAtIso?: string,
 ): void {
   if (!report || typeof report !== "object") return;
   let nextReport = report;
@@ -129,39 +140,51 @@ export function setCachedDeviceQuotas(
       };
     }
   }
+  const normName = machineName ? normalizeDeviceName(machineName) : null;
+  const prev = quotas.data.get(deviceId);
+  const prevMs = prev && typeof prev.updated_at === "string" ? Date.parse(prev.updated_at) : NaN;
+  const nowMs = Number.isFinite(prevMs) ? Math.max(Date.now(), prevMs + 1) : Date.now();
   const reportWithMeta = {
     ...nextReport,
     device_id: deviceId,
     device_name: machineName || deviceId,
-    updated_at: new Date().toISOString().replace("Z", "+00:00"),
+    updated_at: updatedAtIso ?? new Date(nowMs).toISOString().replace("Z", "+00:00"),
   };
-  quotas.set([deviceId, machineName, machineId], reportWithMeta);
+  quotas.set([deviceId, machineName, normName, machineId], reportWithMeta);
 }
 
 export function getCachedDeviceQuotas(
   deviceId?: string | null,
   user?: UserRow | null,
   settings?: Settings,
+  opts?: { preferOnline?: (report: Record<string, unknown>) => boolean },
 ): Record<string, unknown> | null {
   const reports = visibleMap(quotas.data, user, settings);
   if (deviceId && deviceId !== "auto" && deviceId !== "ask_only" && deviceId !== "all") {
     const exact = reports.get(deviceId);
     if (exact) return exact;
-    const low = deviceId.toLowerCase();
     for (const [k, v] of reports.entries()) {
-      const kl = k.toLowerCase();
-      if (kl.includes(low) || low.includes(kl)) return v;
+      if (deviceKeyMatches(k, deviceId)) return v;
     }
     return null;
   }
-  let best: Record<string, unknown> | null = null;
-  let bestTs = "";
-  for (const r of reports.values()) {
+  const unique = new Set(reports.values());
+  let bestOnline: Record<string, unknown> | null = null;
+  let bestOnlineTs = "";
+  let bestAny: Record<string, unknown> | null = null;
+  let bestAnyTs = "";
+  for (const r of unique) {
     const ts = String(r.updated_at ?? "");
-    if (!best || ts > bestTs) {
-      best = r;
-      bestTs = ts;
+    if (!bestAny || ts > bestAnyTs) {
+      bestAny = r;
+      bestAnyTs = ts;
+    }
+    if (opts?.preferOnline?.(r)) {
+      if (!bestOnline || ts > bestOnlineTs) {
+        bestOnline = r;
+        bestOnlineTs = ts;
+      }
     }
   }
-  return best;
+  return bestOnline ?? bestAny;
 }

@@ -1626,6 +1626,11 @@ export interface AgentQuotasResponse {
   device_name?: string;
   timestamp: string;
   updated_at?: string;
+  is_fallback?: boolean;
+  device_online?: boolean;
+  stale?: boolean;
+  stale_reason?: string;
+  refreshed?: boolean;
   tools: {
     antigravity?: ToolQuotaInfo;
     claude_code?: ToolQuotaInfo;

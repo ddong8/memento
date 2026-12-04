@@ -7,6 +7,9 @@ import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { showInAppToast } from "@/lib/native-notify";
 import { modelQuotaOf } from "@/lib/ask/model-limits";
+import { QUOTAS_CACHE_KEY, getLocalCachedQuotas } from "@/lib/ask/cache";
+import { isConcreteDevice } from "@/lib/ask/devices";
+import { isQuotaOffline, quotaDeviceBadge } from "@/lib/ask/quota-status";
 
 export type QuotaToolKey = "antigravity" | "claude_code" | "codex" | "workbuddy";
 
@@ -118,19 +121,6 @@ function getQuotaColor(percent?: number | null): { text: string; gradient: strin
   };
 }
 
-const CACHED_QUOTA_KEY = "memento_agent_quotas_cache";
-
-function getCachedQuotas(deviceId?: string): AgentQuotasResponse | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = localStorage.getItem(deviceId ? `${CACHED_QUOTA_KEY}_${deviceId}` : CACHED_QUOTA_KEY) || localStorage.getItem(CACHED_QUOTA_KEY);
-    if (raw) {
-      return JSON.parse(raw);
-    }
-  } catch {}
-  return null;
-}
-
 export function AgentQuotaPopover({
   deviceId,
   isOpen,
@@ -141,7 +131,7 @@ export function AgentQuotaPopover({
   recentTools,
   activeModelId,
 }: AgentQuotaPopoverProps) {
-  const [data, setData] = useState<AgentQuotasResponse | null>(() => initialData || getCachedQuotas(deviceId));
+  const [data, setData] = useState<AgentQuotasResponse | null>(() => initialData || getLocalCachedQuotas(deviceId));
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedMap, setExpandedMap] = useState<Record<QuotaToolKey, boolean>>({
@@ -168,12 +158,14 @@ export function AgentQuotaPopover({
     }
   }, [isOpen, normalizedActive]);
 
-  // Sync initialData if provided from parent
+  // Sync initialData if provided from parent, or reset to the selected device's own cache on device switch
   useEffect(() => {
     if (initialData) {
       setData(initialData);
+    } else {
+      setData(getLocalCachedQuotas(deviceId));
     }
-  }, [initialData]);
+  }, [initialData, deviceId]);
 
   // Support closing dialog via ESC key
   useEffect(() => {
@@ -215,13 +207,18 @@ export function AgentQuotaPopover({
         setData(res);
         onDataChange?.(res);
         try {
-          const key = deviceId ? `${CACHED_QUOTA_KEY}_${deviceId}` : CACHED_QUOTA_KEY;
+          const key = isConcreteDevice(deviceId) ? `${QUOTAS_CACHE_KEY}_${deviceId}` : QUOTAS_CACHE_KEY;
           localStorage.setItem(key, JSON.stringify(res));
-          localStorage.setItem(CACHED_QUOTA_KEY, JSON.stringify(res));
         } catch {}
       });
       if (forceRefresh) {
-        showInAppToast("AI 额度已就绪", "已获取最新 Agent 订阅与模型配额");
+        if (res.device_online === false) {
+          showInAppToast("设备当前离线", "无法实时探测，暂显示离线前最后一次缓存额度");
+        } else if (res.refreshed === false) {
+          showInAppToast("探测暂未返回新数据", "设备响应超时，暂显示上次上报的缓存额度");
+        } else {
+          showInAppToast("AI 额度已就绪", "已获取最新 Agent 订阅与模型配额");
+        }
       }
     } catch (e) {
       console.error("Failed to load agent quotas:", e);
@@ -242,6 +239,9 @@ export function AgentQuotaPopover({
   if (!isOpen) return null;
 
   const tools = data?.tools || {};
+  const deviceOffline = isQuotaOffline(data);
+  const deviceBadge = quotaDeviceBadge(data);
+  const isStaleLive = Boolean(data?.stale && !deviceOffline && !data?.is_fallback);
   const agy = tools.antigravity;
   const agyModelQuota = normalizeToolKey(activeTool) === "antigravity" ? modelQuotaOf(data, "antigravity", activeModelId || "") : undefined;
   const claude = tools.claude_code;
@@ -322,11 +322,19 @@ export function AgentQuotaPopover({
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           {renderActiveBadge("antigravity")}
           {agy?.available ? (
-            <span className="quota-badge-blue px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="本地服务在线">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-              <span>{agy?.plan_name || "Google AI Pro"}</span>
-              <span className="text-[10px] font-normal opacity-75 hidden sm:inline">· 在线</span>
-            </span>
+            deviceOffline ? (
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="设备当前离线，数据为离线前缓存">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span>{agy?.plan_name || "Google AI Pro"}</span>
+                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
+              </span>
+            ) : (
+              <span className="quota-badge-blue px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title={isStaleLive ? "数据已过期" : "本地服务在线"}>
+                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+                <span>{agy?.plan_name || "Google AI Pro"}</span>
+                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 在线"}</span>
+              </span>
+            )
           ) : (
             <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500" title={agy?.error || "服务未启动"}>
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
@@ -573,11 +581,19 @@ export function AgentQuotaPopover({
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           {renderActiveBadge("claude_code")}
           {claude?.available ? (
-            <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="已完成授权">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-              <span>{claude?.plan_name || "Claude Pro"}</span>
-              <span className="text-[10px] font-normal opacity-75 hidden sm:inline">· 已授权</span>
-            </span>
+            deviceOffline ? (
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="设备当前离线，数据为离线前缓存">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span>{claude?.plan_name || "Claude Pro"}</span>
+                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
+              </span>
+            ) : (
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title={isStaleLive ? "数据已过期" : "已完成授权"}>
+                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+                <span>{claude?.plan_name || "Claude Pro"}</span>
+                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已授权"}</span>
+              </span>
+            )
           ) : (
             <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500" title={claude?.error || "未检测到凭证"}>
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
@@ -855,11 +871,19 @@ export function AgentQuotaPopover({
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           {renderActiveBadge("codex")}
           {codex?.available ? (
-            <span className="quota-badge-emerald px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="已完成授权">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-              <span>{codex?.plan_name || "ChatGPT Plus"}</span>
-              <span className="text-[10px] font-normal opacity-75 hidden sm:inline">· 已授权</span>
-            </span>
+            deviceOffline ? (
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="设备当前离线，数据为离线前缓存">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span>{codex?.plan_name || "ChatGPT Plus"}</span>
+                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
+              </span>
+            ) : (
+              <span className="quota-badge-emerald px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title={isStaleLive ? "数据已过期" : "已完成授权"}>
+                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+                <span>{codex?.plan_name || "ChatGPT Plus"}</span>
+                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已授权"}</span>
+              </span>
+            )
           ) : (
             <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500" title={codex?.error || "未配置凭据"}>
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
@@ -1014,11 +1038,19 @@ export function AgentQuotaPopover({
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           {renderActiveBadge("workbuddy")}
           {workbuddy?.available ? (
-            <span className="quota-badge-teal px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="已成功连接">
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0" />
-              <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
-              <span className="text-[10px] font-normal opacity-75 hidden sm:inline">· 已连接</span>
-            </span>
+            deviceOffline ? (
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="设备当前离线，数据为离线前缓存">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
+                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
+              </span>
+            ) : (
+              <span className="quota-badge-teal px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title={isStaleLive ? "数据已过期" : "已成功连接"}>
+                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-teal-500"} shrink-0`} />
+                <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
+                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已连接"}</span>
+              </span>
+            )
           ) : (
             <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500" title={workbuddy?.error || "未运行"}>
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
@@ -1216,12 +1248,25 @@ export function AgentQuotaPopover({
                   fontSize: 15,
                   fontWeight: 600,
                   color: "var(--aurora-fg1)",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  minWidth: 0,
                 }}
               >
-                AI 工具订阅与额度监控
+                <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  AI 工具订阅与额度监控
+                </span>
+                {deviceBadge.kind === "offline" && (
+                  <span className="quota-badge-amber px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0">
+                    设备已离线
+                  </span>
+                )}
+                {deviceBadge.kind === "stale" && (
+                  <span className="quota-badge-amber px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0">
+                    数据已过期
+                  </span>
+                )}
               </div>
               <div
                 style={{
@@ -1362,6 +1407,29 @@ export function AgentQuotaPopover({
           </div>
         ) : (
           <div style={{ padding: "16px 20px", overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}>
+            {(deviceOffline || isStaleLive) && (
+              <div
+                data-testid="quota-stale-banner"
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: 10,
+                  fontSize: 12,
+                  lineHeight: 1.45,
+                  color: "var(--aurora-warn, #D97706)",
+                  background: "color-mix(in srgb, var(--aurora-warn, #D97706) 10%, transparent)",
+                  border: "1px solid color-mix(in srgb, var(--aurora-warn, #D97706) 28%, transparent)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <span>
+                  {deviceBadge.detail}
+                  {data?.updated_at ? `（最后上报：${new Date(data.updated_at).toLocaleString()}）` : ""}
+                </span>
+              </div>
+            )}
             {toolsOrder.map((key) => renderToolCard(key))}
           </div>
         )}

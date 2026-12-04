@@ -65,6 +65,20 @@ describe.skipIf(!TEST_DB)("what the mind resonance block picks (Postgres)", () =
     expect(res.pitfalls[0]!.key).toBe("fleet_stalled");
   });
 
+  it("generic requests inject no pitfalls; requests naming something get its pitfalls (test_entity_canon)", async () => {
+    const u = await addUser(ctx.db);
+    await memory(u.id, "fleet_stalled", "Fleet 不部署：代理单出口，推送后一直不同步");
+    await memory(u.id, "launchd_nas", "launchd 备份连不上 NAS：本地网络隐私权限");
+    await memory(u.id, "verify_first", "完成前先验证，继续执行前先确认部署状态", "rule");
+    await memory(u.id, "release_tag", "发版 tag 必须等于 package.json 的 version");
+    for (let i = 0; i < 10; i++) await memory(u.id, `misc_${i}`, `开始处理任务 ${i}，部署完成后检查`);
+    for (const q of ["完成了吗", "继续", "开始吧", "全部完成了吗", "好的", "test", "部署到线上"]) {
+      expect((await sense(u.id, q, "memento")).pitfalls, q).toEqual([]);
+    }
+    expect((await sense(u.id, "fleet 卡住了，push 后不部署", "memento")).pitfalls.map((p) => p.key)).toEqual(["fleet_stalled"]);
+    expect((await sense(u.id, "launchd 备份连不上 NAS")).pitfalls.map((p) => p.key)).toEqual(["launchd_nas"]);
+  });
+
   it("the most relevant scoped rules come first", async () => {
     const u = await addUser(ctx.db);
     await ctx.db.insert(userProfiles).values({

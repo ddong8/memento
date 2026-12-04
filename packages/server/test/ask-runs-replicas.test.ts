@@ -139,4 +139,96 @@ describe.skipIf(!TEST_DB || !REDIS)("ask runs across two replicas (real Redis an
     await r.del(`${PREFIX}askrun-handover:${runId}`); // no handover waiting: its replica died, it's over
     expect((await reg.getForConversation(convB))?.summary()).toMatchObject({ done: true, failed: true });
   });
+
+  // The claim on the conversation (ask_runs.py CLAIM) was lost in the move to TypeScript: every look from the other
+  // replica pinged the run's replica (a miss of 800 ms marked a live run lost), and two replicas could each start a
+  // run of the same conversation (2026-12-04).
+  it("a run holds the conversation's claim while it goes and lets go of it at its end", async () => {
+    const convId = crypto.randomUUID();
+    const r = cluster.redis!;
+    let release!: () => void;
+    const held = new Promise<void>((res) => (release = res));
+    const run = await reg.start(deps, convId, user, "q", async function* () {
+      yield `data: ${JSON.stringify({ type: "task_progress", status: "running" })}\n\n`;
+      await held;
+      yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
+    });
+    expect(await r.get(`${PREFIX}askrun:${convId}`)).toBe(`${cluster.podId}/${run.runId}`);
+    release();
+    await run.waitDone(3000);
+    await new Promise((res) => setTimeout(res, 50));
+    expect(await r.get(`${PREFIX}askrun:${convId}`)).toBeNull();
+  });
+
+  it("the other replica's claim blocks a second run here even before its run shows in Redis", async () => {
+    const convId = crypto.randomUUID();
+    const podC = new Cluster("pod-c-test"); // pod B is gone by now (the test above stopped it)
+    await podC.start(REDIS!);
+    try {
+      await podC.claim(`askrun:${convId}`, 60, `${podC.podId}/run-on-c`);
+      // Compared, not printed: a run that started holds the db handle and printing it runs vitest out of memory
+      const outcome = await reg.start(deps, convId, user, "again", async function* () {}).then(
+        () => "started",
+        (e: unknown) => (e instanceof RunConflict ? "conflict" : String(e)),
+      );
+      expect(outcome).toBe("conflict");
+    } finally {
+      await podC.stop().catch(() => {});
+    }
+  });
+
+  it("a claim left by a replica that is gone doesn't hold up a new question", async () => {
+    const convId = crypto.randomUUID();
+    await cluster.redis!.set(`${PREFIX}askrun:${convId}`, "pod-crashed-test/old-run", "EX", 60);
+    const run = await reg.start(deps, convId, user, "q", async function* () {
+      yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
+    });
+    await run.waitDone(3000);
+    expect(run.done).toBe(true);
+  });
+
+  it("a run whose replica holds its claim reads as alive without pinging that replica", async () => {
+    // Its replica busy past the ping's 800 ms reads the same as gone: the claim is what says it's alive
+    const convId = crypto.randomUUID();
+    const runId = crypto.randomUUID().replaceAll("-", "");
+    const now = Date.now() / 1000;
+    const r = cluster.redis!;
+    const summary = { conversation_id: convId, title: "q", question: "q", images: [], started_at: now, done: false, cancelled: false, failed: false, current_step: "调用工具: Bash" };
+    await r.hset(`${PREFIX}askrun-meta:${runId}`, { conv: convId, user_id: user.id, pod: "pod-not-answering", request_id: "", active_at: String(now), summary: JSON.stringify(summary) });
+    await r.set(`${PREFIX}askrun-cur:${convId}`, runId, "EX", 600);
+    await r.set(`${PREFIX}askrun:${convId}`, `pod-not-answering/${runId}`, "EX", 60);
+    const started = Date.now();
+    const seen = await reg.getForConversation(convId);
+    expect(seen?.summary()).toMatchObject({ done: false, failed: false });
+    expect(Date.now() - started).toBeLessThan(500);
+    await r.del(`${PREFIX}askrun:${convId}`);
+    expect((await reg.getForConversation(convId))?.summary()).toMatchObject({ done: true, failed: true });
+  });
+
+  it("watching a run on the other replica doesn't hold up this replica's other Redis commands", async () => {
+    // The stream's XREAD BLOCK went out on the shared connection: everything else of this replica waited behind it
+    // for up to 5 s (2026-12-04, 2–7 s run-status answers on the replica not running the run)
+    const convId = crypto.randomUUID();
+    const runId = await runOnB(convId);
+    const r = cluster.redis!;
+    await r.set(`${PREFIX}askrun:${convId}`, `${podB.podId}/${runId}`, "EX", 60);
+    const remote = await reg.get(runId);
+    expect(remote).not.toBeNull();
+    const ctrl = new AbortController();
+    const reading = (async () => {
+      const frames: string[] = [];
+      for await (const f of remote!.stream(0, ctrl.signal)) frames.push(f);
+      return frames;
+    })();
+    await new Promise((res) => setTimeout(res, 150)); // the read is blocked waiting for frames now
+    const t0 = Date.now();
+    await r.get(`${PREFIX}askrun-cur:${convId}`);
+    await reg.getForConversation(convId);
+    expect(Date.now() - t0).toBeLessThan(500);
+    const t1 = Date.now();
+    ctrl.abort(); // the page went away: the read ends now, not when its 5 s block runs out
+    await reading;
+    expect(Date.now() - t1).toBeLessThan(1000);
+    await r.del(`${PREFIX}askrun:${convId}`);
+  });
 });

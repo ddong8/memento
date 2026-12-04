@@ -72,6 +72,16 @@ export class Cluster {
     return this.available ? this.cmd : null;
   }
 
+  /**
+   * A connection of its own for one blocking read (XREAD … BLOCK). Redis answers a connection's commands in order:
+   * a block on the shared connection held every other command of this replica behind it for up to its timeout — run
+   * status, caches, locks, the cross-replica pings that tell a live run from a lost one (2026-12-04: 2–7 s answers on
+   * the replica not running the run while a page watched it, and live runs read as ended). The caller disconnects it.
+   */
+  blockingClient(): Redis | null {
+    return this.available && this.cmd ? this.cmd.duplicate({ maxRetriesPerRequest: 1 }) : null;
+  }
+
   op(name: string, handler: OpHandler): void {
     this.ops.set(name, handler);
   }

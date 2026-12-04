@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
@@ -11,7 +12,7 @@ import { deviceTasks, users } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { peekFollowups, popFollowups } from "./ask-followups";
 import { recordStoppedOrphans } from "./ask-store";
-import { cluster, PREFIX } from "./cluster";
+import { cluster, OWN_TTL, PREFIX } from "./cluster";
 import { DETACH_DEVICE_TASK } from "./detach";
 import { notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
 import { publishEvent } from "./sse";
@@ -42,6 +43,10 @@ export const STALLED = "这次回答超过 15 分钟没有任何进展，已停�
 export function setStallSeconds(v: number): void {
   STALL_SECONDS = v;
 }
+/** Cluster claim, one per conversation: `<replica>/<run id>` of the run going on it (ask_runs.py CLAIM). It makes
+ * a second run of the conversation on another replica a conflict, and tells other replicas the run is alive without
+ * pinging its replica (a ping that missed 800 ms marked a live run lost). Renewed by the cluster heartbeat while held,
+ * released at the run's end, expires 60 s after a replica dies. */
 const CLAIM_PREFIX = "askrun:";
 
 const K_CUR = `${PREFIX}askrun-cur:`;
@@ -157,6 +162,8 @@ export class AskRun {
   private lastToolName: string | null = null;
   private doneResolve!: () => void;
   private finalized = false;
+  /** Its claim on the conversation (`<replica>/<run id>`), released at its end; empty when it holds none. */
+  claimValue = "";
   private lastStepEventMs = 0;
   private stallTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -484,6 +491,10 @@ export class AskRun {
     if (this.stallTimer) clearInterval(this.stallTimer);
     this.stallTimer = null;
     this.finishedAt = nowSec();
+    // A run handed over keeps the claim until its replica stops; the adopting replica takes it over
+    if (this.status !== "handed_over" && this.claimValue) {
+      void cluster.disown(`${CLAIM_PREFIX}${this.conversationId}`, this.claimValue).catch(() => {});
+    }
     if (this.status !== "handed_over") {
       this.mirrorEnd();
       publishRun(this);
@@ -622,11 +633,25 @@ export class RemoteRun {
   async *stream(fromIndex = 0, signal?: AbortSignal): AsyncGenerator<string, void, void> {
     const r = cluster.redis;
     if (!r) return;
+    // The blocking read on a connection of its own (see blockingClient), dropped the moment the reader leaves
+    const blocking = cluster.blockingClient();
+    if (!blocking) return;
+    const drop = () => blocking.disconnect();
+    signal?.addEventListener("abort", drop, { once: true });
+    try {
+      yield* this.readFrames(r, blocking, fromIndex, signal);
+    } finally {
+      signal?.removeEventListener("abort", drop);
+      drop();
+    }
+  }
+
+  private async *readFrames(r: Redis, blocking: Redis, fromIndex: number, signal?: AbortSignal): AsyncGenerator<string, void, void> {
     let lastId = fromIndex > 0 ? `0-${fromIndex}` : "0-0";
     let idleLoops = 0;
     while (!signal?.aborted) {
       try {
-        const res = (await r.xread("COUNT", 100, "BLOCK", 5000, "STREAMS", K_FRAMES + this.runId, lastId)) as
+        const res = (await blocking.xread("COUNT", 100, "BLOCK", 5000, "STREAMS", K_FRAMES + this.runId, lastId)) as
           | [string, [string, string[]][]][]
           | null;
         if (!res || !res.length) {
@@ -812,11 +837,45 @@ export class AskRunRegistry {
       images: opts.images,
       resume: opts.resume,
     });
+    // One run per conversation across replicas: the claim is taken atomically, the check above isn't
+    const claimValue = `${cluster.podId}/${run.runId}`;
+    if (!(await this.claimConversation(convId, claimValue))) throw new RunConflict();
+    const raced = this.byConv.get(convId);
+    if (raced && !raced.done) {
+      // Started on this replica while the claim was on its way
+      await cluster.disown(`${CLAIM_PREFIX}${convId}`, claimValue).catch(() => {});
+      throw new RunConflict();
+    }
+    run.claimValue = claimValue;
     this.byId.set(run.runId, run);
     this.byConv.set(convId, run);
     if (run.requestId) this.byReq.set(run.requestId, run);
     run.start(factory, user);
     return run;
+  }
+
+  /**
+   * Takes the conversation's claim for a new run (ask_runs.py _claim). Held by another replica's run: a conflict,
+   * unless that replica is gone (its claim would expire within a minute; a new question needn't wait). Held by this
+   * replica: ours to take when the run it names has ended (its release still on the way).
+   */
+  private async claimConversation(convId: string, value: string): Promise<boolean> {
+    const key = `${CLAIM_PREFIX}${convId}`;
+    if (await cluster.claim(key, OWN_TTL, value)) return true;
+    const holder = (await cluster.owner(key)) ?? "";
+    // Expired between the two reads: free again
+    if (!holder) return cluster.claim(key, OWN_TTL, value);
+    const slash = holder.indexOf("/");
+    const pod = slash >= 0 ? holder.slice(0, slash) : holder;
+    const heldRun = slash >= 0 ? holder.slice(slash + 1) : "";
+    if (pod === cluster.podId) {
+      const live = this.byId.get(heldRun);
+      if (live && !live.done) return false;
+    } else if (await cluster.alive(pod, 800).catch(() => false)) {
+      return false;
+    }
+    await cluster.own(key, OWN_TTL, value);
+    return true;
   }
 
   getLocal(runId: string): AskRun | null {
@@ -1104,6 +1163,9 @@ export class AskRunRegistry {
         images: h.images,
         resume: { kind: h.kind, kwargs: h.kwargs, checkpoint: h.checkpoint },
       });
+      // The claim moves with the run: the old replica's is replaced (its heartbeat then lets go of it)
+      run.claimValue = `${cluster.podId}/${run.runId}`;
+      await cluster.own(`${CLAIM_PREFIX}${run.conversationId}`, OWN_TTL, run.claimValue).catch(() => {});
       this.byId.set(run.runId, run);
       this.byConv.set(run.conversationId, run);
       run.start(factory, user);

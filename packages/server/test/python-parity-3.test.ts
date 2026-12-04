@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Third batch: every sync function of the Python server the TS server has under the same name, recorded while
 // running the remaining 105 Python test files (scripts/python-parity/record_all.py, 2026-12-04). 151 functions answer
@@ -65,9 +65,23 @@ const load = (file: string) => {
   return modules.get(file)!;
 };
 
+// Functions whose answer reads the clock: run at the time Python was recorded, not today ("额度用完，约 26326 天后恢复"
+// for a limit until 2099 turned into 26325 once the half day rounded the other way: CI failed at 12:06 UTC on 12-04)
+const RECORDED_AT: Record<string, string> = {
+  "plan_service.model_roster": "2026-12-04T00:00:00Z",
+};
+
 describe("the rest of the Python server's functions answer the same in TS", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   for (const [key, p] of Object.entries(PY)) {
     it(`${key} → ${p.ts} (${p.calls.length} calls)`, async () => {
+      const recordedAt = Object.entries(RECORDED_AT).find(([k]) => key.endsWith(k))?.[1];
+      if (recordedAt) {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date(recordedAt));
+      }
       const fn = (await load(p.file))[p.ts] as (...a: unknown[]) => unknown;
       expect(typeof fn).toBe("function");
       const adapt = Object.entries(ADAPT).find(([k]) => key.endsWith(k))?.[1];

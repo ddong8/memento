@@ -15,7 +15,7 @@ import { callPlainChat } from "./ai-provider";
 import { cluster } from "./cluster";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas } from "./device-reports";
 import { notifyUser } from "./notify";
-import { listUserDevices, runOnDevice } from "./orchestrator";
+import { DETACH_DEVICE_TASK, listUserDevices, runOnDevice } from "./orchestrator";
 import { displayDeviceName } from "./task-alerts";
 import { findMachineByIdOrHash } from "./user-filter";
 import { wsManager } from "./ws-manager";
@@ -616,7 +616,8 @@ function hasCycle(steps: PlanStep[]): boolean {
   return false;
 }
 
-function newStep(
+/** @internal exported for tests */
+export function newStep(
   sid: string,
   title: string,
   prompt: string,
@@ -991,7 +992,8 @@ export async function makePlan(deps: Deps, planId: string): Promise<void> {
   });
 }
 
-async function finishStep(db: Db, planId: string, sid: string, attempt: number, res: Record<string, unknown> | null): Promise<void> {
+/** @internal exported for tests */
+export async function finishStep(db: Db, planId: string, sid: string, attempt: number, res: Record<string, unknown> | null): Promise<void> {
   const r = res ?? {};
   const status = String(r.status || (r.error ? "failed" : ""));
   const ok = (status === "succeeded" || status === "still_running") && (r.exit_code === null || r.exit_code === undefined || r.exit_code === 0);
@@ -1066,7 +1068,8 @@ async function finishStep(db: Db, planId: string, sid: string, attempt: number, 
   });
 }
 
-async function runStep(deps: Deps, planId: string, sid: string, attempt: number, signal: AbortSignal): Promise<void> {
+/** @internal exported for tests */
+export async function runStep(deps: Deps, planId: string, sid: string, attempt: number, signal: AbortSignal): Promise<void> {
   const [plan] = await deps.db.select().from(agentPlans).where(eq(agentPlans.id, planId)).limit(1);
   const [user] = plan ? await deps.db.select().from(users).where(eq(users.id, plan.userId)).limit(1) : [];
   const steps = Array.isArray(plan?.steps) ? (plan.steps as PlanStep[]) : [];
@@ -1075,6 +1078,7 @@ async function runStep(deps: Deps, planId: string, sid: string, attempt: number,
 
   const opts = (plan.options && typeof plan.options === "object" ? plan.options : {}) as Record<string, unknown>;
   let result: Record<string, unknown> | null = null;
+  let recorded: Promise<unknown> | null = null;
   try {
     result = await runOnDevice(deps, user, {
       device: step.device_id,
@@ -1086,16 +1090,19 @@ async function runStep(deps: Deps, planId: string, sid: string, attempt: number,
       timeoutSeconds: Number(opts.step_timeout || STEP_TIMEOUT),
       signal,
       onEvent: (ev) => {
-        if (ev.type === "task_started" && typeof ev.task_id === "string") {
+        // runOnDevice reports the task as task_progress once the device has it (the port waited for a
+        // "task_started" nothing sends, so a step never knew its task: stopping the plan couldn't stop it and
+        // another replica couldn't follow it after a release, found 2026-12-04)
+        if (!recorded && (ev.type === "task_progress" || ev.type === "task_started") && typeof ev.task_id === "string") {
           const tid = ev.task_id;
-          const name = typeof ev.device === "string" ? ev.device : "";
-          void mutatePlan(deps.db, planId, (_p, st) => {
+          const name = typeof ev.device_name === "string" ? ev.device_name : typeof ev.device === "string" ? ev.device : "";
+          recorded = mutatePlan(deps.db, planId, (_p, st) => {
             const x = st.find((i) => i.id === sid);
             if (!x || x.status !== "running" || x.attempts !== attempt) return false;
             x.task_id = tid;
             if (name) x.device_name = displayDeviceName(name) || name;
             return {};
-          });
+          }).catch(() => null);
         }
       },
     });
@@ -1103,6 +1110,9 @@ async function runStep(deps: Deps, planId: string, sid: string, attempt: number,
     if (signal.aborted) return;
     result = { status: "failed", error: `派发出错：${(e as Error).message}` };
   }
+  await recorded;
+  // Stepped away (a release): the device task goes on, the next replica's pass follows it by its task id
+  if (signal.aborted && signal.reason === DETACH_DEVICE_TASK) return;
   await finishStep(deps.db, planId, sid, attempt, result);
 }
 
@@ -1203,7 +1213,8 @@ async function finalizePlan(deps: Deps, planId: string): Promise<void> {
   }
 }
 
-async function advancePlan(deps: Deps, planId: string): Promise<void> {
+/** @internal exported for tests (snapshot: the devices and agents to plan with, read live when not given) */
+export async function advancePlan(deps: Deps, planId: string, given?: { snapshot?: CapabilitySnapshot }): Promise<void> {
   const [plan] = await deps.db.select().from(agentPlans).where(eq(agentPlans.id, planId)).limit(1);
   if (!plan || plan.status !== "running") return;
   const [user] = await deps.db.select().from(users).where(eq(users.id, plan.userId)).limit(1);
@@ -1255,7 +1266,7 @@ async function advancePlan(deps: Deps, planId: string): Promise<void> {
   const curRunning = steps.filter((s) => s.status === "running").length;
   if (curRunning >= parallel) return;
 
-  const snapshot = await capabilitySnapshot(deps, user, true);
+  const snapshot = given?.snapshot ?? (await capabilitySnapshot(deps, user, true));
   let directBusy = steps.some((s) => s.status === "running" && plan.cwd && s.device_id === plan.sourceDeviceId);
   const load: Record<string, number> = {};
   const penalty = agentPenalty(steps);
@@ -1270,13 +1281,14 @@ async function advancePlan(deps: Deps, planId: string): Promise<void> {
     const dev = findDevice(snapshot, s.device_id);
     const triedHas = (s.tried ?? []).some((e) => e[0] === dev?.device_id && e[1] === s.agent);
 
-    // If this step just failed on (dev, agent), try switching to an untried usable model on the same agent first!
-    if (dev && s.agent && !triedHas && (s.history?.length ?? 0) > 0 && canRun(snapshot, dev, s.agent, { sourceDeviceId: plan.sourceDeviceId, code: Boolean(plan.cwd) })) {
+    // If this step just failed on (dev, agent), try switching to an untried usable model on the same agent first;
+    // not when it timed out there: a stuck agent isn't helped by another model, the scheduler moves off it (penalty)
+    const lastFailure = s.history?.length ? s.history[s.history.length - 1] : null;
+    if (dev && s.agent && !triedHas && lastFailure && lastFailure.status !== "timeout" && canRun(snapshot, dev, s.agent, { sourceDeviceId: plan.sourceDeviceId, code: Boolean(plan.cwd) })) {
       const triedForPair = (s.tried_models ?? [])
         .filter((e) => e[0] === dev.device_id && e[1] === s.agent)
         .map((e) => e[2]);
-      const lastHist = s.history[s.history.length - 1];
-      const altModel = pickFallbackModel(dev.agents[s.agent], triedForPair, String(lastHist?.model ?? ""));
+      const altModel = pickFallbackModel(dev.agents[s.agent], triedForPair, String(lastFailure.model ?? ""));
       if (altModel) {
         pick = [dev.device_id, s.agent];
         forcedModel = altModel;
@@ -1405,7 +1417,8 @@ export async function stopPlanRunner(): Promise<void> {
     clearTimeout(runnerTimer);
     runnerTimer = null;
   }
-  for (const ac of activeLocal.values()) ac.abort();
+  // Stop following, not the work: the steps' device tasks keep running and the replica that takes over follows them
+  for (const ac of activeLocal.values()) ac.abort(DETACH_DEVICE_TASK);
   activeLocal.clear();
 }
 

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `15e569f4` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c9d56d14` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `15e569f4` (2026-12-04): fix(server): 运行开始/结束/步骤按页面监听的事件名推送（ask_run、ask_run_step）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 99（✅ 99 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-RUN-STALL-ENDS`, `S-RUN-STATE`
+- 最近改动 (Latest): `c9d56d14` (2026-12-04): fix(server): 发版时进行中的回答一定被接手，不再显示成已结束
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 100（✅ 100 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `S-RUN-STATE`, `F-STOP`, `R-STOP-ALL-AGENTS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -268,9 +268,9 @@ flowchart TD
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (10 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
-- [`packages/server/src/app.ts`](packages/server/src/app.ts) (8 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (8 commits)
 - [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (7 commits)
+- [`packages/server/src/app.ts`](packages/server/src/app.ts) (7 commits)
 - [`packages/server/src/main.ts`](packages/server/src/main.ts) (7 commits)
 - [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (6 commits)
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `c9d56d14` (2026-12-04): fix(server): 发版时进行中的回答一定被接手，不再显示成已结束
 - `15e569f4` (2026-12-04): fix(server): 运行开始/结束/步骤按页面监听的事件名推送（ask_run、ask_run_step）
 - `8f3e41e4` (2026-12-04): test(server): 移植多副本运行协作测试，CI 接上 Redis 一起跑
 - `52aec3b8` (2026-12-04): fix(server): 新提问前先停掉同一对话里没人跟进的旧任务并接着它的会话
 - `5d9b1183` (2026-12-04): fix: 卡死的运行会被结束，停止按钮和灵动岛不再一直挂着；后台任务阶段如实显示
 - `cfdd155b` (2026-12-04): fix(server): 运行中的回复不再被会话同步提前存成已完成，结束后不留半截副本
-- `29df6853` (2026-12-04): test(server): 移植按会话找对话与运行中追问的 Python 测试
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,16 +312,16 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 99（✅ 99 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 100（✅ 100 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `c9d56d14` fix(server): 发版时进行中的回答一定被接手，不再显示成已结束 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `S-RUN-STATE`
 - `15e569f4` fix(server): 运行开始/结束/步骤按页面监听的事件名推送（ask_run、ask_run_step） → `T-RUN`, `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-RUN-STALL-ENDS`, `S-RUN-STATE`
 - `8f3e41e4` test(server): 移植多副本运行协作测试，CI 接上 Redis 一起跑 → `F-BLUEPRINT`, `R-LINT-EVERYWHERE`
 - `52aec3b8` fix(server): 新提问前先停掉同一对话里没人跟进的旧任务并接着它的会话 → `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-ORPHAN-TASK-TAKEOVER`
 - `5d9b1183` fix: 卡死的运行会被结束，停止按钮和灵动岛不再一直挂着；后台任务阶段如实显示 → `T-RUN`, `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `S-RUN-STATE`
-- `cfdd155b` fix(server): 运行中的回复不再被会话同步提前存成已完成，结束后不留半截副本 → `R-SESSION-HISTORY`, `R-RUN-NOT-COPIED-MIDWAY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

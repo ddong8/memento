@@ -316,6 +316,10 @@ export function deviceCwd(machineName: string, requestedCwd?: string | null): st
   return cwd;
 }
 
+/** Abort reason for runOnDevice that stops following a task without cancelling it on the device (Python's
+ *  ask_runs.keeps_device_tasks: a release must not kill a collaborative task's steps, 3f5c479a) */
+export const DETACH_DEVICE_TASK = Symbol.for("memento.detach-device-task");
+
 export async function runOnDevice(
   deps: Deps,
   user: UserRow,
@@ -421,6 +425,11 @@ export async function runOnDevice(
     const liveEvents: Record<string, unknown>[] = [];
     const deadline = Date.now() + timeoutSec * 1000;
     while (Date.now() < deadline) {
+      if (opts.signal?.aborted && opts.signal.reason === DETACH_DEVICE_TASK) {
+        // The follower steps away (a release stops this replica): the task keeps going on the device and whoever
+        // picks the work up next follows it by its id
+        return { status: "detached", task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action, events: liveEvents.slice(-800) };
+      }
       if (opts.signal?.aborted) {
         await wsManager.sendCancel(deviceId, taskId);
         await db.update(deviceTasks).set({ status: "cancelled", error: "Cancelled by user", finishedAt: new Date().toISOString() }).where(eq(deviceTasks.id, taskId));

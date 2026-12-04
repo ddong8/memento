@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 101（✅ 101 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 102（✅ 102 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L778 |
-| 4. 状态归属 | L780-L830 |
-| 自动核对 (Auto Check) | L833-L976 |
+| 3. 业务规则 | L130-L785 |
+| 4. 状态归属 | L787-L837 |
+| 自动核对 (Auto Check) | L840-L984 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -579,6 +579,13 @@
 - 测试: `packages/server/test/direct-agent-outcomes.test.ts#a restart while the device still runs the answer lets go of it: no cancel, and the reply still lands`
 - 要求: `run.abortController.abort(DETACH_DEVICE_TASK)` @ `packages/server/src/services/ask-runs.ts`; `if (isDetached(signal))` @ `packages/server/src/services/ask-stream.ts`; `!packages/server/test/**` @ `.github/workflows/deploy.yml`
 
+### R-PUSH-PUBLIC-ONLY 手机推送只发往公网地址
+- 来源: 2026-12-04 移植 Python 测试（test_risk_alerts）时查出
+- 说明: 用户填的 Bark / ntfy 推送地址，服务端发之前先解析域名，只要解析到内网、回环、链路本地等地址就不发，防止借推送地址让服务端去访问集群内部服务。IPv6 里包着 IPv4 的地址（如 ::ffff:127.0.0.1、::ffff:7f00:1）按里面的 IPv4 判断（之前被当成公网地址放行）。
+- 代码: `packages/server/src/services/notify.ts#isPublicIp`, `packages/server/src/services/notify.ts#sendBark`
+- 测试: `packages/server/test/risk-alerts-db.test.ts#a push URL on loopback is refused before any request`
+- 要求: `if (v4) return isPublicIp(v4);` @ `packages/server/src/services/notify.ts`
+
 ### R-GZIP-UPLOAD 设备压缩上传的数据服务端解压后再读
 - 来源: 2026-12-04 移植 Python 测试时查出（Python 版有 middleware/gzip_request.py，TS 迁移丢了）
 - 说明: 守护进程 8KB 以上的上传用 gzip 压缩（日志切片约压到六分之一，入口上行约 400KB/s）。服务端在所有接口前解压：压缩体解压后交给接口，原文不动，解压后超过 64MB 回 413，不是 gzip 或数据被截断回 400。之前 TS 服务端不解压，压缩上传一律 422，守护进程退回原文、一小时内都发原文，压缩形同虚设。
@@ -834,7 +841,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 101（✅ 101 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 102（✅ 102 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -928,6 +935,7 @@
 | `R-HANDOVER-ADOPTED` | 发版时进行中的回答一定被别的副本接手，不会显示成已结束 | 3/3 | 1/1 | 2/2 | ✅ |
 | `R-PLAN-STEP-SURVIVES-RELEASE` | 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务 | 5/5 | 3/3 | 2/2 | ✅ |
 | `R-RELEASE-KEEPS-AGENTS-RUNNING` | 发版或服务重启不停掉设备上正在跑的智能体 | 4/4 | 1/1 | 3/3 | ✅ |
+| `R-PUSH-PUBLIC-ONLY` | 手机推送只发往公网地址 | 2/2 | 1/1 | 1/1 | ✅ |
 | `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-BLUEPRINT-NEWEST` | 蓝图只来自设备上传，多份设备副本取代码最新的那份 | 2/2 | 1/1 | — | ✅ |

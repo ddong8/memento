@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `097061dd` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5920ef73` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `097061dd` (2026-12-04): test(server): 移植会话消息存储与核对测试（Codex 回复副本、同秒并行工具调用、分片重传保留 id、核对修复与重传请求）
+- 最近改动 (Latest): `5920ef73` (2026-12-04): test(server): 移植心领神会测试（目标项目实体优先、续接上下文不参与检索、稀有词避坑优先、实时纠偏规则跨副本与 Redis 故障、场景按用户重载）
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 101（✅ 101 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-DEVICE-ENV-PROFILE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `5920ef73` (2026-12-04): test(server): 移植心领神会测试（目标项目实体优先、续接上下文不参与检索、稀有词避坑优先、实时纠偏规则跨副本与 Redis 故障、场景按用户重载）
 - `097061dd` (2026-12-04): test(server): 移植会话消息存储与核对测试（Codex 回复副本、同秒并行工具调用、分片重传保留 id、核对修复与重传请求）
 - `8b97878c` (2026-12-04): test(server): 移植纠正学习测试（模型分类结果解析、提前交代与功能没好不算忘了规矩、画像已有的话题自动接受、统计排除已驳回）
 - `a211670b` (2026-12-04): fix(server): 发版和服务重启不再停掉设备上正在跑的智能体
 - `cf275e33` (2026-12-04): test(server): 移植跨设备代码中转测试（代码包、会话、补丁与提交、源设备上执行命令、风险拦截、等不到结果的命令）
 - `34c69b3c` (2026-12-04): test(server): 移植后台长任务测试（等待、模型回复不可用退避、设备命令、审批、智能体会话续接）
-- `9d8fd701` (2026-12-04): fix(server): 协作任务的子任务不再被发版取消，停止协作任务能停掉设备上的子任务
 
 ## 10. Key Environment Variables & Configuration
 

@@ -1,5 +1,6 @@
 // Direct agent SSE streaming (with 20ms chunk coalescing, session reconciliation & handover resume)
 // and runResponse helper (server/server/services/ask_stream.py).
+import { pgMs } from "../pytime";
 import { randomUUID } from "node:crypto";
 import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
 
@@ -18,12 +19,13 @@ import {
   extractRealAssistantContent,
   extractThinkingFromEvents,
   reconcileSession,
+  recordStoppedOrphans,
   sanitizeToolCallEntry,
 } from "./ask-store";
 import { prepareAgentImages, storeImages } from "./chat-images";
 import { deliverTask } from "./device-dispatch";
 import { renderMindResonanceMarkdown, senseResonance } from "./mind-resonance-service";
-import { resolveDeviceForUser } from "./orchestrator";
+import { ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
 import { wsManager } from "./ws-manager";
 
 export const SSE_HEADERS: Record<string, string> = {
@@ -273,6 +275,24 @@ export async function* directAgentStream(
   const deviceId = machine?.collectorTokenHash || machine?.name || opts.device;
   const deviceName = machine?.name || opts.device;
 
+  // Tasks of this conversation still going with no run following them: stopped before this question starts a
+  // second agent beside them in the same session; their questions kept in the conversation; this question goes on
+  // in the session the stopped task ran in when it asked for the one that task set out from (ask_stream.py)
+  let orphans: (typeof deviceTasks.$inferSelect)[] = [];
+  if (!opts.resume && action !== "shell") {
+    try {
+      orphans = await stopOrphanedAgentTasks(deps, user.id, opts.convId);
+      if (orphans.length) await recordStoppedOrphans(db, opts.convId, orphans.map((o) => o.id), ORPHAN_STOPPED);
+    } catch {
+      /* never in the way of the question itself */
+    }
+    for (const old of orphans) {
+      const setOut = String(((old.payload ?? {}) as Record<string, unknown>).session_id ?? "");
+      const ran = cleanSessionId(old.sessionId, binary);
+      if (!opts.fork && !opts.compactedFrom && ran && setOut === (sessionId ?? "")) sessionId = ran;
+    }
+  }
+
   const runArgs: Record<string, unknown> = {
     action,
     device_id: deviceId,
@@ -435,6 +455,18 @@ export async function* directAgentStream(
         device_name: deviceName,
         call: toolCallItem,
       })}\n\n`;
+      for (const old of orphans) {
+        const pl = (old.payload ?? {}) as Record<string, unknown>;
+        let asked = String(pl.user_question ?? "").trim().replace(/\n/g, " ");
+        asked = asked ? `「${asked.slice(0, 40)}${asked.length > 40 ? "…" : ""}」` : "";
+        const began = pgMs(old.dispatchedAt || old.createdAt);
+        const mins = began === null ? null : Math.floor((Date.now() - began) / 60_000);
+        const since = mins === null ? "" : mins < 1 ? "（刚开始）" : `（${mins} 分钟前开始）`;
+        const its = cleanSessionId(old.sessionId, binary) || String(pl.session_id ?? "");
+        const then = its && (its === sessionId || its === origSessionId) ? "这次在它的会话里接着执行，它做到的部分智能体都能看到" : "这次重新执行";
+        const note = `\n⚡ [接替] 上一次的提问${asked}${since}还在设备上运行，但没有回答在跟进；已先停掉它，${then}。\n\n`;
+        yield `data: ${JSON.stringify({ type: "task_chunk", task_id: null, tool_call_id: callId, device_name: old.deviceId, stream: "stdout", text: note })}\n\n`;
+      }
     }
 
     if (!settings.remoteExec) {

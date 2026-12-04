@@ -2,7 +2,7 @@
 // (server/server/services/orchestrator.py).
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, isNull } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
@@ -878,7 +878,16 @@ export async function diagnoseAgent(
   };
 }
 
-export async function stopOrphanedAgentTasks(deps: Deps, userId: string, convId: string): Promise<string[]> {
+export const ORPHAN_STOPPED = "同一对话有了新的提问，已停止这个没有回答在跟进的任务";
+
+/**
+ * Agent tasks of this conversation still going on a device with no run following them (a server restart lost the
+ * run, a deploy found no replica to hand it to). The run asking now holds the conversation, so any such task is one
+ * of those. Left going, a new question starts a second agent process in the same session beside it, both writing
+ * it: stopped first (orchestrator.stop_orphaned_agent_tasks in the Python server; the TS port had the function but
+ * nothing called it, 2026-12-04). still_running is an agent that has exited already: left alone.
+ */
+export async function stopOrphanedAgentTasks(deps: Deps, userId: string, convId: string): Promise<(typeof deviceTasks.$inferSelect)[]> {
   const { db } = deps;
   const rows = await db
     .select()
@@ -886,18 +895,18 @@ export async function stopOrphanedAgentTasks(deps: Deps, userId: string, convId:
     .where(
       and(
         eq(deviceTasks.userId, userId),
+        eq(deviceTasks.action, "agent"),
         sql`${deviceTasks.payload}->>'conversation_id' = ${convId}`,
-        inArray(deviceTasks.status, ["queued", "running", "still_running", "pending", "dispatched"]),
+        inArray(deviceTasks.status, ["queued", "pending", "dispatched", "running"]),
+        isNull(deviceTasks.finishedAt),
       ),
     );
-  const ids: string[] = [];
   const nowIso = new Date().toISOString();
   for (const r of rows) {
-    await db.update(deviceTasks).set({ status: "cancelled", error: "Cancelled by user", finishedAt: nowIso }).where(eq(deviceTasks.id, r.id));
-    await wsManager.sendCancel(r.deviceId, r.id);
-    ids.push(r.id);
+    await wsManager.cancelWhenBack(r.deviceId, r.id).catch(() => false);
+    await db.update(deviceTasks).set({ status: "cancelled", error: ORPHAN_STOPPED, finishedAt: nowIso }).where(eq(deviceTasks.id, r.id));
   }
-  return ids;
+  return rows;
 }
 
 export interface AgentLoopEvent {

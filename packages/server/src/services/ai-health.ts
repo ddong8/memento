@@ -92,8 +92,40 @@ export async function recordCall(
   }
 }
 
+// Without Redis (the desktop app's embedded server runs with MEMENTO_REDIS_URL=none, one process) these records live
+// here instead. Before, they were dropped: every once-a-day / once-a-week guard said yes each minute — the morning
+// brief and an offline device's alert pushed every pulse, a business blueprint agent sent to a device every minute
+// (found 2026-12-04 porting test_pulse_service). One process, so a Map holds for every caller.
+const localRecords = new Map<string, [number, string]>();
+const LOCAL_MAX = 5000;
+
+function localGet(key: string): string | null {
+  const hit = localRecords.get(key);
+  if (!hit) return null;
+  if (hit[0] <= Date.now()) {
+    localRecords.delete(key);
+    return null;
+  }
+  return hit[1];
+}
+
+function localSet(key: string, value: string, ttlSeconds: number): void {
+  localRecords.delete(key);
+  localRecords.set(key, [Date.now() + ttlSeconds * 1000, value]);
+  while (localRecords.size > LOCAL_MAX) {
+    const first = localRecords.keys().next().value;
+    if (first === undefined) break;
+    localRecords.delete(first);
+  }
+}
+
 export async function claimAlert(redis: Redis | null, name: string, cooldownSeconds: number): Promise<boolean> {
-  if (!redis) return true;
+  if (!redis) {
+    const key = `${PREFIX}:alert:${name}`;
+    if (localGet(key) !== null) return false;
+    localSet(key, "1", cooldownSeconds);
+    return true;
+  }
   try {
     return Boolean(await redis.set(`${PREFIX}:alert:${name}`, "1", "EX", cooldownSeconds, "NX"));
   } catch {
@@ -102,7 +134,10 @@ export async function claimAlert(redis: Redis | null, name: string, cooldownSeco
 }
 
 export async function putJson(redis: Redis | null, name: string, value: unknown, ttlSeconds = 14 * 24 * 3600): Promise<void> {
-  if (!redis) return;
+  if (!redis) {
+    localSet(`${PREFIX}:${name}`, JSON.stringify(value), ttlSeconds);
+    return;
+  }
   try {
     await redis.set(`${PREFIX}:${name}`, JSON.stringify(value), "EX", ttlSeconds);
   } catch {
@@ -111,7 +146,10 @@ export async function putJson(redis: Redis | null, name: string, value: unknown,
 }
 
 export async function getJson<T = unknown>(redis: Redis | null, name: string): Promise<T | null> {
-  if (!redis) return null;
+  if (!redis) {
+    const raw = localGet(`${PREFIX}:${name}`);
+    return raw ? (JSON.parse(raw) as T) : null;
+  }
   try {
     const raw = await redis.get(`${PREFIX}:${name}`);
     return raw ? (JSON.parse(raw) as T) : null;

@@ -41,12 +41,14 @@ function hbMs(m: MachineRow): number | null {
   return pgMs(m.lastHeartbeat);
 }
 
-function isOnline(m: MachineRow, nowMs: number): boolean {
+/** @internal exported for tests */
+export function isOnline(m: MachineRow, nowMs: number): boolean {
   const hb = hbMs(m);
   return Boolean(wsAlias(m.collectorTokenHash, m)) || Boolean(hb !== null && nowMs - hb < 180_000);
 }
 
-async function sendMorningBrief(deps: Deps, user: UserRow, localDate: Date): Promise<void> {
+/** @internal exported for tests */
+export async function sendMorningBrief(deps: Deps, user: UserRow, localDate: Date): Promise<void> {
   const openTodos = await deps.db
     .select()
     .from(todos)
@@ -145,7 +147,8 @@ async function sendEveningReflection(deps: Deps, user: UserRow, localDate: Date)
   });
 }
 
-async function checkDeviceAlerts(deps: Deps, user: UserRow, nowMs: number): Promise<void> {
+/** @internal exported for tests */
+export async function checkDeviceAlerts(deps: Deps, user: UserRow, nowMs: number): Promise<void> {
   const pub = deps.settings.publicUrl.replace(/\/+$/, "");
   for (const m of await activeMachines(deps, user.id)) {
     const hb = hbMs(m);
@@ -167,7 +170,8 @@ async function checkDeviceAlerts(deps: Deps, user: UserRow, nowMs: number): Prom
   }
 }
 
-async function pulseUser(deps: Deps, user: UserRow, nowMs: number): Promise<void> {
+/** @internal exported for tests */
+export async function pulseUser(deps: Deps, user: UserRow, nowMs: number): Promise<void> {
   const prefs = getUserProactiveSettings(user);
   if (prefs.enabled === false) return;
   const offsetHours = Number(prefs.timezone_offset_hours ?? 8);

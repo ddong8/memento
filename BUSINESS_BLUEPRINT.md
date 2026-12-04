@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 102（✅ 102 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 103（✅ 103 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L785 |
-| 4. 状态归属 | L787-L837 |
-| 自动核对 (Auto Check) | L840-L984 |
+| 3. 业务规则 | L130-L792 |
+| 4. 状态归属 | L794-L844 |
+| 自动核对 (Auto Check) | L847-L992 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -586,6 +586,13 @@
 - 测试: `packages/server/test/risk-alerts-db.test.ts#a push URL on loopback is refused before any request`
 - 要求: `if (v4) return isPublicIp(v4);` @ `packages/server/src/services/notify.ts`
 
+### R-ONCE-GUARDS-WITHOUT-REDIS 没有 Redis 时「每天一次 / 每周一次」照样只做一次
+- 来源: 2026-12-04 移植 Python 测试（test_pulse_service）时查出；单机安装包的内置服务端不带 Redis（MEMENTO_REDIS_URL=none）
+- 说明: 晨间简报每天一次、设备离线每次断线只提醒一次、业务蓝图自动生成每个项目每周最多一次、纠正学习的读取进度等，记录原来只存在 Redis；没有 Redis 时读出来永远是空、认领永远成功，每分钟一次的巡检就每次都推送、每分钟给设备派一个生成业务蓝图的智能体。现在没有 Redis 时这些记录存在进程内（单进程，够用），按过期时间清掉。
+- 代码: `packages/server/src/services/ai-health.ts#claimAlert`, `packages/server/src/services/ai-health.ts#putJson`, `packages/server/src/services/ai-health.ts#getJson`, `packages/server/src/services/pulse-runner.ts#pulseUser`
+- 测试: `packages/server/test/pulse-runner-db.test.ts#the morning brief goes out once a day, even without Redis`, `packages/server/test/pulse-runner-db.test.ts#an outage is alerted once (pulses a minute apart), and the next outage again`, `packages/server/test/pulse-runner-db.test.ts#a claimed cooldown says no until it runs out; a record reads back until it expires`
+- 要求: `localSet(key, "1", cooldownSeconds);` @ `packages/server/src/services/ai-health.ts`
+
 ### R-GZIP-UPLOAD 设备压缩上传的数据服务端解压后再读
 - 来源: 2026-12-04 移植 Python 测试时查出（Python 版有 middleware/gzip_request.py，TS 迁移丢了）
 - 说明: 守护进程 8KB 以上的上传用 gzip 压缩（日志切片约压到六分之一，入口上行约 400KB/s）。服务端在所有接口前解压：压缩体解压后交给接口，原文不动，解压后超过 64MB 回 413，不是 gzip 或数据被截断回 400。之前 TS 服务端不解压，压缩上传一律 422，守护进程退回原文、一小时内都发原文，压缩形同虚设。
@@ -841,7 +848,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 102（✅ 102 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 103（✅ 103 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -936,6 +943,7 @@
 | `R-PLAN-STEP-SURVIVES-RELEASE` | 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务 | 5/5 | 3/3 | 2/2 | ✅ |
 | `R-RELEASE-KEEPS-AGENTS-RUNNING` | 发版或服务重启不停掉设备上正在跑的智能体 | 4/4 | 1/1 | 3/3 | ✅ |
 | `R-PUSH-PUBLIC-ONLY` | 手机推送只发往公网地址 | 2/2 | 1/1 | 1/1 | ✅ |
+| `R-ONCE-GUARDS-WITHOUT-REDIS` | 没有 Redis 时「每天一次 / 每周一次」照样只做一次 | 4/4 | 3/3 | 1/1 | ✅ |
 | `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-BLUEPRINT-NEWEST` | 蓝图只来自设备上传，多份设备副本取代码最新的那份 | 2/2 | 1/1 | — | ✅ |

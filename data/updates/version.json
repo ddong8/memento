@@ -1,25 +1,25 @@
 {
-  "version": "1.0.181",
-  "title": "Memento v1.0.181",
+  "version": "1.0.182",
+  "title": "Memento v1.0.182",
   "release_notes": "1. Claude Code 5 小时额度用完时，任务会明确标为「额度用完」并显示恢复时间，不再显示成一般失败或无关的提示\n2. Windows 上远程执行的命令更可靠：自带 powershell/cmd 的命令和 cmd 写法（%USERPROFILE%、&）都能正确运行\n3. Mac 和 Linux 上远程命令、智能体和网页终端统一使用 UTF-8，中文文件名和中文内容不再出现编码错误\n4. 对话里内嵌的视频、图片显示更稳定",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.181-win-x64.zip",
-      "size": 225321300,
-      "sha256": "70355d64f874e3e4b21e053d82d26140a0578857566948f3f69f4e6858e8b234",
-      "sha512": "D2ZTK+II1x/FapyksZUrrxboQw1s44n8/lspvP24/4vuXlO7gOtwRi1KKS9aFOyYdUkhCoODAhHQQ36Qy5LN5A=="
+      "asset_name": "Memento-1.0.182-win-x64.zip",
+      "size": 225340312,
+      "sha256": "eac34ffaedebb727d832ac3a292bcf2f7ff5ce5df207ff4aec60de723746a33c",
+      "sha512": "6NBxzqNA6h+Ox7QDvuwWyfICdIWLlFUMik1Pd2APCK+F8gVxidFQCAEhkptr6mhpsWIKo066bgquS+s8PEMmEg=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.181-mac-arm64.zip",
-      "size": 220261531,
-      "sha256": "f9162c226adf8f16234780987b3be80948a452ef43c497ae8d70303fb97fa96e",
-      "sha512": "dLxmNkDQOf8N4HVp+gUaE/3Z+ZrFKJmtuRZFa5NWyfEzwxDDkNBGCOd3d8DjUbYN/S/phlUB8eBCuJb1x72uAw=="
+      "asset_name": "Memento-1.0.182-mac-arm64.zip",
+      "size": 220279892,
+      "sha256": "849ecd3e42d1818456d4e97a546d2a5f03624ad4c57eab0025d5ddc34cc515ab",
+      "sha512": "5jBAynW/Tcl4gVl35RQTIBjy6rhZ+UMBTgqc501z27RkFZ+xYauLv77/Ncw98LY+pAnd2u82bX7HDdNsUzQ1rg=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.181-linux-x64.tar.gz",
-      "size": 193103849,
-      "sha256": "173dae03682959b9b0644585e5353a17e30c8e7e8c8288772473b81e1c55b0ad",
-      "sha512": "tOqKyZoFQFklHKpgL74DsBpxlMwg5IEyKLaFEgozbNtvDodKyBRecrVxqhdFdLtcZ0kDtwpXIicIM30WwYwLdw=="
+      "asset_name": "Memento-1.0.182-linux-x64.tar.gz",
+      "size": 193129408,
+      "sha256": "58708ca4108db7cffd7dd73427b4914c978239a65ea25e64a51a5c1bdaed3517",
+      "sha512": "/eIn0SKrDpRjFsH+5dFnlkAaESagSoDikNqVuVI6SkhNDzdmrR+lum1VBP6LIVvGoe9wffqvCrR1j/FknyxsrQ=="
     }
   }
 }

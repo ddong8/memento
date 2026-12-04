@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2ae72c22` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `8fa43fcf` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `2ae72c22` (2026-12-04): test(server): 移植知识图谱同名合并测试（按规范名查找、合并搬观察与边并记别名、平行边折叠、已下线实体标过期、抽取时下线描述转观察）
+- 最近改动 (Latest): `8fa43fcf` (2026-12-04): test(server): 心领神会补泛泛请求不注入避坑、点名对象才给对应的坑
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 101（✅ 101 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-DEVICE-ENV-PROFILE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `8fa43fcf` (2026-12-04): test(server): 心领神会补泛泛请求不注入避坑、点名对象才给对应的坑
 - `2ae72c22` (2026-12-04): test(server): 移植知识图谱同名合并测试（按规范名查找、合并搬观察与边并记别名、平行边折叠、已下线实体标过期、抽取时下线描述转观察）
 - `15c1eec4` (2026-12-04): test(server): 移植大模型调用测试（推理用尽加预算、截断重问、空回答换下一家、503 重试、后台关思考与被拒记住）
 - `5920ef73` (2026-12-04): test(server): 移植心领神会测试（目标项目实体优先、续接上下文不参与检索、稀有词避坑优先、实时纠偏规则跨副本与 Redis 故障、场景按用户重载）
 - `097061dd` (2026-12-04): test(server): 移植会话消息存储与核对测试（Codex 回复副本、同秒并行工具调用、分片重传保留 id、核对修复与重传请求）
 - `8b97878c` (2026-12-04): test(server): 移植纠正学习测试（模型分类结果解析、提前交代与功能没好不算忘了规矩、画像已有的话题自动接受、统计排除已驳回）
-- `a211670b` (2026-12-04): fix(server): 发版和服务重启不再停掉设备上正在跑的智能体
 
 ## 10. Key Environment Variables & Configuration
 

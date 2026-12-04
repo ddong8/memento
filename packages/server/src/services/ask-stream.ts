@@ -495,7 +495,7 @@ export async function* directAgentStream(
 
       // Subscribe BEFORE sending so no early chunk/event is ever missed.
       streamQ = await wsManager.subscribeTask(taskId);
-      const { sent: delivered } = await deliverTask(db, task!, machine);
+      const { sent: delivered } = await deliverTask(db, task!, machine, { waitForReconnect: true });
       if (!delivered) {
         await wsManager.unsubscribeTask(taskId);
         streamQ = null;

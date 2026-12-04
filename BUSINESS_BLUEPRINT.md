@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 94（✅ 94 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 95（✅ 95 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L729 |
-| 4. 状态归属 | L731-L781 |
-| 自动核对 (Auto Check) | L784-L920 |
+| 3. 业务规则 | L130-L736 |
+| 4. 状态归属 | L738-L788 |
+| 自动核对 (Auto Check) | L791-L928 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -530,6 +530,13 @@
 - 测试: `packages/server/test/pg-timestamps.test.ts#are read like ISO text`, `packages/server/test/pg-timestamps.test.ts#closes a running task past its timeout and the grace hour, leaves one still within it`
 - 要求: `const createdMs = pgMs(t.createdAt) ?? nowMs;` @ `packages/server/src/services/scheduler.ts`; `const hbMs = pgMs(m.lastHeartbeat) ?? Number.NaN;` @ `packages/server/src/services/orchestrator.ts`
 
+### R-DEVICE-RECONNECT-WAIT 设备刚掉线（重启、升级）时，派给它的智能体任务等它重连再发
+- 来源: 2026-12-04 移植 Python 测试时查出（Python 版 orchestrator._wait_device_alias，TS 迁移丢了）
+- 说明: AI 编排、直接对话、协作计划派任务时，设备的任务连接不在、但 3 分钟内还有心跳，就当作正在重启（桌面端升级、看门狗拉起守护进程），最多等 20 秒它连回来再发；久未出现或从没心跳的设备不等，立即按离线失败。页面上手动派的命令、定时任务、自主任务不等（与 Python 一致）。
+- 代码: `packages/server/src/services/device-dispatch.ts#waitDeviceAlias`, `packages/server/src/services/device-dispatch.ts#deliverTask`, `packages/server/src/services/orchestrator.ts`, `packages/server/src/services/ask-stream.ts`
+- 测试: `packages/server/test/device-reconnect-wait.test.ts#a device reconnecting after a restart is waited for`, `packages/server/test/device-reconnect-wait.test.ts#a device offline for long, or never seen, isn't waited for`
+- 要求: `deliverTask(db, task!, machine, { waitForReconnect: true })` @ `packages/server/src/services/ask-stream.ts`; `deliverTask(db, task!, machine, { waitForReconnect: true })` @ `packages/server/src/services/orchestrator.ts`
+
 ### R-GZIP-UPLOAD 设备压缩上传的数据服务端解压后再读
 - 来源: 2026-12-04 移植 Python 测试时查出（Python 版有 middleware/gzip_request.py，TS 迁移丢了）
 - 说明: 守护进程 8KB 以上的上传用 gzip 压缩（日志切片约压到六分之一，入口上行约 400KB/s）。服务端在所有接口前解压：压缩体解压后交给接口，原文不动，解压后超过 64MB 回 413，不是 gzip 或数据被截断回 400。之前 TS 服务端不解压，压缩上传一律 422，守护进程退回原文、一小时内都发原文，压缩形同虚设。
@@ -785,7 +792,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 94（✅ 94 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 95（✅ 95 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -872,6 +879,7 @@
 | `R-AI-TARGET-DEVICE` | AI 编排在页面选的设备上执行，跟进指令留在上一轮的设备 | 5/5 | 2/2 | 2/2 | ✅ |
 | `R-CONTEXT-BAR` | 对话页上下文占用条显示真实的占用和压缩情况 | 4/4 | 2/2 | 2/2 | ✅ |
 | `R-PG-TIMESTAMPS` | 读数据库里的时间统一用 pgMs，不直接 Date.parse | 5/5 | 2/2 | 2/2 | ✅ |
+| `R-DEVICE-RECONNECT-WAIT` | 设备刚掉线（重启、升级）时，派给它的智能体任务等它重连再发 | 4/4 | 2/2 | 2/2 | ✅ |
 | `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-BLUEPRINT-NEWEST` | 蓝图只来自设备上传，多份设备副本取代码最新的那份 | 2/2 | 1/1 | — | ✅ |

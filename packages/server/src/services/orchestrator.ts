@@ -405,7 +405,7 @@ export async function runOnDevice(
 
   const streamQ = await wsManager.subscribeTask(taskId);
   try {
-    const { sent: delivered } = await deliverTask(db, task!, machine);
+    const { sent: delivered } = await deliverTask(db, task!, machine, { waitForReconnect: true });
     if (!delivered) {
       return { status: "failed", task_id: taskId, error: `设备「${machine.name}」当前离线或无法连接。` };
     }
@@ -620,7 +620,7 @@ export async function startTaskOnDevice(
     )
     .returning();
 
-  const { sent: delivered } = await deliverTask(db, task!, machine);
+  const { sent: delivered } = await deliverTask(db, task!, machine, { waitForReconnect: true });
   if (!delivered) {
     return {
       status: "failed",

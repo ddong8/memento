@@ -1,6 +1,7 @@
 // Handing a device_tasks row to its device over WebSocket (server/server/services/device_dispatch.py).
 // Strict invariant (pitfall_d6464e9470): devices only receive tasks via WS; immediately mark running if sent,
 // or failed with explicit reason if offline / send failed, only transitioning rows still in "queued".
+import { pgMs } from "../pytime";
 import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../db/client";
@@ -25,8 +26,42 @@ export function wsAlias(deviceId: string | null | undefined, machine?: MachineRo
   return null;
 }
 
-export async function deliverTask(db: Db, task: DeviceTaskRow, machine?: MachineRow | null): Promise<{ sent: boolean; task: DeviceTaskRow }> {
-  const alias = wsAlias(task.deviceId, machine);
+/** A device seen this recently (heartbeat) is taken to be restarting, not gone */
+export const RECENTLY_SEEN_MS = 180_000;
+/** How long to wait for such a device to connect again */
+export const RECONNECT_WAIT_MS = 20_000;
+
+/**
+ * The alias the device is connected under; one that was online moments ago (its app restarting for an update, the
+ * daemon brought back by the desktop's watchdog) gets a few seconds to reconnect. The Python orchestrator waited
+ * (orchestrator._wait_device_alias); the TS port failed the task at once as offline (found 2026-12-04).
+ */
+export async function waitDeviceAlias(
+  deviceId: string | null | undefined,
+  machine: MachineRow | null | undefined,
+  opts: { waitMs?: number; recentMs?: number; sleep?: (ms: number) => Promise<void>; nowMs?: () => number } = {},
+): Promise<string | null> {
+  let alias = wsAlias(deviceId, machine);
+  const beat = pgMs(machine?.lastHeartbeat ?? null);
+  const now = opts.nowMs ?? Date.now;
+  if (alias || beat === null || now() - beat > (opts.recentMs ?? RECENTLY_SEEN_MS)) return alias;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const until = now() + (opts.waitMs ?? RECONNECT_WAIT_MS);
+  while (!alias && now() < until) {
+    await sleep(500);
+    alias = wsAlias(deviceId, machine);
+  }
+  return alias;
+}
+
+export async function deliverTask(
+  db: Db,
+  task: DeviceTaskRow,
+  machine?: MachineRow | null,
+  opts: { waitForReconnect?: boolean } = {},
+): Promise<{ sent: boolean; task: DeviceTaskRow }> {
+  // Only the orchestrator waits: a task sent from the page fails at once and says why (Python did the same)
+  const alias = opts.waitForReconnect ? await waitDeviceAlias(task.deviceId, machine) : wsAlias(task.deviceId, machine);
   let sent = false;
   if (alias) {
     sent = await wsManager.sendTask(alias, {

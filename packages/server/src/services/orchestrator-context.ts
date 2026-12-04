@@ -279,24 +279,40 @@ export function compactLoopMessages(messages: Record<string, unknown>[], budgetT
   if (estimateMessagesTokens(messages) <= budgetTokens) return messages;
   const out = messages.map((m) => ({ ...m }));
 
-  // Pass 1: truncate older tool responses
-  const keepTail = Math.min(6, out.length);
-  for (let i = 1; i < out.length - keepTail; i++) {
-    const m = out[i]!;
-    if (m.role === "tool" && typeof m.content === "string" && m.content.length > AI_TOOL_OUTPUT_OLD_MAX_CHARS) {
-      m.content = `${m.content.slice(0, 500)}\n…[已压缩，原长 ${m.content.length} 字符]…\n${m.content.slice(-200)}`;
+  // Whole rounds: an assistant message with tool calls and the tool results answering it go together (a tool result
+  // without its call is refused by the API). The newest round is what the model is working on: kept whole.
+  const head = out[0]?.role === "system" ? [out[0]] : [];
+  const units: Record<string, unknown>[][] = [];
+  for (const m of out.slice(head.length)) {
+    const last = units[units.length - 1];
+    if (m.role === "tool" && last && last[0]!.role === "assistant" && Array.isArray(last[0]!.tool_calls)) last.push(m);
+    else units.push([m]);
+  }
+  const newest = units.length - 1;
+  let lastUser = -1;
+  units.forEach((u, i) => {
+    if (u[0]!.role === "user") lastUser = i;
+  });
+  const flat = (keep: boolean[]) => [...head, ...units.filter((_, i) => keep[i]).flat()];
+
+  // Pass 1: shorten tool output in every round but the newest
+  for (let i = 0; i < newest; i++) {
+    for (const m of units[i]!) {
+      if (m.role === "tool" && typeof m.content === "string" && m.content.length > AI_TOOL_OUTPUT_OLD_MAX_CHARS) {
+        m.content = `${m.content.slice(0, 500)}\n…[已压缩，原长 ${m.content.length} 字符]…\n${m.content.slice(-200)}`;
+      }
     }
   }
-  if (estimateMessagesTokens(out) <= budgetTokens) return out;
+  const keep = units.map(() => true);
+  if (estimateMessagesTokens(flat(keep)) <= budgetTokens) return flat(keep);
 
-  // Pass 2: drop middle history turns (keep system[0] + last 6)
-  const head = out[0] ? [out[0]] : [];
-  const tail = out.slice(-keepTail);
-  let middle = out.slice(1, -keepTail);
-  while (middle.length > 0 && estimateMessagesTokens([...head, ...middle, ...tail]) > budgetTokens) {
-    middle = middle.slice(1);
+  // Pass 2: drop the oldest whole rounds, never the user's latest question or the newest round. Dropping one message
+  // at a time sent orphaned tool results, or the history without the question, once a long run filled the context
+  // (2026-12-04).
+  for (let i = 0; i < newest && estimateMessagesTokens(flat(keep)) > budgetTokens; i++) {
+    if (i !== lastUser) keep[i] = false;
   }
-  return [...head, ...middle, ...tail];
+  return flat(keep);
 }
 
 /**

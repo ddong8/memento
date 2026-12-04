@@ -67,6 +67,7 @@ export const ORCHESTRATOR_SYSTEM_PROMPT = `你是用户的智能总控大脑（M
 - 动手执行部署、迁移、删改数据等重要操作前，先检查规则与踩坑；必须核实结果生效后再汇报完成。
 - 回复始终简洁直接，先给结论再给依据；不用加粗符号，用纯文本列表 1), 2), 3) 组织要点。`;
 
+export const ASK_ONLY_REFUSAL = "当前为仅查资料模式，不能操作设备；请基于记忆和资料作答";
 const DEVICE_TOOLS_SCHEMA: Record<string, unknown>[] = [
   {
     type: "function",
@@ -235,6 +236,7 @@ const DEVICE_TOOLS_SCHEMA: Record<string, unknown>[] = [
     },
   },
 ];
+const DEVICE_TOOL_NAMES = new Set(DEVICE_TOOLS_SCHEMA.map((t) => String((t.function as { name?: string } | undefined)?.name ?? "")));
 
 export async function listUserDevices(deps: Deps, user: UserRow, queryHint = ""): Promise<Record<string, unknown>[]> {
   const { db, settings } = deps;
@@ -1016,6 +1018,7 @@ export async function* runAgentLoop(
   }
 
   const tools = opts.enableDeviceTools !== false && settings.remoteExec ? [...KNOWLEDGE_TOOLS_SCHEMA, ...DEVICE_TOOLS_SCHEMA] : KNOWLEDGE_TOOLS_SCHEMA;
+  const offeredTools = new Set(tools.map((t) => String((t.function as { name?: string } | undefined)?.name ?? "")));
   const steps: Record<string, unknown>[] = [];
   const toolCallsSaved: Record<string, unknown>[] = [];
   const allSources: Record<string, unknown>[] = [];
@@ -1153,6 +1156,12 @@ export async function* runAgentLoop(
       deviceName?: string;
       sources?: Record<string, unknown>[];
     }> => {
+      // Only what this run offered: in 仅查资料 (ask_only) the device tools aren't offered, but a model that saw them in
+      // the history, or a fetched page telling it to, still called run_on_device and it ran (Python refused, 2026-12-04)
+      if (!offeredTools.has(c.name)) {
+        const msgTxt = DEVICE_TOOL_NAMES.has(c.name) ? ASK_ONLY_REFUSAL : `没有提供工具 ${c.name}，请只用可用的工具`;
+        return { id: c.id, name: c.name, args: c.args, output: msgTxt, resultObj: { error: msgTxt } };
+      }
       const sig = `${c.name}:${JSON.stringify(c.args)}`;
       const cnt = (callCounts.get(sig) ?? 0) + 1;
       callCounts.set(sig, cnt);

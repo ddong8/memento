@@ -602,7 +602,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
   const effCwd = String(conv.cwd || cfg.cwd || "").trim();
   const devNameVal = resolveFriendlyDeviceName(conv.deviceId, cfg, effCwd, machMap, machRowsSummary);
 
-  const aiCtx = buildAiContextStats(cid, rawTurns, (cfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined) ?? null);
+  const aiCtx = buildAiContextStats(cid, rawTurns, (cfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined) ?? null, offset);
   if (totalTurns > rawTurns.length) (aiCtx as Record<string, unknown>).total_turns = totalTurns;
 
   c.header("ETag", etag);

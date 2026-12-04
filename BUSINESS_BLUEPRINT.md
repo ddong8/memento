@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 92（✅ 92 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 93（✅ 93 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L715 |
-| 4. 状态归属 | L717-L767 |
-| 自动核对 (Auto Check) | L770-L904 |
+| 3. 业务规则 | L130-L722 |
+| 4. 状态归属 | L724-L774 |
+| 自动核对 (Auto Check) | L777-L912 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -327,7 +327,7 @@
 ### R-RESTORE-CONFIG 选中历史会话恢复当时的工具、项目、会话配置
 - 来源: CLAUDE.md（memento）「选中历史会话要恢复当时的工具、项目、会话配置」
 - 说明: 工具以回答记下的模式为准，AI 编排也算：AI 编排派出的任务带 binary claude / action shell，不能当成这个对话用的是 Claude Code 或终端（3b1f1013 曾这样把 AI 编排对话存成 Claude Code）。只有没记模式的老回答才从工具调用推断。
-- 代码: `apps/web/src/lib/ask/cascade.ts#cascadeOf`, `apps/web/src/app/ask/page.tsx#applyCachedCascade`, `packages/server/src/services/ask-store.ts#inferConversationConfig`, `packages/server/src/services/ask-store.ts#appendConversationTurns`
+- 代码: `apps/web/src/lib/ask/cascade.ts#cascadeOf`, `apps/web/src/app/ask/page.tsx#applyCachedCascade`, `packages/server/src/services/ask-store.ts#inferConversationConfig`, `packages/server/src/services/ask-store.ts#appendConversationTurns`, `packages/server/src/services/ask-store.ts#inferConversationConfigDetail`
 - 测试: `apps/web/test/cascade.test.ts#takes every field from the conversation, empty ones included`, `apps/web/test/cascade.test.ts#tells a cleared project or session from one never saved`, `packages/server/test/p4.test.ts#handles warmup, capabilities, runs, followups, ensure-by-session, ETag 304, patch, handoff & delete`
 
 ### R-CONFIG-LOCK 对话开始后不能再换智能体、设备、项目和会话
@@ -515,6 +515,13 @@
 - 代码: `packages/server/src/services/ask-prompt.ts#analyzeContinuation`, `packages/server/src/services/ask-prompt.ts#deviceContextSection`, `packages/server/src/services/ask-prompt.ts#followUpPrompt`, `packages/server/src/services/orchestrator.ts#runAgentLoop`, `packages/server/src/routes/ask.ts`
 - 测试: `packages/server/test/orchestrator-device-context.test.ts#the device the page chose, with its folder, and no listing devices first`, `packages/server/test/orchestrator-device-context.test.ts#no device chosen: the one the last answer ran on, for a follow-up`
 - 要求: `deviceId: deviceIdRaw || null,` @ `packages/server/src/routes/ask.ts`; `deviceContextSection({ chosen, previous: contCtx` @ `packages/server/src/services/orchestrator.ts`
+
+### R-CONTEXT-BAR 对话页上下文占用条显示真实的占用和压缩情况
+- 来源: 2026-12-04 移植 Python 测试时查出（TS 迁移改了字段名和估算方法）
+- 说明: 对话详情返回的 ai_context 用页面读的字段名：estimated_tokens、budget_tokens、total_turns、active_turns、compacted_turns、has_checkpoint、checkpoint_summary；按页加载时压缩轮数按整个对话算。占用按 Python 的估算：每条消息固定 6、文字里贴的图片编码按一张图算、保存的工具调用计入（参数和输出各取前 1200 字）。之前 TS 返回 covered_turns/has_summary，压缩后占用条一直显示「已压缩 0 条」、看不到摘要；一张截图会被算成几十万 token。
+- 代码: `packages/server/src/services/orchestrator-context.ts#buildAiContextStats`, `packages/server/src/services/orchestrator-context.ts#estimateMessageTokens`, `packages/server/src/routes/ask-conversations.ts`, `apps/web/src/components/ask/AiContextBar.tsx`
+- 测试: `packages/server/test/context-stats.test.ts#answers in the names the page reads, with what a compaction covered and its summary`, `packages/server/test/context-stats.test.ts#a pasted image counts as an image, and a stored turn's tool calls count`
+- 要求: `compacted_turns: covered,` @ `packages/server/src/services/orchestrator-context.ts`; `stats?.compacted_turns` @ `apps/web/src/components/ask/AiContextBar.tsx`
 
 ### R-GZIP-UPLOAD 设备压缩上传的数据服务端解压后再读
 - 来源: 2026-12-04 移植 Python 测试时查出（Python 版有 middleware/gzip_request.py，TS 迁移丢了）
@@ -771,7 +778,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 92（✅ 92 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 93（✅ 93 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -825,7 +832,7 @@
 | `R-RESUME-LABEL` | 只有从历史里挑的会话才叫「续」 | 2/2 | — | 2/2 | ✅ |
 | `R-PREVIEW-ONLY-EMPTY` | 会话预览只在服务端确认对话没有回合时显示 | 2/2 | 2/2 | 1/1 | ✅ |
 | `R-SESSION-TIMELINE` | 在工具自己的应用里接着聊的，也出现在续接它的对话里 | 7/7 | 1/1 | 3/3 | ✅ |
-| `R-RESTORE-CONFIG` | 选中历史会话恢复当时的工具、项目、会话配置 | 4/4 | 3/3 | — | ✅ |
+| `R-RESTORE-CONFIG` | 选中历史会话恢复当时的工具、项目、会话配置 | 5/5 | 3/3 | — | ✅ |
 | `R-CONFIG-LOCK` | 对话开始后不能再换智能体、设备、项目和会话 | 5/5 | 2/2 | 3/3 | ✅ |
 | `R-DEVICE-SESSION-MAP` | 设备与会话映射正确：会话只在它所在的设备上续 | 6/6 | 5/5 | — | ✅ |
 | `R-DEVICE-ENV-PROFILE` | 新会话拿到的环境信息是它实际所在设备的 | 2/2 | 1/1 | 1/1 | ✅ |
@@ -856,6 +863,7 @@
 | `R-DEVICE-LIVE-STATUS` | 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面 | 3/3 | 2/2 | — | ✅ |
 | `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-AI-TARGET-DEVICE` | AI 编排在页面选的设备上执行，跟进指令留在上一轮的设备 | 5/5 | 2/2 | 2/2 | ✅ |
+| `R-CONTEXT-BAR` | 对话页上下文占用条显示真实的占用和压缩情况 | 4/4 | 2/2 | 2/2 | ✅ |
 | `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-BLUEPRINT-NEWEST` | 蓝图只来自设备上传，多份设备副本取代码最新的那份 | 2/2 | 1/1 | — | ✅ |

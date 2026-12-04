@@ -1,0 +1,302 @@
+{
+ "api.sso.make_state": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "middleware.auth.create_access_token": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "middleware.auth.decode_token": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "middleware.auth.hash_password": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "services.chat_images.image_names": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "services.plugin_service.now_iso": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "services.secret_box.seal": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "services.secret_box.seal_llm_settings": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "services.storage_service.sign_share_file_params": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "api.sso.domain_allowed": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "api.sso.email_trusted": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "api.sso.read_state": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "api.sso.role_from_groups": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.ai_provider.get_ai_providers": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.ask_store.sanitize_turns_for_response": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.cache.redis_client": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.enterprise_policy.host_allowed": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.enterprise_policy.model_endpoint_violation": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.enterprise_policy.sees_all": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.plugin_service.get_user_plugins_payload": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.plugin_service.is_plugin_configured": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.plugin_service.is_plugin_ready": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.plugin_service.public_plugin_config": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.plugin_service.resolve_studio_connection": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.plugin_service.sanitize_and_seal_config": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.plugin_service.server_has_studio_engine": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.rate_limit.client_ip": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.secret_box.reveal": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.secret_box.reveal_llm_settings": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.storage_service.media_signature_ok": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.storage_service.sign_media_url": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.storage_service.sign_video_links_in_text": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.storage_service.sign_video_url": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.storage_service.video_signature_ok": {
+  "why": "结果取决于 Python 测试临时设的密钥或配置（签名、加密、域名白名单），自动记录拿不到这些配置；对应行为已在 enterprise.test.ts / 既有测试里按原测试手工移植",
+  "kind": "secret"
+ },
+ "services.device_dispatch.ws_alias": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.device_reports.device_has_feature": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.device_reports.get_cached_device_capabilities": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.device_reports.get_cached_device_quotas": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.mind_resonance_service.register_scenario": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.mind_resonance_service.unregister_scenario": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.todo_service.close_todo": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.user_blueprint_service.warm_user_blueprint": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.ai_health.aggregate": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.ask_prompt.build_messages": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.ask_prompt.classify_continuation": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.ask_retrieval.compute_ebbinghaus_memory_score": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.blueprint_pick.blueprint_copy": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.blueprint_pick.is_fresher": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.correction_service.topic_out": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.device_merge.plan_merges": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.dreaming_voice.plan_user_voice_batches": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.embedding_service.rank_chunk_pool": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.learning_eval_service.rule_metrics": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.learning_eval_service.week_bounds": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.plan_service.assign_steps": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.sse_service.format_sse": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.todo_service.local_day_bounds": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.todo_service.todo_out": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.user_blueprint_service._project_key": {
+  "why": "参数或返回值结构在 TS 里重新设计过（元组改对象、行对象字段名不同、回调式参数），行为由 TS 自己的测试覆盖",
+  "kind": "shape"
+ },
+ "services.content_staging.cap_content": {
+  "why": "Python 测试临时改了模块常量（上限、阈值），记录的结果对应的是改过的常量",
+  "kind": "patched"
+ },
+ "services.plan_service.normalize_steps": {
+  "why": "Python 测试临时改了模块常量（上限、阈值），记录的结果对应的是改过的常量",
+  "kind": "patched"
+ },
+ "services.profile_service.sanitize_profile_content": {
+  "why": "Python 测试临时改了模块常量（上限、阈值），记录的结果对应的是改过的常量",
+  "kind": "patched"
+ },
+ "services.mind_resonance_service.detect_scenario": {
+  "why": "Python 场景表里写死了作者本人的场景和关键词，TS 改为通用场景+按用户从库里加载",
+  "kind": "intended"
+ },
+ "services.mind_resonance_service.get_all_scenarios": {
+  "why": "Python 场景表里写死了作者本人的场景和关键词，TS 改为通用场景+按用户从库里加载",
+  "kind": "intended"
+ },
+ "services.health_service.assess": {
+  "why": "数字显示为「4 次」而不是 Python 的「4.0 次」",
+  "kind": "intended"
+ },
+ "services.learning_eval_service.regression_text": {
+  "why": "数字显示为「4 次」而不是 Python 的「4.0 次」",
+  "kind": "intended"
+ },
+ "services.plan_service.build_step_prompt": {
+  "why": "TS 的重试提示改为先检查工作目录已有改动再接续（接力恢复功能），比 Python 的「换个思路」更新",
+  "kind": "intended"
+ },
+ "services.orchestrator_context.build_ai_context_stats": {
+  "why": "页面读的字段已改回与 Python 一致；预算值 48000 是 TS 压缩设计的值（Python 64000）",
+  "kind": "intended"
+ },
+ "services.business_blueprint.generation_prompt": {
+  "why": "提示词文案在 TS 里改过",
+  "kind": "intended"
+ },
+ "services.graph_service.extracted_recently": {
+  "why": "随机数/当前时间/新生成的密钥或令牌，每次结果都不同",
+  "kind": "random"
+ },
+ "services.device_reports.get_device_environment_summary": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.device_reports.set_device_capabilities": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.device_reports.set_cached_device_quotas": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.device_reports.record_owner": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ },
+ "services.device_reports.visible_to": {
+  "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
+  "kind": "state"
+ }
+}

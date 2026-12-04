@@ -50,29 +50,64 @@ export function isContextOverflowError(err: unknown): boolean {
   return OVERFLOW_CUES.some((c) => msg.includes(c));
 }
 
-function messageTokens(msg: Record<string, unknown>): number {
+const BASE64_IMAGE_RE = /data:image\/[a-zA-Z0-9+.-]+;base64,[A-Za-z0-9+/=]{60,}/gi;
+
+/**
+ * Tokens of one OpenAI-format message or stored turn (orchestrator_context.estimate_message_tokens). The TS port
+ * had its own guess: double the framing, a pasted image's base64 counted as text (one screenshot read as hundreds
+ * of thousands of tokens, compacting too early), and a stored turn's tool calls (toolCalls) not counted at all
+ * (found comparing against the Python tests, 2026-12-04).
+ */
+export function estimateMessageTokens(msg: Record<string, unknown>): number {
+  let tokens = 6; // structural framing overhead
   const content = msg.content;
-  let chars = 0;
   if (typeof content === "string") {
-    chars = estimateTokens(content);
+    tokens += estimateTokens(content.replace(BASE64_IMAGE_RE, "[image]"));
   } else if (Array.isArray(content)) {
-    for (const p of content) {
-      if (p && typeof p === "object") {
-        const rec = p as Record<string, unknown>;
-        if (typeof rec.text === "string") chars += estimateTokens(rec.text);
-        else if (rec.type === "image_url") chars += 1000;
+    for (const part of content) {
+      if (!part || typeof part !== "object") continue;
+      const p = part as Record<string, unknown>;
+      if (p.type === "text") tokens += estimateTokens(String(p.text ?? ""));
+      else if (p.type === "image_url") tokens += 765;
+    }
+  }
+  const calls = (msg.tool_calls ?? msg.toolCalls) as unknown;
+  if (Array.isArray(calls)) {
+    for (const tc of calls) {
+      if (!tc || typeof tc !== "object") continue;
+      const c = tc as Record<string, unknown>;
+      const fn = c.function && typeof c.function === "object" ? (c.function as Record<string, unknown>) : null;
+      if (fn) {
+        tokens += estimateTokens(String(fn.name ?? ""));
+        tokens += estimateTokens(String(fn.arguments ?? "")) + 8;
+      } else {
+        tokens += estimateTokens(String(c.name ?? ""));
+        if (c.args) {
+          try {
+            tokens += estimateTokens(pyJson(c.args).slice(0, 1200));
+          } catch {
+            /* ignore */
+          }
+        }
+        const res = c.result;
+        if (res && typeof res === "object" && !Array.isArray(res)) {
+          const r = res as Record<string, unknown>;
+          tokens += estimateTokens(String(r.stdout || r.markdown || r.error || "").slice(0, 1200));
+        }
       }
     }
   }
-  if (Array.isArray(msg.tool_calls)) {
-    chars += estimateTokens(JSON.stringify(msg.tool_calls));
-  }
-  return chars + 12;
+  return tokens;
+}
+
+/** json.dumps(v, ensure_ascii=False): ", " and ": " between items, as the Python estimate measured */
+function pyJson(v: unknown): string {
+  return JSON.stringify(v, null, 1).replace(/\n\s*/g, " ").replace(/\[ /g, "[").replace(/ \]/g, "]").replace(/\{ /g, "{").replace(/ \}/g, "}");
 }
 
 export function estimateMessagesTokens(messages: Record<string, unknown>[]): number {
   let total = 0;
-  for (const m of messages) total += messageTokens(m);
+  for (const m of messages) if (m && typeof m === "object") total += estimateMessageTokens(m);
   return total;
 }
 
@@ -264,37 +299,55 @@ export function compactLoopMessages(messages: Record<string, unknown>[], budgetT
   return [...head, ...middle, ...tail];
 }
 
+/**
+ * What the page's context bar shows (AiContextBar reads estimated_tokens, budget_tokens, compacted_turns,
+ * has_checkpoint, checkpoint_summary; orchestrator_context.build_ai_context_stats in the Python server). The TS port
+ * renamed them (covered_turns, has_summary) and counted only the reply text, so after a compaction the bar said
+ * "0 compacted" and never showed the summary (found comparing against the Python tests, 2026-12-04). The newer
+ * names stay for anything that reads them. `offset`: where `turns` starts in the whole conversation, when the page
+ * asked for the latest page only.
+ */
 export function buildAiContextStats(
   convId: string,
   turns: HistoryTurn[],
   compactState?: CompactState | null,
+  offset = 0,
 ) {
-  const covered = Math.min(Math.max(0, Number(compactState?.covered_turns ?? 0)), turns.length);
-  const summary = (compactState?.summary || "").trim();
-  const activeTurns = turns.slice(covered);
-  let totalChars = summary.length;
-  let estTokens = summary ? estimateTokens(summary) : 0;
-  for (const t of activeTurns) {
-    const c = String(t.content || "");
-    totalChars += c.length;
-    estTokens += estimateTokens(c);
+  const totalTurns = offset + turns.length;
+  let covered = Math.max(0, Number(compactState?.covered_turns ?? 0));
+  let summary = (compactState?.summary || "").trim();
+  if (covered > totalTurns) {
+    covered = 0;
+    summary = "";
   }
+  const activeTurns = turns.slice(Math.max(0, covered - offset));
+  const asMessages = (list: HistoryTurn[]) => list as unknown as Record<string, unknown>[];
+  const estTokens = estimateMessagesTokens(asMessages(activeTurns)) + (summary ? estimateTokens(summary) : 0);
+  const rawTokens = estimateMessagesTokens(asMessages(turns));
+  let totalChars = summary.length;
+  for (const t of activeTurns) totalChars += String(t.content || "").length;
   const usagePct = Math.min(100, Math.round((estTokens / AI_CONTEXT_WINDOW_TOKENS) * 1000) / 10);
   const status = estTokens > AI_HISTORY_BUDGET_TOKENS ? "overflow_risk" : estTokens > AI_HISTORY_AUTO_COMPACT_TOKENS * 0.7 ? "heavy" : "normal";
   return {
+    estimated_tokens: estTokens,
+    raw_tokens: rawTokens,
+    budget_tokens: AI_HISTORY_BUDGET_TOKENS,
+    total_turns: totalTurns,
+    active_turns: totalTurns - Math.min(covered, totalTurns),
+    compacted_turns: covered,
+    has_checkpoint: Boolean(summary),
+    checkpoint_summary: summary,
+    updated_at: compactState?.updated_at ?? null,
+    compact_recommended: status !== "normal",
     conversation_id: convId,
-    message_count: turns.length,
+    message_count: totalTurns,
     active_message_count: activeTurns.length,
     covered_turns: covered,
     has_summary: Boolean(summary),
     summary_chars: summary.length,
     char_count: totalChars,
-    estimated_tokens: estTokens,
-    budget_tokens: AI_HISTORY_BUDGET_TOKENS,
     window_tokens: AI_CONTEXT_WINDOW_TOKENS,
     usage_pct: usagePct,
     status,
-    compact_recommended: status !== "normal",
-    updated_at: compactState?.updated_at ?? null,
   };
 }

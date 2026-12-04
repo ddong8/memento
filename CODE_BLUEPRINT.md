@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e8a4877b` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9fda0136` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `e8a4877b` (2026-12-04): fix(server): 补回迁移丢掉的压缩上传解压和 AI 编排目标设备，移植第二批 Python 测试
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 92（✅ 92 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-OBSERVABILITY`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-GZIP-UPLOAD`, `F-RESUME`, `R-CONFIG-LOCK`, `R-DEVICE-LIVE-STATUS`, `S-MODEL-CHOICE`
+- 最近改动 (Latest): `9fda0136` (2026-12-04): test(server): 限流测试每次登录都算密码哈希，CI 上放宽到 30 秒
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 93（✅ 93 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-OBSERVABILITY`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-GZIP-UPLOAD`, `F-RESUME`, `R-CONFIG-LOCK`, `R-DEVICE-LIVE-STATUS`, `S-MODEL-CHOICE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -263,13 +263,13 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`packages/server/src/app.ts`](packages/server/src/app.ts) (13 commits)
+- [`packages/server/src/app.ts`](packages/server/src/app.ts) (12 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (10 commits)
-- [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (9 commits)
-- [`packages/server/src/main.ts`](packages/server/src/main.ts) (9 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
 - [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) (8 commits)
+- [`packages/server/scripts/contract.mts`](packages/server/scripts/contract.mts) (8 commits)
+- [`packages/server/src/main.ts`](packages/server/src/main.ts) (8 commits)
 - [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
 - [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (7 commits)
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `9fda0136` (2026-12-04): test(server): 限流测试每次登录都算密码哈希，CI 上放宽到 30 秒
 - `e8a4877b` (2026-12-04): fix(server): 补回迁移丢掉的压缩上传解压和 AI 编排目标设备，移植第二批 Python 测试
 - `e465de90` (2026-12-04): refactor(web): 对话页拆出设备与环境选择区（AskEnvironmentToolbelt）
 - `cf9d12b1` (2026-12-04): refactor(web): 网页端代码检查警告清零，之后有警告即挡 CI
 - `9e708879` (2026-12-04): fix(server): 会话去重只合并真正的副本，开头相同的不同提示不再被并成一条
 - `3af93022` (2026-12-03): feat: 后台静默升级、回复规则末尾注入、长对话瘦身、对话页拆分
-- `c4aaab33` (2026-12-03): test(server): 单机链路端到端测试：设备心跳拿密钥、错密钥被拒、自动设备派发并保存回复
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,7 +312,7 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 92（✅ 92 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 93（✅ 93 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）

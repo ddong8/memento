@@ -11,7 +11,7 @@ import { withoutNul, type Db } from "../db/client";
 import { askConversations, deviceTasks, machines } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { pgToIso } from "../pytime";
-import { cleanSessionId } from "./agent-ids";
+import { cleanSessionId, reportedSessionId } from "./agent-ids";
 import { storeImages } from "./chat-images";
 import { isJunkOrUuidTitle } from "./ingest-service";
 import { dropCopiesOfRun, stepsToToolCalls, type TimelineTurn } from "./session-timeline";
@@ -346,11 +346,35 @@ export function extractRealAssistantContent(rawStdout: string | null | undefined
   return texts.join("\n\n").trim();
 }
 
-export function inferConversationConfig(conv: { deviceId?: string | null; cwd?: string | null; config?: unknown; turns?: unknown }): Record<string, unknown> {
-  const cfg = { ...((conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>) };
-  if (conv.deviceId && !cfg.device_id) cfg.device_id = conv.deviceId;
-  if (conv.cwd && !cfg.cwd) cfg.cwd = conv.cwd;
-  const turns = Array.isArray(conv.turns) ? (conv.turns as TimelineTurn[]) : [];
+/** A saved "" model / effort / project / session is a choice (the CLI's own default): only filled when never saved */
+const EMPTY_IS_A_CHOICE = new Set(["model", "effort", "project_id", "session_id", "source_device_id"]);
+const NO_DEVICE = new Set(["", "auto", "ask_only", "all"]);
+
+const asObj = (v: unknown): Record<string, unknown> => {
+  if (typeof v === "string") {
+    try {
+      const parsed = JSON.parse(v) as unknown;
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+};
+
+/**
+ * A conversation's runtime settings (agent, model, effort, project, session, device, folder), filled from its turns
+ * where the saved config lacks them: [config, what the turns said] (ask_store.infer_conversation_config). The TS port
+ * kept only the device, folder and session, so an older conversation opened without its agent/project/model in the
+ * config came back without them (found comparing against the Python tests, 2026-12-04).
+ */
+export function inferConversationConfigDetail(
+  conv: { deviceId?: string | null; cwd?: string | null; config?: unknown; turns?: unknown },
+  sampleTurns?: unknown[] | null,
+): [Record<string, unknown>, Record<string, unknown>] {
+  const cfg = { ...asObj(conv.config) };
+  const turns = (sampleTurns ?? (Array.isArray(conv.turns) ? conv.turns : [])) as Record<string, unknown>[];
+  // Older turns carry the agent's own session id there
   if (!cfg.session_id && !cfg.agent_session_id) {
     for (let i = turns.length - 1; i >= 0; i--) {
       const sid = cleanSessionId(turns[i]?.agent_session_id);
@@ -360,7 +384,87 @@ export function inferConversationConfig(conv: { deviceId?: string | null; cwd?: 
       }
     }
   }
-  return cfg;
+  if (conv.cwd && !cfg.cwd) cfg.cwd = conv.cwd;
+
+  const existingMode = cfg.execution_mode;
+  let modeNeeded = !existingMode || existingMode === "ai";
+  if (!modeNeeded && cfg.session_id && (cfg.device_id || conv.deviceId) && (conv.cwd || cfg.cwd)) {
+    if (conv.deviceId && !NO_DEVICE.has(conv.deviceId) && (!cfg.device_id || cfg.device_id === "auto")) cfg.device_id = conv.deviceId;
+    return [cfg, {}];
+  }
+
+  const inferred: Record<string, unknown> = {};
+  // The latest answer that recorded its mode decides it, "ai" included: an AI-orchestrated answer's calls name the
+  // agent it dispatched (binary "claude", action "shell"), which isn't the conversation's mode
+  const lastSaid = [...turns].reverse().find((t) => t && t.role === "assistant" && (t.execution_mode || t.executionMode));
+  if (lastSaid && String(lastSaid.execution_mode || lastSaid.executionMode).toLowerCase().trim() === "ai") modeNeeded = false;
+
+  outer: for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i];
+    if (!turn || typeof turn !== "object") continue;
+    const tMode = String(turn.execution_mode || turn.executionMode || "").toLowerCase().trim();
+    if (tMode && tMode !== "ai" && !("execution_mode" in inferred)) inferred.execution_mode = tMode;
+    if (turn.model && !("model" in inferred)) inferred.model = String(turn.model);
+    if (turn.effort && !("effort" in inferred)) inferred.effort = String(turn.effort);
+    const tcs = (Array.isArray(turn.toolCalls) ? turn.toolCalls : Array.isArray(turn.tool_calls) ? turn.tool_calls : []) as unknown[];
+    for (let j = tcs.length - 1; j >= 0; j--) {
+      const tc = tcs[j];
+      if (!tc || typeof tc !== "object") continue;
+      const t = tc as Record<string, unknown>;
+      const args = asObj(t.args);
+      const call = asObj(t.call);
+      const res = asObj(t.result);
+      const binary = String(args.binary || t.binary || call.binary || res.binary || "").toLowerCase().trim();
+      const action = String(res.action || args.action || t.action || call.action || (t.name === "run_on_device" && "command" in args ? "shell" : "") || "").toLowerCase().trim();
+      const name = String(t.name || call.name || "").toLowerCase().trim();
+      const cmd = String(args.command || args.prompt || t.command || call.command || "").toLowerCase();
+      const tcCmd = String(t.command || "").toLowerCase();
+      let detected: string | null = null;
+      if (binary.includes("claude") || name === "claude" || cmd.includes("[claude") || tcCmd.includes("[claude")) detected = "claude";
+      else if (binary.includes("codex") || name === "codex" || cmd.includes("[codex") || tcCmd.includes("[codex")) detected = "codex";
+      else if (binary.includes("agy") || binary.includes("antigravity") || name === "antigravity" || cmd.includes("[antigravity") || cmd.includes("[agy")) detected = "antigravity";
+      else if (binary.includes("workbuddy") || binary.includes("codebuddy") || name === "workbuddy" || cmd.includes("[workbuddy") || tcCmd.includes("[workbuddy")) detected = "workbuddy";
+      else if (action === "shell" || ["bash", "sh", "zsh"].includes(binary) || cmd.includes("[shell")) detected = "shell";
+      if (detected && !("execution_mode" in inferred)) inferred.execution_mode = detected;
+
+      const pid = args.project_id || call.project_id || res.project_id;
+      if (pid && !("project_id" in inferred)) inferred.project_id = String(pid);
+      // Only an id the agent could have made (an older daemon took `\"\"` out of a reply for one)
+      const sid =
+        cleanSessionId(res.session_id, binary) ||
+        reportedSessionId(typeof res.stderr === "string" ? res.stderr : null, binary) ||
+        cleanSessionId(args.session_id, binary) ||
+        cleanSessionId(call.session_id, binary);
+      if (sid && !("session_id" in inferred)) inferred.session_id = sid;
+      const mod = args.model || call.model;
+      if (mod && !("model" in inferred)) inferred.model = String(mod);
+      const eff = args.effort || call.effort;
+      if (eff && !("effort" in inferred)) inferred.effort = String(eff);
+      const tcCwd = args.cwd || call.cwd;
+      if (tcCwd && !("cwd" in inferred)) inferred.cwd = String(tcCwd);
+      for (const cand of [res.device_id, res.device_name, t.device_name, args.device_id, call.device_name]) {
+        if (cand && !NO_DEVICE.has(String(cand).trim())) {
+          if (!("device_id" in inferred)) inferred.device_id = String(cand).trim();
+          break;
+        }
+      }
+      if (detected && inferred.session_id && inferred.project_id && inferred.device_id) break;
+    }
+    if (inferred.execution_mode && inferred.session_id && inferred.project_id && inferred.device_id) break outer;
+  }
+
+  if (conv.deviceId && !NO_DEVICE.has(conv.deviceId) && (!cfg.device_id || cfg.device_id === "auto")) cfg.device_id = conv.deviceId;
+  if (modeNeeded && inferred.execution_mode) cfg.execution_mode = inferred.execution_mode;
+  for (const k of ["project_id", "session_id", "model", "effort", "cwd", "device_id"]) {
+    const cur = cfg[k];
+    if (EMPTY_IS_A_CHOICE.has(k) && cur !== undefined && cur !== null) continue;
+    if ((!cur || (k === "device_id" && cur === "auto")) && inferred[k]) cfg[k] = inferred[k];
+  }
+  return [cfg, inferred];
+}
+
+export function inferConversationConfig(conv: { deviceId?: string | null; cwd?: string | null; config?: unknown; turns?: unknown }): Record<string, unknown> {
+  return inferConversationConfigDetail(conv)[0];
 }
 
 export async function resolveConcreteDeviceForConv(

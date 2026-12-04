@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `dfe53bb3` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `34ff2227` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `dfe53bb3` (2026-12-04): fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行
+- 最近改动 (Latest): `34ff2227` (2026-12-04): fix(server): 协作任务后台步骤出错时记日志，不再成为未处理的异常
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 102（✅ 102 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PUSH-PUBLIC-ONLY`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -263,13 +263,13 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (10 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
+- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (9 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (8 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
 - [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (7 commits)
-- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
+- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/test/ask-sync-perf.test.ts`](packages/server/test/ask-sync-perf.test.ts) (6 commits)
 - [`apps/web/src/components/quota/AgentQuotaPopover.tsx`](apps/web/src/components/quota/AgentQuotaPopover.tsx) (5 commits)
 - [`apps/web/src/components/server/ServerSwitchModal.tsx`](apps/web/src/components/server/ServerSwitchModal.tsx) (5 commits)
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `34ff2227` (2026-12-04): fix(server): 协作任务后台步骤出错时记日志，不再成为未处理的异常
 - `dfe53bb3` (2026-12-04): fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行
 - `7ba8098b` (2026-12-04): test(server): 移植画像草稿与设备项目目录测试（用户改过的草稿不覆盖、与已发布相同不生成、模型失败单独报、项目目录不认工具文件和安装目录）
 - `8fa43fcf` (2026-12-04): test(server): 心领神会补泛泛请求不注入避坑、点名对象才给对应的坑
 - `2ae72c22` (2026-12-04): test(server): 移植知识图谱同名合并测试（按规范名查找、合并搬观察与边并记别名、平行边折叠、已下线实体标过期、抽取时下线描述转观察）
 - `15c1eec4` (2026-12-04): test(server): 移植大模型调用测试（推理用尽加预算、截断重问、空回答换下一家、503 重试、后台关思考与被拒记住）
-- `5920ef73` (2026-12-04): test(server): 移植心领神会测试（目标项目实体优先、续接上下文不参与检索、稀有词避坑优先、实时纠偏规则跨副本与 Redis 故障、场景按用户重载）
 
 ## 10. Key Environment Variables & Configuration
 

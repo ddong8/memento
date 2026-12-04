@@ -1157,9 +1157,14 @@ function spawnLocal(key: string, fn: (signal: AbortSignal) => Promise<void>): vo
   if (activeLocal.has(key)) return;
   const ac = new AbortController();
   activeLocal.set(key, ac);
-  void fn(ac.signal).finally(() => {
-    if (activeLocal.get(key) === ac) activeLocal.delete(key);
-  });
+  void fn(ac.signal)
+    // A step's run failing (the database gone at shutdown, a bad row) is logged, not an unhandled rejection
+    .catch((e: unknown) => {
+      if (!ac.signal.aborted) console.warn(`[plan] ${key} failed:`, (e as Error).message ?? e);
+    })
+    .finally(() => {
+      if (activeLocal.get(key) === ac) activeLocal.delete(key);
+    });
 }
 
 async function finalizePlan(deps: Deps, planId: string): Promise<void> {

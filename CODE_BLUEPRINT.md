@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7ba8098b` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `dfe53bb3` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `7ba8098b` (2026-12-04): test(server): 移植画像草稿与设备项目目录测试（用户改过的草稿不覆盖、与已发布相同不生成、模型失败单独报、项目目录不认工具文件和安装目录）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 102（✅ 102 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 最近改动 (Latest): `dfe53bb3` (2026-12-04): fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 102（✅ 102 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PUSH-PUBLIC-ONLY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L316 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L320 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `dfe53bb3` (2026-12-04): fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行
 - `7ba8098b` (2026-12-04): test(server): 移植画像草稿与设备项目目录测试（用户改过的草稿不覆盖、与已发布相同不生成、模型失败单独报、项目目录不认工具文件和安装目录）
 - `8fa43fcf` (2026-12-04): test(server): 心领神会补泛泛请求不注入避坑、点名对象才给对应的坑
 - `2ae72c22` (2026-12-04): test(server): 移植知识图谱同名合并测试（按规范名查找、合并搬观察与边并记别名、平行边折叠、已下线实体标过期、抽取时下线描述转观察）
 - `15c1eec4` (2026-12-04): test(server): 移植大模型调用测试（推理用尽加预算、截断重问、空回答换下一家、503 重试、后台关思考与被拒记住）
 - `5920ef73` (2026-12-04): test(server): 移植心领神会测试（目标项目实体优先、续接上下文不参与检索、稀有词避坑优先、实时纠偏规则跨副本与 Redis 故障、场景按用户重载）
-- `097061dd` (2026-12-04): test(server): 移植会话消息存储与核对测试（Codex 回复副本、同秒并行工具调用、分片重传保留 id、核对修复与重传请求）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -314,6 +314,10 @@ npm run build
 
 - 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 102（✅ 102 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
+
+### 最近提交碰到的业务条目（改动后复查它们还成不成立）
+
+- `dfe53bb3` fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行 → `R-PUSH-PUBLIC-ONLY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

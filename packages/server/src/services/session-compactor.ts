@@ -288,7 +288,8 @@ function recentDropsContent(messages: CompactMessage[]): boolean {
   return said - kept > RECENT_DROPPED_CHARS;
 }
 
-async function generateCheckpointSummary(
+/** @internal exported for tests */
+export async function generateCheckpointSummary(
   settings: Settings,
   redis: Redis | null,
   user: UserRow | null,

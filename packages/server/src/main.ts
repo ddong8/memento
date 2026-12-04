@@ -74,7 +74,10 @@ async function shutdown(signal: string) {
   stopDynamicScenarioReloader();
   stopProactivePulse();
   scheduler.stop();
-  await Promise.allSettled([askRuns.drain(), stopPlanRunner(), stopScheduledTaskRunner(), cluster.stop(), sql.end({ timeout: 10 }), closeRedis(), busts?.quit()]);
+  // Runs are handed over (and announced) while Redis and the database are still there; only then is the rest closed.
+  // Done side by side, the announcement could go out on a closing connection and no replica took the run (2026-12-04)
+  await askRuns.drain().catch(() => {});
+  await Promise.allSettled([stopPlanRunner(), stopScheduledTaskRunner(), cluster.stop(), sql.end({ timeout: 10 }), closeRedis(), busts?.quit()]);
   process.exit(0);
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));

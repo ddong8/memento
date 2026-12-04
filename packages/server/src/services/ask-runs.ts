@@ -27,7 +27,9 @@ const MAX_FRAMES = 4000;
 const RETENTION_MS = 10 * 60 * 1000;
 const MIRROR_TTL_S = 1800;
 const RETAIN_AFTER_DONE_S = 600;
-const HANDOVER_TTL_S = 300;
+const HANDOVER_TTL_S = 900;
+/** How often each replica looks for runs handed over that nobody took (a missed announcement) */
+const ADOPT_SWEEP_MS = 15_000;
 const IDLE_HEARTBEAT_MS = 15_000;
 /** A run that hasn't sent even a ping for this long is stuck (one waiting on a device pings every 15 s): it is ended.
  * The Python server did this (ask_runs.STALL_SECONDS); without it a hung run stayed "running" for good, its stop
@@ -682,6 +684,11 @@ export class AskRunRegistry {
     cluster.onStart(async () => {
       await this.adoptPendingHandovers();
     });
+    // A rolling deploy starts the new replicas first: at their start nothing is handed over yet, and the old one's
+    // announcement could go out as its Redis connection closed. Runs left that way showed as ended while their agent
+    // went on ("按钮和灵动岛与真实回复状态不同步", 2026-12-04): every replica sweeps for them.
+    const sweep = setInterval(() => void this.adoptPendingHandovers(), ADOPT_SWEEP_MS);
+    sweep.unref?.();
   }
 
   registerFollowupRunner(fn: (deps: Deps, convId: string, userId: string, text: string) => Promise<void>): void {
@@ -1018,7 +1025,14 @@ export class AskRunRegistry {
     if (!r || !this.depsRef) return;
     try {
       const ids = await r.smembers(K_HANDOVERS);
-      for (const id of ids) await this.tryAdopt(id);
+      for (const id of ids) {
+        // Expired before anyone took it: its device task's result is still saved by the recovery when it ends
+        if (!(await r.exists(K_HANDOVER + id))) {
+          await r.srem(K_HANDOVERS, id);
+          continue;
+        }
+        await this.tryAdopt(id);
+      }
     } catch {
       /* ignore */
     }

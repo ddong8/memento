@@ -76,4 +76,31 @@ describe.skipIf(!TEST_DB || !REDIS)("ask runs across two replicas (real Redis an
     await run.waitDone(3000);
     expect(run.done).toBe(true);
   });
+  it("a run handed over at a deploy that nobody took is picked up by the sweep; an expired one is cleared", async () => {
+    // What the old replica leaves when it drains: the run to resume, announced on a connection that was closing
+    const convId = crypto.randomUUID();
+    const runId = crypto.randomUUID().replaceAll("-", "");
+    const r = cluster.redis!;
+    let resumedWith: Record<string, unknown> | null = null;
+    reg.resumers["test_resume"] = (kwargs, ckpt) => {
+      resumedWith = { kwargs, ckpt };
+      return async function* () {
+        yield `data: ${JSON.stringify({ type: "task_progress", status: "running" })}\n\n`;
+        await new Promise((res) => setTimeout(res, 200));
+        yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
+      };
+    };
+    await r.set(`${PREFIX}askrun-handover:${runId}`, JSON.stringify({ run_id: runId, conversation_id: convId, user_id: user.id, question: "全部做完", kind: "test_resume", kwargs: { conv_id: convId }, checkpoint: { task_id: "t-1" } }), "EX", 900);
+    await r.sadd(`${PREFIX}askrun-handovers`, runId);
+    await r.sadd(`${PREFIX}askrun-handovers`, "expired-run-id");
+
+    await reg.adoptPendingHandovers();
+    const run = await reg.getForConversation(convId);
+    expect(run?.runId).toBe(runId);
+    expect(run?.done).toBe(false); // the page sees it running again, the island with it
+    expect(resumedWith).toMatchObject({ ckpt: { task_id: "t-1" } });
+    expect(await r.sismember(`${PREFIX}askrun-handovers`, "expired-run-id")).toBe(0);
+    expect(await r.sismember(`${PREFIX}askrun-handovers`, runId)).toBe(0);
+    await (run as { waitDone: (ms: number) => Promise<void> }).waitDone(3000);
+  });
 });

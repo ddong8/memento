@@ -14,6 +14,7 @@ import { analyzeContinuation, deviceContextSection, followUpPrompt } from "./ask
 import { cleanSessionId, deviceOs } from "./agent-ids";
 import { buildRecoveryHandoff, classifyAgentFailure, extractWorktreeFromEvents, findWaitingQuestion, markUsageLimit } from "./agent-limits";
 import { callChatCompletion, splitThinking, streamChatCompletion } from "./ai-provider";
+import { isDetached } from "./detach";
 import { deliverTask } from "./device-dispatch";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas, getDeviceEnvironmentSummary } from "./device-reports";
 import { HEARTBEAT_WRITE_EVERY_MS } from "./device-service";
@@ -316,9 +317,7 @@ export function deviceCwd(machineName: string, requestedCwd?: string | null): st
   return cwd;
 }
 
-/** Abort reason for runOnDevice that stops following a task without cancelling it on the device (Python's
- *  ask_runs.keeps_device_tasks: a release must not kill a collaborative task's steps, 3f5c479a) */
-export const DETACH_DEVICE_TASK = Symbol.for("memento.detach-device-task");
+
 
 export async function runOnDevice(
   deps: Deps,
@@ -425,7 +424,7 @@ export async function runOnDevice(
     const liveEvents: Record<string, unknown>[] = [];
     const deadline = Date.now() + timeoutSec * 1000;
     while (Date.now() < deadline) {
-      if (opts.signal?.aborted && opts.signal.reason === DETACH_DEVICE_TASK) {
+      if (isDetached(opts.signal)) {
         // The follower steps away (a release stops this replica): the task keeps going on the device and whoever
         // picks the work up next follows it by its id
         return { status: "detached", task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action, events: liveEvents.slice(-800) };

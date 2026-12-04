@@ -1,8 +1,6 @@
 // Direct agent SSE streaming (with 20ms chunk coalescing, session reconciliation & handover resume)
 // and runResponse helper (server/server/services/ask_stream.py).
-import { pgMs } from "../pytime";
 import { randomUUID } from "node:crypto";
-import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
 
 import { eq } from "drizzle-orm";
 
@@ -11,6 +9,7 @@ import type { Deps } from "../context";
 import { withoutNul } from "../db/client";
 import { deviceTasks } from "../db/pulled/schema";
 import { HttpError, normalizeUuid } from "../http";
+import { pgMs } from "../pytime";
 import { cleanSessionId, reportedSessionId } from "./agent-ids";
 import { markUsageLimit, USAGE_LIMIT } from "./agent-limits";
 import { askRuns, RunConflict, type RunStreamFactory } from "./ask-runs";
@@ -23,9 +22,11 @@ import {
   sanitizeToolCallEntry,
 } from "./ask-store";
 import { prepareAgentImages, storeImages } from "./chat-images";
+import { isDetached } from "./detach";
 import { deliverTask } from "./device-dispatch";
 import { renderMindResonanceMarkdown, senseResonance } from "./mind-resonance-service";
 import { ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
+import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
 import { wsManager } from "./ws-manager";
 
 export const SSE_HEADERS: Record<string, string> = {
@@ -263,6 +264,7 @@ export async function* directAgentStream(
   let streamedText = "";
   let persisted = false;
   let cancelled = false;
+  let detached = false;
   let summaryTextFinal = "";
   let assistantCreatedAtFinal = new Date().toISOString();
   let durationMsFinal = 0;
@@ -356,7 +358,8 @@ export async function* directAgentStream(
   };
 
   const persist = async () => {
-    if (persisted) return;
+    // Handed over at a release: the replica that adopts the run follows the task and saves the answer
+    if (persisted || detached) return;
     persisted = true;
     durationMsFinal = Math.max(0, Date.now() - startedAt);
     const finalSid = nextSession(resultDict, sessionId, origSessionId, binary);
@@ -591,6 +594,10 @@ export async function* directAgentStream(
 
     try {
       while (Date.now() < deadline) {
+        if (isDetached(signal)) {
+          detached = true;
+          return;
+        }
         if (signal?.aborted) {
           cancelled = true;
           await wsManager.sendCancel(deviceId, taskId);

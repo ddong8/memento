@@ -3,12 +3,14 @@ import type { Server as HttpServer } from "node:http";
 
 import { serve } from "@hono/node-server";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { createAccessToken } from "../src/auth/jwt";
 import { askConversations, deviceTasks } from "../src/db/pulled/schema";
-import { attachDeviceWebSocket } from "../src/routes/tasks";
+import { attachDeviceWebSocket, registerTaskFinishedHook } from "../src/routes/tasks";
+import { recoverFinishedTaskHook } from "../src/services/ask-store";
+import { askRuns } from "../src/services/ask-runs";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
 // Ported from server/tests/test_agent_run_states.py: what a direct agent run saves when it ends badly, and how its
@@ -26,14 +28,17 @@ describe.skipIf(!TEST_DB)("direct agent runs that end badly (a device over a rea
   let owner: Awaited<ReturnType<typeof addUser>>;
   let jwt: string;
   let ws: WebSocket;
-  let reply: (task: { id: string; payload: Record<string, unknown> }) => Record<string, unknown>;
+  let reply: (task: { id: string; payload: Record<string, unknown> }) => Record<string, unknown> | null;
   const dispatched: Record<string, unknown>[] = [];
+  const held: { id: string; payload: Record<string, unknown> }[] = [];
+  const cancels: string[] = [];
 
   beforeAll(async () => {
     ctx = await setupApp({ MEMENTO_REMOTE_EXEC: "1" });
     server = serve({ fetch: ctx.app.fetch, hostname: "127.0.0.1", port: 0 }) as HttpServer;
     await new Promise<void>((r) => (server.listening ? r() : server.once("listening", () => r())));
     attachDeviceWebSocket(server, { settings: ctx.settings, db: ctx.db, redis: () => null } as never);
+    registerTaskFinishedHook(async (d, taskId, watched) => recoverFinishedTaskHook(d.db, taskId, watched)); // as main.ts
     base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
     owner = await addUser(ctx.db, { role: "owner" });
     jwt = await createAccessToken(owner.id, owner.role, ctx.settings.secretKey, 60);
@@ -42,10 +47,13 @@ describe.skipIf(!TEST_DB)("direct agent runs that end badly (a device over a rea
     ws = new WebSocket(`ws://${base}/api/tasks/ws/out-dev`, { headers: { "x-collector-token": owner.collectorToken!, "x-remote-exec-key": hb.remote_exec_key } });
     await new Promise<void>((r) => ws.once("message", () => r()));
     ws.on("message", (raw) => {
-      const msg = JSON.parse(raw.toString()) as { type?: string; task?: { id: string; payload: Record<string, unknown> } };
+      const msg = JSON.parse(raw.toString()) as { type?: string; task_id?: string; task?: { id: string; payload: Record<string, unknown> } };
+      if (msg.type === "task_cancel" && msg.task_id) cancels.push(msg.task_id);
       if (msg.type !== "task_dispatch" || !msg.task) return;
       dispatched.push(msg.task.payload);
-      ws.send(JSON.stringify({ type: "task_finished", task_id: msg.task.id, ...reply(msg.task) }));
+      const r = reply(msg.task);
+      if (r) ws.send(JSON.stringify({ type: "task_finished", task_id: msg.task.id, ...r }));
+      else held.push(msg.task); // still running on the device
     });
   });
   afterAll(async () => {
@@ -109,5 +117,38 @@ describe.skipIf(!TEST_DB)("direct agent runs that end badly (a device over a rea
     const contents = (r.conv.turns as { role: string; content: string }[]).map((t) => t.content);
     expect(contents).toContain("把构建跑完");
     expect(contents.at(-2)).toBe("构建怎么样了");
+  }, 30_000);
+  it("a restart while the device still runs the answer lets go of it: no cancel, and the reply still lands", async () => {
+    reply = () => null;
+    held.length = 0;
+    cancels.length = 0;
+    const ac = new AbortController();
+    const res = await fetch(`http://${base}/api/ask`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
+      body: JSON.stringify({ question: "把测试全跑一遍", execution_mode: "claude", device_id: "out-dev" }),
+      signal: ac.signal,
+    });
+    const reader = res.body!.getReader();
+    let head = "";
+    while (!held.length || !/"type":"conversation_id"/.test(head)) head += new TextDecoder().decode((await reader.read()).value ?? new Uint8Array());
+    const convId = /"type":"conversation_id","id":"([0-9a-f-]+)"/.exec(head)![1]!;
+    const task = held[0]!;
+
+    await askRuns.drain(); // what a release (or a restart of the only instance) does first
+    ac.abort();
+    await new Promise((r) => setTimeout(r, 3500)); // the stream notices within its 3 s poll
+    expect(cancels).toEqual([]); // used to be ["<task>"]: every release killed the user's Claude Code (exit 130)
+    const [row] = await ctx.db.select().from(deviceTasks).where(eq(deviceTasks.id, task.id));
+    expect(row!.status).not.toBe("cancelled");
+    let [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
+    expect((conv!.turns as { content: string }[]).map((t) => t.content)).not.toContain("⏹ 已停止");
+
+    // The device finishes later; nobody follows the task any more, the recovery puts the reply in the conversation
+    ws.send(JSON.stringify({ type: "task_finished", task_id: task.id, status: "succeeded", exit_code: 0, stdout: "全部通过" }));
+    await vi.waitFor(async () => {
+      [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
+      expect((conv!.turns as { content: string }[]).some((t) => t.content.includes("全部通过"))).toBe(true);
+    }, { timeout: 10_000, interval: 200 });
   }, 30_000);
 });

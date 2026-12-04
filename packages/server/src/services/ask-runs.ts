@@ -12,6 +12,7 @@ import { normalizeUuid } from "../http";
 import { peekFollowups, popFollowups } from "./ask-followups";
 import { recordStoppedOrphans } from "./ask-store";
 import { cluster, PREFIX } from "./cluster";
+import { DETACH_DEVICE_TASK } from "./detach";
 import { notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
 import { publishEvent } from "./sse";
 import { wsManager } from "./ws-manager";
@@ -995,7 +996,8 @@ export class AskRunRegistry {
     for (const run of running) {
       if (run.resumeSpec && r) {
         run.status = "handed_over";
-        run.abortController.abort();
+        // Let go of the run, not the work: the device task keeps going and the adopting replica follows it
+        run.abortController.abort(DETACH_DEVICE_TASK);
         const payload = {
           run_id: run.runId,
           conversation_id: run.conversationId,
@@ -1013,6 +1015,11 @@ export class AskRunRegistry {
         await r.set(K_HANDOVER + run.runId, JSON.stringify(payload), "EX", HANDOVER_TTL_S).catch(() => {});
         await r.sadd(K_HANDOVERS, run.runId).catch(() => {});
         cluster.publish(CH_HANDOVER, { run_id: run.runId });
+      } else if (run.resumeSpec) {
+        // No other replica to hand it to (one instance, standalone): still only let go. The device finishes the
+        // task and its result is filled into the conversation when the device reports it
+        run.status = "handed_over";
+        run.abortController.abort(DETACH_DEVICE_TASK);
       } else {
         await run.cancel("服务重启，任务已中断").catch(() => {});
       }

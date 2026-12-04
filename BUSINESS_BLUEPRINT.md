@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 100（✅ 100 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 101（✅ 101 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L771 |
-| 4. 状态归属 | L773-L823 |
-| 自动核对 (Auto Check) | L826-L968 |
+| 3. 业务规则 | L130-L778 |
+| 4. 状态归属 | L780-L830 |
+| 自动核对 (Auto Check) | L833-L976 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -568,9 +568,16 @@
 ### R-PLAN-STEP-SURVIVES-RELEASE 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务
 - 来源: 记忆（11-12）「发版会杀子任务（drain 不置关机，3f5c479a 修）」；用户铁律「后台任务要跟踪到结束，不要提前结束」；2026-12-04 移植 Python 测试时查出 TS 迁移丢了
 - 说明: 每个子任务派到设备后立刻记下设备任务号（runOnDevice 报的是 task_progress，迁移后一直等 task_started，任务号从没记上），所以停止协作任务能停掉设备上正在跑的子任务，发版后接手的副本也能按任务号继续跟到结果。发版时服务端只停止跟进、不取消设备上的子任务（原来退出时一并发了取消，子任务被标成已停止）。子任务在某个智能体上超时，重试换别的智能体，不在同一个智能体上换模型。
-- 代码: `packages/server/src/services/plan-service.ts#runStep`, `packages/server/src/services/plan-service.ts#stopPlanRunner`, `packages/server/src/services/plan-service.ts#advancePlan`, `packages/server/src/services/orchestrator.ts#runOnDevice`
+- 代码: `packages/server/src/services/plan-service.ts#runStep`, `packages/server/src/services/plan-service.ts#stopPlanRunner`, `packages/server/src/services/plan-service.ts#advancePlan`, `packages/server/src/services/orchestrator.ts#runOnDevice`, `packages/server/src/services/detach.ts#DETACH_DEVICE_TASK`
 - 测试: `packages/server/test/plan-service.test.ts#records the device task id while it runs, then the result and the device's name`, `packages/server/test/plan-service.test.ts#a release stopping the runner leaves the device task going; the next pass follows it to its result`, `packages/server/test/plan-service.test.ts#a retried step whose agent timed out goes to another agent, not another model on the same one`
-- 要求: `ac.abort(DETACH_DEVICE_TASK)` @ `packages/server/src/services/plan-service.ts`; `opts.signal.reason === DETACH_DEVICE_TASK` @ `packages/server/src/services/orchestrator.ts`
+- 要求: `ac.abort(DETACH_DEVICE_TASK)` @ `packages/server/src/services/plan-service.ts`; `if (isDetached(opts.signal))` @ `packages/server/src/services/orchestrator.ts`
+
+### R-RELEASE-KEEPS-AGENTS-RUNNING 发版或服务重启不停掉设备上正在跑的智能体
+- 来源: 用户 2026-12-04「怎么 claude code 任务老是中断啊」；用户铁律「后台任务要跟踪到结束，不要提前结束」
+- 说明: 发版时旧副本把进行中的回答交给新副本，只停止自己的跟进，不给设备发取消；只有一个实例（单机模式、没有 Redis）重启时也一样，设备跑完后结果照常补进对话。之前交接时直接中止，跟进循环把中止当成用户停止，给设备发了取消，经 memento 运行的 Claude Code 每次发版都被停掉（退出码 130，守护进程报「任务已由用户手动停止」）。只改服务端测试的提交不再触发发版，不会无故重启服务端。
+- 代码: `packages/server/src/services/detach.ts#DETACH_DEVICE_TASK`, `packages/server/src/services/ask-runs.ts#drain`, `packages/server/src/services/ask-stream.ts#directAgentStream`, `.github/workflows/deploy.yml`
+- 测试: `packages/server/test/direct-agent-outcomes.test.ts#a restart while the device still runs the answer lets go of it: no cancel, and the reply still lands`
+- 要求: `run.abortController.abort(DETACH_DEVICE_TASK)` @ `packages/server/src/services/ask-runs.ts`; `if (isDetached(signal))` @ `packages/server/src/services/ask-stream.ts`; `!packages/server/test/**` @ `.github/workflows/deploy.yml`
 
 ### R-GZIP-UPLOAD 设备压缩上传的数据服务端解压后再读
 - 来源: 2026-12-04 移植 Python 测试时查出（Python 版有 middleware/gzip_request.py，TS 迁移丢了）
@@ -827,7 +834,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 100（✅ 100 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 101（✅ 101 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -919,7 +926,8 @@
 | `R-RUN-STALL-ENDS` | 卡死的运行会被结束，停止按钮和灵动岛不会一直挂着 | 3/3 | 3/3 | 2/2 | ✅ |
 | `R-ORPHAN-TASK-TAKEOVER` | 新提问前先停掉同一对话里没人跟进的旧任务，并接着它的会话 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-HANDOVER-ADOPTED` | 发版时进行中的回答一定被别的副本接手，不会显示成已结束 | 3/3 | 1/1 | 2/2 | ✅ |
-| `R-PLAN-STEP-SURVIVES-RELEASE` | 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务 | 4/4 | 3/3 | 2/2 | ✅ |
+| `R-PLAN-STEP-SURVIVES-RELEASE` | 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务 | 5/5 | 3/3 | 2/2 | ✅ |
+| `R-RELEASE-KEEPS-AGENTS-RUNNING` | 发版或服务重启不停掉设备上正在跑的智能体 | 4/4 | 1/1 | 3/3 | ✅ |
 | `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-BLUEPRINT-NEWEST` | 蓝图只来自设备上传，多份设备副本取代码最新的那份 | 2/2 | 1/1 | — | ✅ |

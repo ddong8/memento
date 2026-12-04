@@ -56,7 +56,7 @@ function ThinkingDurationMeta({ isLive, charCount }: { isLive?: boolean; charCou
 }
 
 /** Fast check for simple user prompts that need no full micromark/remark AST pass. */
-const PLAIN_USER_TEXT_UNSAFE_RE = /[`*_~[\]#<>|\\]|https?:\/\/|^\s*[-+•·]\s|^\s*\d+[.)]\s|(?:^|[\s"'(])(?:\/|[a-zA-Z]:[/\\])\S+\.\w{2,5}/m;
+const PLAIN_USER_TEXT_UNSAFE_RE = /[`*_~$[\]#<>|\\]|https?:\/\/|^\s*[-+•·]\s|^\s*\d+[.)]\s|(?:^|[\s"'(])(?:\/|[a-zA-Z]:[/\\])\S+\.\w{2,5}/m;
 
 export function ThinkingBlock({ thinking, isLive }: { thinking: string; isLive?: boolean }) {
   const { t } = useI18n();
@@ -311,7 +311,7 @@ export const UserBubble = memo(function UserBubble({
         )}
         {displayContent && (
           <div
-            className="prose prose-sm max-w-none flex-1 select-text"
+            className="prose prose-sm max-w-none flex-1 min-w-0 select-text"
             style={{
               fontSize: 14,
               lineHeight: 1.55,
@@ -579,7 +579,7 @@ export const AssistantBubble = memo(function AssistantBubble({
         </div>
       )}
       {content ? (
-        <div className="prose prose-sm max-w-none w-full select-text prose-ask-mobile" style={{ fontSize: 14, lineHeight: 1.625, userSelect: "text", WebkitUserSelect: "text" }}>
+        <div className="prose prose-sm max-w-none w-full min-w-0 select-text prose-ask-mobile" style={{ fontSize: 14, lineHeight: 1.625, userSelect: "text", WebkitUserSelect: "text" }}>
           <MarkdownViewer content={content} isStreaming={isCurrentlyStreaming} />
         </div>
       ) : (

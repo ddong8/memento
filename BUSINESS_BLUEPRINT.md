@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 105（✅ 105 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L808 |
-| 4. 状态归属 | L810-L860 |
-| 自动核对 (Auto Check) | L863-L1010 |
+| 3. 业务规则 | L130-L815 |
+| 4. 状态归属 | L817-L867 |
+| 自动核对 (Auto Check) | L870-L1018 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -741,6 +741,13 @@
 - 代码: `apps/web/src/components/viewers/ImageViewerModal.tsx#ImageViewerModal`, `apps/web/src/components/viewers/MediaPreview.tsx`, `apps/web/src/lib/video-cache.ts#cacheVideoInBackground`, `apps/web/src/components/viewers/OfficePreview.tsx`, `apps/web/src/lib/office-preview.ts`, `apps/web/src/components/viewers/MediaInspectorPanel.tsx`
 - 测试: `apps/web/test/video-player-fullscreen.test.tsx#clicking center '点击放大全屏播放' badge triggers fullscreen toggle and playback`, `apps/web/test/video-cache.test.tsx#caches once after the first playback (not at play start)`, `apps/web/test/office-preview.test.ts#places shapes on the slide`, `apps/web/test/office-preview.test.ts#reads sheets with shared strings`, `apps/web/test/markdown-viewer.test.ts`, `apps/web/test/workbench-links.test.ts`
 
+### R-LATEX-MATH 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码
+- 来源: 用户 12-05「现在的memento 好像不支持latex 公式吧」「接入」
+- 说明: 对话正文（含用户提问气泡、思考过程与助手回复）及工作台 Markdown 预览统一通过 MarkdownViewer 按需懒加载 remark-math、rehype-katex 与本地打包的 KaTeX 字体渲染行内与块级公式，支持美元符、方括号/圆括号定界符与 math 代码块；金额、环境变量、转义方括号与代码块不受误伤，流式输出未闭合块级公式不闪红错，块级公式在移动端窄屏支持横向滚动不撑破屏幕。
+- 代码: `apps/web/src/lib/markdown-math.ts#prepareMarkdownWithMath`, `apps/web/src/components/viewers/MarkdownViewer.tsx#loadMathPlugins`, `apps/web/src/components/ask/bubbles.tsx#UserBubble`, `apps/web/src/app/globals.css`
+- 测试: `apps/web/test/markdown-math.test.ts#renders inline, display, bracket, paren, chemistry, matrix, and fenced math blocks via KaTeX`, `apps/web/test/markdown-math.test.ts#keeps plain currency amounts, shell vars, and escaped Markdown brackets untouched`, `apps/web/test/markdown-math.test.ts#avoids flashing red KaTeX parse errors on unclosed trailing $$ while streaming`, `apps/web/test/markdown-math.test.ts#keeps KaTeX display formulas horizontally scrollable on narrow mobile screens`
+- 要求: `prepareMarkdownWithMath(` @ `apps/web/src/components/viewers/MarkdownViewer.tsx`; `import("katex/dist/katex.min.css")` @ `apps/web/src/components/viewers/MarkdownViewer.tsx`; `.prose .katex-display` @ `apps/web/src/app/globals.css`
+
 ### R-LLM-IN-PROFILE 大模型配置放在个人设置里
 - 来源: CLAUDE.md（memento）「大模型配置放在个人设置里」
 - 代码: `apps/web/src/components/profile/LLMSettingsView.tsx#LLMSettingsView`, `apps/web/src/app/profile/page.tsx`
@@ -864,7 +871,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 105（✅ 105 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -984,6 +991,7 @@
 | `R-THINKING-FULL` | 思考过程始终铺满显示，回答正文字号统一 | 3/3 | 2/2 | 2/2 | ✅ |
 | `R-PASTE-IMAGE-ONCE` | 粘贴图片不重复 | 1/1 | — | 1/1 | ✅ |
 | `R-MEDIA-VIEW` | 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物 | 6/6 | 6/6 | — | ✅ |
+| `R-LATEX-MATH` | 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码 | 4/4 | 4/4 | 3/3 | ✅ |
 | `R-LLM-IN-PROFILE` | 大模型配置放在个人设置里 | 2/2 | — | 1/1 | ✅ |
 | `R-PERSONA-ONBOARD` | 个人画像首次进入引导设性别和卡通形象，可上传照片生成，默认全屏 3D 动画，3D 形象按所选卡通形象生成，手机端完整显示 | 6/6 | 4/4 | 6/6 | ✅ |
 | `R-ASK-INSTANT` | AI 执事区域刷新尽量零延迟 | 3/3 | 2/2 | — | ✅ |

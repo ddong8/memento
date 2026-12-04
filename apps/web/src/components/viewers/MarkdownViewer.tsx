@@ -20,6 +20,7 @@ import {
 } from "./MediaPreview";
 import { useMediaInspector, useMediaInspectorActions } from "./MediaInspectorContext";
 import { triggerHapticFeedback } from "@/lib/native-notify";
+import { prepareMarkdownWithMath } from "@/lib/markdown-math";
 
 interface MarkdownViewerProps {
   content: string;
@@ -269,77 +270,70 @@ export function stripTransientStatusPrefix(text: string): string {
   return content.trim();
 }
 
-function normalizeMarkdownContent(content: string): string {
-  if (!content) return "";
-  // 保护主线程：若单篇文本超过 80,000 字符（~2000行），跳过昂贵的多次正则全量扫描，防止正则回溯锁死 JS 主线程
+function normalizePlainMarkdownProse(text: string): string {
+  // 0. 去除代码块/公式外的 Markdown 加粗符号 **（保留代码块与公式内部语法与标点）
+  let out = text.replace(/\*\*([^\n*]+?)\*\*/g, "$1");
+
+  // 1. 规范化 Unicode 圆点列表符 (• 或 · 或 ⁃ 或 ‣) 为标准 Markdown 列表符 (- )，保留已有行首缩进深度
+  out = out.replace(/(^|\n)([ \t]*)[•·⁃‣][ \t]+/g, "$1$2- ");
+
+  // 2. 保持 1) 2) 3) 序号为标准统一列表项，严禁随意将序号转为 ### 标题导致字号忽大忽小
+  // （移除历史遗留的将 2~40 字编号行强转为 ### 标题的错误逻辑）
+
+  // 3. 剥离执行步骤行前误加的 blockquote 引用符 "> "，保留已有缩进
+  out = out.replace(/(^|\n)([ \t]*)>[ \t]*(?=(?:⚡|⏳|✅|⏹\uFE0F?|❌|🈳)\s*\[)/gu, "$1$2");
+
+  // 4. 将被连在同一行或紧邻的执行步骤/思考进度标记切分为独立段落（强制独立换行）
+  // 例如 "⚡ [Action] ⏳ [Thinking...]" -> 强制拆成独立段落，彻底消除横向粘连
+  out = out.replace(
+    /((?:⚡|⏳|✅|⏹\uFE0F?|❌|🈳)\s*\[[^\]]+\]|\[(?:Checking|Verifying|Deploying|Building|Starting|Testing)[^\]]*\])/gu,
+    "\n\n$1\n\n"
+  );
+
+  // 5. 消除连续换行中的残留多余空格，并规范化为双换行段落分隔
+  out = out.replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n");
+
+  // 6. 防止分割线 (--- 或 ===) 与前一行普通正文紧贴，导致被 CommonMark 误解析为巨大的 Setext 二级/一级大标题 (<h2>/<h1>)
+  out = out.replace(/([^\n])\n(-{3,}|={3,})\s*(?:\n|$)/g, "$1\n\n$2\n\n");
+
+  // 7. 执行进度与保活心跳去重：消除连续刷屏的重复心跳（如重复的 "⏳ [后台任务 ... 执行中]"）
+  const lines = out.split("\n");
+  const filteredLines: string[] = [];
+  let lastHeartbeatTask = "";
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    // 匹配类似: ⏳ [后台任务 task-30627 执行中，请稍候...] 或 ⏳ [模型思考推理中（已用时 25s），请稍候...]
+    const hbMatch = trimmed.match(/^⏳\s*\[(?:后台任务\s+(\S+)\s+(?:执行中|持续执行|启动)|模型思考推理中)/u);
+    if (hbMatch) {
+      const taskKey = hbMatch[1] || "thinking";
+      if (taskKey === lastHeartbeatTask) {
+        // 连续出现相同任务/思考的心跳提示，只保留最新的一条，杜绝横向或纵向刷屏
+        filteredLines[filteredLines.length - 1] = line;
+        continue;
+      }
+      lastHeartbeatTask = taskKey;
+    } else if (trimmed) {
+      lastHeartbeatTask = "";
+    }
+    filteredLines.push(line);
+  }
+
+  return filteredLines.join("\n");
+}
+
+function normalizeMarkdownContent(content: string, isStreaming = false): { content: string; hasMath: boolean } {
+  if (!content) return { content: "", hasMath: false };
+  // 保护主线程：若单篇文本超过 80,000 字符（~2000行），跳过昂贵的多次正则全量扫描，防止正则回溯锁死 JS 主线程；
+  // 线性 O(n) 公式识别仍在 200,000 字符内工作，让长文档中的 LaTeX 公式也能正常排版。
   if (content.length > 80_000) {
-    return content;
+    if (content.length > 200_000) return { content, hasMath: false };
+    return prepareMarkdownWithMath(content, (s) => s, { isStreaming });
   }
 
   // 先过滤首部堆积的瞬态心跳或执行日志
   const sanitized = stripTransientStatusPrefix(content);
-
-  // 分离代码块与普通文本，避免误伤代码块内部的格式
-  const parts = sanitized.split(/(```[\s\S]*?```)/g);
-
-  return parts
-    .map((part, i) => {
-      // 奇数项为代码块，保持原样
-      if (i % 2 === 1) return part;
-
-      let text = part;
-
-      // 0. 去除代码块外的 Markdown 加粗符号 **（保留代码块内部语法与标点）
-      text = text.replace(/\*\*([^\n*]+?)\*\*/g, "$1");
-
-      // 1. 规范化 Unicode 圆点列表符 (• 或 · 或 ⁃ 或 ‣) 为标准 Markdown 列表符 (- )，保留已有行首缩进深度
-      text = text.replace(/(^|\n)([ \t]*)[•·⁃‣][ \t]+/g, "$1$2- ");
-
-      // 2. 保持 1) 2) 3) 序号为标准统一列表项，严禁随意将序号转为 ### 标题导致字号忽大忽小
-      // （移除历史遗留的将 2~40 字编号行强转为 ### 标题的错误逻辑）
-
-      // 3. 剥离执行步骤行前误加的 blockquote 引用符 "> "，保留已有缩进
-      text = text.replace(/(^|\n)([ \t]*)>[ \t]*(?=(?:⚡|⏳|✅|⏹\uFE0F?|❌|🈳)\s*\[)/gu, "$1$2");
-
-      // 4. 将被连在同一行或紧邻的执行步骤/思考进度标记切分为独立段落（强制独立换行）
-      // 例如 "⚡ [Action] ⏳ [Thinking...]" -> 强制拆成独立段落，彻底消除横向粘连
-      text = text.replace(
-        /((?:⚡|⏳|✅|⏹\uFE0F?|❌|🈳)\s*\[[^\]]+\]|\[(?:Checking|Verifying|Deploying|Building|Starting|Testing)[^\]]*\])/gu,
-        "\n\n$1\n\n"
-      );
-
-      // 5. 消除连续换行中的残留多余空格，并规范化为双换行段落分隔
-      text = text.replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n");
-
-      // 6. 防止分割线 (--- 或 ===) 与前一行普通正文紧贴，导致被 CommonMark 误解析为巨大的 Setext 二级/一级大标题 (<h2>/<h1>)
-      text = text.replace(/([^\n])\n(-{3,}|={3,})\s*(?:\n|$)/g, "$1\n\n$2\n\n");
-
-      // 6. 执行进度与保活心跳去重：消除连续刷屏的重复心跳（如重复的 "⏳ [后台任务 ... 执行中]"）
-      const lines = text.split("\n");
-      const filteredLines: string[] = [];
-      let lastHeartbeatTask = "";
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        // 匹配类似: ⏳ [后台任务 task-30627 执行中，请稍候...] 或 ⏳ [模型思考推理中（已用时 25s），请稍候...]
-        const hbMatch = trimmed.match(/^⏳\s*\[(?:后台任务\s+(\S+)\s+(?:执行中|持续执行|启动)|模型思考推理中)/u);
-        if (hbMatch) {
-          const taskKey = hbMatch[1] || "thinking";
-          if (taskKey === lastHeartbeatTask) {
-            // 连续出现相同任务/思考的心跳提示，只保留最新的一条，杜绝横向或纵向刷屏
-            filteredLines[filteredLines.length - 1] = line;
-            continue;
-          }
-          lastHeartbeatTask = taskKey;
-        } else if (trimmed) {
-          lastHeartbeatTask = "";
-        }
-        filteredLines.push(line);
-      }
-
-      return filteredLines.join("\n");
-    })
-    .join("");
+  return prepareMarkdownWithMath(sanitized, normalizePlainMarkdownProse, { isStreaming });
 }
 
 /**
@@ -432,6 +426,7 @@ function VideoInspectorCard({
 // Both plugins return stateless transformers; caching the compiled transformer avoids calling
 // createLowlight(common) (37x registerLanguage) on every single message render (40 messages = 1480 registrations).
 type PluginList = NonNullable<MarkdownOptions["rehypePlugins"]>;
+type RemarkPluginList = NonNullable<MarkdownOptions["remarkPlugins"]>;
 type RehypeExtras = {
   raw: () => ReturnType<typeof import("rehype-raw").default>;
   highlight: () => ReturnType<typeof import("rehype-highlight").default>;
@@ -439,12 +434,19 @@ type RehypeExtras = {
   pluginsHighlight: PluginList;
   pluginsBoth: PluginList;
 };
-const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm];
+type MathPlugins = {
+  remarkMath: typeof import("remark-math").default;
+  katex: () => ReturnType<typeof import("rehype-katex").default>;
+  remarkPlugins: RemarkPluginList;
+};
+const REMARK_PLUGINS: RemarkPluginList = [remarkGfm];
 const EMPTY_REHYPE_PLUGINS: PluginList = [];
 const INLINE_HTML_RE = /<[a-zA-Z!/]/;
 
 let rehypeExtras: RehypeExtras | null = null;
 let rehypeExtrasLoading: Promise<RehypeExtras> | null = null;
+let mathPlugins: MathPlugins | null = null;
+let mathPluginsLoading: Promise<MathPlugins> | null = null;
 
 export function loadRehypeExtras(): Promise<RehypeExtras> {
   rehypeExtrasLoading ??= Promise.all([import("rehype-raw"), import("rehype-highlight")]).then(
@@ -470,6 +472,33 @@ export function loadRehypeExtras(): Promise<RehypeExtras> {
   return rehypeExtrasLoading;
 }
 
+export function loadMathPlugins(): Promise<MathPlugins> {
+  mathPluginsLoading ??= Promise.all([
+    import("remark-math"),
+    import("rehype-katex"),
+    import("katex/dist/katex.min.css"),
+  ]).then(
+    ([remarkMathMod, rehypeKatexMod]) => {
+      const katexTransformer = rehypeKatexMod.default({
+        strict: "ignore",
+        errorColor: "var(--aurora-danger, #DC2626)",
+      });
+      const katex = () => katexTransformer;
+      mathPlugins = {
+        remarkMath: remarkMathMod.default,
+        katex,
+        remarkPlugins: [remarkGfm, remarkMathMod.default],
+      };
+      return mathPlugins;
+    },
+    (err) => {
+      mathPluginsLoading = null; // a chunk lost to a deploy loads again on the next mount
+      throw err;
+    }
+  );
+  return mathPluginsLoading;
+}
+
 function useRehypeExtras(needed: boolean): RehypeExtras | null {
   const [extras, setExtras] = useState(rehypeExtras);
   useEffect(() => {
@@ -481,6 +510,19 @@ function useRehypeExtras(needed: boolean): RehypeExtras | null {
     };
   }, [needed, extras]);
   return needed ? (extras ?? rehypeExtras) : null;
+}
+
+function useMathPlugins(needed: boolean): MathPlugins | null {
+  const [loaded, setLoaded] = useState(mathPlugins);
+  useEffect(() => {
+    if (!needed || loaded) return;
+    let alive = true;
+    loadMathPlugins().then((m) => alive && setLoaded(m), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [needed, loaded]);
+  return needed ? (loaded ?? mathPlugins) : null;
 }
 
 const MarkdownViewer = memo(function MarkdownViewer({
@@ -530,7 +572,10 @@ const MarkdownViewer = memo(function MarkdownViewer({
   }, []);
 
   const activeContent = isStreaming ? throttledContent : content;
-  const formattedContent = useMemo(() => normalizeMarkdownContent(activeContent), [activeContent]);
+  const { content: formattedContent, hasMath } = useMemo(
+    () => normalizeMarkdownContent(activeContent, isStreaming),
+    [activeContent, isStreaming]
+  );
 
   const baseProse = compactText ? "prose-compact" : "prose";
   const shouldHighlight = !isStreaming && content.length <= 60_000;
@@ -540,19 +585,28 @@ const MarkdownViewer = memo(function MarkdownViewer({
     [formattedContent]
   );
   const needsRaw = hasInlineHtml;
+  const needsMath = hasMath;
   const needsHighlight = shouldHighlight && hasCodeFence;
   const needsExtras = needsRaw || needsHighlight;
 
   const extras = useRehypeExtras(needsExtras);
-  const rehypePlugins = !extras
-    ? EMPTY_REHYPE_PLUGINS
-    : needsRaw && needsHighlight
-    ? extras.pluginsBoth
-    : needsRaw
-    ? extras.pluginsRaw
-    : needsHighlight
-    ? extras.pluginsHighlight
-    : EMPTY_REHYPE_PLUGINS;
+  const math = useMathPlugins(needsMath);
+  const remarkPlugins = needsMath && math ? math.remarkPlugins : REMARK_PLUGINS;
+  const rehypePlugins = useMemo<PluginList>(() => {
+    // Order matters: raw parses HTML first, katex renders language-math before highlight can touch it.
+    if (!needsMath || !math) {
+      if (!extras) return EMPTY_REHYPE_PLUGINS;
+      if (needsRaw && needsHighlight) return extras.pluginsBoth;
+      if (needsRaw) return extras.pluginsRaw;
+      if (needsHighlight) return extras.pluginsHighlight;
+      return EMPTY_REHYPE_PLUGINS;
+    }
+    const list: PluginList = [];
+    if (needsRaw && extras) list.push(extras.raw);
+    list.push(math.katex);
+    if (needsHighlight && extras) list.push(extras.highlight);
+    return list;
+  }, [needsRaw, needsMath, needsHighlight, extras, math]);
 
   const components = useMemo<Components>(
     () => ({
@@ -1090,7 +1144,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
   return (
     <div className={`${baseProse} max-w-full min-w-0 break-words overflow-wrap-anywhere overflow-hidden ${className}`}>
       <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
+        remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
         // Until rehype-raw is in, inline HTML would show as literal tags
         skipHtml={needsRaw && !extras}

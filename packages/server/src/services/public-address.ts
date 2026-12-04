@@ -1,0 +1,53 @@
+// Whether an address is on the public internet: the document proxy, pushes (notify.sendBark) and the agent's
+// fetch_url only go there. One copy for all three: push and fetch_url kept their own, which took IPv4-mapped IPv6
+// addresses (::ffff:127.0.0.1, ::ffff:7f00:1) for public ones, and fetch_url asked DNS for a bracketed IPv6 literal
+// — a resolver that answers any name said "public" and the request went to 127.0.0.1 (2026-12-04). This is the
+// document proxy's version, the most complete of the three.
+import { isIP } from "node:net";
+
+/** A URL's hostname as an address to check: new URL() keeps IPv6 literals in brackets ("[::ffff:7f00:1]") */
+export function hostForCheck(hostname: string): string {
+  const h = hostname.trim();
+  return h.startsWith("[") && h.endsWith("]") ? h.slice(1, -1) : h;
+}
+
+function isPublicIpv4(ip: string): boolean {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b, c] = parts as [number, number, number, number];
+  if (a === 0) return false; // 0.0.0.0/8
+  if (a === 10) return false; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return false; // 100.64.0.0/10 shared/CGNAT
+  if (a === 127) return false; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return false; // 169.254.0.0/16 link-local
+  if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12 private
+  if (a === 192 && b === 0 && c === 0) return false; // 192.0.0.0/24
+  if (a === 192 && b === 0 && c === 2) return false; // TEST-NET-1
+  if (a === 192 && b === 168) return false; // RFC1918 /16 private
+  if (a === 198 && (b === 18 || b === 19)) return false; // 198.18.0.0/15
+  if (a === 198 && b === 51 && c === 100) return false; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return false; // TEST-NET-3
+  if (a >= 224) return false; // multicast + reserved + broadcast
+  return true;
+}
+
+export function isPublicIp(raw: string): boolean {
+  const ip = raw.split("%", 1)[0]!.toLowerCase();
+  const ver = isIP(ip);
+  if (ver === 4) return isPublicIpv4(ip);
+  if (ver !== 6) return false;
+  // IPv4-mapped IPv6 (::ffff:a.b.c.d)
+  const v4m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (v4m) return isPublicIpv4(v4m[1]!);
+  if (ip === "::" || ip === "::1") return false;
+  // Normalize first hextet
+  const first = ip.startsWith(":") ? 0 : parseInt(ip.split(":", 1)[0]!, 16);
+  if (Number.isNaN(first)) return false;
+  if ((first & 0xfe00) === 0xfc00) return false; // fc00::/7 unique local
+  if ((first & 0xffc0) === 0xfe80) return false; // fe80::/10 link-local
+  if ((first & 0xff00) === 0xff00) return false; // ff00::/8 multicast
+  if (first === 0x0100) return false; // 100::/64 discard
+  if (first === 0x2001 && ip.startsWith("2001:db8:")) return false; // documentation
+  if (first === 0) return false; // unspecified / loopback / ipv4-compatible
+  return true;
+}

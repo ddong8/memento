@@ -11,6 +11,7 @@ import { SignJWT } from "jose";
 import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { users } from "../db/pulled/schema";
+import { hostForCheck, isPublicIp } from "./public-address";
 import { publishEvent } from "./sse";
 
 const RISKY_PUSHES_PER_TASK = 5;
@@ -52,41 +53,7 @@ export function maskPushUrl(raw: string | null | undefined): string | null {
   return `${target.slice(0, target.length - key.length)}${key.slice(0, 4)}…`;
 }
 
-/** The IPv4 address an IPv4-mapped (::ffff:a.b.c.d / ::ffff:7f00:1) or IPv4-compatible IPv6 address stands for */
-function embeddedIpv4(ip: string): string | null {
-  const m = /^::(?:ffff:(?:0:)?)?([0-9a-f.:]+)$/.exec(ip);
-  if (!m) return null;
-  const rest = m[1]!;
-  if (isIP(rest) === 4) return rest;
-  const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
-  if (!hex) return null;
-  const hi = parseInt(hex[1]!, 16);
-  const lo = parseInt(hex[2]!, 16);
-  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
-}
-
-/** @internal exported for tests */
-export function isPublicIp(raw: string): boolean {
-  const ip = raw.split("%", 1)[0]!.toLowerCase();
-  const ver = isIP(ip);
-  // A name whose AAAA record is ::ffff:127.0.0.1 reaches loopback / the cluster network all the same (2026-12-04)
-  const v4 = ver === 6 ? embeddedIpv4(ip) : null;
-  if (v4) return isPublicIp(v4);
-  if (ver === 4) {
-    const [a, b] = ip.split(".").map(Number) as [number, number];
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-    if (a === 100 && b >= 64 && b <= 127) return false;
-    if (a === 169 && b === 254) return false;
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 192 && b === 168) return false;
-    return true;
-  }
-  if (ver === 6) {
-    if (ip === "::" || ip === "::1" || ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("ff")) return false;
-    return true;
-  }
-  return false;
-}
+export { isPublicIp };
 
 async function isPublicHost(host: string): Promise<boolean> {
   try {
@@ -107,7 +74,7 @@ export async function sendBark(
   const parsed = parsePushUrl(pushUrl);
   if (!parsed) return false;
   const [provider, target, key] = parsed;
-  const host = new URL(target).hostname;
+  const host = hostForCheck(new URL(target).hostname);
   if (!(await isPublicHost(host))) return false;
   const level = opts.level ?? "active";
 

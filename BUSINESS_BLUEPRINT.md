@@ -579,12 +579,12 @@
 - 测试: `packages/server/test/direct-agent-outcomes.test.ts#a restart while the device still runs the answer lets go of it: no cancel, and the reply still lands`
 - 要求: `run.abortController.abort(DETACH_DEVICE_TASK)` @ `packages/server/src/services/ask-runs.ts`; `if (isDetached(signal))` @ `packages/server/src/services/ask-stream.ts`; `!packages/server/test/**` @ `.github/workflows/deploy.yml`
 
-### R-PUSH-PUBLIC-ONLY 手机推送只发往公网地址
+### R-PUSH-PUBLIC-ONLY 推送、抓取网页、文档代理只访问公网地址
 - 来源: 2026-12-04 移植 Python 测试（test_risk_alerts）时查出
-- 说明: 用户填的 Bark / ntfy 推送地址，服务端发之前先解析域名，只要解析到内网、回环、链路本地等地址就不发，防止借推送地址让服务端去访问集群内部服务。IPv6 里包着 IPv4 的地址（如 ::ffff:127.0.0.1、::ffff:7f00:1）按里面的 IPv4 判断（之前被当成公网地址放行）。
-- 代码: `packages/server/src/services/notify.ts#isPublicIp`, `packages/server/src/services/notify.ts#sendBark`
-- 测试: `packages/server/test/risk-alerts-db.test.ts#a push URL on loopback is refused before any request`
-- 要求: `if (v4) return isPublicIp(v4);` @ `packages/server/src/services/notify.ts`
+- 说明: 用户填的 Bark / ntfy 推送地址、AI 编排的 fetch_url、文档代理，服务端访问前先判断地址，解析到内网、回环、链路本地、保留网段就不访问，防止借这些入口让服务端去访问集群内部服务。三处共用一份判断（原来推送和 fetch_url 各有一份）：IPv6 里包着 IPv4 的地址（::ffff:127.0.0.1、::ffff:7f00:1）不算公网；网址里带方括号的 IPv6 地址先去掉括号按地址判断，不再拿去查 DNS（能把任何名字都解析出来的解析器会让它通过，请求随后直连 127.0.0.1）。
+- 代码: `packages/server/src/services/public-address.ts#isPublicIp`, `packages/server/src/services/public-address.ts#hostForCheck`, `packages/server/src/services/notify.ts#sendBark`, `packages/server/src/services/orchestrator-tools.ts`, `packages/server/src/routes/documents.ts`
+- 测试: `packages/server/test/risk-alerts-db.test.ts#a push URL on loopback is refused before any request`, `packages/server/test/risk-alerts-db.test.ts#a bracketed IPv6 literal is checked as the address, not looked up as a name`, `packages/server/test/orchestrator-tools-db.test.ts#fetch_url never reaches the server's own network`
+- 要求: `const host = hostForCheck(u.hostname);` @ `packages/server/src/services/orchestrator-tools.ts`; `const host = hostForCheck(new URL(target).hostname);` @ `packages/server/src/services/notify.ts`
 
 ### R-ONCE-GUARDS-WITHOUT-REDIS 没有 Redis 时「每天一次 / 每周一次」照样只做一次
 - 来源: 2026-12-04 移植 Python 测试（test_pulse_service）时查出；单机安装包的内置服务端不带 Redis（MEMENTO_REDIS_URL=none）
@@ -942,7 +942,7 @@
 | `R-HANDOVER-ADOPTED` | 发版时进行中的回答一定被别的副本接手，不会显示成已结束 | 3/3 | 1/1 | 2/2 | ✅ |
 | `R-PLAN-STEP-SURVIVES-RELEASE` | 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务 | 5/5 | 3/3 | 2/2 | ✅ |
 | `R-RELEASE-KEEPS-AGENTS-RUNNING` | 发版或服务重启不停掉设备上正在跑的智能体 | 4/4 | 1/1 | 3/3 | ✅ |
-| `R-PUSH-PUBLIC-ONLY` | 手机推送只发往公网地址 | 2/2 | 1/1 | 1/1 | ✅ |
+| `R-PUSH-PUBLIC-ONLY` | 推送、抓取网页、文档代理只访问公网地址 | 5/5 | 3/3 | 2/2 | ✅ |
 | `R-ONCE-GUARDS-WITHOUT-REDIS` | 没有 Redis 时「每天一次 / 每周一次」照样只做一次 | 4/4 | 3/3 | 1/1 | ✅ |
 | `R-GZIP-UPLOAD` | 设备压缩上传的数据服务端解压后再读 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-STANDALONE-PHONE-QR` | 单机模式下手机配对二维码一步可达，手机 App 登录页能直接扫码 | 4/4 | 2/2 | 1/1 | ✅ |

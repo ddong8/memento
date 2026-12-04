@@ -16,6 +16,7 @@ vi.mock("../src/services/notify", async (orig) => {
   return { ...real, notifyUser: vi.fn(async (_deps: unknown, ...a: unknown[]) => (pushed.calls.push(a), true)) };
 });
 const notify = await import("../src/services/notify");
+const { hostForCheck } = await import("../src/services/public-address");
 const { handleAgentToolUse, handleTaskFinished } = await import("../src/services/task-alerts");
 const REDIS = process.env.MEMENTO_TEST_REDIS_URL;
 
@@ -25,14 +26,22 @@ describe("pushes stay off private addresses", () => {
     ["::1", false], ["fd00::1", false], ["fe80::1", false],
     // IPv4 inside IPv6: a name with an AAAA record like these reached loopback / the LAN
     ["::ffff:127.0.0.1", false], ["::ffff:7f00:1", false], ["::ffff:10.0.0.5", false], ["::ffff:c0a8:157", false], ["::127.0.0.1", false],
+    ["198.18.3.38", false], ["192.0.2.1", false], ["0.0.0.0", false], ["2001:db8::1", false],
     ["104.21.1.1", true], ["::ffff:104.21.1.1", true], ["2606:4700::1111", true],
   ])("%s public=%s", (ip, ok) => {
     expect(notify.isPublicIp(ip)).toBe(ok);
   });
 
+  it("a bracketed IPv6 literal is checked as the address, not looked up as a name", () => {
+    expect(hostForCheck(new URL("http://[::ffff:127.0.0.1]/").hostname)).toBe("::ffff:7f00:1");
+    expect(notify.isPublicIp(hostForCheck("[::ffff:7f00:1]"))).toBe(false);
+    expect(hostForCheck("api.day.app")).toBe("api.day.app");
+  });
+
   it("a push URL on loopback is refused before any request", async () => {
     expect(await notify.sendBark("https://127.0.0.1/KEY", "t", "b")).toBe(false);
     expect(await notify.sendBark("https://localhost/KEY", "t", "b")).toBe(false);
+    expect(await notify.sendBark("https://[::ffff:127.0.0.1]/KEY", "t", "b")).toBe(false);
   });
 });
 

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `32ed25e5` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e9699b56` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `32ed25e5` (2026-12-04): test(server): 移植多副本协调测试（跨副本调用、消息顺序、归属与认领、锁与租约、有序写、无 Redis 时本地）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 103（✅ 103 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PUSH-PUBLIC-ONLY`
+- 最近改动 (Latest): `e9699b56` (2026-12-04): fix(server): 没有 Redis 时晨报、离线提醒、业务蓝图自动生成不再每分钟重复
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 103（✅ 103 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-BIZ-AUTO`, `R-ONCE-GUARDS-WITHOUT-REDIS`, `R-PUSH-PUBLIC-ONLY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L320 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L321 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -266,9 +266,9 @@ flowchart TD
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
 - [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (9 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (8 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
 - [`apps/web/src/components/layout/Sidebar.tsx`](apps/web/src/components/layout/Sidebar.tsx) (7 commits)
+- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/test/ask-sync-perf.test.ts`](packages/server/test/ask-sync-perf.test.ts) (6 commits)
 - [`apps/web/src/components/quota/AgentQuotaPopover.tsx`](apps/web/src/components/quota/AgentQuotaPopover.tsx) (5 commits)
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `e9699b56` (2026-12-04): fix(server): 没有 Redis 时晨报、离线提醒、业务蓝图自动生成不再每分钟重复
 - `32ed25e5` (2026-12-04): test(server): 移植多副本协调测试（跨副本调用、消息顺序、归属与认领、锁与租约、有序写、无 Redis 时本地）
 - `6cb2776c` (2026-12-04): test(server): 移植向量化流水线、会话归属项目、画像注入与设备状态、业务蓝图测试
 - `34ff2227` (2026-12-04): fix(server): 协作任务后台步骤出错时记日志，不再成为未处理的异常
 - `dfe53bb3` (2026-12-04): fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行
 - `7ba8098b` (2026-12-04): test(server): 移植画像草稿与设备项目目录测试（用户改过的草稿不覆盖、与已发布相同不生成、模型失败单独报、项目目录不认工具文件和安装目录）
-- `8fa43fcf` (2026-12-04): test(server): 心领神会补泛泛请求不注入避坑、点名对象才给对应的坑
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,6 +317,7 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `e9699b56` fix(server): 没有 Redis 时晨报、离线提醒、业务蓝图自动生成不再每分钟重复 → `R-BIZ-AUTO`, `R-ONCE-GUARDS-WITHOUT-REDIS`
 - `dfe53bb3` fix(server): 推送地址解析到 IPv6 包装的内网地址时不再放行 → `R-PUSH-PUBLIC-ONLY`
 
 ---

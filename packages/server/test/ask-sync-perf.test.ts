@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { etagMatches } from "../src/routes/ask-conversations";
-import { sanitizeTurnsForResponse } from "../src/services/ask-store";
+import { MAX_INLINE_IMAGE_CHARS, sanitizeTurnsForResponse } from "../src/services/ask-store";
 import { syncConversation } from "../src/services/session-timeline";
 
 describe("Ask resume sync performance optimizations", () => {
@@ -148,5 +148,24 @@ describe("Ask resume sync performance optimizations", () => {
       }
       expect(mockDb.update).not.toHaveBeenCalled();
     });
+  });
+
+  describe("inline images (code review, 2026-12-04)", () => {
+    const small = `data:image/png;base64,${"A".repeat(1000)}`;
+    const huge = `data:image/png;base64,${"A".repeat(MAX_INLINE_IMAGE_CHARS + 10)}`;
+    const stored = "/api/media/image/images/ab/abc.png";
+    it("only small ones on recent turns; older turns keep stored links only", () => {
+      const turns = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `t${i}`, images: [small, huge, stored] }));
+      const out = sanitizeTurnsForResponse(turns, undefined, { slimOlder: true });
+      expect(out.at(-1)!.images).toEqual([small, stored]);
+      expect(out[0]!.images).toEqual([stored]);
+    });
+    it("a pasted image storage couldn't take is kept inline only when small", async () => {
+      const { storeImages } = await import("../src/services/ask-store");
+      const { loadSettings } = await import("../src/config");
+      // An S3 endpoint nothing listens on: every upload fails
+      const s = loadSettings({ MEMENTO_SECRET_KEY: "k", MEMENTO_S3_ENDPOINT: "http://127.0.0.1:1" });
+      expect(await storeImages(s, [small, huge, stored])).toEqual([small, stored]);
+    }, 30_000);
   });
 });

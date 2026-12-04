@@ -296,6 +296,14 @@ function mergeCheckedTaskIds(existing: unknown, added: Iterable<string>): string
 }
 
 
+/** An image still inline (data: URI, storage was down when it was pasted) is kept up to this size: past it, every save of
+ *  the conversation rewrote megabytes and every page load / poll carried them (the 10-28 225 KB polls) */
+export const MAX_INLINE_IMAGE_CHARS = 512 * 1024;
+
+function keepInline(img: string): boolean {
+  return !img.startsWith("data:") || img.length <= MAX_INLINE_IMAGE_CHARS;
+}
+
 export function sanitizeTurnsForResponse(turns: unknown, secretKey?: string, opts: { slimOlder?: boolean } = {}): TimelineTurn[] {
   if (!Array.isArray(turns)) return [];
   const valid = turns.filter((t): t is TimelineTurn => Boolean(t && typeof t === "object"));
@@ -304,7 +312,10 @@ export function sanitizeTurnsForResponse(turns: unknown, secretKey?: string, opt
     const out: TimelineTurn = { ...t };
     const isOlder = idx < slimBefore;
     if (Array.isArray(out.images)) {
-      const imgs = out.images.filter((img): img is string => typeof img === "string").slice(0, 12);
+      // Inline images only on the recent turns and only small ones; older turns keep their stored links
+      const imgs = out.images
+        .filter((img): img is string => typeof img === "string" && (isOlder ? !img.startsWith("data:") : keepInline(img)))
+        .slice(0, 12);
       out.images = secretKey ? imgs.map((img) => signMediaUrl(img, secretKey)) : imgs;
     }
     if (secretKey && typeof out.content === "string") {
@@ -568,7 +579,8 @@ export async function storeImages(settings: Settings, images: string[] | null | 
   for (const img of images) {
     if (typeof img !== "string" || !img) continue;
     if (img.startsWith("data:image")) {
-      out.push(await storeImageB64(settings, img));
+      const stored = await storeImageB64(settings, img);
+      if (keepInline(stored)) out.push(stored); // storage down and too big to keep inline: dropped, not stored in the turns
     } else if (img.startsWith(MEDIA_IMAGE_PREFIX)) {
       out.push(img.split("?", 1)[0]!);
     } else {
@@ -615,9 +627,9 @@ export async function appendConversationTurns(
   let storedImgs: string[] | undefined;
   if (opts.images?.length) {
     try {
-      storedImgs = opts.settings ? await storeImages(opts.settings, opts.images) : opts.images;
+      storedImgs = opts.settings ? await storeImages(opts.settings, opts.images) : opts.images.filter(keepInline);
     } catch {
-      storedImgs = opts.images;
+      storedImgs = opts.images.filter(keepInline);
     }
   }
 

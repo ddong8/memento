@@ -15,7 +15,9 @@ const BATCH = 200;
 export function planMerges(allMachines: MachineRow[]): Array<[MachineRow, MachineRow[]]> {
   const groups = new Map<string, MachineRow[]>();
   for (const m of allMachines) {
-    if (m.mergedInto || !m.userId) continue;
+    // An unlinked device (archived, its data kept) stays apart: folding it into the computer's current record put its
+    // files back on an active device the user had unlinked it from, and it could no longer be restored (2026-12-04)
+    if (m.mergedInto || !m.userId || m.isArchived) continue;
     const norm = normalizeDeviceName(m.name);
     if (!norm) continue;
     const key = `${m.userId}\0${norm}`;

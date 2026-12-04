@@ -94,6 +94,12 @@ describe.skipIf(!TEST_DB)("device merge & stale task reaper (Postgres)", () => {
     expect(plans).toHaveLength(1);
     expect(plans[0]![0].id).toBe("m2");
     expect(plans[0]![1].map((m) => m.id)).toEqual(["m1"]);
+
+    // A device the user unlinked keeping its data stays apart, even with the same name (code review, 2026-12-04)
+    const unlinked = { ...base, id: "m5", name: "mini.local", collectorTokenHash: "t5", userId: u1, isArchived: true, archivedAt: "2026-10-05T00:00:00Z", lastHeartbeat: "2026-10-05T00:00:00Z" };
+    const withUnlinked = planMerges([old, cur, unlinked]);
+    expect(withUnlinked[0]![1].map((m) => m.id)).toEqual(["m1"]);
+    expect(planMerges([cur, unlinked])).toEqual([]);
   });
 
   it("mergeDuplicateMachines moves rows, keeps conflicts, writes audit row, resolves ensureDevice, and is idempotent", async () => {

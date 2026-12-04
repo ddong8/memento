@@ -52,7 +52,7 @@ import {
 import { probeAllQuotas } from "./quotas.js";
 import { homeDir, loadConfig } from "./config.js";
 import { LineDecoder, windowsConsoleEncoding } from "./console-text.js";
-import { executionEnvironment, findExecutable, killProcessTree, prepareCommand, withExeDirOnPath } from "./exec-env.js";
+import { executionEnvironment, findExecutable, killProcessTree, prepareCommand, shellInvocation, withExeDirOnPath } from "./exec-env.js";
 import { HookBridge, type ToolUse } from "./hook-bridge.js";
 import { getOfflineMindSnapshot } from "./profile-inject.js";
 import { codexRunner } from "./codex.js";
@@ -97,6 +97,7 @@ import {
   resolveWorkingDir,
   smartTruncateOutput,
   stripRuntimeWarnings,
+  failureText,
   taskFinishedMessage,
   type RunSpec,
   type Send,
@@ -358,6 +359,7 @@ export class TaskRunner {
       cwd: spec.cwd,
       env: spec.env,
       windowsHide: true,
+      ...(spec.verbatim ? { windowsVerbatimArguments: true } : {}),
       // Its own process group, so cancelling reaches everything it started.
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
@@ -751,6 +753,8 @@ export class TaskRunner {
     let stdinPrompt: string | undefined;
     let claudeSettings: string | undefined;
     let consoleEncoding: string | null | undefined;
+    /** Windows shell tasks run by cmd.exe: their args go to it as written (see shellInvocation). */
+    let shellVerbatim: boolean | undefined;
     let worktree: TaskWorktree | undefined;
     let turnCheckpoint: TurnCheckpoint | null = null;
     let checkpointFinished = false;
@@ -860,15 +864,11 @@ export class TaskRunner {
     }
 
     if (action === "shell") {
-      const command = text("command");
-      if (process.platform === "win32") {
-        exe = "powershell.exe";
-        args = ["-NoProfile", "-NonInteractive", "-Command", command];
-        consoleEncoding = await windowsConsoleEncoding();
-      } else {
-        exe = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh";
-        args = ["-c", command];
-      }
+      const shell = shellInvocation(text("command"));
+      exe = shell.exe;
+      args = shell.args;
+      shellVerbatim = shell.verbatim;
+      if (process.platform === "win32") consoleEncoding = await windowsConsoleEncoding();
     } else {
       isAntigravity = binary.includes("agy") || binary.includes("antigravity");
       const isWorkbuddy = binary.includes("workbuddy") || binary.includes("codebuddy");
@@ -1186,7 +1186,7 @@ export class TaskRunner {
         runFrom = out.stderr.length;
         return this.runOnce(
           taskId,
-          { exe, cwd: workDir, env, ...spec, args: agyRunner ? [agyRunner, ...spec.args] : spec.args },
+          { exe, cwd: workDir, env, verbatim: shellVerbatim, ...spec, args: agyRunner ? [agyRunner, ...spec.args] : spec.args },
           task.timeoutSeconds,
         );
       };
@@ -1527,7 +1527,7 @@ export class TaskRunner {
             : timedOut
               ? `Task timed out after ${task.timeoutSeconds}s`
               : effectiveExitCode !== 0
-                ? loginHint || fullErr || streamErrors || (sessionFailedFinal ? "会话未找到或已过期" : `Exit code ${effectiveExitCode}`)
+                ? loginHint || failureText(fullErr, streamErrors) || (sessionFailedFinal ? "会话未找到或已过期" : `Exit code ${effectiveExitCode}`)
                 : null,
           errorType: usageLimit ? "usage_limit" : promptTooLong ? "prompt_too_long" : loginHint ? "agent_login_required" : null,
           sessionId: cleanSessionId(parser?.sessionId) ?? sid ?? (sessionFailedFinal ? null : (sessionId || null)),

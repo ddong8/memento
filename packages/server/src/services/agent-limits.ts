@@ -23,7 +23,7 @@ export interface AgentFailureDiagnosis {
   waiting_question?: { id: string; question: string; options: string[] } | null;
 }
 
-const USAGE_LIMIT_RE = /You(?:'|’)ve hit your [\w' ]*limit[^\n"]*|You(?:'|’)ve hit your team(?:'|’)s shared budget[^\n"]*|usage limit reached[^\n"]*/gi;
+const USAGE_LIMIT_RE = /You(?:'|’)ve hit your [\w'’ -]*limit[^\n"]*|You(?:'|’)ve hit your team(?:'|’)s shared budget[^\n"]*|usage limit reached[^\n"]*/gi;
 const MODEL_LIMIT_RE =
   /^(?:You(?:'|’)ve hit your (?:Opus|Sonnet|Fable|Haiku) limit|You(?:'|’)ve hit your team(?:'|’)s shared budget|You(?:'|’)ve hit your usage limit for )/i;
 const AGY_QUOTA_RE = /Individual quota reached[^\n"]*/i;

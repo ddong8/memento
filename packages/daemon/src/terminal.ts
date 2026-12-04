@@ -7,6 +7,7 @@ import { chmodSync, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { utf8Locale } from "./exec-env.js";
 
 /** The part of node-pty this file uses. */
 interface Pty {
@@ -123,7 +124,8 @@ export class TerminalManager {
         cols: clampSize(cols, 80),
         rows: clampSize(rows, 24),
         cwd: dir,
-        env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "Memento" },
+        // A terminal app sets LANG; the GUI-started daemon has none, and Chinese file names would show as ??
+        env: { ...process.env, ...utf8Locale(process.env, process.platform), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "Memento" },
         ...(process.platform === "win32" ? { useConpty: true } : {}),
       });
     } catch (e) {

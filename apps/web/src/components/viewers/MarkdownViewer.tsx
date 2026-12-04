@@ -202,6 +202,26 @@ function StatusStepItem({ icon, text }: { icon: string; text: string }) {
   );
 }
 
+type HastLike = { type?: string; tagName?: string; properties?: { href?: unknown }; children?: HastLike[] };
+
+/** Media links that render as block players/cards (`a` renderer below); a <p> can't hold their <div>s */
+const BLOCK_LINK_MEDIA = new Set(["video", "audio", "subtitle"]);
+
+/**
+ * Whether a paragraph holds something the renderers turn into a block (every image: preview, video or
+ * audio player; a video/audio/subtitle link). Such a paragraph is rendered as a <div>: a <div> inside a
+ * <p> is invalid HTML, the browser closes the <p> early and React reports a hydration mismatch.
+ */
+function paragraphHasBlockMedia(node: HastLike | undefined): boolean {
+  for (const child of node?.children ?? []) {
+    if (child.type !== "element") continue;
+    if (child.tagName === "img") return true;
+    if (child.tagName === "a" && BLOCK_LINK_MEDIA.has(detectMediaType(String(child.properties?.href ?? "")))) return true;
+    if (paragraphHasBlockMedia(child)) return true;
+  }
+  return false;
+}
+
 function extractPlainText(children: unknown): string {
   if (children == null) return "";
   if (typeof children === "string" || typeof children === "number") return String(children);
@@ -1007,8 +1027,18 @@ const MarkdownViewer = memo(function MarkdownViewer({
               }
             }
 
+            const paragraphClass = compactText
+              ? "text-[13px] leading-[1.5] my-1 first:mt-0 last:mb-0 text-[var(--aurora-fg1)]"
+              : "text-[14px] leading-[1.625] my-1.5 first:mt-0 last:mb-0 text-[var(--aurora-fg1)]";
+            if (paragraphHasBlockMedia(node as HastLike | undefined)) {
+              return (
+                <div className={paragraphClass} {...props}>
+                  {children}
+                </div>
+              );
+            }
             return (
-              <p className={compactText ? "text-[13px] leading-[1.5] my-1 first:mt-0 last:mb-0 text-[var(--aurora-fg1)]" : "text-[14px] leading-[1.625] my-1.5 first:mt-0 last:mb-0 text-[var(--aurora-fg1)]"} {...props}>
+              <p className={paragraphClass} {...props}>
                 {children}
               </p>
             );

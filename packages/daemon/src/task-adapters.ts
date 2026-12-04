@@ -77,6 +77,34 @@ export function stripRuntimeWarnings(stderr: string): string {
     .replace(/^\(Use `[^`]*--trace-(?:deprecation|warnings)[^`]*` to show where the warning was created\)(?:\r?\n|$)/gm, "");
 }
 
+/**
+ * Claude Code's notice that a workspace never opened interactively has its project settings ignored
+ * ("Ignoring 108 permissions.allow entries from .claude/settings.json: this workspace has not been trusted…").
+ * Kept in the task's stderr, but never given as the reason it failed: it stood in for "You've hit your limit".
+ */
+const UNTRUSTED_WORKSPACE_NOTICE = /^Ignoring \d+ [\w.]+ entr(?:y|ies) from [^\n]*this workspace has not been trusted[^\n]*(?:\r?\n|$)/gm;
+
+/**
+ * The text a failed run gives as its error: stderr without notices that say nothing about the failure, else
+ * the errors from the agent's stream, each distinct line once (Claude reports a limit in both its message
+ * and its result, and a retried run reports it again).
+ */
+export function failureText(stderr: string, streamErrors: string): string {
+  const err = stderr.replace(UNTRUSTED_WORKSPACE_NOTICE, "").trim();
+  if (err) return err;
+  const seen = new Set<string>();
+  return streamErrors
+    .split(/\r?\n/)
+    .filter((line) => {
+      const key = line.trim();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join("\n")
+    .trim();
+}
+
 export function smartTruncateOutput(text: string, maxChars = 150_000, headChars = 40_000, tailChars = 100_000): string {
   if (!text || text.length <= maxChars) return text;
   const head = text.slice(0, headChars);
@@ -370,12 +398,13 @@ export function agentLoginHint(binary: string, text: string, device = hostname()
   return undefined;
 }
 
-// Claude Code: "You've hit your session limit · resets 12:10pm (Asia/Shanghai)" (weekly limit reads the same);
+// Claude Code: "You've hit your session limit · resets 12:10pm (Asia/Shanghai)" (weekly limit reads the same;
+// "5-hour limit" has a hyphen, which the name part allows: without it the commonest limit went unrecognised);
 // Codex: "You've hit your usage limit. …"; older Claude Code: "Claude AI usage limit reached|<epoch>". Read up
 // to a quote too, for when it turns up inside a logged JSON line. A limit of one model (Claude's Opus limit, a
 // team's budget, Codex's "usage limit for X", Antigravity's quota) goes on with another model first
 // (model-limits.ts), so the run ends on it only when the last run did.
-const USAGE_LIMIT = /You(?:'|’)ve hit your [\w' ]*limit[^\n"]*|You(?:'|’)ve hit your team(?:'|’)s shared budget[^\n"]*|usage limit reached[^\n"]*/i;
+const USAGE_LIMIT = /You(?:'|’)ve hit your [\w'’ -]*limit[^\n"]*|You(?:'|’)ve hit your team(?:'|’)s shared budget[^\n"]*|usage limit reached[^\n"]*/i;
 
 /**
  * The agent's own report that the account's quota ran out, from what it gave as errors (stderr, errors in
@@ -537,6 +566,8 @@ export interface RunSpec {
   stdinPrompt?: string | undefined;
   /** Set for commands run in Windows PowerShell: lines that aren't UTF-8 are in this console encoding. */
   consoleEncoding?: string | null | undefined;
+  /** Windows: pass args to the process untouched (cmd.exe running a shell task's line, see shellInvocation). */
+  verbatim?: boolean | undefined;
 }
 
 export const TIMED_OUT = -999;

@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import type { AgentEvent } from "./agent-stream.js";
 import { homeDir } from "./config.js";
-import { executionEnvironment, killProcessTree } from "./exec-env.js";
+import { executionEnvironment, killProcessTree, shellInvocation } from "./exec-env.js";
 import { mirrorPatch, packPatch, PATCH_LIMIT, repoOf, unpackPatch, WorkspaceError, type Mirror } from "./workspace.js";
 import type { Relay, WorkspaceRun } from "./workspace-sync.js";
 
@@ -492,11 +492,17 @@ function run(
   exe: string,
   args: string[],
   cwd: string,
-  options: { env?: NodeJS.ProcessEnv; input?: Buffer; timeoutMs?: number; onSpawn?: (child: ChildProcess) => () => void } = {},
+  options: { env?: NodeJS.ProcessEnv; input?: Buffer; timeoutMs?: number; onSpawn?: (child: ChildProcess) => () => void; verbatim?: boolean } = {},
 ): Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean }> {
   return new Promise((resolve) => {
     // Its own process group, so stopping it reaches everything it started (killProcessTree signals the group)
-    const child = spawn(exe, args, { cwd, env: options.env, windowsHide: true, detached: process.platform !== "win32" });
+    const child = spawn(exe, args, {
+      cwd,
+      env: options.env,
+      windowsHide: true,
+      ...(options.verbatim ? { windowsVerbatimArguments: true } : {}),
+      detached: process.platform !== "win32",
+    });
     const forget = options.onSpawn?.(child);
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -724,9 +730,7 @@ export async function execOnSource(
     const cwd = join(wt, rel);
     if (!existsSync(cwd)) throw new WorkspaceError(`这台设备上没有目录 ${rel}`);
     const started = Date.now();
-    const shell = process.platform === "win32"
-      ? { exe: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", command] }
-      : { exe: existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh", args: ["-c", command] };
+    const shell = shellInvocation(command);
     const onSpawn = keys.length
       ? (child: ChildProcess) => {
           for (const k of keys) running.set(k, (running.get(k) ?? new Set<ChildProcess>()).add(child));
@@ -739,7 +743,7 @@ export async function execOnSource(
           };
         }
       : undefined;
-    const r = await run(shell.exe, shell.args, cwd, { env, timeoutMs, onSpawn });
+    const r = await run(shell.exe, shell.args, cwd, { env, timeoutMs, onSpawn, verbatim: shell.verbatim });
     const cancelled = !r.timedOut && isStopped();
     // Waiting behind another command of this repository is told, so a slow answer isn't taken for a hang
     const note = waited >= 10 ? `（这台设备上 ${MAX_CHECKOUTS} 个检出目录都有命令在跑，等了 ${waited} 秒才轮到）\n` : "";

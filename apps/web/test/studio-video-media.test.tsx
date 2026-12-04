@@ -51,6 +51,9 @@ describe("Studio published video inline playback in chat", () => {
     const video = container.querySelector("video");
     expect(video).not.toBeNull();
     expect(video?.getAttribute("src") || "").toContain("/api/media/video/videos/u/uid1/abc123.mp4");
+    // The player's <div>s can't sit in a <p> (invalid HTML → hydration error); plain text stays a <p>
+    expect(video?.closest("p")).toBeNull();
+    expect(Array.from(container.querySelectorAll("p")).some((p) => p.textContent?.includes("演播台成片已归档"))).toBe(true);
     const studioLink = container.querySelector('a[href="/studio?project=p1&episode=ep1"]');
     expect(studioLink).not.toBeNull();
     expect(studioLink?.getAttribute("target")).toBeNull();

@@ -79,6 +79,17 @@ let cachedEnv: NodeJS.ProcessEnv | undefined;
  * app gets a minimal PATH and none of the user's shell exports, so this adds the
  * login shell's PATH, the usual tool directories and the API keys agents read.
  */
+/**
+ * A UTF-8 locale for tasks when the environment names none. An app started from Finder / launchd / systemd
+ * has no LANG (a terminal sets it, the GUI session doesn't), and the commands and agents it runs then read
+ * and write ASCII: Ruby's JSON.parse fails on any Chinese ("\xF0" on US-ASCII), Perl/sort/git quote it.
+ * macOS spells it en_US.UTF-8; Linux's always-present one is C.UTF-8. A locale the user set is kept.
+ */
+export function utf8Locale(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv {
+  if (platform === "win32" || env.LC_ALL || env.LC_CTYPE || env.LANG) return {};
+  return { LANG: platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" };
+}
+
 export async function executionEnvironment(): Promise<NodeJS.ProcessEnv> {
   if (cachedEnv) return { ...cachedEnv };
   const env: NodeJS.ProcessEnv = { ...process.env, PYTHONUNBUFFERED: "1" };
@@ -101,6 +112,7 @@ export async function executionEnvironment(): Promise<NodeJS.ProcessEnv> {
         // no such rc file
       }
     }
+    Object.assign(env, utf8Locale(env, process.platform));
     const parts = (env.PATH ?? "").split(":").filter(Boolean);
     const shellPath = await loginShellPath();
     for (const p of shellPath?.split(":") ?? []) if (p && !parts.includes(p) && isDir(p)) parts.unshift(p);
@@ -280,6 +292,37 @@ export async function prepareCommand(
   }
   const comSpec = options.comSpec ?? process.env.COMSPEC ?? "cmd.exe";
   return { executable: comSpec, args: ["/d", "/c", "call", exe, ...args] };
+}
+
+export interface ShellInvocation {
+  exe: string;
+  args: string[];
+  /** Windows: hand the args to the process as written (cmd.exe does its own parsing, Node's quoting breaks it). */
+  verbatim?: boolean;
+}
+
+/** Starts with an interpreter of its own: `powershell -Command "…"`, `pwsh …`, `cmd /c …` (also quoted full paths). */
+const OWN_INTERPRETER = /^\s*(?:"[^"]*[\\/])?(?:powershell|pwsh|cmd)(?:\.exe)?"?(?:\s|$)/i;
+/** A `%NAME%` variable: cmd syntax, PowerShell would leave it as literal text. */
+const CMD_VARIABLE = /%[A-Za-z_][A-Za-z0-9_()]*%/;
+
+/**
+ * How a shell task's command line is run. Unix: zsh (sh when there's none). Windows: PowerShell, except
+ * commands that only work under cmd.exe:
+ * - ones naming their own interpreter (`powershell -NoProfile -Command "$d = …"`): run inside PowerShell the
+ *   outer one expands `$d` in the double quotes to nothing before the inner one sees it;
+ * - cmd syntax (`findstr … %USERPROFILE%\x & dir …`): `&` is a parse error in Windows PowerShell and
+ *   `%USERPROFILE%` stays literal. Taken as cmd when it uses `%NAME%` and no `$` at all.
+ * cmd.exe gets the line untouched (`/s /c "<line>"`, verbatim), the way a person types it in a console.
+ */
+export function shellInvocation(command: string, platform: NodeJS.Platform = process.platform): ShellInvocation {
+  if (platform !== "win32") {
+    return { exe: existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh", args: ["-c", command] };
+  }
+  if (OWN_INTERPRETER.test(command) || (CMD_VARIABLE.test(command) && !command.includes("$"))) {
+    return { exe: process.env.ComSpec || process.env.COMSPEC || "cmd.exe", args: ["/d", "/s", "/c", `"${command}"`], verbatim: true };
+  }
+  return { exe: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", command] };
 }
 
 /** Recursively collect all descendant PIDs of a process on Unix/macOS. */

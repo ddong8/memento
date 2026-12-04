@@ -81,6 +81,10 @@ describe("ask cascade, agent limits, and device env fingerprint (pure)", () => {
 
   it("usageLimitMessage and markUsageLimit detect quota exhaustion without misclassifying 503/529", () => {
     expect(usageLimitMessage({ action: "agent", error: "API Error: 529 overloaded" })).toBeNull();
+    // Older devices sent Claude's 5-hour limit (hyphen in its name) as the plain error, often twice
+    expect(
+      usageLimitMessage({ action: "agent", status: "failed", error: "You've hit your 5-hour limit · resets 6:20pm (Asia/Shanghai)\nYou've hit your 5-hour limit · resets 6:20pm (Asia/Shanghai)" }),
+    ).toBe("You've hit your 5-hour limit · resets 6:20pm (Asia/Shanghai)");
     expect(usageLimitMessage({ action: "agent", error: "RESOURCE_EXHAUSTED (code 503): No capacity available" })).toBeNull();
     expect(usageLimitMessage(null)).toBeNull();
 

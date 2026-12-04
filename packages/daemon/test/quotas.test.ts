@@ -194,6 +194,10 @@ describe("usageLimitMessage", () => {
     );
     expect(usageLimitMessage("You’ve hit your weekly limit · resets Nov 3")).toBe("You’ve hit your weekly limit · resets Nov 3");
     expect(usageLimitMessage("Claude AI usage limit reached|1761710400")).toBe("usage limit reached|1761710400");
+    // The commonest one has a hyphen in its name (2026-12-03/04: five runs ended on it unrecognised)
+    expect(usageLimitMessage("You've hit your 5-hour limit · resets 1am (Asia/Shanghai)\nYou've hit your 5-hour limit · resets 1am (Asia/Shanghai)\n")).toBe(
+      "You've hit your 5-hour limit · resets 1am (Asia/Shanghai)",
+    );
   });
 
   it("stays quiet for other failures", () => {

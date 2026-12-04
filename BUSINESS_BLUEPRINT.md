@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L800 |
-| 4. 状态归属 | L802-L852 |
-| 自动核对 (Auto Check) | L855-L1001 |
+| 3. 业务规则 | L130-L801 |
+| 4. 状态归属 | L803-L853 |
+| 自动核对 (Auto Check) | L856-L1002 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -297,8 +297,9 @@
 
 ### R-QUOTA-NO-RETRY 账号额度用完就停，不反复重试
 - 来源: 避坑记录「Claude Code 会话额度耗尽后反复重试同一任务，全部失败……看到 session limit 提示后不要继续重试」
-- 代码: `packages/server/src/services/agent-limits.ts#usageLimitMessage`, `packages/server/src/services/agent-limits.ts#markUsageLimit`
-- 测试: `packages/server/test/p3.test.ts#validates agent ids, quota limits, ranges, schedule nextRun, preview rewrite and git diff parsing`
+- 说明: 设备和服务端都要认出 Claude Code 的各种额度提示（session / weekly / 5-hour，名字里带连字符的也算，12-04 前「5-hour limit」一直没认出来，任务没标成额度用完、失败原因还被无关的 stderr 顶替）。
+- 代码: `packages/server/src/services/agent-limits.ts#usageLimitMessage`, `packages/server/src/services/agent-limits.ts#markUsageLimit`, `packages/daemon/src/task-adapters.ts#usageLimitMessage`, `packages/daemon/src/task-adapters.ts#failureText`
+- 测试: `packages/server/test/p3.test.ts#validates agent ids, quota limits, ranges, schedule nextRun, preview rewrite and git diff parsing`, `packages/daemon/test/quotas.test.ts#reads the quota message Claude Code and Codex end on`, `packages/daemon/test/task-shell-env.test.ts#says each stream error once`
 
 ### R-PLAN-QUOTA-GATE 协作任务启动前定好设备、智能体、模型，额度不够的模型不派
 - 来源: 心领神会「协作任务必须在启动前就把设备、agent、模型规划清楚，额度不够的模型直接不派发」；记忆（11-12）「规划/派发前现查额度」
@@ -905,7 +906,7 @@
 | `R-QUOTA-PANEL-TRUE` | 实时额度面板如实反映各设备上智能体的真实状态，不显示错误状态 | 8/8 | 5/5 | 2/2 | ✅ |
 | `R-MODEL-SWITCH` | 某个模型额度用完，能换同一工具的其它模型，三个工具都要支持 | 4/4 | 3/3 | — | ✅ |
 | `R-MODELS-DYNAMIC` | 模型列表从工具实际能力动态获取，不硬编码过时模型 | 3/3 | 2/2 | — | ✅ |
-| `R-QUOTA-NO-RETRY` | 账号额度用完就停，不反复重试 | 2/2 | 1/1 | — | ✅ |
+| `R-QUOTA-NO-RETRY` | 账号额度用完就停，不反复重试 | 4/4 | 3/3 | — | ✅ |
 | `R-PLAN-QUOTA-GATE` | 协作任务启动前定好设备、智能体、模型，额度不够的模型不派 | 2/2 | 1/1 | — | ✅ |
 | `R-RESUME-LABEL` | 只有从历史里挑的会话才叫「续」 | 2/2 | — | 2/2 | ✅ |
 | `R-PREVIEW-ONLY-EMPTY` | 会话预览只在服务端确认对话没有回合时显示 | 2/2 | 2/2 | 1/1 | ✅ |

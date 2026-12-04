@@ -63,7 +63,8 @@ const BINARY_OF_TOOL: Record<string, string> = {
 // question stored twice (a stopped run plus the session copy) folds into one.
 // 5: older turns' tool steps stored cut down like the page shows them (turn-slim.ts).
 // 6: only true copies fold (same text at the same moment, or a run and its session copy).
-const TIMELINE_FMT_VERSION = 6;
+// 7: a half reply copied from the session while its run went on, left beside the run's reply, is dropped.
+const TIMELINE_FMT_VERSION = 7;
 
 const TOOL_DETAIL_KEYS = [
   "command",
@@ -437,21 +438,26 @@ function turnFingerprint(t: TimelineTurn): string {
   return `${role}:${key}`;
 }
 
-export function dropCopiesOfRun(turns: TimelineTurn[], question: string, answer: string, windowStartMs?: number | null): TimelineTurn[] {
-  const qKey = normKey(question);
-  const aKey = normKey(answer);
-  if (!qKey && !aKey) return turns;
+/**
+ * The turns without the session's copy of the run being saved (the conversation continues the agent's session, so
+ * the run is in the session file too, merged by a sync while it ran). Like drop_copies_of_run in the Python server:
+ * only copies from the session go (a user line with a line number, its replies without a task), the whole exchange,
+ * whatever the copy's reply says. The TS port asked the copy's reply to equal the run's answer: a copy synced half-way
+ * through never did, so the question went and the half reply stayed, ahead of the run's own question and answer
+ * ("按钮和灵动岛与真实回复状态不同步", 2026-12-04).
+ */
+export function dropCopiesOfRun(turns: TimelineTurn[], question: string, _answer: string, windowStartMs?: number | null): TimelineTurn[] {
+  const qKey = fullKey({ role: "user", content: question } as TimelineTurn);
+  if (!qKey) return turns;
   const out: TimelineTurn[] = [];
   for (let i = 0; i < turns.length; i++) {
     const t = turns[i]!;
     const tMs = toMs(t.created_at);
     const inWindow = windowStartMs == null || tMs == null || Math.abs(tMs - windowStartMs) <= MERGE_MATCH_WINDOW_MS;
-    if (inWindow && t.role === "user" && qKey && normKey(t.content) === qKey) {
-      const next = turns[i + 1];
-      if (next && next.role === "assistant" && (!aKey || normKey(next.content) === aKey)) {
-        i++;
-        continue;
-      }
+    const fromSession = typeof t.line_number === "number" && !t.task_id;
+    if (inWindow && fromSession && t.role === "user" && fullKey(t) === qKey) {
+      // Its replies, as far as the next question: the session's, never a run's
+      while (i + 1 < turns.length && turns[i + 1]!.role !== "user" && !turns[i + 1]!.task_id) i++;
       continue;
     }
     out.push(t);
@@ -554,7 +560,14 @@ export function mergeSession(existingTurns: TimelineTurn[], incomingTurns: Timel
  * group, ordered by the user turn's time; a group without a time stays after the one before it.
  */
 export function normalizeTimeline(turns: TimelineTurn[]): { turns: TimelineTurn[]; changed: boolean } {
-  const kept = turns.filter((t) => !(t.role === "user" && isCompactSummaryText(String(t.content ?? ""))));
+  // A reply copied from the session while memento's run of it was going, left beside the run's own reply (the same
+  // session line on both after the next sync): the run's reply is the one kept (2026-12-04)
+  const runLines = new Set(turns.filter((t) => t.role === "assistant" && t.task_id && typeof t.line_number === "number").map((t) => t.line_number));
+  const kept = turns.filter(
+    (t) =>
+      !(t.role === "user" && isCompactSummaryText(String(t.content ?? ""))) &&
+      !(t.role === "assistant" && !t.task_id && typeof t.line_number === "number" && runLines.has(t.line_number)),
+  );
   let changed = kept.length !== turns.length;
   const groups: { ms: number; idx: number; turns: TimelineTurn[] }[] = [];
   let lastMs = -Infinity;
@@ -742,7 +755,21 @@ export async function syncQuietly(
   opts?: { docId?: string | null; sessionId?: string | null; redis?: Redis | null },
 ): Promise<boolean> {
   try {
+    // A reply memento is running in this conversation is in the session file too: synced now, it shows as a
+    // finished reply while the run (its stop button, the Dynamic Island) still goes. The run saves its own turns;
+    // the next sync after it merges anything else (2026-12-04)
+    if (await runningInConversation(convId)) return false;
     return await syncConversation(db, convId, opts);
+  } catch {
+    return false;
+  }
+}
+
+async function runningInConversation(convId: string): Promise<boolean> {
+  try {
+    const { askRuns } = await import("./ask-runs");
+    const run = await askRuns.getForConversation(convId);
+    return Boolean(run && !run.done);
   } catch {
     return false;
   }

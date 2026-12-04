@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `cf6cf660` · Updated: `2026-12-04`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `29df6853` · Updated: `2026-12-04`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `cf6cf660` (2026-12-04): fix(server): 设备刚掉线时派给它的智能体任务等它重连再发；移植大对话增量合并测试
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 95（✅ 95 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-DEVICE`, `F-ASK`, `R-MULTI-DEVICE-STABLE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-PG-TIMESTAMPS`
+- 最近改动 (Latest): `29df6853` (2026-12-04): test(server): 移植按会话找对话与运行中追问的 Python 测试
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 96（✅ 96 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-DEVICE`, `F-ASK`, `R-MULTI-DEVICE-STABLE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-PG-TIMESTAMPS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `29df6853` (2026-12-04): test(server): 移植按会话找对话与运行中追问的 Python 测试
 - `cf6cf660` (2026-12-04): fix(server): 设备刚掉线时派给它的智能体任务等它重连再发；移植大对话增量合并测试
 - `a4211bd0` (2026-12-04): fix(server): 数据库时间统一用 pgMs 解析，超时任务回收恢复工作；移植安全、结果保存降级、分页补回测试
 - `6544a73f` (2026-12-04): fix(server): 补回上下文占用条字段、占用估算和对话配置推断，移植第三批 Python 测试
 - `9fda0136` (2026-12-04): test(server): 限流测试每次登录都算密码哈希，CI 上放宽到 30 秒
 - `e8a4877b` (2026-12-04): fix(server): 补回迁移丢掉的压缩上传解压和 AI 编排目标设备，移植第二批 Python 测试
-- `e465de90` (2026-12-04): refactor(web): 对话页拆出设备与环境选择区（AskEnvironmentToolbelt）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,7 +312,7 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 95（✅ 95 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 96（✅ 96 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）

@@ -182,3 +182,76 @@ describe.skipIf(!TEST_DB)("a stopped run keeps what the agent said (against Post
     expect(last.content).toMatch(/⏹ 任务已被用户停止。$/);
   });
 });
+
+// "按钮和灵动岛与真实回复状态不同步" (2026-12-04): a conversation continuing a Claude Code session got memento's
+// running reply copied in half-way (a finished-looking reply while the run still went), and on save the copy stayed,
+// ahead of the run's own question and answer.
+import { dropCopiesOfRun as dropCopies, mergeSession as mergeS } from "../src/services/session-timeline";
+describe("a run in a conversation that continues the agent's session", () => {
+  const row = (line: number, role: string, content: string, ts: string, meta: Record<string, unknown> = {}): RawMessageRow => ({ lineNumber: line, role, messageType: role, content, metadata: meta, timestamp: ts });
+  const sync = (stored: TimelineTurn[], rows: RawMessageRow[]) => normalizeTimeline(mergeS(stored, foldExchange(rows, "claude_code")).turns).turns;
+  const prev: TimelineTurn[] = [
+    { role: "user", content: "上一问", created_at: "2026-12-03T22:59:08.360Z" },
+    { role: "assistant", content: "上一答", created_at: "2026-12-03T23:24:18.176Z", task_id: "606d", line_number: 8629 },
+  ];
+  const partial = [
+    row(8628, "user", "上一问", "2026-12-03 22:59:08.500+00"),
+    row(8629, "assistant", "上一答", "2026-12-03 23:24:00+00"),
+    row(8826, "user", "全部做完", "2026-12-03 23:46:15.615+00"),
+    row(8827, "assistant", "还剩三块工作，先把文件分类", "2026-12-03 23:47:00+00"),
+  ];
+  const answer = "还剩三块工作，先把文件分类\n\n……第三批已提交\n\n另外，机器人提交还在跑";
+  const save = (stored: TimelineTurn[]) => [
+    ...dropCopies(stored, "全部做完", answer, Date.parse("2026-12-03T23:46:12.565Z")),
+    { role: "user" as const, content: "全部做完", created_at: "2026-12-03T23:46:12.565Z" },
+    { role: "assistant" as const, content: answer, created_at: "2026-12-04T00:28:49.847Z", task_id: "4030" },
+  ];
+  const shape = (t: TimelineTurn[]) => t.map((x) => `${x.role}:${String(x.content).slice(0, 6)}${x.task_id ? "(run)" : ""}`);
+
+  it("a copy synced half-way through is dropped whole when the run saves, the run's question and answer kept in order", () => {
+    const stored = save(sync(prev, partial));
+    expect(shape(stored)).toEqual(["user:上一问", "assistant:上一答(run)", "user:全部做完", "assistant:还剩三块工作(run)"]);
+    const after = sync(stored, [...partial, row(8829, "assistant", "……第三批已提交", "2026-12-04 00:20:00+00")]);
+    expect(shape(after)).toEqual(shape(stored));
+  });
+
+  it("a conversation already stored with the half copy beside the run is repaired", () => {
+    const broken: TimelineTurn[] = [
+      ...prev,
+      { role: "assistant", content: "还剩三块工作，先把文件分类", created_at: "2026-12-04T00:28:12Z", line_number: 8827 },
+      { role: "user", content: "全部做完", created_at: "2026-12-03T23:46:12.565Z" },
+      { role: "assistant", content: answer, created_at: "2026-12-04T00:28:49.847Z", task_id: "4030", line_number: 8827 },
+    ];
+    const { turns, changed } = normalizeTimeline(broken);
+    expect(changed).toBe(true);
+    expect(shape(turns)).toEqual(["user:上一问", "assistant:上一答(run)", "user:全部做完", "assistant:还剩三块工作(run)"]);
+  });
+
+  it("memento's own turns are never taken for the session's copy", () => {
+    const own: TimelineTurn[] = [
+      { role: "user", content: "全部做完", created_at: "2026-12-03T23:40:00Z" },
+      { role: "assistant", content: "上次的回答", task_id: "older" },
+    ];
+    expect(dropCopies(own, "全部做完", answer, Date.parse("2026-12-03T23:46:12.565Z"))).toEqual(own);
+  });
+});
+
+import { askRuns } from "../src/services/ask-runs";
+import { syncQuietly } from "../src/services/session-timeline";
+describe("syncing the session while memento runs in the conversation", () => {
+  it("waits: nothing is read or written until the run is over", async () => {
+    const orig = askRuns.getForConversation.bind(askRuns);
+    let touched = false;
+    const db = new Proxy({}, { get: () => { touched = true; throw new Error("db touched"); } }) as unknown as Db;
+    askRuns.getForConversation = (async () => ({ done: false })) as never;
+    try {
+      expect(await syncQuietly(db, "conv-1")).toBe(false);
+      expect(touched).toBe(false);
+      askRuns.getForConversation = (async () => ({ done: true })) as never;
+      await syncQuietly(db, "conv-1");
+      expect(touched).toBe(true); // over: the sync goes ahead (and here meets the fake database)
+    } finally {
+      askRuns.getForConversation = orig;
+    }
+  });
+});

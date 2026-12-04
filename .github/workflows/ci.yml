@@ -41,6 +41,7 @@ jobs:
       - name: typecheck, tests & bundle
         env:
           MEMENTO_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/memento_ts_test
+          MEMENTO_TEST_REDIS_URL: redis://localhost:6379
         run: |
           docker run --rm --network host -e PGPASSWORD=test pgvector/pgvector:pg16 psql -h localhost -U postgres -c "CREATE DATABASE memento_ts_test"
           npm run typecheck -w @memento/server

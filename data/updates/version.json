@@ -1,25 +1,25 @@
 {
-  "version": "1.0.182",
-  "title": "Memento v1.0.182",
+  "version": "1.0.183",
+  "title": "Memento v1.0.183",
   "release_notes": "1. 修复 Windows 单机模式初始化页「已有服务端？切到服务端模式」因全屏拖拽区残留和弹窗层级导致无法点击的问题，切换服务器弹窗改为顶层 Portal 挂载并兼容 localhost/127.0.0.1\n2. 全面优化多副本长任务状态同步、长任务切换零重放秒切与空闲唤醒零 404\n3. 优化长会话接续尾页分页、长对话库内追加写入与更新检查双副本共享缓存\n4. 完善复杂 LaTeX 与化学式 mhchem 渲染支持",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.182-win-x64.zip",
-      "size": 225340312,
-      "sha256": "eac34ffaedebb727d832ac3a292bcf2f7ff5ce5df207ff4aec60de723746a33c",
-      "sha512": "6NBxzqNA6h+Ox7QDvuwWyfICdIWLlFUMik1Pd2APCK+F8gVxidFQCAEhkptr6mhpsWIKo066bgquS+s8PEMmEg=="
+      "asset_name": "Memento-1.0.183-win-x64.zip",
+      "size": 226465297,
+      "sha256": "fa51a5b761e15bf655e7540a9dfe3275dee69904311f0dc622776012d855b21b",
+      "sha512": "T2FlqNklEVS6QzV9UJtAzPR7Cb1VzghbxW7uXKuVRNw47ZK5fx+DNOrTbJsSILdpxFWkZtPPN7qp1sEH0XDs/g=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.182-mac-arm64.zip",
-      "size": 220279892,
-      "sha256": "849ecd3e42d1818456d4e97a546d2a5f03624ad4c57eab0025d5ddc34cc515ab",
-      "sha512": "5jBAynW/Tcl4gVl35RQTIBjy6rhZ+UMBTgqc501z27RkFZ+xYauLv77/Ncw98LY+pAnd2u82bX7HDdNsUzQ1rg=="
+      "asset_name": "Memento-1.0.183-mac-arm64.zip",
+      "size": 221434932,
+      "sha256": "e2027ff7b4a54a670f521169a3bbe578d2ddd54e7e6321aad1f100c0b29ad11a",
+      "sha512": "xF5PVC9v2om43AwCKRo3drFMZWqE7U9HZfSDLNJGwHK33bhcCJVemVLarBs6LZlb2eVXqnT3u9iahR8fsm57Mw=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.182-linux-x64.tar.gz",
-      "size": 193129408,
-      "sha256": "58708ca4108db7cffd7dd73427b4914c978239a65ea25e64a51a5c1bdaed3517",
-      "sha512": "/eIn0SKrDpRjFsH+5dFnlkAaESagSoDikNqVuVI6SkhNDzdmrR+lum1VBP6LIVvGoe9wffqvCrR1j/FknyxsrQ=="
+      "asset_name": "Memento-1.0.183-linux-x64.tar.gz",
+      "size": 194171871,
+      "sha256": "d10d6618e202bf55c86096032ee75a6eb653f3cd8f2246db557c517101719b7d",
+      "sha512": "rrWLcNCm1PeJMqzcM3Q/kYpsbfN4oVcizB5F/dHTZix4nLDa+J5ZyM3vHUcmWt1Q7BruaxTABKqycIRrzOm3cw=="
     }
   }
 }

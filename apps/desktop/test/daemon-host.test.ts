@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -137,5 +138,65 @@ describe("desktop daemon host", () => {
     await Promise.all([host.start(), host.start()]);
     expect(forks).toHaveLength(1);
     expect(host.mode).toBe("starting");
+  });
+
+  it("retries subscribing until the spawned child writes its own daemon.json and transitions to running", async () => {
+    const { DaemonHost } = await import("../src/daemon-host");
+    const host = new DaemonHost();
+    const statuses: unknown[] = [];
+    host.on("status", (s) => statuses.push(s));
+
+    // Seed a stale daemon.json from an older dead pid: subscribe must ignore it and keep retrying
+    writeFileSync(join(home, ".memento", "daemon.json"), JSON.stringify({ port: 1, token: "old", pid: 999999 }));
+    await host.start("http://127.0.0.1:8770");
+    const child = forks[0]!;
+    child.emit("spawn");
+
+    // Start the new child's loopback SSE server ~400ms later (simulating heavy standalone boot)
+    const server: Server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.write(`event: status\ndata: ${JSON.stringify({ running: true, online: true, deviceId: "mac-local" })}\n\n`);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    try {
+      await new Promise((r) => setTimeout(r, 350));
+      writeFileSync(join(home, ".memento", "daemon.json"), JSON.stringify({ port, token: "fresh", pid: child.pid }));
+
+      const deadline = Date.now() + 4_000;
+      while ((host.mode !== "running" || statuses.length === 0) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(host.mode).toBe("running");
+      expect(statuses[0]).toMatchObject({ running: true, online: true, deviceId: "mac-local" });
+    } finally {
+      await host.stop().catch(() => {});
+      server.close();
+    }
+  });
+
+  it("start(expectedServerUrl) replaces an existing external daemon still talking to another server immediately", async () => {
+    const { DaemonHost } = await import("../src/daemon-host");
+    const dummy = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const server: Server = createServer((_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ running: true, serverUrl: "https://mem.ihasy.com" }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    try {
+      writeFileSync(pidPath(), String(dummy.pid));
+      writeFileSync(join(home, ".memento", "daemon.json"), JSON.stringify({ port, token: "ext", pid: dummy.pid }));
+
+      const host = new DaemonHost();
+      await host.start("http://127.0.0.1:8770");
+      expect(forks).toHaveLength(1);
+      expect(host.mode).toBe("starting");
+    } finally {
+      try {
+        dummy.kill();
+      } catch {}
+      server.close();
+    }
   });
 });

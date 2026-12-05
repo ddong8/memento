@@ -490,11 +490,11 @@
 - 要求: `prepareAgentImages(settings, db, user.id, opts.convId, deviceId, opts.images)` @ `packages/server/src/services/ask-stream.ts`
 
 ### R-DAEMON-FOLLOWS-SERVER 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器
-- 来源: 用户 2026-12-03「从单机版切回服务器版，本机显示设备离线」
-- 说明: 单机模式和服务器之间切换时，旧守护进程 5 秒没停完会被强杀，pid 文件留下来，Windows 很快复用这个 pid，下次启动就误判「另一个采集进程在运行」而不启动；或者附着到的还是连着旧服务器的进程。现在：强杀后清掉属于它的 pid 文件；超过一分钟、又没有对应本机接口的 pid 文件视为残留并删除；应用每 20 秒检查一次，已登录但守护进程没在跑就启动，连的服务器和应用不一致就重启（切换中、退出中不动）。守护进程日志和切换记录写到 ~/.memento/logs/desktop-daemon.log（2MB 轮换），设备掉线时可远程查。
-- 代码: `apps/desktop/src/daemon-host.ts#DaemonHost`, `apps/desktop/src/main.ts#switchServer`
-- 测试: `apps/desktop/test/daemon-host.test.ts#ensure: starts a daemon a switch left stopped, and restarts one still on the old server`, `apps/desktop/test/daemon-host.test.ts#a pid file older than a minute naming a live non-daemon process is stale: removed, and the daemon starts`, `apps/desktop/test/daemon-host.test.ts#a daemon that doesn't stop in time is killed and its pid file cleared`
-- 要求: `daemon.ensure(config.serverUrl)` @ `apps/desktop/src/main.ts`
+- 来源: 用户 2026-12-03「从单机版切回服务器版，本机显示设备离线」；用户 2026-12-05「从云服务器版切换到单机版，单机版的检测不到本机设备已经在线，需要按command + R刷新几遍才能检测到」
+- 说明: 单机模式和服务器之间切换时，旧守护进程（含 external 附着进程）必须先停掉；强杀后清掉属于它的 pid 文件与 daemon.json；超过一分钟、又没有对应本机接口的 pid 文件视为残留并删除；启动守护进程时若检测到已有进程连着旧服务器立即替换，订阅本机事件流带重试并校验 pid（不再因启动重负载超过 1.5 秒永久卡在 starting）；登录成功后经 IPC（auth:signed-in）即时拉起守护进程并兼容 localhost/127.0.0.1 同源判定；守护进程发完首条心跳后立即并行建立任务 WebSocket（不再被 discoverAll 阻塞）；应用每 20 秒检查一次，已登录但守护进程没在跑就启动，连的服务器和应用不一致就重启（切换中、退出中不动）。守护进程日志和切换记录写到 ~/.memento/logs/desktop-daemon.log（2MB 轮换），设备掉线时可远程查。
+- 代码: `apps/desktop/src/daemon-host.ts#DaemonHost`, `apps/desktop/src/main.ts#switchServer`, `apps/desktop/src/main.ts#adoptWebLogin`, `packages/daemon/src/daemon.ts`
+- 测试: `apps/desktop/test/daemon-host.test.ts#ensure: starts a daemon a switch left stopped, and restarts one still on the old server`, `apps/desktop/test/daemon-host.test.ts#a pid file older than a minute naming a live non-daemon process is stale: removed, and the daemon starts`, `apps/desktop/test/daemon-host.test.ts#a daemon that doesn't stop in time is killed and its pid file cleared`, `apps/desktop/test/daemon-host.test.ts#retries subscribing until the spawned child writes its own daemon.json and transitions to running`, `apps/desktop/test/daemon-host.test.ts#start(expectedServerUrl) replaces an existing external daemon still talking to another server immediately`, `packages/daemon/test/daemon-startup-ws.test.ts#starts WsTaskClient immediately after sendHeartbeat, before awaiting discoverAll`
+- 要求: `daemon.ensure(config.serverUrl)` @ `apps/desktop/src/main.ts`; `handle("auth:signed-in"` @ `apps/desktop/src/main.ts`
 
 ### R-DEVICE-LIVE-STATUS 设备在线与额度状态跟着实际变化，刚登录或切换云端后本机上线不用刷新页面
 - 来源: 用户 2026-12-03「单机版的第一次登录时显示设备离线」；用户 2026-12-05「从单机版切换到官方云服务版后，首次登录，本机的设备显示不在线」
@@ -952,7 +952,7 @@
 | `R-EXEC-KEY-PER-SERVER` | 设备密钥按服务器分开保存，切换服务器后任务连接立即可用 | 4/4 | 2/2 | — | ✅ |
 | `R-STOPPED-RUN-KEEPS-REPLY` | 被停止的运行保留智能体已经给出的回复 | 3/3 | 2/2 | — | ✅ |
 | `R-SESSION-HISTORY` | 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到 | 5/5 | 4/4 | 1/1 | ✅ |
-| `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 2/2 | 3/3 | 1/1 | ✅ |
+| `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 4/4 | 6/6 | 2/2 | ✅ |
 | `R-DEVICE-LIVE-STATUS` | 设备在线与额度状态跟着实际变化，刚登录或切换云端后本机上线不用刷新页面 | 12/12 | 6/6 | 4/4 | ✅ |
 | `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-AI-TARGET-DEVICE` | AI 编排在页面选的设备上执行，跟进指令留在上一轮的设备 | 5/5 | 2/2 | 2/2 | ✅ |

@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { api, invalidateApiCache, UserInfo } from "./api-client";
+import { desktop } from "./desktop";
 import { wakeLiveEvents } from "./live-events";
 import { startNotificationFeedPoller } from "./native-notify";
 
@@ -60,6 +61,20 @@ function maybePostTokenToDesktop(collectorToken: string | null | undefined) {
     }
   } catch {
     /* sessionStorage / postMessage unavailable — silent */
+  }
+}
+
+/** Notify Electron main right after sign-in so the local daemon starts before /ask mounts. */
+async function notifyDesktopSignedIn(collectorToken: string | null | undefined): Promise<void> {
+  const fn = desktop()?.auth?.signedIn;
+  if (!fn) return;
+  try {
+    await Promise.race([
+      fn(collectorToken ?? undefined).catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, 800)),
+    ]);
+  } catch {
+    /* fallback: main.ts also watches navigation */
   }
 }
 
@@ -179,12 +194,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     wakeLiveEvents();
     const me = await api.getMe(res.access_token);
     setUser(me);
-    // Desktop hand-off: when the web is loaded inside the Memento
-    // desktop client's dashboard iframe, mark sessionStorage on first
-    // visit (?embed=memento) and on every login success post the
-    // collector token back to the parent window so the desktop can
-    // configure + start the collector daemon.
+    // Desktop hand-off: start the local daemon immediately via Electron IPC (before /ask mounts)
+    // and also postMessage when embedded inside an iframe.
     maybePostTokenToDesktop(me.collector_token);
+    await notifyDesktopSignedIn(me.collector_token);
   };
 
   const setAccessToken = async (newToken: string) => {
@@ -196,6 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const me = await api.getMe(newToken);
     setUser(me);
     maybePostTokenToDesktop(me.collector_token);
+    await notifyDesktopSignedIn(me.collector_token);
     return me;
   };
 

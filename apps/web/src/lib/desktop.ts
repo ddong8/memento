@@ -183,6 +183,10 @@ export interface MementoDesktop {
     enableTailscale: () => Promise<{ ok: boolean; status: MobileConnectStatus; error?: string }>;
     onOpen?: (cb: () => void) => () => void;
   };
+  /** Desktop 1.0.184+: notify Electron main immediately after login so the local daemon starts before /ask mounts. */
+  auth?: {
+    signedIn(collectorToken?: string): Promise<{ ok: boolean }>;
+  };
   daemon: {
     status(): Promise<DaemonState>;
     logs(): Promise<string[]>;

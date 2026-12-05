@@ -133,26 +133,12 @@ export class Daemon extends EventEmitter {
     const route = new ServerRoute(config.serverUrl, config.deviceId, this.log, () => this.ws?.reroute());
     ingest.useRoute(route);
 
-    // Heartbeat first: the server counts the device online from it, and the tool scan below can take a while
-    // (Windows especially). Scanning first left a freshly signed-in 单机模式 page showing the device offline.
+    // Heartbeat first, then start the task WebSocket right away (in parallel with tool discovery):
+    // waiting for discoverAll() + reportDiscovery() delayed WS connection by several seconds on Mac/Windows,
+    // leaving standalone /api/agent/quotas and device status showing offline right after switching servers.
     this.log(`Connecting to server ${config.serverUrl}...`);
     config = (await this.adoptExecKey(await ingest.sendHeartbeat())) ?? config;
-
-    this.log(`Discovering installed AI tools on ${config.deviceName}...`);
-    this.tools = await discoverAll();
-    this.log(`Discovered ${Object.keys(this.tools).length} tools: ${Object.keys(this.tools).join(", ")}`);
-    await ingest.reportDiscovery(this.tools);
-
-    this.watcher = new FileWatcher(config, ingest, this.log);
-    void this.watcher.start(this.tools);
-    this.timers.push(
-      setInterval(() => {
-        // Remote execution turned on after this started: the key comes with a later heartbeat, and the task
-        // socket (refused without one, retried with backoff) connects with it at its next attempt
-        void ingest.sendHeartbeat(this.watcher?.stats()).then((key) => this.adoptExecKey(key));
-        this.notify();
-      }, HEARTBEAT_MS),
-    );
+    if (!this.running) return;
 
     this.ws = new WsTaskClient(config, this.log, (online) => {
       this.online = online;
@@ -172,6 +158,24 @@ export class Daemon extends EventEmitter {
     // Commands are queued for HTTP polling; the server nudges over the socket so they don't wait for it
     this.ws.onCommandsPending(() => this.scheduleCommandPoll(0));
     void this.ws.start();
+
+    this.log(`Discovering installed AI tools on ${config.deviceName}...`);
+    this.tools = await discoverAll();
+    if (!this.running) return;
+    this.log(`Discovered ${Object.keys(this.tools).length} tools: ${Object.keys(this.tools).join(", ")}`);
+    await ingest.reportDiscovery(this.tools);
+    if (!this.running) return;
+
+    this.watcher = new FileWatcher(config, ingest, this.log);
+    void this.watcher.start(this.tools);
+    this.timers.push(
+      setInterval(() => {
+        // Remote execution turned on after this started: the key comes with a later heartbeat, and the task
+        // socket (refused without one, retried with backoff) connects with it at its next attempt
+        void ingest.sendHeartbeat(this.watcher?.stats()).then((key) => this.adoptExecKey(key));
+        this.notify();
+      }, HEARTBEAT_MS),
+    );
     // Back onto the LAN when it reappears, and move the socket over once no task is running
     this.timers.push(
       setInterval(() => {

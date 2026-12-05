@@ -111,7 +111,7 @@ async function bootEmbeddedAndLoad(): Promise<void> {
       await saveConfig(config);
     }
     if (config.token && daemon.mode !== "running" && daemon.mode !== "external") {
-      await daemon.start();
+      await daemon.start(config.serverUrl);
       refreshTray();
     }
     void mobileConnect.startIfEnabled(res.url).catch(() => {});
@@ -176,10 +176,21 @@ async function handoffUrl(next: string): Promise<string | undefined> {
   }
 }
 
+/** Whether `url` points at the currently configured server (treating localhost and 127.0.0.1 as equivalent). */
+const isCurrentServerUrl = (url: string): boolean => {
+  try {
+    const targetOrigin = new URL(url).origin;
+    const appOrigin = serverOrigin();
+    return targetOrigin === appOrigin || isSameLocalOrigin(targetOrigin, appOrigin);
+  } catch {
+    return false;
+  }
+};
+
 /** The web session's JWT, once the user has signed in in the window. */
 async function webToken(): Promise<string | null> {
   if (!win || win.isDestroyed()) return null;
-  if (!win.webContents.getURL().startsWith(serverOrigin())) return null;
+  if (!isCurrentServerUrl(win.webContents.getURL())) return null;
   try {
     return (await win.webContents.executeJavaScript('localStorage.getItem("dr_token")', true)) as string | null;
   } catch {
@@ -189,25 +200,39 @@ async function webToken(): Promise<string | null> {
 
 let adoptingWebLogin: Promise<void> | null = null;
 
-/** After a sign-in in the window, give the daemon the user's collector token. */
-async function adoptWebLogin(): Promise<void> {
-  if (config.token) return;
+/** After a sign-in in the window, give the daemon the user's collector token and start it against the current server. */
+async function adoptWebLogin(directCollectorToken?: string): Promise<void> {
+  const provided = directCollectorToken?.trim() || "";
+  if (!provided && config.token) return;
+  if (provided && config.token === provided && (daemon.mode === "running" || daemon.mode === "starting" || daemon.mode === "external")) {
+    return;
+  }
   if (adoptingWebLogin) return adoptingWebLogin;
   adoptingWebLogin = (async () => {
-    const jwt = await webToken();
-    if (!jwt) return;
     try {
-      const res = await fetch(`${config.serverUrl}/api/auth/me`, {
-        headers: { Authorization: `Bearer ${jwt}` },
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!res.ok) return;
-      const me = (await res.json()) as { collector_token?: string };
-      if (!me.collector_token || config.token) return;
-      config = { ...config, token: me.collector_token };
+      let nextToken = provided;
+      if (!nextToken) {
+        const jwt = await webToken();
+        if (!jwt) return;
+        const res = await fetch(`${config.serverUrl}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${jwt}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!res.ok) return;
+        const me = (await res.json()) as { collector_token?: string };
+        nextToken = me.collector_token?.trim() || "";
+      }
+      if (!nextToken) return;
+      const tokenChanged = Boolean(config.token && config.token !== nextToken);
+      config = { ...config, token: nextToken };
       await saveConfig(config);
-      daemon.log(`Signed in on ${config.serverUrl}: starting the daemon`);
-      await daemon.start();
+      daemon.log(`Signed in on ${config.serverUrl}: ${tokenChanged ? "restarting" : "starting"} the daemon`);
+      if (tokenChanged) {
+        await daemon.restart(config.serverUrl);
+      } else {
+        await daemon.start(config.serverUrl);
+      }
+      refreshTray();
     } catch {
       // try again on the next navigation
     }
@@ -421,7 +446,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   win.webContents.on("did-navigate-in-page", () => void adoptWebLoginAndRoute());
   win.webContents.on("did-finish-load", () => void adoptWebLoginAndRoute());
   win.webContents.on("did-fail-load", (_e, code, _desc, url, isMainFrame) => {
-    if (isMainFrame && code !== -3 && url.startsWith(serverOrigin())) {
+    if (isMainFrame && code !== -3 && isCurrentServerUrl(url)) {
       void win?.loadFile(join(__dirname, "static", "offline.html"), { query: { server: serverOrigin() } });
     }
   });
@@ -464,7 +489,7 @@ async function navigateApp(path?: string): Promise<void> {
   win.focus();
   try {
     const cur = win.webContents.getURL();
-    if (cur.startsWith(serverOrigin())) {
+    if (isCurrentServerUrl(cur)) {
       const script = `(() => {
         if (typeof window.__memento_client_push === "function") {
           window.__memento_client_push(${JSON.stringify(targetPath)});
@@ -1596,13 +1621,18 @@ async function switchServer(cleanUrl: string, resetAuth: boolean): Promise<void>
 async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<void> {
   daemon.log(`Switching server: ${config?.serverUrl ?? "?"} -> ${cleanUrl}${resetAuth ? " (sign in again)" : ""}`);
   const switchingToEmbedded = isSameLocalOrigin(cleanUrl, localServer.embedded.url());
+  let targetUrl = cleanUrl;
   if (switchingToEmbedded) {
-    void mobileConnect.startIfEnabled(cleanUrl).catch(() => {});
+    if (localServer.embedded.isAvailable() && !(await localServer.embedded.healthy(cleanUrl))) {
+      const started = await localServer.embedded.start((line) => daemon.log(`[embedded] ${line}`));
+      if (started.ok && started.url) targetUrl = started.url;
+    }
+    void mobileConnect.startIfEnabled(targetUrl).catch(() => {});
   } else {
     void mobileConnect.stop().catch(() => {});
   }
-  config.serverUrl = cleanUrl;
-  config.webUrl = switchingToEmbedded ? undefined : cleanUrl;
+  config.serverUrl = targetUrl;
+  config.webUrl = switchingToEmbedded ? undefined : targetUrl;
   if (resetAuth) {
     config.token = "";
     config.lastRoute = undefined;
@@ -1610,13 +1640,13 @@ async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<voi
   await saveConfig(config);
 
   try {
-    if (daemon.mode === "running" || daemon.mode === "starting") {
-      await daemon.stop();
+    if (daemon.mode === "running" || daemon.mode === "starting" || daemon.mode === "external") {
+      await daemon.stopAll();
     }
     if (config.token) {
-      await daemon.start();
+      await daemon.start(config.serverUrl);
     } else {
-      daemon.mode = "no-token";
+      daemon.setNoToken();
     }
   } catch (err) {
     console.warn("Daemon restart on server switch error:", err);
@@ -1643,6 +1673,10 @@ function setupIpc(): void {
       if (!fromApp(e)) throw new Error("not allowed");
       return fn(e, ...args);
     });
+  handle("auth:signed-in", async (_e, collectorToken: unknown) => {
+    await adoptWebLogin(typeof collectorToken === "string" ? collectorToken : undefined);
+    return { ok: true };
+  });
   handle("daemon:status", async () => {
     const base = { mode: daemon.mode, label: modeLabel(daemon.mode) };
     try {
@@ -1831,7 +1865,7 @@ function setupIpc(): void {
       if (!sender.isDestroyed()) sender.send("local-server:progress", line);
     };
     const res = await localServer.start(progress);
-    if (res.ok && res.url && (config?.serverUrl || "").replace(/\/+$/, "") !== res.url) {
+    if (res.ok && res.url && !isSameLocalOrigin(config?.serverUrl, res.url)) {
       // A different server: its accounts aren't this one's, so sign in there afresh
       await switchServer(res.url, true);
     }
@@ -2258,8 +2292,8 @@ if (!app.requestSingleInstanceLock()) {
       void bootEmbeddedAndLoad();
     } else {
       createWindow(!hidden);
-      if (config.token) await daemon.start();
-      else daemon.mode = "no-token";
+      if (config.token) await daemon.start(config.serverUrl);
+      else daemon.setNoToken();
     }
     refreshTray();
     setupUpdater();

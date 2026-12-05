@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 
-import { isProcessAlive, mementoDir, pidFile, readLocalApiInfo, runningCollectorPid, type LocalApiInfo } from "@memento/daemon";
+import { isProcessAlive, localApiFile, mementoDir, pidFile, readLocalApiInfo, runningCollectorPid, type LocalApiInfo } from "@memento/daemon";
 
 /** Where the daemon's lines and the app's daemon decisions go, so a device that went offline can be looked into later. */
 export const daemonLogFile = () => join(mementoDir(), "logs", "desktop-daemon.log");
@@ -36,6 +36,11 @@ export class DaemonHost extends EventEmitter {
   private setMode(mode: DaemonMode): void {
     this.mode = mode;
     this.emit("mode", mode);
+  }
+
+  /** Marks the daemon as awaiting login and notifies tray/web listeners. */
+  setNoToken(): void {
+    this.setMode("no-token");
   }
 
   log(line: string): void {
@@ -81,25 +86,34 @@ export class DaemonHost extends EventEmitter {
     return { MEMENTO_MCP_COMMAND: exe, MEMENTO_MCP_ENTRY: this.unpacked(join(__dirname, "mcp.mjs")) };
   }
 
-  async start(): Promise<void> {
+  async start(expectedServerUrl?: string): Promise<void> {
     if (this.mode === "starting" || this.child) return;
     if (this.startingPromise) return this.startingPromise;
-    this.startingPromise = this.doStart().finally(() => {
+    this.startingPromise = this.doStart(expectedServerUrl).finally(() => {
       this.startingPromise = null;
     });
     return this.startingPromise;
   }
 
-  private async doStart(): Promise<void> {
+  private async doStart(expectedServerUrl?: string): Promise<void> {
     if (this.mode === "starting" || this.child) return;
     this.stopping = false;
     const other = await runningCollectorPid();
     if (other) {
       const info = await readLocalApiInfo();
       if (info && info.pid === other) {
+        if (expectedServerUrl) {
+          const status = await this.fetchStatus(info);
+          if (status?.serverUrl && !sameServer(status.serverUrl, expectedServerUrl)) {
+            this.log(`Existing daemon (pid ${other}) talks to ${status.serverUrl}, expected ${expectedServerUrl}: replacing it`);
+            await this.stopExternal(other);
+            this.spawn();
+            return;
+          }
+        }
         this.setMode("external");
         this.log(`Using the daemon already running (pid ${other})`);
-        this.subscribe();
+        void this.subscribe(other);
         return;
       }
       // A pid file left by a daemon that was killed (no exit hook ran), whose pid Windows has since handed to
@@ -114,6 +128,49 @@ export class DaemonHost extends EventEmitter {
       }
     }
     this.spawn();
+  }
+
+  private async fetchStatus(info: LocalApiInfo): Promise<{ serverUrl?: string; running?: boolean } | null> {
+    try {
+      const res = await fetch(`http://127.0.0.1:${info.port}/status`, {
+        headers: { Authorization: `Bearer ${info.token}` },
+        signal: AbortSignal.timeout(4_000),
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as { serverUrl?: string; running?: boolean };
+    } catch {
+      return null;
+    }
+  }
+
+  private async stopExternal(knownPid?: number): Promise<void> {
+    const pid = knownPid ?? (await runningCollectorPid());
+    if (!pid) return;
+    try {
+      process.kill(pid);
+    } catch {
+      /* gone already */
+    }
+    for (let i = 0; i < 40 && isProcessAlive(pid); i++) await new Promise((r) => setTimeout(r, 200));
+    try {
+      if (readFileSync(pidFile(), "utf8").trim() === String(pid)) rmSync(pidFile(), { force: true });
+    } catch {
+      /* gone already */
+    }
+    const info = await readLocalApiInfo();
+    if (info?.pid === pid) rmSync(localApiFile(), { force: true });
+  }
+
+  /** Stops whichever daemon is running (our utility process or an attached external collector). */
+  async stopAll(): Promise<void> {
+    if (this.child) {
+      await this.stop();
+      return;
+    }
+    this.stopping = true;
+    this.events?.abort();
+    await this.stopExternal();
+    this.setMode("stopped");
   }
 
   /** The pid file is older than a minute and no loopback API belongs to that pid. */
@@ -132,12 +189,12 @@ export class DaemonHost extends EventEmitter {
    * it was on before (the user, 2026-12-03: "从单机版切回服务器版，本机显示设备离线").
    */
   async ensure(serverUrl: string): Promise<void> {
-    if (this.ensuring || this.mode === "starting" || this.mode === "crashed") return;
+    if (this.ensuring || this.mode === "crashed") return;
     this.ensuring = true;
     try {
       if (this.mode === "stopped" || this.mode === "no-token") {
         this.log(`Signed in but the daemon is ${this.mode}: starting it`);
-        await this.start();
+        await this.start(serverUrl);
         return;
       }
       let status: { serverUrl?: string; running?: boolean } | null = null;
@@ -147,16 +204,21 @@ export class DaemonHost extends EventEmitter {
         status = null;
       }
       if (!status) {
+        if (this.mode === "starting") return;
         // Attached to a daemon that has gone away: start our own
         if (this.mode === "external" && !(await runningCollectorPid())) {
           this.log("The daemon this app attached to has exited: starting one");
-          await this.start();
+          await this.start(serverUrl);
         }
         return;
       }
+      if (this.mode === "starting") {
+        this.setMode("running");
+        void this.subscribe(this.child?.pid);
+      }
       if (status.serverUrl && !sameServer(status.serverUrl, serverUrl)) {
         this.log(`The daemon still talks to ${status.serverUrl}, the app is on ${serverUrl}: restarting it`);
-        await this.restart();
+        await this.restart(serverUrl);
       }
     } finally {
       this.ensuring = false;
@@ -164,22 +226,9 @@ export class DaemonHost extends EventEmitter {
   }
 
   /** Stops whichever daemon runs (ours, or one this app attached to) and starts a fresh one. */
-  async restart(): Promise<void> {
-    if (this.child) {
-      await this.stop();
-    } else {
-      const pid = await runningCollectorPid();
-      if (pid) {
-        try {
-          process.kill(pid);
-        } catch {
-          /* gone already */
-        }
-        for (let i = 0; i < 40 && isProcessAlive(pid); i++) await new Promise((r) => setTimeout(r, 200));
-        rmSync(pidFile(), { force: true });
-      }
-    }
-    await this.start();
+  async restart(expectedServerUrl?: string): Promise<void> {
+    await this.stopAll();
+    await this.start(expectedServerUrl);
   }
 
   private spawn(): void {
@@ -211,8 +260,9 @@ export class DaemonHost extends EventEmitter {
     pipe(child.stdout);
     pipe(child.stderr);
     child.on("spawn", () => {
-      // The loopback API comes up a moment after the process starts.
-      setTimeout(() => this.subscribe(), 1500);
+      // Retry connecting to the child's loopback event stream until its daemon.json is ready
+      // (a single fixed 1.5s attempt silently gave up whenever standalone boot loaded the CPU).
+      void this.subscribeWithRetry(child);
     });
     child.on("exit", (code) => {
       this.child = undefined;
@@ -233,19 +283,33 @@ export class DaemonHost extends EventEmitter {
     });
   }
 
-  /** Follows the daemon's status and log events. */
-  private async subscribe(): Promise<void> {
+  /** Waits for the newly spawned daemon to publish its own daemon.json and opens its SSE stream. */
+  private async subscribeWithRetry(child: UtilityProcess): Promise<void> {
+    const expectedPid = child.pid;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((r) => setTimeout(r, attempt === 0 ? 250 : 300));
+      if (this.stopping || this.child !== child) return;
+      const connected = await this.subscribe(expectedPid);
+      if (connected) return;
+    }
+  }
+
+  /** Follows the daemon's status and log events; returns true once the stream opened cleanly. */
+  private async subscribe(expectedPid?: number): Promise<boolean> {
     const info = await readLocalApiInfo();
-    if (!info) return;
+    if (!info) return false;
+    if (expectedPid && info.pid !== expectedPid) return false;
     this.events?.abort();
     const ctrl = new AbortController();
     this.events = ctrl;
+    let opened = false;
     try {
       const res = await fetch(`http://127.0.0.1:${info.port}/events`, {
         headers: { Authorization: `Bearer ${info.token}` },
         signal: ctrl.signal,
       });
-      if (!res.ok || !res.body) return;
+      if (!res.ok || !res.body) return false;
+      opened = true;
       if (this.mode === "starting") this.setMode("running");
       this.restarts = 0;
       const reader = res.body.getReader();
@@ -271,6 +335,7 @@ export class DaemonHost extends EventEmitter {
     } catch {
       // aborted or the daemon went away
     }
+    return opened;
   }
 
   /** A call to the daemon's loopback API. */
@@ -312,13 +377,15 @@ export class DaemonHost extends EventEmitter {
       // The daemon shuts down cleanly (saves offsets, removes its pid file) on this message.
       child.postMessage({ type: "stop" });
     });
-    // Killed, its exit hook didn't run: the pid file would name a dead pid that Windows may reuse
+    // Killed, its exit hook didn't run: the pid file and daemon.json would name a dead pid that Windows may reuse
     if (killed && pid) {
       try {
         if (readFileSync(pidFile(), "utf8").trim() === String(pid)) rmSync(pidFile(), { force: true });
       } catch {
         /* no pid file */
       }
+      const info = await readLocalApiInfo();
+      if (info?.pid === pid) rmSync(localApiFile(), { force: true });
     }
   }
 }

@@ -73,6 +73,9 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
       };
     },
   },
+  auth: {
+    signedIn: (collectorToken?: string) => ipcRenderer.invoke("auth:signed-in", collectorToken),
+  },
   daemon: {
     status: () => ipcRenderer.invoke("daemon:status"),
     logs: () => ipcRenderer.invoke("daemon:logs"),

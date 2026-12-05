@@ -89,6 +89,7 @@ describe("universal ACP native session discovery, watching & metadata extraction
     ];
     const rel = relativePathFor(jsonlFile, "gemini");
     expect(rel).toBe("tmp/memento/chats/session-2026-12-06T00-10-abc123.jsonl");
+    expect(relativePathFor("/tmp/runner/.gemini/tmp/memento/chats/session-1.jsonl", "gemini")).toBe("tmp/memento/chats/session-1.jsonl");
     const meta = sessionMetadata(jsonlFile, "gemini", rel, head, home);
     expect(meta.session_id).toBe("gem-real-uuid-1234");
     expect(meta.project_path).toBe("/Users/me/dev/memento");

@@ -160,7 +160,10 @@ export function relativePathFor(filePath: string, toolId: string, extraDirs: str
     const i = normalized.indexOf("/sessions/");
     if (i !== -1) return normalized.slice(i + 1);
   } else if (toolId === "gemini") {
-    const i = normalized.indexOf("/tmp/");
+    const marker = "/.gemini/tmp/";
+    const gi = normalized.lastIndexOf(marker);
+    if (gi !== -1) return normalized.slice(gi + "/.gemini/".length);
+    const i = normalized.lastIndexOf("/tmp/");
     if (i !== -1) return normalized.slice(i + 1);
   } else if (toolId === "copilot") {
     const i = normalized.indexOf("/session-state/");

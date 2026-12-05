@@ -1,25 +1,25 @@
 {
-  "version": "1.0.184",
-  "title": "Memento v1.0.184",
+  "version": "1.0.185",
+  "title": "Memento v1.0.185",
   "release_notes": "1. 打通 WorkBuddy 5.8+ 托管网关与桌面端双向实时同步：保留独立登录态，续接前联合检索最新桌面会话，任务完成后原子写回 ~/.workbuddy/projects 并更新 workbuddy.db，watcher 去重避免重复上传\n2. 补齐全部通用 ACP 工具（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）原生发现、实时监听（含 OpenCode/Kiro 只读 SQLite WAL 监听）、服务端解析与时间线 SSE 实时刷新，ACP 执行器同时支持 session/load 与 session/resume\n3. 补齐 OpenAI Codex 跨设备会话同步：经 codex_session_sync 能力协商自动通过 WebRTC 或服务端分片拉取 ~/.codex/sessions rollout 文件，重写工作目录并同步更新 state_*.sqlite 索引",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.184-win-x64.zip",
-      "size": 226471826,
-      "sha256": "b119b86c8ef88820c8a2f25219808840046440b7341574e92aef162fc06e2890",
-      "sha512": "tOMch5c/zIF3KBRdIumtfpcrI5/WCsd4VK0skyjrn+ETL1lluoAnLnjfkEfshvd6HrXkVO3ayTwowxqe0vh+ZQ=="
+      "asset_name": "Memento-1.0.185-win-x64.zip",
+      "size": 226516517,
+      "sha256": "84ecf7fa6381d31a3886fdd5462c5efc53c5fdad0327a0ea5bc889dcc38dd7c3",
+      "sha512": "t8WxMuf6UFIefQzQLzxygd7jAbEpagEbg4HhxcVVFGDoATHPnU48PhJYqYzvsCXJJOL2/2RIOs/xR6E7rm0kHQ=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.184-mac-arm64.zip",
-      "size": 221440892,
-      "sha256": "1fc91ecef0fd3fc462382f9b3d2c39540493a2656a11e5e1e7cd87b74adb65fd",
-      "sha512": "9B3ny9RumIlA937VRv6MupY036wtmCMPKcbFt6XzzLVXQ9MXoFitB8swdXbdQrpRFEaRaepKHw4uHmOGCBr7lw=="
+      "asset_name": "Memento-1.0.185-mac-arm64.zip",
+      "size": 221486301,
+      "sha256": "52caa8c82ed013448ff4a709d90690503cfbef29407bcb11a69dbf04e6106a7c",
+      "sha512": "VfwdrBl1Sfs9a61TFAy4hF2zh0hAcIOZpjKX3C0A0G9pLpwR+OGmJmJHoz73VadkjkAjufQXIyWTYBBvcAt/DQ=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.184-linux-x64.tar.gz",
-      "size": 194205485,
-      "sha256": "b1d19a2ddaf49799ca241e7972e9c506c47b0c01abd5e038f50d612d62f561ce",
-      "sha512": "FooEsHrCZ0IU1rwLc1h0mfzskwhpR51bnJReUZJoNcvkIcrVOtKP7fuAUKdrC6jVbRRlg5Ek7nRXTSOKJsUcAw=="
+      "asset_name": "Memento-1.0.185-linux-x64.tar.gz",
+      "size": 194239603,
+      "sha256": "83a25504ab8f301af540c19f36c62ad50e6d5e3e07fe93e81b727c8d5cfe1172",
+      "sha512": "3OjmjmpwzwaKVV7fySlEgb6aWTA/Oq3vo4m2WJE4YeNHueDT912UwO3JPA8Dz+n49tWs6nJ1O4fTypiCK6f1Uw=="
     }
   }
 }

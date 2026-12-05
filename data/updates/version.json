@@ -1,25 +1,25 @@
 {
-  "version": "1.0.183",
-  "title": "Memento v1.0.183",
+  "version": "1.0.184",
+  "title": "Memento v1.0.184",
   "release_notes": "1. 彻底修复单机版与官方云服务版双向切换首次登录后本机设备显示离线、需要反复刷新才能检测到在线的问题\n2. 服务端心跳/发现/任务 WebSocket 状态变更立即清理全集群设备缓存并推送 device_status / device_quotas SSE 实时事件\n3. 守护进程首条心跳后立即并行建连 WebSocket，不再被磁盘工具扫描阻塞；桌面端登录后经 IPC 即时拉起守护进程并修复事件流订阅重试与旧进程清理\n4. 网页端对话页、设备页、侧边栏与 AI 额度面板统一接入实时上线唤醒与多云设备 30 秒预热快查",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.183-win-x64.zip",
-      "size": 226465297,
-      "sha256": "fa51a5b761e15bf655e7540a9dfe3275dee69904311f0dc622776012d855b21b",
-      "sha512": "T2FlqNklEVS6QzV9UJtAzPR7Cb1VzghbxW7uXKuVRNw47ZK5fx+DNOrTbJsSILdpxFWkZtPPN7qp1sEH0XDs/g=="
+      "asset_name": "Memento-1.0.184-win-x64.zip",
+      "size": 226471826,
+      "sha256": "b119b86c8ef88820c8a2f25219808840046440b7341574e92aef162fc06e2890",
+      "sha512": "tOMch5c/zIF3KBRdIumtfpcrI5/WCsd4VK0skyjrn+ETL1lluoAnLnjfkEfshvd6HrXkVO3ayTwowxqe0vh+ZQ=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.183-mac-arm64.zip",
-      "size": 221434932,
-      "sha256": "e2027ff7b4a54a670f521169a3bbe578d2ddd54e7e6321aad1f100c0b29ad11a",
-      "sha512": "xF5PVC9v2om43AwCKRo3drFMZWqE7U9HZfSDLNJGwHK33bhcCJVemVLarBs6LZlb2eVXqnT3u9iahR8fsm57Mw=="
+      "asset_name": "Memento-1.0.184-mac-arm64.zip",
+      "size": 221440892,
+      "sha256": "1fc91ecef0fd3fc462382f9b3d2c39540493a2656a11e5e1e7cd87b74adb65fd",
+      "sha512": "9B3ny9RumIlA937VRv6MupY036wtmCMPKcbFt6XzzLVXQ9MXoFitB8swdXbdQrpRFEaRaepKHw4uHmOGCBr7lw=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.183-linux-x64.tar.gz",
-      "size": 194171871,
-      "sha256": "d10d6618e202bf55c86096032ee75a6eb653f3cd8f2246db557c517101719b7d",
-      "sha512": "rrWLcNCm1PeJMqzcM3Q/kYpsbfN4oVcizB5F/dHTZix4nLDa+J5ZyM3vHUcmWt1Q7BruaxTABKqycIRrzOm3cw=="
+      "asset_name": "Memento-1.0.184-linux-x64.tar.gz",
+      "size": 194205485,
+      "sha256": "b1d19a2ddaf49799ca241e7972e9c506c47b0c01abd5e038f50d612d62f561ce",
+      "sha512": "FooEsHrCZ0IU1rwLc1h0mfzskwhpR51bnJReUZJoNcvkIcrVOtKP7fuAUKdrC6jVbRRlg5Ek7nRXTSOKJsUcAw=="
     }
   }
 }

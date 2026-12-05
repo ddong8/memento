@@ -516,6 +516,7 @@ function AskPageContent() {
   // remount, so a remount still reattaches what was running.
   const openedConvIdRef = useRef<string | null>(null);
   const awayFromAskRef = useRef<boolean>(false);
+  const leftAskAtRef = useRef<number>(0);
   const hiddenUrlRef = useRef<string | null>(null);
   const isUnmountedRef = useRef<boolean>(false);
   const userCancelledRef = useRef<boolean>(false);
@@ -856,8 +857,11 @@ function AskPageContent() {
     hiddenUrlRef.current = null;
     const back = new URLSearchParams(window.location.search);
     if (hiddenUrl && !back.has("id") && !back.has("q")) window.history.replaceState(null, "", hiddenUrl);
-    // What went on meanwhile (a run started elsewhere, replies saved) is the watchdog's check
-    window.dispatchEvent(new Event("memento_wake_stream"));
+    // What went on meanwhile (a run started elsewhere, replies saved) is the watchdog's check; force so a
+    // recent window focus on another menu cannot swallow this route-return sync via WAKE_COALESCE_MS.
+    const wasAwayMs = leftAskAtRef.current > 0 ? Date.now() - leftAskAtRef.current : 0;
+    leftAskAtRef.current = 0;
+    window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs } }));
     if (streamingRef.current || askCache?.streaming) {
       scrollConversationToBottom(true);
     } else {
@@ -1010,7 +1014,9 @@ function AskPageContent() {
   }, []);
 
   // Declared further down; loadConversation reaches it through this ref.
-  const attachRunRef = useRef<((convId: string, question: string, baseTurns: Turn[], runImages?: string[]) => Promise<void>) | null>(null);
+  const attachRunRef = useRef<
+    ((convId: string, question: string, baseTurns: Turn[], runImages?: string[], runStartedAt?: number | null) => Promise<void>) | null
+  >(null);
 
   const pendingConfigPatchRef = useRef<{ convId: string; patch: Record<string, unknown> } | null>(null);
   // Helper to persist updated configuration for current conversation if one is active
@@ -1481,6 +1487,8 @@ function AskPageContent() {
         // (Signalling a wake here made the watchdog and the runs monitor reopen the old conversation.)
         detachStream();
       }
+      const forceRunCheck = Boolean(options?.force || isSwitchingDifferentConv);
+      if (forceRunCheck) forgetRunStatus(id);
 
       streamingTurnStoreRef.current.set(null);
       setHistoryOpen(false);
@@ -1518,13 +1526,13 @@ function AskPageContent() {
       }
 
       // Concurrently query active run status and conversation turns for instant presentation
-      const [runInfo, data] = await Promise.all([
+      const [runStatus, data] = await Promise.all([
         api
-          .getAskRunStatus(id)
-          .then((s) => s.run)
-          .catch(() => null),
+          .getAskRunStatus(id, undefined, forceRunCheck ? { force: true } : undefined)
+          .catch(() => ({ ok: false as const, run: null })),
         api.getAskConversation(id, limitToUse),
       ]);
+      const runInfo = runStatus.run;
       // Another conversation (or a new chat) was opened meanwhile: this reply is for nothing on screen
       if (lastRestoredIdRef.current !== id) return;
       upsertConversationSummary(data);
@@ -1554,13 +1562,22 @@ function AskPageContent() {
 
       // Instantly attach live stream if task is still running on server
       if (runInfo && !runInfo.done && !runInfo.cancelled) {
-        attachRunRef.current?.(data.id, runInfo.question || "", loadedTurns, runInfo.images);
+        attachRunRef.current?.(data.id, runInfo.question || "", loadedTurns, runInfo.images, runInfo.started_at);
       } else {
         streamingRef.current = false;
         setStreaming(false);
         if (askCache) {
           askCache.streaming = false;
-          askCache.activeRun = null;
+          if (runStatus.ok) askCache.activeRun = null;
+        }
+        // Transient error fetching /run: retry shortly so an active run on the server isn't left looking idle.
+        if (!runStatus.ok) {
+          const retryId = data.id;
+          setTimeout(() => {
+            if (activeConversationIdRef.current === retryId && !streamingRef.current) {
+              window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
+            }
+          }, 1500);
         }
         // Follow-ups typed during the last reply that no page sent (it was closed first): back into the input
         if (!followUpsRef.current.length && !flushingFollowUpsRef.current) {
@@ -1880,12 +1897,15 @@ function AskPageContent() {
     // do NOT trigger checkAndRestore or re-fetch conversations!
     if (typeof window !== "undefined" && !window.location.pathname.startsWith("/ask")) {
       awayFromAskRef.current = true;
+      if (!leftAskAtRef.current) leftAskAtRef.current = Date.now();
       return;
     }
     // Back on /ask from another menu: what went on meanwhile (a run started elsewhere, replies saved)
     // is the watchdog's check, cheap for a conversation still open here
     const cameBack = awayFromAskRef.current;
+    const awayFromAskMs = cameBack && leftAskAtRef.current > 0 ? Date.now() - leftAskAtRef.current : 0;
     awayFromAskRef.current = false;
+    leftAskAtRef.current = 0;
 
     // 无论本地是否有缓存，挂载时始终在后台发起全量最新会话 SWR 刷新，保证增量/多端会话实时同步
     loadConversationsRef.current("all");
@@ -1916,7 +1936,9 @@ function AskPageContent() {
           pendingScrollToBottomRef.current = true;
           scrollConversationToBottom(true);
         }
-        if (cameBack) window.dispatchEvent(new Event("memento_wake_stream"));
+        if (cameBack) {
+          window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: awayFromAskMs } }));
+        }
         return;
       }
       if (idParam || qParam) {
@@ -1949,7 +1971,9 @@ function AskPageContent() {
         if (resolvedTargetId && (openedConvIdRef.current === resolvedTargetId || followingRun(resolvedTargetId))) {
           if (userMovedOn()) return;
           replaceAskUrl(hiddenUrlRef, `/ask?id=${resolvedTargetId}`);
-          if (cameBack) window.dispatchEvent(new Event("memento_wake_stream"));
+          if (cameBack) {
+            window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: awayFromAskMs } }));
+          }
           return;
         }
       }
@@ -2046,7 +2070,13 @@ function AskPageContent() {
           void restoring.catch(() => {}).finally(() => endRestore(gen));
           return;
         }
-        attachRunRef.current?.(targetConvId, activeRunToAttach.question || "", baseTurns);
+        attachRunRef.current?.(
+          targetConvId,
+          activeRunToAttach.question || "",
+          baseTurns,
+          undefined,
+          activeRunToAttach.started_at,
+        );
         pendingScrollToBottomRef.current = true;
         scrollConversationToBottom(true);
         void restoring.catch(() => {}).finally(() => endRestore(gen));
@@ -2135,10 +2165,13 @@ function AskPageContent() {
     const showOpenConversation = (id: string, reload: boolean, toBottom: boolean) => {
       const following = streamingRef.current && Boolean(abortRef.current && !abortRef.current.signal.aborted);
       if (following) {
-        window.dispatchEvent(new Event("memento_wake_stream"));
+        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
       } else if (reload || streamingRef.current || askCache?.streaming) {
         void loadConversation(id, { force: true, preserveScroll: !toBottom });
         return;
+      } else {
+        // Already open and idle: still force-sync with the server in case a run started or finished meanwhile.
+        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
       }
       if (toBottom) {
         pendingScrollToBottomRef.current = true;
@@ -2216,10 +2249,7 @@ function AskPageContent() {
                   pushFn(`/ask?id=${encodeURIComponent(id)}${parsed.searchParams.get("scroll") === "bottom" ? "&scroll=bottom" : ""}`);
                 }
               }
-              if (parsed.searchParams.get("scroll") === "bottom") {
-                pendingScrollToBottomRef.current = true;
-                scrollConversationToBottom(true);
-              }
+              showOpenConversation(id, false, parsed.searchParams.get("scroll") === "bottom");
               return;
             }
             lastRestoredIdRef.current = null;
@@ -2379,6 +2409,7 @@ function AskPageContent() {
   useEffect(() => {
     let isMounted = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let doneGraceTimer: ReturnType<typeof setTimeout> | null = null;
     // Keepalives come every 8 s (server services/ask_runs.py KEEPALIVE_SECONDS): quieter than this, dead
     const STREAM_SILENT_MS = 15000;
     const RESUME_STREAM_KICK_AWAY_MS = 2500;
@@ -2427,7 +2458,7 @@ function AskPageContent() {
             void loadConversationRef.current?.(convId, { force: true, preserveScroll: false });
             return;
           }
-          attachRunRef.current?.(convId, run.question || "", turnsRef.current);
+          attachRunRef.current?.(convId, run.question || "", turnsRef.current, run.images, run.started_at);
           pendingScrollToBottomRef.current = true;
           scrollConversationToBottom(true);
           return;
@@ -2435,7 +2466,21 @@ function AskPageContent() {
 
         // Ended, or no longer held by the server
         if (runExpected) {
-          if (streamingRef.current && streamAlive() && !(resumed && wasAwayMs >= RESUME_STREAM_KICK_AWAY_MS)) return; // its done frame is on the way
+          const serverConfirmedEnded = Boolean(run && (run.done || run.cancelled));
+          const settleNow = resumed && (wasAwayMs >= RESUME_STREAM_KICK_AWAY_MS || serverConfirmedEnded);
+          if (streamingRef.current && streamAlive() && !settleNow) {
+            // Its done frame may still be on the way; if the server already confirmed done, re-check shortly
+            // instead of waiting 15–30 s on a stale heartbeat.
+            if (serverConfirmedEnded && !doneGraceTimer) {
+              doneGraceTimer = setTimeout(() => {
+                doneGraceTimer = null;
+                if (isMounted && activeConversationIdRef.current === convId && streamingRef.current) {
+                  void checkServerRun(true, RESUME_STREAM_KICK_AWAY_MS);
+                }
+              }, 1500);
+            }
+            return;
+          }
           // Ends the follower; its own end-of-stream bookkeeping still runs
           abortRef.current?.abort();
           const wasStreaming = streamingRef.current;
@@ -2508,9 +2553,17 @@ function AskPageContent() {
     schedule();
 
     const offRunEvent = onLiveEvent("ask_run", (e) => {
-      const convId = (e.data as { conversation_id?: string }).conversation_id;
-      if (convId && convId === activeConversationIdRef.current && streamingRef.current) {
-        void checkServerRun(false);
+      const data = e.data as { conversation_id?: string; done?: boolean };
+      const convId = data.conversation_id;
+      if (convId && convId === activeConversationIdRef.current) {
+        forgetRunStatus(convId);
+        if (!streamingRef.current) {
+          // Run started or ended on this currently-idle conversation (e.g. from another device, queued followup,
+          // or right after switching back): attach live stream or pull the finished reply immediately.
+          void checkServerRun(true, 0);
+        } else if (data.done) {
+          void checkServerRun(false);
+        }
       }
       void loadConversations(undefined, { force: true });
     });
@@ -2528,15 +2581,31 @@ function AskPageContent() {
     // visibilitychange, focus, pageshow and the app's own wake events, on a phone spread over a second
     // or more: one check answers them all, unless it couldn't reach the server.
     let waking = false;
+    let pendingForceWake = false;
+    let pendingForceAwayMs = 0;
     let hiddenAt = 0;
     const markHidden = () => {
       if (!hiddenAt) hiddenAt = Date.now();
     };
-    const onWake = () => {
+    const onWake = (e?: Event) => {
+      const detail =
+        typeof CustomEvent !== "undefined" && e instanceof CustomEvent
+          ? (e.detail as { force?: boolean; wasAwayMs?: number } | undefined)
+          : undefined;
+      const forceWake = Boolean(detail?.force);
       const now = Date.now();
-      const wasAwayMs = hiddenAt > 0 ? now - hiddenAt : 0;
+      const hiddenAwayMs = hiddenAt > 0 ? now - hiddenAt : 0;
+      const detailAwayMs = typeof detail?.wasAwayMs === "number" && detail.wasAwayMs > 0 ? detail.wasAwayMs : 0;
+      const wasAwayMs = Math.max(hiddenAwayMs, detailAwayMs);
       hiddenAt = 0;
-      if (waking || now - lastWakeAtRef.current < WAKE_COALESCE_MS) return;
+      if (waking) {
+        if (forceWake) {
+          pendingForceWake = true;
+          pendingForceAwayMs = Math.max(pendingForceAwayMs, wasAwayMs);
+        }
+        return;
+      }
+      if (!forceWake && now - lastWakeAtRef.current < WAKE_COALESCE_MS) return;
       lastWakeAtRef.current = now;
       waking = true;
       forgetRunStatus(activeConversationIdRef.current || undefined);
@@ -2547,6 +2616,12 @@ function AskPageContent() {
         })
         .finally(() => {
           waking = false;
+          if (pendingForceWake && isMounted) {
+            const nextAway = pendingForceAwayMs;
+            pendingForceWake = false;
+            pendingForceAwayMs = 0;
+            onWake(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: nextAway } }));
+          }
         });
     };
     const onVisibilityChange = () => {
@@ -2566,6 +2641,7 @@ function AskPageContent() {
     return () => {
       isMounted = false;
       if (timer) clearTimeout(timer);
+      if (doneGraceTimer) clearTimeout(doneGraceTimer);
       offRunEvent();
       offSyncEvent();
       document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -3610,7 +3686,8 @@ function AskPageContent() {
 
       // Check server status before sleeping or retrying: is the task still active on the server?
       try {
-        const status = await api.getAskRunStatus(cursor.convId!, ctrl.signal);
+        forgetRunStatus(cursor.convId!);
+        const status = await api.getAskRunStatus(cursor.convId!, ctrl.signal, { force: true });
         if (status.ok && !status.run) {
           setIsReconnecting(false);
           postNativeLiveActivity("end", {
@@ -3735,7 +3812,7 @@ function AskPageContent() {
   ]);
 
   // Show a run that is still going (opened from history, or after a reload).
-  const attachRun = useCallback(async (convId: string, question: string, baseTurns: Turn[], runImages?: string[]) => {
+  const attachRun = useCallback(async (convId: string, question: string, baseTurns: Turn[], runImages?: string[], runStartedAt?: number | null) => {
     abortRef.current?.abort();
     userCancelledRef.current = false;
     const ctrl = new AbortController();
@@ -3746,9 +3823,12 @@ function AskPageContent() {
     const len = turnsToUse.length;
     const last = len > 0 ? turnsToUse[len - 1] : null;
     const secondLast = len > 1 ? turnsToUse[len - 2] : null;
-    const runStartedIso = askCache?.activeRun?.startedAt
-      ? new Date(normalizeEpochMs(askCache.activeRun.startedAt)).toISOString()
-      : new Date().toISOString();
+    const resolvedStartedAtMs = runStartedAt
+      ? normalizeEpochMs(runStartedAt)
+      : askCache?.activeRun?.convId === convId && askCache.activeRun.startedAt
+        ? normalizeEpochMs(askCache.activeRun.startedAt)
+        : Date.now();
+    const runStartedIso = new Date(resolvedStartedAtMs).toISOString();
     const effectiveImgs = (runImages && runImages.length > 0) ? runImages : undefined;
 
     if (last?.role === "assistant" && secondLast?.role === "user" && secondLast.content === question) {
@@ -3791,7 +3871,7 @@ function AskPageContent() {
       askCache.activeRun = {
         convId,
         question,
-        startedAt: normalizeEpochMs(askCache.activeRun?.startedAt),
+        startedAt: resolvedStartedAtMs,
       };
     }
     try {

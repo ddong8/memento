@@ -102,6 +102,22 @@ export default function ActiveRunsMonitor() {
     return () => clearInterval(timer);
   }, [hasActiveRuns, hasVisibleNotifications]);
 
+  // Brief local guard so a run that just ended locally doesn't flash back to "running" during a poll race,
+  // while never suppressing a genuinely newer run (started_at after finishedAtMs) or an explicit start push.
+  const sanitizeRuns = useCallback((data: AskRunSummary[]) => {
+    const nowTs = Date.now();
+    return data.map((r) => {
+      const finishedAtMs = locallyFinishedMapRef.current.get(r.conversation_id);
+      if (!finishedAtMs) return r;
+      const runStartMs = r.started_at ? r.started_at * 1000 : 0;
+      if ((!r.done && runStartMs > finishedAtMs - 2000) || nowTs - finishedAtMs >= 8_000) {
+        locallyFinishedMapRef.current.delete(r.conversation_id);
+        return r;
+      }
+      return { ...r, done: true, finished_at: r.finished_at || finishedAtMs / 1000 };
+    });
+  }, []);
+
   // Poll server for active and recently finished runs
   const loadRuns = useCallback(async () => {
     try {
@@ -109,14 +125,7 @@ export default function ActiveRunsMonitor() {
       const data = await api.listAskRuns(20);
       if (!Array.isArray(data)) return;
 
-      const nowTs = Date.now();
-      const sanitizedData = data.map((r) => {
-        const finishedAtMs = locallyFinishedMapRef.current.get(r.conversation_id);
-        if (finishedAtMs && nowTs - finishedAtMs < 60_000) {
-          return { ...r, done: true, finished_at: r.finished_at || finishedAtMs / 1000 };
-        }
-        return r;
-      });
+      const sanitizedData = sanitizeRuns(data);
 
       const currentActiveIds = new Set<string>();
       sanitizedData.forEach((r) => {
@@ -167,7 +176,7 @@ export default function ActiveRunsMonitor() {
     } catch {
       // Ignore network errors during polling
     }
-  }, [isWatching]);
+  }, [isWatching, sanitizeRuns]);
 
   // One request at a time: what asks for one meanwhile (a push, the poll, the page coming back) gets
   // one more after it, not one each
@@ -274,7 +283,13 @@ export default function ActiveRunsMonitor() {
       if (pending) clearTimeout(pending);
       pending = setTimeout(() => void fetchRuns(), 150);
     };
-    const offEvent = onLiveEvent("ask_run", refresh);
+    const offEvent = onLiveEvent("ask_run", (e) => {
+      const d = e.data as { conversation_id?: string; done?: boolean } | undefined;
+      if (d?.conversation_id && d.done === false) {
+        locallyFinishedMapRef.current.delete(d.conversation_id);
+      }
+      refresh();
+    });
     // A run this tab hasn't listed yet keeps sending steps (or one it marked finished, whose server
     // side is still winding down): fetch for it once every 5 s, not on each step
     const unlistedFetchedAt = new Map<string, number>();
@@ -343,14 +358,14 @@ export default function ActiveRunsMonitor() {
   useEffect(() => {
     if (!token || typeof document === "undefined") return;
 
-    const syncAfterResume = async (fromVisibilityChange: boolean) => {
+    const syncAfterResume = async (fromVisibilityChange: boolean, force = false) => {
       if (document.visibilityState === "hidden") {
         lastHiddenAtRef.current = Date.now();
         return;
       }
       // Coming back fires visibilitychange, focus and the app's own wake events, on a phone spread over
-      // a second or more: one sync, unless it couldn't reach the server
-      if (resumeSyncingRef.current || Date.now() - lastResumeSyncAtRef.current < 3000) return;
+      // a second or more: one sync, unless it couldn't reach the server or caller forced a route-return sync
+      if (resumeSyncingRef.current || (!force && Date.now() - lastResumeSyncAtRef.current < 3000)) return;
       lastResumeSyncAtRef.current = Date.now();
       const hiddenSince =
         lastHiddenAtRef.current > 0
@@ -373,15 +388,29 @@ export default function ActiveRunsMonitor() {
       }
       try {
         if (!Array.isArray(recent)) return;
-        setRuns(recent);
-        const finishedWhileHidden = recent.find((r) => {
+        const sanitizedRecent = sanitizeRuns(recent);
+        const prevActiveIds = activeIdsRef.current;
+        const nextActiveIds = new Set<string>();
+        sanitizedRecent.forEach((r) => {
+          if (!r.done) nextActiveIds.add(r.conversation_id);
+        });
+        activeIdsRef.current = nextActiveIds;
+        setRuns(sanitizedRecent);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("memento_active_runs_update", {
+              detail: { conversation_ids: Array.from(nextActiveIds) },
+            })
+          );
+        }
+        const finishedWhileHidden = sanitizedRecent.find((r) => {
           if (!r.done || r.cancelled || !r.conversation_id) return false;
           if (seenFinishedWhileVisibleRef.current.has(r.conversation_id)) return false;
           const finMs = (r.finished_at || 0) * 1000;
           const key = `${r.conversation_id}:${Math.round(r.finished_at || 0)}`;
           if (autoJumpedKeysRef.current.has(key)) return false;
           if (hiddenSince > 0 && finMs >= hiddenSince - 5000) return true;
-          if (activeIdsRef.current.has(r.conversation_id)) return true;
+          if (prevActiveIds.has(r.conversation_id)) return true;
           return false;
         });
         if (finishedWhileHidden) {
@@ -421,8 +450,12 @@ export default function ActiveRunsMonitor() {
       }
     };
 
-    const onWake = () => {
-      void syncAfterResume(true);
+    const onWake = (e: Event) => {
+      const force =
+        typeof CustomEvent !== "undefined" && e instanceof CustomEvent
+          ? Boolean((e.detail as { force?: boolean } | undefined)?.force)
+          : false;
+      void syncAfterResume(true, force);
     };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -437,7 +470,7 @@ export default function ActiveRunsMonitor() {
       window.removeEventListener("memento_app_active", onWake);
       window.removeEventListener("memento_wake_stream", onWake);
     };
-  }, [token]);
+  }, [token, sanitizeRuns]);
 
   const activeRuns = runs.filter((r) => !r.done);
   // Only runs seen finishing while this page was open (they get the 6 s dismiss timer); runs that had

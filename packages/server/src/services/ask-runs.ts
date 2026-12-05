@@ -33,7 +33,11 @@ const RETAIN_AFTER_DONE_S = 600;
 const HANDOVER_TTL_S = 900;
 /** How often each replica looks for runs handed over that nobody took (a missed announcement) */
 const ADOPT_SWEEP_MS = 15_000;
-const IDLE_HEARTBEAT_MS = 15_000;
+/** Match Python's KEEPALIVE_SECONDS (8 s) so the web 15 s / 16 s silent-socket watchdog never trips on healthy quiet runs. */
+const IDLE_HEARTBEAT_MS = 8_000;
+/** Renew K_CUR / K_USER / K_REQ at least this often while frames flow (and on every stall check) so >30 min runs never lose cross-replica lookup. */
+const INDEX_REFRESH_MS = 30_000;
+const LOST_MESSAGE = "运行这次回答的服务实例已退出，回答中断；设备上的任务完成后结果会自动保存到对话";
 /** A run that hasn't sent even a ping for this long is stuck (one waiting on a device pings every 15 s): it is ended.
  * The Python server did this (ask_runs.STALL_SECONDS); without it a hung run stayed "running" for good, its stop
  * button and Dynamic Island with it (2026-12-04). */
@@ -165,6 +169,8 @@ export class AskRun {
   /** Its claim on the conversation (`<replica>/<run id>`), released at its end; empty when it holds none. */
   claimValue = "";
   private lastStepEventMs = 0;
+  private lastIndexRefreshMs = 0;
+  private frameBase = 0;
   private stallTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -181,6 +187,12 @@ export class AskRun {
       model?: string | null;
       deviceName?: string | null;
       images?: string[];
+      startedAt?: number;
+      stepCount?: number;
+      currentStep?: string;
+      stepType?: string;
+      lastToolName?: string | null;
+      frameOffset?: number;
       resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
     },
   ) {
@@ -194,8 +206,13 @@ export class AskRun {
     this.model = opts.model ?? null;
     this.deviceName = opts.deviceName ?? null;
     this.images = opts.images ?? [];
-    this.startedAt = nowSec();
-    this.lastActiveAt = this.startedAt;
+    this.startedAt = typeof opts.startedAt === "number" && Number.isFinite(opts.startedAt) && opts.startedAt > 0 ? opts.startedAt : nowSec();
+    this.lastActiveAt = nowSec();
+    if (typeof opts.stepCount === "number" && opts.stepCount > 0) this.stepCount = opts.stepCount;
+    if (opts.currentStep) this.currentStep = opts.currentStep;
+    if (opts.stepType) this.stepType = opts.stepType;
+    if (opts.lastToolName !== undefined) this.lastToolName = opts.lastToolName;
+    this.frameBase = Math.max(0, Math.floor(opts.frameOffset ?? 0));
     this.resumeSpec = opts.resume ?? null;
     if (opts.resume?.checkpoint) this.checkpoint = { ...opts.resume.checkpoint };
     this.donePromise = new Promise((res) => {
@@ -205,6 +222,19 @@ export class AskRun {
 
   get done(): boolean {
     return this.status !== "running";
+  }
+
+  /** Monotonic 1-based sequence number of the last emitted frame (or frameBase before any local frame). */
+  get nextFrameSeq(): number {
+    return this.frameBase + this.frames.length;
+  }
+
+  get currentStepCount(): number {
+    return this.stepCount;
+  }
+
+  get currentToolName(): string | null {
+    return this.lastToolName;
   }
 
   summary(): RunSummary {
@@ -232,7 +262,7 @@ export class AskRun {
       step_type: this.stepType,
       tool_name: this.lastToolName,
       step_count: this.stepCount,
-      events: this.frames.length,
+      events: this.nextFrameSeq,
     };
   }
 
@@ -262,12 +292,12 @@ export class AskRun {
 
   private pushFrame(frame: string): void {
     this.lastActiveAt = nowSec();
-    const idx = this.frames.length;
-    if (this.frames.length < MAX_FRAMES) {
-      this.frames.push(frame);
-    } else {
-      this.frames[this.frames.length - 1] = frame;
+    if (this.frames.length >= MAX_FRAMES) {
+      this.frames.shift();
+      this.frameBase++;
     }
+    this.frames.push(frame);
+    const seq = this.frameBase + this.frames.length;
     const before = `${this.stepType}|${this.currentStep}`;
     this.inspectFrame(frame);
     const nowMs = Date.now();
@@ -275,7 +305,7 @@ export class AskRun {
       this.lastStepEventMs = nowMs;
       publishStep(this);
     }
-    this.mirrorFrame(idx, frame);
+    this.mirrorFrame(seq, frame);
     this.notifyWaiters();
   }
 
@@ -397,6 +427,8 @@ export class AskRun {
   private mirrorMeta(): void {
     const summaryJson = JSON.stringify(this.summary());
     const ttl = this.done ? RETAIN_AFTER_DONE_S : MIRROR_TTL_S;
+    const isCurrentLocal = this.registry.getLocalForConv(this.conversationId) === this;
+    if (this.status === "running") this.lastIndexRefreshMs = Date.now();
     cluster.write(async (r) => {
       const pipe = r.pipeline();
       pipe.hset(K_META + this.runId, {
@@ -408,8 +440,34 @@ export class AskRun {
         summary: summaryJson,
       });
       pipe.expire(K_META + this.runId, ttl);
+      // Keep the user index alive for both active and recently-finished runs without shrinking TTL of sibling runs.
+      pipe.zadd(K_USER + this.userId, String(this.startedAt), this.runId);
+      pipe.expire(K_USER + this.userId, MIRROR_TTL_S);
       if (this.status === "running") {
-        pipe.set(K_CUR + this.conversationId, this.runId, "EX", MIRROR_TTL_S);
+        if (isCurrentLocal) pipe.set(K_CUR + this.conversationId, this.runId, "EX", MIRROR_TTL_S);
+        if (this.requestId) pipe.set(`${K_REQ}${this.userId}:${this.requestId}`, this.runId, "EX", MIRROR_TTL_S);
+      } else if (this.status !== "handed_over" && isCurrentLocal) {
+        // Keep finished summary discoverable across replicas for RETAIN_AFTER_DONE_S instead of flashing 404.
+        pipe.set(K_CUR + this.conversationId, this.runId, "EX", RETAIN_AFTER_DONE_S);
+      }
+      await pipe.exec();
+    });
+  }
+
+  private mirrorFrame(seq: number, frame: string): void {
+    const summaryJson = JSON.stringify(this.summary());
+    const nowMs = Date.now();
+    const shouldRefreshIndex = this.status === "running" && nowMs - this.lastIndexRefreshMs >= INDEX_REFRESH_MS;
+    if (shouldRefreshIndex) this.lastIndexRefreshMs = nowMs;
+    const isCurrentLocal = shouldRefreshIndex && this.registry.getLocalForConv(this.conversationId) === this;
+    cluster.write(async (r) => {
+      const pipe = r.pipeline();
+      pipe.xadd(K_FRAMES + this.runId, "MAXLEN", "~", String(MAX_FRAMES), `0-${seq}`, "f", frame);
+      pipe.hset(K_META + this.runId, { pod: cluster.podId, summary: summaryJson, active_at: String(this.lastActiveAt) });
+      pipe.expire(K_META + this.runId, MIRROR_TTL_S);
+      pipe.expire(K_FRAMES + this.runId, MIRROR_TTL_S);
+      if (shouldRefreshIndex) {
+        if (isCurrentLocal) pipe.set(K_CUR + this.conversationId, this.runId, "EX", MIRROR_TTL_S);
         pipe.zadd(K_USER + this.userId, String(this.startedAt), this.runId);
         pipe.expire(K_USER + this.userId, MIRROR_TTL_S);
         if (this.requestId) pipe.set(`${K_REQ}${this.userId}:${this.requestId}`, this.runId, "EX", MIRROR_TTL_S);
@@ -418,14 +476,28 @@ export class AskRun {
     });
   }
 
-  private mirrorFrame(idx: number, frame: string): void {
+  /** Renew all cross-replica lookup keys while a run is still alive (even if quiet past 30 min). */
+  refreshMirrorIndexes(): void {
+    if (this.status !== "running") return;
+    this.lastIndexRefreshMs = Date.now();
     const summaryJson = JSON.stringify(this.summary());
+    const isCurrentLocal = this.registry.getLocalForConv(this.conversationId) === this;
     cluster.write(async (r) => {
       const pipe = r.pipeline();
-      pipe.xadd(K_FRAMES + this.runId, "MAXLEN", "~", String(MAX_FRAMES), `0-${idx + 1}`, "f", frame);
-      pipe.hset(K_META + this.runId, { summary: summaryJson, active_at: String(this.lastActiveAt) });
+      pipe.hset(K_META + this.runId, {
+        conv: this.conversationId,
+        user_id: this.userId,
+        pod: cluster.podId,
+        request_id: this.requestId || "",
+        active_at: String(this.lastActiveAt),
+        summary: summaryJson,
+      });
       pipe.expire(K_META + this.runId, MIRROR_TTL_S);
       pipe.expire(K_FRAMES + this.runId, MIRROR_TTL_S);
+      if (isCurrentLocal) pipe.set(K_CUR + this.conversationId, this.runId, "EX", MIRROR_TTL_S);
+      pipe.zadd(K_USER + this.userId, String(this.startedAt), this.runId);
+      pipe.expire(K_USER + this.userId, MIRROR_TTL_S);
+      if (this.requestId) pipe.set(`${K_REQ}${this.userId}:${this.requestId}`, this.runId, "EX", MIRROR_TTL_S);
       await pipe.exec();
     });
   }
@@ -536,7 +608,13 @@ export class AskRun {
 
   /** Ends a run silent past STALL_SECONDS: failed, said so to its readers, and the generator told to stop. */
   checkStall(nowS = nowSec()): boolean {
-    if (this.done || nowS - this.lastActiveAt <= STALL_SECONDS) return false;
+    if (this.done) return false;
+    if (nowS - this.lastActiveAt <= STALL_SECONDS) {
+      if (Date.now() - this.lastIndexRefreshMs >= INDEX_REFRESH_MS) {
+        this.refreshMirrorIndexes();
+      }
+      return false;
+    }
     this.status = "error";
     this.error = STALLED;
     this.pushFrame(`data: ${JSON.stringify({ type: "error", message: STALLED })}\n\n`);
@@ -564,35 +642,69 @@ export class AskRun {
   }
 
   async *stream(fromIndex = 0, signal?: AbortSignal): AsyncGenerator<string, void, void> {
-    let idx = Math.max(0, fromIndex);
+    let seq = Math.max(0, Math.floor(fromIndex));
+    // Adopted or ring-trimmed runs keep older frames in Redis Stream: replay those first when a reader starts before frameBase.
+    if (seq < this.frameBase && cluster.redis) {
+      try {
+        const entries = (await cluster.redis.xrange(K_FRAMES + this.runId, `0-${seq + 1}`, `0-${this.frameBase}`)) as
+          | [string, string[]][]
+          | null;
+        if (entries) {
+          for (const [id, kv] of entries) {
+            if (signal?.aborted) return;
+            const parsed = /^0-(\d+)$/.exec(id);
+            const entrySeq = parsed ? Number(parsed[1]) : seq + 1;
+            for (let i = 0; i < kv.length; i += 2) {
+              if (kv[i] === "f" && kv[i + 1]) {
+                const raw = kv[i + 1]!;
+                seq = Math.max(seq, entrySeq);
+                yield raw.startsWith("id: ") ? raw : `id: ${entrySeq}\n${raw}`;
+              }
+            }
+          }
+        }
+      } catch {
+        /* ignore Redis replay failure; proceed with local frames */
+      }
+      if (seq < this.frameBase) seq = this.frameBase;
+    }
     while (true) {
       if (signal?.aborted) return;
-      while (idx < this.frames.length) {
-        yield this.frames[idx]!;
-        idx++;
+      while (seq < this.frameBase + this.frames.length) {
+        const localIdx = seq - this.frameBase;
+        if (localIdx < 0) {
+          seq = this.frameBase;
+          continue;
+        }
+        const raw = this.frames[localIdx]!;
+        seq++;
+        yield raw.startsWith("id: ") ? raw : `id: ${seq}\n${raw}`;
       }
       if (this.done) return;
-      const before = this.frames.length;
+      const before = this.frameBase + this.frames.length;
       await this.waitForUpdate(IDLE_HEARTBEAT_MS);
       if (signal?.aborted) return;
-      if (this.frames.length === before && !this.done) {
+      if (this.frameBase + this.frames.length === before && !this.done) {
         yield ": heartbeat\n\n";
       }
     }
   }
 }
 
+type RemoteRunState = "running" | "handing_over" | "lost";
+
 export class RemoteRun {
   readonly runId: string;
   readonly conversationId: string;
   readonly userId: string;
   readonly requestId: string | null;
-  readonly podId: string;
+  podId: string;
   readonly activeAt: number;
   lost = false;
   private readonly summaryData: RunSummary;
+  private readonly checkState?: (remote: RemoteRun) => Promise<RemoteRunState>;
 
-  constructor(runId: string, meta: Record<string, string>) {
+  constructor(runId: string, meta: Record<string, string>, checkState?: (remote: RemoteRun) => Promise<RemoteRunState>) {
     this.runId = runId;
     this.summaryData = JSON.parse(meta.summary || "{}") as RunSummary;
     this.conversationId = meta.conv || this.summaryData.conversation_id || "";
@@ -600,6 +712,7 @@ export class RemoteRun {
     this.requestId = meta.request_id || null;
     this.podId = meta.pod || "";
     this.activeAt = Number(meta.active_at || this.summaryData.started_at || 0);
+    this.checkState = checkState;
   }
 
   get startedAt(): number {
@@ -656,16 +769,26 @@ export class RemoteRun {
           | null;
         if (!res || !res.length) {
           idleLoops++;
-          const metaSummary = await r.hget(K_META + this.runId, "summary");
-          if (metaSummary) {
+          const meta = await r.hgetall(K_META + this.runId);
+          if (meta && meta.pod) this.podId = meta.pod;
+          if (meta && meta.summary) {
             try {
-              const m = JSON.parse(metaSummary) as RunSummary;
+              const m = JSON.parse(meta.summary) as RunSummary;
               if (m.done) return;
             } catch {
               /* ignore */
             }
           } else if (idleLoops >= 3) {
             return;
+          }
+          if (this.checkState) {
+            const state = await this.checkState(this).catch(() => "running" as const);
+            if (state === "lost") {
+              this.markLost();
+              yield `data: ${JSON.stringify({ type: "error", message: LOST_MESSAGE })}\n\n`;
+              yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
+              return;
+            }
           }
           yield ": keepalive\n\n";
           continue;
@@ -769,18 +892,49 @@ export class AskRunRegistry {
     return cluster.alive(remote.podId, 800).catch(() => false);
   }
 
+  private createRemoteRun(runId: string, meta: Record<string, string>): RemoteRun {
+    return new RemoteRun(runId, meta, async (remote) => {
+      if (await this.isRemoteAlive(remote)) return "running";
+      const r = cluster.redis;
+      if (r && (await r.exists(K_HANDOVER + remote.runId).catch(() => 0))) return "handing_over";
+      return "lost";
+    });
+  }
+
+  private async resolveRemoteRunId(convId: string): Promise<string | null> {
+    const r = cluster.redis;
+    if (!r) return null;
+    try {
+      const curId = await r.get(K_CUR + convId);
+      if (curId) return curId;
+      // Fallback to the live cluster claim (<pod>/<runId>) when K_CUR expired on a long (>30 min) run or was evicted.
+      const holder = await cluster.owner(`${CLAIM_PREFIX}${convId}`).catch(() => null);
+      if (holder) {
+        const slash = holder.indexOf("/");
+        const runId = slash >= 0 ? holder.slice(slash + 1) : "";
+        if (runId) return runId;
+      }
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
+
   private async readRemoteMeta(runId: string): Promise<RemoteRun | null> {
     const r = cluster.redis;
     if (!r) return null;
     try {
       const meta = await r.hgetall(K_META + runId);
       if (!meta || !meta.summary || !meta.user_id) return null;
-      const remote = new RemoteRun(runId, meta);
+      const remote = this.createRemoteRun(runId, meta);
       if (!remote.done && !(await this.isRemoteAlive(remote))) {
         // Its replica is gone at a release and the run waits to be adopted: not lost (it was marked failed and
         // finished here, until a replica took it a few seconds later)
         if (await r.exists(K_HANDOVER + runId)) remote.markHandingOver();
         else remote.markLost();
+      } else if (!remote.done && remote.conversationId) {
+        // Self-heal K_CUR if we discovered this live run via the cluster claim fallback.
+        void r.set(K_CUR + remote.conversationId, remote.runId, "EX", MIRROR_TTL_S, "NX").catch(() => {});
       }
       return remote;
     } catch {
@@ -815,7 +969,7 @@ export class AskRunRegistry {
     // Check cross-replica active run
     if (cluster.available && cluster.redis) {
       try {
-        const curId = await cluster.redis.get(K_CUR + convId);
+        const curId = await this.resolveRemoteRunId(convId);
         if (curId && !this.byId.has(curId)) {
           const remote = await this.readRemoteMeta(curId);
           if (remote && !remote.done) throw new RunConflict();
@@ -898,7 +1052,7 @@ export class AskRunRegistry {
     const r = cluster.redis;
     if (r) {
       try {
-        const curId = await r.get(K_CUR + convId);
+        const curId = await this.resolveRemoteRunId(convId);
         // A run this replica handed over is the adopting replica's now, under the same id
         if (curId && (curId !== local?.runId || local.status === "handed_over")) {
           const remote = await this.readRemoteMeta(curId);
@@ -933,11 +1087,13 @@ export class AskRunRegistry {
               expired.push(id);
               continue;
             }
-            if (byIdMap.has(id)) continue;
+            const existingLocal = byIdMap.get(id);
+            if (existingLocal && (!(existingLocal instanceof AskRun) || existingLocal.status !== "handed_over")) continue;
             try {
-              const remote = new RemoteRun(id, rec);
+              const remote = this.createRemoteRun(id, rec);
               if (!remote.done && !(await this.isRemoteAlive(remote))) {
-                remote.markLost();
+                if (await r.exists(K_HANDOVER + id)) remote.markHandingOver();
+                else remote.markLost();
               }
               byIdMap.set(id, remote);
             } catch {
@@ -960,8 +1116,9 @@ export class AskRunRegistry {
     }
     const out: RunSummary[] = [];
     for (const item of newest.values()) {
-      if (onlyActive && item.done) continue;
-      out.push(item.summary());
+      const sum = item.summary();
+      if (onlyActive && sum.done) continue;
+      out.push(sum);
     }
     return out.sort((a, b) => a.started_at - b.started_at);
   }
@@ -1016,7 +1173,7 @@ export class AskRunRegistry {
       try {
         let rid = runIdOrConvId;
         if (resolvedConvId) {
-          const cur = await r.get(K_CUR + resolvedConvId);
+          const cur = await this.resolveRemoteRunId(resolvedConvId);
           if (cur) rid = cur;
         }
         const remote = await this.readRemoteMeta(rid);
@@ -1077,18 +1234,33 @@ export class AskRunRegistry {
           run_id: run.runId,
           conversation_id: run.conversationId,
           user_id: run.userId,
+          request_id: run.requestId,
           question: run.question,
           title: run.title,
           execution_mode: run.executionMode,
           model: run.model,
           device_name: run.deviceName,
           images: run.images,
+          started_at: run.startedAt,
+          step_count: run.currentStepCount,
+          current_step: run.currentStep,
+          step_type: run.stepType,
+          last_tool_name: run.currentToolName,
+          frame_offset: run.nextFrameSeq,
           kind: run.resumeSpec.kind,
           kwargs: run.resumeSpec.kwargs,
           checkpoint: run.checkpoint,
         };
         await r.set(K_HANDOVER + run.runId, JSON.stringify(payload), "EX", HANDOVER_TTL_S).catch(() => {});
         await r.sadd(K_HANDOVERS, run.runId).catch(() => {});
+        // Keep mirror & lookup keys alive across handover so non-owning replicas never see 404 or missing list items.
+        const pipe = r.pipeline();
+        pipe.expire(K_META + run.runId, MIRROR_TTL_S);
+        pipe.expire(K_FRAMES + run.runId, MIRROR_TTL_S);
+        pipe.set(K_CUR + run.conversationId, run.runId, "EX", MIRROR_TTL_S);
+        pipe.zadd(K_USER + run.userId, String(run.startedAt), run.runId);
+        pipe.expire(K_USER + run.userId, MIRROR_TTL_S);
+        await pipe.exec().catch(() => {});
         cluster.publish(CH_HANDOVER, { run_id: run.runId });
       } else if (run.resumeSpec) {
         // No other replica to hand it to (one instance, standalone): still only let go. The device finishes the
@@ -1132,12 +1304,19 @@ export class AskRunRegistry {
         run_id: string;
         conversation_id: string;
         user_id: string;
+        request_id?: string | null;
         question: string;
         title?: string | null;
         execution_mode?: string | null;
         model?: string | null;
         device_name?: string | null;
         images?: string[];
+        started_at?: number;
+        step_count?: number;
+        current_step?: string;
+        step_type?: string;
+        last_tool_name?: string | null;
+        frame_offset?: number;
         kind: string;
         kwargs: Record<string, unknown>;
         checkpoint?: Record<string, unknown>;
@@ -1147,6 +1326,24 @@ export class AskRunRegistry {
       const [user] = await this.depsRef.db.select().from(users).where(eq(users.id, h.user_id)).limit(1);
       if (!user) return false;
 
+      // Determine the current Redis stream top sequence & fallback summary so post-handover XADD IDs strictly follow
+      // pre-handover frames and preserve elapsed time/progress even when adopting from an older replica build.
+      let redisLastSeq = 0;
+      let prevSummary: Partial<RunSummary> | null = null;
+      try {
+        const [lastEntries, prevSummaryRaw] = await Promise.all([
+          r.xrevrange(K_FRAMES + runId, "+", "-", "COUNT", 1) as Promise<[string, string[]][] | null>,
+          r.hget(K_META + runId, "summary"),
+        ]);
+        const topId = lastEntries?.[0]?.[0] ?? "";
+        const m = /^0-(\d+)$/.exec(topId);
+        if (m) redisLastSeq = Number(m[1]);
+        if (prevSummaryRaw) prevSummary = JSON.parse(prevSummaryRaw) as Partial<RunSummary>;
+      } catch {
+        /* ignore */
+      }
+      const frameOffset = Math.max(Math.floor(h.frame_offset ?? 0), redisLastSeq);
+
       await r.del(K_HANDOVER + runId);
       await r.srem(K_HANDOVERS, runId);
 
@@ -1155,12 +1352,19 @@ export class AskRunRegistry {
         runId: h.run_id,
         conversationId: h.conversation_id,
         userId: h.user_id,
+        requestId: h.request_id,
         question: h.question,
-        title: h.title,
-        executionMode: h.execution_mode,
-        model: h.model,
-        deviceName: h.device_name,
+        title: h.title ?? prevSummary?.title,
+        executionMode: h.execution_mode ?? prevSummary?.execution_mode,
+        model: h.model ?? prevSummary?.model,
+        deviceName: h.device_name ?? prevSummary?.device_name,
         images: h.images,
+        startedAt: h.started_at ?? prevSummary?.started_at,
+        stepCount: h.step_count ?? prevSummary?.step_count,
+        currentStep: h.current_step ?? prevSummary?.current_step,
+        stepType: h.step_type ?? prevSummary?.step_type,
+        lastToolName: h.last_tool_name !== undefined ? h.last_tool_name : prevSummary?.tool_name,
+        frameOffset,
         resume: { kind: h.kind, kwargs: h.kwargs, checkpoint: h.checkpoint },
       });
       // The claim moves with the run: the old replica's is replaced (its heartbeat then lets go of it)
@@ -1168,6 +1372,7 @@ export class AskRunRegistry {
       await cluster.own(`${CLAIM_PREFIX}${run.conversationId}`, OWN_TTL, run.claimValue).catch(() => {});
       this.byId.set(run.runId, run);
       this.byConv.set(run.conversationId, run);
+      if (run.requestId) this.byReq.set(run.requestId, run);
       run.start(factory, user);
       return true;
     } catch {

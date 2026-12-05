@@ -8,7 +8,12 @@ import { addUser, setupApp, TEST_DB } from "./helpers";
 // missing in the TS port: a hung run kept its stop button and Dynamic Island "running" for good), and background
 // work is said as such, never "完成" (2026-12-04).
 const frame = (p: Record<string, unknown>) => `data: ${JSON.stringify(p)}\n\n`;
-const types = (frames: string[]) => frames.filter((f) => f.startsWith("data: ")).map((f) => (JSON.parse(f.slice(6)) as { type: string }).type);
+const dataLine = (f: string) => f.split("\n").find((l) => l.startsWith("data: "));
+const types = (frames: string[]) =>
+  frames
+    .map(dataLine)
+    .filter((l): l is string => Boolean(l))
+    .map((l) => (JSON.parse(l.slice(6)) as { type: string }).type);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const gate = () => {
   let open!: () => void;
@@ -68,7 +73,11 @@ describe.skipIf(!TEST_DB)("ask runs (against Postgres for the user row)", () => 
     };
     const run = await reg.start(deps, conv(), user, "q", factory);
     await run.waitDone(2000);
-    expect(types(await collect(run.stream(1)))).toEqual(["delta", "delta"]);
+    const all = await collect(run.stream(0));
+    expect(all.map((f) => f.split("\n")[0])).toEqual(["id: 1", "id: 2", "id: 3"]);
+    const resumed = await collect(run.stream(1));
+    expect(resumed.map((f) => f.split("\n")[0])).toEqual(["id: 2", "id: 3"]);
+    expect(types(resumed)).toEqual(["delta", "delta"]);
   });
 
   it("one run per conversation; the same request attaches to it", async () => {

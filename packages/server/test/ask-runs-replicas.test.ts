@@ -136,8 +136,14 @@ describe.skipIf(!TEST_DB || !REDIS)("ask runs across two replicas (real Redis an
     const waiting = await reg.getForConversation(convB);
     expect(waiting?.summary()).toMatchObject({ done: false, failed: false });
     expect(waiting?.summary().current_step).toContain("交给新的服务副本");
+    // listForUser (used by /api/ask/runs and /api/ask/runs/active) must ALSO keep a handing-over run active instead of marking it lost
+    await r.zadd(`${PREFIX}askrun-user:${user.id}`, String(now), runId);
+    const listedDuringHandover = await reg.listForUser(user.id, true);
+    expect(listedDuringHandover.find((x) => x.conversation_id === convB)).toMatchObject({ done: false, failed: false });
+    expect(listedDuringHandover.find((x) => x.conversation_id === convB)?.current_step).toContain("交给新的服务副本");
     await r.del(`${PREFIX}askrun-handover:${runId}`); // no handover waiting: its replica died, it's over
     expect((await reg.getForConversation(convB))?.summary()).toMatchObject({ done: true, failed: true });
+    await r.zrem(`${PREFIX}askrun-user:${user.id}`, runId);
   });
 
   // The claim on the conversation (ask_runs.py CLAIM) was lost in the move to TypeScript: every look from the other
@@ -230,5 +236,124 @@ describe.skipIf(!TEST_DB || !REDIS)("ask runs across two replicas (real Redis an
     await reading;
     expect(Date.now() - t1).toBeLessThan(1000);
     await r.del(`${PREFIX}askrun:${convId}`);
+  });
+
+  it("a long (>30 min) run whose K_CUR/K_USER expired is still found via its live claim and renews indexes on refresh", async () => {
+    const r = cluster.redis!;
+
+    // 1) Remote replica's run: K_CUR expired after 30 min, but the cluster claim (renewed every 20s) + K_META are still alive
+    const convRemote = crypto.randomUUID();
+    const runId = await runOnB(convRemote);
+    await r.set(`${PREFIX}askrun:${convRemote}`, `${podB.podId}/${runId}`, "EX", 60);
+    await r.del(`${PREFIX}askrun-cur:${convRemote}`);
+
+    // Fallback to claim finds the run (no 404!), blocks duplicate start, and self-heals K_CUR
+    const found = await reg.getForConversation(convRemote);
+    expect(found?.runId).toBe(runId);
+    expect(found?.done).toBe(false);
+    await new Promise((res) => setTimeout(res, 50));
+    expect(await r.get(`${PREFIX}askrun-cur:${convRemote}`)).toBe(runId);
+    const conflictOutcome = await reg.start(deps, convRemote, user, "dup", async function* () {}).then(
+      () => "started",
+      (e: unknown) => (e instanceof RunConflict ? "conflict" : String(e)),
+    );
+    expect(conflictOutcome).toBe("conflict");
+    await r.del(`${PREFIX}askrun:${convRemote}`, `${PREFIX}askrun-cur:${convRemote}`, `${PREFIX}askrun-meta:${runId}`);
+
+    // 2) Local run: even if K_CUR & K_USER expired/evicted mid-run, refreshMirrorIndexes() restores both
+    const convLocal = crypto.randomUUID();
+    let release!: () => void;
+    const held = new Promise<void>((res) => (release = res));
+    const local = await reg.start(deps, convLocal, user, "超长任务", async function* () {
+      yield `data: ${JSON.stringify({ type: "task_progress", status: "running" })}\n\n`;
+      await held;
+      yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
+    });
+    await cluster.flush();
+    await r.del(`${PREFIX}askrun-cur:${convLocal}`, `${PREFIX}askrun-user:${user.id}`);
+    expect(await r.get(`${PREFIX}askrun-cur:${convLocal}`)).toBeNull();
+
+    local.refreshMirrorIndexes();
+    await cluster.flush();
+    expect(await r.get(`${PREFIX}askrun-cur:${convLocal}`)).toBe(local.runId);
+    expect(await r.zscore(`${PREFIX}askrun-user:${user.id}`, local.runId)).not.toBeNull();
+
+    release();
+    await local.waitDone(3000);
+  });
+
+  it("an adopted run preserves original started_at and continues Redis stream frame IDs without XADD collision", async () => {
+    const r = cluster.redis!;
+    const convId = crypto.randomUUID();
+    const runId = crypto.randomUUID().replaceAll("-", "");
+    const origStartedAt = Math.floor(Date.now() / 1000) - 600;
+
+    // Seed pre-handover frames 0-1, 0-2 and meta from the draining old replica
+    await r.xadd(`${PREFIX}askrun-frames:${runId}`, "0-1", "f", `data: ${JSON.stringify({ type: "delta", text: "before-1" })}\n\n`);
+    await r.xadd(`${PREFIX}askrun-frames:${runId}`, "0-2", "f", `data: ${JSON.stringify({ type: "delta", text: "before-2" })}\n\n`);
+    await r.hset(`${PREFIX}askrun-meta:${runId}`, {
+      conv: convId,
+      user_id: user.id,
+      pod: "old-replica",
+      request_id: "",
+      active_at: String(origStartedAt + 590),
+      summary: JSON.stringify({
+        conversation_id: convId,
+        title: "接手测试",
+        question: "接手测试",
+        images: [],
+        started_at: origStartedAt,
+        finished_at: null,
+        elapsed_seconds: 590,
+        done: false,
+        cancelled: false,
+        failed: false,
+        current_step: "调用工具: Bash",
+        step_type: "tool",
+        tool_name: "Bash",
+        step_count: 7,
+        events: 2,
+      }),
+    });
+    // Omit frame_offset & started_at on purpose to verify backwards-compatible fallback from Redis stream & meta too
+    await r.set(
+      `${PREFIX}askrun-handover:${runId}`,
+      JSON.stringify({ run_id: runId, conversation_id: convId, user_id: user.id, question: "接手测试", kind: "test_adopt_seq", kwargs: { conv_id: convId }, checkpoint: {} }),
+      "EX",
+      900,
+    );
+    await r.sadd(`${PREFIX}askrun-handovers`, runId);
+
+    reg.resumers["test_adopt_seq"] = () => async function* () {
+      yield `data: ${JSON.stringify({ type: "delta", text: "after-3" })}\n\n`;
+      yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
+    };
+
+    const adopted = await reg.tryAdopt(runId);
+    expect(adopted).toBe(true);
+    const local = reg.getLocal(runId);
+    expect(local).not.toBeNull();
+    expect(local!.startedAt).toBe(origStartedAt);
+    expect(local!.currentStepCount).toBe(7);
+    await local!.waitDone(3000);
+    await cluster.flush();
+
+    // Redis stream must contain 0-1, 0-2, 0-3, 0-4 (no XADD ID collision!) plus end marker
+    const entries = (await r.xrange(`${PREFIX}askrun-frames:${runId}`, "-", "+")) as [string, string[]][];
+    const dataIds = entries.filter(([, kv]) => kv[0] === "f").map(([id]) => id);
+    expect(dataIds).toEqual(["0-1", "0-2", "0-3", "0-4"]);
+
+    // Local stream(0) replays pre-handover frames from Redis followed by post-handover local frames in exact ID order
+    const replayed: string[] = [];
+    for await (const f of local!.stream(0)) {
+      if (!f.startsWith(":")) replayed.push(f);
+    }
+    expect(replayed.map((f) => f.split("\n")[0])).toEqual(["id: 1", "id: 2", "id: 3", "id: 4"]);
+    expect(replayed.map((f) => (JSON.parse(f.split("\n")[1]!.slice(6)) as { text?: string; type: string }).text ?? "done")).toEqual([
+      "before-1",
+      "before-2",
+      "after-3",
+      "done",
+    ]);
   });
 });

@@ -1036,10 +1036,17 @@ export const HistoryDrawer = memo(function HistoryDrawer({
         setPolledRunningIds(set);
       }
     };
+    const handleResumeSync = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (shown()) void fetchActiveRuns();
+    };
 
     window.addEventListener("memento_ask_start", handleStart);
     window.addEventListener("memento_ask_done", handleDone);
     window.addEventListener("memento_active_runs_update", handleUpdate);
+    window.addEventListener("memento_wake_stream", handleResumeSync);
+    window.addEventListener("memento_app_active", handleResumeSync);
+    document.addEventListener("visibilitychange", handleResumeSync);
 
     return () => {
       mounted = false;
@@ -1049,6 +1056,9 @@ export const HistoryDrawer = memo(function HistoryDrawer({
       window.removeEventListener("memento_ask_start", handleStart);
       window.removeEventListener("memento_ask_done", handleDone);
       window.removeEventListener("memento_active_runs_update", handleUpdate);
+      window.removeEventListener("memento_wake_stream", handleResumeSync);
+      window.removeEventListener("memento_app_active", handleResumeSync);
+      document.removeEventListener("visibilitychange", handleResumeSync);
     };
   // Subscribed while the drawer is open; triggerDebouncedRefresh only schedules onRefreshConversations, which the
   // parent keeps stable

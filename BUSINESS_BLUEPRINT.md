@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L815 |
-| 4. 状态归属 | L817-L867 |
-| 自动核对 (Auto Check) | L870-L1018 |
+| 3. 业务规则 | L130-L814 |
+| 4. 状态归属 | L816-L866 |
+| 自动核对 (Auto Check) | L869-L1017 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -560,19 +560,18 @@
 - 要求: `orphans = await stopOrphanedAgentTasks(deps, user.id, opts.convId);` @ `packages/server/src/services/ask-stream.ts`
 
 ### R-HANDOVER-ADOPTED 发版时进行中的回答一定被别的副本接手，不会显示成已结束
-- 来源: 用户 2026-12-04「按钮和灵动岛与真实回复状态不同步」（每次发版都会出现）
-- 说明: 旧副本退出时先把进行中的运行交接出去并发出通知，之后才关 Redis 和数据库（原来同时进行，通知可能发不出去）；每个副本每 15 秒扫一次待接手列表（滚动发版时新副本先启动，启动那一刻还没有可接手的），接手后页面、灵动岛看到的仍是运行中；过期没人接的从列表清掉，设备任务结束时其结果仍由恢复逻辑补进对话。
-- 代码: `packages/server/src/services/ask-runs.ts#adoptPendingHandovers`, `packages/server/src/services/ask-runs.ts#drain`, `packages/server/src/main.ts`
-- 交接期间（旧副本还在退出、或已退出而新副本还没接手）查运行状态仍是「运行中（服务更新中，正在交给新的服务副本继续）」，不会先显示成已完成、接手后又变回运行中（用户 2026-12-04「本来是已经完成的状态，突然就变成任务在运行中」）。
-- 测试: `packages/server/test/ask-runs-replicas.test.ts#a run handed over at a deploy that nobody took is picked up by the sweep; an expired one is cleared`, `packages/server/test/ask-runs-replicas.test.ts#while a run is being handed over at a release, it reads as still going, not finished`
+- 来源: 用户 2026-12-04「按钮和灵动岛与真实回复状态不同步」（每次发版都会出现）；2026-12-05「经常切换回来与实际任务状态不同步」
+- 说明: 旧副本退出时先把进行中的运行交接出去并发出通知，之后才关 Redis 和数据库（原来同时进行，通知可能发不出去）；每个副本每 15 秒扫一次待接手列表（滚动发版时新副本先启动，启动那一刻还没有可接手的），接手后页面、灵动岛看到的仍是运行中；过期没人接的从列表清掉，设备任务结束时其结果仍由恢复逻辑补进对话。交接期间（旧副本还在退出、或已退出而新副本还没接手），无论是单个对话 `/run` 还是运行列表 `/runs` / `/runs/active` 都返回「运行中（服务更新中，正在交给新的服务副本继续）」，不再在列表接口里被判成丢失；接手时继承原始 `started_at`、`step_count` 与 Redis Stream 末尾帧序号，避免接手后 `XADD` ID 冲突丢帧与计时清零。
+- 代码: `packages/server/src/services/ask-runs.ts#adoptPendingHandovers`, `packages/server/src/services/ask-runs.ts#drain`, `packages/server/src/services/ask-runs.ts#tryAdopt`, `packages/server/src/main.ts`
+- 测试: `packages/server/test/ask-runs-replicas.test.ts#a run handed over at a deploy that nobody took is picked up by the sweep; an expired one is cleared`, `packages/server/test/ask-runs-replicas.test.ts#while a run is being handed over at a release, it reads as still going, not finished`, `packages/server/test/ask-runs-replicas.test.ts#an adopted run preserves original started_at and continues Redis stream frame IDs without XADD collision`
 - 要求: `await askRuns.drain().catch(() => {});` @ `packages/server/src/main.ts`; `setInterval(() => void this.adoptPendingHandovers(), ADOPT_SWEEP_MS)` @ `packages/server/src/services/ask-runs.ts`
 
 ### R-RUN-STATE-ACROSS-REPLICAS 在哪个服务副本上看，运行状态都准确且秒回
-- 来源: 用户 2026-12-04「按钮和灵动岛与真实回复状态不同步」「小程序性能要持续优化，保证操作流畅不卡顿」；12-04 线上查实非运行所在副本上运行状态接口 2–7 秒
-- 说明: 每个运行开始时原子认领对话（`<副本>/<运行号>`，随集群心跳续期，结束释放，副本消失 60 秒内过期），同一对话不会在两个副本上同时跑；其他副本凭认领判断运行还活着，不必 ping 运行所在副本（ping 超过 0.8 秒没回就把还在跑的运行判成丢失）。看另一个副本上的运行时，等新帧的阻塞读用单独的 Redis 连接，读者离开立即断开；原来用全副本共用的连接，阻塞期间这个副本的所有 Redis 命令（运行状态、缓存、锁、跨副本 ping）都排在后面等最多 5 秒。
-- 代码: `packages/server/src/services/ask-runs.ts#claimConversation`, `packages/server/src/services/ask-runs.ts#isRemoteAlive`, `packages/server/src/services/cluster.ts#blockingClient`
-- 测试: `packages/server/test/ask-runs-replicas.test.ts#a run holds the conversation's claim while it goes and lets go of it at its end`, `packages/server/test/ask-runs-replicas.test.ts#the other replica's claim blocks a second run here even before its run shows in Redis`, `packages/server/test/ask-runs-replicas.test.ts#a run whose replica holds its claim reads as alive without pinging that replica`, `packages/server/test/ask-runs-replicas.test.ts#watching a run on the other replica doesn't hold up this replica's other Redis commands`
-- 要求: `await this.claimConversation(convId, claimValue)` @ `packages/server/src/services/ask-runs.ts`; `const blocking = cluster.blockingClient();` @ `packages/server/src/services/ask-runs.ts`
+- 来源: 用户 2026-12-04「按钮和灵动岛与真实回复状态不同步」「小程序性能要持续优化，保证操作流畅不卡顿」；2026-12-05「任务状态经常切换回来与实际任务状态不同步」线上查实超过 30 分钟长任务丢失 `askrun-cur` / `askrun-user` 导致双副本矛盾
+- 说明: 每个运行开始时原子认领对话（`<副本>/<运行号>`，随集群心跳续期，结束释放，副本消失 60 秒内过期），同一对话不会在两个副本上同时跑；其他副本凭认领判断运行还活着，不必 ping 运行所在副本。长任务运行期间持续续期 `askrun-cur`、`askrun-user`、`askrun-req` 与 `askrun-meta` / `askrun-frames`（不再在 30 分钟后过期丢失），且跨副本查运行/取消/防重在 `askrun-cur` 缺失时回落到集群认领键并自愈；本地流按 8 秒发送空闲心跳并附带递增 `id: N` 帧号，避免触发前端 15 秒静默断线误判与重连从 0 回放。看另一个副本上的运行时，等新帧的阻塞读用单独的 Redis 连接，读者离开立即断开，且空闲探测会校验持有副本存活状态避免宕机后永久挂起。前端切换会话、从其他菜单切回、收到空闲态 `ask_run` 推送时强制穿透 2 秒缓存与服务端对账，后台运行浮条切回前台同步广播更新给历史抽屉，且不误压制同一会话的新运行。
+- 代码: `packages/server/src/services/ask-runs.ts#claimConversation`, `packages/server/src/services/ask-runs.ts#isRemoteAlive`, `packages/server/src/services/ask-runs.ts#resolveRemoteRunId`, `packages/server/src/services/ask-runs.ts#refreshMirrorIndexes`, `packages/server/src/services/cluster.ts#blockingClient`, `apps/web/src/components/agent/ActiveRunsMonitor.tsx#ActiveRunsMonitor`
+- 测试: `packages/server/test/ask-runs-replicas.test.ts#a run holds the conversation's claim while it goes and lets go of it at its end`, `packages/server/test/ask-runs-replicas.test.ts#the other replica's claim blocks a second run here even before its run shows in Redis`, `packages/server/test/ask-runs-replicas.test.ts#a run whose replica holds its claim reads as alive without pinging that replica`, `packages/server/test/ask-runs-replicas.test.ts#watching a run on the other replica doesn't hold up this replica's other Redis commands`, `packages/server/test/ask-runs-replicas.test.ts#a long (>30 min) run whose K_CUR/K_USER expired is still found via its live claim and renews indexes on refresh`, `apps/web/test/run-sync.test.tsx#does not suppress a genuinely newer run started right after memento_ask_done on the same conversation`, `apps/web/test/run-sync.test.tsx#broadcasts memento_active_runs_update when waking via memento_wake_stream so HistoryDrawer stays in sync`
+- 要求: `await this.claimConversation(convId, claimValue)` @ `packages/server/src/services/ask-runs.ts`; `const blocking = cluster.blockingClient();` @ `packages/server/src/services/ask-runs.ts`; `resolveRemoteRunId(` @ `packages/server/src/services/ask-runs.ts`
 
 ### R-PLAN-STEP-SURVIVES-RELEASE 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务
 - 来源: 记忆（11-12）「发版会杀子任务（drain 不置关机，3f5c479a 修）」；用户铁律「后台任务要跟踪到结束，不要提前结束」；2026-12-04 移植 Python 测试时查出 TS 迁移丢了
@@ -962,8 +961,8 @@
 | `R-RUN-NOT-COPIED-MIDWAY` | 正在运行的回复不被会话同步提前存成「已完成」，结束后也不留半截副本 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-RUN-STALL-ENDS` | 卡死的运行会被结束，停止按钮和灵动岛不会一直挂着 | 3/3 | 3/3 | 2/2 | ✅ |
 | `R-ORPHAN-TASK-TAKEOVER` | 新提问前先停掉同一对话里没人跟进的旧任务，并接着它的会话 | 3/3 | 2/2 | 1/1 | ✅ |
-| `R-HANDOVER-ADOPTED` | 发版时进行中的回答一定被别的副本接手，不会显示成已结束 | 3/3 | 2/2 | 2/2 | ✅ |
-| `R-RUN-STATE-ACROSS-REPLICAS` | 在哪个服务副本上看，运行状态都准确且秒回 | 3/3 | 4/4 | 2/2 | ✅ |
+| `R-HANDOVER-ADOPTED` | 发版时进行中的回答一定被别的副本接手，不会显示成已结束 | 4/4 | 3/3 | 2/2 | ✅ |
+| `R-RUN-STATE-ACROSS-REPLICAS` | 在哪个服务副本上看，运行状态都准确且秒回 | 6/6 | 7/7 | 3/3 | ✅ |
 | `R-PLAN-STEP-SURVIVES-RELEASE` | 协作任务的子任务不被发版打断，停止协作任务能停掉设备上的子任务 | 5/5 | 3/3 | 2/2 | ✅ |
 | `R-RELEASE-KEEPS-AGENTS-RUNNING` | 发版或服务重启不停掉设备上正在跑的智能体 | 4/4 | 1/1 | 3/3 | ✅ |
 | `R-PUSH-PUBLIC-ONLY` | 推送、抓取网页、文档代理只访问公网地址 | 5/5 | 3/3 | 2/2 | ✅ |

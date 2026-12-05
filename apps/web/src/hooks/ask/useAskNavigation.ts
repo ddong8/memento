@@ -1,0 +1,172 @@
+import { useEffect, type MutableRefObject } from "react";
+import type { CachedAskState } from "@/lib/ask/cache";
+
+export interface UseAskNavigationParams {
+  streamingRef: MutableRefObject<boolean>;
+  abortRef: MutableRefObject<AbortController | null>;
+  activeConversationIdRef: MutableRefObject<string | null>;
+  lastRestoredIdRef: MutableRefObject<string | null>;
+  pendingScrollToBottomRef: MutableRefObject<boolean>;
+  getAskCache: () => CachedAskState | null;
+  loadConversation: (
+    id: string,
+    options?: { limit?: number; preserveScroll?: boolean; force?: boolean },
+  ) => Promise<void> | void;
+  scrollConversationToBottom: (instant?: boolean) => void;
+}
+
+/**
+ * Registers global zero-latency chat navigation hooks (`memento_switch_chat`,
+ * `window.__memento_open_chat`, `window.__memento_navigate`) so notifications,
+ * Dynamic Island taps, and the active runs dock jump straight into the open
+ * conversation without tearing down an active stream.
+ */
+export function useAskNavigation({
+  streamingRef,
+  abortRef,
+  activeConversationIdRef,
+  lastRestoredIdRef,
+  pendingScrollToBottomRef,
+  getAskCache,
+  loadConversation,
+  scrollConversationToBottom,
+}: UseAskNavigationParams) {
+  useEffect(() => {
+    // The conversation asked for is the one open here (back from the Dynamic Island, a notification,
+    // the runs dock): a stream following its run stays, and the watchdog reconnects it only if it went
+    // quiet. Reloading it tore the stream down and replayed the whole run.
+    const showOpenConversation = (id: string, reload: boolean, toBottom: boolean) => {
+      const following = streamingRef.current && Boolean(abortRef.current && !abortRef.current.signal.aborted);
+      if (following) {
+        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
+      } else if (reload || streamingRef.current || getAskCache()?.streaming) {
+        void loadConversation(id, { force: true, preserveScroll: !toBottom });
+        return;
+      } else {
+        // Already open and idle: still force-sync with the server in case a run started or finished meanwhile.
+        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
+      }
+      if (toBottom) {
+        pendingScrollToBottomRef.current = true;
+        scrollConversationToBottom(true);
+      }
+    };
+
+    const handleSwitchChat = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      const targetId = detail?.id;
+      if (!targetId) return;
+
+      // 0ms Zero-Latency Return: If we are already on this conversation (e.g. returning from Dynamic Island or Live Activity)
+      if (activeConversationIdRef.current === targetId) {
+        if (!window.location.pathname.startsWith("/ask")) {
+          const pushFn = window.__memento_client_push;
+          if (typeof pushFn === "function") {
+            pushFn(`/ask?id=${encodeURIComponent(targetId)}`);
+          }
+        }
+        showOpenConversation(
+          targetId,
+          Boolean(detail?.forceReload),
+          detail?.scrollToBottom !== false && !detail?.preserveScroll,
+        );
+        return;
+      }
+
+      lastRestoredIdRef.current = null;
+      void loadConversation(targetId, {
+        force: detail?.forceReload ?? false,
+        preserveScroll: detail?.scrollToBottom === false,
+      });
+    };
+    window.addEventListener("memento_switch_chat", handleSwitchChat);
+
+    window.__memento_open_chat = (id: string, options?: { force?: boolean }) => {
+      if (!id) return;
+      try {
+        localStorage.setItem("memento_last_ask_conv_id", id);
+      } catch {}
+      // 0ms Zero-Latency: If already active
+      if (activeConversationIdRef.current === id) {
+        if (!window.location.pathname.startsWith("/ask")) {
+          const pushFn = window.__memento_client_push;
+          if (typeof pushFn === "function") {
+            pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
+          }
+        }
+        showOpenConversation(id, Boolean(options?.force), true);
+        return;
+      }
+      lastRestoredIdRef.current = null;
+      if (!window.location.pathname.startsWith("/ask")) {
+        const pushFn = window.__memento_client_push;
+        if (typeof pushFn === "function") {
+          pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
+        }
+      } else {
+        window.history.pushState(null, "", `/ask?id=${encodeURIComponent(id)}`);
+      }
+      void loadConversation(id, { force: Boolean(options?.force), preserveScroll: false });
+    };
+
+    window.__memento_navigate = (url: string) => {
+      if (url.includes("/ask")) {
+        try {
+          const parsed = new URL(url, window.location.origin);
+          const id = parsed.searchParams.get("id");
+          if (id) {
+            try {
+              localStorage.setItem("memento_last_ask_conv_id", id);
+            } catch {}
+            // 0ms Zero-Latency: If already on this conversation (e.g. tapping Dynamic Island)
+            if (activeConversationIdRef.current === id) {
+              if (!window.location.pathname.startsWith("/ask")) {
+                const pushFn = window.__memento_client_push;
+                if (typeof pushFn === "function") {
+                  pushFn(
+                    `/ask?id=${encodeURIComponent(id)}${parsed.searchParams.get("scroll") === "bottom" ? "&scroll=bottom" : ""}`,
+                  );
+                }
+              }
+              showOpenConversation(id, false, parsed.searchParams.get("scroll") === "bottom");
+              return;
+            }
+            lastRestoredIdRef.current = null;
+            if (!window.location.pathname.startsWith("/ask")) {
+              const pushFn = window.__memento_client_push;
+              if (typeof pushFn === "function") {
+                pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
+              } else {
+                window.location.href = url;
+                return;
+              }
+            } else {
+              window.history.pushState(null, "", `/ask?id=${encodeURIComponent(id)}`);
+            }
+            void loadConversation(id, { force: false, preserveScroll: false });
+            return;
+          }
+        } catch {}
+      }
+      const pushFn = window.__memento_client_push;
+      if (typeof pushFn === "function" && url.startsWith(window.location.origin)) {
+        pushFn(url.slice(window.location.origin.length) || "/");
+        return;
+      }
+      window.location.href = url;
+    };
+
+    return () => {
+      window.removeEventListener("memento_switch_chat", handleSwitchChat);
+    };
+  }, [
+    abortRef,
+    activeConversationIdRef,
+    getAskCache,
+    lastRestoredIdRef,
+    loadConversation,
+    pendingScrollToBottomRef,
+    scrollConversationToBottom,
+    streamingRef,
+  ]);
+}

@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useCallback, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AskRunSummary } from "@/lib/api-client";
+import type { AskConversationDetail, AskRunSummary } from "@/lib/api-client";
 
 const mocks = vi.hoisted(() => ({
   listAskRuns: vi.fn<(...args: unknown[]) => Promise<AskRunSummary[]>>(),
   cancelAskRun: vi.fn(),
+  getAskConversation: vi.fn<(...args: unknown[]) => Promise<AskConversationDetail>>(),
+  getAskRunStatus: vi.fn(),
   forgetRunStatus: vi.fn(),
+  invalidateApiCache: vi.fn(),
   liveListeners: new Map<string, Set<(e: { type: string; data: Record<string, unknown> }) => void>>(),
 }));
 
@@ -20,8 +23,11 @@ vi.mock("@/lib/api-client", () => ({
   api: {
     listAskRuns: (...args: unknown[]) => mocks.listAskRuns(...args),
     cancelAskRun: (...args: unknown[]) => mocks.cancelAskRun(...args),
+    getAskConversation: (...args: unknown[]) => mocks.getAskConversation(...args),
+    getAskRunStatus: (...args: unknown[]) => mocks.getAskRunStatus(...args),
   },
   forgetRunStatus: (...args: unknown[]) => mocks.forgetRunStatus(...args),
+  invalidateApiCache: (...args: unknown[]) => mocks.invalidateApiCache(...args),
 }));
 vi.mock("@/lib/sidebar-context", () => ({ useSidebar: () => ({ collapsed: false }) }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "u" }, token: "t" }) }));
@@ -38,9 +44,12 @@ vi.mock("@/lib/live-events", () => ({
   },
   onLiveStatus: () => () => {},
   useLiveConnected: () => true,
+  isLiveConnected: () => true,
 }));
 
 import ActiveRunsMonitor from "../src/components/agent/ActiveRunsMonitor";
+import { useAskRunWatchdog } from "../src/hooks/ask/useAskRunWatchdog";
+import type { Turn } from "../src/lib/ask/turns";
 import {
   clearAllRunningTurnSnapshots,
   clearRunningTurnSnapshot,
@@ -269,5 +278,194 @@ describe("running turn snapshot zero-replay cache", () => {
 
     clearRunningTurnSnapshot("c-10");
     expect(matchRunningTurnSnapshot("c-10", { question: "q-10", startedAtSec: 1010, nowMs: 2000 })).toBeNull();
+  });
+});
+
+function noopGetAskCache() {
+  return null;
+}
+
+function WatchdogHarness({
+  convId,
+  initialTurns,
+  onTurns,
+  onAttach,
+}: {
+  convId: string;
+  initialTurns: Turn[];
+  onTurns: (turns: Turn[]) => void;
+  onAttach: (
+    cid: string,
+    question: string,
+    baseTurns: Turn[],
+    runImages?: string[],
+    runStartedAt?: number | null,
+    runEvents?: number | null,
+  ) => Promise<void>;
+}) {
+  const activeConversationIdRef = useRef<string | null>(convId);
+  const streamingRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const lastStreamActivityRef = useRef(0);
+  const turnsRef = useRef<Turn[]>(initialTurns);
+  const pendingScrollToBottomRef = useRef(false);
+  const activeRunCursorRef = useRef(null);
+  const lastWakeAtRef = useRef(0);
+  const kickStreamRef = useRef<(() => void) | null>(null);
+  const loadConversationRef = useRef(async () => {});
+  const attachRunRef = useRef<typeof onAttach | null>(onAttach);
+  const postNativeLiveActivityRef = useRef(null);
+
+  const setTurns = useCallback(
+    (updater: Turn[] | ((prev: Turn[]) => Turn[])) => {
+      const next = typeof updater === "function" ? updater(turnsRef.current) : updater;
+      turnsRef.current = next;
+      onTurns(next);
+    },
+    [onTurns],
+  );
+  const noop = useCallback(() => {}, []);
+
+  useAskRunWatchdog({
+    activeConversationId: convId,
+    activeConversationIdRef,
+    streamingRef,
+    abortRef,
+    lastStreamActivityRef,
+    turnsRef,
+    pendingScrollToBottomRef,
+    activeRunCursorRef,
+    lastWakeAtRef,
+    kickStreamRef,
+    loadConversationRef,
+    attachRunRef,
+    postNativeLiveActivityRef,
+    getAskCache: noopGetAskCache,
+    setTurns,
+    setStreaming: noop,
+    setHasMoreTurns: noop,
+    setTotalTurns: noop,
+    scrollConversationToBottom: noop,
+    loadConversations: noop,
+  });
+  return null;
+}
+
+describe("useAskRunWatchdog idle-wake atomic active_run reuse", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    mocks.liveListeners.clear();
+    mocks.getAskConversation.mockReset();
+    mocks.getAskRunStatus.mockReset();
+    mocks.forgetRunStatus.mockReset();
+    mocks.invalidateApiCache.mockReset();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("wakes on an idle conversation with zero /run 404 probes and merges finished turns", async () => {
+    const applied: Turn[][] = [];
+    const onAttach = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
+    mocks.getAskConversation.mockResolvedValue({
+      id: "conv-idle",
+      title: "空闲会话",
+      turns: [
+        { role: "user", content: "q1" },
+        { role: "assistant", content: "a1" },
+      ],
+      total_turns: 2,
+      has_more: false,
+      device_id: null,
+      cwd: null,
+      active_run: null,
+      created_at: null,
+      updated_at: null,
+    });
+
+    await act(async () => {
+      root.render(
+        <WatchdogHarness
+          convId="conv-idle"
+          initialTurns={[{ role: "user", content: "q1" }]}
+          onTurns={(t) => applied.push(t)}
+          onAttach={onAttach}
+        />,
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mocks.getAskConversation).toHaveBeenCalledTimes(1);
+    expect(mocks.getAskConversation).toHaveBeenCalledWith("conv-idle", 40, { timeoutMs: 8000 });
+    expect(mocks.getAskRunStatus).not.toHaveBeenCalled();
+    expect(onAttach).not.toHaveBeenCalled();
+    expect(applied.at(-1)?.map((t) => t.content)).toEqual(["q1", "a1"]);
+  });
+
+  it("attaches immediately via atomic active_run on idle wake without calling /run", async () => {
+    const onAttach = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
+    mocks.getAskConversation.mockResolvedValue({
+      id: "conv-started-elsewhere",
+      title: "异地新任务",
+      turns: [{ role: "user", content: "old" }],
+      total_turns: 1,
+      has_more: false,
+      device_id: null,
+      cwd: null,
+      active_run: {
+        conversation_id: "conv-started-elsewhere",
+        title: "异地新任务",
+        question: "从手机发起的问题",
+        started_at: 1_796_440_000,
+        elapsed_seconds: 3,
+        done: false,
+        cancelled: false,
+        failed: false,
+        events: 5,
+      },
+      created_at: null,
+      updated_at: null,
+    });
+
+    await act(async () => {
+      root.render(
+        <WatchdogHarness
+          convId="conv-started-elsewhere"
+          initialTurns={[{ role: "user", content: "old" }]}
+          onTurns={() => {}}
+          onAttach={onAttach}
+        />,
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mocks.getAskConversation).toHaveBeenCalledTimes(1);
+    expect(mocks.getAskRunStatus).not.toHaveBeenCalled();
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    expect(onAttach).toHaveBeenCalledWith(
+      "conv-started-elsewhere",
+      "从手机发起的问题",
+      [{ role: "user", content: "old" }],
+      undefined,
+      1_796_440_000,
+      5,
+    );
   });
 });

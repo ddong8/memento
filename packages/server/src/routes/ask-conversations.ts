@@ -14,6 +14,7 @@ import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { askRuns } from "../services/ask-runs";
 import {
+  ASK_CONV_META_COLUMNS,
   getOrCreateConversation,
   inferConversationConfig,
   recoverOrphanedTasksForConv,
@@ -423,10 +424,35 @@ askConversationRoutes.post("/conversations/ensure-by-session", async (c) => {
 
   await syncQuietly(deps.db, convId, { sessionId, redis: deps.redis() });
 
-  const [conv] = await deps.db.select().from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+  // Read active run BEFORE DB turns so a run finishing right at this instant either reports active_run!=null
+  // or has already persisted its final turn to DB (matches GET /conversations/:conv_id).
+  const runObj = await askRuns.getForConversation(convId);
+  const rawRunSummary = runObj && runObj.userId === user.id ? runObj.summary() : null;
+  const activeRun = rawRunSummary && !rawRunSummary.done && !rawRunSummary.cancelled ? rawRunSummary : null;
+
+  // Read metadata only (never pull multi-megabyte full TOAST `turns` column) and slice only the latest turns.
+  const [conv] = await deps.db.select(ASK_CONV_META_COLUMNS).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
   if (!conv) throw new HttpError(404, "Conversation not found");
-  const cfg = inferConversationConfig(conv);
-  const resolved = await resolveConcreteDeviceForConv(deps.db, user, typeof body.device_id === "string" ? body.device_id : null, conv);
+
+  const limitRaw = typeof body.limit === "number" && Number.isFinite(body.limit) ? Math.trunc(body.limit) : 40;
+  const limit = limitRaw <= 0 ? 0 : Math.min(limitRaw, 500);
+  const totalTurns = conv.messageCount > 0 ? conv.messageCount : await turnCount(deps.db, convId);
+  let rawTurns: HistoryTurn[] = [];
+  let hasMore = false;
+  let offset = 0;
+  if (totalTurns > 0) {
+    if (limit > 0 && totalTurns > limit) {
+      rawTurns = (await tailTurns(deps.db, convId, limit)) as HistoryTurn[];
+      hasMore = totalTurns > rawTurns.length;
+      offset = Math.max(0, totalTurns - rawTurns.length);
+    } else {
+      rawTurns = (await tailTurns(deps.db, convId, totalTurns)) as HistoryTurn[];
+    }
+  }
+
+  const convWithSample = { ...conv, turns: rawTurns };
+  const cfg = inferConversationConfig(convWithSample);
+  const resolved = await resolveConcreteDeviceForConv(deps.db, user, typeof body.device_id === "string" ? body.device_id : null, convWithSample);
   if (resolved.deviceId && !["auto", "ask_only", "all"].includes(resolved.deviceId)) {
     cfg.device_id = resolved.deviceId;
     if (conv.deviceId !== resolved.deviceId) {
@@ -440,7 +466,10 @@ askConversationRoutes.post("/conversations/ensure-by-session", async (c) => {
   return c.json({
     id: String(conv.id),
     title: conv.title,
-    turns: sanitizeTurnsForResponse(conv.turns, deps.settings.secretKey),
+    turns: sanitizeTurnsForResponse(rawTurns, deps.settings.secretKey, { slimOlder: true }),
+    total_turns: totalTurns,
+    has_more: hasMore,
+    offset,
     device_id: resolved.deviceId || conv.deviceId,
     cwd: conv.cwd,
     execution_mode: cfg.execution_mode || (typeof body.execution_mode === "string" ? body.execution_mode : "ai"),
@@ -454,6 +483,7 @@ askConversationRoutes.post("/conversations/ensure-by-session", async (c) => {
     source_device_id: cfg.source_device_id || "",
     compact_mode: false,
     config: cfg,
+    active_run: activeRun,
     created_at: pgToIso(conv.createdAt),
     updated_at: pgToIso(conv.updatedAt),
   });

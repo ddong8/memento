@@ -657,7 +657,15 @@ export async function appendConversationTurns(
     titleHint?: string | null;
   },
 ): Promise<{ assistantCreatedAt: string; messageCount: number }> {
-  const [conv] = await db.select().from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+  // Read metadata + array length without fetching the multi-megabyte TOAST `turns` column upfront.
+  const [conv] = await db
+    .select({
+      ...ASK_CONV_META_COLUMNS,
+      actualTurnsLen: sql<number>`jsonb_array_length(coalesce(${askConversations.turns}, '[]'::jsonb))::int`,
+    })
+    .from(askConversations)
+    .where(eq(askConversations.id, convId))
+    .limit(1);
   const nowIso = new Date().toISOString();
   const assistantAt = opts.assistantCreatedAt || nowIso;
   if (!conv) return { assistantCreatedAt: assistantAt, messageCount: 0 };
@@ -671,10 +679,7 @@ export async function appendConversationTurns(
     }
   }
 
-  const existingTurns = Array.isArray(conv.turns) ? (conv.turns as TimelineTurn[]) : [];
   const startMs = opts.userCreatedAt ? Date.parse(opts.userCreatedAt) : Date.now();
-  const baseTurns = dropCopiesOfRun(existingTurns, opts.question, opts.answer, Number.isFinite(startMs) ? startMs : null);
-
   const cleanToolCalls = Array.isArray(opts.toolCalls) && opts.toolCalls.length
     ? opts.toolCalls.map((tc) => compactToolCallForStorage(tc))
     : Array.isArray(opts.steps) && opts.steps.length
@@ -685,19 +690,6 @@ export async function appendConversationTurns(
           stdout: opts.answer,
         }).map((tc) => compactToolCallForStorage(tc))
       : [];
-
-  // Keep the most recent RICH_RECENT_TURNS turns intact; slim older historical toolCalls (strip raw events)
-  // so long-running conversations never snowball into 100MB+ JSONB blobs.
-  const keepRichFrom = Math.max(0, baseTurns.length - RICH_RECENT_TURNS);
-  const compactedBase = baseTurns.map((turn, idx) => {
-    if (idx >= keepRichFrom || !Array.isArray(turn.toolCalls) || !turn.toolCalls.length) return turn;
-    return {
-      ...turn,
-      toolCalls: turn.toolCalls.map((tc) =>
-        tc && typeof tc === "object" ? slimHistoricalToolCall(slimToolCallEntry(tc as Record<string, unknown>), typeof turn.content === "string" ? turn.content : "") : tc,
-      ),
-    };
-  });
 
   const userAt = opts.userCreatedAt || nowIso;
   const userTurn: TimelineTurn = {
@@ -751,6 +743,7 @@ export async function appendConversationTurns(
     ...(opts.executionMode ? { last_execution_mode: opts.executionMode } : {}),
     ...(Object.keys(prevProvSessions).length ? { provider_sessions: prevProvSessions } : {}),
     ...(savedTaskIds.length ? { _checked_task_ids: mergeCheckedTaskIds(curCfg._checked_task_ids, savedTaskIds) } : {}),
+    _turns_compacted: true,
     compact_mode: false,
   };
 
@@ -759,6 +752,107 @@ export async function appendConversationTurns(
     const cand = (opts.titleHint || opts.question || "").trim().split("\n")[0]!.slice(0, 60);
     if (cand && !isJunkOrUuidTitle(cand)) nextTitle = cand;
   }
+
+  // Zero-TOAST-transfer fast path for long (>RICH_RECENT_TURNS) already-compacted conversations:
+  // checks in-DB whether any session-imported duplicate exists and slims only the 1..4 turns sliding out of the rich window,
+  // then appends [userTurn, assistTurn] with native JSONB `||` without transferring tens of megabytes through Node.js.
+  const totalTurns = Number(conv.actualTurnsLen ?? 0);
+  if (totalTurns > RICH_RECENT_TURNS && curCfg._turns_compacted === true) {
+    const sessionUserRows = (await db.execute(sql`
+      SELECT
+        t.elem->>'role' AS role,
+        t.elem->>'content' AS content,
+        t.elem->>'created_at' AS created_at,
+        CASE WHEN (t.elem->>'line_number') ~ '^-?[0-9]+$' THEN (t.elem->>'line_number')::int ELSE NULL END AS line_number
+      FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) AS t(elem)
+      WHERE id = ${convId}::uuid
+        AND t.elem->>'role' = 'user'
+        AND (t.elem ? 'line_number')
+        AND coalesce(t.elem->>'task_id', '') = ''
+    `)) as unknown as TimelineTurn[];
+    const hasSessionCopy =
+      sessionUserRows.length > 0 &&
+      dropCopiesOfRun(sessionUserRows, opts.question, opts.answer, Number.isFinite(startMs) ? startMs : null).length < sessionUserRows.length;
+
+    if (!hasSessionCopy) {
+      const keepRichFrom = Math.max(0, totalTurns + 2 - RICH_RECENT_TURNS);
+      const boundaryStart = Math.max(0, keepRichFrom - 4);
+      const boundaryRows = (await db.execute(sql`
+        SELECT (t.ord - 1)::int AS idx, t.elem
+        FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) WITH ORDINALITY AS t(elem, ord)
+        WHERE id = ${convId}::uuid
+          AND t.ord > ${boundaryStart}
+          AND t.ord <= ${keepRichFrom}
+          AND jsonb_typeof(t.elem->'toolCalls') = 'array'
+          AND jsonb_array_length(t.elem->'toolCalls') > 0
+        ORDER BY t.ord ASC
+      `)) as unknown as { idx: number; elem: TimelineTurn }[];
+
+      const boundaryPatches: { idx: number; slimmed: TimelineTurn }[] = [];
+      for (const row of boundaryRows) {
+        const turn = row.elem;
+        if (!Array.isArray(turn.toolCalls) || !turn.toolCalls.length) continue;
+        const slimmedCalls = turn.toolCalls.map((tc) =>
+          tc && typeof tc === "object" ? slimHistoricalToolCall(slimToolCallEntry(tc as Record<string, unknown>), typeof turn.content === "string" ? turn.content : "") : tc,
+        );
+        const slimmedTurn: TimelineTurn = { ...turn, toolCalls: slimmedCalls };
+        if (JSON.stringify(slimmedTurn) !== JSON.stringify(turn)) {
+          boundaryPatches.push({ idx: Number(row.idx), slimmed: slimmedTurn });
+        }
+      }
+
+      const writeFast = async (calls: Record<string, unknown>[]) => {
+        const appended = withoutNul([userTurn, buildAssistTurn(calls)]);
+        const appendedJson = JSON.stringify(appended);
+        let turnsExpr = sql`coalesce(${askConversations.turns}, '[]'::jsonb)`;
+        for (const p of boundaryPatches) {
+          const patchJson = JSON.stringify(withoutNul(p.slimmed));
+          turnsExpr = sql`jsonb_set(${turnsExpr}, ARRAY[${String(p.idx)}]::text[], ${patchJson}::jsonb, false)`;
+        }
+        turnsExpr = sql`(${turnsExpr}) || ${appendedJson}::jsonb`;
+        const newCount = totalTurns + 2;
+        await db
+          .update(askConversations)
+          .set({
+            title: nextTitle,
+            turns: turnsExpr as unknown as typeof askConversations.$inferInsert.turns,
+            messageCount: newCount,
+            config: withoutNul(nextCfg),
+            ...(opts.deviceId ? { deviceId: opts.deviceId.slice(0, 255) } : {}),
+            ...(opts.cwd ? { cwd: opts.cwd.slice(0, 500) } : {}),
+            updatedAt: nowIso,
+          })
+          .where(eq(askConversations.id, convId));
+        return newCount;
+      };
+
+      try {
+        const messageCount = await writeFast(cleanToolCalls);
+        return { assistantCreatedAt: assistantAt, messageCount };
+      } catch {
+        const messageCount = await writeFast(cleanToolCalls.map(slimToolCallEntry));
+        return { assistantCreatedAt: assistantAt, messageCount };
+      }
+    }
+  }
+
+  // Full path (short conversations, first compaction pass, or session-copy deduplication).
+  const [fullRow] = await db.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+  const existingTurns = Array.isArray(fullRow?.turns) ? (fullRow.turns as TimelineTurn[]) : [];
+  const baseTurns = dropCopiesOfRun(existingTurns, opts.question, opts.answer, Number.isFinite(startMs) ? startMs : null);
+
+  // Keep the most recent RICH_RECENT_TURNS turns (including the 2 turns being appended) intact;
+  // slim older historical toolCalls (strip raw events) so long-running conversations never snowball into 100MB+ JSONB blobs.
+  const keepRichFrom = Math.max(0, baseTurns.length + 2 - RICH_RECENT_TURNS);
+  const compactedBase = baseTurns.map((turn, idx) => {
+    if (idx >= keepRichFrom || !Array.isArray(turn.toolCalls) || !turn.toolCalls.length) return turn;
+    return {
+      ...turn,
+      toolCalls: turn.toolCalls.map((tc) =>
+        tc && typeof tc === "object" ? slimHistoricalToolCall(slimToolCallEntry(tc as Record<string, unknown>), typeof turn.content === "string" ? turn.content : "") : tc,
+      ),
+    };
+  });
 
   const writeTurns = async (calls: Record<string, unknown>[]) => {
     const nextTurns = [...compactedBase, userTurn, buildAssistTurn(calls)];

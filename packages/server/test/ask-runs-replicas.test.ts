@@ -356,4 +356,70 @@ describe.skipIf(!TEST_DB || !REDIS)("ask runs across two replicas (real Redis an
       "done",
     ]);
   });
+
+  it("shares GitHub release cache in Redis across cold replicas and refreshes stale entries via SWR", async () => {
+    const { vi } = await import("vitest");
+    const { fetchLatestGithubRelease, resetReleaseCache } = await import("../src/routes/updates");
+    const r = cluster.redis!;
+    const repo = `ddong8/memento-redis-cache-${crypto.randomUUID().slice(0, 8)}`;
+    const redisKey = `memento:update:gh_release:${repo}`;
+    const testSettings = { ...ctx.settings, githubRepo: repo, updateCacheTtl: 300 };
+
+    let fetchCalls = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      fetchCalls += 1;
+      return new Response(
+        JSON.stringify({
+          tag_name: fetchCalls === 1 ? "v1.0.182" : "v1.0.183",
+          name: "Release",
+          body: "notes",
+          published_at: "2026-12-05T00:00:00Z",
+          assets: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    try {
+      resetReleaseCache();
+      await r.del(redisKey);
+
+      // 1) Replica A cold miss -> fetches GitHub once & populates Redis
+      const first = await fetchLatestGithubRelease(testSettings, false, r);
+      expect(first?.tag_name).toBe("v1.0.182");
+      expect(fetchCalls).toBe(1);
+
+      // 2) Replica B cold local memory -> hits Redis shared cache with ZERO GitHub HTTP calls
+      resetReleaseCache();
+      const second = await fetchLatestGithubRelease(testSettings, false, r);
+      expect(second?.tag_name).toBe("v1.0.182");
+      expect(fetchCalls).toBe(1);
+
+      // 3) Stale entry in Redis -> returns cached payload immediately (SWR) and refreshes in background
+      resetReleaseCache();
+      const staleTime = Date.now() / 1000 - 600;
+      await r.set(
+        redisKey,
+        JSON.stringify({ time: staleTime, data: { tag_name: "v1.0.182", assets: [] } }),
+        "EX",
+        3600,
+      );
+      const swr = await fetchLatestGithubRelease(testSettings, false, r);
+      expect(swr?.tag_name).toBe("v1.0.182");
+
+      // Wait briefly for SWR background refresh to settle and update Redis
+      for (let i = 0; i < 20 && fetchCalls < 2; i++) {
+        await new Promise((res) => setTimeout(res, 20));
+      }
+      expect(fetchCalls).toBe(2);
+      await new Promise((res) => setTimeout(res, 30));
+      const updatedRaw = await r.get(redisKey);
+      expect(updatedRaw).toBeTruthy();
+      expect((JSON.parse(updatedRaw!) as { data: { tag_name: string } }).data.tag_name).toBe("v1.0.183");
+    } finally {
+      fetchSpy.mockRestore();
+      resetReleaseCache();
+      await r.del(redisKey).catch(() => {});
+    }
+  });
 });

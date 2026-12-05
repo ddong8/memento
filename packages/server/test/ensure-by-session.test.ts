@@ -61,4 +61,79 @@ describe.skipIf(!TEST_DB)("a conversation per agent session (against Postgres)",
     await ctx.db.insert(askConversations).values({ id: theirs, userId: other.id, title: "theirs", turns: [], config: { session_id: sid } });
     expect((await ensure(sid)).id).not.toBe(theirs);
   });
+
+  it("returns tail-40 pagination metadata and atomic active_run without loading full long turns", async () => {
+    const { askRuns } = await import("../src/services/ask-runs");
+    const sid = "0198a3b4-0000-7000-8000-000000000006";
+    const convId = crypto.randomUUID();
+    const turns = Array.from({ length: 55 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `turn-${i}`,
+    }));
+    await ctx.db.insert(askConversations).values({
+      id: convId,
+      userId: user.id,
+      title: "long session",
+      turns,
+      messageCount: turns.length,
+      config: { session_id: sid, execution_mode: "claude" },
+    });
+
+    // 1) Idle: defaults to tail 40 turns + pagination metadata + active_run: null
+    const idleRes = await ctx.app.request("/api/ask/conversations/ensure-by-session", {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ session_id: sid, execution_mode: "claude" }),
+    });
+    expect(idleRes.status).toBe(200);
+    const idleBody = (await idleRes.json()) as {
+      id: string;
+      turns: { content: string }[];
+      total_turns: number;
+      has_more: boolean;
+      offset: number;
+      active_run: unknown;
+    };
+    expect(idleBody.id).toBe(convId);
+    expect(idleBody.turns).toHaveLength(40);
+    expect(idleBody.total_turns).toBe(55);
+    expect(idleBody.has_more).toBe(true);
+    expect(idleBody.offset).toBe(15);
+    expect(idleBody.turns[0]!.content).toBe("turn-15");
+    expect(idleBody.turns.at(-1)!.content).toBe("turn-54");
+    expect(idleBody.active_run).toBeNull();
+
+    // 2) Active run: embeds active_run atomically and honors custom limit
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const deps = { settings: ctx.settings, db: ctx.db, redis: () => null } as never;
+    const run = await askRuns.start(deps, convId, user, "长会话续接任务", async function* () {
+      yield `data: ${JSON.stringify({ type: "task_progress", status: "running" })}\n\n`;
+      await hold;
+      yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
+    });
+    try {
+      const activeRes = await ctx.app.request("/api/ask/conversations/ensure-by-session", {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ session_id: sid, execution_mode: "claude", limit: 12 }),
+      });
+      expect(activeRes.status).toBe(200);
+      const activeBody = (await activeRes.json()) as {
+        turns: { content: string }[];
+        total_turns: number;
+        has_more: boolean;
+        offset: number;
+        active_run: { done: boolean; question: string } | null;
+      };
+      expect(activeBody.turns).toHaveLength(12);
+      expect(activeBody.total_turns).toBe(55);
+      expect(activeBody.has_more).toBe(true);
+      expect(activeBody.offset).toBe(43);
+      expect(activeBody.active_run).toMatchObject({ done: false, question: "长会话续接任务" });
+    } finally {
+      release();
+      await run.waitDone(2000);
+    }
+  });
 });

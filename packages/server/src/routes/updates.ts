@@ -5,6 +5,7 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { Hono, type Context } from "hono";
+import type { Redis } from "ioredis";
 
 import type { Settings } from "../config";
 import type { AppEnv } from "../context";
@@ -28,8 +29,19 @@ interface ReleaseData {
   assets?: ReleaseAsset[];
 }
 
-const releaseCache: { time: number; data: ReleaseData | null } = { time: 0, data: null };
+const releaseCache: { repo: string; time: number; data: ReleaseData | null } = { repo: "", time: 0, data: null };
+const inFlightReleaseFetch = new Map<string, Promise<ReleaseData | null>>();
 const yamlCache = new Map<string, { time: number; bytes: Uint8Array }>();
+
+const REDIS_RELEASE_PREFIX = "memento:update:gh_release:";
+
+/** For unit tests */
+export function resetReleaseCache(): void {
+  releaseCache.repo = "";
+  releaseCache.time = 0;
+  releaseCache.data = null;
+  inFlightReleaseFetch.clear();
+}
 
 function updatesDirOf(settings: Settings): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -153,37 +165,88 @@ export function matchGithubAsset(assets: ReleaseAsset[], platform: string): Rele
   return null;
 }
 
-async function fetchLatestGithubRelease(settings: Settings, forceRefresh = false): Promise<ReleaseData | null> {
+async function refreshGithubRelease(settings: Settings, redis?: Redis | null): Promise<ReleaseData | null> {
+  const repo = settings.githubRepo;
+  const existing = inFlightReleaseFetch.get(repo);
+  if (existing) return existing;
+
+  const task = (async (): Promise<ReleaseData | null> => {
+    const urls = [
+      `https://api.github.com/repos/${repo}/releases/latest`,
+      `https://mirror.ghproxy.com/https://api.github.com/repos/${repo}/releases/latest`,
+    ];
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github.v3+json",
+      "User-Agent": "Memento-Server-Updater/1.0",
+    };
+    if (settings.githubToken) headers.Authorization = `Bearer ${settings.githubToken}`;
+
+    for (const url of urls) {
+      try {
+        const resp = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+        if (resp.ok) {
+          const data = (await resp.json()) as ReleaseData;
+          if (data && typeof data === "object" && "tag_name" in data) {
+            const fetchedAt = Date.now() / 1000;
+            releaseCache.repo = repo;
+            releaseCache.time = fetchedAt;
+            releaseCache.data = data;
+            if (redis) {
+              const staleTtl = Math.max(settings.updateCacheTtl * 6, 3600);
+              await redis.set(`${REDIS_RELEASE_PREFIX}${repo}`, JSON.stringify({ time: fetchedAt, data }), "EX", staleTtl).catch(() => {});
+            }
+            return data;
+          }
+        }
+      } catch {
+        /* try next mirror */
+      }
+    }
+    return releaseCache.repo === repo ? releaseCache.data : null;
+  })().finally(() => {
+    inFlightReleaseFetch.delete(repo);
+  });
+
+  inFlightReleaseFetch.set(repo, task);
+  return task;
+}
+
+export async function fetchLatestGithubRelease(settings: Settings, forceRefresh = false, redis?: Redis | null): Promise<ReleaseData | null> {
+  const repo = settings.githubRepo;
   const now = Date.now() / 1000;
-  if (!forceRefresh && releaseCache.data && now - releaseCache.time < settings.updateCacheTtl) {
+
+  // 1) Local in-process cache (fresh or SWR stale)
+  if (!forceRefresh && releaseCache.repo === repo && releaseCache.data) {
+    if (now - releaseCache.time >= settings.updateCacheTtl) {
+      void refreshGithubRelease(settings, redis);
+    }
     return releaseCache.data;
   }
-  const urls = [
-    `https://api.github.com/repos/${settings.githubRepo}/releases/latest`,
-    `https://mirror.ghproxy.com/https://api.github.com/repos/${settings.githubRepo}/releases/latest`,
-  ];
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github.v3+json",
-    "User-Agent": "Memento-Server-Updater/1.0",
-  };
-  if (settings.githubToken) headers.Authorization = `Bearer ${settings.githubToken}`;
 
-  for (const url of urls) {
+  // 2) Cross-replica Redis shared cache (fresh or SWR stale) — eliminates 800ms cold-start GitHub calls after deploys
+  if (!forceRefresh && redis) {
     try {
-      const resp = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
-      if (resp.ok) {
-        const data = (await resp.json()) as ReleaseData;
-        if (data && typeof data === "object" && "tag_name" in data) {
-          releaseCache.time = now;
-          releaseCache.data = data;
-          return data;
+      const raw = await redis.get(`${REDIS_RELEASE_PREFIX}${repo}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { time?: number; data?: ReleaseData };
+        if (parsed && parsed.data && typeof parsed.data === "object" && "tag_name" in parsed.data) {
+          const cachedTime = typeof parsed.time === "number" ? parsed.time : 0;
+          releaseCache.repo = repo;
+          releaseCache.time = cachedTime;
+          releaseCache.data = parsed.data;
+          if (now - cachedTime >= settings.updateCacheTtl) {
+            void refreshGithubRelease(settings, redis);
+          }
+          return parsed.data;
         }
       }
     } catch {
-      /* try next mirror */
+      /* ignore Redis read failure */
     }
   }
-  return releaseCache.data;
+
+  // 3) Cold miss or explicit forceRefresh
+  return refreshGithubRelease(settings, redis);
 }
 
 async function readJsonFile(path: string): Promise<Record<string, unknown>> {
@@ -196,7 +259,7 @@ async function readJsonFile(path: string): Promise<Record<string, unknown>> {
   }
 }
 
-async function localYamlIsCurrent(settings: Settings, path: string): Promise<boolean> {
+async function localYamlIsCurrent(settings: Settings, path: string, redis?: Redis | null): Promise<boolean> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -205,7 +268,7 @@ async function localYamlIsCurrent(settings: Settings, path: string): Promise<boo
   }
   const m = /^version:\s*['"]?[vV]?([0-9][^\s'"]*)/m.exec(text);
   if (!m) return false;
-  const gh = await fetchLatestGithubRelease(settings);
+  const gh = await fetchLatestGithubRelease(settings, false, redis);
   const ghVer = String(gh?.tag_name ?? "").trim().replace(/^[vV]+/, "");
   return !compareSemver(ghVer, m[1]!);
 }
@@ -269,7 +332,7 @@ updateRoutes.get("/check", async (c) => {
   const localMeta = await readJsonFile(resolve(dir, "version.json"));
   const localVer = String(localMeta.version ?? "").trim().replace(/^[vV]+/, "");
   const localPlatformAsset = await findPlatformAsset(dir, platform);
-  const ghRelease = await fetchLatestGithubRelease(settings);
+  const ghRelease = await fetchLatestGithubRelease(settings, false, c.var.deps.redis());
 
   let ghVer = "";
   let ghAsset: ReleaseAsset | null = null;
@@ -415,7 +478,7 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
   if (existsSync(filePath)) {
     try {
       const st = await stat(filePath);
-      if (st.isFile() && (!isYaml || (await localYamlIsCurrent(settings, filePath)))) {
+      if (st.isFile() && (!isYaml || (await localYamlIsCurrent(settings, filePath, c.var.deps.redis())))) {
         const headers: Record<string, string> = {
           "content-type": isYaml ? "text/yaml; charset=utf-8" : "application/octet-stream",
           "cache-control": isYaml ? "no-cache, no-store, must-revalidate" : "public, max-age=600",
@@ -438,7 +501,7 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
     const m = /[vV]?(\d+\.\d+\.\d+)/.exec(safeName);
     if (m) tag = m[1]!;
   }
-  const ghRelease = await fetchLatestGithubRelease(settings);
+  const ghRelease = await fetchLatestGithubRelease(settings, false, c.var.deps.redis());
   if (!tag) {
     const meta = await readJsonFile(resolve(dir, "version.json"));
     const localVer = String(meta.version ?? "").trim().replace(/^[vV]+/, "");

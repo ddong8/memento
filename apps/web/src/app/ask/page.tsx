@@ -59,6 +59,8 @@ import {
 } from "@/components/ask/AskInputBanners";
 import { MultiSelectShareBar } from "@/components/ask/MultiSelectShareBar";
 import { useMobileKeyboardOffset } from "@/hooks/useMobileKeyboardOffset";
+import { useAskNavigation } from "@/hooks/ask/useAskNavigation";
+import { useAskRunWatchdog } from "@/hooks/ask/useAskRunWatchdog";
 import { downloadConversationMarkdown } from "@/lib/ask/export-markdown";
 import {
   fetchLatestSessionMessages,
@@ -74,10 +76,9 @@ import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt"
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
 import { cleanProjectPath, homeDeviceOf, isConcreteDevice, pathWithin, projectPathOn } from "@/lib/ask/devices";
-import { isLiveConnected, onLiveEvent } from "@/lib/live-events";
 import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
 import { type FollowUp, nextMessage, requeue, steerableTaskId } from "@/lib/ask/followups";
-import { AiContextStats, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, compressImageToDataUrl, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp, turnsChanged } from "@/lib/ask/turns";
+import { AiContextStats, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, compressImageToDataUrl, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
 import {
   formatLiveActivityProgressStep,
   formatLiveActivityTaskEvent,
@@ -121,6 +122,9 @@ function replaceAskUrl(hiddenUrl: { current: string | null }, url: string) {
 
 // Module-level in-memory cache to preserve state when switching menus in-app
 let askCache: CachedAskState | null = null;
+function getAskCache(): CachedAskState | null {
+  return askCache;
+}
 
 function AskPageContent() {
   const router = useRouter();
@@ -2196,128 +2200,16 @@ function AskPageContent() {
   }, [idParam, qParam, scrollConversationToBottom, beginRestore, endRestore]);
 
   // Support instantaneous chat navigation / switching via notifications or banners
-  useEffect(() => {
-    // The conversation asked for is the one open here (back from the Dynamic Island, a notification,
-    // the runs dock): a stream following its run stays, and the watchdog reconnects it only if it went
-    // quiet. Reloading it tore the stream down and replayed the whole run.
-    const showOpenConversation = (id: string, reload: boolean, toBottom: boolean) => {
-      const following = streamingRef.current && Boolean(abortRef.current && !abortRef.current.signal.aborted);
-      if (following) {
-        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
-      } else if (reload || streamingRef.current || askCache?.streaming) {
-        void loadConversation(id, { force: true, preserveScroll: !toBottom });
-        return;
-      } else {
-        // Already open and idle: still force-sync with the server in case a run started or finished meanwhile.
-        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
-      }
-      if (toBottom) {
-        pendingScrollToBottomRef.current = true;
-        scrollConversationToBottom(true);
-      }
-    };
-
-    const handleSwitchChat = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      const targetId = detail?.id;
-      if (!targetId) return;
-
-      // 0ms Zero-Latency Return: If we are already on this conversation (e.g. returning from Dynamic Island or Live Activity)
-      if (activeConversationIdRef.current === targetId) {
-        if (!window.location.pathname.startsWith("/ask")) {
-          const pushFn = window.__memento_client_push;
-          if (typeof pushFn === "function") {
-            pushFn(`/ask?id=${encodeURIComponent(targetId)}`);
-          }
-        }
-        showOpenConversation(targetId, Boolean(detail?.forceReload), detail?.scrollToBottom !== false && !detail?.preserveScroll);
-        return;
-      }
-
-      lastRestoredIdRef.current = null;
-      loadConversation(targetId, {
-        force: detail?.forceReload ?? false,
-        preserveScroll: detail?.scrollToBottom === false,
-      });
-    };
-    window.addEventListener("memento_switch_chat", handleSwitchChat);
-
-    window.__memento_open_chat = (id: string, options?: { force?: boolean }) => {
-      if (!id) return;
-      try {
-        localStorage.setItem("memento_last_ask_conv_id", id);
-      } catch {}
-      // 0ms Zero-Latency: If already active
-      if (activeConversationIdRef.current === id) {
-        if (!window.location.pathname.startsWith("/ask")) {
-          const pushFn = window.__memento_client_push;
-          if (typeof pushFn === "function") {
-            pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
-          }
-        }
-        showOpenConversation(id, Boolean(options?.force), true);
-        return;
-      }
-      lastRestoredIdRef.current = null;
-      if (!window.location.pathname.startsWith("/ask")) {
-        const pushFn = window.__memento_client_push;
-        if (typeof pushFn === "function") {
-          pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
-        }
-      } else {
-        window.history.pushState(null, "", `/ask?id=${encodeURIComponent(id)}`);
-      }
-      loadConversation(id, { force: Boolean(options?.force), preserveScroll: false });
-    };
-
-    window.__memento_navigate = (url: string) => {
-      if (url.includes("/ask")) {
-        try {
-          const parsed = new URL(url, window.location.origin);
-          const id = parsed.searchParams.get("id");
-          if (id) {
-            try {
-              localStorage.setItem("memento_last_ask_conv_id", id);
-            } catch {}
-            // 0ms Zero-Latency: If already on this conversation (e.g. tapping Dynamic Island)
-            if (activeConversationIdRef.current === id) {
-              if (!window.location.pathname.startsWith("/ask")) {
-                const pushFn = window.__memento_client_push;
-                if (typeof pushFn === "function") {
-                  pushFn(`/ask?id=${encodeURIComponent(id)}${parsed.searchParams.get("scroll") === "bottom" ? "&scroll=bottom" : ""}`);
-                }
-              }
-              showOpenConversation(id, false, parsed.searchParams.get("scroll") === "bottom");
-              return;
-            }
-            lastRestoredIdRef.current = null;
-            if (!window.location.pathname.startsWith("/ask")) {
-              const pushFn = window.__memento_client_push;
-              if (typeof pushFn === "function") {
-                pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
-              } else {
-                window.location.href = url;
-                return;
-              }
-            } else {
-              window.history.pushState(null, "", `/ask?id=${encodeURIComponent(id)}`);
-            }
-            loadConversation(id, { force: false, preserveScroll: false });
-            return;
-          }
-        } catch {}
-      }
-      const pushFn = window.__memento_client_push;
-      if (typeof pushFn === "function" && url.startsWith(window.location.origin)) {
-        pushFn(url.slice(window.location.origin.length) || "/");
-        return;
-      }
-      window.location.href = url;
-    };
-    return () => {
-      window.removeEventListener("memento_switch_chat", handleSwitchChat);
-    };
-  }, [loadConversation, scrollConversationToBottom]);
+  useAskNavigation({
+    streamingRef,
+    abortRef,
+    activeConversationIdRef,
+    lastRestoredIdRef,
+    pendingScrollToBottomRef,
+    getAskCache,
+    loadConversation,
+    scrollConversationToBottom,
+  });
 
   // Keep the bottom in view as sizes change. The content grows after its turns land (followed while at
   // the bottom); the footer grows (background-task strip, follow-ups, the phone keyboard) and the list
@@ -2442,257 +2334,30 @@ function AskPageContent() {
   }, [captureRunningTurnSnapshot]);
 
   // Active Run Watchdog: keeps the open conversation's run true to the server when its stream may have
-  // died (a network drop, the app in the background, the window coming back). A stream still receiving
-  // is left alone: reloading the conversation on every window focus tore it down and replayed the
-  // whole run, which was the stutter. Every answer is checked against the conversation still open.
-  useEffect(() => {
-    let isMounted = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let doneGraceTimer: ReturnType<typeof setTimeout> | null = null;
-    // Keepalives come every 8 s (server services/ask_runs.py KEEPALIVE_SECONDS): quieter than this, dead
-    const STREAM_SILENT_MS = 15000;
-    const RESUME_STREAM_KICK_AWAY_MS = 2500;
-    const RESUME_STREAM_KICK_SILENT_MS = 5000;
-    const following = () => Boolean(abortRef.current && !abortRef.current.signal.aborted);
-    const streamAlive = () => following() && Date.now() - lastStreamActivityRef.current < STREAM_SILENT_MS;
-
-    // false: the server couldn't be asked (no network yet, its trouble), a later wake tries again
-    const checkServerRun = async (resumed = false, wasAwayMs = 0): Promise<false | void> => {
-      const convId = activeConversationIdRef.current;
-      if (!convId || !isMounted) return;
-      if (!resumed && typeof document !== "undefined" && document.visibilityState === "hidden") {
-        return;
-      }
-      // When not streaming and no active run is tracked, skip empty /run polling unless the page just came back
-      const runExpected = streamingRef.current || Boolean(askCache?.streaming) || Boolean(askCache?.activeRun);
-      if (!resumed && !runExpected) {
-        return;
-      }
-      const stillOpen = () => isMounted && activeConversationIdRef.current === convId;
-
-      try {
-        // When returning from another app while idle, fetch /run and conditional ETag conversation in parallel (1 RTT instead of 2).
-        const prefetchIdleConv = resumed && !runExpected && !streamingRef.current;
-        const convPromise = prefetchIdleConv
-          ? api.getAskConversation(convId, 40, { timeoutMs: 8_000 }).catch(() => null)
-          : null;
-        const status = await api.getAskRunStatus(convId, undefined, resumed ? { force: true, timeoutMs: 8_000 } : undefined);
-        if (!stillOpen()) return;
-        if (!status.ok) return false; // the server's trouble: the next tick retries
-        const run = status.run;
-
-        if (run && !run.done && !run.cancelled) {
-          // Still running on the server
-          if (following()) {
-            // Returning from background on mobile usually leaves WKWebView's old SSE socket silently frozen:
-            // kick immediately instead of waiting 15s-25s for timeout.
-            const maybeFrozen =
-              resumed && (wasAwayMs >= RESUME_STREAM_KICK_AWAY_MS || Date.now() - lastStreamActivityRef.current >= RESUME_STREAM_KICK_SILENT_MS);
-            if (!maybeFrozen && streamAlive()) return;
-            kickStreamRef.current?.();
-            return;
-          }
-          if (!streamingRef.current) {
-            // Started elsewhere (another device, or before this page opened it): the conversation with its run
-            void loadConversationRef.current?.(convId, { force: true, preserveScroll: false });
-            return;
-          }
-          attachRunRef.current?.(convId, run.question || "", turnsRef.current, run.images, run.started_at, run.events);
-          pendingScrollToBottomRef.current = true;
-          scrollConversationToBottom(true);
-          return;
-        }
-
-        // Ended, or no longer held by the server
-        if (runExpected) {
-          const serverConfirmedEnded = Boolean(run && (run.done || run.cancelled));
-          const settleNow = resumed && (wasAwayMs >= RESUME_STREAM_KICK_AWAY_MS || serverConfirmedEnded);
-          if (streamingRef.current && streamAlive() && !settleNow) {
-            // Its done frame may still be on the way; if the server already confirmed done, re-check shortly
-            // instead of waiting 15–30 s on a stale heartbeat.
-            if (serverConfirmedEnded && !doneGraceTimer) {
-              doneGraceTimer = setTimeout(() => {
-                doneGraceTimer = null;
-                if (isMounted && activeConversationIdRef.current === convId && streamingRef.current) {
-                  void checkServerRun(true, RESUME_STREAM_KICK_AWAY_MS);
-                }
-              }, 1500);
-            }
-            return;
-          }
-          // Ends the follower; its own end-of-stream bookkeeping still runs
-          abortRef.current?.abort();
-          const wasStreaming = streamingRef.current;
-          invalidateApiCache(`/api/ask/conversations/${convId}`);
-          const data = await api.getAskConversation(convId, 40, { timeoutMs: 8_000 }).catch(() => null);
-          if (!stillOpen()) return;
-          if (data?.turns) {
-            const prev = turnsRef.current;
-            const merged = mergeFinishedTurns(prev, data.turns);
-            const changed = wasStreaming || turnsChanged(prev, merged, 40);
-            turnsRef.current = merged;
-            setTurns(merged);
-            if (changed) {
-              pendingScrollToBottomRef.current = true;
-              scrollConversationToBottom(true);
-            }
-          }
-          streamingRef.current = false;
-          setStreaming(false);
-          clearRunningTurnSnapshot(convId);
-          if (activeRunCursorRef.current?.convId === convId) activeRunCursorRef.current = null;
-          if (askCache) {
-            askCache.streaming = false;
-            askCache.activeRun = null;
-          }
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("memento_ask_done", {
-                detail: { conversation_id: convId },
-              })
-            );
-          }
-          postNativeLiveActivityRef.current?.("end", {
-            conversationId: convId,
-            status: run?.cancelled ? "cancelled" : (run?.failed ? "error" : "done"),
-            currentStep: run?.cancelled ? "任务已取消" : (run?.failed ? "任务失败" : "任务完成"),
-          });
-          return;
-        }
-
-        if (resumed) {
-          // Nothing running: reuse the parallel conditional-ETag request (304 costs 0 bytes and touches nothing on screen).
-          const data = convPromise ? await convPromise : await api.getAskConversation(convId, 40, { timeoutMs: 8_000 }).catch(() => null);
-          if (!stillOpen() || streamingRef.current || !data?.turns) return;
-          const prev = turnsRef.current;
-          const next = mergeFinishedTurns(prev, data.turns);
-          if (!turnsChanged(prev, next, 40)) return;
-          turnsRef.current = next;
-          setTurns(next);
-          setHasMoreTurns(Boolean(data.has_more));
-          setTotalTurns(data.total_turns ?? next.length);
-          pendingScrollToBottomRef.current = true;
-          scrollConversationToBottom(true);
-        }
-      } catch {
-        // Network errors are ignored; next tick will retry
-        return false;
-      }
-    };
-
-    // The run ending is pushed (ask_run), so with the push connection up this check while streaming
-    // is only a fallback for a stream that died: 15 s, not 3 s.
-    const schedule = () => {
-      if (!isMounted) return;
-      const delay = streamingRef.current ? (isLiveConnected() ? 15000 : 3000) : 30000;
-      timer = setTimeout(async () => {
-        await checkServerRun(false);
-        schedule();
-      }, delay);
-    };
-
-    schedule();
-
-    const offRunEvent = onLiveEvent("ask_run", (e) => {
-      const data = e.data as { conversation_id?: string; done?: boolean };
-      const convId = data.conversation_id;
-      if (convId && convId === activeConversationIdRef.current) {
-        forgetRunStatus(convId);
-        if (!streamingRef.current) {
-          // Run started or ended on this currently-idle conversation (e.g. from another device, queued followup,
-          // or right after switching back): attach live stream or pull the finished reply immediately.
-          void checkServerRun(true, 0);
-        } else if (data.done) {
-          void checkServerRun(false);
-        }
-      }
-      void loadConversations(undefined, { force: true });
-    });
-    // The open conversation got turns from its session (said in the tool's own app, issue #20): what was
-    // saved, as when coming back to the page. A run of it going here is its own, nothing to merge then.
-    const offSyncEvent = onLiveEvent("ask_conversation_synced", (e) => {
-      const convId = (e.data as { conversation_id?: string }).conversation_id;
-      void loadConversations(undefined, { force: true });
-      if (convId && convId === activeConversationIdRef.current && !streamingRef.current) {
-        void checkServerRun(true, 0);
-      }
-    });
-
-    // Recheck immediately when window regains visibility from background or wakes. Coming back fires
-    // visibilitychange, focus, pageshow and the app's own wake events, on a phone spread over a second
-    // or more: one check answers them all, unless it couldn't reach the server.
-    let waking = false;
-    let pendingForceWake = false;
-    let pendingForceAwayMs = 0;
-    let hiddenAt = 0;
-    const markHidden = () => {
-      if (!hiddenAt) hiddenAt = Date.now();
-    };
-    const onWake = (e?: Event) => {
-      const detail =
-        typeof CustomEvent !== "undefined" && e instanceof CustomEvent
-          ? (e.detail as { force?: boolean; wasAwayMs?: number } | undefined)
-          : undefined;
-      const forceWake = Boolean(detail?.force);
-      const now = Date.now();
-      const hiddenAwayMs = hiddenAt > 0 ? now - hiddenAt : 0;
-      const detailAwayMs = typeof detail?.wasAwayMs === "number" && detail.wasAwayMs > 0 ? detail.wasAwayMs : 0;
-      const wasAwayMs = Math.max(hiddenAwayMs, detailAwayMs);
-      hiddenAt = 0;
-      if (waking) {
-        if (forceWake) {
-          pendingForceWake = true;
-          pendingForceAwayMs = Math.max(pendingForceAwayMs, wasAwayMs);
-        }
-        return;
-      }
-      if (!forceWake && now - lastWakeAtRef.current < WAKE_COALESCE_MS) return;
-      lastWakeAtRef.current = now;
-      waking = true;
-      forgetRunStatus(activeConversationIdRef.current || undefined);
-      void loadConversations(undefined, { force: true });
-      void checkServerRun(true, wasAwayMs)
-        .then((learned) => {
-          if (learned === false) lastWakeAtRef.current = 0;
-        })
-        .finally(() => {
-          waking = false;
-          if (pendingForceWake && isMounted) {
-            const nextAway = pendingForceAwayMs;
-            pendingForceWake = false;
-            pendingForceAwayMs = 0;
-            onWake(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: nextAway } }));
-          }
-        });
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        markHidden();
-      } else if (document.visibilityState === "visible") {
-        onWake();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("focus", onWake);
-    window.addEventListener("blur", markHidden);
-    window.addEventListener("pageshow", onWake);
-    window.addEventListener("memento_wake_stream", onWake);
-    window.addEventListener("memento_app_active", onWake);
-
-    return () => {
-      isMounted = false;
-      if (timer) clearTimeout(timer);
-      if (doneGraceTimer) clearTimeout(doneGraceTimer);
-      offRunEvent();
-      offSyncEvent();
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("focus", onWake);
-      window.removeEventListener("blur", markHidden);
-      window.removeEventListener("pageshow", onWake);
-      window.removeEventListener("memento_wake_stream", onWake);
-      window.removeEventListener("memento_app_active", onWake);
-    };
-  }, [activeConversationId, scrollConversationToBottom, loadConversations, setTurns]);
+  // died or after background/foreground resume, reusing atomic active_run on idle wakes (zero /run 404).
+  useAskRunWatchdog({
+    activeConversationId,
+    activeConversationIdRef,
+    streamingRef,
+    abortRef,
+    lastStreamActivityRef,
+    turnsRef,
+    pendingScrollToBottomRef,
+    activeRunCursorRef,
+    lastWakeAtRef,
+    kickStreamRef,
+    loadConversationRef,
+    attachRunRef,
+    postNativeLiveActivityRef,
+    getAskCache,
+    setTurns,
+    setStreaming,
+    setHasMoreTurns,
+    setTotalTurns,
+    scrollConversationToBottom,
+    loadConversations,
+    wakeCoalesceMs: WAKE_COALESCE_MS,
+  });
 
   // Mobile touch gestures & smooth keyboard dismissal without interrupting iOS WebKit inertia
   const touchStartY = useRef<number | null>(null);
@@ -4770,6 +4435,35 @@ function AskPageContent() {
       const matchedAskConv = conversations.find(
         (c) => c.config?.session_id === sid || c.id === sid
       );
+      const applySessionConversationDetail = (detail: AskConversationDetail): boolean => {
+        const detailTurns = (detail.turns || []) as Turn[];
+        setHasMoreTurns(Boolean(detail.has_more));
+        setTotalTurns(detail.total_turns ?? detailTurns.length);
+        const activeRun = detail.active_run;
+        if (activeRun && !activeRun.done && !activeRun.cancelled) {
+          setEmptyConvId(null);
+          turnsRef.current = detailTurns;
+          setTurns(detailTurns);
+          pendingScrollToBottomRef.current = true;
+          scrollConversationToBottom(true);
+          void attachRunRef.current?.(
+            detail.id,
+            activeRun.question || "",
+            detailTurns,
+            activeRun.images,
+            activeRun.started_at,
+            activeRun.events,
+          );
+          return true;
+        }
+        if (detailTurns.length > 0) {
+          setEmptyConvId(null);
+          turnsRef.current = detailTurns;
+          setTurns(detailTurns);
+          return true;
+        }
+        return false;
+      };
       if (matchedAskConv) {
         openSessionConversation(matchedAskConv.id);
         try {
@@ -4779,11 +4473,7 @@ function AskPageContent() {
           if (detail?.device_id && detail.device_id !== "auto") {
             setSelectedDevice(normalizeDeviceId(detail.device_id));
           }
-          if (detail?.turns && detail.turns.length > 0) {
-            setEmptyConvId(null);
-            setTurns(detail.turns);
-            return;
-          }
+          if (detail && applySessionConversationDetail(detail)) return;
         } catch {}
       } else {
         try {
@@ -4794,6 +4484,7 @@ function AskPageContent() {
             execution_mode: executionModeRef.current,
             device_id: selectedDeviceRef.current,
             cwd: cwdRef.current.trim() || undefined,
+            limit: 40,
           });
           if (superseded()) return;
           if (ensured && ensured.id) {
@@ -4802,11 +4493,7 @@ function AskPageContent() {
             if (ensured.device_id && ensured.device_id !== "auto") {
               setSelectedDevice(normalizeDeviceId(ensured.device_id));
             }
-            if (ensured.turns && ensured.turns.length > 0) {
-              setEmptyConvId(null);
-              setTurns(ensured.turns);
-              return;
-            }
+            if (applySessionConversationDetail(ensured)) return;
           }
         } catch (e) {
           console.warn("Failed to ensure conversation by session:", e);
@@ -4818,7 +4505,7 @@ function AskPageContent() {
       setEmptyConvId(activeConversationIdRef.current || null);
       setSessionPreview({ convId: activeConversationIdRef.current || "", sid, turns: loadedTurns });
     },
-    [conversations, normalizeDeviceId, sessions, startNewChat, takeOverCascade, upsertConversationSummary, detachStream, loadConversation, persistCurrentConfig, setTurns]
+    [conversations, normalizeDeviceId, sessions, startNewChat, takeOverCascade, upsertConversationSummary, detachStream, loadConversation, persistCurrentConfig, scrollConversationToBottom, setTurns]
   );
 
   // A conversation that continues a session but has no turns of its own yet (opened from the URL or the

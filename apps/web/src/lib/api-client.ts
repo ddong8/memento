@@ -1417,6 +1417,7 @@ export const api = {
     execution_mode?: string;
     device_id?: string;
     cwd?: string;
+    limit?: number;
   }) =>
     apiFetch<AskConversationDetail>("/api/ask/conversations/ensure-by-session", {
       method: "POST",

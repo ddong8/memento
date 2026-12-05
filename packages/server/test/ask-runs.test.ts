@@ -333,4 +333,95 @@ describe.skipIf(!TEST_DB)("a run's start, steps and end reach the user's open pa
     expect(doneRes.headers.get("etag")).toBeTruthy();
     expect(((await doneRes.json()) as { active_run: unknown }).active_run).toBeNull();
   });
+
+  it("appendConversationTurns uses in-DB JSONB fast path for long compacted conversations and falls back for session-copy dedup", async () => {
+    const { eq } = await import("drizzle-orm");
+    const { askConversations } = await import("../src/db/pulled/schema");
+    const { appendConversationTurns } = await import("../src/services/ask-store");
+
+    const owner = await addUser(ctx.db, { role: "owner" });
+    const convId = crypto.randomUUID();
+    const heavyTurn = (idx: number) => ({
+      role: idx % 2 === 0 ? "user" : "assistant",
+      content: `answer-${idx}`,
+      ...(idx % 2 === 1
+        ? {
+            toolCalls: [
+              {
+                id: `tc-${idx}`,
+                name: "run_on_device",
+                status: "executed",
+                result: {
+                  status: "succeeded",
+                  stdout: `answer-${idx}`,
+                  events: [
+                    { kind: "thinking", text: "heavy thinking blob" },
+                    { kind: "tool", name: "Bash", detail: "x".repeat(600), output: "y".repeat(800), status: "done" },
+                  ],
+                },
+              },
+            ],
+          }
+        : {}),
+    });
+
+    // Seed 42 turns with _turns_compacted=true: indices 0..1 already slim, indices 2..41 rich (40 turns).
+    // Appending 2 new turns slides indices 2..3 out of the 40-turn rich window.
+    const initialTurns = Array.from({ length: 42 }, (_, i) => heavyTurn(i));
+    await ctx.db.insert(askConversations).values({
+      id: convId,
+      userId: owner.id,
+      title: "fast path append",
+      turns: initialTurns,
+      messageCount: initialTurns.length,
+      config: { _turns_compacted: true, execution_mode: "claude" },
+    });
+
+    const res1 = await appendConversationTurns(ctx.db, convId, {
+      question: "new question 42",
+      answer: "new answer 43",
+      executionMode: "claude",
+    });
+    expect(res1.messageCount).toBe(44);
+
+    const [afterFast] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+    const turns1 = afterFast!.turns as Array<{ content: string; toolCalls?: Array<{ result?: Record<string, unknown> }> }>;
+    expect(turns1).toHaveLength(44);
+    expect(turns1[42]!.content).toBe("new question 42");
+    expect(turns1[43]!.content).toBe("new answer 43");
+    // Boundary turn index 3 slid out of the last 40 turns -> events stripped & duplicate stdout cleared in-DB!
+    const boundaryResult = turns1[3]!.toolCalls?.[0]?.result;
+    expect(boundaryResult).toBeDefined();
+    expect("events" in boundaryResult!).toBe(false);
+    expect(boundaryResult!.stdout).toBe("");
+    // Turn index 5 is still inside the last 40 turns (4..43) -> kept rich verbatim!
+    const richResult = turns1[5]!.toolCalls?.[0]?.result;
+    expect(Array.isArray(richResult?.events)).toBe(true);
+    expect((richResult!.events as unknown[]).length).toBe(2);
+
+    // Fallback check: insert a session-imported copy (line_number set, no task_id) matching the next run's question.
+    // appendConversationTurns must detect it in SQL, fall back to full dedup, and drop the duplicate copy.
+    const dupAt = new Date().toISOString();
+    const withSessionCopy = [
+      ...turns1,
+      { role: "user", content: "dedup question", created_at: dupAt, line_number: 99 },
+      { role: "assistant", content: "stale session copy", created_at: dupAt, line_number: 100 },
+    ];
+    await ctx.db
+      .update(askConversations)
+      .set({ turns: withSessionCopy, messageCount: withSessionCopy.length })
+      .where(eq(askConversations.id, convId));
+
+    const res2 = await appendConversationTurns(ctx.db, convId, {
+      question: "dedup question",
+      answer: "authoritative run answer",
+      userCreatedAt: dupAt,
+      executionMode: "claude",
+    });
+    expect(res2.messageCount).toBe(46); // 44 + 2 (session copy of 2 turns dropped, replaced by authoritative 2 turns)
+    const [afterDedup] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+    const turns2 = afterDedup!.turns as Array<{ role: string; content: string }>;
+    expect(turns2.filter((t) => t.role === "user" && t.content === "dedup question")).toHaveLength(1);
+    expect(turns2.at(-1)!.content).toBe("authoritative run answer");
+  });
 });

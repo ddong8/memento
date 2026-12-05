@@ -21,6 +21,33 @@ const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ["react-icons", "three", "highlight.js", "lowlight"],
   },
+  async headers() {
+    // Prevent iOS WKWebView (NSURLCache) and Electron HTTP caches from serving stale HTML
+    // referencing deleted chunk hashes after a web rollout, while leaving `/_next/static/*`
+    // content-hashed chunks immutable.
+    const noCache = [{ key: "Cache-Control", value: "no-cache, must-revalidate" }];
+    return [
+      { source: "/", headers: noCache },
+      { source: "/ask", headers: noCache },
+      { source: "/conversations/:path*", headers: noCache },
+      { source: "/documents/:path*", headers: noCache },
+      { source: "/s/:path*", headers: noCache },
+      { source: "/memory/:path*", headers: noCache },
+      { source: "/projects/:path*", headers: noCache },
+      { source: "/daily/:path*", headers: noCache },
+      { source: "/inbox", headers: noCache },
+      { source: "/profile", headers: noCache },
+      { source: "/skills", headers: noCache },
+      { source: "/plans/:path*", headers: noCache },
+      { source: "/tasks/:path*", headers: noCache },
+      { source: "/search", headers: noCache },
+      { source: "/status", headers: noCache },
+      { source: "/devices/:path*", headers: noCache },
+      { source: "/admin", headers: noCache },
+      { source: "/app", headers: noCache },
+      { source: "/studio", headers: noCache },
+    ];
+  },
   async redirects() {
     return [
       {

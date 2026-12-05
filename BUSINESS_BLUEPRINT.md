@@ -742,11 +742,11 @@
 - 测试: `apps/web/test/video-player-fullscreen.test.tsx#clicking center '点击放大全屏播放' badge triggers fullscreen toggle and playback`, `apps/web/test/video-cache.test.tsx#caches once after the first playback (not at play start)`, `apps/web/test/office-preview.test.ts#places shapes on the slide`, `apps/web/test/office-preview.test.ts#reads sheets with shared strings`, `apps/web/test/markdown-viewer.test.ts`, `apps/web/test/workbench-links.test.ts`
 
 ### R-LATEX-MATH 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码
-- 来源: 用户 12-05「现在的memento 好像不支持latex 公式吧」「接入」
-- 说明: 对话正文（含用户提问气泡、思考过程与助手回复）及工作台 Markdown 预览统一通过 MarkdownViewer 按需懒加载 remark-math、rehype-katex 与本地打包的 KaTeX 字体渲染行内与块级公式，支持美元符、方括号/圆括号定界符与 math 代码块；金额、环境变量、转义方括号与代码块不受误伤，流式输出未闭合块级公式不闪红错，块级公式在移动端窄屏支持横向滚动不撑破屏幕。
-- 代码: `apps/web/src/lib/markdown-math.ts#prepareMarkdownWithMath`, `apps/web/src/components/viewers/MarkdownViewer.tsx#loadMathPlugins`, `apps/web/src/components/ask/bubbles.tsx#UserBubble`, `apps/web/src/app/globals.css`
-- 测试: `apps/web/test/markdown-math.test.ts#renders inline, display, bracket, paren, chemistry, matrix, and fenced math blocks via KaTeX`, `apps/web/test/markdown-math.test.ts#keeps plain currency amounts, shell vars, and escaped Markdown brackets untouched`, `apps/web/test/markdown-math.test.ts#avoids flashing red KaTeX parse errors on unclosed trailing $$ while streaming`, `apps/web/test/markdown-math.test.ts#keeps KaTeX display formulas horizontally scrollable on narrow mobile screens`
-- 要求: `prepareMarkdownWithMath(` @ `apps/web/src/components/viewers/MarkdownViewer.tsx`; `import("katex/dist/katex.min.css")` @ `apps/web/src/components/viewers/MarkdownViewer.tsx`; `.prose .katex-display` @ `apps/web/src/app/globals.css`
+- 来源: 用户 12-05「现在的memento 好像不支持latex 公式吧」「接入」「还是有很多公式没有渲染出来啊」「Latex还是没有正确解析啊，公式都看不到」
+- 说明: 对话正文（含用户提问气泡、思考过程、助手回复与公开分享页）及工作台 Markdown 预览统一通过 MarkdownViewer 静态打包 KaTeX 样式并按需懒加载 remark-math 与单一 KaTeX/mhchem 实例渲染行内、块级与化学公式，支持美元符、方括号/圆括号、裸 LaTeX 环境与 math 代码块；金额、模板插值、环境变量、转义方括号与代码块不受误伤，流式输出未闭合块级公式不闪红错，块级公式在移动端窄屏支持横向滚动不撑破屏幕；旧页面切回前台或动态 chunk 跨发版失配时自动核对 /build-id 刷新自愈。
+- 代码: `apps/web/src/lib/markdown-math.ts#prepareMarkdownWithMath`, `apps/web/src/lib/rehype-katex-local.ts#createMathMarkerTransformer`, `apps/web/src/components/viewers/MarkdownViewer.tsx#loadMathPlugins`, `apps/web/src/components/ask/bubbles.tsx#UserBubble`, `apps/web/src/lib/build-update.ts#checkForNewBuildNow`, `apps/web/src/app/globals.css`
+- 测试: `apps/web/test/markdown-math.test.ts#renders inline, display, bracket, paren, chemistry, matrix, and fenced math blocks via KaTeX`, `apps/web/test/markdown-math.test.ts#keeps plain currency amounts, shell vars, and escaped Markdown brackets untouched`, `apps/web/test/markdown-math.test.ts#avoids flashing red KaTeX parse errors on unclosed trailing $$ while streaming`, `apps/web/test/markdown-math.test.ts#keeps KaTeX display formulas horizontally scrollable on narrow mobile screens`, `apps/web/test/build-update.test.ts#checks immediately when returning to foreground (visibilitychange) or when a lazy chunk fails`
+- 要求: `prepareMarkdownWithMath(` @ `apps/web/src/components/viewers/MarkdownViewer.tsx`; `import "katex/dist/katex.min.css"` @ `apps/web/src/components/viewers/MarkdownViewer.tsx`; `.prose .katex-display` @ `apps/web/src/app/globals.css`
 
 ### R-LLM-IN-PROFILE 大模型配置放在个人设置里
 - 来源: CLAUDE.md（memento）「大模型配置放在个人设置里」
@@ -991,7 +991,7 @@
 | `R-THINKING-FULL` | 思考过程始终铺满显示，回答正文字号统一 | 3/3 | 2/2 | 2/2 | ✅ |
 | `R-PASTE-IMAGE-ONCE` | 粘贴图片不重复 | 1/1 | — | 1/1 | ✅ |
 | `R-MEDIA-VIEW` | 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物 | 6/6 | 6/6 | — | ✅ |
-| `R-LATEX-MATH` | 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码 | 4/4 | 4/4 | 3/3 | ✅ |
+| `R-LATEX-MATH` | 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码 | 6/6 | 5/5 | 3/3 | ✅ |
 | `R-LLM-IN-PROFILE` | 大模型配置放在个人设置里 | 2/2 | — | 1/1 | ✅ |
 | `R-PERSONA-ONBOARD` | 个人画像首次进入引导设性别和卡通形象，可上传照片生成，默认全屏 3D 动画，3D 形象按所选卡通形象生成，手机端完整显示 | 6/6 | 4/4 | 6/6 | ✅ |
 | `R-ASK-INSTANT` | AI 执事区域刷新尽量零延迟 | 3/3 | 2/2 | — | ✅ |

@@ -3,6 +3,7 @@
 import ReactMarkdown, { type Components, type ExtraProps, type Options as MarkdownOptions } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import "highlight.js/styles/github-dark.min.css";
+import "katex/dist/katex.min.css";
 import { Children, cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { MermaidBlock } from "./MermaidBlock";
 import { Icon } from "@/components/aurora/Icon";
@@ -20,7 +21,9 @@ import {
 } from "./MediaPreview";
 import { useMediaInspector, useMediaInspectorActions } from "./MediaInspectorContext";
 import { triggerHapticFeedback } from "@/lib/native-notify";
+import { checkForNewBuildNow } from "@/lib/build-update";
 import { prepareMarkdownWithMath } from "@/lib/markdown-math";
+import { createMathMarkerTransformer, renderKatexHtml, type KatexRenderModule } from "@/lib/rehype-katex-local";
 
 interface MarkdownViewerProps {
   content: string;
@@ -436,7 +439,8 @@ type RehypeExtras = {
 };
 type MathPlugins = {
   remarkMath: typeof import("remark-math").default;
-  katex: () => ReturnType<typeof import("rehype-katex").default>;
+  katex: () => ReturnType<typeof createMathMarkerTransformer>;
+  renderMath: (tex: string, displayMode: boolean) => string;
   remarkPlugins: RemarkPluginList;
 };
 const REMARK_PLUGINS: RemarkPluginList = [remarkGfm];
@@ -481,20 +485,21 @@ const KATEX_MACROS: Record<string, string> = {
 export function loadMathPlugins(): Promise<MathPlugins> {
   mathPluginsLoading ??= Promise.all([
     import("remark-math"),
-    import("rehype-katex"),
-    import("katex/contrib/mhchem"),
-    import("katex/dist/katex.min.css"),
+    import("katex"),
+    // `mhchem` patches the same `apps/web/node_modules/katex` singleton imported above;
+    // isolate failure so a chemistry extension issue can never break core LaTeX math.
+    import("katex/contrib/mhchem").catch(() => undefined),
   ]).then(
-    ([remarkMathMod, rehypeKatexMod]) => {
-      const katexTransformer = rehypeKatexMod.default({
-        strict: "ignore",
-        errorColor: "var(--aurora-danger, #DC2626)",
-        macros: KATEX_MACROS,
-      });
-      const katex = () => katexTransformer;
+    ([remarkMathMod, katexMod]) => {
+      const katexLib: KatexRenderModule = katexMod.default;
+      const markerTransformer = createMathMarkerTransformer();
+      const katex = () => markerTransformer;
+      const renderMath = (tex: string, displayMode: boolean) =>
+        renderKatexHtml(katexLib, tex, displayMode, KATEX_MACROS);
       mathPlugins = {
         remarkMath: remarkMathMod.default,
         katex,
+        renderMath,
         remarkPlugins: [remarkGfm, remarkMathMod.default],
       };
       return mathPlugins;
@@ -512,7 +517,13 @@ function useRehypeExtras(needed: boolean): RehypeExtras | null {
   useEffect(() => {
     if (!needed || extras) return;
     let alive = true;
-    loadRehypeExtras().then((x) => alive && setExtras(x), () => {});
+    loadRehypeExtras().then(
+      (x) => alive && setExtras(x),
+      () => {
+        // Stale open windows can hit 404 on old lazy chunks after a web rollout; self-heal via /build-id.
+        void checkForNewBuildNow();
+      }
+    );
     return () => {
       alive = false;
     };
@@ -529,6 +540,7 @@ function useMathPlugins(needed: boolean): MathPlugins | null {
       (m) => alive && setLoaded(m),
       (err) => {
         console.warn("[MarkdownViewer] failed to load LaTeX math plugins:", err);
+        void checkForNewBuildNow();
       }
     );
     return () => {
@@ -1127,12 +1139,41 @@ const MarkdownViewer = memo(function MarkdownViewer({
           ),
           hr: (props) => <hr className="my-2.5 border-[var(--aurora-border)]" {...props} />,
           // rehype-raw passes HTML's old align attribute through (<div align="center"> in READMEs)
-          div: ({ node, align, className, children, style, ...props }: ComponentProps<"div"> & ExtraProps & { align?: string }) => {
+          div: ({ node, align, className, children, style, ...props }: ComponentProps<"div"> & ExtraProps & { align?: string; "data-memento-math"?: string }) => {
+            const mathMode = props["data-memento-math"];
+            if (mathMode && math) {
+              const rawTex = extractPlainText(children);
+              const html = math.renderMath(rawTex, mathMode === "display");
+              return (
+                <div
+                  className="memento-katex-block max-w-full min-w-0"
+                  dangerouslySetInnerHTML={{ __html: html }}
+                />
+              );
+            }
             const mergedStyle = align === "center" ? { textAlign: "center" as const, ...style } : style;
             return (
               <div className={className} style={mergedStyle} {...props}>
                 {children}
               </div>
+            );
+          },
+          span: ({ node, className, children, ...props }: ComponentProps<"span"> & ExtraProps & { "data-memento-math"?: string }) => {
+            const mathMode = props["data-memento-math"];
+            if (mathMode && math) {
+              const rawTex = extractPlainText(children);
+              const html = math.renderMath(rawTex, mathMode === "display");
+              return (
+                <span
+                  className="memento-katex-inline"
+                  dangerouslySetInnerHTML={{ __html: html }}
+                />
+              );
+            }
+            return (
+              <span className={className} {...props}>
+                {children}
+              </span>
             );
           },
           details: ({ node, children, className, ...props }) => (
@@ -1151,7 +1192,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
             </kbd>
           ),
     }),
-    [compactMedia, compactText, inspectorActions, baseDir]
+    [compactMedia, compactText, inspectorActions, baseDir, math]
   );
 
   return (

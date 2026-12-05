@@ -18,6 +18,9 @@ describe("prepareMarkdownWithMath preprocessor", () => {
       "预算 $50 万到 $80 万",
       "运行 echo $HOME 和 $PATH",
       "路径 $HOME/$PATH/bin",
+      "管道 credential-bootstrap-${sessionId}-${token} 与 ${HOME}/${PATH}",
+      "价格 $100-$200，管道 credential-bootstrap-${sessionId}-${token}",
+      '85 --destination "$BE_IMAGE:$CI_COMMIT_SHORT_SHA"\n97 --destination "$FE_IMAGE:$CI_COMMIT_SHORT_SHA"',
       "请参考 \\[1\\] 中的说明",
       "\\[TODO\\] 待办与 \\[可选\\] 项",
       "参数说明 \\(可选\\) 与步骤 \\(1\\)",
@@ -149,10 +152,11 @@ describe("MarkdownViewer LaTeX rendering", () => {
     const html = renderToString(
       createElement(UserBubble, {
         index: 0,
-        content: "请帮我推导 $E = mc^2$",
+        content: "请帮我推导 $E = mc^2$ 与 \\(a^2 + b^2 = c^2\\)",
       }),
     );
-    expect(html).toContain('class="katex"');
+    expect((html.match(/class="katex"/g) || []).length).toBe(2);
+    expect(html).not.toContain("var(--aurora-danger");
   });
 
   it("renders spaced inline math, digit-adjacent scientific notation, bare LaTeX environments, indented display math, table pipes, double-escaped delimiters, bare bracket display math, chemistry mhchem, and custom macros", async () => {
@@ -196,9 +200,13 @@ describe("MarkdownViewer LaTeX rendering", () => {
     expect(extraDelims).not.toContain("katex-error");
 
     // 7. Chemistry mhchem (`\ce`, `\pu`) and common ML/math macros (`\mathbbm`, `\argmax`, `\argmin`)
+    // Strictly verify mhchem actually expanded `\ce` / `\pu` (no red danger fallback span and no literal `\ce` error text)
     const chemAndMacros = renderMd("$\\ce{H2O + CO2 -> H2CO3}$，焓变 $\\pu{123 kJ/mol}$，指示函数 $\\mathbbm{1}_{x>0}$ 与 $\\argmax_u f(u)$");
     expect((chemAndMacros.match(/class="katex"/g) || []).length).toBe(4);
     expect(chemAndMacros).not.toContain("katex-error");
+    expect(chemAndMacros).not.toContain("var(--aurora-danger");
+    expect(chemAndMacros).not.toContain(">\\ce<");
+    expect(chemAndMacros).not.toContain(">\\pu<");
   });
 
   it("keeps KaTeX display formulas horizontally scrollable on narrow mobile screens", () => {

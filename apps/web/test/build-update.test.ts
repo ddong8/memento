@@ -71,4 +71,25 @@ describe("watchForNewBuild", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     stop();
   });
+
+  it("checks immediately when returning to foreground (visibilitychange) or when a lazy chunk fails", async () => {
+    const { watchForNewBuild, checkForNewBuildNow } = await import("../src/lib/build-update");
+    served = "old0";
+    const stop = watchForNewBuild("old0");
+
+    // Simulate iOS WKWebView / tray window returning to foreground after a deploy
+    served = "new2";
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    // Direct self-heal check (e.g. triggered on lazy KaTeX chunk load error)
+    reload.mockClear();
+    const reloaded = await checkForNewBuildNow();
+    expect(reloaded).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    stop();
+  });
 });

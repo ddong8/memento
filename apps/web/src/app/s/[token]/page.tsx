@@ -569,8 +569,8 @@ function ConversationItemCard({
                       <span>深度思考过程</span>
                       <span className="text-[10px] opacity-70 font-mono">(展开)</span>
                     </summary>
-                    <div className="mt-2 text-purple-200/80 whitespace-pre-wrap font-mono text-[11px] max-h-52 overflow-y-auto leading-relaxed border-t border-purple-500/15 pt-2">
-                      {turn.thinking}
+                    <div className="mt-2 max-h-52 overflow-y-auto border-t border-purple-500/15 pt-2">
+                      <MarkdownViewer content={turn.thinking} compactText={true} />
                     </div>
                   </details>
                 )}
@@ -593,8 +593,8 @@ function ConversationItemCard({
 
                 {/* 消息正文 */}
                 {isUser ? (
-                  <div className="whitespace-pre-wrap break-words leading-relaxed text-[var(--aurora-fg1)]">
-                    {turn.content}
+                  <div className="min-w-0 leading-relaxed text-[var(--aurora-fg1)]">
+                    <MarkdownViewer content={turn.content} compactText={true} />
                   </div>
                 ) : (
                   <div className="overflow-x-auto min-w-0">

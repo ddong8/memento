@@ -249,14 +249,35 @@ function isValidSingleDollarMath(
     }
   }
 
+  // Reject JS/shell template interpolations like `${sessionId}-${token}` or `${HOME}/${PATH}`
+  // while keeping genuine braced LaTeX like `${x}^2$` or `${\alpha}$`.
+  if (
+    /^\{[A-Za-z_][A-Za-z0-9_.-]*\}(?:[^^_\\]|$)/.test(trimmed) &&
+    !hasLatexCmd &&
+    !/[\^_=<>]/.test(trimmed)
+  ) {
+    return false;
+  }
+
+  // Reject cross-line shell variable pairings like `"$CI_COMMIT_SHORT_SHA"\n97 --destination "$FE_IMAGE`
+  if (
+    inner.includes("\n") &&
+    /^[A-Z_][A-Z0-9_]{1,}["'/:,\s]/.test(trimmed) &&
+    !hasLatexCmd
+  ) {
+    return false;
+  }
+
   // Reject shell / env var pairs like `$HOME/$PATH`, `$HOME$PATH`, `$foo/$bar`
   if (charAfterClose && isAsciiIdentChar(charAfterClose)) {
     if (trimmed.length >= 2 && ENV_VAR_INNER_RE.test(trimmed)) return false;
     if (CURRENCY_PROSE_RE.test(trimmed) && !/[\\=+\-*/^_<>]/.test(trimmed)) return false;
   }
 
-  // Reject currency-followed-by-prose like `售价$500，公式为$f(x)=0.8x$`
-  if (CURRENCY_PROSE_RE.test(trimmed) && !/[\\=+\-*/^_<>]/.test(trimmed)) return false;
+  // Reject currency-followed-by-prose like `售价$500，公式为$f(x)=0.8x$` or
+  // `价格 $100-$200，管道 credential-bootstrap-${sessionId}-${token}` (where prose hyphens `-` appear).
+  if (CURRENCY_PROSE_RE.test(trimmed) && (hasUnwrappedCjk || !/[\\=+\-*/^_<>]/.test(trimmed))) return false;
+  if (hasUnwrappedCjk && !hasLatexCmd && !/[=^_<>≈≠≤≥±×÷∑∫√∞∈∉⊂⊃∪∩∀∃∂∇]/.test(trimmed)) return false;
 
   return true;
 }

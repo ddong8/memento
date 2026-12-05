@@ -55,8 +55,11 @@ html { accent-color: var(--aurora-accent); }
 }
 /* Desktop app: the arrow cursor on controls as native apps use (links keep the hand), and the app's chrome
    (buttons, tabs, menus, navigation) isn't selected or dragged out like web page text */
-html[data-client="desktop"] :is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], summary, select) {
+html[data-client="desktop"] :is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], summary, select):not([data-cursor="pointer"]) {
   cursor: default !important;
+}
+html[data-client="desktop"] [data-cursor="pointer"] {
+  cursor: pointer !important;
 }
 html[data-client="desktop"] :is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], summary, nav, aside, header),
 html[data-client="mobile"] :is(button, [role="button"], [role="tab"], [role="menuitem"], nav) {
@@ -1025,6 +1028,12 @@ html[data-skin="baseline"][data-theme="light"] aside {
 /* =========================================================================
    Desktop window dragging helpers
    ========================================================================= */
+/* Explicitly declare no-drag on root/body so navigating from booting.html / offline.html
+   on Windows frameless titleBarOverlay always flushes any stale OS draggable region. */
+html,
+body {
+  -webkit-app-region: no-drag;
+}
 .app-region-drag {
   -webkit-app-region: drag;
 }
@@ -1048,6 +1057,13 @@ html[data-client="desktop"][data-os="windows"][data-inspector="docked"] header {
   padding-right: 1.25rem !important; /* the header's own sm:px-5 */
 }
 
+button,
+a,
+input,
+textarea,
+select,
+label,
+[role="button"],
 header button,
 header a,
 header select,

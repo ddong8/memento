@@ -131,7 +131,9 @@ const serverOrigins = () => [...new Set([config.serverUrl, config.webUrl].filter
 /** Whether an IPC call comes from memento's own page rather than another site shown in the window. */
 const fromApp = (e: Electron.IpcMainInvokeEvent) => {
   try {
-    return new URL(e.senderFrame?.url ?? "").origin === serverOrigin();
+    const senderOrigin = new URL(e.senderFrame?.url ?? "").origin;
+    const appOrigin = serverOrigin();
+    return senderOrigin === appOrigin || isSameLocalOrigin(senderOrigin, appOrigin);
   } catch {
     return false;
   }
@@ -403,7 +405,8 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
   win.webContents.on("will-navigate", (event, url) => {
     const { origin, hostname } = new URL(url);
-    if (origin === serverOrigin() || hostname === "github.com" || url.startsWith("file:")) return;
+    const appOrigin = serverOrigin();
+    if (origin === appOrigin || isSameLocalOrigin(origin, appOrigin) || hostname === "github.com" || url.startsWith("file:")) return;
     event.preventDefault();
     void shell.openExternal(url);
   });

@@ -184,6 +184,28 @@ describe("frosted glass architecture", () => {
     expect(loginPage).toContain("authOptions.wechat_enabled");
     expect(registerPage).toContain("mode && mode.has_any_user");
     expect(registerPage).toContain("openServerSwitchModal()");
+    expect(registerPage).toContain('data-cursor="pointer"');
+    expect(registerPage).toContain('className="app-region-no-drag"');
+    expect(loginPage).toContain('data-cursor="pointer"');
+
+    // Desktop static boot/offline pages must never mark full body as draggable (bleeds onto /auth/register on Windows)
+    for (const staticHtml of ["apps/desktop/static/booting.html", "apps/desktop/static/offline.html"]) {
+      const html = fs.readFileSync(path.join(repoRoot, staticHtml), "utf8");
+      const bodyMatch = html.match(/body\s*\{[\s\S]*?\}/);
+      expect(bodyMatch?.[0], `${staticHtml} body must explicitly opt out of drag`).toContain("-webkit-app-region: no-drag");
+      expect(bodyMatch?.[0], `${staticHtml} body must not set full-window drag`).not.toContain("-webkit-app-region: drag");
+      expect(html).toContain(".titlebar-drag");
+    }
+
+    // ServerSwitchModal portals into document.body with explicit no-drag protection
+    const modalSrc = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/server/ServerSwitchModal.tsx"), "utf8");
+    expect(modalSrc).toContain("createPortal(");
+    expect(modalSrc).toContain('className="app-region-no-drag"');
+
+    // Global CSS explicitly resets app-region on html/body and interactive elements, and honors data-cursor="pointer"
+    const globalsCss = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/globals.css"), "utf8");
+    expect(globalsCss).toContain("html,\nbody {\n  -webkit-app-region: no-drag;\n}");
+    expect(globalsCss).toContain('html[data-client="desktop"] [data-cursor="pointer"]');
   });
 });
 

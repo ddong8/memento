@@ -68,10 +68,19 @@ export function clearServerHistory(): void {
   } catch {}
 }
 
+let _pendingServerSwitchOpen = false;
+
 export function openServerSwitchModal(): void {
   if (typeof window !== "undefined") {
+    _pendingServerSwitchOpen = true;
     window.dispatchEvent(new CustomEvent("memento:open-server-switch"));
   }
+}
+
+export function consumePendingServerSwitchModal(): boolean {
+  if (!_pendingServerSwitchOpen) return false;
+  _pendingServerSwitchOpen = false;
+  return true;
 }
 
 export async function testServerConnection(url: string): Promise<{ ok: boolean; latencyMs: number; error?: string; status?: number }> {

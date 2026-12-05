@@ -108,15 +108,18 @@ export default function LoginPage() {
 
   return (
     <div
+      className="app-region-no-drag"
       style={{
         minHeight: "100vh",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         padding: 20,
+        position: "relative",
       }}
     >
-      <Glass padding={32} radius={18} style={{ width: "100%", maxWidth: 388 }}>
+      <div className="app-region-drag" aria-hidden="true" style={{ position: "fixed", top: 0, left: 0, right: 0, height: 44, zIndex: 10 }} />
+      <Glass padding={32} radius={18} style={{ width: "100%", maxWidth: 388, position: "relative", zIndex: 20 }}>
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 16 }}>
           <MementoMark size={50} radius={14} />
         </div>
@@ -289,16 +292,21 @@ export default function LoginPage() {
           </span>
           <button
             type="button"
+            data-no-drag=""
+            data-cursor="pointer"
+            className="app-region-no-drag"
             onClick={() => openServerSwitchModal()}
             style={{
-              background: "none",
+              background: "transparent",
               border: "none",
               color: "var(--aurora-accent)",
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 500,
               cursor: "pointer",
-              padding: "0 2px",
+              padding: "4px 8px",
+              borderRadius: 6,
               textDecoration: "underline",
+              textUnderlineOffset: 2,
             }}
           >
             {isStandaloneLocal ? "切到服务端模式" : "切换"}

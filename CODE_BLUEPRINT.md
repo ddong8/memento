@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `3c402f05` · Updated: `2026-12-05`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d6ded8ed` · Updated: `2026-12-05`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `b6259282` (2026-12-05): perf(server,web,mobile): 优化长任务零重放秒切、原子运行态快照、SSE分桶回放与灵动岛终态同步
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-STOP`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `T-RUN`
+- 最近改动 (Latest): `e8c7205b` (2026-12-05): perf(server,web,mobile): 优化长对话库内追加、会话尾页分页、更新检查Redis缓存、对话Hook解耦并递增iOS构建号
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-RESUME`, `R-NEWCHAT-WORKS`, `R-TURN-SLIM`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `F-STOP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -255,24 +255,24 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 81 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 54 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 82 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 53 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 8 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 5 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `standalone-route.test.ts`, `webview-props.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 2 | `ask-stream.test.ts`, `task-events.test.ts` |
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
 - [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (10 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
+- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (9 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (7 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
+- [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
 - [`packages/server/test/ask-sync-perf.test.ts`](packages/server/test/ask-sync-perf.test.ts) (6 commits)
 - [`apps/web/src/components/viewers/MarkdownViewer.tsx`](apps/web/src/components/viewers/MarkdownViewer.tsx) (5 commits)
-- [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (5 commits)
-- [`packages/server/test/session-history.test.ts`](packages/server/test/session-history.test.ts) (5 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `e8c7205b` (2026-12-05): perf(server,web,mobile): 优化长对话库内追加、会话尾页分页、更新检查Redis缓存、对话Hook解耦并递增iOS构建号
 - `b6259282` (2026-12-05): perf(server,web,mobile): 优化长任务零重放秒切、原子运行态快照、SSE分桶回放与灵动岛终态同步
 - `c6b1da66` (2026-12-05): fix(server,web): 修复多副本长任务与页面切换后的任务状态不同步
 - `91620dd5` (2026-12-05): fix(web): 统一 KaTeX/mhchem 单例、静态打包样式并修复长开端不自动刷新与模板变量误判
 - `4dca241e` (2026-12-05): fix(web): 补齐空格/紧邻数字/表格竖线/裸环境/缩进块与化学 mhchem 等复杂 LaTeX 渲染
 - `481d6333` (2026-12-05): feat(web): 接入 LaTeX 数学公式按需渲染并适配暗亮主题与移动端
-- `a506698d` (2026-12-05): perf(server): 延迟加载对话 turns、项目会话库内 LATERAL 截断与评测证据查询短路
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,10 +317,10 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `e8c7205b` perf(server,web,mobile): 优化长对话库内追加、会话尾页分页、更新检查Redis缓存、对话Hook解耦并递增iOS构建号 → `F-RESUME`, `R-NEWCHAT-WORKS`, `R-TURN-SLIM`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
 - `b6259282` perf(server,web,mobile): 优化长任务零重放秒切、原子运行态快照、SSE分桶回放与灵动岛终态同步 → `F-STOP`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
 - `c6b1da66` fix(server,web): 修复多副本长任务与页面切换后的任务状态不同步 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `S-RUN-STATE`
 - `91620dd5` fix(web): 统一 KaTeX/mhchem 单例、静态打包样式并修复长开端不自动刷新与模板变量误判 → `R-CLIENT-VERSION-REAL`, `R-THINKING-FULL`, `R-LATEX-MATH`
-- `4dca241e` fix(web): 补齐空格/紧邻数字/表格竖线/裸环境/缩进块与化学 mhchem 等复杂 LaTeX 渲染 → `R-THINKING-FULL`, `R-LATEX-MATH`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

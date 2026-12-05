@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/lib/i18n";
 import { desktop } from "@/lib/desktop";
+import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
 import {
   DEFAULT_LOCAL_SERVER,
   DEFAULT_OFFICIAL_SERVER,
@@ -57,8 +59,14 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }
 
   // Listen to the global open event (mode switch). The phone QR has its own window: MobileConnectModal.
   useEffect(() => {
-    const onOpenEvent = () => setInternalOpen(true);
+    const onOpenEvent = () => {
+      consumePendingServerSwitchModal();
+      setInternalOpen(true);
+    };
     window.addEventListener("memento:open-server-switch", onOpenEvent);
+    queueMicrotask(() => {
+      if (consumePendingServerSwitchModal()) setInternalOpen(true);
+    });
     return () => window.removeEventListener("memento:open-server-switch", onOpenEvent);
   }, []);
 
@@ -215,13 +223,16 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }
     setHistory([]);
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === "undefined") return null;
 
   const currentLatency = latencies[currentServer];
   const isStandaloneLocal = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(currentServer);
 
-  return (
+  return createPortal(
     <div
+      data-testid="server-switch-modal"
+      data-no-drag=""
+      className="app-region-no-drag"
       onClick={close}
       style={{
         position: "fixed",
@@ -422,6 +433,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               {/* Official Cloud */}
               <div
+                data-testid="preset-official-cloud"
                 onClick={() => handleSwitch(DEFAULT_OFFICIAL_SERVER)}
                 style={{
                   padding: "12px 14px",
@@ -663,7 +675,8 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }
           </div>
         </Glass>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

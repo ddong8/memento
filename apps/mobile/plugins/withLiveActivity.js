@@ -560,21 +560,30 @@ const MANAGER_CODE = `
       return
     }
     let cleanServer = server.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    guard let url = URL(string: "\\(cleanServer)/api/ask/runs/active") else { return }
+    guard let url = URL(string: "\\(cleanServer)/api/ask/runs?recent=60") else { return }
 
     var req = URLRequest(url: url)
     req.httpMethod = "GET"
+    req.timeoutInterval = 8
     req.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")
 
     URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
       guard let self = self,
             let data = data,
-            let root = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-            let runs = root["runs"] as? [[String: Any]] else {
+            let parsed = try? JSONSerialization.jsonObject(with: data, options: []) else {
+        return
+      }
+      let runs: [[String: Any]]
+      if let arr = parsed as? [[String: Any]] {
+        runs = arr
+      } else if let root = parsed as? [String: Any], let arr = root["runs"] as? [[String: Any]] {
+        runs = arr
+      } else {
         return
       }
 
       var activeConvIds = Set<String>()
+      var terminalByConvId: [String: (status: String, step: String)] = [:]
       for r in runs {
         guard let cid = r["conversation_id"] as? String, !cid.isEmpty else { continue }
         let isDone = (r["done"] as? Bool) ?? false
@@ -597,15 +606,23 @@ const MANAGER_CODE = `
             "toolName": r["tool_name"] as Any,
             "startedAtEpoch": (r["started_at"] as? Double) ?? Date().timeIntervalSince1970
           ])
+        } else if isCancelled {
+          terminalByConvId[cid] = ("cancelled", "已停止")
+        } else if isFailed {
+          terminalByConvId[cid] = ("error", "执行异常")
+        } else {
+          terminalByConvId[cid] = ("done", "任务完成")
         }
       }
 
       Task {
         for act in Activity<MementoTaskAttributes>.activities {
-          if !activeConvIds.contains(act.attributes.conversationId) {
+          let cid = act.attributes.conversationId
+          if !activeConvIds.contains(cid) {
+            let terminal = terminalByConvId[cid] ?? ("done", "任务完成")
             let finalState = MementoTaskAttributes.ContentState(
-              status: "done",
-              currentStep: "任务完成",
+              status: terminal.status,
+              currentStep: terminal.step,
               stepCount: act.content.state.stepCount,
               toolName: nil,
               elapsedSeconds: max(1, Int(Date().timeIntervalSince1970 - act.attributes.startedAtEpoch))

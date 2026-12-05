@@ -2,6 +2,7 @@
 
 import { ShortcutsDialog } from "@/components/ask/ShortcutsDialog";
 import { acpModesFor, isCliAgentMode } from "@/lib/ask/agent-modes";
+import { clearRunningTurnSnapshot, matchRunningTurnSnapshot, saveRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
 import { PERMISSION_MODE_OPTIONS, defaultPermissionMode, normalizePermissionMode, permissionModeLabel, rememberPermissionMode, supportsPermissionModes, type PermissionMode } from "@/lib/ask/permission-mode";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -770,6 +771,7 @@ function AskPageContent() {
   const lastStreamActivityRef = useRef<number>(Date.now());
   // Drops the connection the run's stream is read from (a dead one): its follower reconnects from the last frame
   const kickStreamRef = useRef<(() => void) | null>(null);
+  const activeRunCursorRef = useRef<{ convId: string; lastId: number; startedAtSec: number; question: string } | null>(null);
   const lastWakeAtRef = useRef<number>(0);
 
   // 用户主动交互与手势防冲突状态跟踪（彻底消除移动端手势对抗与滑动阻滞）
@@ -882,9 +884,39 @@ function AskPageContent() {
   const rafIdRef = useRef<number>(0);
   const turnsDirtyRef = useRef(false);
 
+  // Snapshot the live in-flight assistant turn + frame cursor when detaching so returning to the same run
+  // renders immediately and resumes `/stream?after=lastId` without replaying hundreds of frames from 0.
+  const captureRunningTurnSnapshot = useCallback(() => {
+    if (!streamingRef.current) return;
+    const cur = activeRunCursorRef.current;
+    const convId = cur?.convId || activeConversationIdRef.current;
+    if (!convId || !cur || cur.lastId <= 0) return;
+    const list = turnsRef.current;
+    const liveAsst = streamingTurnStoreRef.current.get();
+    const last = list.length > 0 ? list[list.length - 1] : null;
+    const assistantTurn = liveAsst && liveAsst.role === "assistant" ? liveAsst : last?.role === "assistant" ? last : null;
+    if (!assistantTurn) return;
+    const userTurn: Turn =
+      list.length >= 2 && list[list.length - 1]?.role === "assistant" && list[list.length - 2]?.role === "user"
+        ? list[list.length - 2]!
+        : last?.role === "user"
+          ? last
+          : { role: "user", content: cur.question || lastSentQuestionRef.current || "", created_at: assistantTurn.started_at };
+    saveRunningTurnSnapshot({
+      convId,
+      startedAtSec: cur.startedAtSec,
+      lastId: cur.lastId,
+      question: cur.question || userTurn.content || "",
+      userTurn,
+      assistantTurn,
+    });
+  }, []);
+
   // Stop showing the run this page follows (the run itself goes on): its stream's frames, its
   // end-of-stream bookkeeping and a frame still waiting to be drawn all stay off the screen.
   const detachStream = useCallback(() => {
+    captureRunningTurnSnapshot();
+    activeRunCursorRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
     if (rafIdRef.current) {
@@ -900,7 +932,7 @@ function AskPageContent() {
       askCache.streaming = false;
       askCache.activeRun = null;
     }
-  }, []);
+  }, [captureRunningTurnSnapshot]);
 
   const [, setHistoryFilterDevice] = useState<boolean>(false);
 
@@ -1015,7 +1047,7 @@ function AskPageContent() {
 
   // Declared further down; loadConversation reaches it through this ref.
   const attachRunRef = useRef<
-    ((convId: string, question: string, baseTurns: Turn[], runImages?: string[], runStartedAt?: number | null) => Promise<void>) | null
+    ((convId: string, question: string, baseTurns: Turn[], runImages?: string[], runStartedAt?: number | null, runEvents?: number | null) => Promise<void>) | null
   >(null);
 
   const pendingConfigPatchRef = useRef<{ convId: string; patch: Record<string, unknown> } | null>(null);
@@ -1525,14 +1557,18 @@ function AskPageContent() {
         }
       }
 
-      // Concurrently query active run status and conversation turns for instant presentation
-      const [runStatus, data] = await Promise.all([
-        api
+      // Fetch conversation turns (which atomically includes `active_run` from the server so there is zero
+      // cross-request race and zero idle-conversation 404 noise). Fall back to `/run` only for older servers.
+      const data = await api.getAskConversation(id, limitToUse);
+      let runStatusOk = true;
+      let runInfo = data.active_run ?? null;
+      if (data.active_run === undefined) {
+        const fallback = await api
           .getAskRunStatus(id, undefined, forceRunCheck ? { force: true } : undefined)
-          .catch(() => ({ ok: false as const, run: null })),
-        api.getAskConversation(id, limitToUse),
-      ]);
-      const runInfo = runStatus.run;
+          .catch(() => ({ ok: false as const, run: null }));
+        runStatusOk = fallback.ok;
+        runInfo = fallback.run;
+      }
       // Another conversation (or a new chat) was opened meanwhile: this reply is for nothing on screen
       if (lastRestoredIdRef.current !== id) return;
       upsertConversationSummary(data);
@@ -1562,16 +1598,17 @@ function AskPageContent() {
 
       // Instantly attach live stream if task is still running on server
       if (runInfo && !runInfo.done && !runInfo.cancelled) {
-        attachRunRef.current?.(data.id, runInfo.question || "", loadedTurns, runInfo.images, runInfo.started_at);
+        attachRunRef.current?.(data.id, runInfo.question || "", loadedTurns, runInfo.images, runInfo.started_at, runInfo.events);
       } else {
+        clearRunningTurnSnapshot(data.id);
         streamingRef.current = false;
         setStreaming(false);
         if (askCache) {
           askCache.streaming = false;
-          if (runStatus.ok) askCache.activeRun = null;
+          if (runStatusOk) askCache.activeRun = null;
         }
         // Transient error fetching /run: retry shortly so an active run on the server isn't left looking idle.
-        if (!runStatus.ok) {
+        if (!runStatusOk) {
           const retryId = data.id;
           setTimeout(() => {
             if (activeConversationIdRef.current === retryId && !streamingRef.current) {
@@ -2076,6 +2113,7 @@ function AskPageContent() {
           baseTurns,
           undefined,
           activeRunToAttach.started_at,
+          activeRunToAttach.events,
         );
         pendingScrollToBottomRef.current = true;
         scrollConversationToBottom(true);
@@ -2389,6 +2427,7 @@ function AskPageContent() {
     return () => {
       isUnmountedRef.current = true;
       if (streamingRef.current && activeConversationIdRef.current) {
+        captureRunningTurnSnapshot();
         if (askCache) {
           askCache.streaming = true;
           askCache.activeRun = {
@@ -2400,7 +2439,7 @@ function AskPageContent() {
       }
       abortRef.current?.abort();
     };
-  }, []);
+  }, [captureRunningTurnSnapshot]);
 
   // Active Run Watchdog: keeps the open conversation's run true to the server when its stream may have
   // died (a network drop, the app in the background, the window coming back). A stream still receiving
@@ -2458,7 +2497,7 @@ function AskPageContent() {
             void loadConversationRef.current?.(convId, { force: true, preserveScroll: false });
             return;
           }
-          attachRunRef.current?.(convId, run.question || "", turnsRef.current, run.images, run.started_at);
+          attachRunRef.current?.(convId, run.question || "", turnsRef.current, run.images, run.started_at, run.events);
           pendingScrollToBottomRef.current = true;
           scrollConversationToBottom(true);
           return;
@@ -2500,6 +2539,8 @@ function AskPageContent() {
           }
           streamingRef.current = false;
           setStreaming(false);
+          clearRunningTurnSnapshot(convId);
+          if (activeRunCursorRef.current?.convId === convId) activeRunCursorRef.current = null;
           if (askCache) {
             askCache.streaming = false;
             askCache.activeRun = null;
@@ -3056,7 +3097,27 @@ function AskPageContent() {
       lastStreamActivityRef.current = Date.now();
       const lines = frame.split("\n");
       const idLine = lines.find((l) => l.startsWith("id: "));
-      if (idLine) cursor.lastId = Number(idLine.slice(4)) || cursor.lastId;
+      if (idLine) {
+        const parsedId = Number(idLine.slice(4));
+        if (parsedId > 0) {
+          cursor.lastId = parsedId;
+          const cid = cursor.convId || activeConversationIdRef.current;
+          if (cid) {
+            const prevCur = activeRunCursorRef.current;
+            activeRunCursorRef.current = {
+              convId: cid,
+              lastId: parsedId,
+              startedAtSec:
+                prevCur?.convId === cid
+                  ? prevCur.startedAtSec
+                  : askCache?.activeRun?.startedAt
+                    ? normalizeEpochMs(askCache.activeRun.startedAt) / 1000
+                    : Date.now() / 1000,
+              question: prevCur?.convId === cid ? prevCur.question : lastSentQuestionRef.current || "",
+            };
+          }
+        }
+      }
       const line = lines.find((l) => l.startsWith("data: "));
       if (!line) return;
       let evt: {
@@ -3514,6 +3575,8 @@ function AskPageContent() {
         streamingRef.current = false;
         setStreaming(false);
         setIsReconnecting(false);
+        clearRunningTurnSnapshot(cursor.convId || activeConversationIdRef.current);
+        activeRunCursorRef.current = null;
         if (askCache) {
           askCache.streaming = false;
           askCache.activeRun = null;
@@ -3566,6 +3629,8 @@ function AskPageContent() {
         streamingRef.current = false;
         setStreaming(false);
         setIsReconnecting(false);
+        clearRunningTurnSnapshot(cursor.convId || activeConversationIdRef.current);
+        activeRunCursorRef.current = null;
         if (askCache) {
           askCache.streaming = false;
           askCache.activeRun = null;
@@ -3577,6 +3642,8 @@ function AskPageContent() {
         streamingRef.current = false;
         setStreaming(false);
         setIsReconnecting(false);
+        clearRunningTurnSnapshot(cursor.convId || activeConversationIdRef.current);
+        activeRunCursorRef.current = null;
         if (askCache) {
           askCache.streaming = false;
           askCache.activeRun = null;
@@ -3762,6 +3829,8 @@ function AskPageContent() {
     }
     streamingRef.current = false;
     setStreaming(false);
+    clearRunningTurnSnapshot(activeConversationIdRef.current);
+    activeRunCursorRef.current = null;
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("memento_ask_done", {
@@ -3812,7 +3881,7 @@ function AskPageContent() {
   ]);
 
   // Show a run that is still going (opened from history, or after a reload).
-  const attachRun = useCallback(async (convId: string, question: string, baseTurns: Turn[], runImages?: string[], runStartedAt?: number | null) => {
+  const attachRun = useCallback(async (convId: string, question: string, baseTurns: Turn[], runImages?: string[], runStartedAt?: number | null, runEvents?: number | null) => {
     abortRef.current?.abort();
     userCancelledRef.current = false;
     const ctrl = new AbortController();
@@ -3831,7 +3900,33 @@ function AskPageContent() {
     const runStartedIso = new Date(resolvedStartedAtMs).toISOString();
     const effectiveImgs = (runImages && runImages.length > 0) ? runImages : undefined;
 
-    if (last?.role === "assistant" && secondLast?.role === "user" && secondLast.content === question) {
+    // Zero-replay instant resume: if we recently detached from this exact live run, render the cached
+    // in-flight turn immediately and open `/stream?after=lastId` for only the new delta frames.
+    const cachedSnap = matchRunningTurnSnapshot(convId, {
+      question,
+      startedAtSec: resolvedStartedAtMs / 1000,
+      serverEvents: runEvents,
+    });
+    const resumeFromId = cachedSnap ? cachedSnap.lastId : 0;
+
+    if (cachedSnap) {
+      const snapUser: Turn = {
+        ...cachedSnap.userTurn,
+        images: cachedSnap.userTurn.images || effectiveImgs,
+        created_at: normalizeIsoTimestamp(cachedSnap.userTurn.created_at) || runStartedIso,
+      };
+      const snapAsst: Turn = {
+        ...cachedSnap.assistantTurn,
+        started_at: normalizeIsoTimestamp(cachedSnap.assistantTurn.started_at) || snapUser.created_at || runStartedIso,
+      };
+      if (last?.role === "assistant" && secondLast?.role === "user" && secondLast.content === question) {
+        turnsToUse = [...turnsToUse.slice(0, -2), snapUser, snapAsst];
+      } else if (last?.role === "user" && last.content === question) {
+        turnsToUse = [...turnsToUse.slice(0, -1), snapUser, snapAsst];
+      } else {
+        turnsToUse.push(snapUser, snapAsst);
+      }
+    } else if (last?.role === "assistant" && secondLast?.role === "user" && secondLast.content === question) {
       // Already ends with user question and assistant placeholder, reset assistant content and toolCalls for clean replay
       const normUserCreated = normalizeIsoTimestamp(secondLast.created_at) || runStartedIso;
       const normAsstStarted = normalizeIsoTimestamp(last.started_at) || normUserCreated;
@@ -3866,6 +3961,12 @@ function AskPageContent() {
     }
     streamingRef.current = true;
     setStreaming(true);
+    activeRunCursorRef.current = {
+      convId,
+      lastId: resumeFromId,
+      startedAtSec: resolvedStartedAtMs / 1000,
+      question,
+    };
     if (askCache) {
       askCache.streaming = true;
       askCache.activeRun = {
@@ -3875,7 +3976,7 @@ function AskPageContent() {
       };
     }
     try {
-      await followRun({ lastId: 0, convId }, ctrl);
+      await followRun({ lastId: resumeFromId, convId }, ctrl);
     } finally {
       finishStream(ctrl);
     }
@@ -3887,6 +3988,8 @@ function AskPageContent() {
   const stopRun = useCallback(() => {
     userCancelledRef.current = true;
     const convId = activeConversationIdRef.current;
+    clearRunningTurnSnapshot(convId);
+    activeRunCursorRef.current = null;
     abortRef.current?.abort();
     streamingRef.current = false;
     setStreaming(false);
@@ -3998,12 +4101,16 @@ function AskPageContent() {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     const cursor: RunCursor = { lastId: 0, convId: activeConversationId || null };
+    const startedAtMs = Date.now();
+    activeRunCursorRef.current = activeConversationId
+      ? { convId: activeConversationId, lastId: 0, startedAtSec: startedAtMs / 1000, question }
+      : null;
     if (askCache) {
       askCache.streaming = true;
       askCache.activeRun = {
         convId: activeConversationId || "",
         question,
-        startedAt: Date.now(),
+        startedAt: startedAtMs,
       };
     }
 

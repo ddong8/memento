@@ -117,8 +117,10 @@ function ensureStarted(): void {
   const markHidden = () => {
     if (!hiddenAt) hiddenAt = Date.now();
   };
-  // Come back right away when the tab/app is shown again or the network returns
-  const wake = (fromAppResume = false) => {
+  // Come back right away when the tab/app is shown again or the network returns.
+  // Separate true OS background resumes (`memento_app_active`) from in-app route switches (`memento_wake_stream`):
+  // switching from /devices back to /ask keeps the TCP socket healthy, so only reconnect when disconnected or truly silent.
+  const wake = (mode: "passive" | "app_resume" | "route" = "passive") => {
     if (document.visibilityState === "hidden") {
       markHidden();
       return;
@@ -139,22 +141,31 @@ function ensureStarted(): void {
       reconnectSoon(0);
       return;
     }
+    if (mode === "route") {
+      // In-app route switch: leave a live, healthy push socket alone instead of tearing it down every 2.5s.
+      if (now - lastDataAt >= SILENCE_TIMEOUT_MS) {
+        wakeTriggered = true;
+        abort?.abort();
+      }
+      return;
+    }
     // Back from another app, iOS/Android usually froze the old TCP socket without firing close/error:
     // reopen immediately instead of waiting 50s for SILENCE_TIMEOUT_MS.
-    const silenceLimit = fromAppResume ? RESUME_REOPEN_AWAY_MS : RESUME_REOPEN_SILENCE_MS;
+    const silenceLimit = mode === "app_resume" ? RESUME_REOPEN_AWAY_MS : RESUME_REOPEN_SILENCE_MS;
     if (awayMs >= RESUME_REOPEN_AWAY_MS || now - lastDataAt > silenceLimit) {
       wakeTriggered = true;
       abort?.abort();
     }
   };
-  const onPassiveWake = () => wake(false);
-  const onAppResumeWake = () => wake(true);
+  const onPassiveWake = () => wake("passive");
+  const onAppResumeWake = () => wake("app_resume");
+  const onRouteWake = () => wake("route");
   document.addEventListener("visibilitychange", onPassiveWake);
   window.addEventListener("online", onPassiveWake);
   window.addEventListener("focus", onPassiveWake);
   window.addEventListener("blur", markHidden);
   window.addEventListener("memento_app_active", onAppResumeWake);
-  window.addEventListener("memento_wake_stream", onAppResumeWake);
+  window.addEventListener("memento_wake_stream", onRouteWake);
   void connect();
 }
 

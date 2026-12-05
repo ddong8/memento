@@ -475,6 +475,12 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     await recoverOrphanedTasksForConv(deps.db, cid).catch(() => 0);
   }
 
+  // Check active run BEFORE reading turns so a run finishing right at this instant either reports active_run!=null
+  // (client attaches /stream) or has already persisted its final turn to DB before we select turns below (zero race).
+  const runObj = before === null ? await askRuns.getForConversation(cid) : null;
+  const rawRunSummary = runObj && runObj.userId === user.id ? runObj.summary() : null;
+  const activeRun = rawRunSummary && !rawRunSummary.done && !rawRunSummary.cancelled ? rawRunSummary : null;
+
   const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
   const [conv] = await deps.db
     .select({
@@ -561,6 +567,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
       compact_mode: false,
       ai_context: buildAiContextStats(String(doc.id), initTurns, null),
       config: cfg,
+      active_run: activeRun,
       created_at: pgToIso(doc.createdAt),
       updated_at: pgToIso(doc.syncedAt),
     });
@@ -570,7 +577,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
   const createdAtIso = pgToIso(conv.createdAt);
   const updatedAtIso = pgToIso(conv.updatedAt);
   const etag = convEtag(cid, updatedAtIso, totalTurns, limit, before, conv.deviceId);
-  if (etagMatches(c.req.header("if-none-match"), etag)) {
+  if (!activeRun && etagMatches(c.req.header("if-none-match"), etag)) {
     return c.body(null, 304, { ETag: etag, "Cache-Control": "private, no-cache" });
   }
 
@@ -605,8 +612,12 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
   const aiCtx = buildAiContextStats(cid, rawTurns, (cfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined) ?? null, offset);
   if (totalTurns > rawTurns.length) (aiCtx as Record<string, unknown>).total_turns = totalTurns;
 
-  c.header("ETag", etag);
-  c.header("Cache-Control", "private, no-cache");
+  if (activeRun) {
+    c.header("Cache-Control", "private, no-store");
+  } else {
+    c.header("ETag", etag);
+    c.header("Cache-Control", "private, no-cache");
+  }
   return c.json({
     id: cid,
     title: conv.title,
@@ -629,6 +640,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     compact_mode: Boolean(cfg.compact_mode),
     ai_context: aiCtx,
     config: cfg,
+    active_run: activeRun,
     created_at: createdAtIso,
     updated_at: updatedAtIso,
   });

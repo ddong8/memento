@@ -9,7 +9,9 @@ export interface SseEvent {
 
 const CHANNEL = `${PREFIX}sse`;
 const REPLAY_WINDOW = 10;
-const MAX_RECENT = 50;
+const MAX_CRITICAL_PER_USER = 60;
+const MAX_STEP_CONVS_PER_USER = 20;
+const MAX_USER_BUCKETS = 500;
 const MAX_QUEUE = 100;
 
 interface Subscriber {
@@ -18,12 +20,76 @@ interface Subscriber {
   size: () => number;
 }
 
+interface ReplayBucket {
+  /** Lifecycle and notification events (ask_run, notification, ask_conversation_synced, etc.) never evicted by high-frequency steps. */
+  critical: SseEvent[];
+  /** Latest transient ask_run_step per conversation_id (or generic key). */
+  steps: Map<string, SseEvent>;
+}
+
 const subscribers = new Set<Subscriber>();
-const recentEvents: { userId: string | null; event: SseEvent }[] = [];
+const globalBucket: ReplayBucket = { critical: [], steps: new Map() };
+const userBuckets = new Map<string, ReplayBucket>();
+let lastPublishedTs = 0;
+
+function nextTimestamp(): number {
+  const now = Date.now() / 1000;
+  lastPublishedTs = now > lastPublishedTs ? now : lastPublishedTs + 0.000001;
+  return lastPublishedTs;
+}
+
+function getBucket(userId: string | null): ReplayBucket {
+  if (userId === null) return globalBucket;
+  let bucket = userBuckets.get(userId);
+  if (bucket) {
+    // Touch LRU order
+    userBuckets.delete(userId);
+    userBuckets.set(userId, bucket);
+    return bucket;
+  }
+  bucket = { critical: [], steps: new Map() };
+  userBuckets.set(userId, bucket);
+  if (userBuckets.size > MAX_USER_BUCKETS) {
+    const oldest = userBuckets.keys().next().value;
+    if (oldest !== undefined) userBuckets.delete(oldest);
+  }
+  return bucket;
+}
+
+function recordEvent(userId: string | null, event: SseEvent): void {
+  const bucket = getBucket(userId);
+  if (event.type === "ask_run_step") {
+    const convKey = typeof event.data?.conversation_id === "string" && event.data.conversation_id ? event.data.conversation_id : "_default";
+    bucket.steps.delete(convKey);
+    bucket.steps.set(convKey, event);
+    if (bucket.steps.size > MAX_STEP_CONVS_PER_USER) {
+      const oldest = bucket.steps.keys().next().value;
+      if (oldest !== undefined) bucket.steps.delete(oldest);
+    }
+    return;
+  }
+  bucket.critical.push(event);
+  if (bucket.critical.length > MAX_CRITICAL_PER_USER) bucket.critical.shift();
+}
+
+function collectBacklog(userId: string, floor: number): SseEvent[] {
+  const out: SseEvent[] = [];
+  const collectFrom = (bucket: ReplayBucket | undefined) => {
+    if (!bucket) return;
+    for (const ev of bucket.critical) {
+      if ((ev.timestamp ?? 0) > floor) out.push(ev);
+    }
+    for (const ev of bucket.steps.values()) {
+      if ((ev.timestamp ?? 0) > floor) out.push(ev);
+    }
+  };
+  collectFrom(globalBucket);
+  collectFrom(userBuckets.get(userId));
+  return out.sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0));
+}
 
 function deliver(userId: string | null, event: SseEvent): void {
-  recentEvents.push({ userId, event });
-  if (recentEvents.length > MAX_RECENT) recentEvents.shift();
+  recordEvent(userId, event);
   for (const sub of [...subscribers]) {
     if (userId !== null && sub.userId !== userId) continue;
     if (sub.size() >= MAX_QUEUE) {
@@ -42,7 +108,7 @@ cluster.on(CHANNEL, (_ch, msg) => {
 });
 
 export function publishEvent(eventType: string, data: Record<string, unknown>, userId: string | null = null): void {
-  const event: SseEvent = { type: eventType, data, timestamp: Date.now() / 1000 };
+  const event: SseEvent = { type: eventType, data, timestamp: nextTimestamp() };
   deliver(userId, event);
   cluster.publish(CHANNEL, { user_id: userId, event });
 }
@@ -89,7 +155,7 @@ export function subscribeStream(userId: string, since: number | null, signal?: A
   const queue: (SseEvent | null)[] = [];
   let wake: (() => void) | null = null;
   const floor = since ?? Date.now() / 1000 - REPLAY_WINDOW;
-  const backlog = recentEvents.filter((e) => (e.userId === null || e.userId === userId) && (e.event.timestamp ?? 0) > floor).map((e) => e.event);
+  const backlog = collectBacklog(userId, floor);
 
   const sub: Subscriber = {
     userId,

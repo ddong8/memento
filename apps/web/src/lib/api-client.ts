@@ -1825,6 +1825,7 @@ export interface AskConversationDetail {
     compact_recommended?: boolean;
   };
   config?: ConversationConfig;
+  active_run?: (AskRunSummary & { images?: string[] }) | null;
   created_at: string | null;
   updated_at: string | null;
   _etag?: string;

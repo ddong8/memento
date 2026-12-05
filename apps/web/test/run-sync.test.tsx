@@ -41,6 +41,12 @@ vi.mock("@/lib/live-events", () => ({
 }));
 
 import ActiveRunsMonitor from "../src/components/agent/ActiveRunsMonitor";
+import {
+  clearAllRunningTurnSnapshots,
+  clearRunningTurnSnapshot,
+  matchRunningTurnSnapshot,
+  saveRunningTurnSnapshot,
+} from "../src/lib/ask/run-snapshot";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -179,5 +185,89 @@ describe("ActiveRunsMonitor resume and new-run sync", () => {
     } finally {
       window.removeEventListener("memento_active_runs_update", onUpdate);
     }
+  });
+});
+
+describe("running turn snapshot zero-replay cache", () => {
+  beforeEach(() => {
+    clearAllRunningTurnSnapshots();
+  });
+
+  afterEach(() => {
+    clearAllRunningTurnSnapshots();
+  });
+
+  it("matches the same live run for incremental after=lastId resume and rejects new or truncated runs", () => {
+    const t0 = 1_796_440_000;
+    saveRunningTurnSnapshot({
+      convId: "conv-long",
+      startedAtSec: t0,
+      lastId: 642,
+      question: "分析长任务",
+      userTurn: { role: "user", content: "分析长任务" },
+      assistantTurn: { role: "assistant", content: "已完成前半部分", thinking: "思考中", toolCalls: [] },
+      nowMs: 100_000,
+    });
+
+    // Exact same run (with server events >= lastId): instant match
+    const hit = matchRunningTurnSnapshot("conv-long", {
+      question: "分析长任务",
+      startedAtSec: t0 + 1,
+      serverEvents: 660,
+      nowMs: 105_000,
+    });
+    expect(hit).not.toBeNull();
+    expect(hit!.lastId).toBe(642);
+    expect(hit!.assistantTurn.content).toBe("已完成前半部分");
+
+    // Brand-new run on same conversation (different startedAtSec): must not reuse stale snapshot
+    expect(
+      matchRunningTurnSnapshot("conv-long", {
+        question: "分析长任务",
+        startedAtSec: t0 + 120,
+        serverEvents: 700,
+        nowMs: 110_000,
+      }),
+    ).toBeNull();
+
+    // Server reports fewer events than cached lastId: fall back to full replay from 0
+    expect(
+      matchRunningTurnSnapshot("conv-long", {
+        question: "分析长任务",
+        startedAtSec: t0,
+        serverEvents: 10,
+        nowMs: 105_000,
+      }),
+    ).toBeNull();
+
+    // Expired after 30 minutes
+    expect(
+      matchRunningTurnSnapshot("conv-long", {
+        question: "分析长任务",
+        startedAtSec: t0,
+        serverEvents: 700,
+        nowMs: 100_000 + 31 * 60_000,
+      }),
+    ).toBeNull();
+  });
+
+  it("caps LRU at 8 conversations and clears explicitly on run end", () => {
+    for (let i = 1; i <= 10; i++) {
+      saveRunningTurnSnapshot({
+        convId: `c-${i}`,
+        startedAtSec: 1000 + i,
+        lastId: i * 10,
+        question: `q-${i}`,
+        userTurn: { role: "user", content: `q-${i}` },
+        assistantTurn: { role: "assistant", content: `a-${i}` },
+        nowMs: 1000 + i,
+      });
+    }
+    expect(matchRunningTurnSnapshot("c-1", { question: "q-1", startedAtSec: 1001, nowMs: 2000 })).toBeNull();
+    expect(matchRunningTurnSnapshot("c-2", { question: "q-2", startedAtSec: 1002, nowMs: 2000 })).toBeNull();
+    expect(matchRunningTurnSnapshot("c-10", { question: "q-10", startedAtSec: 1010, nowMs: 2000 })?.lastId).toBe(100);
+
+    clearRunningTurnSnapshot("c-10");
+    expect(matchRunningTurnSnapshot("c-10", { question: "q-10", startedAtSec: 1010, nowMs: 2000 })).toBeNull();
   });
 });

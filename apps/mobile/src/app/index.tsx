@@ -540,8 +540,8 @@ export default function WebShell() {
         lastSeen = new Date().toISOString();
         void fetchFeed();
         startTimer();
-        // Immediately wake any sleeping streams or background polling in WebView
-        web.current?.injectJavaScript("window.dispatchEvent(new Event('memento_app_active')); window.dispatchEvent(new Event('memento_wake_stream')); true;");
+        // Immediately wake any sleeping streams or background polling in WebView (all wake listeners subscribe to memento_app_active)
+        web.current?.injectJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;");
         if (pendingUrlRef.current) {
           const u = pendingUrlRef.current;
           pendingUrlRef.current = null;

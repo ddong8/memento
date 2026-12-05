@@ -159,4 +159,40 @@ describe("live events", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(live.isLiveConnected()).toBe(true);
   });
+
+  it("keeps a healthy push socket open on in-app route wake (memento_wake_stream) while still reconnecting when disconnected", async () => {
+    const winListeners = new Map<string, Set<() => void>>();
+    const noop = () => {};
+    vi.stubGlobal("window", {
+      location: { href: "https://mem.ihasy.com/ask", origin: "https://mem.ihasy.com", protocol: "https:", hostname: "mem.ihasy.com", port: "", pathname: "/ask" },
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!winListeners.has(ev)) winListeners.set(ev, new Set());
+        winListeners.get(ev)!.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => winListeners.get(ev)?.delete(fn),
+    });
+    vi.stubGlobal("document", { visibilityState: "visible", addEventListener: noop, removeEventListener: noop });
+
+    const live = await import("../src/lib/live-events");
+    live.onLiveStatus(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    send(calls[0]!, 'data: {"type":"keepalive","data":{},"timestamp":1}\n\n');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(live.isLiveConnected()).toBe(true);
+
+    // Switching from /devices back to /ask fires memento_wake_stream after 10s of normal quiet (< 30s server keepalive):
+    // must NOT tear down the healthy socket.
+    for (const fn of winListeners.get("memento_wake_stream") ?? []) fn();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls).toHaveLength(1);
+    expect(live.isLiveConnected()).toBe(true);
+
+    // If the socket actually dropped, memento_wake_stream still reconnects right away without waiting for backoff.
+    calls[0]!.ctrl!.close();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(live.isLiveConnected()).toBe(false);
+    for (const fn of winListeners.get("memento_wake_stream") ?? []) fn();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls).toHaveLength(2);
+  });
 });

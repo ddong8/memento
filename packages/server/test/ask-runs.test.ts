@@ -175,7 +175,9 @@ describe.skipIf(!TEST_DB)("ask runs (against Postgres for the user row)", () => 
   });
 });
 
-import { subscribeStream } from "../src/services/sse";
+import { publishEvent, subscribeStream } from "../src/services/sse";
+import { askRuns } from "../src/services/ask-runs";
+import { createAccessToken } from "../src/auth/jwt";
 // The page, the history drawer and the running monitor listen for "ask_run" (start/end) and "ask_run_step"
 // (/api/events/stream). The TS port sent "ask_run_started"/"ask_run_finished" and no steps: nothing arrived, they fell
 // back to slow polling and showed a run's state late (2026-12-04).
@@ -231,5 +233,104 @@ describe.skipIf(!TEST_DB)("a run's start, steps and end reach the user's open pa
     expect(runs[0]!.data).toMatchObject({ conversation_id: c, title: "修一下登录" });
     expect(mine.some((e) => e.type === "ask_run_step" && e.data.conversation_id === c && String(e.data.current_step).includes("run_command"))).toBe(true);
     expect(theirs.filter((e) => e.type.startsWith("ask_run"))).toEqual([]);
+  });
+
+  it("high-frequency ask_run_step events and other users never evict critical ask_run replay events", async () => {
+    const me = await addUser(ctx.db);
+    const noisyOther = await addUser(ctx.db);
+    const floor = Date.now() / 1000 - 0.001;
+    const convId = crypto.randomUUID();
+
+    // Critical lifecycle event for `me`
+    publishEvent("ask_run", { conversation_id: convId, done: false }, me.id);
+    // Flood >60 high-frequency step updates for `me` AND >60 events for another user
+    for (let i = 1; i <= 80; i++) {
+      publishEvent("ask_run_step", { conversation_id: convId, step_count: i, current_step: `step-${i}` }, me.id);
+      publishEvent("ask_run", { conversation_id: crypto.randomUUID(), done: i % 2 === 0 }, noisyOther.id);
+    }
+
+    const ac = new AbortController();
+    const replayed: { type: string; data: Record<string, unknown> }[] = [];
+    const reader = subscribeStream(me.id, floor, ac.signal).getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const deadline = Date.now() + 300;
+    while (Date.now() < deadline) {
+      const next = await Promise.race([
+        reader.read(),
+        sleep(60).then(() => ({ value: undefined, done: true as const })),
+      ]);
+      if (next.done || !next.value) break;
+      buf += dec.decode(next.value);
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = block.split("\n").find((l) => l.startsWith("data: "));
+        if (line) replayed.push(JSON.parse(line.slice(6)));
+      }
+      if (replayed.some((e) => e.type === "ask_run") && replayed.some((e) => e.type === "ask_run_step")) break;
+    }
+    ac.abort();
+
+    // Critical ask_run start event survived 160 subsequent events; steps collapsed to only the latest step-80
+    expect(replayed.filter((e) => e.type === "ask_run" && e.data.conversation_id === convId)).toHaveLength(1);
+    const steps = replayed.filter((e) => e.type === "ask_run_step" && e.data.conversation_id === convId);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.data.current_step).toBe("step-80");
+  });
+
+  it("conversation detail returns active_run atomically and bypasses 304 while a run is active", async () => {
+    const owner = await addUser(ctx.db, { role: "owner" });
+    const tok = await createAccessToken(owner.id, owner.role, ctx.settings.secretKey, ctx.settings.accessTokenExpireMinutes);
+    const headers = { authorization: `Bearer ${tok}` };
+
+    const created = await ctx.app.request("/api/ask/conversations/ensure-by-session", {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ session_id: `sess-atomic-${crypto.randomUUID()}`, execution_mode: "claude" }),
+    });
+    expect(created.status).toBe(200);
+    const { id: convId } = (await created.json()) as { id: string };
+
+    // 1) Idle: active_run is null, ETag is present and If-None-Match yields 304
+    const idleRes = await ctx.app.request(`/api/ask/conversations/${convId}`, { headers });
+    expect(idleRes.status).toBe(200);
+    const idleEtag = idleRes.headers.get("etag");
+    expect(idleEtag).toBeTruthy();
+    expect(((await idleRes.json()) as { active_run: unknown }).active_run).toBeNull();
+
+    const idle304 = await ctx.app.request(`/api/ask/conversations/${convId}`, {
+      headers: { ...headers, "if-none-match": idleEtag! },
+    });
+    expect(idle304.status).toBe(304);
+
+    // 2) Active run: even with matching idle ETag, must return 200 + active_run (no-store, no stale 304)
+    const g = gate();
+    const deps = { settings: ctx.settings, db: ctx.db, redis: () => null } as never;
+    const run = await askRuns.start(deps, convId, owner, "原子检查", async function* () {
+      yield frame({ type: "task_progress", status: "running" });
+      await g.p;
+      yield frame({ type: "done" });
+    });
+    try {
+      const activeRes = await ctx.app.request(`/api/ask/conversations/${convId}`, {
+        headers: { ...headers, "if-none-match": idleEtag! },
+      });
+      expect(activeRes.status).toBe(200);
+      expect(activeRes.headers.get("etag")).toBeNull();
+      expect(activeRes.headers.get("cache-control")).toContain("no-store");
+      const activeBody = (await activeRes.json()) as { active_run: { done: boolean; question: string } | null };
+      expect(activeBody.active_run).toMatchObject({ done: false, question: "原子检查" });
+    } finally {
+      g.open();
+      await run.waitDone(2000);
+    }
+
+    // 3) After run finishes: active_run returns to null and ETag resumes
+    const doneRes = await ctx.app.request(`/api/ask/conversations/${convId}`, { headers });
+    expect(doneRes.status).toBe(200);
+    expect(doneRes.headers.get("etag")).toBeTruthy();
+    expect(((await doneRes.json()) as { active_run: unknown }).active_run).toBeNull();
   });
 });

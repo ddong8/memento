@@ -13,6 +13,11 @@ export const AGENT_TOOL_ID: Partial<Record<ExecutionMode, string>> = {
   claude: "claude_code",
   antigravity: "antigravity",
   workbuddy: "workbuddy",
+  cursor: "cursor",
+  gemini: "gemini",
+  opencode: "opencode",
+  kiro: "kiro",
+  copilot: "copilot",
 };
 
 export interface Cascade {

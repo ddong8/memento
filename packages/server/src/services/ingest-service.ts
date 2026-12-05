@@ -11,7 +11,7 @@ import { conversationMessages, documents, documentVersions, projects, syncState,
 import { normalizeUuid } from "../http";
 import { sessionActivity } from "./claude-session";
 import * as contentStaging from "./content-staging";
-import { hermesMessagesToStore, messagesToStore, type StoredMessage } from "./conversation-parser";
+import { jsonSessionMessagesToStore, messagesToStore, type StoredMessage } from "./conversation-parser";
 import { EMBED_CATEGORIES } from "./embedding";
 import * as messageStore from "./message-store";
 import { stripProfileBlock } from "./profile-scopes";
@@ -28,6 +28,10 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   workbuddy: "WorkBuddy",
   obsidian: "Obsidian",
   cursor: "Cursor",
+  gemini: "Gemini CLI",
+  opencode: "OpenCode",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
   hermes: "Hermes",
 };
 
@@ -626,7 +630,12 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
           validNew = true;
         }
       }
-      if (validNew && newTitle && (titleIsJunk || ["antigravity", "claude_code", "codex", "workbuddy"].includes(toolId)) && existingDoc.title !== newTitle) {
+      if (
+        validNew &&
+        newTitle &&
+        (titleIsJunk || ["antigravity", "claude_code", "codex", "workbuddy", "cursor", "gemini", "opencode", "kiro", "copilot"].includes(toolId)) &&
+        existingDoc.title !== newTitle
+      ) {
         docPatch.title = newTitle;
       }
       if (Object.keys(docPatch).length) {
@@ -1008,10 +1017,10 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
 
   // Extract conversation messages
   let latestMsg: Date | null = null;
-  if (category === "conversation" && (contentType === "jsonl" || (contentType === "json" && toolId === "hermes"))) {
+  if (category === "conversation" && (contentType === "jsonl" || (contentType === "json" && (toolId === "hermes" || toolId === "gemini")))) {
     const complete = endOffset !== null && endOffset >= fileSize;
-    if (toolId === "hermes") {
-      const msgs = hermesMessagesToStore(content);
+    if (contentType === "json" && (toolId === "hermes" || toolId === "gemini")) {
+      const msgs = jsonSessionMessagesToStore(content, toolId);
       const plan = messageStore.planAlignment(await messageStore.storedRows(db, docId), msgs);
       await messageStore.applyAlignment(db, docId, plan);
       latestMsg = latestTime(msgs);

@@ -238,9 +238,10 @@ async function workspaceSpec(
   };
 }
 
-function canCarrySession(home: MachineRow, target: MachineRow, user: UserRow, settings: Deps["settings"]): boolean {
+function canCarrySession(home: MachineRow, target: MachineRow, user: UserRow, settings: Deps["settings"], binary: string): boolean {
   if (!home.collectorTokenHash || !wsManager.isOnline(home.collectorTokenHash)) return false;
-  return deviceHasFeature(home.name, "session_sync", user, settings) && deviceHasFeature(target.name, "session_sync", user, settings);
+  const feature = binary === "codex" ? "codex_session_sync" : "session_sync";
+  return deviceHasFeature(home.name, feature, user, settings) && deviceHasFeature(target.name, feature, user, settings);
 }
 
 export async function* directAgentStream(
@@ -334,7 +335,7 @@ export async function* directAgentStream(
           const [homeRow] = await db.select().from(machines).where(eq(machines.id, homeId)).limit(1);
           const home = await resolveMerged(db, homeRow);
           if (home && home.id !== machine.id) {
-            if (binary === "claude" && canCarrySession(home, machine, user, settings)) {
+            if ((binary === "claude" || binary === "codex") && canCarrySession(home, machine, user, settings, binary)) {
               sessionHomeId = home.id;
             } else {
               effectiveCompact = true;

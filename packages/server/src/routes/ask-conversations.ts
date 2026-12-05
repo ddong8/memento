@@ -565,7 +565,17 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
       const [m] = await deps.db.select().from(machines).where(eq(machines.id, doc.machineId)).limit(1);
       if (m) convDev = m.collectorTokenHash || m.name;
     }
-    const modeMap: Record<string, string> = { claude_code: "claude", codex: "codex", antigravity: "antigravity", workbuddy: "workbuddy" };
+    const modeMap: Record<string, string> = {
+      claude_code: "claude",
+      codex: "codex",
+      antigravity: "antigravity",
+      workbuddy: "workbuddy",
+      cursor: "cursor",
+      gemini: "gemini",
+      opencode: "opencode",
+      kiro: "kiro",
+      copilot: "copilot",
+    };
     const execMode = modeMap[doc.toolId] ?? "ai";
     const cfg: Record<string, unknown> = {
       execution_mode: execMode,

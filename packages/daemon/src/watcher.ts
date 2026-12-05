@@ -5,8 +5,10 @@ import { basename, dirname, extname, join } from "node:path";
 import { homeDir, type CollectorConfig } from "./config.js";
 import { cleanPath, decodeClaudeDir, isInvalidProjectName, type DiscoveredTool } from "./discovery.js";
 import { getAntigravitySessionInfo, healAntigravitySession, healAllAntigravitySessions, isJunkAntigravityTitle } from "./antigravity.js";
+import { findKiroDb, findOpenCodeDb, readCopilotWorkspaceCwd, readGeminiProjectRoot, readKiroSessions, readOpenCodeSessions } from "./acp-sync.js";
 import type { IngestClient, IngestDocument, UploadResult } from "./ingest.js";
 import { contentHash } from "./sanitizer.js";
+import { hasWorkbuddyDesktopSession, workbuddyCliDir } from "./workbuddy.js";
 
 const MAX_BATCH = 512 * 1024; // bytes per upload
 const MAX_LINE = 128 * 1024; // a longer line (a pasted screenshot, a huge tool output) is shrunk to this
@@ -42,7 +44,7 @@ const isJsonl = (file: string) => extname(file).toLowerCase() === ".jsonl";
 type Log = (message: string) => void;
 
 /** Which directory of each tool holds its sessions. */
-function watchTargets(tools: Record<string, DiscoveredTool>, extraDirs: string[], home = homeDir()): Map<string, string> {
+export function watchTargets(tools: Record<string, DiscoveredTool>, extraDirs: string[], home = homeDir()): Map<string, string> {
   const targets = new Map<string, string>(); // dir -> tool id
   const add = (dir: string, tool: string) => existsSync(dir) && targets.set(dir, tool);
   for (const tool of Object.values(tools)) {
@@ -65,10 +67,17 @@ function watchTargets(tools: Record<string, DiscoveredTool>, extraDirs: string[]
           ? tool.root.replace(/\.codebuddy$/, ".workbuddy")
           : tool.root.replace(/\.workbuddy$/, ".codebuddy");
         add(join(altRoot, "projects"), "workbuddy");
+        add(join(workbuddyCliDir(home), "projects"), "workbuddy");
         break;
       }
       case "cursor":
         add(join(tool.root, "projects"), "cursor");
+        break;
+      case "gemini":
+        add(tool.root, "gemini");
+        break;
+      case "copilot":
+        add(join(tool.root, "session-state"), "copilot");
         break;
       case "windsurf":
         add(join(tool.root, "cascade"), "windsurf");
@@ -78,18 +87,24 @@ function watchTargets(tools: Record<string, DiscoveredTool>, extraDirs: string[]
         break;
     }
   }
+  // Always pick up newly created native ACP/WorkBuddy session roots even if discovery ran earlier.
+  add(join(workbuddyCliDir(home), "projects"), "workbuddy");
+  add(join(home, ".gemini", "tmp"), "gemini");
+  add(join(home, ".copilot", "session-state"), "copilot");
   for (const dir of extraDirs) add(dir, "obsidian");
   return targets;
 }
 
 /** Whether a file under a watched directory is something to upload. */
-function isWatchedFile(filePath: string, toolId: string): boolean {
+export function isWatchedFile(filePath: string, toolId: string, home = homeDir()): boolean {
   const normalized = filePath.replace(/\\/g, "/");
   const name = basename(normalized);
+  const isManagedWorkbuddy = toolId === "workbuddy" && normalized.includes("/.memento/workbuddy-cli/projects/");
   if (
-    ["/.git/", "/node_modules/", "/build/", "/.dart_tool/", "/__pycache__/", "/.memento/", "/.system_generated/steps/", "/.system_generated/tasks/"].some(
+    ["/.git/", "/node_modules/", "/build/", "/.dart_tool/", "/__pycache__/", "/.system_generated/steps/", "/.system_generated/tasks/"].some(
       (seg) => normalized.includes(seg),
     ) ||
+    (!isManagedWorkbuddy && normalized.includes("/.memento/")) ||
     name.startsWith(".") ||
     name.endsWith(".tmp") ||
     name.endsWith(".lock") ||
@@ -106,11 +121,23 @@ function isWatchedFile(filePath: string, toolId: string): boolean {
     case "claude_code":
       if (!name.endsWith(".jsonl") && !name.endsWith(".meta.json") && !name.endsWith(".md")) return false;
       return !name.includes("lease") && !name.includes("storage") && !name.includes("prefs");
-    case "workbuddy":
-      return name.endsWith(".jsonl") && !name.includes("lease") && !name.includes("storage") && !name.includes("prefs");
+    case "workbuddy": {
+      if (!name.endsWith(".jsonl") || name.includes("lease") || name.includes("storage") || name.includes("prefs")) return false;
+      // Avoid uploading a managed-gateway copy when WorkBuddy Desktop already holds the canonical synced copy.
+      if (isManagedWorkbuddy) {
+        const sid = basename(name, ".jsonl");
+        if (hasWorkbuddyDesktopSession(sid, home)) return false;
+      }
+      return true;
+    }
     case "codex":
-    case "cursor":
       return name.endsWith(".jsonl") || name.endsWith(".json");
+    case "cursor":
+      return normalized.includes("/agent-transcripts/") && name.endsWith(".jsonl");
+    case "gemini":
+      return normalized.includes("/chats/") && name.startsWith("session-") && (name.endsWith(".jsonl") || name.endsWith(".json"));
+    case "copilot":
+      return name.endsWith(".jsonl") && (name === "events.jsonl" || normalized.includes("/session-state/"));
     case "obsidian":
       return name.endsWith(".md");
     default:
@@ -119,18 +146,24 @@ function isWatchedFile(filePath: string, toolId: string): boolean {
 }
 
 /** The path the server files a document under. */
-function relativePathFor(filePath: string, toolId: string, extraDirs: string[] = []): string {
+export function relativePathFor(filePath: string, toolId: string, extraDirs: string[] = []): string {
   const normalized = filePath.replace(/\\/g, "/");
   if (toolId === "antigravity") {
     const m = /\/brain\/([^/]+)\//.exec(normalized);
     if (m) return `antigravity/brain/${m[1]}/transcript.jsonl`;
-  } else if (toolId === "claude_code" || toolId === "workbuddy") {
+  } else if (toolId === "claude_code" || toolId === "workbuddy" || toolId === "cursor") {
     for (const seg of ["/projects/", "/plans/"]) {
       const i = normalized.indexOf(seg);
       if (i !== -1) return normalized.slice(i + 1);
     }
   } else if (toolId === "codex") {
     const i = normalized.indexOf("/sessions/");
+    if (i !== -1) return normalized.slice(i + 1);
+  } else if (toolId === "gemini") {
+    const i = normalized.indexOf("/tmp/");
+    if (i !== -1) return normalized.slice(i + 1);
+  } else if (toolId === "copilot") {
+    const i = normalized.indexOf("/session-state/");
     if (i !== -1) return normalized.slice(i + 1);
   } else if (toolId === "obsidian") {
     for (const dir of extraDirs) {
@@ -303,7 +336,7 @@ async function readLongLine(
  */
 export function isAgentInternalPath(path: string): boolean {
   const p = path.replace(/\\/g, "/").toLowerCase();
-  return /\/\.(gemini|antigravity|claude|codex|codebuddy|workbuddy)(\/|$)/.test(p) || p.includes("/.system_generated/");
+  return /\/\.(gemini|antigravity|claude|codex|codebuddy|workbuddy|memento|cursor|copilot|kiro)(\/|$)/.test(p) || p.includes("/.system_generated/");
 }
 
 /** A workspace path quoted in a transcript, cut where the quoting ends (a JSON string keeps going). */
@@ -320,7 +353,7 @@ function quotedPath(raw: string): string {
  * (the latest one wins); the project from `head`, the start of the whole log, so the session stays in
  * the folder it was started in: the agent changing directory later (cd server) used to move it.
  */
-function sessionMetadata(
+export function sessionMetadata(
   filePath: string,
   toolId: string,
   relPath: string,
@@ -450,6 +483,92 @@ function sessionMetadata(
             break;
           }
         }
+      }
+    }
+  }
+
+  if (toolId === "cursor") {
+    const normalized = filePath.replace(/\\/g, "/");
+    const mSid = /\/agent-transcripts\/([^/]+)\//.exec(normalized);
+    if (mSid?.[1]) sessionId = mSid[1];
+    const parts = relPath.split("/");
+    if (parts.length >= 2 && parts[0] === "projects") {
+      const [name, realPath] = decodeClaudeDir(parts[1]!);
+      if (realPath) setProject(cleanPath(realPath));
+      if (!project && !isInvalidProjectName(name)) project = name;
+    }
+    for (const line of lines) {
+      if (!line.includes("<user_query>")) continue;
+      const m = /<user_query>([\s\S]*?)<\/user_query>/.exec(line);
+      if (m?.[1]) {
+        const firstLine = m[1].replace(/\\n/g, "\n").trim().split("\n")[0]?.trim();
+        if (firstLine) {
+          title = firstLine.slice(0, 60);
+          break;
+        }
+      }
+    }
+  }
+
+  if (toolId === "gemini") {
+    const rootPath = readGeminiProjectRoot(filePath);
+    if (rootPath) setProject(cleanPath(rootPath));
+    for (const line of head.slice(0, 5)) {
+      if (!line.trim().startsWith("{")) continue;
+      try {
+        const obj = JSON.parse(line) as Record<string, unknown>;
+        if (typeof obj.sessionId === "string" && obj.sessionId.trim()) {
+          sessionId = obj.sessionId.trim();
+        }
+        const setObj = obj.$set && typeof obj.$set === "object" ? (obj.$set as Record<string, unknown>) : null;
+        const msgList = Array.isArray(obj.messages) ? obj.messages : Array.isArray(setObj?.messages) ? setObj.messages : [];
+        if (!title && msgList.length) {
+          for (const m of msgList) {
+            if (!m || typeof m !== "object") continue;
+            const rec = m as Record<string, unknown>;
+            if (rec.type !== "user" && rec.role !== "user") continue;
+            const rawText = Array.isArray(rec.content)
+              ? rec.content
+                  .map((p) => (p && typeof p === "object" && typeof (p as Record<string, unknown>).text === "string" ? String((p as Record<string, unknown>).text) : ""))
+                  .join("\n")
+              : String(rec.content ?? "");
+            const cleaned = rawText.replace(/<session_context>[\s\S]*?<\/session_context>/gi, "").trim();
+            const firstLine = cleaned.split("\n")[0]?.trim();
+            if (firstLine) {
+              title = firstLine.slice(0, 60);
+              break;
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (toolId === "copilot") {
+    const normalized = filePath.replace(/\\/g, "/");
+    const mSid = /\/session-state\/([^/]+)\/events\.jsonl$/i.exec(normalized);
+    if (mSid?.[1]) sessionId = mSid[1];
+    const wsCwd = readCopilotWorkspaceCwd(filePath);
+    if (wsCwd) setProject(cleanPath(wsCwd));
+    for (const line of head.slice(0, 20)) {
+      if (!line.trim().startsWith("{")) continue;
+      try {
+        const obj = JSON.parse(line) as Record<string, unknown>;
+        const data = obj.data && typeof obj.data === "object" ? (obj.data as Record<string, unknown>) : {};
+        if (obj.type === "session.start") {
+          const ctx = data.context && typeof data.context === "object" ? (data.context as Record<string, unknown>) : {};
+          const rawSid = data.sessionId ?? data.session_id;
+          if (typeof rawSid === "string" && rawSid.trim()) sessionId = rawSid.trim();
+          const rawCwd = data.cwd ?? ctx.cwd ?? ctx.gitRoot;
+          if (!cwd && typeof rawCwd === "string" && rawCwd.trim()) setProject(cleanPath(rawCwd));
+        } else if (!title && obj.type === "user.message") {
+          const text = String(data.content ?? data.message ?? "").trim().split("\n")[0]?.trim();
+          if (text) title = text.slice(0, 60);
+        }
+      } catch {
+        // ignore
       }
     }
   }
@@ -589,6 +708,9 @@ export class FileWatcher {
   private lastError: { message: string; at: number } | null = null;
   private readonly startedAt = Date.now();
   private readonly watchers: FSWatcher[] = [];
+  private readonly sqliteTargets = new Map<string, "opencode" | "kiro">();
+  private readonly sqliteSynced = new Map<string, string>();
+  private readonly sqliteDebounce = new Map<string, NodeJS.Timeout>();
   private rescan: NodeJS.Timeout | undefined;
   private saveOffsetsTimer: NodeJS.Timeout | undefined;
   private targets = new Map<string, string>();
@@ -635,6 +757,7 @@ export class FileWatcher {
       this.watchDir(dir, toolId);
       void this.scan(dir, toolId);
     }
+    this.ensureSqliteAcpWatchers();
     void healAllAntigravitySessions().catch(() => {});
     // Catch anything missed while offline or during a watcher hiccup, plus newly created tool dirs.
     this.rescan = setInterval(() => {
@@ -646,6 +769,8 @@ export class FileWatcher {
         }
       }
       for (const [dir, toolId] of this.targets) void this.scan(dir, toolId);
+      this.ensureSqliteAcpWatchers();
+      for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath);
       void healAllAntigravitySessions().catch(() => {});
     }, RESCAN_MS);
     this.rescan.unref?.();
@@ -761,6 +886,7 @@ export class FileWatcher {
       this.saveOffsetsTimer = undefined;
     }
     for (const t of this.debounce.values()) clearTimeout(t);
+    for (const t of this.sqliteDebounce.values()) clearTimeout(t);
     for (const w of this.watchers) w.close();
     this.queue.length = 0;
     this.urgent.length = 0;
@@ -785,12 +911,87 @@ export class FileWatcher {
     );
   }
 
+  private ensureSqliteAcpWatchers(): void {
+    const found: [string | null, "opencode" | "kiro"][] = [
+      [findOpenCodeDb(this.home), "opencode"],
+      [findKiroDb(this.home), "kiro"],
+    ];
+    for (const [dbPath, toolId] of found) {
+      if (!dbPath || this.sqliteTargets.has(dbPath)) continue;
+      this.sqliteTargets.set(dbPath, toolId);
+      const dir = dirname(dbPath);
+      const base = basename(dbPath);
+      try {
+        const w = watch(dir, { persistent: false }, (_event, file) => {
+          if (this.disposed || !file) return;
+          const name = file.toString();
+          if (name !== base && name !== `${base}-wal` && name !== `${base}-shm`) return;
+          clearTimeout(this.sqliteDebounce.get(dbPath));
+          const timer = setTimeout(() => {
+            this.sqliteDebounce.delete(dbPath);
+            void this.syncSqliteAcp(toolId, dbPath);
+          }, DEBOUNCE_MS);
+          timer.unref?.();
+          this.sqliteDebounce.set(dbPath, timer);
+        });
+        w.on("error", (e) => this.log(`Watch error on ${dbPath}: ${e.message}`));
+        this.watchers.push(w);
+        this.log(`Watching ${toolId} SQLite store: ${dbPath}`);
+      } catch (e) {
+        this.log(`Failed to watch ${dbPath}: ${e instanceof Error ? e.message : e}`);
+      }
+      void this.syncSqliteAcp(toolId, dbPath);
+    }
+  }
+
+  /** Reads changed sessions from a SQLite-backed ACP store (OpenCode / Kiro) and uploads normalized JSONL. */
+  async syncSqliteAcp(toolId: "opencode" | "kiro", dbPath: string): Promise<number> {
+    if (this.disposed || !existsSync(dbPath)) return 0;
+    const sessions = toolId === "opencode" ? readOpenCodeSessions(dbPath) : readKiroSessions(dbPath);
+    let uploaded = 0;
+    for (const s of sessions) {
+      if (this.disposed) break;
+      const hash = contentHash(s.content);
+      const key = `${toolId}:${s.sessionId}`;
+      const stamp = `${s.updatedMs}:${hash}`;
+      if (this.sqliteSynced.get(key) === stamp) continue;
+      const size = Buffer.byteLength(s.content, "utf8");
+      const result = await this.ingest.ingestDocument({
+        toolId,
+        category: "conversation",
+        contentType: "jsonl",
+        relativePath: s.relativePath,
+        content: s.content,
+        contentHash: hash,
+        fileSize: size,
+        offset: 0,
+        endOffset: size,
+        mode: "full",
+        mtimeMs: s.updatedMs,
+        metadata: {
+          session_id: s.sessionId,
+          ...(s.title ? { title: s.title } : {}),
+          ...(s.cwd ? { project_path: s.cwd } : {}),
+          ...(s.project ? { project_hash: s.project } : {}),
+        },
+      });
+      if (result.ok) {
+        this.sqliteSynced.set(key, stamp);
+        this.uploaded(`${dbPath}#${s.sessionId}`, s.content.length);
+        uploaded++;
+      } else {
+        this.failed(`${dbPath}#${s.sessionId}`, result, false);
+      }
+    }
+    return uploaded;
+  }
+
   private watchDir(dir: string, toolId: string): void {
     try {
       const w = watch(dir, { recursive: true, persistent: false }, (_event, file) => {
         if (this.disposed || !file) return;
         const full = join(dir, file.toString());
-        if (!isWatchedFile(full, toolId)) return;
+        if (!isWatchedFile(full, toolId, this.home)) return;
         this.schedule(full, toolId);
       });
       w.on("error", (e) => this.log(`Watch error on ${dir}: ${e.message}`));
@@ -807,7 +1008,7 @@ export class FileWatcher {
         if (this.disposed) return;
         if (!e.isFile()) continue;
         const full = join(e.parentPath, e.name);
-        if (isWatchedFile(full, toolId)) this.enqueue(full, toolId);
+        if (isWatchedFile(full, toolId, this.home)) this.enqueue(full, toolId);
       }
     } catch (e) {
       this.log(`Scan note on ${dir}: ${e instanceof Error ? e.message : e}`);
@@ -821,7 +1022,7 @@ export class FileWatcher {
       return entries
         .filter((e) => e.isFile())
         .map((e) => join(e.parentPath, e.name))
-        .filter((f) => isJsonl(f) && isWatchedFile(f, toolId));
+        .filter((f) => isJsonl(f) && isWatchedFile(f, toolId, this.home));
     } catch {
       return [];
     }
@@ -1110,6 +1311,7 @@ export class FileWatcher {
       this.log(`Syncing updated file: ${relPath} (${toolId})`);
       const size = Buffer.byteLength(content);
       if (group.length && (group.length >= WHOLE_BATCH_FILES || bytes + size > WHOLE_BATCH_BYTES)) await flush();
+      const wholeMeta = toolId === "gemini" ? sessionMetadata(file, toolId, relPath, [content], this.home, [content]) : undefined;
       group.push({
         file,
         mtime: s.mtimeMs,
@@ -1124,6 +1326,7 @@ export class FileWatcher {
           mtimeMs: s.mtimeMs,
           mode: "full",
           offset: 0,
+          ...(wholeMeta ? { metadata: wholeMeta } : {}),
         },
       });
       bytes += size;

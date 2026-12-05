@@ -11,9 +11,9 @@ import { isLiveConnected, onLiveEvent } from "@/lib/live-events";
 import { cancelPrefetchConversationTurns, resolveSafeProjectName } from "@/lib/ask/cache";
 
 export interface ConversationAgentInfo {
-  id: "claude_code" | "antigravity" | "codex" | "workbuddy" | "shell" | "ai";
+  id: "claude_code" | "antigravity" | "codex" | "workbuddy" | "cursor" | "gemini" | "opencode" | "kiro" | "copilot" | "shell" | "ai";
   name: string;
-  brandId?: "claude_code" | "antigravity" | "codex" | "workbuddy";
+  brandId?: "claude_code" | "antigravity" | "codex" | "workbuddy" | "cursor";
 }
 
 export function sanitizeConversationTitle(raw?: string | null, fallback?: string): string {
@@ -60,6 +60,21 @@ export function resolveConversationAgent(c: AskConversationSummary): Conversatio
   }
   if (rawMode.includes("workbuddy") || rawMode.includes("codebuddy")) {
     return { id: "workbuddy", name: "WorkBuddy", brandId: "workbuddy" };
+  }
+  if (rawMode === "cursor" || rawMode === "cursor-agent") {
+    return { id: "cursor", name: "Cursor", brandId: "cursor" };
+  }
+  if (rawMode === "gemini" || rawMode === "gemini-cli") {
+    return { id: "gemini", name: "Gemini CLI" };
+  }
+  if (rawMode === "opencode") {
+    return { id: "opencode", name: "OpenCode" };
+  }
+  if (rawMode === "kiro" || rawMode === "kiro-cli") {
+    return { id: "kiro", name: "Kiro" };
+  }
+  if (rawMode === "copilot" || rawMode === "copilot-cli") {
+    return { id: "copilot", name: "Copilot CLI" };
   }
   if (rawMode === "shell" || rawMode === "bash" || rawMode === "sh") {
     return { id: "shell", name: "终端 Shell" };

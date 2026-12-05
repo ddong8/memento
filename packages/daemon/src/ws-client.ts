@@ -13,7 +13,7 @@ import { TaskWorktree } from "./worktree.js";
 import { P2PHost } from "./p2p.js";
 import { probeAllQuotas } from "./quotas.js";
 import type { ServerRoute } from "./server-route.js";
-import { exportClaudeSession } from "./session-sync.js";
+import { exportClaudeSession, exportCodexSession } from "./session-sync.js";
 import { cancelSourceExec, commitOnSource, execOnSource, execStatus, noteExecState, readOnSource, sourceCommandsActive, writeOnSource } from "./source-exec.js";
 import { computeBackoffWithJitter, parseTaskDispatch, TaskRunner } from "./task-runner.js";
 import { applyWorkspaceRequest, exportWorkspace, WorkspaceError } from "./workspace.js";
@@ -667,12 +667,14 @@ export class WsTaskClient {
     }
   }
 
-  /** Another device is about to continue a Claude Code session that is here: where its transcript is, for the server to fetch. */
+  /** Another device is about to continue a Claude Code or Codex session that is here: where its transcript is, for the server to fetch. */
   private async handleSessionExport(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
+    const sid = String(data.session_id ?? "");
+    const tool = String(data.tool ?? "claude").toLowerCase();
     try {
-      const r = await exportClaudeSession(String(data.session_id ?? ""));
-      this.log(`Session export of ${String(data.session_id ?? "")}: ${r.size} bytes`);
+      const r = tool === "codex" ? await exportCodexSession(sid) : await exportClaudeSession(sid);
+      this.log(`Session export (${tool}) of ${sid}: ${r.size} bytes`);
       this.sendJson({ type: "workspace_resp", req_id: reqId, ...r });
     } catch (e) {
       this.sendJson({ type: "workspace_resp", req_id: reqId, error: e instanceof Error ? e.message : String(e), code: "not_found" });

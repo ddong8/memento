@@ -443,13 +443,27 @@ describe.skipIf(!TEST_DB)("ask precheck, routes, cascade, resume/compact, and en
       expect(payload.compact_mode).toBeUndefined();
     }
 
-    // 4) Another device online + codex (cannot carry) -> snapshot + [跨设备续接]
+    // 4) Another device online + codex without codex_session_sync -> fallback snapshot + [跨设备续接]
     {
       const { payload, text } = await runOnce({ compactMode: null, executionMode: "codex" }, pcId, true);
       expect(payload.session_home).toBeUndefined();
       expect(payload.compact_mode).toBe(true);
       expect(payload.compact_reason).toBe("elsewhere");
       expect(text).toContain("[跨设备续接] 原会话 sess-1 不在这台设备上");
+    }
+
+    // 4b) Another device online + codex WITH codex_session_sync on both devices -> session_home set, no compact
+    {
+      setDeviceCapabilities(["tok-mini", "mini.local (Darwin)", macId], {
+        environment: { platform: "darwin", arch: "arm64", shell: "/bin/zsh", username: "mac-user", features: ["session_sync", "codex_session_sync"] },
+      });
+      setDeviceCapabilities(["tok-pc", "pc-win (Windows)", pcId], {
+        environment: { platform: "win32", arch: "x64", shell: "powershell", username: "win-user", features: ["session_sync", "codex_session_sync"] },
+      });
+      const { payload } = await runOnce({ compactMode: null, executionMode: "codex" }, pcId, true);
+      expect(payload.session_id).toBe("sess-1");
+      expect(payload.session_home).toBe(pcId);
+      expect(payload.compact_mode).toBeUndefined();
     }
 
     // 5) Another device offline + claude -> snapshot + [跨设备续接]

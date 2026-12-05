@@ -12,11 +12,14 @@ import {
   adoptWorkbuddySession,
   cancelWorkbuddySession,
   ensureWorkbuddyGateway,
+  findWorkbuddyDesktopSessionDir,
   findWorkbuddyLiteCli,
+  hasWorkbuddyDesktopSession,
   isWorkbuddyDirGateway,
   parseGatewayBanner,
   reapWorkbuddyGateways,
   stopWorkbuddyGateway,
+  syncWorkbuddySessionToDesktop,
   touchWorkbuddyGateway,
   WORKBUDDY_GATEWAY_AUTH_ID,
   workbuddyAuthDir,
@@ -30,6 +33,7 @@ import {
   workbuddyProjectDirName,
   type WorkbuddyGatewayHandle,
 } from "../src/workbuddy.js";
+import { isWatchedFile } from "../src/watcher.js";
 
 const RUNNER = fileURLToPath(new URL("../assets/workbuddy_cli.mjs", import.meta.url));
 const isWin = process.platform === "win32";
@@ -886,4 +890,114 @@ describe("WorkBuddy gateways per task directory", () => {
     expect(promptText).toContain("改个文件");
     expect(promptText).not.toContain("本任务的工作目录");
   }, 30_000);
+
+  it("syncs sessions bidirectionally between WorkBuddy Desktop (~/.workbuddy) and Memento's managed gateway", async () => {
+    const home = await tempHome();
+    const projDir = join(home, "my-app");
+    await mkdir(projDir, { recursive: true });
+    const desktopRoot = join(home, ".workbuddy");
+    const desktopProjDir = join(desktopRoot, "projects", workbuddyProjectDirName(projDir));
+    const cliDir = workbuddyCliDir(home);
+    const cliProjDir = join(cliDir, "projects", workbuddyProjectDirName(projDir));
+    await mkdir(desktopProjDir, { recursive: true });
+
+    // Seed a real workbuddy.db with Desktop's sessions + workspaces schema.
+    const sqliteMod = (
+      process as unknown as {
+        getBuiltinModule?: (id: string) => {
+          DatabaseSync?: new (path: string) => {
+            exec: (sql: string) => void;
+            prepare: (sql: string) => {
+              get: (...args: unknown[]) => Record<string, unknown> | undefined;
+              run: (...args: unknown[]) => void;
+            };
+            close: () => void;
+          };
+        };
+      }
+    ).getBuiltinModule?.("node:sqlite");
+    const dbPath = join(desktopRoot, "workbuddy.db");
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          cwd TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          title TEXT,
+          status TEXT NOT NULL DEFAULT 'Pending',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          last_activity_at INTEGER,
+          is_playground INTEGER NOT NULL DEFAULT 0,
+          source_mode TEXT,
+          mode TEXT,
+          permission_mode TEXT,
+          transport TEXT NOT NULL DEFAULT 'local',
+          unread INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE workspaces (path TEXT PRIMARY KEY, last_opened_at INTEGER NOT NULL);
+      `);
+      db.prepare(
+        "INSERT INTO sessions (id, cwd, user_id, title, status, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, ?, 'completed', 1000, 1000, 1000)",
+      ).run("desktop-orig-1111", projDir, "user-wb-1", "桌面端原会话");
+      db.close();
+    }
+
+    // 1) Desktop -> Memento: adopt a session created in WorkBuddy Desktop.
+    const desktopSid = "desktop-orig-1111";
+    await writeFile(join(desktopProjDir, `${desktopSid}.jsonl`), '{"type":"message","role":"user","content":"desktop turn 1"}\n');
+    await writeFile(join(desktopProjDir, `${desktopSid}.meta.json`), '{"title":"桌面端原会话"}');
+    expect(await adoptWorkbuddySession(desktopSid, projDir, home)).toBe(true);
+    expect(await readFile(join(cliProjDir, `${desktopSid}.jsonl`), "utf8")).toContain("desktop turn 1");
+
+    // Desktop gets a newer turn -> re-adopting refreshes the gateway copy.
+    const future = new Date(Date.now() + 5_000);
+    await writeFile(
+      join(desktopProjDir, `${desktopSid}.jsonl`),
+      '{"type":"message","role":"user","content":"desktop turn 1"}\n{"type":"message","role":"user","content":"desktop turn 2"}\n',
+    );
+    await utimes(join(desktopProjDir, `${desktopSid}.jsonl`), future, future);
+    expect(await adoptWorkbuddySession(desktopSid, projDir, home)).toBe(true);
+    expect(await readFile(join(cliProjDir, `${desktopSid}.jsonl`), "utf8")).toContain("desktop turn 2");
+
+    // 2) Memento -> Desktop: gateway appends turn 3 -> sync back to Desktop & update workbuddy.db in place.
+    const evenLater = new Date(Date.now() + 10_000);
+    await writeFile(
+      join(cliProjDir, `${desktopSid}.jsonl`),
+      '{"type":"message","role":"user","content":"desktop turn 1"}\n{"type":"message","role":"user","content":"desktop turn 2"}\n{"type":"message","role":"assistant","content":"memento turn 3"}\n',
+    );
+    await utimes(join(cliProjDir, `${desktopSid}.jsonl`), evenLater, evenLater);
+    const res1 = await syncWorkbuddySessionToDesktop(desktopSid, { cwd: projDir, gatewayCwd: projDir, title: "新标题", home });
+    expect(res1.synced).toBe(true);
+    expect(await readFile(join(desktopProjDir, `${desktopSid}.jsonl`), "utf8")).toContain("memento turn 3");
+    expect(await findWorkbuddyDesktopSessionDir(desktopSid, home)).toBe(desktopProjDir);
+
+    // 3) Brand-new session created in Memento -> mirrored into Desktop projects + inserted in workbuddy.db.
+    const newSid = "memento-new-2222";
+    await writeFile(join(cliProjDir, `${newSid}.jsonl`), '{"type":"message","role":"user","content":"from memento"}\n');
+    // Before sync, watcher watches the managed-gateway copy (not shadowed yet).
+    expect(hasWorkbuddyDesktopSession(newSid, home)).toBe(false);
+    expect(isWatchedFile(join(cliProjDir, `${newSid}.jsonl`), "workbuddy", home)).toBe(true);
+
+    const res2 = await syncWorkbuddySessionToDesktop(newSid, { cwd: projDir, gatewayCwd: projDir, title: "新建的 Memento 对话", home });
+    expect(res2.synced).toBe(true);
+    expect(existsSync(join(desktopProjDir, `${newSid}.jsonl`))).toBe(true);
+    // After sync, watcher skips the shadowed managed-gateway copy and watches only Desktop's canonical copy.
+    expect(hasWorkbuddyDesktopSession(newSid, home)).toBe(true);
+    expect(isWatchedFile(join(cliProjDir, `${newSid}.jsonl`), "workbuddy", home)).toBe(false);
+    expect(isWatchedFile(join(desktopProjDir, `${newSid}.jsonl`), "workbuddy", home)).toBe(true);
+
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(dbPath);
+      const updated = db.prepare("SELECT title, updated_at FROM sessions WHERE id = ?").get(desktopSid);
+      expect(updated?.title).toBe("桌面端原会话"); // preserves existing Desktop title
+      expect(Number(updated?.updated_at)).toBeGreaterThan(1000);
+      const inserted = db.prepare("SELECT cwd, user_id, title, transport FROM sessions WHERE id = ?").get(newSid);
+      expect(inserted).toMatchObject({ cwd: projDir, user_id: "user-wb-1", title: "新建的 Memento 对话", transport: "local" });
+      const ws = db.prepare("SELECT path FROM workspaces WHERE path = ?").get(projDir);
+      expect(ws?.path).toBe(projDir);
+      db.close();
+    }
+  });
 });

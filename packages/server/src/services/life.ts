@@ -27,6 +27,10 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   chatgpt: "ChatGPT",
   codex: "Codex",
   workbuddy: "WorkBuddy",
+  gemini: "Gemini CLI",
+  opencode: "OpenCode",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
   pycharm: "PyCharm",
   intellij: "IntelliJ IDEA",
 };

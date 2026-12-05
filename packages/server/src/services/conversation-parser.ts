@@ -704,11 +704,111 @@ export function parseConversationObject(obj: Record<string, unknown>, toolId: st
     return null;
   }
 
+  // --- Copilot CLI (events.jsonl) ---
+  if (toolId === "copilot") {
+    const data = obj.data && typeof obj.data === "object" && !Array.isArray(obj.data) ? (obj.data as Record<string, unknown>) : {};
+    if (msgType === "user.message") {
+      const content = stripSystemTags(String(data.content ?? data.message ?? obj.content ?? "")).trim();
+      return content ? makeMsg({ role: "user", content, timestamp, rawType: "user_message" }) : null;
+    }
+    if (msgType === "assistant.message") {
+      const content = stripSystemTags(String(data.content ?? data.message ?? obj.content ?? "")).trim();
+      const thinking = String(data.reasoningText ?? data.reasoning ?? data.thinking ?? "").trim();
+      if (!content && !thinking) return null;
+      return makeMsg({ role: "assistant", content: content || "[AI 思考过程]", thinking, timestamp, rawType: "assistant_message" });
+    }
+    if (msgType === "tool.execution_start") {
+      const name = String(data.toolName ?? data.name ?? "tool");
+      const rawArgs = data.arguments ?? data.input ?? "";
+      const toolInput = rawArgs && typeof rawArgs === "object" ? pyJsonDumps(rawArgs) : String(rawArgs);
+      return makeMsg({ role: "tool", content: `[${name}]`, toolName: name, toolInput: toolInput.slice(0, 2000), status: "running", timestamp, rawType: "tool_call" });
+    }
+    if (msgType === "tool.execution_complete") {
+      const name = String(data.toolName ?? data.name ?? "tool");
+      const resObj = data.result && typeof data.result === "object" && !Array.isArray(data.result) ? (data.result as Record<string, unknown>) : null;
+      const rawOut = resObj?.content ?? resObj?.text ?? data.output ?? data.result ?? "";
+      const outText = (typeof rawOut === "string" ? rawOut : pyJsonDumps(rawOut)).trim();
+      const errText = String(data.error ?? resObj?.error ?? "").trim();
+      const failed = data.success === false || Boolean(errText);
+      const display = (outText || errText).slice(0, 4000);
+      if (!display) return null;
+      return makeMsg({ role: "tool", content: display, toolName: name, status: failed ? "failed" : "succeeded", error: errText.slice(0, 400), timestamp, rawType: "tool_result" });
+    }
+    if (msgType === "session.task_complete") {
+      const summary = String(data.summary ?? "").trim();
+      return summary ? makeMsg({ role: "assistant", content: summary, timestamp, rawType: "task_complete" }) : null;
+    }
+    if (msgType.startsWith("session.") || msgType.startsWith("turn.") || msgType.startsWith("assistant.turn_")) return null;
+  }
+
+  // --- OpenCode & Kiro CLI (normalized JSONL from SQLite watcher) ---
+  if (toolId === "opencode" || toolId === "kiro") {
+    if (msgType === "reasoning") {
+      const thinking = String(obj.thinking ?? obj.content ?? "").trim();
+      return thinking ? makeMsg({ role: "assistant", content: "[AI 思考过程]", thinking, timestamp, rawType: "reasoning" }) : null;
+    }
+    if (msgType === "tool_call") {
+      const toolName = String(obj.tool_name ?? obj.name ?? "tool");
+      const toolInput = String(obj.tool_input ?? obj.input ?? "").slice(0, 2000);
+      const status = String(obj.status ?? "succeeded");
+      return makeMsg({ role: "tool", content: `[${toolName}]`, toolName, toolInput, status, timestamp, rawType: "tool_call" });
+    }
+    if (msgType === "tool_result") {
+      const toolName = String(obj.tool_name ?? obj.name ?? "tool");
+      const content = String(obj.content ?? obj.output ?? "").trim().slice(0, 4000);
+      const status = String(obj.status ?? "succeeded");
+      return content ? makeMsg({ role: "tool", content, toolName, status, timestamp, rawType: "tool_result" }) : null;
+    }
+    if (msgType === "user" || msgType === "assistant" || obj.role === "user" || obj.role === "assistant") {
+      const role = String(obj.role ?? msgType);
+      const content = stripSystemTags(extractContent(obj.content ?? obj.message ?? "")).trim();
+      const thinking = String(obj.thinking ?? "").trim();
+      if (!content && !thinking) return null;
+      return makeMsg({ role, content: content || "[AI 思考过程]", thinking, timestamp, rawType: msgType || role });
+    }
+    return null;
+  }
+
+  // --- Gemini CLI (single message entry fallback) ---
+  if (toolId === "gemini") {
+    const items = extractGeminiMessagesFromObject(obj);
+    return items[0] ?? null;
+  }
+
   // --- Cursor ---
   if (toolId === "cursor" || (!msgType && "message" in obj && "role" in obj)) {
     const role = String(obj.role ?? "");
     const message = obj.message;
     const rawContent = message && typeof message === "object" && !Array.isArray(message) ? (message as Record<string, unknown>).content ?? "" : (message ?? "");
+    if (toolId === "cursor" && Array.isArray(rawContent)) {
+      const thinking = extractThinkingParts(rawContent);
+      const textBlocks = rawContent
+        .filter((b): b is Record<string, unknown> => !!b && typeof b === "object" && !Array.isArray(b) && (b as Record<string, unknown>).type === "text")
+        .map((b) => (typeof b.text === "string" ? b.text : ""));
+      const text = stripSystemTags(textBlocks.join("\n")).replaceAll("<user_query>", "").replaceAll("</user_query>", "").trim();
+      const toolUses = rawContent.filter(
+        (b): b is Record<string, unknown> => !!b && typeof b === "object" && !Array.isArray(b) && (b.type === "tool_use" || b.type === "toolCall"),
+      );
+      const toolResults = rawContent.filter(
+        (b): b is Record<string, unknown> => !!b && typeof b === "object" && !Array.isArray(b) && (b.type === "tool_result" || b.type === "toolResult"),
+      );
+      if (toolResults.length && !text) {
+        const b = toolResults[0]!;
+        const outStr = extractContent("content" in b ? b.content : (b.output ?? "")).slice(0, 4000);
+        if (outStr) return makeMsg({ role: "tool", content: outStr, status: b.is_error === true ? "failed" : "succeeded", timestamp, rawType: "tool_output" });
+      }
+      if (toolUses.length && !text) {
+        const b = toolUses[0]!;
+        const name = typeof b.name === "string" && b.name ? b.name : "tool";
+        const inp = "input" in b ? b.input : (b.arguments ?? {});
+        const toolInput = typeof inp === "string" ? inp : pyJsonDumps(inp);
+        return makeMsg({ role: "tool", content: `[${name}]`, toolName: name, toolInput: toolInput.slice(0, 2000), thinking, status: "succeeded", timestamp, rawType: "tool_call" });
+      }
+      if ((role === "user" || role === "assistant") && (text || thinking)) {
+        return makeMsg({ role, content: text || "[AI 思考过程]", thinking, timestamp, rawType: msgType || role });
+      }
+      return null;
+    }
     const thinking = extractThinkingParts(rawContent);
     let content = extractContent(rawContent);
     if (content) content = content.replaceAll("<user_query>", "").replaceAll("</user_query>", "").trim();
@@ -1005,8 +1105,118 @@ export function looseKey(role: string, ts: Date | null): string | null {
   return `${role}:${Math.floor(ts.getTime() / 1000)}`;
 }
 
+const GEMINI_SESSION_CTX_RE = /<session_context>[\s\S]*?<\/session_context>/gi;
+
+function extractGeminiText(raw: unknown): string {
+  if (typeof raw === "string") return raw.replace(GEMINI_SESSION_CTX_RE, "").trim();
+  if (Array.isArray(raw)) {
+    const parts: string[] = [];
+    for (const item of raw) {
+      if (typeof item === "string") parts.push(item);
+      else if (item && typeof item === "object" && typeof (item as Record<string, unknown>).text === "string") {
+        parts.push(String((item as Record<string, unknown>).text));
+      }
+    }
+    return parts.join("\n").replace(GEMINI_SESSION_CTX_RE, "").trim();
+  }
+  if (raw && typeof raw === "object" && typeof (raw as Record<string, unknown>).text === "string") {
+    return String((raw as Record<string, unknown>).text).replace(GEMINI_SESSION_CTX_RE, "").trim();
+  }
+  return "";
+}
+
+function extractGeminiThoughts(raw: unknown): string {
+  if (typeof raw === "string") return raw.trim();
+  if (!Array.isArray(raw)) return "";
+  const parts: string[] = [];
+  for (const item of raw) {
+    if (typeof item === "string" && item.trim()) parts.push(item.trim());
+    else if (item && typeof item === "object") {
+      const r = item as Record<string, unknown>;
+      const subj = typeof r.subject === "string" && r.subject.trim() ? `${r.subject.trim()}: ` : "";
+      const desc = typeof r.description === "string" ? r.description.trim() : typeof r.text === "string" ? r.text.trim() : "";
+      if (subj || desc) parts.push(`${subj}${desc}`.trim());
+    }
+  }
+  return parts.join("\n\n").trim();
+}
+
+function extractGeminiSingleMessage(rec: Record<string, unknown>, fallbackTs = ""): NormalizedMessage[] {
+  const out: NormalizedMessage[] = [];
+  const rawType = String(rec.type ?? rec.role ?? "").toLowerCase();
+  const ts = typeof rec.timestamp === "string" && rec.timestamp ? rec.timestamp : fallbackTs;
+  if (rawType === "user") {
+    const text = stripSystemTags(extractGeminiText(rec.content ?? rec.text ?? ""));
+    if (text) out.push(makeMsg({ role: "user", content: text, timestamp: ts, rawType: "user" }));
+    return out;
+  }
+  if (rawType === "gemini" || rawType === "model" || rawType === "assistant") {
+    const thinking = extractGeminiThoughts(rec.thoughts);
+    const text = stripSystemTags(extractGeminiText(rec.content ?? rec.text ?? ""));
+    if (Array.isArray(rec.toolCalls)) {
+      for (const tc of rec.toolCalls) {
+        if (!tc || typeof tc !== "object") continue;
+        const r = tc as Record<string, unknown>;
+        const name = String(r.name ?? r.displayName ?? "tool");
+        const args = r.args ?? r.input ?? "";
+        const inp = typeof args === "string" ? args : pyJsonDumps(args);
+        const st = String(r.status ?? "succeeded").toLowerCase();
+        const status = st === "error" || st === "failed" ? "failed" : st === "running" || st === "executing" ? "running" : "succeeded";
+        out.push(makeMsg({ role: "tool", content: `[${name}]`, toolName: name, toolInput: inp.slice(0, 2000), status, timestamp: ts, rawType: "tool_call" }));
+        const res = r.resultDisplay ?? r.result ?? "";
+        const resStr = (typeof res === "string" ? res : res ? pyJsonDumps(res) : "").trim();
+        if (resStr) {
+          out.push(makeMsg({ role: "tool", content: resStr.slice(0, 4000), toolName: name, status, timestamp: ts, rawType: "tool_result" }));
+        }
+      }
+    }
+    if (text || thinking) {
+      out.push(makeMsg({ role: "assistant", content: text || "[AI 思考过程]", thinking, timestamp: ts, rawType: "gemini" }));
+    }
+  }
+  return out;
+}
+
+function extractGeminiMessagesFromObject(obj: Record<string, unknown>): NormalizedMessage[] {
+  const fallbackTs = typeof obj.lastUpdated === "string" ? obj.lastUpdated : typeof obj.startTime === "string" ? obj.startTime : "";
+  const setObj = obj.$set && typeof obj.$set === "object" && !Array.isArray(obj.$set) ? (obj.$set as Record<string, unknown>) : null;
+  const list = Array.isArray(obj.messages) ? obj.messages : Array.isArray(setObj?.messages) ? setObj.messages : null;
+  if (list) {
+    const out: NormalizedMessage[] = [];
+    for (const item of list) {
+      if (item && typeof item === "object" && !Array.isArray(item)) {
+        out.push(...extractGeminiSingleMessage(item as Record<string, unknown>, fallbackTs));
+      }
+    }
+    return out;
+  }
+  return extractGeminiSingleMessage(obj, fallbackTs);
+}
+
+function parseGeminiSession(rawContent: string): NormalizedMessage[] {
+  const out: NormalizedMessage[] = [];
+  const copies = new DialogueCopies();
+  for (const line of iterJsonObjects(rawContent)) {
+    try {
+      const obj = JSON.parse(line);
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+      for (const msg of extractGeminiMessagesFromObject(obj as Record<string, unknown>)) {
+        if ((msg.role === "user" || msg.role === "assistant") && copies.repeat(msg.role, msg.rawType, msg.timestamp, msg.content)) continue;
+        out.push(msg);
+      }
+    } catch {
+      // skip non-json
+    }
+  }
+  return out;
+}
+
 export function parseConversation(rawContent: string, toolId: string, offset = 0, limit: number | null = null): NormalizedMessage[] {
   if (toolId === "hermes") return parseHermesSession(rawContent, offset, limit);
+  if (toolId === "gemini") {
+    const all = parseGeminiSession(rawContent);
+    return limit ? all.slice(offset, offset + limit) : all.slice(offset);
+  }
   const messages: NormalizedMessage[] = [];
   const copies = new DialogueCopies();
   let skipped = 0;
@@ -1030,6 +1240,7 @@ export function parseConversation(rawContent: string, toolId: string, offset = 0
 
 export function countConversationMessages(rawContent: string, toolId: string): number {
   if (toolId === "hermes") return countHermesMessages(rawContent);
+  if (toolId === "gemini") return parseGeminiSession(rawContent).length;
   let count = 0;
   const copies = new DialogueCopies();
   for (const line of iterJsonObjects(rawContent)) {
@@ -1045,8 +1256,38 @@ export function countConversationMessages(rawContent: string, toolId: string): n
   return count;
 }
 
+function normalizedToStored(msg: NormalizedMessage): StoredMessage {
+  const content = (msg.content || "").replaceAll("\u0000", "");
+  const ts = parseTimestamp(msg.timestamp);
+  const meta: Record<string, unknown> = {};
+  if (msg.thinking) meta.thinking = msg.thinking.replaceAll("\u0000", "");
+  if (msg.toolName) meta.tool_name = msg.toolName.replaceAll("\u0000", "");
+  if (msg.toolInput) meta.tool_input = msg.toolInput.replaceAll("\u0000", "");
+  const ti = typeof meta.tool_input === "string" ? meta.tool_input : "";
+  return {
+    messageType: msg.rawType || msg.role,
+    role: msg.role,
+    content,
+    metadata: meta,
+    timestamp: ts,
+    key: rowKey(msg.role, ts, content, ti),
+    loose: looseKey(msg.role, ts),
+  };
+}
+
 export function messagesToStore(rawContent: string, toolId: string, seen?: Set<string>): StoredMessage[] {
   const copies = new DialogueCopies(seen);
+  if (toolId === "gemini") {
+    const out: StoredMessage[] = [];
+    for (const msg of parseGeminiSession(rawContent)) {
+      if (!STORED_ROLES.has(msg.role)) continue;
+      const content = msg.content.replaceAll("\u0000", "");
+      const ts = parseTimestamp(msg.timestamp);
+      if ((msg.role === "user" || msg.role === "assistant") && copies.repeat(msg.role, msg.rawType, msg.timestamp, content, ts)) continue;
+      out.push(normalizedToStored(msg));
+    }
+    return out;
+  }
   const linesSeen = new Set<string>();
   const out: StoredMessage[] = [];
   for (const line of iterJsonObjects(rawContent)) {
@@ -1062,22 +1303,14 @@ export function messagesToStore(rawContent: string, toolId: string, seen?: Set<s
     if ((msg.role === "user" || msg.role === "assistant") && copies.repeat(msg.role, msg.rawType, msg.timestamp, content, ts)) {
       continue;
     }
-    const meta: Record<string, unknown> = {};
-    if (msg.thinking) meta.thinking = msg.thinking.replaceAll("\u0000", "");
-    if (msg.toolName) meta.tool_name = msg.toolName.replaceAll("\u0000", "");
-    if (msg.toolInput) meta.tool_input = msg.toolInput.replaceAll("\u0000", "");
-    const ti = typeof meta.tool_input === "string" ? meta.tool_input : "";
-    out.push({
-      messageType: msg.rawType || msg.role,
-      role: msg.role,
-      content,
-      metadata: meta,
-      timestamp: ts,
-      key: rowKey(msg.role, ts, content, ti),
-      loose: looseKey(msg.role, ts),
-    });
+    out.push(normalizedToStored(msg));
   }
   return out;
+}
+
+export function jsonSessionMessagesToStore(rawContent: string, toolId: string): StoredMessage[] {
+  if (toolId === "hermes") return hermesMessagesToStore(rawContent);
+  return messagesToStore(rawContent, toolId);
 }
 
 export function hermesMessagesToStore(rawContent: string): StoredMessage[] {

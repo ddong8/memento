@@ -200,10 +200,15 @@ agent.on("exit", (code) => {
     clientInfo: { name: "memento", title: "Memento", version: "1" },
   });
   const caps = isObj(init.agentCapabilities) ? init.agentCapabilities : {};
-  if (opts.session && caps.loadSession === true) {
+  const sessionCaps = isObj(caps.sessionCapabilities) ? caps.sessionCapabilities : {};
+  if (opts.session && (caps.loadSession === true || Boolean(sessionCaps.resume))) {
     replaying = true;
     try {
-      await request("session/load", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+      if (caps.loadSession === true) {
+        await request("session/load", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+      } else {
+        await request("session/resume", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+      }
       sessionId = opts.session;
     } catch {
       // gone (or another machine's): a new session below
@@ -216,6 +221,7 @@ agent.on("exit", (code) => {
     sessionId = str(created.sessionId);
     if (!sessionId) fail(`${opts.label} 没有返回会话编号`);
   }
+  process.stderr.write(`session id: ${sessionId}\n`);
   emit({ kind: "session", session_id: sessionId });
 
   let stop = await runTurn(opts.prompt);

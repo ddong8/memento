@@ -1,7 +1,7 @@
 {
   "version": "1.0.184",
   "title": "Memento v1.0.184",
-  "release_notes": "1. 彻底修复单机版与官方云服务版双向切换首次登录后本机设备显示离线、需要反复刷新才能检测到在线的问题\n2. 服务端心跳/发现/任务 WebSocket 状态变更立即清理全集群设备缓存并推送 device_status / device_quotas SSE 实时事件\n3. 守护进程首条心跳后立即并行建连 WebSocket，不再被磁盘工具扫描阻塞；桌面端登录后经 IPC 即时拉起守护进程并修复事件流订阅重试与旧进程清理\n4. 网页端对话页、设备页、侧边栏与 AI 额度面板统一接入实时上线唤醒与多云设备 30 秒预热快查",
+  "release_notes": "1. 打通 WorkBuddy 5.8+ 托管网关与桌面端双向实时同步：保留独立登录态，续接前联合检索最新桌面会话，任务完成后原子写回 ~/.workbuddy/projects 并更新 workbuddy.db，watcher 去重避免重复上传\n2. 补齐全部通用 ACP 工具（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）原生发现、实时监听（含 OpenCode/Kiro 只读 SQLite WAL 监听）、服务端解析与时间线 SSE 实时刷新，ACP 执行器同时支持 session/load 与 session/resume\n3. 补齐 OpenAI Codex 跨设备会话同步：经 codex_session_sync 能力协商自动通过 WebRTC 或服务端分片拉取 ~/.codex/sessions rollout 文件，重写工作目录并同步更新 state_*.sqlite 索引",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.184-win-x64.zip",

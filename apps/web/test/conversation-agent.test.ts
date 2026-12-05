@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveConversationAgent, safeParseConversationTime } from "../src/components/ask/HistoryDrawer";
+import { AGENT_TOOL_ID } from "../src/lib/ask/cascade";
 import type { AskConversationSummary } from "../src/lib/api-client";
 
 describe("resolveConversationAgent", () => {
@@ -101,6 +102,30 @@ describe("resolveConversationAgent", () => {
       config: { executionMode: "workbuddy" },
     };
     expect(resolveConversationAgent(cWorkbuddy).id).toBe("workbuddy");
+  });
+
+  it("resolves all built-in ACP agents and maps AGENT_TOOL_ID for session cascade queries", () => {
+    const cases: [string, string, string?][] = [
+      ["cursor", "cursor", "cursor"],
+      ["gemini", "gemini", undefined],
+      ["opencode", "opencode", undefined],
+      ["kiro", "kiro", undefined],
+      ["copilot", "copilot", undefined],
+    ];
+    for (const [mode, expectedId, expectedBrand] of cases) {
+      const resolved = resolveConversationAgent({
+        id: `acp-${mode}`,
+        title: "ACP 测试",
+        created_at: null,
+        updated_at: null,
+        device_id: null,
+        message_count: 1,
+        config: { execution_mode: mode },
+      });
+      expect(resolved.id).toBe(expectedId);
+      expect(resolved.brandId).toBe(expectedBrand);
+      expect(AGENT_TOOL_ID[mode as keyof typeof AGENT_TOOL_ID]).toBe(expectedId);
+    }
   });
 
   it("falls back to claude_code as default", () => {

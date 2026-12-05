@@ -733,6 +733,7 @@ export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Rec
       ...(gitExe ? ["workspace_sync", "git_review"] : []),
       "agent_login",
       "session_sync",
+      "codex_session_sync",
       ...(gitExe ? ["source_exec", "source_commit", "source_put"] : []),
       // A real terminal in the web app (node-pty shipped with this build)
       ...(loadPty() ? ["terminal"] : []),

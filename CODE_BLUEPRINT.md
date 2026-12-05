@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2b5b9f73` · Updated: `2026-12-05`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `89fb30c5` · Updated: `2026-12-05`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `c29e2a0c` (2026-12-05): fix(server,web,desktop): 修复切回云端首次登录后本机设备显示离线（清缓存+SSE推送+预热快查）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-QUOTA-PANEL-TRUE`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-LOGIN-PERSIST`, `R-ENT-SSO`, `R-APP-NAME`
+- 最近改动 (Latest): `c03c5075` (2026-12-05): fix(daemon,desktop,web): 修复云端切回单机后本机在线检测延迟（心跳后并行建连WS、订阅重试、登录即时IPC与1.0.184发版）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 107（✅ 107 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -256,7 +256,7 @@ flowchart TD
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
 | apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 82 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 53 | `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts`, `agy-background.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 53 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 8 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 5 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `standalone-route.test.ts`, `webview-props.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 2 | `ask-stream.test.ts`, `task-events.test.ts` |
@@ -264,15 +264,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
-- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (10 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (9 commits)
+- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (9 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (7 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
 - [`packages/server/test/ask-sync-perf.test.ts`](packages/server/test/ask-sync-perf.test.ts) (6 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `c03c5075` (2026-12-05): fix(daemon,desktop,web): 修复云端切回单机后本机在线检测延迟（心跳后并行建连WS、订阅重试、登录即时IPC与1.0.184发版）
 - `c29e2a0c` (2026-12-05): fix(server,web,desktop): 修复切回云端首次登录后本机设备显示离线（清缓存+SSE推送+预热快查）
 - `840ca32a` (2026-12-05): fix(desktop,web): 修复单机初始化页切到服务端模式无法点击（移除启动页全屏拖拽、弹窗Portal挂载、兼容本机origin）并准备发版 1.0.183
 - `e8c7205b` (2026-12-05): perf(server,web,mobile): 优化长对话库内追加、会话尾页分页、更新检查Redis缓存、对话Hook解耦并递增iOS构建号
 - `b6259282` (2026-12-05): perf(server,web,mobile): 优化长任务零重放秒切、原子运行态快照、SSE分桶回放与灵动岛终态同步
 - `c6b1da66` (2026-12-05): fix(server,web): 修复多副本长任务与页面切换后的任务状态不同步
-- `91620dd5` (2026-12-05): fix(web): 统一 KaTeX/mhchem 单例、静态打包样式并修复长开端不自动刷新与模板变量误判
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,14 +312,14 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 107（✅ 107 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `c03c5075` fix(daemon,desktop,web): 修复云端切回单机后本机在线检测延迟（心跳后并行建连WS、订阅重试、登录即时IPC与1.0.184发版） → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MAC-TRAY`, `S-CLIENT-VERSION`
 - `c29e2a0c` fix(server,web,desktop): 修复切回云端首次登录后本机设备显示离线（清缓存+SSE推送+预热快查） → `R-ENT-DEVICE-POLICY`, `R-QUOTA-PANEL-TRUE`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-LOGIN-PERSIST`
 - `840ca32a` fix(desktop,web): 修复单机初始化页切到服务端模式无法点击（移除启动页全屏拖拽、弹窗Portal挂载、兼容本机origin）并准备发版 1.0. → `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `S-CLIENT-VERSION`
-- `e8c7205b` perf(server,web,mobile): 优化长对话库内追加、会话尾页分页、更新检查Redis缓存、对话Hook解耦并递增iOS构建号 → `F-RESUME`, `R-NEWCHAT-WORKS`, `R-TURN-SLIM`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

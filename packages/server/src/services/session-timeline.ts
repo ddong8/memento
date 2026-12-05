@@ -56,6 +56,11 @@ const BINARY_OF_TOOL: Record<string, string> = {
   codex: "codex",
   antigravity: "agy",
   workbuddy: "workbuddy",
+  cursor: "cursor",
+  gemini: "gemini",
+  opencode: "opencode",
+  kiro: "kiro",
+  copilot: "copilot",
 };
 
 // 3: compaction summaries dropped and late-arriving older turns put back in time order (normalizeTimeline);

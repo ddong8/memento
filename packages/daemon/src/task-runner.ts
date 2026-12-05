@@ -64,12 +64,13 @@ import {
   isWorkbuddyDirGateway,
   reapWorkbuddyGateways,
   stopWorkbuddyGateway,
+  syncWorkbuddySessionToDesktop,
   touchWorkbuddyGateway,
   workbuddyCliDir,
   type WorkbuddyGatewayHandle,
 } from "./workbuddy.js";
 import { IdleCompactor, matchingBuild } from "./claude-cache.js";
-import { fetchClaudeSession, findClaudeSession } from "./session-sync.js";
+import { fetchClaudeSession, fetchCodexSession, findClaudeSession } from "./session-sync.js";
 import { executorDenyReason, executorOnlyEdits, SourceExecBridge, sourceExecHint } from "./source-exec.js";
 import { TaskWorktree } from "./worktree.js";
 import { TurnCheckpoint } from "./git-checkpoint.js";
@@ -773,6 +774,8 @@ export class TaskRunner {
     let codex: { runner: string; codex: string } | undefined;
     /** Set for ACP agents (OpenCode, Gemini CLI, ...): the agent's own executable, which memento's runner starts. */
     let acpExe: string | undefined;
+    /** Set when a WorkBuddy ≥ 5.8 task runs on memento's managed gateway (used to mirror its session back to Desktop). */
+    let workbuddyManagedCwd: string | undefined;
 
     const binary = (text("binary") || "claude").toLowerCase();
     let prompt = text("prompt");
@@ -1011,6 +1014,17 @@ export class TaskRunner {
         codex = { runner: await codexRunner(), codex: exe };
         exe = process.execPath;
         model = this.skipLimitedModel(taskId, "codex", model, await codexModels(), effort);
+        const sessionHome = text("session_home");
+        if (sessionId && sessionHome && workDir) {
+          try {
+            if (!this.relay) throw new Error("和服务器的连接还没建立");
+            const got = await fetchCodexSession({ sessionId, sourceDeviceId: sessionHome, workDir, relay: this.relay });
+            this.emitEvent(taskId, { kind: "session_sync", status: got.status, ...(got.bytes ? { bytes: got.bytes } : {}), ...(got.direct ? { direct_bytes: got.direct } : {}) } as unknown as AgentEvent);
+            this.log(`Codex session ${sessionId} from ${sessionHome}: ${got.status}${got.bytes ? ` (${got.bytes} bytes)` : ""}`);
+          } catch (e) {
+            throw new Error(`${SESSION_UNAVAILABLE} ${sessionId.slice(0, 8)}：${e instanceof Error ? e.message : e}。可以点「瘦身后重试」，用它的核心记忆快照在这台设备上接着做`);
+          }
+        }
         args = codexArgs({ ...codex, workDir, sessionId, fork: payload.fork === true, effort, model, permissionMode, prompt });
         parser = new CodexStreamParser();
         this.runnerTasks.add(taskId);
@@ -1020,7 +1034,10 @@ export class TaskRunner {
           // WorkBuddy ≥ 5.8 has no gateway of its own any more: the runner uses the one memento serves for this
           // directory (after the worktree, which moves it).
           const gateway = await this.workbuddyGateway(taskId, workDir, sessionId);
-          if (gateway) env0.MEMENTO_WORKBUDDY_GATEWAY_FILE = gateway.file;
+          if (gateway) {
+            env0.MEMENTO_WORKBUDDY_GATEWAY_FILE = gateway.file;
+            workbuddyManagedCwd = gateway.cwd ?? workbuddyCliDir();
+          }
           args = [
             ...(sessionId ? ["--resume", sessionId] : []),
             ...(model ? ["--model", model] : []),
@@ -1507,6 +1524,20 @@ export class TaskRunner {
         }
       }
 
+      const finalSessionId = cleanSessionId(parser?.sessionId) ?? sid ?? (sessionFailedFinal ? null : (sessionId || null));
+      if (workbuddyManagedCwd && finalSessionId) {
+        const wbTitle = text("title").trim() || extractUserTitleFromText(text("user_question") || prompt);
+        await syncWorkbuddySessionToDesktop(finalSessionId, {
+          cwd: workDir,
+          gatewayCwd: workbuddyManagedCwd,
+          title: wbTitle,
+        })
+          .then((r) => {
+            if (r.synced) this.log(`Synced WorkBuddy session ${finalSessionId} to Desktop${r.dbUpdated ? " (+db)" : ""}`);
+          })
+          .catch((e) => this.log(`WorkBuddy Desktop sync skipped for ${finalSessionId}: ${e instanceof Error ? e.message : e}`));
+      }
+
       this.send(
         taskFinishedMessage({
           taskId,
@@ -1530,7 +1561,7 @@ export class TaskRunner {
                 ? loginHint || failureText(fullErr, streamErrors) || (sessionFailedFinal ? "会话未找到或已过期" : `Exit code ${effectiveExitCode}`)
                 : null,
           errorType: usageLimit ? "usage_limit" : promptTooLong ? "prompt_too_long" : loginHint ? "agent_login_required" : null,
-          sessionId: cleanSessionId(parser?.sessionId) ?? sid ?? (sessionFailedFinal ? null : (sessionId || null)),
+          sessionId: finalSessionId,
           events: this.eventLogs.get(taskId)?.events,
         }),
       );

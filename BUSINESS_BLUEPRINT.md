@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 107（✅ 107 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L815 |
-| 4. 状态归属 | L817-L867 |
-| 自动核对 (Auto Check) | L870-L1018 |
+| 3. 业务规则 | L130-L822 |
+| 4. 状态归属 | L824-L874 |
+| 自动核对 (Auto Check) | L877-L1026 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -61,8 +61,8 @@
 - 代码: `packages/server/src/services/plan-service.ts#normalizeSteps`, `packages/server/src/services/plan-service.ts#modelRoster`
 
 ### T-COMPACT 瘦身续接与空闲压缩
-- 定义: 两件容易混的事。空闲压缩：会话闲置够久且上下文够大时，守护进程在同一个 Claude Code 会话里发 `/compact`，会话号不变，之后照常原地续。瘦身续接：用会话的核心记忆快照新开一个会话接着做，原会话不再写入；只在用户点了瘦身、或会话所在设备取不到时用，回答里会明说「已新开会话…接续自…」。会话在另一台在线设备上时既不压缩也不新开，而是把会话文件拉过来原样续（跨设备续接）。
-- 代码: `packages/daemon/src/claude-cache.ts#IdleCompactor`, `packages/server/src/services/session-compactor.ts#buildCompactedContinuation`, `packages/server/src/services/ask-stream.ts#continuedNote`, `packages/daemon/src/session-sync.ts#fetchClaudeSession`
+- 定义: 两件容易混的事。空闲压缩：会话闲置够久且上下文够大时，守护进程在同一个 Claude Code 会话里发 `/compact`，会话号不变，之后照常原地续。瘦身续接：用会话的核心记忆快照新开一个会话接着做，原会话不再写入；只在用户点了瘦身、或会话所在设备取不到时用，回答里会明说「已新开会话…接续自…」。Claude Code 和 Codex 的会话在另一台在线设备上时既不压缩也不新开，而是把会话文件拉过来原样续（跨设备续接）。
+- 代码: `packages/daemon/src/claude-cache.ts#IdleCompactor`, `packages/server/src/services/session-compactor.ts#buildCompactedContinuation`, `packages/server/src/services/ask-stream.ts#continuedNote`, `packages/daemon/src/session-sync.ts#fetchClaudeSession`, `packages/daemon/src/session-sync.ts#fetchCodexSession`
 
 ### T-BLUEPRINT 蓝图
 - 定义: 三种。代码蓝图 CODE_BLUEPRINT.md（生成器扫代码得来；1.0.134 之前叫 PROJECT_BLUEPRINT.md）；业务蓝图 BUSINESS_BLUEPRINT.md（本文件，人和智能体写、生成器核对）；个人蓝图 USER_BLUEPRINT.md（服务端综合用户所有项目的代码蓝图、业务蓝图、画像和记忆得来）。前两种只来自设备上传，服务端从多份设备副本里挑最新的。
@@ -87,7 +87,7 @@
 2. 找到或新建绑定这个会话的对话（按用户+会话加锁，不重复建），把会话最近的问答并进对话 — `packages/server/src/routes/ask-conversations.ts#findSessionConversation`, `packages/server/src/services/session-timeline.ts#syncConversation`
 3. 打开这个对话，恢复当时的工具、设备、项目、会话配置 — `apps/web/src/app/ask/page.tsx#openSessionConversation`, `apps/web/src/app/ask/page.tsx#applyCachedCascade`, `apps/web/src/lib/ask/cascade.ts#cascadeOf`
 4. 会话还没采集到、对话没有回合时，才显示会话最近消息的预览 — `apps/web/src/app/ask/page.tsx#emptyConvId`
-5. 下一句带上会话 id，设备上接着这个会话跑（Claude 的会话不在本机就先拉过来） — `packages/daemon/src/session-sync.ts#fetchClaudeSession`
+5. 下一句带上会话 id，设备上接着这个会话跑（Claude Code 和 Codex 的会话不在本机就先拉过来） — `packages/daemon/src/session-sync.ts#fetchClaudeSession`, `packages/daemon/src/session-sync.ts#fetchCodexSession`
 
 ### F-AGY-NEW Antigravity 新建会话
 1. 执行脚本收到任务，没有会话 id — `packages/daemon/src/agy-runner/runner.ts`
@@ -807,6 +807,13 @@
 - 要求: `resolveStudioConnection(` @ `packages/server/src/routes/studio.ts`; `isPluginReady("studio")` @ `apps/web/src/components/ask/AskTopBar.tsx`; `isPluginReady("studio")` @ `apps/web/src/components/viewers/MediaInspectorPanel.tsx`; `isPluginReady("wechat_publish")` @ `apps/web/src/components/viewers/MediaInspectorPanel.tsx`
 - 禁止: `https://wx.ihasy.com` @ `apps/web/src/components/viewers/WeChatPublishModal.tsx`; `https://wx.ihasy.com` @ `apps/web/src/components/viewers/MediaInspectorPanel.tsx`
 
+### R-ALL-AGENTS-BIDIRECTIONAL 全量 Agent 工具双向实时同步与 Codex 跨设备会话续接
+- 来源: 用户 2026-12-06「现在各个agent工具都做到双向实时同步对话了吗」→「全部优化吧」
+- 说明: 除 Claude Code、Codex、Antigravity（ACP 通道）外，补齐剩余工具双向实时同步与跨设备续接：1) WorkBuddy 5.8+ 托管网关继续通过独立 `ACC_PRODUCT_CONFIG_V3` 保护桌面端登录态，启动续接前 `adoptWorkbuddySession` 联合检索 `~/.memento/workbuddy-cli/projects`、`~/.workbuddy/projects` 与 `~/.codebuddy/projects` 取最新副本（桌面端更新时自动覆盖刷新）；任务完成后 `syncWorkbuddySessionToDesktop` 原子同步回 `~/.workbuddy/projects` 并更新 `~/.workbuddy/workbuddy.db` 的 `sessions`/`workspaces` 表；`watcher.ts` 监听托管目录但对桌面端已存在的会话自动去重避免重复上传。2) 通用 ACP 工具（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）全部接入原生发现、实时监听（Cursor `agent-transcripts/*.jsonl`、Gemini CLI `~/.gemini/tmp/*/chats/session-*.json(l)`、Copilot CLI `~/.copilot/session-state/*/events.jsonl`、OpenCode `opencode.db` 与 Kiro `data.sqlite3` 只读 SQLite WAL 监听）、服务端解析、时间线映射（`BINARY_OF_TOOL`、`modeMap`、`AGENT_TOOL_ID`）与 SSE `ask_conversation_synced` 实时刷新；ACP 执行器同时支持 `session/load` 与 `session/resume`。3) Codex 跨设备续接通过 `codex_session_sync` 能力位协商，由源设备 `exportCodexSession` 导出 rollout 文件并由目标设备 `fetchCodexSession` 经 WebRTC/服务端分片拉取到 `~/.codex/sessions`，重写 `session_meta.cwd` 并同步更新 `~/.codex/state_*.sqlite` 的 `threads.rollout_path`。
+- 代码: `packages/daemon/src/workbuddy.ts#adoptWorkbuddySession`, `packages/daemon/src/workbuddy.ts#syncWorkbuddySessionToDesktop`, `packages/daemon/src/workbuddy.ts#hasWorkbuddyDesktopSession`, `packages/daemon/src/acp-sync.ts#readOpenCodeSessions`, `packages/daemon/src/acp-sync.ts#readKiroSessions`, `packages/daemon/src/watcher.ts#watchTargets`, `packages/daemon/src/watcher.ts#isWatchedFile`, `packages/daemon/src/session-sync.ts#exportCodexSession`, `packages/daemon/src/session-sync.ts#fetchCodexSession`, `packages/daemon/src/session-sync.ts#updateCodexStateDb`, `packages/server/src/services/conversation-parser.ts#jsonSessionMessagesToStore`, `packages/server/src/services/session-timeline.ts#messagesToTurns`, `packages/server/src/services/ask-stream.ts#directAgentStream`, `apps/web/src/lib/ask/cascade.ts#AGENT_TOOL_ID`
+- 测试: `packages/daemon/test/workbuddy-gateway.test.ts#syncs sessions bidirectionally between WorkBuddy Desktop (~/.workbuddy) and Memento's managed gateway`, `packages/daemon/test/acp-bidirectional-sync.test.ts#reads OpenCode & Kiro SQLite stores and uploads only changed sessions via FileWatcher.syncSqliteAcp`, `packages/daemon/test/session-sync.test.ts#fetches a Codex rollout into ~/.codex/sessions, keeps local-ahead copies, and updates state_5.sqlite`, `packages/server/test/acp-and-codex-sync.test.ts#parses Gemini CLI both in $set JSONL delta format and legacy whole JSON format`, `packages/server/test/ask-dispatch-core.test.ts#directAgentStream handles in-place resume, explicit compact, cross-device session_home / snapshot, workspace spec, and env fingerprint`, `apps/web/test/conversation-agent.test.ts#resolves all built-in ACP agents and maps AGENT_TOOL_ID for session cascade queries`
+- 要求: `syncWorkbuddySessionToDesktop(` @ `packages/daemon/src/task-runner.ts`; `fetchCodexSession(` @ `packages/daemon/src/task-runner.ts`; `"codex_session_sync"` @ `packages/daemon/src/capabilities.ts`; `codex_session_sync` @ `packages/server/src/services/ask-stream.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -871,7 +878,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 107（✅ 107 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -885,10 +892,10 @@
 | `T-BACKGROUND-TASK` | 后台任务 | 2/2 | — | — | ✅ |
 | `T-RUN` | 运行 | 2/2 | — | — | ✅ |
 | `T-PLAN` | 协作任务 | 2/2 | — | — | ✅ |
-| `T-COMPACT` | 瘦身续接与空闲压缩 | 4/4 | — | — | ✅ |
+| `T-COMPACT` | 瘦身续接与空闲压缩 | 5/5 | — | — | ✅ |
 | `T-BLUEPRINT` | 蓝图 | 3/3 | — | — | ✅ |
 | `F-ASK` | 提问到收尾 | 16/16 | — | — | ✅ |
-| `F-RESUME` | 挑历史会话续接 | 8/8 | — | — | ✅ |
+| `F-RESUME` | 挑历史会话续接 | 9/9 | — | — | ✅ |
 | `F-AGY-NEW` | Antigravity 新建会话 | 4/4 | — | — | ✅ |
 | `F-FOLLOWUP` | 回答中追问 | 9/9 | — | — | ✅ |
 | `F-STOP` | 停止运行 | 5/5 | — | — | ✅ |
@@ -1001,6 +1008,7 @@
 | `R-STUDIO-SMOOTH-PLAY` | 演播台成片默认播在线观看版，播放不卡 | 4/4 | 1/1 | 2/2 | ✅ |
 | `R-STUDIO-PUBLISH-PULL` | 多平台分发由 Mac 上的代理主动领任务，结果如实回报 | 5/5 | 2/2 | 2/2 | ✅ |
 | `R-PLUGIN-MARKETPLACE` | 演播台与公众号分发做成插件市场按需安装并配置后启用 | 5/5 | 3/3 | 6/6 | ✅ |
+| `R-ALL-AGENTS-BIDIRECTIONAL` | 全量 Agent 工具双向实时同步与 Codex 跨设备会话续接 | 14/14 | 6/6 | 4/4 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 6/6 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

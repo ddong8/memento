@@ -139,6 +139,19 @@ describe("handing the code over", () => {
     await relay("chunk", { token: out.token, offset: 0, length: 999 });
     expect(env.chunks.at(-1)!.slice(0, 4)).toEqual(["tok-mac", answer.path, 0, 20]);
 
+    // Codex session export forwards tool="codex" and returns relative_path
+    const codexAnswer = {
+      path: "/Users/me/.codex/sessions/2026/12/06/rollout-2026-12-06T00-00-00-c1.jsonl",
+      size: 42,
+      last_uuid: "codex:abc123",
+      relative_path: "2026/12/06/rollout-2026-12-06T00-00-00-c1.jsonl",
+    };
+    env.answer = codexAnswer;
+    const codexOut = await relay("session", { source_device_id: "mac", session_id: "c1", tool: "codex" });
+    expect(lastReq().slice(0, 2)).toEqual(["tok-mac", { type: "session_export_req", session_id: "c1", tool: "codex" }]);
+    expect(codexOut).toMatchObject({ size: 42, last_uuid: "codex:abc123", relative_path: codexAnswer.relative_path });
+    expect(codexOut.token).toBeTruthy();
+
     env.answer = { error: "这台设备上没有会话 s1", code: "not_found" };
     expect(await relay("session", { source_device_id: "mac", session_id: "s1" })).toEqual({ error: "这台设备上没有会话 s1", code: "not_found" });
     env.online = () => false;

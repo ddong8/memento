@@ -204,10 +204,19 @@ async function opP2p(deps: Deps, data: Record<string, unknown>, userId: string |
 async function opSession(deps: Deps, data: Record<string, unknown>, userId: string | null): Promise<Record<string, unknown>> {
   const [source, why] = await sourceDevice(deps, String(data.source_device_id ?? ""), userId);
   if (!source) return { error: why, code: "source_unavailable" };
-  const res = await wsManager.requestDevice(source, { type: "session_export_req", session_id: String(data.session_id ?? "") }, SESSION_TIMEOUT);
+  const tool = typeof data.tool === "string" && data.tool.trim() ? data.tool.trim().toLowerCase() : undefined;
+  const res = await wsManager.requestDevice(
+    source,
+    { type: "session_export_req", session_id: String(data.session_id ?? ""), ...(tool ? { tool } : {}) },
+    SESSION_TIMEOUT,
+  );
   if (res.error) return { error: res.error, code: res.code ?? "failed" };
   const size = Number(res.size ?? 0);
-  const out: Record<string, unknown> = { size, last_uuid: String(res.last_uuid ?? "") };
+  const out: Record<string, unknown> = {
+    size,
+    last_uuid: String(res.last_uuid ?? ""),
+    ...(typeof res.relative_path === "string" && res.relative_path ? { relative_path: res.relative_path } : {}),
+  };
   if (size > 0) {
     out.token = await putToken({ device: source, path: res.path, size, user: String(userId ?? "") });
     out.ice_servers = iceServers(deps);

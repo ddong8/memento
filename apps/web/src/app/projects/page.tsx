@@ -21,7 +21,8 @@ interface ProjectItem {
 
 const TOOL_NAMES: Record<string, string> = {
   claude_code: "Claude Code", codex: "Codex", antigravity: "Antigravity", workbuddy: "WorkBuddy",
-  openclaw: "OpenClaw", obsidian: "Obsidian", cursor: "Cursor", windsurf: "Windsurf", vscode: "VS Code", hermes: "Hermes",
+  openclaw: "OpenClaw", obsidian: "Obsidian", cursor: "Cursor", gemini: "Gemini CLI",
+  opencode: "OpenCode", kiro: "Kiro", copilot: "Copilot CLI", windsurf: "Windsurf", vscode: "VS Code", hermes: "Hermes",
 };
 
 /** Directories made by tools, not projects a person works on: executor clones, WorkBuddy's dated task folders, scratch repos. */

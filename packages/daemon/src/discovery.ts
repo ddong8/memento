@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { homeDir } from "./config.js";
 import { getAntigravityWorkspaces } from "./antigravity.js";
+import { findKiroDb, findOpenCodeDb, readCopilotWorkspaceCwd, readGeminiProjectRoot, readKiroSessions, readOpenCodeSessions } from "./acp-sync.js";
+import { workbuddyCliDir } from "./workbuddy.js";
 
 /** A project found inside an AI tool's data directory. */
 export interface DiscoveredProject {
@@ -368,7 +370,7 @@ export async function discoverObsidian(env = defaultEnv()): Promise<DiscoveredTo
 }
 
 export async function discoverWorkbuddy(env = defaultEnv()): Promise<DiscoveredTool | null> {
-  const roots = [join(env.home, ".codebuddy"), join(env.home, ".workbuddy")].filter((r) => existsSync(r));
+  const roots = [join(env.home, ".codebuddy"), join(env.home, ".workbuddy"), workbuddyCliDir(env.home)].filter((r) => existsSync(r));
   if (roots.length === 0) return null;
   const primaryRoot = roots[0]!;
   const projects: DiscoveredProject[] = [];
@@ -383,11 +385,13 @@ export async function discoverWorkbuddy(env = defaultEnv()): Promise<DiscoveredT
       // no projects yet
     }
     for (const dirName of dirs) {
+      if (dirName.toLowerCase().includes(".memento-workbuddy-cli")) continue;
       let name = "";
       let realPath = (await firstCwd(join(projectsDir, dirName))) ?? "";
       if (realPath) name = prettify(basename(realPath));
       if (!name || !realPath) [name, realPath] = decodeClaudeDir(dirName);
       let clean = cleanPath(realPath, env.platform);
+      if (/[/\\]\.memento[/\\]workbuddy-cli/i.test(clean)) continue;
       if (/[/\\]WorkBuddy[/\\]\d{4}[-_]?\d{2}/i.test(clean)) {
         clean = dirname(clean);
         name = "WorkBuddy";
@@ -401,6 +405,90 @@ export async function discoverWorkbuddy(env = defaultEnv()): Promise<DiscoveredT
   return { id: "workbuddy", name: "WorkBuddy", root: primaryRoot, projects };
 }
 
+export async function discoverGeminiCli(env = defaultEnv()): Promise<DiscoveredTool | null> {
+  const root = join(env.home, ".gemini", "tmp");
+  if (!existsSync(root)) return null;
+  const projects: DiscoveredProject[] = [];
+  const seen = new Set<string>();
+  try {
+    const entries = await readdir(root, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === "bin") continue;
+      const projDir = join(root, entry.name);
+      const rawPath = readGeminiProjectRoot(projDir);
+      if (!rawPath) continue;
+      const clean = cleanPath(rawPath, env.platform);
+      const name = basename(clean);
+      if (clean && isVolumeMounted(clean, env.platform) && !seen.has(clean) && !isInvalidProjectName(name)) {
+        seen.add(clean);
+        projects.push({ name, path: clean, metadata: { hash: entry.name } });
+      }
+    }
+  } catch {
+    // unreadable
+  }
+  return { id: "gemini", name: "Gemini CLI", root, projects };
+}
+
+export async function discoverCopilotCli(env = defaultEnv()): Promise<DiscoveredTool | null> {
+  const root = join(env.home, ".copilot");
+  const stateDir = join(root, "session-state");
+  if (!existsSync(stateDir)) return null;
+  const projects: DiscoveredProject[] = [];
+  const seen = new Set<string>();
+  try {
+    const entries = await readdir(stateDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const rawPath = readCopilotWorkspaceCwd(join(stateDir, entry.name));
+      if (!rawPath) continue;
+      const clean = cleanPath(rawPath, env.platform);
+      const name = basename(clean);
+      if (clean && isVolumeMounted(clean, env.platform) && !seen.has(clean) && !isInvalidProjectName(name)) {
+        seen.add(clean);
+        projects.push({ name, path: clean });
+      }
+    }
+  } catch {
+    // unreadable
+  }
+  return { id: "copilot", name: "Copilot CLI", root, projects };
+}
+
+export async function discoverOpenCode(env = defaultEnv()): Promise<DiscoveredTool | null> {
+  const dbPath = findOpenCodeDb(env.home, env.platform);
+  if (!dbPath) return null;
+  const projects: DiscoveredProject[] = [];
+  const seen = new Set<string>();
+  for (const s of readOpenCodeSessions(dbPath)) {
+    if (!s.cwd) continue;
+    const clean = cleanPath(s.cwd, env.platform);
+    const name = basename(clean);
+    if (clean && isVolumeMounted(clean, env.platform) && !seen.has(clean) && !isInvalidProjectName(name)) {
+      seen.add(clean);
+      projects.push({ name, path: clean });
+    }
+  }
+  return { id: "opencode", name: "OpenCode", root: dirname(dbPath), projects };
+}
+
+export async function discoverKiroCli(env = defaultEnv()): Promise<DiscoveredTool | null> {
+  const dbPath = findKiroDb(env.home, env.platform);
+  if (!dbPath) return null;
+  const projects: DiscoveredProject[] = [];
+  const seen = new Set<string>();
+  for (const s of readKiroSessions(dbPath)) {
+    if (!s.cwd) continue;
+    const clean = cleanPath(s.cwd, env.platform);
+    const name = basename(clean);
+    if (clean && isVolumeMounted(clean, env.platform) && !seen.has(clean) && !isInvalidProjectName(name)) {
+      seen.add(clean);
+      projects.push({ name, path: clean });
+    }
+  }
+  return { id: "kiro", name: "Kiro", root: dirname(dbPath), projects };
+}
+
 /** Every supported tool installed on this machine, by id. */
 export async function discoverAll(env = defaultEnv()): Promise<Record<string, DiscoveredTool>> {
   const found = await Promise.all([
@@ -409,6 +497,10 @@ export async function discoverAll(env = defaultEnv()): Promise<Record<string, Di
     discoverAntigravity(env),
     discoverWorkbuddy(env),
     discoverCursor(env),
+    discoverGeminiCli(env),
+    discoverCopilotCli(env),
+    discoverOpenCode(env),
+    discoverKiroCli(env),
     discoverWindsurf(env),
     discoverCline(env),
     discoverObsidian(env),

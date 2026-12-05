@@ -2,7 +2,8 @@
 
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { api, UserInfo } from "./api-client";
+import { api, invalidateApiCache, UserInfo } from "./api-client";
+import { wakeLiveEvents } from "./live-events";
 import { startNotificationFeedPoller } from "./native-notify";
 
 interface AuthState {
@@ -173,6 +174,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await api.login(email, password);
     setToken(res.access_token);
     localStorage.setItem("dr_token", res.access_token);
+    invalidateApiCache("/api/devices");
+    invalidateApiCache("/api/agent/quotas");
+    wakeLiveEvents();
     const me = await api.getMe(res.access_token);
     setUser(me);
     // Desktop hand-off: when the web is loaded inside the Memento
@@ -186,6 +190,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setAccessToken = async (newToken: string) => {
     setToken(newToken);
     localStorage.setItem("dr_token", newToken);
+    invalidateApiCache("/api/devices");
+    invalidateApiCache("/api/agent/quotas");
+    wakeLiveEvents();
     const me = await api.getMe(newToken);
     setUser(me);
     maybePostTokenToDesktop(me.collector_token);
@@ -197,6 +204,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    invalidateApiCache();
     setUser(null);
     setToken(null);
     localStorage.removeItem("dr_token");

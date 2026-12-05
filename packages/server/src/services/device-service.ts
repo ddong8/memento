@@ -1,28 +1,69 @@
-// Device registration & heartbeat throttling (server/server/services/device_service.py).
+// Device registration, online presence transitions & heartbeat throttling (server/server/services/device_service.py).
 import { randomUUID } from "node:crypto";
 
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import type { Redis } from "ioredis";
 
+import { cacheDeletePrefix } from "../cache";
 import type { Db } from "../db/client";
 import { machines } from "../db/pulled/schema";
+import { pgMs } from "../pytime";
 import { resolveMerged, type MachineRow } from "./device-merge";
+import { publishEvent } from "./sse";
+import { normalizeDeviceName } from "./user-filter";
+import { wsManager } from "./ws-manager";
 
 export const HEARTBEAT_WRITE_EVERY_MS = 60_000;
+export const DEVICE_ONLINE_WINDOW_MS = 180_000;
 
 export function shouldWriteHeartbeat(lastHeartbeat: string | null | undefined, nowMs: number): boolean {
-  if (!lastHeartbeat) return true;
-  const t = Date.parse(lastHeartbeat.includes("T") ? lastHeartbeat : lastHeartbeat.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00"));
-  if (Number.isNaN(t)) return true;
+  const t = pgMs(lastHeartbeat);
+  if (t === null) return true;
   return nowMs - t >= HEARTBEAT_WRITE_EVERY_MS;
 }
 
-export async function ensureDevice(
+export function isHeartbeatOnline(lastHeartbeat: string | null | undefined, nowMs: number): boolean {
+  const t = pgMs(lastHeartbeat);
+  return t !== null && nowMs - t < DEVICE_ONLINE_WINDOW_MS;
+}
+
+function isMachineOnlineBeforeHeartbeat(machine: MachineRow, nowMs: number): boolean {
+  if (machine.isArchived) return false;
+  if (isHeartbeatOnline(machine.lastHeartbeat, nowMs)) return true;
+  const candidates = [machine.collectorTokenHash, machine.name, machine.name ? normalizeDeviceName(machine.name) : null, String(machine.id)];
+  return candidates.some((cand) => Boolean(cand && wsManager.hasDevice(cand)));
+}
+
+/**
+ * Drop cached /api/devices snapshots on every replica and push a real-time device_status event
+ * so open web/desktop pages flip online/offline immediately without waiting for TTLs or slow polls.
+ */
+export async function notifyDeviceStatusChange(
+  deps: { redis: () => Redis | null },
+  machine: Pick<MachineRow, "id" | "collectorTokenHash" | "name" | "userId">,
+  opts: { online: boolean; ws?: boolean },
+): Promise<void> {
+  await cacheDeletePrefix(deps.redis(), "devices:list:");
+  publishEvent(
+    "device_status",
+    {
+      device_id: machine.collectorTokenHash,
+      machine_id: String(machine.id),
+      name: machine.name,
+      online: opts.online,
+      ...(opts.ws !== undefined ? { ws: opts.ws } : {}),
+    },
+    machine.userId ? String(machine.userId) : null,
+  );
+}
+
+export async function ensureDeviceWithState(
   db: Db,
   deviceId: string,
   deviceName: string,
   _devicePlatform: string,
   userId: string | null = null,
-): Promise<MachineRow> {
+): Promise<{ machine: MachineRow; becameOnline: boolean }> {
   const now = new Date();
   const nowIso = now.toISOString();
   const nowMs = now.getTime();
@@ -32,15 +73,16 @@ export async function ensureDevice(
   if (machine && machine.mergedInto) {
     const resolved = await resolveMerged(db, machine);
     if (resolved) {
+      const wasOnline = isMachineOnlineBeforeHeartbeat(resolved, nowMs);
       if (shouldWriteHeartbeat(resolved.lastHeartbeat, nowMs)) {
         const [updated] = await db
           .update(machines)
           .set({ lastHeartbeat: nowIso })
           .where(eq(machines.id, resolved.id))
           .returning();
-        return updated ?? resolved;
+        return { machine: updated ?? resolved, becameOnline: !wasOnline };
       }
-      return resolved;
+      return { machine: resolved, becameOnline: !wasOnline };
     }
   }
 
@@ -52,6 +94,7 @@ export async function ensureDevice(
       .orderBy(desc(sql`coalesce(${machines.lastHeartbeat}, '1970-01-01'::timestamptz)`))
       .limit(1);
     if (existing) {
+      const wasOnline = isMachineOnlineBeforeHeartbeat(existing, nowMs);
       const [updated] = await db
         .update(machines)
         .set({
@@ -61,7 +104,7 @@ export async function ensureDevice(
         })
         .where(eq(machines.id, existing.id))
         .returning();
-      return updated ?? existing;
+      return { machine: updated ?? existing, becameOnline: !wasOnline };
     }
   }
 
@@ -76,9 +119,10 @@ export async function ensureDevice(
         lastHeartbeat: nowIso,
       })
       .returning();
-    return inserted!;
+    return { machine: inserted!, becameOnline: true };
   }
 
+  const wasOnline = isMachineOnlineBeforeHeartbeat(machine, nowMs);
   const patch: Partial<typeof machines.$inferInsert> = {};
   if (machine.name !== deviceName) patch.name = deviceName;
   if (shouldWriteHeartbeat(machine.lastHeartbeat, nowMs)) patch.lastHeartbeat = nowIso;
@@ -89,7 +133,18 @@ export async function ensureDevice(
   if (userId && !machine.userId) patch.userId = userId;
   if (Object.keys(patch).length) {
     const [updated] = await db.update(machines).set(patch).where(eq(machines.id, machine.id)).returning();
-    return updated ?? machine;
+    return { machine: updated ?? machine, becameOnline: !wasOnline };
   }
+  return { machine, becameOnline: !wasOnline };
+}
+
+export async function ensureDevice(
+  db: Db,
+  deviceId: string,
+  deviceName: string,
+  devicePlatform: string,
+  userId: string | null = null,
+): Promise<MachineRow> {
+  const { machine } = await ensureDeviceWithState(db, deviceId, deviceName, devicePlatform, userId);
   return machine;
 }

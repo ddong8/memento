@@ -2,12 +2,15 @@
 
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { api } from "./api-client";
+import { subscribeDeviceWakeups } from "./ask/device-polling";
+import { useAuth } from "./auth-context";
 
 interface Device {
   id: string;
   name: string;
   device_id: string;
   last_heartbeat: string | null;
+  online?: boolean;
 }
 
 interface DeviceState {
@@ -25,19 +28,29 @@ const DeviceContext = createContext<DeviceState>({
 });
 
 export function DeviceProvider({ children }: { children: ReactNode }) {
+  const { token } = useAuth();
   const [devices, setDevices] = useState<Device[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
 
   useEffect(() => {
-    // Only fetch if logged in (uses shared api.getDevices() cache & in-flight deduplication)
-    const token = localStorage.getItem("dr_token");
-    if (token) {
-      api
-        .getDevices()
-        .then((list) => setDevices(Array.isArray(list) ? list : []))
+    const activeToken = token || (typeof window !== "undefined" ? localStorage.getItem("dr_token") : null);
+    if (!activeToken) return;
+    let alive = true;
+    const load = (bypassCache: boolean) => {
+      const req = bypassCache ? api.getDevicesFresh() : api.getDevices();
+      req
+        .then((list) => {
+          if (alive) setDevices(Array.isArray(list) ? list : []);
+        })
         .catch(() => {});
-    }
-  }, []);
+    };
+    load(false);
+    const off = subscribeDeviceWakeups(() => load(true));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [token]);
 
   const handleSelect = (id: string | null) => {
     setSelectedDeviceId(id);

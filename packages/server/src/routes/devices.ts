@@ -46,7 +46,7 @@ import {
 } from "../services/device-files";
 import type { MachineRow } from "../services/device-merge";
 import { deviceHasFeature, getCachedDeviceCapabilities } from "../services/device-reports";
-import { shouldWriteHeartbeat } from "../services/device-service";
+import { isHeartbeatOnline, notifyDeviceStatusChange, shouldWriteHeartbeat } from "../services/device-service";
 import { shareFileSignatureOk } from "../services/storage";
 import { findMachineByIdOrHash, normalizeDeviceName } from "../services/user-filter";
 import { seesAll, userMachineIds } from "../services/visibility";
@@ -754,11 +754,16 @@ deviceRoutes.get("/commands", async (c) => {
   const xVersion = c.req.header("x-collector-version") ?? "";
   const [machine] = await c.var.deps.db.select().from(machines).where(eq(machines.collectorTokenHash, xDeviceId)).limit(1);
   if (machine) {
+    const nowMs = Date.now();
+    const wasOffline = !machine.isArchived && !isHeartbeatOnline(machine.lastHeartbeat, nowMs) && !wsManager.hasDevice(xDeviceId);
     const patch: Partial<typeof machines.$inferInsert> = {};
-    if (shouldWriteHeartbeat(machine.lastHeartbeat, Date.now())) patch.lastHeartbeat = new Date().toISOString();
+    if (shouldWriteHeartbeat(machine.lastHeartbeat, nowMs)) patch.lastHeartbeat = new Date(nowMs).toISOString();
     if (xVersion && machine.collectorVersion !== xVersion) patch.collectorVersion = xVersion;
     if (Object.keys(patch).length) {
       await c.var.deps.db.update(machines).set(patch).where(eq(machines.id, machine.id));
+    }
+    if (wasOffline) {
+      await notifyDeviceStatusChange(c.var.deps, machine, { online: true });
     }
   }
   return c.json(await listPendingCommands(xDeviceId));

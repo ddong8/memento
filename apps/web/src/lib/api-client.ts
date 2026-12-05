@@ -1545,13 +1545,13 @@ export const api = {
     return apiFetch<AgentCapabilities>(`/api/ask/capabilities?${params}`, { skipCache: forceRefresh });
   },
 
-  getAgentQuotas: (deviceId?: string) => {
+  getAgentQuotas: (deviceId?: string, opts?: { skipCache?: boolean }) => {
     const params = new URLSearchParams();
     if (deviceId && deviceId !== "auto" && deviceId !== "ask_only") {
       params.set("device_id", deviceId);
     }
     const q = params.toString() ? `?${params.toString()}` : "";
-    return apiFetch<AgentQuotasResponse>(`/api/agent/quotas${q}`);
+    return apiFetch<AgentQuotasResponse>(`/api/agent/quotas${q}`, opts?.skipCache ? { skipCache: true } : undefined);
   },
 
   refreshAgentQuotas: (deviceId?: string) => {

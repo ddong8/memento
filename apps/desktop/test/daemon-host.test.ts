@@ -130,4 +130,12 @@ describe("desktop daemon host", () => {
       server.close();
     }
   });
+
+  it("ignores concurrent start calls while a daemon is already starting", async () => {
+    const { DaemonHost } = await import("../src/daemon-host");
+    const host = new DaemonHost();
+    await Promise.all([host.start(), host.start()]);
+    expect(forks).toHaveLength(1);
+    expect(host.mode).toBe("starting");
+  });
 });

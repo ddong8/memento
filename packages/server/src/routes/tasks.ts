@@ -24,7 +24,8 @@ import { cluster } from "../services/cluster";
 import { deliverTask, type DeviceTaskRow } from "../services/device-dispatch";
 import type { MachineRow } from "../services/device-merge";
 import { recordOwner, setCachedDeviceQuotas, setDeviceCapabilities } from "../services/device-reports";
-import { HEARTBEAT_WRITE_EVERY_MS } from "../services/device-service";
+import { HEARTBEAT_WRITE_EVERY_MS, notifyDeviceStatusChange } from "../services/device-service";
+import { publishEventThrottled } from "../services/sse";
 import { handleAgentToolUse, handleTaskFinished, handleWaitingQuestion } from "../services/task-alerts";
 import { normalizeDeviceName } from "../services/user-filter";
 import { seesAll } from "../services/visibility";
@@ -450,6 +451,7 @@ export async function handleDeviceWsConnection(
   } catch {
     /* ignore */
   }
+  await notifyDeviceStatusChange(deps, machine, { online: true, ws: true }).catch(() => {});
 
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "connected", device_id: realDeviceId, device_name: machine.name }));
@@ -483,6 +485,12 @@ export async function handleDeviceWsConnection(
       } else if (msgType === "agent_quotas") {
         const quotas = data.quotas && typeof data.quotas === "object" ? (data.quotas as Record<string, unknown>) : {};
         setCachedDeviceQuotas(realDeviceId, quotas, machine.name, String(machine.id));
+        publishEventThrottled(
+          "device_quotas",
+          { device_id: realDeviceId, machine_id: String(machine.id), name: machine.name },
+          machine.userId ? String(machine.userId) : null,
+          3,
+        );
       } else if (msgType === "task_progress") {
         const tid = data.task_id ? String(data.task_id) : "";
         if (tid) wsManager.pushProgress(tid, String(data.status || "running"));
@@ -544,13 +552,21 @@ export async function handleDeviceWsConnection(
     })();
   });
 
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     lastWsHeartbeat.delete(machine.id);
     if (lastWsHeartbeat.size > 2000) {
       const cutoff = performance.now() - 600_000;
       for (const [k, ts] of [...lastWsHeartbeat.entries()]) if (ts < cutoff) lastWsHeartbeat.delete(k);
     }
-    void wsManager.unregister(realDeviceId, ws);
+    void wsManager.unregister(realDeviceId, ws).then(() => {
+      if (!wsManager.hasDevice(realDeviceId)) {
+        return notifyDeviceStatusChange(deps, machine, { online: false, ws: false });
+      }
+      return undefined;
+    }).catch(() => {});
   };
   ws.on("close", cleanup);
   ws.on("error", cleanup);

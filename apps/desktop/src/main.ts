@@ -187,26 +187,34 @@ async function webToken(): Promise<string | null> {
   }
 }
 
+let adoptingWebLogin: Promise<void> | null = null;
+
 /** After a sign-in in the window, give the daemon the user's collector token. */
 async function adoptWebLogin(): Promise<void> {
   if (config.token) return;
-  const jwt = await webToken();
-  if (!jwt) return;
-  try {
-    const res = await fetch(`${config.serverUrl}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${jwt}` },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok) return;
-    const me = (await res.json()) as { collector_token?: string };
-    if (!me.collector_token) return;
-    config = { ...config, token: me.collector_token };
-    await saveConfig(config);
-    daemon.log(`Signed in on ${config.serverUrl}: starting the daemon`);
-    await daemon.start();
-  } catch {
-    // try again on the next navigation
-  }
+  if (adoptingWebLogin) return adoptingWebLogin;
+  adoptingWebLogin = (async () => {
+    const jwt = await webToken();
+    if (!jwt) return;
+    try {
+      const res = await fetch(`${config.serverUrl}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${jwt}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) return;
+      const me = (await res.json()) as { collector_token?: string };
+      if (!me.collector_token || config.token) return;
+      config = { ...config, token: me.collector_token };
+      await saveConfig(config);
+      daemon.log(`Signed in on ${config.serverUrl}: starting the daemon`);
+      await daemon.start();
+    } catch {
+      // try again on the next navigation
+    }
+  })().finally(() => {
+    adoptingWebLogin = null;
+  });
+  return adoptingWebLogin;
 }
 
 async function adoptWebLoginAndRoute(): Promise<void> {

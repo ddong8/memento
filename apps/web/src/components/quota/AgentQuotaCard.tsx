@@ -11,6 +11,8 @@ import {
   type QuotaToolKey,
 } from "./AgentQuotaPopover";
 import { isQuotaOffline, quotaDeviceBadge } from "@/lib/ask/quota-status";
+import { subscribeDeviceWakeups } from "@/lib/ask/device-polling";
+import { onLiveEvent } from "@/lib/live-events";
 
 export interface AgentQuotaCardProps {
   deviceId?: string;
@@ -54,7 +56,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
 
       const res = forceRefresh
         ? await api.refreshAgentQuotas(deviceId)
-        : await api.getAgentQuotas(deviceId);
+        : await api.getAgentQuotas(deviceId, { skipCache: true });
 
       startTransition(() => {
         setData(res);
@@ -68,7 +70,13 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
   };
 
   useEffect(() => {
-    loadQuotas(false);
+    void loadQuotas(false);
+    const offDevice = subscribeDeviceWakeups(() => void loadQuotas(false));
+    const offQuotas = onLiveEvent("device_quotas", () => void loadQuotas(false));
+    return () => {
+      offDevice();
+      offQuotas();
+    };
     // loadQuotas reads deviceId, the only thing that should reload it
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId]);

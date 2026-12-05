@@ -10,6 +10,8 @@ import { modelQuotaOf } from "@/lib/ask/model-limits";
 import { QUOTAS_CACHE_KEY, getLocalCachedQuotas } from "@/lib/ask/cache";
 import { isConcreteDevice } from "@/lib/ask/devices";
 import { isQuotaOffline, quotaDeviceBadge } from "@/lib/ask/quota-status";
+import { subscribeDeviceWakeups } from "@/lib/ask/device-polling";
+import { onLiveEvent } from "@/lib/live-events";
 
 export type QuotaToolKey = "antigravity" | "claude_code" | "codex" | "workbuddy";
 
@@ -201,7 +203,7 @@ export function AgentQuotaPopover({
 
       const res = forceRefresh
         ? await api.refreshAgentQuotas(deviceId)
-        : await api.getAgentQuotas(deviceId);
+        : await api.getAgentQuotas(deviceId, { skipCache: true });
 
       startTransition(() => {
         setData(res);
@@ -229,10 +231,15 @@ export function AgentQuotaPopover({
   };
 
   useEffect(() => {
-    if (isOpen) {
-      loadQuotas(false);
-    }
-    // loadQuotas reads deviceId; it reloads when the popover opens or the device changes
+    if (!isOpen) return;
+    void loadQuotas(false);
+    const offDevice = subscribeDeviceWakeups(() => void loadQuotas(false));
+    const offQuotas = onLiveEvent("device_quotas", () => void loadQuotas(false));
+    return () => {
+      offDevice();
+      offQuotas();
+    };
+    // loadQuotas reads deviceId; it reloads when the popover opens, the device changes, or presence/quotas update
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, deviceId]);
 

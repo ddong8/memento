@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d6ded8ed` · Updated: `2026-12-05`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ff60e419` · Updated: `2026-12-05`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `e8c7205b` (2026-12-05): perf(server,web,mobile): 优化长对话库内追加、会话尾页分页、更新检查Redis缓存、对话Hook解耦并递增iOS构建号
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-RESUME`, `R-NEWCHAT-WORKS`, `R-TURN-SLIM`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `F-STOP`
+- 最近改动 (Latest): `840ca32a` (2026-12-05): fix(desktop,web): 修复单机初始化页切到服务端模式无法点击（移除启动页全屏拖拽、弹窗Portal挂载、兼容本机origin）并准备发版 1.0.183
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 106（✅ 106 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `S-CLIENT-VERSION`, `F-RESUME`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L277-L288 |
 | 9. Recent Architectural Evolutions | L290-L297 |
 | 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L323 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L322 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -168,7 +168,7 @@ flowchart TD
 | `device-logs` | [`packages/server/src/services/device-logs.ts`](packages/server/src/services/device-logs.ts) | A device's own log, uploaded when asked (devices/:id/command?action=upload_logs): the daemon's lines and the |
 | `device-merge` | [`packages/server/src/services/device-merge.ts`](packages/server/src/services/device-merge.ts) | One computer, one device record: merges duplicate machines left behind by a changed collector token, |
 | `device-reports` | [`packages/server/src/services/device-reports.ts`](packages/server/src/services/device-reports.ts) | Device capabilities and AI subscription quotas shared across replicas (server/server/services/device_reports.p |
-| `device-service` | [`packages/server/src/services/device-service.ts`](packages/server/src/services/device-service.ts) | Device registration & heartbeat throttling (server/server/services/device_service.py). |
+| `device-service` | [`packages/server/src/services/device-service.ts`](packages/server/src/services/device-service.ts) | Device registration, online presence transitions & heartbeat throttling (server/server/services/device_service |
 | `dreaming-core` | [`packages/server/src/services/dreaming-core.ts`](packages/server/src/services/dreaming-core.ts) | Core memory markdown export, safe JSON parser & pitfall persistence shared by P4 & P5 |
 | `dreaming-service` | [`packages/server/src/services/dreaming-service.ts`](packages/server/src/services/dreaming-service.ts) | Dreaming Consolidation Service: Light -> REM -> Deep -> MEMORY.md & DREAMS.md + Backfill + Bootstrap |
 | `dreaming-voice` | [`packages/server/src/services/dreaming-voice.ts`](packages/server/src/services/dreaming-voice.ts) | User voice sanitization, batching & signal extraction for Dreaming & Learning (server/server/services/dreaming |
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `840ca32a` (2026-12-05): fix(desktop,web): 修复单机初始化页切到服务端模式无法点击（移除启动页全屏拖拽、弹窗Portal挂载、兼容本机origin）并准备发版 1.0.183
 - `e8c7205b` (2026-12-05): perf(server,web,mobile): 优化长对话库内追加、会话尾页分页、更新检查Redis缓存、对话Hook解耦并递增iOS构建号
 - `b6259282` (2026-12-05): perf(server,web,mobile): 优化长任务零重放秒切、原子运行态快照、SSE分桶回放与灵动岛终态同步
 - `c6b1da66` (2026-12-05): fix(server,web): 修复多副本长任务与页面切换后的任务状态不同步
 - `91620dd5` (2026-12-05): fix(web): 统一 KaTeX/mhchem 单例、静态打包样式并修复长开端不自动刷新与模板变量误判
 - `4dca241e` (2026-12-05): fix(web): 补齐空格/紧邻数字/表格竖线/裸环境/缩进块与化学 mhchem 等复杂 LaTeX 渲染
-- `481d6333` (2026-12-05): feat(web): 接入 LaTeX 数学公式按需渲染并适配暗亮主题与移动端
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,10 +317,9 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `840ca32a` fix(desktop,web): 修复单机初始化页切到服务端模式无法点击（移除启动页全屏拖拽、弹窗Portal挂载、兼容本机origin）并准备发版 1.0. → `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `S-CLIENT-VERSION`
 - `e8c7205b` perf(server,web,mobile): 优化长对话库内追加、会话尾页分页、更新检查Redis缓存、对话Hook解耦并递增iOS构建号 → `F-RESUME`, `R-NEWCHAT-WORKS`, `R-TURN-SLIM`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
 - `b6259282` perf(server,web,mobile): 优化长任务零重放秒切、原子运行态快照、SSE分桶回放与灵动岛终态同步 → `F-STOP`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
-- `c6b1da66` fix(server,web): 修复多副本长任务与页面切换后的任务状态不同步 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `S-RUN-STATE`
-- `91620dd5` fix(web): 统一 KaTeX/mhchem 单例、静态打包样式并修复长开端不自动刷新与模板变量误判 → `R-CLIENT-VERSION-REAL`, `R-THINKING-FULL`, `R-LATEX-MATH`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

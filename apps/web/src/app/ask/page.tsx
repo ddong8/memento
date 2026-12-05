@@ -71,7 +71,8 @@ import {
 import { CONVERSATIONS_CACHE_KEY, CachedAskState, FALLBACK_AGENT_MODELS, LocalConvSnapshot, QUOTAS_CACHE_KEY, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveLocalConvSnapshot, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
 import { modelQuotaOf } from "@/lib/ask/model-limits";
 import { summarizeModeQuota } from "@/lib/ask/quota-status";
-import { startDevicePolling } from "@/lib/ask/device-polling";
+import { createDeviceWarmupGuard, startDevicePolling, subscribeDeviceWakeups } from "@/lib/ask/device-polling";
+import { onLiveEvent } from "@/lib/live-events";
 import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
@@ -614,15 +615,18 @@ function AskPageContent() {
     return ids;
   }, [streaming, activeConversationId]);
 
+  const refreshQuotasNowRef = useRef<(() => void) | null>(null);
+  const localDesktopDeviceIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     // Switching devices shows that device's last numbers (or none) until fresh ones arrive
     setQuotasData(getLocalCachedQuotas(selectedDevice));
-    const fetchQuotas = async (force = false) => {
+    const fetchQuotas = async (force = false, skipCache = false) => {
       if (!force && typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (!force && typeof window !== "undefined" && !window.location.pathname.startsWith("/ask")) return;
       try {
-        const res = await api.getAgentQuotas(selectedDevice);
+        const res = await api.getAgentQuotas(selectedDevice, { skipCache });
         if (!cancelled && res) {
           setQuotasData(res);
           try {
@@ -634,11 +638,19 @@ function AskPageContent() {
         // ignore
       }
     };
-    void fetchQuotas(true);
-    const interval = setInterval(() => void fetchQuotas(false), 60_000);
+    refreshQuotasNowRef.current = () => {
+      void fetchQuotas(true, true);
+    };
+    void fetchQuotas(true, true);
+    const interval = setInterval(() => void fetchQuotas(false, true), 60_000);
+    const offDevice = subscribeDeviceWakeups(() => void fetchQuotas(true, true));
+    const offQuotas = onLiveEvent("device_quotas", () => void fetchQuotas(true, true));
     return () => {
       cancelled = true;
+      refreshQuotasNowRef.current = null;
       clearInterval(interval);
+      offDevice();
+      offQuotas();
     };
   }, [selectedDevice]);
 
@@ -1855,10 +1867,10 @@ function AskPageContent() {
     setShareModalOpen(true);
   }, [isZh]);
 
-  // Fetch online/registered devices (shared via api.getDevices() cache & in-flight deduplication)
+  // Fetch online/registered devices fresh on mount so switching servers + first login never hits a stale cache
   useEffect(() => {
     devicesLoadedRef.current = api
-      .getDevices()
+      .getDevicesFresh()
       .then((d: DeviceSummary[]) => {
         const list = Array.isArray(d) ? d : [];
         devicesRef.current = list;
@@ -1871,7 +1883,7 @@ function AskPageContent() {
       });
   }, []);
 
-  // Keep who is online current (a freshly signed-in 单机模式 page caught the daemon still starting)
+  // Keep who is online current (real-time SSE device_status, desktop daemon IPC, and post-login warmup polling)
   useEffect(
     () =>
       startDevicePolling({
@@ -1881,6 +1893,15 @@ function AskPageContent() {
           devicesRef.current = list;
           setDevices(list);
         },
+        shouldPollFast: createDeviceWarmupGuard({
+          localDeviceId: () => localDesktopDeviceIdRef.current,
+        }),
+        subscribe: (trigger) =>
+          subscribeDeviceWakeups(trigger, {
+            onLocalDeviceId: (id) => {
+              localDesktopDeviceIdRef.current = id;
+            },
+          }),
       }),
     []
   );
@@ -4593,6 +4614,14 @@ function AskPageContent() {
   const isCurrentDevOnline = currentDev
     ? (currentDev.online ?? (currentDev.last_heartbeat ? (Date.now() - new Date(currentDev.last_heartbeat).getTime()) < 180_000 : false))
     : true;
+  const prevCurrentDevOnlineRef = useRef<boolean>(isCurrentDevOnline);
+  useEffect(() => {
+    const wasOnline = prevCurrentDevOnlineRef.current;
+    prevCurrentDevOnlineRef.current = isCurrentDevOnline;
+    if (!wasOnline && isCurrentDevOnline) {
+      refreshQuotasNowRef.current?.();
+    }
+  }, [isCurrentDevOnline]);
   let placeholderText = t.ask.placeholderAgent;
   let compactPlaceholderText = isZh ? "向 AI 执事提问..." : "Ask Memento...";
   if (executionMode === "claude") {

@@ -12,7 +12,7 @@ import type { Db } from "../db/client";
 import { machines, syncState } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, parseOptionalJsonObject } from "../http";
 import { cleanLogLines, storeDeviceLog } from "../services/device-logs";
-import { ensureDevice } from "../services/device-service";
+import { ensureDevice, ensureDeviceWithState, notifyDeviceStatusChange } from "../services/device-service";
 import {
   claimSlice,
   ensureProject,
@@ -268,7 +268,10 @@ ingestRoutes.post("/discovery", async (c) => {
   const platform = typeof req.platform === "string" ? req.platform : "";
 
   return withIngestSlot(async () => {
-    const machine = await ensureDevice(db, deviceId, deviceName, platform, user.id);
+    const { machine, becameOnline } = await ensureDeviceWithState(db, deviceId, deviceName, platform, user.id);
+    if (becameOnline) {
+      await notifyDeviceStatusChange(c.var.deps, machine, { online: true });
+    }
     const toolsData = (req.tools && typeof req.tools === "object" && !Array.isArray(req.tools) ? structuredClone(req.tools) : {}) as Record<string, unknown>;
 
     for (const [tId, info] of Object.entries(toolsData)) {
@@ -374,7 +377,8 @@ ingestRoutes.post("/heartbeat", async (c) => {
   const devicePlatform = c.req.header("x-device-platform") ?? "unknown";
 
   return withIngestSlot(async () => {
-    let machine = await ensureDevice(db, deviceId, deviceName, devicePlatform, user.id);
+    const ensured = await ensureDeviceWithState(db, deviceId, deviceName, devicePlatform, user.id);
+    let machine = ensured.machine;
     let body: Record<string, unknown> | null = null;
     try {
       body = await parseOptionalJsonObject(c);
@@ -386,6 +390,9 @@ ingestRoutes.post("/heartbeat", async (c) => {
       const nextStatus = { ...(collect as Record<string, unknown>), reported_at: new Date().toISOString().replace("Z", "+00:00") };
       const [updated] = await db.update(machines).set({ collectStatus: nextStatus }).where(eq(machines.id, machine.id)).returning();
       if (updated) machine = updated;
+    }
+    if (ensured.becameOnline) {
+      await notifyDeviceStatusChange(c.var.deps, machine, { online: true });
     }
 
     const resp: Record<string, unknown> = {

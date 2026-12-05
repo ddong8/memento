@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L814 |
-| 4. 状态归属 | L816-L866 |
-| 自动核对 (Auto Check) | L869-L1017 |
+| 3. 业务规则 | L130-L815 |
+| 4. 状态归属 | L817-L867 |
+| 自动核对 (Auto Check) | L870-L1018 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -496,11 +496,12 @@
 - 测试: `apps/desktop/test/daemon-host.test.ts#ensure: starts a daemon a switch left stopped, and restarts one still on the old server`, `apps/desktop/test/daemon-host.test.ts#a pid file older than a minute naming a live non-daemon process is stale: removed, and the daemon starts`, `apps/desktop/test/daemon-host.test.ts#a daemon that doesn't stop in time is killed and its pid file cleared`
 - 要求: `daemon.ensure(config.serverUrl)` @ `apps/desktop/src/main.ts`
 
-### R-DEVICE-LIVE-STATUS 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面
-- 来源: 用户 2026-12-03「单机版的第一次登录时显示设备离线」
-- 说明: 对话页原来只在打开时读一次设备列表；单机模式第一次登录后页面马上打开，守护进程这时才启动，页面就一直显示离线直到刷新。现在没有在线设备时每 5 秒、有在线设备后每 30 秒绕过缓存重读一次，回到窗口立即重读，窗口隐藏时不读，列表没变不重绘；守护进程启动时先发心跳再扫描工具，服务端立刻就知道设备在线。
-- 代码: `apps/web/src/lib/ask/device-polling.ts#startDevicePolling`, `apps/web/src/app/ask/page.tsx`, `packages/daemon/src/daemon.ts`
-- 测试: `apps/web/test/device-polling.test.ts#asks every 5 s until the device comes online, then every 30 s`, `apps/web/test/device-polling.test.ts#the ask page uses it, bypassing the 60 s response cache`
+### R-DEVICE-LIVE-STATUS 设备在线与额度状态跟着实际变化，刚登录或切换云端后本机上线不用刷新页面
+- 来源: 用户 2026-12-03「单机版的第一次登录时显示设备离线」；用户 2026-12-05「从单机版切换到官方云服务版后，首次登录，本机的设备显示不在线」
+- 说明: 切回云端并登录后页面立刻请求设备列表与额度，早于本机守护进程首条心跳与任务连接 0.3~2.5 秒；此前服务端把「本机离线」写进 5 秒 Redis + 3 秒 L1 缓存且心跳/WebSocket 上线不清缓存、不推 SSE，前端轮询又因云端其他设备本来就在线而直接降为 30 秒慢查，额度面板与设备页/侧边栏也长期停在旧缓存。现在：服务端在设备从离线转在线（心跳/发现/命令轮询）及任务 WebSocket 连接/断开时立即广播清理全集群 `devices:list:` 缓存并推送 `device_status` SSE（额度上报推送 `device_quotas`）；网页端登录即时唤醒 SSE、收到事件立刻清设备与额度缓存，对话页、设备页（含 RouteKeepAlive 切回）、侧边栏、设备上下文与额度面板均订阅实时事件与桌面端守护进程状态，并在挂载后 30 秒预热期内只要本机尚未在线就保持 5 秒快查，窗口隐藏时不读、列表没变不重绘。
+- 代码: `packages/server/src/services/device-service.ts#notifyDeviceStatusChange`, `packages/server/src/services/device-service.ts#ensureDeviceWithState`, `packages/server/src/routes/ingest.ts`, `packages/server/src/routes/tasks.ts#handleDeviceWsConnection`, `apps/web/src/lib/ask/device-polling.ts#startDevicePolling`, `apps/web/src/lib/ask/device-polling.ts#createDeviceWarmupGuard`, `apps/web/src/lib/ask/device-polling.ts#subscribeDeviceWakeups`, `apps/web/src/lib/live-events.ts#wakeLiveEvents`, `apps/web/src/app/ask/page.tsx`, `apps/web/src/components/devices/DevicesView.tsx#DevicesView`, `apps/web/src/components/layout/Sidebar.tsx`, `packages/daemon/src/daemon.ts`
+- 测试: `packages/server/test/device-live-status.test.ts#busts /api/devices cache and pushes device_status on offline->online heartbeat, WS connect/disconnect, and agent_quotas without leaking across users`, `apps/web/test/device-polling.test.ts#asks every 5 s until the device comes online, then every 30 s`, `apps/web/test/device-polling.test.ts#keeps fast 5 s polling during warmup when other cloud devices are online but this computer is still offline`, `apps/web/test/device-polling.test.ts#wakes up immediately on external device_status / daemon events and queues one follow-up if triggered mid-fetch`, `apps/web/test/device-polling.test.ts#the ask page uses it, bypassing the 60 s response cache`, `apps/desktop/test/daemon-host.test.ts#ignores concurrent start calls while a daemon is already starting`
+- 要求: `notifyDeviceStatusChange(` @ `packages/server/src/routes/ingest.ts`; `notifyDeviceStatusChange(` @ `packages/server/src/routes/tasks.ts`; `createDeviceWarmupGuard(` @ `apps/web/src/app/ask/page.tsx`; `subscribeDeviceWakeups(` @ `apps/web/src/components/devices/DevicesView.tsx`
 
 ### R-AUTO-DEVICE 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名
 - 来源: 用户 2026-12-03「memento切换到单机版后，单机版发送对话，对应的agent没有响应」
@@ -952,7 +953,7 @@
 | `R-STOPPED-RUN-KEEPS-REPLY` | 被停止的运行保留智能体已经给出的回复 | 3/3 | 2/2 | — | ✅ |
 | `R-SESSION-HISTORY` | 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到 | 5/5 | 4/4 | 1/1 | ✅ |
 | `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 2/2 | 3/3 | 1/1 | ✅ |
-| `R-DEVICE-LIVE-STATUS` | 对话页的设备在线状态跟着实际变化，刚登录时设备上线不用刷新页面 | 3/3 | 2/2 | — | ✅ |
+| `R-DEVICE-LIVE-STATUS` | 设备在线与额度状态跟着实际变化，刚登录或切换云端后本机上线不用刷新页面 | 12/12 | 6/6 | 4/4 | ✅ |
 | `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |
 | `R-AI-TARGET-DEVICE` | AI 编排在页面选的设备上执行，跟进指令留在上一轮的设备 | 5/5 | 2/2 | 2/2 | ✅ |
 | `R-CONTEXT-BAR` | 对话页上下文占用条显示真实的占用和压缩情况 | 4/4 | 2/2 | 2/2 | ✅ |

@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fmt, useI18n } from "@/lib/i18n";
 import { useNow } from "@/lib/use-now";
 import { getApiBase, authFetch } from "@/lib/api-client";
+import { createDeviceWarmupGuard, startDevicePolling, subscribeDeviceWakeups } from "@/lib/ask/device-polling";
+import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { ToolGlyph, PlatformGlyph, Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, TopBar } from "@/components/aurora/primitives";
 import { ExecutorGuide } from "./ExecutorGuide";
@@ -112,29 +114,64 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const [actionBusy, setActionBusy] = useState(false);
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
 
-  const fetchDevices = (includeArch: boolean = showArchived) => {
-    authFetch(`${getApiBase()}/api/devices?include_archived=${includeArch}`)
-      .then((r) => r.json())
-      .then((devs: Device[]) => {
-        if (!Array.isArray(devs)) return;
-        setDevices(devs);
-        for (const d of devs) {
-          if (!discoveries[d.id]) {
-            authFetch(`${getApiBase()}/api/devices/${d.id}/discovery`)
-              .then((r) => r.json())
-              .then((disc) => setDiscoveries((prev) => ({ ...prev, [d.id]: disc.tools || {} })))
-              .catch(() => {});
-          }
-        }
-      })
-      .catch(console.error);
-  };
+  const devicesRef = useRef<Device[]>([]);
+  const localDesktopDeviceIdRef = useRef<string | null>(null);
+  const discoveriesRef = useRef<Record<string, Record<string, { root?: string }>>>({});
+
+  const applyDevices = useCallback((devs: Device[]) => {
+    devicesRef.current = devs;
+    setDevices(devs);
+    for (const d of devs) {
+      if (!discoveriesRef.current[d.id]) {
+        authFetch(`${getApiBase()}/api/devices/${d.id}/discovery`)
+          .then((r) => r.json())
+          .then((disc) => {
+            const tools = disc.tools || {};
+            discoveriesRef.current = { ...discoveriesRef.current, [d.id]: tools };
+            setDiscoveries((prev) => ({ ...prev, [d.id]: tools }));
+          })
+          .catch(() => {});
+      }
+    }
+  }, []);
+
+  const fetchDevicesList = useCallback(async (includeArch: boolean): Promise<Device[]> => {
+    const r = await authFetch(`${getApiBase()}/api/devices?include_archived=${includeArch}`, { cache: "no-store" });
+    const devs = (await r.json()) as Device[];
+    return Array.isArray(devs) ? devs : [];
+  }, []);
+
+  const fetchDevices = useCallback(
+    (includeArch: boolean = showArchived) => {
+      fetchDevicesList(includeArch)
+        .then((devs) => applyDevices(devs))
+        .catch(console.error);
+    },
+    [applyDevices, fetchDevicesList, showArchived],
+  );
 
   useEffect(() => {
     fetchDevices(showArchived);
-    // Reloads when the archived filter changes; fetchDevices only reads its argument and setters
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showArchived]);
+    return startDevicePolling({
+      fetch: () => fetchDevicesList(showArchived),
+      current: () => devicesRef.current,
+      apply: applyDevices,
+      shouldPollFast: createDeviceWarmupGuard({
+        localDeviceId: () => localDesktopDeviceIdRef.current,
+      }),
+      subscribe: (trigger) =>
+        subscribeDeviceWakeups(trigger, {
+          onLocalDeviceId: (id) => {
+            localDesktopDeviceIdRef.current = id;
+          },
+        }),
+    });
+  }, [applyDevices, fetchDevices, fetchDevicesList, showArchived]);
+
+  // /devices stays mounted via RouteKeepAlive: refresh immediately whenever the user switches back to it
+  useRouteShown(() => {
+    fetchDevices(showArchived);
+  });
 
   const handleUnbindKeepData = async (d: Device) => {
     setActionBusy(true);

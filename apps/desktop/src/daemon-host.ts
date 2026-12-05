@@ -29,6 +29,7 @@ export class DaemonHost extends EventEmitter {
   private stopping = false;
   private events: AbortController | undefined;
   private ensuring = false;
+  private startingPromise: Promise<void> | null = null;
   mode: DaemonMode = "stopped";
   private readonly logs: string[] = [];
 
@@ -81,6 +82,16 @@ export class DaemonHost extends EventEmitter {
   }
 
   async start(): Promise<void> {
+    if (this.mode === "starting" || this.child) return;
+    if (this.startingPromise) return this.startingPromise;
+    this.startingPromise = this.doStart().finally(() => {
+      this.startingPromise = null;
+    });
+    return this.startingPromise;
+  }
+
+  private async doStart(): Promise<void> {
+    if (this.mode === "starting" || this.child) return;
     this.stopping = false;
     const other = await runningCollectorPid();
     if (other) {

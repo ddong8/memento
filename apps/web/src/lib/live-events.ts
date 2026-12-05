@@ -17,7 +17,7 @@
  */
 
 import { useSyncExternalStore } from "react";
-import { forgetRunStatus, getApiBase } from "./api-client";
+import { forgetRunStatus, getApiBase, invalidateApiCache } from "./api-client";
 
 export interface LiveEvent<T = Record<string, unknown>> {
   type: string;
@@ -97,9 +97,28 @@ function setConnected(value: boolean): void {
   }
 }
 
+/**
+ * Called right after login / token update: if the live stream was started before dr_token existed
+ * (so it sat in the 10 s backoff), connect immediately instead of waiting for that timer.
+ */
+export function wakeLiveEvents(): void {
+  if (!started || typeof window === "undefined") return;
+  if (!localStorage.getItem("dr_token")) return;
+  if (connected || abort) return;
+  retryDelay = 2_000;
+  reconnectSoon(0);
+}
+
 function dispatch(event: LiveEvent): void {
   // A run started or ended: what was shared of its status is out of date
   if (event.type === "ask_run") forgetRunStatus((event.data as { conversation_id?: string }).conversation_id);
+  // Device presence or quota report changed: drop cached snapshots before listeners re-fetch
+  if (event.type === "device_status") {
+    invalidateApiCache("/api/devices");
+    invalidateApiCache("/api/agent/quotas");
+  } else if (event.type === "device_quotas") {
+    invalidateApiCache("/api/agent/quotas");
+  }
   const set = handlers.get(event.type);
   if (!set) return;
   for (const h of set) {

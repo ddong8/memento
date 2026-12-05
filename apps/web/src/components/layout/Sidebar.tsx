@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch, api } from "@/lib/api-client";
+import { subscribeDeviceWakeups } from "@/lib/ask/device-polling";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { UserMenu } from "@/components/UserMenu";
@@ -118,7 +119,18 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
     fetchDevices(true);
     const timer = setInterval(() => fetchDevices(false), 60_000);
-    return () => clearInterval(timer);
+    const offWake = subscribeDeviceWakeups(() => fetchDevices(true));
+    const onVisible = () => {
+      if (document.visibilityState === "visible") fetchDevices(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("memento_app_active", onVisible);
+    return () => {
+      clearInterval(timer);
+      offWake();
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("memento_app_active", onVisible);
+    };
   }, []);
 
   // Fetch uncompleted todos for badge

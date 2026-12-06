@@ -1,25 +1,25 @@
 {
-  "version": "1.0.187",
-  "title": "Memento v1.0.187",
+  "version": "1.0.188",
+  "title": "Memento v1.0.188",
   "release_notes": "1. 重构对话中途追问展示：将回答内的 [输入] 回显按时间顺序拆分为独立的右侧追问气泡（与用户消息视觉统一，带追问/回复状态、发送时间与快捷复制），彻底消除原始 [输入] 粘连正文与回答底部重复堆叠紫色胶囊的问题\n2. 兼容历史无内联锚点的多条中途追问（收纳为单张克制的汇总卡片），并同步优化全文复制、分享与 Markdown 导出格式\n3. 升级输入框上方待发追问队列条（QueuedFollowUpsTray），统一为清爽的容器化列表与图标化撤回操作，兼顾桌面端与移动端展示\n4. 守护进程追问回显改用标准空行分段（\\n\\n[输入] ...\\n\\n），确保原始日志与正文段落天然分离",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.187-win-x64.zip",
-      "size": 226545131,
-      "sha256": "d8fb67f6278630b5e47521859abb412efaec1d15a0516992aeed973d6b923b93",
-      "sha512": "M1VZdVlAScsUUIySpnLw370mn8eiF+regrUzpp2sKI+l186zjaDEWyNqU+5PYY/k8dKWnkrJq5pmmMomaK7lQQ=="
+      "asset_name": "Memento-1.0.188-win-x64.zip",
+      "size": 226549233,
+      "sha256": "b69a40060f826d048b233c6d355406829f01123cad0df3862260e2123bb47501",
+      "sha512": "pG3uhZb7G3tGOnpC1QhkSCt6Vunpv9CTQECANRtYxRqgm2exkjMRf0cWJQK5DH4H6qNZ9lDYcd4WXFP5+eDbiQ=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.187-mac-arm64.zip",
-      "size": 221518336,
-      "sha256": "ae37b7f13e31641e8f3b888a5cc7b88f84434c056899a58d86b6dd8f0d4ec48b",
-      "sha512": "GCP2JKDp7FzSlIY45FD0Isot+lT+dHv2h0D0hU2BX7S1b2gQ0vhjttvzowbO8EMR8Saxr/M+Z8qOR6eH149ZLA=="
+      "asset_name": "Memento-1.0.188-mac-arm64.zip",
+      "size": 221522984,
+      "sha256": "a25574cfcaf33cff7d31bfb23a2f96ac9e12cd24d8f55648fe2bd7028afe85b6",
+      "sha512": "3oGs6rLbnjV3jSqd4+b/Lv2GSNFf95vUx5e7XDoe8ugZYghGgqaiQqgh0StQEqkSA/nByhxkmdUrGp7d1qBdxg=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.187-linux-x64.tar.gz",
-      "size": 194268604,
-      "sha256": "5f14ca9b818fee53aeaf583549cd000bf37ef648c2fc8bcde748e5504e8e0b78",
-      "sha512": "61/YfXKjuIwFiSYD+0JMcEbcCWHOWGc3jV2C3kgSfbxcONKk4glxVNnkqwrozxDtoFmQ9DvyhYd/wF3DupiiGA=="
+      "asset_name": "Memento-1.0.188-linux-x64.tar.gz",
+      "size": 194281173,
+      "sha256": "28ddb3fa7a5921ca512157afe624062e115694c5f252b95a22424058028b46a0",
+      "sha512": "khNWiluHfH+jLtG9D/IG7mOfXstE1G6l8EN9mwFY6nQBfRdYbCsj3ncv1VrdK1E1jgjdlN0Zp4xsvUAkEsThKQ=="
     }
   }
 }

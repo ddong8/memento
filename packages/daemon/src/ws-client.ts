@@ -255,6 +255,8 @@ export class WsTaskClient {
           this.reportRunningTasks();
           void this.reportQuotas();
           this.schedulePendingPatches();
+          // Immediately drain any offline commands (e.g. queued session_rename / resync) upon reconnect
+          this.commandsPending?.();
           break;
         case "pong":
           break;

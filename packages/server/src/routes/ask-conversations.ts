@@ -26,6 +26,7 @@ import {
   tailTurns,
   turnCount,
 } from "../services/ask-store";
+import { enqueueCommand } from "./devices";
 import { resolveMerged } from "../services/device-merge";
 import { isInvalidProjectName, isJunkOrUuidTitle } from "../services/ingest-service";
 import { buildAiContextStats, compactAiConversation, type CompactState, type HistoryTurn } from "../services/orchestrator-context";
@@ -718,7 +719,13 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
     updatedAt: new Date().toISOString(),
   };
   const newTitle = typeof body.title === "string" ? body.title.trim().slice(0, 500) : null;
-  if (newTitle !== null) patch.title = newTitle;
+  if (newTitle !== null) {
+    patch.title = newTitle;
+    if (newTitle) {
+      cfg._synced_doc_title = newTitle.slice(0, 200);
+      patch.config = withoutNul(cfg);
+    }
+  }
   if (typeof body.device_id === "string") patch.deviceId = body.device_id.trim() || null;
   if (typeof body.cwd === "string") patch.cwd = body.cwd.trim() || null;
 
@@ -771,14 +778,20 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
           renameTool &&
           ["claude_code", "codex", "antigravity", "workbuddy"].includes(renameTool)
         ) {
-          await wsManager
+          const renamePayload = {
+            tool: renameTool,
+            session_id: sid,
+            title: newTitle.slice(0, 120),
+          };
+          const sent = await wsManager
             .sendJson(targetMachine.collectorTokenHash, {
               type: "session_rename",
-              tool: renameTool,
-              session_id: sid,
-              title: newTitle.slice(0, 120),
+              ...renamePayload,
             })
             .catch(() => false);
+          if (!sent) {
+            await enqueueCommand(targetMachine.collectorTokenHash, "session_rename", renamePayload).catch(() => {});
+          }
         }
       } catch {
         // non-critical: DB conversation title is already updated

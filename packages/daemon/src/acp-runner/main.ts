@@ -9,13 +9,18 @@
 //
 // Usage: node acp_runner.mjs --cmd BIN [--arg A]... [-C DIR] [--session ID] [--permission MODE] [--label NAME] [--] PROMPT
 import { spawn } from "node:child_process";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
 import {
   autoPermissionOption,
   chosenPermissionOption,
   clip,
+  extractAcpModels,
   isObj,
+  resolveAcpRequestedModel,
   str,
   toolDetail,
   updateToEvents,
@@ -26,13 +31,25 @@ import {
 } from "./protocol.js";
 
 const argv = process.argv.slice(2);
-const opts = { cmd: "", args: [] as string[], cwd: process.cwd(), session: "", permission: "full" as PermissionMode, label: "Agent", prompt: "" };
+const opts = {
+  cmd: "",
+  args: [] as string[],
+  cwd: process.cwd(),
+  session: "",
+  model: "",
+  permission: "full" as PermissionMode,
+  label: "Agent",
+  agentId: (process.env.MEMENTO_ACP_AGENT_ID || "").trim(),
+  prompt: "",
+};
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]!;
   if (a === "--cmd") opts.cmd = argv[++i] ?? "";
   else if (a === "--arg") opts.args.push(argv[++i] ?? "");
   else if (a === "-C") opts.cwd = argv[++i] ?? opts.cwd;
   else if (a === "--session") opts.session = argv[++i] ?? "";
+  else if (a === "--model") opts.model = argv[++i] ?? "";
+  else if (a === "--agent-id") opts.agentId = argv[++i] ?? opts.agentId;
   else if (a === "--permission") opts.permission = (argv[++i] ?? "full") as PermissionMode;
   else if (a === "--label") opts.label = argv[++i] ?? opts.label;
   else if (a === "--") {
@@ -201,28 +218,99 @@ agent.on("exit", (code) => {
   });
   const caps = isObj(init.agentCapabilities) ? init.agentCapabilities : {};
   const sessionCaps = isObj(caps.sessionCapabilities) ? caps.sessionCapabilities : {};
-  if (opts.session && (caps.loadSession === true || Boolean(sessionCaps.resume))) {
-    replaying = true;
-    try {
-      if (caps.loadSession === true) {
-        await request("session/load", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
-      } else {
-        await request("session/resume", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+  let sessionRes: Json = {};
+  let resumeFailReason = "";
+  if (opts.session) {
+    const canLoad = caps.loadSession === true;
+    const canResume = Boolean(sessionCaps.resume);
+    if (!canLoad && !canResume) {
+      resumeFailReason = `${opts.label} 当前版本未开放会话恢复能力`;
+    } else {
+      replaying = true;
+      try {
+        if (canLoad) {
+          try {
+            sessionRes = await request("session/load", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+            sessionId = opts.session;
+          } catch (loadErr) {
+            if (canResume) {
+              sessionRes = await request("session/resume", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+              sessionId = opts.session;
+            } else {
+              throw loadErr;
+            }
+          }
+        } else {
+          sessionRes = await request("session/resume", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+          sessionId = opts.session;
+        }
+      } catch (e) {
+        resumeFailReason = clip(e instanceof Error ? e.message : String(e), 120) || "本机未找到该会话";
+      } finally {
+        replaying = false;
       }
-      sessionId = opts.session;
-    } catch {
-      // gone (or another machine's): a new session below
-    } finally {
-      replaying = false;
     }
   }
   if (!sessionId) {
-    const created = await request("session/new", { cwd: opts.cwd, mcpServers: [] });
-    sessionId = str(created.sessionId);
+    sessionRes = await request("session/new", { cwd: opts.cwd, mcpServers: [] });
+    sessionId = str(sessionRes.sessionId);
     if (!sessionId) fail(`${opts.label} 没有返回会话编号`);
   }
+
+  // Extract advertised models & persist cache for daemon capability reporting so Ask UI can list real ACP models
+  const { availableModels, currentModelId } = extractAcpModels(sessionRes);
+  if (opts.agentId && availableModels.length > 0) {
+    try {
+      const home = process.env.MEMENTO_HOME || process.env.HOME || process.env.USERPROFILE || homedir();
+      const safeId = opts.agentId.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const cachePath = join(home, ".memento", "acp-models", `${safeId}.json`);
+      mkdirSync(dirname(cachePath), { recursive: true });
+      const tmp = `${cachePath}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ models: availableModels, defaultModel: currentModelId, updatedAt: new Date().toISOString() }, null, 2), "utf8");
+      renameSync(tmp, cachePath);
+    } catch {
+      // non-fatal cache write
+    }
+  }
+
+  let activeModel = currentModelId;
+  if (opts.model.trim()) {
+    const targetModel = resolveAcpRequestedModel(opts.model, availableModels);
+    if (targetModel && targetModel !== activeModel) {
+      let modelSetErr = "";
+      try {
+        await request("session/set_model", { sessionId, modelId: targetModel });
+        activeModel = targetModel;
+      } catch (e1) {
+        const msg1 = e1 instanceof Error ? e1.message : String(e1);
+        if (/unsupported|method not found|-32601/i.test(msg1)) {
+          try {
+            await request("session/set_config_option", { sessionId, configId: "model", value: targetModel });
+            activeModel = targetModel;
+          } catch (e2) {
+            modelSetErr = e2 instanceof Error ? e2.message : String(e2);
+          }
+        } else {
+          modelSetErr = msg1;
+        }
+      }
+      if (modelSetErr) {
+        emit({
+          kind: "text_delta",
+          text: `> ⚠️ [模型切换] ${opts.label} 未接受指定模型 \`${opts.model}\`（${clip(modelSetErr, 120)}），已继续使用默认模型${activeModel ? ` \`${activeModel}\`` : ""}。\n\n`,
+        });
+      }
+    }
+  }
+
   process.stderr.write(`session id: ${sessionId}\n`);
-  emit({ kind: "session", session_id: sessionId });
+  emit({ kind: "session", session_id: sessionId, ...(activeModel ? { model: activeModel } : {}) });
+  if (resumeFailReason && opts.session) {
+    emit({
+      kind: "text_delta",
+      text: `> ⚡ [会话接续] 原会话 \`${opts.session.slice(0, 8)}\` 未能直接恢复（${resumeFailReason}），已自动开启新会话 \`${sessionId.slice(0, 8)}\` 继续执行。\n\n`,
+    });
+  }
 
   let stop = await runTurn(opts.prompt);
   while (followUps.length && stop !== "cancelled") stop = await runTurn(followUps.splice(0).join("\n\n"));

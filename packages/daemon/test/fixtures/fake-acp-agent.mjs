@@ -8,11 +8,32 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
   if (m.method === "session/load") {
+    if (m.params.sessionId === "s-missing") {
+      return send({ id: m.id, error: { code: -32004, message: "session not found" } });
+    }
     sid = m.params.sessionId;
     send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "（旧历史）" } } } });
     return send({ id: m.id, result: {} });
   }
-  if (m.method === "session/new") return send({ id: m.id, result: { sessionId: sid } });
+  if (m.method === "session/new") {
+    const models =
+      process.env.FAKE_ACP_MODELS === "1"
+        ? {
+            currentModelId: "m-default",
+            availableModels: [
+              { modelId: "m-default", name: "Default Model", description: "default" },
+              { modelId: "m-fast", name: "Fast Model", description: "fast" },
+            ],
+          }
+        : undefined;
+    return send({ id: m.id, result: { sessionId: sid, ...(models ? { models } : {}) } });
+  }
+  if (m.method === "session/set_model") {
+    if (m.params.modelId === "bad-model") {
+      return send({ id: m.id, error: { code: -32602, message: "unknown model" } });
+    }
+    return send({ id: m.id, result: {} });
+  }
   if (m.method === "session/prompt") {
     promptId = m.id;
     const text = m.params.prompt[0].text;

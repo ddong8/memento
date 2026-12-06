@@ -612,10 +612,16 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       const titleIsJunk = isJunkOrUuidTitle(existingDoc.title, sid);
       let validNew = Boolean(newTitle) && !isJunkOrUuidTitle(newTitle, sid);
       if (params.content && category === "conversation") {
-        const aiCand = extractLatestAiTitle(params.content);
-        if (aiCand && !isJunkOrUuidTitle(aiCand, sid)) {
-          newTitle = aiCand;
+        const customCand = extractCustomTitle(params.content, sid);
+        if (customCand && !isJunkOrUuidTitle(customCand, sid)) {
+          newTitle = customCand;
           validNew = true;
+        } else {
+          const aiCand = extractLatestAiTitle(params.content);
+          if (aiCand && !isJunkOrUuidTitle(aiCand, sid)) {
+            newTitle = aiCand;
+            validNew = true;
+          }
         }
       }
       if (titleIsJunk && !validNew) {
@@ -651,6 +657,9 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       }
       if (Object.keys(docPatch).length) {
         await db.update(documents).set(docPatch).where(eq(documents.id, existingDoc.id));
+        if (docPatch.title && category === "conversation" && sid) {
+          scheduleForDocument(db, existingDoc.id, sid, redis);
+        }
       }
       return { id: existingDoc.id, title: docPatch.title ?? existingDoc.title, toolId: existingDoc.toolId, category: existingDoc.category };
     }

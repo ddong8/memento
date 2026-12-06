@@ -1,10 +1,11 @@
 // Starting ACP agents (OpenCode, Gemini CLI, Cursor, Kiro, Copilot CLI) through memento's generic runner
 // (src/acp-runner, shipped as assets/acp_runner.mjs and copied to ~/.memento/runners like the other runners).
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { AcpAgent, PermissionMode } from "./acp-runner/protocol.js";
+import type { AcpAgent, AcpDiscoveredModel, PermissionMode } from "./acp-runner/protocol.js";
 import { homeDir, mementoDir } from "./config.js";
 
 const runnerAsset = () => process.env.MEMENTO_ACP_RUNNER || fileURLToPath(new URL("../assets/acp_runner.mjs", import.meta.url));
@@ -23,12 +24,45 @@ export async function acpRunnerScript(home = homeDir()): Promise<string> {
   return target;
 }
 
+export function acpModelsCachePath(agentId: string, home = homeDir()): string {
+  const safe = agentId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return join(mementoDir(home), "acp-models", `${safe}.json`);
+}
+
+/** Reads models previously discovered by `acp_runner.mjs` from this ACP agent's real session responses. */
+export function readCachedAcpModels(agentId: string, home = homeDir()): { models: AcpDiscoveredModel[]; defaultModel: string } | null {
+  const path = acpModelsCachePath(agentId, home);
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { models?: unknown; defaultModel?: unknown };
+    if (!Array.isArray(parsed?.models)) return null;
+    const models: AcpDiscoveredModel[] = [];
+    for (const m of parsed.models) {
+      if (!m || typeof m !== "object") continue;
+      const rec = m as Record<string, unknown>;
+      const id = typeof rec.id === "string" ? rec.id.trim() : "";
+      if (!id) continue;
+      models.push({
+        id,
+        name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : id,
+        desc: typeof rec.desc === "string" ? rec.desc.trim() : "",
+      });
+    }
+    if (!models.length) return null;
+    const defaultModel = typeof parsed.defaultModel === "string" ? parsed.defaultModel.trim() : "";
+    return { models, defaultModel };
+  } catch {
+    return null;
+  }
+}
+
 export function acpRunnerArgs(o: {
   runner: string;
   agent: AcpAgent;
   agentExe: string;
   workDir?: string;
   sessionId?: string;
+  model?: string;
   permissionMode: PermissionMode;
   prompt: string;
 }): string[] {
@@ -39,6 +73,7 @@ export function acpRunnerArgs(o: {
     ...o.agent.args.flatMap((a) => ["--arg", a]),
     ...(o.workDir ? ["-C", o.workDir] : []),
     ...(o.sessionId ? ["--session", o.sessionId] : []),
+    ...(o.model ? ["--model", o.model] : []),
     "--permission",
     o.permissionMode,
     "--label",

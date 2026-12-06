@@ -1,7 +1,7 @@
 {
   "version": "1.0.186",
   "title": "Memento v1.0.186",
-  "release_notes": "1. 补齐 5 个内置 ACP 工具（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）在服务端设备自动路由（reconcileSessionDevice）、历史配置推断与前端项目/会话级联加载中的全链路支持\n2. 修复手动停止任务后桌面端同步被跳过的问题：Antigravity 与 WorkBuddy 中途取消的任务仍会同步项目绑定、标题与半途对话记录到桌面端\n3. 接入 Ask 会话列表的 file_synced 实时刷新（新建原生会话无需手动刷新自动出现），采集防抖提速至 800ms / 大文件 2s，并补齐 Gemini CLI $push 增量记录与 Claude Code 最新 customTitle 解析\n4. 新增 WorkBuddy 跨设备无损会话续接（workbuddy_session_sync）：跨机器自动拉取会话并改写工作目录，同时同步至目标机桌面端\n5. 实现 Memento 向本地 CLI / 桌面端的双向会话重命名同步（session_rename），覆盖 Claude Code、Codex、Antigravity 与 WorkBuddy",
+  "release_notes": "1. 彻底闭环双向会话重命名：守护进程实时监听 Codex、WorkBuddy 与 Antigravity 本地元数据改名并经 /api/ingest/sync-titles 上报，服务端将原生改名（含 Claude Code /rename）自动回写至 Memento 对话标题并实时推送前端\n2. 新增离线设备 session_rename 补偿队列：电脑离线/休眠期间在手机改名自动入队并按会话合并去重，设备 WebSocket 重连握手后立即消费写回本地\n3. 新增 WorkBuddy 长任务运行中 6 秒增量桌面同步（status=running → completed），并修补首轮手动取消任务的桌面端同步早退点\n4. 增强通用 ACP 执行器（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）：支持 session/load 失败回退 session/resume 与可见提示、自动缓存服务端模型列表供能力面板展示，以及通过 session/set_model 透传模型切换",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.186-win-x64.zip",

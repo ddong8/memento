@@ -20,12 +20,31 @@ export async function pushCommand(
   action: string,
   payload?: Record<string, unknown> | null,
 ): Promise<number> {
+  const key = CMD_KEY + deviceCollectorId;
+  // Coalesce repeated offline session_rename entries for the same (tool, session_id) so only the latest title waits.
+  if (action === "session_rename" && payload?.tool && payload?.session_id) {
+    const existing = await redis.lrange(key, 0, -1).catch(() => [] as string[]);
+    for (const raw of existing) {
+      try {
+        const parsed = JSON.parse(raw) as DeviceCommand;
+        if (
+          parsed.action === "session_rename" &&
+          parsed.payload?.tool === payload.tool &&
+          parsed.payload?.session_id === payload.session_id
+        ) {
+          await redis.lrem(key, 0, raw);
+        }
+      } catch {
+        /* ignore malformed entry */
+      }
+    }
+  }
   const cmdId = Number(await redis.incr(CMD_SEQ));
   const cmd: DeviceCommand = { id: cmdId, action, created_at: Date.now() / 1000 };
   if (payload && Object.keys(payload).length) cmd.payload = payload;
   const pipe = redis.pipeline();
-  pipe.rpush(CMD_KEY + deviceCollectorId, JSON.stringify(cmd));
-  pipe.expire(CMD_KEY + deviceCollectorId, CMD_TTL);
+  pipe.rpush(key, JSON.stringify(cmd));
+  pipe.expire(key, CMD_TTL);
   await pipe.exec();
   return cmdId;
 }

@@ -2,7 +2,7 @@
 // (server/server/services/session_timeline.py).
 import { createHash } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix } from "../cache";
@@ -704,7 +704,14 @@ export async function syncConversation(
   }
 
   if (!docId) return false;
-  if (docHash && cfg._timeline_hash === docHash && cfg._timeline_fmt === TIMELINE_FMT_VERSION) return false;
+  const docTitleClean = docTitle ? docTitle.trim() : "";
+  const validDocTitle = Boolean(docTitleClean) && !isJunkOrUuidTitle(docTitleClean, sid);
+  const prevSyncedTitle = typeof cfg._synced_doc_title === "string" ? cfg._synced_doc_title : null;
+  const nativeTitleChanged = validDocTitle && prevSyncedTitle !== null && prevSyncedTitle !== docTitleClean && docTitleClean !== conv.title;
+  const needsJunkTitleHeal = validDocTitle && (isJunkOrUuidTitle(conv.title, sid) || conv.title === "新对话");
+  if (docHash && cfg._timeline_hash === docHash && cfg._timeline_fmt === TIMELINE_FMT_VERSION && !nativeTitleChanged && !needsJunkTitleHeal) {
+    return false;
+  }
 
   const [rows, fullConvRows] = await Promise.all([
     db
@@ -722,36 +729,111 @@ export async function syncConversation(
     db.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, convId)).limit(1),
   ]);
 
-  if (!rows.length) return false;
-  const incoming = messagesToTurns(rows, docToolId);
+  if (!rows.length && !nativeTitleChanged && !needsJunkTitleHeal) return false;
   const currentTurns = Array.isArray(fullConvRows[0]?.turns) ? (fullConvRows[0]!.turns as TimelineTurn[]) : [];
-  const mergedRaw = mergeSession(currentTurns, incoming);
-  const normalized = normalizeTimeline(mergedRaw.turns);
-  const slimmed = slimOlderTurnsForStorage(normalized.turns);
-  const merged = slimmed.turns;
-  const changed = mergedRaw.changed || normalized.changed || slimmed.changed;
+  let merged = currentTurns;
+  let changed = false;
+  if (rows.length) {
+    const incoming = messagesToTurns(rows, docToolId);
+    const mergedRaw = mergeSession(currentTurns, incoming);
+    const normalized = normalizeTimeline(mergedRaw.turns);
+    const slimmed = slimOlderTurnsForStorage(normalized.turns);
+    merged = slimmed.turns;
+    changed = mergedRaw.changed || normalized.changed || slimmed.changed;
+  }
 
   const hash = docHash || createHash("sha1").update(String(rows.length)).digest("hex");
-  const nextCfg = { ...cfg, document_id: docId, _timeline_hash: hash, _timeline_fmt: TIMELINE_FMT_VERSION };
+  const nextCfg: Record<string, unknown> = {
+    ...cfg,
+    document_id: docId,
+    _timeline_hash: hash,
+    _timeline_fmt: TIMELINE_FMT_VERSION,
+    ...(validDocTitle ? { _synced_doc_title: docTitleClean } : {}),
+  };
   const patch: Partial<typeof askConversations.$inferInsert> = { config: withoutNul(nextCfg) };
+  let titleUpdated = false;
 
   if (changed) {
     patch.turns = withoutNul(merged);
     patch.messageCount = merged.length;
     patch.updatedAt = new Date().toISOString();
   }
-  if (docTitle && !isJunkOrUuidTitle(docTitle, sid) && (isJunkOrUuidTitle(conv.title, sid) || conv.title === "新对话")) {
-    patch.title = docTitle.slice(0, 500);
+  if (needsJunkTitleHeal || nativeTitleChanged) {
+    patch.title = docTitleClean.slice(0, 500);
+    patch.updatedAt = new Date().toISOString();
+    titleUpdated = true;
   }
 
   await db.update(askConversations).set(patch).where(eq(askConversations.id, convId));
-  if (changed && conv.userId) {
+  if ((changed || titleUpdated) && conv.userId) {
     if (opts.redis) {
       await cacheDeletePrefix(opts.redis, `ask_conv_list:${conv.userId}:`).catch(() => {});
     }
-    publishEvent("ask_conversation_synced", { conversation_id: convId }, conv.userId);
+    publishEvent("ask_conversation_synced", { conversation_id: convId, ...(titleUpdated ? { title: patch.title } : {}) }, conv.userId);
   }
-  return changed;
+  return changed || titleUpdated;
+}
+
+/**
+ * Propagates a native CLI / Desktop session rename into Memento's `documents` and linked `ask_conversations`
+ * (reverse half of bidirectional rename), busting caches and pushing `ask_conversation_synced` live.
+ */
+export async function syncNativeSessionTitle(
+  db: Db,
+  redis: Redis | null | undefined,
+  opts: {
+    userId: string | null;
+    machineId?: string | null;
+    toolId: string;
+    sessionId: string;
+    title: string;
+  },
+): Promise<{ docsUpdated: number; convsUpdated: number }> {
+  const sid = opts.sessionId.trim();
+  const cleanTitle = opts.title.replace(/[\r\n\t]+/g, " ").trim().slice(0, 200);
+  if (!sid || !cleanTitle || isJunkOrUuidTitle(cleanTitle, sid)) {
+    return { docsUpdated: 0, convsUpdated: 0 };
+  }
+  const nowIso = new Date().toISOString();
+  const docConds = [
+    eq(documents.toolId, opts.toolId),
+    or(sql`${documents.metadata}->>'session_id' = ${sid}`, sql`${documents.metadata}->>'cascade_id' = ${sid}`),
+  ];
+  if (opts.machineId) docConds.push(eq(documents.machineId, opts.machineId));
+  const updatedDocs = await db
+    .update(documents)
+    .set({ title: cleanTitle, updatedAt: nowIso })
+    .where(and(...docConds, sql`COALESCE(${documents.title}, '') <> ${cleanTitle}`))
+    .returning({ id: documents.id });
+
+  let convsUpdated = 0;
+  if (opts.userId) {
+    const convRows = await db
+      .select({ id: askConversations.id, title: askConversations.title, config: askConversations.config })
+      .from(askConversations)
+      .where(
+        and(
+          eq(askConversations.userId, opts.userId),
+          or(sql`${askConversations.config}->>'session_id' = ${sid}`, sql`${askConversations.config}->>'agent_session_id' = ${sid}`),
+        ),
+      )
+      .limit(20);
+    for (const conv of convRows) {
+      const cfg = { ...((conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>) };
+      if ((conv.title ?? "").trim() === cleanTitle && cfg._synced_doc_title === cleanTitle) continue;
+      cfg._synced_doc_title = cleanTitle;
+      await db
+        .update(askConversations)
+        .set({ title: cleanTitle, config: withoutNul(cfg), updatedAt: nowIso })
+        .where(eq(askConversations.id, conv.id));
+      convsUpdated++;
+      publishEvent("ask_conversation_synced", { conversation_id: conv.id, title: cleanTitle }, opts.userId);
+    }
+    if (convsUpdated > 0 && redis) {
+      await cacheDeletePrefix(redis, `ask_conv_list:${opts.userId}:`).catch(() => {});
+    }
+  }
+  return { docsUpdated: updatedDocs.length, convsUpdated };
 }
 
 export async function syncQuietly(

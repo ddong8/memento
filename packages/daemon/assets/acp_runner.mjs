@@ -4,6 +4,9 @@
 
 // packages/daemon/src/acp-runner/main.ts
 import { spawn } from "node:child_process";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
 // packages/daemon/src/acp-runner/protocol.ts
@@ -98,16 +101,69 @@ ${lines.join("\n")}
       return [];
   }
 }
+function extractAcpModels(sessionRes) {
+  const availableModels = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (idRaw, nameRaw, descRaw) => {
+    const id = str(idRaw).trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const name = str(nameRaw).trim() || id;
+    const desc = str(descRaw).trim();
+    availableModels.push({ id, name, desc });
+  };
+  const modelsObj = isObj(sessionRes.models) ? sessionRes.models : {};
+  let currentModelId = str(modelsObj.currentModelId).trim();
+  if (Array.isArray(modelsObj.availableModels)) {
+    for (const item of modelsObj.availableModels) {
+      if (!isObj(item)) continue;
+      add(item.modelId ?? item.id, item.name ?? item.label, item.description ?? item.desc);
+    }
+  }
+  const configOptions = Array.isArray(sessionRes.configOptions) ? sessionRes.configOptions.filter(isObj) : [];
+  const modelOpt = configOptions.find((c) => str(c.id) === "model");
+  if (modelOpt) {
+    if (!currentModelId) currentModelId = str(modelOpt.currentValue).trim();
+    if (Array.isArray(modelOpt.options)) {
+      for (const item of modelOpt.options) {
+        if (!isObj(item)) continue;
+        add(item.value ?? item.id, item.name ?? item.label, item.description);
+      }
+    }
+  }
+  return { availableModels, currentModelId };
+}
+function resolveAcpRequestedModel(requested, available) {
+  const req = requested.trim();
+  if (!req) return "";
+  const exact = available.find((m) => m.id === req);
+  if (exact) return exact.id;
+  const low = req.toLowerCase();
+  const ci = available.find((m) => m.id.toLowerCase() === low || m.name.toLowerCase() === low);
+  return ci ? ci.id : req;
+}
 
 // packages/daemon/src/acp-runner/main.ts
 var argv = process.argv.slice(2);
-var opts = { cmd: "", args: [], cwd: process.cwd(), session: "", permission: "full", label: "Agent", prompt: "" };
+var opts = {
+  cmd: "",
+  args: [],
+  cwd: process.cwd(),
+  session: "",
+  model: "",
+  permission: "full",
+  label: "Agent",
+  agentId: (process.env.MEMENTO_ACP_AGENT_ID || "").trim(),
+  prompt: ""
+};
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--cmd") opts.cmd = argv[++i] ?? "";
   else if (a === "--arg") opts.args.push(argv[++i] ?? "");
   else if (a === "-C") opts.cwd = argv[++i] ?? opts.cwd;
   else if (a === "--session") opts.session = argv[++i] ?? "";
+  else if (a === "--model") opts.model = argv[++i] ?? "";
+  else if (a === "--agent-id") opts.agentId = argv[++i] ?? opts.agentId;
   else if (a === "--permission") opts.permission = argv[++i] ?? "full";
   else if (a === "--label") opts.label = argv[++i] ?? opts.label;
   else if (a === "--") {
@@ -263,28 +319,99 @@ agent.on("exit", (code) => {
   });
   const caps = isObj(init.agentCapabilities) ? init.agentCapabilities : {};
   const sessionCaps = isObj(caps.sessionCapabilities) ? caps.sessionCapabilities : {};
-  if (opts.session && (caps.loadSession === true || Boolean(sessionCaps.resume))) {
-    replaying = true;
-    try {
-      if (caps.loadSession === true) {
-        await request("session/load", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
-      } else {
-        await request("session/resume", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+  let sessionRes = {};
+  let resumeFailReason = "";
+  if (opts.session) {
+    const canLoad = caps.loadSession === true;
+    const canResume = Boolean(sessionCaps.resume);
+    if (!canLoad && !canResume) {
+      resumeFailReason = `${opts.label} 当前版本未开放会话恢复能力`;
+    } else {
+      replaying = true;
+      try {
+        if (canLoad) {
+          try {
+            sessionRes = await request("session/load", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+            sessionId = opts.session;
+          } catch (loadErr) {
+            if (canResume) {
+              sessionRes = await request("session/resume", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+              sessionId = opts.session;
+            } else {
+              throw loadErr;
+            }
+          }
+        } else {
+          sessionRes = await request("session/resume", { sessionId: opts.session, cwd: opts.cwd, mcpServers: [] });
+          sessionId = opts.session;
+        }
+      } catch (e) {
+        resumeFailReason = clip(e instanceof Error ? e.message : String(e), 120) || "本机未找到该会话";
+      } finally {
+        replaying = false;
       }
-      sessionId = opts.session;
-    } catch {
-    } finally {
-      replaying = false;
     }
   }
   if (!sessionId) {
-    const created = await request("session/new", { cwd: opts.cwd, mcpServers: [] });
-    sessionId = str(created.sessionId);
+    sessionRes = await request("session/new", { cwd: opts.cwd, mcpServers: [] });
+    sessionId = str(sessionRes.sessionId);
     if (!sessionId) fail(`${opts.label} 没有返回会话编号`);
+  }
+  const { availableModels, currentModelId } = extractAcpModels(sessionRes);
+  if (opts.agentId && availableModels.length > 0) {
+    try {
+      const home = process.env.MEMENTO_HOME || process.env.HOME || process.env.USERPROFILE || homedir();
+      const safeId = opts.agentId.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const cachePath = join(home, ".memento", "acp-models", `${safeId}.json`);
+      mkdirSync(dirname(cachePath), { recursive: true });
+      const tmp = `${cachePath}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ models: availableModels, defaultModel: currentModelId, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2), "utf8");
+      renameSync(tmp, cachePath);
+    } catch {
+    }
+  }
+  let activeModel = currentModelId;
+  if (opts.model.trim()) {
+    const targetModel = resolveAcpRequestedModel(opts.model, availableModels);
+    if (targetModel && targetModel !== activeModel) {
+      let modelSetErr = "";
+      try {
+        await request("session/set_model", { sessionId, modelId: targetModel });
+        activeModel = targetModel;
+      } catch (e1) {
+        const msg1 = e1 instanceof Error ? e1.message : String(e1);
+        if (/unsupported|method not found|-32601/i.test(msg1)) {
+          try {
+            await request("session/set_config_option", { sessionId, configId: "model", value: targetModel });
+            activeModel = targetModel;
+          } catch (e2) {
+            modelSetErr = e2 instanceof Error ? e2.message : String(e2);
+          }
+        } else {
+          modelSetErr = msg1;
+        }
+      }
+      if (modelSetErr) {
+        emit({
+          kind: "text_delta",
+          text: `> ⚠️ [模型切换] ${opts.label} 未接受指定模型 \`${opts.model}\`（${clip(modelSetErr, 120)}），已继续使用默认模型${activeModel ? ` \`${activeModel}\`` : ""}。
+
+`
+        });
+      }
+    }
   }
   process.stderr.write(`session id: ${sessionId}
 `);
-  emit({ kind: "session", session_id: sessionId });
+  emit({ kind: "session", session_id: sessionId, ...activeModel ? { model: activeModel } : {} });
+  if (resumeFailReason && opts.session) {
+    emit({
+      kind: "text_delta",
+      text: `> ⚡ [会话接续] 原会话 \`${opts.session.slice(0, 8)}\` 未能直接恢复（${resumeFailReason}），已自动开启新会话 \`${sessionId.slice(0, 8)}\` 继续执行。
+
+`
+    });
+  }
   let stop = await runTurn(opts.prompt);
   while (followUps.length && stop !== "cancelled") stop = await runTurn(followUps.splice(0).join("\n\n"));
   finished = true;

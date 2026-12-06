@@ -8,6 +8,7 @@ import { getAntigravitySessionInfo, healAntigravitySession, healAllAntigravitySe
 import { findKiroDb, findOpenCodeDb, readCopilotWorkspaceCwd, readGeminiProjectRoot, readKiroSessions, readOpenCodeSessions } from "./acp-sync.js";
 import type { IngestClient, IngestDocument, UploadResult } from "./ingest.js";
 import { contentHash } from "./sanitizer.js";
+import { readAllNativeTitles, readCodexNativeTitle, readWorkbuddyNativeTitle } from "./native-titles.js";
 import { hasWorkbuddyDesktopSession, workbuddyCliDir } from "./workbuddy.js";
 
 const MAX_BATCH = 512 * 1024; // bytes per upload
@@ -503,6 +504,10 @@ export function sessionMetadata(
         }
       }
     }
+    if (toolId === "workbuddy" && sessionId) {
+      const nativeTitle = readWorkbuddyNativeTitle(sessionId, home);
+      if (nativeTitle) title = nativeTitle;
+    }
   }
 
   if (toolId === "cursor") {
@@ -631,6 +636,11 @@ export function sessionMetadata(
           (typeof spawn?.agent_role === "string" && spawn.agent_role.trim()) ||
           "";
         if (nick) subagentName = nick;
+        const codexSid = ownId || sessionId;
+        if (codexSid) {
+          const nativeTitle = readCodexNativeTitle(codexSid, home);
+          if (nativeTitle) title = nativeTitle;
+        }
       }
     } catch {
       // not JSON
@@ -729,6 +739,10 @@ export class FileWatcher {
   private readonly sqliteTargets = new Map<string, "opencode" | "kiro">();
   private readonly sqliteSynced = new Map<string, string>();
   private readonly sqliteDebounce = new Map<string, NodeJS.Timeout>();
+  private readonly nativeTitleDirs = new Set<string>();
+  private readonly nativeTitles = new Map<string, string>();
+  private nativeTitlesInitialized = false;
+  private nativeTitleTimer: NodeJS.Timeout | undefined;
   private rescan: NodeJS.Timeout | undefined;
   private saveOffsetsTimer: NodeJS.Timeout | undefined;
   private targets = new Map<string, string>();
@@ -736,6 +750,7 @@ export class FileWatcher {
   private disposed = false;
   private readonly offsetsPath: string;
   private readonly mtimesPath: string;
+  private readonly nativeTitlesPath: string;
   private mtimesDirty = false;
   private flushing: Promise<void> = Promise.resolve();
   private markStarted: () => void = () => {};
@@ -750,6 +765,7 @@ export class FileWatcher {
   ) {
     this.offsetsPath = join(home, ".memento", "offsets.json");
     this.mtimesPath = join(home, ".memento", "synced-mtimes.json");
+    this.nativeTitlesPath = join(home, ".memento", "native-titles.json");
   }
 
   async start(tools: Record<string, DiscoveredTool>): Promise<void> {
@@ -776,6 +792,8 @@ export class FileWatcher {
       void this.scan(dir, toolId);
     }
     this.ensureSqliteAcpWatchers();
+    this.ensureNativeTitleWatchers();
+    void this.syncNativeTitles().catch(() => {});
     void healAllAntigravitySessions().catch(() => {});
     // Catch anything missed while offline or during a watcher hiccup, plus newly created tool dirs.
     this.rescan = setInterval(() => {
@@ -789,6 +807,8 @@ export class FileWatcher {
       for (const [dir, toolId] of this.targets) void this.scan(dir, toolId);
       this.ensureSqliteAcpWatchers();
       for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath);
+      this.ensureNativeTitleWatchers();
+      void this.syncNativeTitles().catch(() => {});
       void healAllAntigravitySessions().catch(() => {});
     }, RESCAN_MS);
     this.rescan.unref?.();
@@ -905,6 +925,7 @@ export class FileWatcher {
     }
     for (const t of this.debounce.values()) clearTimeout(t);
     for (const t of this.sqliteDebounce.values()) clearTimeout(t);
+    if (this.nativeTitleTimer) clearTimeout(this.nativeTitleTimer);
     for (const w of this.watchers) w.close();
     this.queue.length = 0;
     this.urgent.length = 0;
@@ -1002,6 +1023,107 @@ export class FileWatcher {
       }
     }
     return uploaded;
+  }
+
+  private scheduleNativeTitleSync(): void {
+    if (this.disposed) return;
+    if (this.nativeTitleTimer) clearTimeout(this.nativeTitleTimer);
+    this.nativeTitleTimer = setTimeout(() => {
+      this.nativeTitleTimer = undefined;
+      void this.syncNativeTitles().catch(() => {});
+    }, DEBOUNCE_MS);
+    this.nativeTitleTimer.unref?.();
+  }
+
+  /** Watches native metadata stores (Codex, WorkBuddy, Antigravity) so out-of-band Desktop renames sync in real time. */
+  private ensureNativeTitleWatchers(): void {
+    const specs: Array<{ dir: string; match: (name: string) => boolean }> = [
+      {
+        dir: join(this.home, ".codex"),
+        match: (n) => n === "session_index.jsonl" || /^state_\d+\.sqlite(?:-wal|-shm)?$/.test(n),
+      },
+      {
+        dir: join(this.home, ".workbuddy"),
+        match: (n) => /^workbuddy\.db(?:-wal|-shm)?$/.test(n),
+      },
+      {
+        dir: join(this.home, ".gemini", "antigravity"),
+        match: (n) => /^conversation_summaries\.db(?:-wal|-shm)?$/.test(n),
+      },
+      {
+        dir: join(this.home, ".gemini", "antigravity-cli"),
+        match: (n) => /^conversation_summaries\.db(?:-wal|-shm)?$/.test(n),
+      },
+    ];
+    for (const spec of specs) {
+      if (this.nativeTitleDirs.has(spec.dir) || !existsSync(spec.dir)) continue;
+      this.nativeTitleDirs.add(spec.dir);
+      try {
+        const w = watch(spec.dir, { persistent: false }, (_event, file) => {
+          if (this.disposed || !file) return;
+          if (!spec.match(file.toString())) return;
+          this.scheduleNativeTitleSync();
+        });
+        w.on("error", (e) => this.log(`Watch error on ${spec.dir}: ${e.message}`));
+        this.watchers.push(w);
+      } catch (e) {
+        this.log(`Failed to watch native titles in ${spec.dir}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+  }
+
+  /** Diffs Codex / WorkBuddy / Antigravity native session titles against the persisted baseline and pushes changes. */
+  async syncNativeTitles(opts?: { initialPush?: boolean }): Promise<number> {
+    if (this.disposed) return 0;
+    const all = readAllNativeTitles(this.home);
+    if (!this.nativeTitlesInitialized) {
+      this.nativeTitlesInitialized = true;
+      let loaded = false;
+      try {
+        const raw = JSON.parse(await readFile(this.nativeTitlesPath, "utf8")) as Record<string, unknown>;
+        for (const [k, v] of Object.entries(raw)) {
+          if (typeof v === "string") this.nativeTitles.set(k, v);
+        }
+        loaded = true;
+      } catch {
+        // first run on this machine: seed baseline unless initialPush is explicitly requested
+      }
+      if (!loaded && !opts?.initialPush) {
+        for (const item of all) {
+          this.nativeTitles.set(`${item.tool}:${item.session_id}`, item.title);
+        }
+        await this.persistNativeTitles();
+        return 0;
+      }
+    }
+
+    const changed: typeof all = [];
+    for (const item of all) {
+      const key = `${item.tool}:${item.session_id}`;
+      if (this.nativeTitles.get(key) !== item.title) {
+        changed.push(item);
+      }
+    }
+    if (!changed.length) return 0;
+
+    const ok = await this.ingest.syncSessionTitles(changed);
+    if (!ok) return 0;
+    for (const item of changed) {
+      this.nativeTitles.set(`${item.tool}:${item.session_id}`, item.title);
+    }
+    await this.persistNativeTitles();
+    return changed.length;
+  }
+
+  private async persistNativeTitles(): Promise<void> {
+    try {
+      await mkdir(dirname(this.nativeTitlesPath), { recursive: true });
+      const tmp = `${this.nativeTitlesPath}.tmp`;
+      await writeFile(tmp, JSON.stringify(Object.fromEntries(this.nativeTitles)), "utf8");
+      await rename(tmp, this.nativeTitlesPath);
+    } catch {
+      // non-fatal
+    }
   }
 
   private watchDir(dir: string, toolId: string): void {

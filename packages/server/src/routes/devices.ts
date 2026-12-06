@@ -56,7 +56,7 @@ import { wsManager } from "../services/ws-manager";
 const localCommandQueue = new Map<string, DeviceCommand[]>();
 let localCmdCounter = 0;
 
-async function enqueueCommand(deviceCollectorId: string, action: string, payload?: Record<string, unknown> | null): Promise<number> {
+export async function enqueueCommand(deviceCollectorId: string, action: string, payload?: Record<string, unknown> | null): Promise<number> {
   const r = cluster.redis;
   if (r) {
     try {
@@ -67,7 +67,12 @@ async function enqueueCommand(deviceCollectorId: string, action: string, payload
   }
   localCmdCounter += 1;
   const cmd: DeviceCommand = { id: localCmdCounter, action, created_at: Date.now() / 1000, ...(payload ? { payload } : {}) };
-  const list = localCommandQueue.get(deviceCollectorId) ?? [];
+  let list = localCommandQueue.get(deviceCollectorId) ?? [];
+  if (action === "session_rename" && payload?.tool && payload?.session_id) {
+    list = list.filter(
+      (c) => !(c.action === "session_rename" && c.payload?.tool === payload.tool && c.payload?.session_id === payload.session_id),
+    );
+  }
   list.push(cmd);
   localCommandQueue.set(deviceCollectorId, list);
   return localCmdCounter;

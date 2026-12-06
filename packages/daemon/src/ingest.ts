@@ -310,6 +310,23 @@ export class IngestClient {
     }
   }
 
+  /** Pushes out-of-band native session renames (Codex / WorkBuddy / Antigravity) to the server. */
+  async syncSessionTitles(items: { tool: string; session_id: string; title: string }[]): Promise<boolean> {
+    if (!items.length) return true;
+    try {
+      for (let i = 0; i < items.length; i += 100) {
+        const res = await this.request("/api/ingest/sync-titles", {
+          method: "POST",
+          body: { items: items.slice(i, i + 100) },
+        });
+        if (!res.ok) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** The published profile block and the tools this device carries it in; null when unreachable. */
   async fetchProfileInjection(): Promise<{
     version?: number | null;

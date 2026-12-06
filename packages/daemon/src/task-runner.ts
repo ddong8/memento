@@ -776,6 +776,8 @@ export class TaskRunner {
     let acpExe: string | undefined;
     /** Set when a WorkBuddy ≥ 5.8 task runs on memento's managed gateway (used to mirror its session back to Desktop). */
     let workbuddyManagedCwd: string | undefined;
+    let wbLiveSyncTimer: NodeJS.Timeout | undefined;
+    let wbLiveSyncInFlight = false;
 
     const binary = (text("binary") || "claude").toLowerCase();
     let prompt = text("prompt");
@@ -1007,7 +1009,8 @@ export class TaskRunner {
         const runner = await acpRunnerScript();
         exe = process.execPath;
         env0.ELECTRON_RUN_AS_NODE = "1";
-        args = acpRunnerArgs({ runner, agent: acp, agentExe, workDir, sessionId, permissionMode, prompt: sysAppend ? `${sysAppend}\n\n${prompt}` : prompt });
+        env0.MEMENTO_ACP_AGENT_ID = acp.id;
+        args = acpRunnerArgs({ runner, agent: acp, agentExe, workDir, sessionId, model, permissionMode, prompt: sysAppend ? `${sysAppend}\n\n${prompt}` : prompt });
         parser = new UniversalStreamParser({ sessionFromStdout: false });
         this.runnerTasks.add(taskId);
       } else if (binary.includes("codex")) {
@@ -1226,8 +1229,78 @@ export class TaskRunner {
         );
       };
 
+      const syncLocalDesktopFinal = async (wasCancelled: boolean, finalExitCode: number, resolvedSid?: string | null) => {
+        if (wbLiveSyncTimer) {
+          clearInterval(wbLiveSyncTimer);
+          wbLiveSyncTimer = undefined;
+        }
+        // Keep Google agy CLI's local conversation title & Desktop project aligned with Memento (R-TITLE-CONSISTENT, R-BIDIRECTIONAL-SYNC),
+        // even when the user stopped a turn mid-flight so the partial session still binds to the right Desktop project.
+        const finalAgySid =
+          officialAgy && (finalExitCode === 0 || wasCancelled)
+            ? (cleanSessionId(parser?.sessionId) ?? (resolvedSid ? cleanSessionId(resolvedSid) : undefined))
+            : undefined;
+        if (finalAgySid) {
+          const desiredTitle = text("title").trim() || extractUserTitleFromText(text("user_question") || prompt);
+          if (desiredTitle) {
+            try {
+              updateAntigravitySessionTitle(finalAgySid, desiredTitle);
+            } catch {
+              // non-critical title sync
+            }
+          }
+          if (agyAcp?.appDataDir === "antigravity" && workDir) {
+            try {
+              const projectId = resolveAntigravityDesktopProjectId(workDir);
+              if (projectId) bindAntigravitySessionProject(finalAgySid, projectId, "antigravity");
+            } catch {
+              // non-critical Desktop project binding
+            }
+          }
+        }
+        const wbSid = resolvedSid ?? cleanSessionId(parser?.sessionId) ?? (sessionId || null);
+        if (workbuddyManagedCwd && wbSid) {
+          const wbTitle = text("title").trim() || extractUserTitleFromText(text("user_question") || prompt);
+          await syncWorkbuddySessionToDesktop(wbSid, {
+            cwd: workDir,
+            gatewayCwd: workbuddyManagedCwd,
+            title: wbTitle,
+            status: "completed",
+          })
+            .then((r) => {
+              if (r.synced) this.log(`Synced WorkBuddy session ${wbSid} to Desktop${r.dbUpdated ? " (+db)" : ""}`);
+            })
+            .catch((e) => this.log(`WorkBuddy Desktop sync skipped for ${wbSid}: ${e instanceof Error ? e.message : e}`));
+        }
+      };
+
+      // During long-running WorkBuddy managed gateway tasks, incrementally mirror the active transcript into
+      // WorkBuddy Desktop every 6s so the user can watch progress live on the desktop app too.
+      if (workbuddyManagedCwd) {
+        const wbTitle = text("title").trim() || extractUserTitleFromText(text("user_question") || prompt);
+        const managedCwd = workbuddyManagedCwd;
+        wbLiveSyncTimer = setInterval(() => {
+          if (wbLiveSyncInFlight || this.cancelledTasks.has(taskId)) return;
+          const liveSid = cleanSessionId(parser?.sessionId) ?? (sessionId || null);
+          if (!liveSid) return;
+          wbLiveSyncInFlight = true;
+          void syncWorkbuddySessionToDesktop(liveSid, {
+            cwd: workDir,
+            gatewayCwd: managedCwd,
+            title: wbTitle,
+            status: "running",
+          })
+            .catch(() => {})
+            .finally(() => {
+              wbLiveSyncInFlight = false;
+            });
+        }, 6_000);
+        wbLiveSyncTimer.unref?.();
+      }
+
       let exitCode = await run({ args, parser, stdinPrompt, consoleEncoding });
       if (this.cancelledTasks.has(taskId)) {
+        await syncLocalDesktopFinal(true, exitCode);
         this.log(`Task ${taskId} was cancelled by user; skipping retries`);
         return;
       }
@@ -1511,41 +1584,7 @@ export class TaskRunner {
 
       const wasCancelled = this.cancelledTasks.has(taskId);
       const finalSessionId = cleanSessionId(parser?.sessionId) ?? sid ?? (sessionFailedFinal ? null : (sessionId || null));
-
-      // Keep Google agy CLI's local conversation title & Desktop project aligned with Memento (R-TITLE-CONSISTENT, R-BIDIRECTIONAL-SYNC),
-      // even when the user stopped a turn mid-flight so the partial session still binds to the right Desktop project.
-      const finalAgySid = officialAgy && (effectiveExitCode === 0 || wasCancelled) ? (cleanSessionId(parser?.sessionId) ?? sid) : undefined;
-      if (finalAgySid) {
-        const desiredTitle = text("title").trim() || extractUserTitleFromText(text("user_question") || prompt);
-        if (desiredTitle) {
-          try {
-            updateAntigravitySessionTitle(finalAgySid, desiredTitle);
-          } catch {
-            // non-critical title sync
-          }
-        }
-        if (agyAcp?.appDataDir === "antigravity" && workDir) {
-          try {
-            const projectId = resolveAntigravityDesktopProjectId(workDir);
-            if (projectId) bindAntigravitySessionProject(finalAgySid, projectId, "antigravity");
-          } catch {
-            // non-critical Desktop project binding
-          }
-        }
-      }
-
-      if (workbuddyManagedCwd && finalSessionId) {
-        const wbTitle = text("title").trim() || extractUserTitleFromText(text("user_question") || prompt);
-        await syncWorkbuddySessionToDesktop(finalSessionId, {
-          cwd: workDir,
-          gatewayCwd: workbuddyManagedCwd,
-          title: wbTitle,
-        })
-          .then((r) => {
-            if (r.synced) this.log(`Synced WorkBuddy session ${finalSessionId} to Desktop${r.dbUpdated ? " (+db)" : ""}`);
-          })
-          .catch((e) => this.log(`WorkBuddy Desktop sync skipped for ${finalSessionId}: ${e instanceof Error ? e.message : e}`));
-      }
+      await syncLocalDesktopFinal(wasCancelled, effectiveExitCode, finalSessionId);
 
       if (wasCancelled) {
         this.log(`Task ${taskId} was cancelled by user; skipping final task_finished overwrite`);
@@ -1597,6 +1636,10 @@ export class TaskRunner {
       this.answerers.delete(taskId);
       this.runnerTasks.delete(taskId);
       this.noSteerTasks.delete(taskId);
+      if (wbLiveSyncTimer) {
+        clearInterval(wbLiveSyncTimer);
+        wbLiveSyncTimer = undefined;
+      }
       this.steerInputs.get(taskId)?.end();
       this.steerInputs.delete(taskId);
       this.running.delete(taskId);

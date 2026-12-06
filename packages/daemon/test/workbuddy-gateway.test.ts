@@ -980,7 +980,7 @@ describe("WorkBuddy gateways per task directory", () => {
     expect(hasWorkbuddyDesktopSession(newSid, home)).toBe(false);
     expect(isWatchedFile(join(cliProjDir, `${newSid}.jsonl`), "workbuddy", home)).toBe(true);
 
-    const res2 = await syncWorkbuddySessionToDesktop(newSid, { cwd: projDir, gatewayCwd: projDir, title: "新建的 Memento 对话", home });
+    const res2 = await syncWorkbuddySessionToDesktop(newSid, { cwd: projDir, gatewayCwd: projDir, title: "新建的 Memento 对话", home, status: "running" });
     expect(res2.synced).toBe(true);
     expect(existsSync(join(desktopProjDir, `${newSid}.jsonl`))).toBe(true);
     // After sync, watcher skips the shadowed managed-gateway copy and watches only Desktop's canonical copy.
@@ -990,11 +990,24 @@ describe("WorkBuddy gateways per task directory", () => {
 
     if (sqliteMod?.DatabaseSync) {
       const db = new sqliteMod.DatabaseSync(dbPath);
+      const runningRow = db.prepare("SELECT status FROM sessions WHERE id = ?").get(newSid);
+      expect(runningRow?.status).toBe("running");
+      db.close();
+    }
+    // Unchanged in-progress tick skips redundant work
+    const resNoop = await syncWorkbuddySessionToDesktop(newSid, { cwd: projDir, gatewayCwd: projDir, title: "新建的 Memento 对话", home, status: "running" });
+    expect(resNoop.synced).toBe(false);
+    // Completing flips status back to 'completed'
+    const resDone = await syncWorkbuddySessionToDesktop(newSid, { cwd: projDir, gatewayCwd: projDir, title: "新建的 Memento 对话", home, status: "completed" });
+    expect(resDone.synced).toBe(true);
+
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(dbPath);
       const updated = db.prepare("SELECT title, updated_at FROM sessions WHERE id = ?").get(desktopSid);
       expect(updated?.title).toBe("桌面端原会话"); // preserves existing Desktop title
       expect(Number(updated?.updated_at)).toBeGreaterThan(1000);
-      const inserted = db.prepare("SELECT cwd, user_id, title, transport FROM sessions WHERE id = ?").get(newSid);
-      expect(inserted).toMatchObject({ cwd: projDir, user_id: "user-wb-1", title: "新建的 Memento 对话", transport: "local" });
+      const inserted = db.prepare("SELECT cwd, user_id, title, status, transport FROM sessions WHERE id = ?").get(newSid);
+      expect(inserted).toMatchObject({ cwd: projDir, user_id: "user-wb-1", title: "新建的 Memento 对话", status: "completed", transport: "local" });
       const ws = db.prepare("SELECT path FROM workspaces WHERE path = ?").get(projDir);
       expect(ws?.path).toBe(projDir);
       db.close();

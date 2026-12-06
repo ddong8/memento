@@ -6,6 +6,7 @@ import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Redis } from "ioredis";
 
+import { cacheDeletePrefix } from "../cache";
 import { verifyCollectorToken } from "../auth/current-user";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
@@ -23,6 +24,7 @@ import {
   prettifyProjectName,
 } from "../services/ingest-service";
 import { droppedSlice, ProjectExcluded } from "../services/project-exclusion";
+import { syncNativeSessionTitle } from "../services/session-timeline";
 
 export const ingestRoutes = new Hono<AppEnv>();
 
@@ -430,6 +432,44 @@ ingestRoutes.post("/device-log", async (c) => {
   const lines = cleanLogLines(body.lines);
   await storeDeviceLog(c.var.deps, String(machine.id), lines);
   return c.json({ status: "ok", lines: lines.length });
+});
+
+// Out-of-band native session renames from Codex / WorkBuddy / Antigravity metadata stores
+ingestRoutes.post("/sync-titles", async (c) => {
+  const user = await verifyCollectorToken(c);
+  const { db, redis } = c.var.deps;
+  const deviceId = c.req.header("x-device-id") ?? "unknown";
+  const deviceName = c.req.header("x-device-name") ?? "unknown";
+  const devicePlatform = c.req.header("x-device-platform") ?? "unknown";
+  const body = await parseJsonObject(c);
+  const rawItems = Array.isArray(body.items) ? body.items.slice(0, 200) : [];
+  const machine = await ensureDevice(db, deviceId, deviceName, devicePlatform, user.id);
+  let docsUpdated = 0;
+  let convsUpdated = 0;
+  const r = redis();
+  for (const item of rawItems) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const toolId = typeof rec.tool === "string" ? rec.tool.trim().toLowerCase() : "";
+    const sessionId = typeof rec.session_id === "string" ? rec.session_id.trim() : "";
+    const title = typeof rec.title === "string" ? rec.title.trim() : "";
+    if (!toolId || !sessionId || !title) continue;
+    const res = await syncNativeSessionTitle(db, r, {
+      userId: user.id,
+      machineId: machine.id,
+      toolId,
+      sessionId,
+      title,
+    });
+    docsUpdated += res.docsUpdated;
+    convsUpdated += res.convsUpdated;
+  }
+  if (docsUpdated > 0 && user.id) {
+    await cacheDeletePrefix(r, `project:conv:${user.id}:`).catch(() => {});
+    await cacheDeletePrefix(r, `project:conv:v2:${user.id}:`).catch(() => {});
+    await cacheDeletePrefix(r, `project:conv:v3:${user.id}:`).catch(() => {});
+  }
+  return c.json({ ok: true, docs_updated: docsUpdated, convs_updated: convsUpdated });
 });
 
 ingestRoutes.get("/lan-hello", (c) => {

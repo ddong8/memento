@@ -189,3 +189,57 @@ export function updateToEvents(update: Json, state: UpdateState): Json[] {
       return [];
   }
 }
+
+export interface AcpDiscoveredModel {
+  id: string;
+  name: string;
+  desc: string;
+}
+
+/** Extracts advertised models and current model ID from an ACP `session/new` / `session/load` / `session/resume` response. */
+export function extractAcpModels(sessionRes: Json): { availableModels: AcpDiscoveredModel[]; currentModelId: string } {
+  const availableModels: AcpDiscoveredModel[] = [];
+  const seen = new Set<string>();
+  const add = (idRaw: unknown, nameRaw: unknown, descRaw?: unknown) => {
+    const id = str(idRaw).trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const name = str(nameRaw).trim() || id;
+    const desc = str(descRaw).trim();
+    availableModels.push({ id, name, desc });
+  };
+
+  const modelsObj = isObj(sessionRes.models) ? sessionRes.models : {};
+  let currentModelId = str(modelsObj.currentModelId).trim();
+  if (Array.isArray(modelsObj.availableModels)) {
+    for (const item of modelsObj.availableModels) {
+      if (!isObj(item)) continue;
+      add(item.modelId ?? item.id, item.name ?? item.label, item.description ?? item.desc);
+    }
+  }
+
+  const configOptions = Array.isArray(sessionRes.configOptions) ? sessionRes.configOptions.filter(isObj) : [];
+  const modelOpt = configOptions.find((c) => str(c.id) === "model");
+  if (modelOpt) {
+    if (!currentModelId) currentModelId = str(modelOpt.currentValue).trim();
+    if (Array.isArray(modelOpt.options)) {
+      for (const item of modelOpt.options) {
+        if (!isObj(item)) continue;
+        add(item.value ?? item.id, item.name ?? item.label, item.description);
+      }
+    }
+  }
+
+  return { availableModels, currentModelId };
+}
+
+/** Matches a requested model name/id against the agent's advertised ACP model list (falls back to raw requested ID). */
+export function resolveAcpRequestedModel(requested: string, available: readonly { id: string; name: string }[]): string {
+  const req = requested.trim();
+  if (!req) return "";
+  const exact = available.find((m) => m.id === req);
+  if (exact) return exact.id;
+  const low = req.toLowerCase();
+  const ci = available.find((m) => m.id.toLowerCase() === low || m.name.toLowerCase() === low);
+  return ci ? ci.id : req;
+}

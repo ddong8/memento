@@ -13,6 +13,7 @@ import {
 import { directAgentStream, nextSession } from "../src/services/ask-stream";
 import * as askStream from "../src/services/ask-stream";
 import * as deviceDispatch from "../src/services/device-dispatch";
+import { syncConversation, syncNativeSessionTitle } from "../src/services/session-timeline";
 import {
   clearDeviceReportsForTests,
   getDeviceEnvironmentSummary,
@@ -667,5 +668,80 @@ describe.skipIf(!TEST_DB)("ask precheck, routes, cascade, resume/compact, and en
       session_id: sid,
       title: "双向同步新标题",
     });
+
+    // Offline device fallback: when wsManager.sendJson returns false, enqueue & coalesce session_rename for /api/devices/commands
+    sendSpy.mockResolvedValue(false);
+    const resOffline1 = await ctx.app.request(`/api/ask/conversations/${convId}`, {
+      method: "PATCH",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ title: "离线第一次改名" }),
+    });
+    expect(resOffline1.status).toBe(200);
+    const resOffline2 = await ctx.app.request(`/api/ask/conversations/${convId}`, {
+      method: "PATCH",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ title: "离线最终改名" }),
+    });
+    expect(resOffline2.status).toBe(200);
+
+    const cmdsRes = await ctx.app.request("/api/devices/commands", { headers: { "x-device-id": "tok-mini" } });
+    expect(cmdsRes.status).toBe(200);
+    const cmds = (await cmdsRes.json()) as Array<{ action: string; payload?: Record<string, unknown> }>;
+    const renames = cmds.filter((c) => c.action === "session_rename" && c.payload?.session_id === sid);
+    expect(renames).toHaveLength(1);
+    expect(renames[0]!.payload).toEqual({ tool: "codex", session_id: sid, title: "离线最终改名" });
+  });
+
+  it("reverse native rename propagates from syncNativeSessionTitle and syncConversation to ask_conversations.title", async () => {
+    await ctx.db.insert(tools).values({ id: "codex", displayName: "Codex", totalFiles: 0, totalSizeBytes: 0 }).onConflictDoNothing();
+    const sid = crypto.randomUUID();
+    const docId = crypto.randomUUID();
+    const convId = crypto.randomUUID();
+    await ctx.db.insert(documents).values({
+      id: docId,
+      machineId: macId,
+      toolId: "codex",
+      category: "conversation",
+      relativePath: `sessions/2026/12/06/rollout-${sid}.jsonl`,
+      title: "原生初始标题",
+      contentType: "jsonl",
+      contentHash: "hash-1",
+      fileSizeBytes: 10,
+      metadata: { session_id: sid },
+      visibility: "private",
+      needsReview: false,
+      embeddingStatus: "pending",
+      embeddingAttempts: 0,
+      knowledgeStatus: "pending",
+      knowledgeAttempts: 0,
+    });
+    await ctx.db.insert(askConversations).values({
+      id: convId,
+      userId: user.id,
+      title: "已有正常标题",
+      deviceId: "tok-mini",
+      config: { execution_mode: "codex", session_id: sid, document_id: docId, _timeline_hash: "hash-1", _timeline_fmt: 7, _synced_doc_title: "原生初始标题" },
+      turns: [],
+    });
+
+    // 1) Out-of-band native Desktop rename via syncNativeSessionTitle (POST /api/ingest/sync-titles backend)
+    const r1 = await syncNativeSessionTitle(ctx.db, null, {
+      userId: user.id,
+      machineId: macId,
+      toolId: "codex",
+      sessionId: sid,
+      title: "桌面端改的新名字",
+    });
+    expect(r1).toEqual({ docsUpdated: 1, convsUpdated: 1 });
+    const [c1] = await ctx.db.select({ title: askConversations.title, config: askConversations.config }).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+    expect(c1?.title).toBe("桌面端改的新名字");
+    expect((c1?.config as Record<string, unknown>)?._synced_doc_title).toBe("桌面端改的新名字");
+
+    // 2) File-based native rename (e.g. Claude Code /rename updating documents.title) synced by syncConversation even if hash unchanged
+    await ctx.db.update(documents).set({ title: "CLI 二次改名" }).where(eq(documents.id, docId));
+    const changed = await syncConversation(ctx.db, convId, { docId, sessionId: sid });
+    expect(changed).toBe(true);
+    const [c2] = await ctx.db.select({ title: askConversations.title }).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+    expect(c2?.title).toBe("CLI 二次改名");
   });
 });

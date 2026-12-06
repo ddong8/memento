@@ -882,7 +882,7 @@ export async function adoptWorkbuddySession(sessionId: string, cwd: string, home
  */
 export async function syncWorkbuddySessionToDesktop(
   sessionId: string,
-  opts: { cwd?: string; gatewayCwd?: string; title?: string; home?: string } = {},
+  opts: { cwd?: string; gatewayCwd?: string; title?: string; home?: string; status?: "running" | "completed" } = {},
 ): Promise<{ synced: boolean; targetPath?: string; dbUpdated?: boolean }> {
   if (!/^[\w-]+$/.test(sessionId)) return { synced: false };
   const home = opts.home ?? homeDir();
@@ -959,6 +959,7 @@ export async function syncWorkbuddySessionToDesktop(
 
   // Upsert metadata in `~/.workbuddy/workbuddy.db` so WorkBuddy Desktop sidebar shows the session immediately.
   let dbUpdated = false;
+  const dbStatus = opts.status === "running" ? "running" : "completed";
   if (existsSync(dbPath)) {
     const db = openSqlite(dbPath, false);
     if (db) {
@@ -967,20 +968,30 @@ export async function syncWorkbuddySessionToDesktop(
         if (hasSessions) {
           const now = Date.now();
           const cleanTitle = (opts.title ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 120);
-          const existing = db.prepare("SELECT id, title FROM sessions WHERE id = ? LIMIT 1").get(sessionId);
+          const existing = db.prepare("SELECT id, title, status FROM sessions WHERE id = ? LIMIT 1").get(sessionId);
           if (existing) {
             const existingTitle = typeof existing.title === "string" ? existing.title.trim() : "";
-            if (!existingTitle && cleanTitle) {
-              db.prepare("UPDATE sessions SET updated_at = ?, last_activity_at = ?, status = 'completed', title = ? WHERE id = ?").run(
+            const existingStatus = typeof existing.status === "string" ? existing.status.trim() : "";
+            if (!copied && existingStatus === dbStatus && (existingTitle || !cleanTitle)) {
+              // Nothing changed during an in-progress live sync tick: avoid redundant SQLite writes.
+            } else if (!existingTitle && cleanTitle) {
+              db.prepare("UPDATE sessions SET updated_at = ?, last_activity_at = ?, status = ?, title = ? WHERE id = ?").run(
                 now,
                 now,
+                dbStatus,
                 cleanTitle,
                 sessionId,
               );
+              dbUpdated = true;
             } else {
-              db.prepare("UPDATE sessions SET updated_at = ?, last_activity_at = ?, status = 'completed' WHERE id = ?").run(now, now, sessionId);
+              db.prepare("UPDATE sessions SET updated_at = ?, last_activity_at = ?, status = ? WHERE id = ?").run(
+                now,
+                now,
+                dbStatus,
+                sessionId,
+              );
+              dbUpdated = true;
             }
-            dbUpdated = true;
           } else {
             const userRow = db
               .prepare("SELECT user_id FROM sessions WHERE user_id IS NOT NULL AND user_id != '' ORDER BY updated_at DESC LIMIT 1")
@@ -994,7 +1005,7 @@ export async function syncWorkbuddySessionToDesktop(
                 cwd: desktopCwd || home,
                 user_id: userId,
                 title: cleanTitle || "Memento 会话",
-                status: "completed",
+                status: dbStatus,
                 created_at: now,
                 updated_at: now,
                 last_activity_at: now,

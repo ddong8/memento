@@ -1,5 +1,6 @@
 import { loadPty } from "./terminal.js";
 import { allAcpAgents } from "./acp-runner/protocol.js";
+import { readCachedAcpModels } from "./acp.js";
 import { loadConfig } from "./config.js";
 import { createReadStream, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -783,13 +784,18 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
   const acpFound = await Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins)] as const));
   for (const [a, path] of acpFound) {
     if (!path) continue;
+    const cached = readCachedAcpModels(a.id, home);
+    const models = [
+      { id: "", name: `默认模型（跟随 ${a.label} 配置）`, desc: "" },
+      ...(cached?.models ?? []),
+    ];
     caps[a.id] = {
       tool: a.id,
       label: a.label,
       protocol: "acp",
       path,
-      models: [{ id: "", name: `默认模型（跟随 ${a.label} 配置）`, desc: "" }],
-      default_model: "",
+      models,
+      default_model: cached?.defaultModel ?? "",
       supports_effort: false,
       effort_options: [],
     };

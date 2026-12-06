@@ -1,19 +1,49 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { acpRunnerArgs } from "../src/acp.js";
-import { ACP_AGENTS, acpAgent, autoPermissionOption, chosenPermissionOption, updateToEvents } from "../src/acp-runner/protocol.js";
+import { acpRunnerArgs, readCachedAcpModels } from "../src/acp.js";
+import {
+  ACP_AGENTS,
+  acpAgent,
+  autoPermissionOption,
+  chosenPermissionOption,
+  extractAcpModels,
+  resolveAcpRequestedModel,
+  updateToEvents,
+} from "../src/acp-runner/protocol.js";
 
 const RUNNER = fileURLToPath(new URL("../assets/acp_runner.mjs", import.meta.url));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-acp-agent.mjs", import.meta.url));
 
 /** Runs the bundled runner against the fake agent; answers approval cards with `answer`. */
-function run(opts: { permission: string; session?: string; answer?: string }) {
+function run(opts: { permission: string; session?: string; model?: string; answer?: string; env?: NodeJS.ProcessEnv }) {
   return new Promise<{ code: number | null; events: Record<string, unknown>[] }>((resolve) => {
-    const p = spawn(process.execPath, [RUNNER, "--cmd", process.execPath, "--arg", FAKE, "-C", "/tmp", "--permission", opts.permission, "--label", "Fake",
-      ...(opts.session ? ["--session", opts.session] : []), "--", "跑测试"], { stdio: ["pipe", "pipe", "pipe"] });
+    const p = spawn(
+      process.execPath,
+      [
+        RUNNER,
+        "--cmd",
+        process.execPath,
+        "--arg",
+        FAKE,
+        "-C",
+        "/tmp",
+        "--permission",
+        opts.permission,
+        "--label",
+        "Fake",
+        ...(opts.session ? ["--session", opts.session] : []),
+        ...(opts.model ? ["--model", opts.model] : []),
+        "--",
+        "跑测试",
+      ],
+      { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...opts.env } },
+    );
     const events: Record<string, unknown>[] = [];
     createInterface({ input: p.stdout }).on("line", (line) => {
       const ev = (JSON.parse(line) as { event: Record<string, unknown> }).event;
@@ -48,6 +78,32 @@ describe("generic ACP runner", () => {
     expect(events[0]).toEqual({ kind: "session", session_id: "s-old" });
     expect(events).not.toContainEqual({ kind: "text_delta", text: "（旧历史）" });
   }, 20_000);
+
+  it("reports visible fallback notice when session/load fails, caches advertised models, and applies session/set_model", async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "memento-acp-models-"));
+    try {
+      const { code, events } = await run({
+        permission: "full",
+        session: "s-missing",
+        model: "m-fast",
+        env: { MEMENTO_HOME: fakeHome, MEMENTO_ACP_AGENT_ID: "cursor", FAKE_ACP_MODELS: "1" },
+      });
+      expect(code).toBe(0);
+      expect(events[0]).toEqual({ kind: "session", session_id: "s-new", model: "m-fast" });
+      expect(events.some((e) => e.kind === "text_delta" && String(e.text).includes("[会话接续]") && String(e.text).includes("session not found"))).toBe(true);
+
+      const cached = readCachedAcpModels("cursor", fakeHome);
+      expect(cached).toEqual({
+        defaultModel: "m-default",
+        models: [
+          { id: "m-default", name: "Default Model", desc: "default" },
+          { id: "m-fast", name: "Fast Model", desc: "fast" },
+        ],
+      });
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
 
 describe("ACP protocol pieces", () => {
@@ -81,5 +137,24 @@ describe("ACP protocol pieces", () => {
     expect(updateToEvents({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "想一下" } }, st)).toEqual([{ kind: "thinking", text: "想一下" }]);
     expect(updateToEvents({ sessionUpdate: "plan", entries: [{ content: "写测试", status: "completed" }, { content: "改代码", status: "pending" }] }, st)[0]!.text).toContain("☑ 写测试");
     expect(updateToEvents({ sessionUpdate: "available_commands_update" }, st)).toEqual([]);
+  });
+
+  it("extracts ACP model lists and resolves requested model names", () => {
+    const parsed = extractAcpModels({
+      models: {
+        currentModelId: "gemini-2.5-pro",
+        availableModels: [
+          { modelId: "gemini-2.5-pro", name: "Gemini 2.5 Pro", description: "reasoning" },
+          { modelId: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+        ],
+      },
+    });
+    expect(parsed.currentModelId).toBe("gemini-2.5-pro");
+    expect(parsed.availableModels).toHaveLength(2);
+    expect(resolveAcpRequestedModel("gemini 2.5 flash", parsed.availableModels)).toBe("gemini-2.5-flash");
+    expect(resolveAcpRequestedModel("custom-model", parsed.availableModels)).toBe("custom-model");
+    const argsWithModel = acpRunnerArgs({ runner: "/r.mjs", agent: acpAgent("cursor")!, agentExe: "/bin/cursor", model: "claude-4", permissionMode: "full", prompt: "hi" });
+    expect(argsWithModel).toContain("--model");
+    expect(argsWithModel[argsWithModel.indexOf("--model") + 1]).toBe("claude-4");
   });
 });

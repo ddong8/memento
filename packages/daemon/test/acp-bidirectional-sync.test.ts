@@ -200,4 +200,86 @@ describe("universal ACP native session discovery, watching & metadata extraction
     ]);
     await watcher.dispose();
   });
+
+  it("detects out-of-band native renames in Codex, WorkBuddy, and Antigravity and syncs only changed titles via FileWatcher.syncNativeTitles", async () => {
+    const home = tempHome();
+    // 1) Codex index + state DB
+    const codexDir = join(home, ".codex");
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(
+      join(codexDir, "session_index.jsonl"),
+      `${JSON.stringify({ id: "cx-1", thread_name: "Codex 原标题", updated_at: "2026-12-06T00:00:00Z" })}\n`,
+    );
+    // 2) WorkBuddy DB
+    const wbDir = join(home, ".workbuddy");
+    mkdirSync(wbDir, { recursive: true });
+    const wbDb = openSqlite(join(wbDir, "workbuddy.db"));
+    if (wbDb) {
+      wbDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, custom_title TEXT);");
+      wbDb.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run("wb-1", "WB 原标题", "");
+      wbDb.close();
+    }
+    // 3) Antigravity DB
+    const agyDir = join(home, ".gemini", "antigravity");
+    mkdirSync(agyDir, { recursive: true });
+    const agyDb = openSqlite(join(agyDir, "conversation_summaries.db"));
+    if (agyDb) {
+      agyDb.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT);");
+      agyDb.prepare("INSERT INTO conversation_summaries VALUES (?, ?)").run("agy-1", "AGY 原标题");
+      agyDb.close();
+    }
+
+    const pushed: Array<{ tool: string; session_id: string; title: string }[]> = [];
+    const fakeIngest = {
+      ingestDocument: async () => ({ ok: true }),
+      ingestBatch: async () => [],
+      reconcile: async () => null,
+      syncSessionTitles: async (items: { tool: string; session_id: string; title: string }[]) => {
+        pushed.push(items);
+        return true;
+      },
+    } as unknown as IngestClient;
+
+    const watcher = new FileWatcher(
+      { serverUrl: "http://127.0.0.1:1", token: "tok", deviceId: "dev-1", deviceName: "dev", platform: "Darwin", extraWatchDirs: [] },
+      fakeIngest,
+      () => {},
+      home,
+    );
+
+    // First call seeds baseline without flooding historical titles
+    expect(await watcher.syncNativeTitles()).toBe(0);
+    expect(pushed).toHaveLength(0);
+
+    // Now simulate native Desktop renames in Codex, WorkBuddy, and Antigravity
+    writeFileSync(
+      join(codexDir, "session_index.jsonl"),
+      [
+        JSON.stringify({ id: "cx-1", thread_name: "Codex 原标题", updated_at: "2026-12-06T00:00:00Z" }),
+        JSON.stringify({ id: "cx-1", thread_name: "Codex 原生改名", updated_at: "2026-12-06T00:05:00Z" }),
+      ].join("\n") + "\n",
+    );
+    const wbDb2 = openSqlite(join(wbDir, "workbuddy.db"));
+    if (wbDb2) {
+      wbDb2.prepare("UPDATE sessions SET custom_title = ? WHERE id = ?").run("WB 桌面改名", "wb-1");
+      wbDb2.close();
+    }
+    const agyDb2 = openSqlite(join(agyDir, "conversation_summaries.db"));
+    if (agyDb2) {
+      agyDb2.prepare("UPDATE conversation_summaries SET title = ? WHERE conversation_id = ?").run("AGY 桌面改名", "agy-1");
+      agyDb2.close();
+    }
+
+    const count = await watcher.syncNativeTitles();
+    expect(count).toBe(wbDb2 ? 3 : 1);
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toContainEqual({ tool: "codex", session_id: "cx-1", title: "Codex 原生改名" });
+    if (wbDb2) {
+      expect(pushed[0]).toContainEqual({ tool: "workbuddy", session_id: "wb-1", title: "WB 桌面改名" });
+      expect(pushed[0]).toContainEqual({ tool: "antigravity", session_id: "agy-1", title: "AGY 桌面改名" });
+    }
+    // Second call with no further changes sends nothing
+    expect(await watcher.syncNativeTitles()).toBe(0);
+    await watcher.dispose();
+  });
 });

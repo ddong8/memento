@@ -26,6 +26,7 @@ import { applyMcpRegistration, bundledMcpLauncher, MCP_ADD_TOOLS } from "./mcp-r
 import { applyProfileInjection, PROFILE_SYNC_MS } from "./profile-inject.js";
 import { contentHash } from "./sanitizer.js";
 import { ServerRoute } from "./server-route.js";
+import { renameLocalSession } from "./session-sync.js";
 import { applySkillInjection } from "./skill-inject.js";
 import { FileWatcher, type CollectStats } from "./watcher.js";
 import { TaskWorktree } from "./worktree.js";
@@ -424,6 +425,17 @@ export class Daemon extends EventEmitter {
             files.filter((f): f is { tool: string; relative_path: string } =>
               !!f && typeof (f as { tool?: unknown }).tool === "string" && typeof (f as { relative_path?: unknown }).relative_path === "string"),
           );
+        }
+      } else if (action === "session_rename") {
+        const p = (cmd.payload ?? {}) as Record<string, unknown>;
+        const tool = String(p.tool ?? "").trim().toLowerCase();
+        const sid = String(p.session_id ?? "").trim();
+        const title = String(p.title ?? "").trim();
+        if (tool && sid && title) {
+          const r = await renameLocalSession(tool, sid, title).catch(() => ({ updated: false, detail: undefined }));
+          if (r.updated) {
+            this.log(`Applied queued rename for ${tool} session ${sid.slice(0, 8)} -> ${title.slice(0, 40)} (${r.detail ?? "ok"})`);
+          }
         }
       }
     }

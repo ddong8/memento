@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `141ea95d` · Updated: `2026-12-06`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `07326250` · Updated: `2026-12-06`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `12f4cf39` (2026-12-06): feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189）
+- 最近改动 (Latest): `07326250` (2026-12-06): chore(deploy): 恢复 film.ihasy.com Ingress 直通 filmkit 并同步镜像至 5ea47a8f3fdd
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L187-L230 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L232-L275 |
 | 8. Development & Verification Commands | L277-L288 |
-| 9. Recent Architectural Evolutions | L290-L296 |
-| 10. Key Environment Variables & Configuration | L298-L310 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L312-L320 |
+| 9. Recent Architectural Evolutions | L290-L297 |
+| 10. Key Environment Variables & Configuration | L299-L311 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L320 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -289,6 +289,7 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `07326250` (2026-12-06): chore(deploy): 恢复 film.ihasy.com Ingress 直通 filmkit 并同步镜像至 5ea47a8f3fdd
 - `12f4cf39` (2026-12-06): feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189）
 - `404138e5` (2026-12-06): feat(web,daemon): 重构对话中途追问展示与回显排版（v1.0.188）
 - `49037666` (2026-12-06): feat(daemon,server): 闭环双向重命名、离线改名队列、WorkBuddy 运行中桌面同步与 ACP 模型切换（v1.0.187）
@@ -317,7 +318,6 @@ npm run build
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `12f4cf39` feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `S-CLIENT-VERSION`
-- `404138e5` feat(web,daemon): 重构对话中途追问展示与回显排版（v1.0.188） → `T-FOLLOWUP`, `R-ENT-DEVICE-POLICY`, `R-FOLLOWUP-NOT-LOST`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

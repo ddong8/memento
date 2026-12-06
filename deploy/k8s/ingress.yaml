@@ -27,3 +27,9 @@ spec:
           - path: /
             pathType: Prefix
             backend: { service: { name: web, port: { number: 3000 } } }
+    - host: film.ihasy.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: filmkit, port: { number: 8765 } } }

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fdcc5689` · Updated: `2026-12-06`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `141ea95d` · Updated: `2026-12-06`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `404138e5` (2026-12-06): feat(web,daemon): 重构对话中途追问展示与回显排版（v1.0.188）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-FOLLOWUP`, `R-ENT-DEVICE-POLICY`, `R-FOLLOWUP-NOT-LOST`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `12f4cf39` (2026-12-06): feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L187-L230 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L232-L275 |
 | 8. Development & Verification Commands | L277-L288 |
-| 9. Recent Architectural Evolutions | L290-L297 |
-| 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L321 |
+| 9. Recent Architectural Evolutions | L290-L296 |
+| 10. Key Environment Variables & Configuration | L298-L310 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L312-L320 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -264,12 +264,12 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (12 commits)
-- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (9 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
+- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (8 commits)
+- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
-- [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (7 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
+- [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
 - [`apps/web/src/components/viewers/MarkdownViewer.tsx`](apps/web/src/components/viewers/MarkdownViewer.tsx) (5 commits)
@@ -289,12 +289,11 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `12f4cf39` (2026-12-06): feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189）
 - `404138e5` (2026-12-06): feat(web,daemon): 重构对话中途追问展示与回显排版（v1.0.188）
 - `49037666` (2026-12-06): feat(daemon,server): 闭环双向重命名、离线改名队列、WorkBuddy 运行中桌面同步与 ACP 模型切换（v1.0.187）
 - `b7c59e13` (2026-12-06): fix(server,daemon): 区分自动 Memento 标题与显式重命名标题（保留首条自动标题并优先最新改名）
 - `0fa48236` (2026-12-06): feat(daemon,server,web): 深化全量 Agent 双向同步、WorkBuddy 跨设备续接与双向重命名（v1.0.186）
-- `71ab639f` (2026-12-06): fix(daemon): 修复 Linux 路径含 /tmp/ 时 Gemini CLI 相对路径截断问题
-- `a9fa82e7` (2026-12-06): feat(daemon,server,web): 补齐全量 Agent 工具双向实时同步与 Codex 跨设备会话续接（v1.0.185）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,8 +316,8 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `12f4cf39` feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `S-CLIENT-VERSION`
 - `404138e5` feat(web,daemon): 重构对话中途追问展示与回显排版（v1.0.188） → `T-FOLLOWUP`, `R-ENT-DEVICE-POLICY`, `R-FOLLOWUP-NOT-LOST`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
-- `49037666` feat(daemon,server): 闭环双向重命名、离线改名队列、WorkBuddy 运行中桌面同步与 ACP 模型切换（v1.0.187） → `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-SESSION-TIMELINE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-SESSION-HISTORY`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-NOT-COPIED-MIDWAY`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `S-CONV-TITLE`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

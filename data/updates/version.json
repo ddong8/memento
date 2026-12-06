@@ -1,25 +1,25 @@
 {
-  "version": "1.0.186",
-  "title": "Memento v1.0.186",
+  "version": "1.0.187",
+  "title": "Memento v1.0.187",
   "release_notes": "1. 彻底闭环双向会话重命名：守护进程实时监听 Codex、WorkBuddy 与 Antigravity 本地元数据改名并经 /api/ingest/sync-titles 上报，服务端将原生改名（含 Claude Code /rename）自动回写至 Memento 对话标题并实时推送前端\n2. 新增离线设备 session_rename 补偿队列：电脑离线/休眠期间在手机改名自动入队并按会话合并去重，设备 WebSocket 重连握手后立即消费写回本地\n3. 新增 WorkBuddy 长任务运行中 6 秒增量桌面同步（status=running → completed），并修补首轮手动取消任务的桌面端同步早退点\n4. 增强通用 ACP 执行器（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）：支持 session/load 失败回退 session/resume 与可见提示、自动缓存服务端模型列表供能力面板展示，以及通过 session/set_model 透传模型切换",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.186-win-x64.zip",
-      "size": 226527139,
-      "sha256": "69b13363649d4f3421894d07c8b4d207f14c1c7c1bad0e8e2c706e82a95e327b",
-      "sha512": "J9TbtI5rrZcA42QboKKlmETzTt7WKSj2P9bM1VhOOwCDD/WEguU7c7kWqwkol2goxnz6NGl38RWbG2gxWpcvRQ=="
+      "asset_name": "Memento-1.0.187-win-x64.zip",
+      "size": 226545131,
+      "sha256": "d8fb67f6278630b5e47521859abb412efaec1d15a0516992aeed973d6b923b93",
+      "sha512": "M1VZdVlAScsUUIySpnLw370mn8eiF+regrUzpp2sKI+l186zjaDEWyNqU+5PYY/k8dKWnkrJq5pmmMomaK7lQQ=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.186-mac-arm64.zip",
-      "size": 221499258,
-      "sha256": "6ff164fcb252d3722308289220ef09d3020561195044d0661c2ef5d17ec27d9c",
-      "sha512": "Hhg0Dq1zWZJv5W0QSuK1CXaKCR5UuY3ci1gDT2sglOWQeAoLxvN6Q+juAAH24Lk/LW2awVY0M7iV8SlkK00FKA=="
+      "asset_name": "Memento-1.0.187-mac-arm64.zip",
+      "size": 221518336,
+      "sha256": "ae37b7f13e31641e8f3b888a5cc7b88f84434c056899a58d86b6dd8f0d4ec48b",
+      "sha512": "GCP2JKDp7FzSlIY45FD0Isot+lT+dHv2h0D0hU2BX7S1b2gQ0vhjttvzowbO8EMR8Saxr/M+Z8qOR6eH149ZLA=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.186-linux-x64.tar.gz",
-      "size": 194252358,
-      "sha256": "ab523d99fce8c09831347d736cdc6859bd8e64190d790bfa309fb630ab05ec8f",
-      "sha512": "pgdKtduGTIiKnY7QDmzp+EHC6OdeTXo+T7OU0nOlrE9BpGzJGmf/gHV2HIcVV79RHkmlmkX90gDkGU+1tH3OOg=="
+      "asset_name": "Memento-1.0.187-linux-x64.tar.gz",
+      "size": 194268604,
+      "sha256": "5f14ca9b818fee53aeaf583549cd000bf37ef648c2fc8bcde748e5504e8e0b78",
+      "sha512": "61/YfXKjuIwFiSYD+0JMcEbcCWHOWGc3jV2C3kgSfbxcONKk4glxVNnkqwrozxDtoFmQ9DvyhYd/wF3DupiiGA=="
     }
   }
 }

@@ -1,25 +1,25 @@
 {
-  "version": "1.0.189",
-  "title": "Memento v1.0.189",
+  "version": "1.0.190",
+  "title": "Memento v1.0.190",
   "release_notes": "1. 彻底屏蔽超长会话中模型跨轮续写出的伪造 user / <SYSTEM_MESSAGE> 系统提示块：在守护进程 Antigravity ACP 执行器新增零延迟流式拦截器（HallucinatedSystemMessageFilter），实时过滤伪造系统块且严格保留围栏代码块与正常行内讨论\n2. 服务端同步补齐流式落库（cleanAgentSummary）、Antigravity 会话采集解析（PLANNER_RESPONSE）与历史时间线同步三处清洗，避免杂乱系统块污染数据库\n3. 前端对话页、历史详情页、搜索摘要、全文复制与 Markdown 导出统一接入清洗兜底，已保存的历史超长会话刷新后立即恢复整洁排版",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.189-win-x64.zip",
-      "size": 226550623,
-      "sha256": "930a9bb64d439baac88870279977ce249f09ff4c2bc365f31dcb8362b0871a64",
-      "sha512": "WjkVQb+PZQWV/vHR/W6s9WfjwxvB7kJVlmzzEUw5Pkk9hp0AFNbhcB1OBhQ1QVHDblYHs2+JBNnyKQa03NAOrQ=="
+      "asset_name": "Memento-1.0.190-win-x64.zip",
+      "size": 226548576,
+      "sha256": "48f9f136a2db1b49eb89b850d9c85b7c3c124555f7c5106929319c7967191bf7",
+      "sha512": "b6QgGzKgyrYdyUSf58BSRF01LZ1mo9PjC4AKaVjEVGC2XRoNO5bZoQTSBU1ThKfbH06ShLstJr/67/aT3tOHfQ=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.189-mac-arm64.zip",
-      "size": 221524266,
-      "sha256": "c0a7e65a1313d6f5ee3e9de49749f78f30dea6abbbe31b6966a60eaf2667a223",
-      "sha512": "DaZrEUTgoNp3fQ0SBvnDeS3Iel+lyb5hZxg6/YLid9OE8kwJMrRMZCdgDPNUZ8hEdrXFsWgOe9JTj2BDU3Lwwg=="
+      "asset_name": "Memento-1.0.190-mac-arm64.zip",
+      "size": 221522108,
+      "sha256": "b14ce7bf7bcb08a0ca3d3cff9e1da33ca610eacc5e8d3327c3dbb8205099af7e",
+      "sha512": "FJoodH93jQpVIIDNF72WQBay7v21RTW7YI+srPaudLnJLZsAyHnayAj91Ol64+Dw5QJqrHAlBx6Z2PpmIuJu8w=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.189-linux-x64.tar.gz",
-      "size": 194282225,
-      "sha256": "cbd6cd1ff0f0fc09e55db90dec1b12ed19a92ec3031ff8c5c45ba56757803fd6",
-      "sha512": "+DDiWJp9htiz0e38G8DHR8LB00kuk8XDcHPbLwzsrTZSYnpb4WlXkg/ogI0VQpD7hkhrE4bekLRpH+XSOOv9Fw=="
+      "asset_name": "Memento-1.0.190-linux-x64.tar.gz",
+      "size": 194240840,
+      "sha256": "efa844b9150b18c65b3cd42ddbcf82176644759c6b14633da8b012efa538c592",
+      "sha512": "fJiGXy8brp2lojuC30R3HyueWJ9i93RGviRVa+Dk7yecFMSzSDVMoxJhTTv1X9aeBzDxdRbUoV7egUmA2/ukVg=="
     }
   }
 }

@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 109（✅ 109 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L831 |
-| 4. 状态归属 | L833-L883 |
-| 自动核对 (Auto Check) | L886-L1036 |
+| 3. 业务规则 | L130-L838 |
+| 4. 状态归属 | L840-L890 |
+| 自动核对 (Auto Check) | L893-L1044 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -823,6 +823,13 @@
 - 要求: `container-name: askpane;` @ `apps/web/src/app/globals.css`; `lg:w-[var(--panel-dock-width)]` @ `apps/web/src/components/viewers/MediaInspectorPanel.tsx`; `clampInspectorWidth(` @ `apps/web/src/components/viewers/MediaInspectorPanel.tsx`
 - 禁止: `clamp(380px, 32vw, 540px)` @ `apps/web/src/components/viewers/ConversationViewer.tsx`
 
+### R-NO-HALLUCINATED-SYSMESSAGE 过滤助手回复里模型跨轮续写出的伪造 SYSTEM_MESSAGE，不误伤代码块与正文讨论
+- 来源: 用户 2026-12-06「为什么有时候会输出这种格式的啊」（截图展示超长 Antigravity 会话里 Gemini 跨轮续写出的 `user\nThe following is a <SYSTEM_MESSAGE>...`）→「确认」
+- 说明: 超长后台轮询会话里模型偶发越过结束符续写 `user\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user.` 或 `<SYSTEM_MESSAGE>\n[Message] ... </SYSTEM_MESSAGE>`。全链路三层防御：1) 守护进程 Antigravity ACP 执行器在 `agent_message_chunk` 阶段经 `HallucinatedSystemMessageFilter` 实时按行前缀拦截并丢弃，轮次切换时自动重置；2) 服务端 `stripHallucinatedSystemMessages` 在 `cleanAgentSummary`（流式结束保存）、`conversation-parser.ts`（采集入库 `PLANNER_RESPONSE`）和 `session-timeline.ts`（历史同步折叠）三处统一清洗；3) 前端 `parseTurnContent`、`formatExcerpt`、`formatReplyForCopy`、`cleanUserMessage` 与 `ConversationViewer` 实时及历史回放兜底清洗。三层均严格跳过围栏代码块及行内普通讨论提及。
+- 代码: `packages/daemon/src/agy-acp-runner/helpers.ts#HallucinatedSystemMessageFilter`, `packages/server/src/services/reply-sanitize.ts#stripHallucinatedSystemMessages`, `apps/web/src/lib/ask/turns.ts#stripHallucinatedSystemMessages`, `apps/web/src/lib/ask/turns.ts#parseTurnContent`
+- 测试: `packages/daemon/test/agy-stream-sanitize.test.ts#strips hallucinated user + <SYSTEM_MESSAGE> blocks across 1-char, 3-char, 17-char, and whole-chunk streaming`, `packages/server/test/reply-sanitize.test.ts#sanitizes Antigravity PLANNER_RESPONSE during transcript ingest and session timeline folding`, `apps/web/test/turns.test.ts#strips model-hallucinated user + <SYSTEM_MESSAGE> blocks in live, historical, excerpt, and copy outputs`
+- 要求: `HallucinatedSystemMessageFilter` @ `packages/daemon/src/agy-acp-runner/main.ts`; `stripHallucinatedSystemMessages(` @ `packages/server/src/services/ask-stream.ts`; `stripHallucinatedSystemMessages(` @ `packages/server/src/services/conversation-parser.ts`; `stripHallucinatedSystemMessages(` @ `apps/web/src/lib/ask/turns.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -887,7 +894,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 109（✅ 109 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1019,6 +1026,7 @@
 | `R-PLUGIN-MARKETPLACE` | 演播台与公众号分发做成插件市场按需安装并配置后启用 | 5/5 | 3/3 | 6/6 | ✅ |
 | `R-ALL-AGENTS-BIDIRECTIONAL` | 全量 Agent 工具双向实时同步、跨设备续接与双向重命名 | 24/24 | 14/14 | 13/13 | ✅ |
 | `R-THREE-COL-SPACING` | 三栏间隙与宽度按容器自适应，各尺寸不挤压不断联 | 5/5 | 3/3 | 4/4 | ✅ |
+| `R-NO-HALLUCINATED-SYSMESSAGE` | 过滤助手回复里模型跨轮续写出的伪造 SYSTEM_MESSAGE，不误伤代码块与正文讨论 | 4/4 | 3/3 | 4/4 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 6/6 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

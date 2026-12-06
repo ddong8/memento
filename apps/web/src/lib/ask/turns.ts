@@ -272,6 +272,127 @@ export async function compressImageToDataUrl(file: File, maxDim = 1600, quality 
   });
 }
 
+const LEAK_FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const LEAK_ROLE_LINE_RE = /^[ \t]*(?:user|model)[ \t]*$/;
+const LEAK_PREAMBLE_LINE_RE = /^[ \t]*(?:(?:user|model)[ \t]+)?The following is a <SYSTEM_MESSAGE> not actually sent by the user\./;
+const LEAK_DIRECT_OPEN_INLINE_RE = /^[ \t]*<SYSTEM_MESSAGE>[ \t]*\[Message\b/;
+const LEAK_DIRECT_OPEN_BARE_RE = /^[ \t]*<SYSTEM_MESSAGE>[ \t]*$/;
+const LEAK_MESSAGE_HEADER_RE = /^[ \t]*\[Message\b/;
+const LEAK_CLOSE_TAG = "</SYSTEM_MESSAGE>";
+
+/**
+ * Strips hallucinated `<SYSTEM_MESSAGE>` turn-boundary bleeds emitted by long-running models
+ * (e.g. `user\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user.\n<SYSTEM_MESSAGE>\n[Message] ... </SYSTEM_MESSAGE>`).
+ * Preserves fenced code blocks and ordinary inline mentions of `<SYSTEM_MESSAGE>`.
+ */
+export function stripHallucinatedSystemMessages(raw: string): string {
+  if (!raw || !raw.includes("<SYSTEM_MESSAGE>")) return raw;
+
+  const normalized = raw.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const out: string[] = [];
+
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+
+    if (fenceChar) {
+      out.push(line);
+      const closeRe =
+        fenceChar === "`"
+          ? new RegExp(`^[ \\t]{0,3}\`{${fenceLen},}[ \\t]*$`)
+          : new RegExp(`^[ \\t]{0,3}~{${fenceLen},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      i++;
+      continue;
+    }
+
+    const fenceMatch = LEAK_FENCE_OPEN_RE.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      fenceChar = marker[0] as "`" | "~";
+      fenceLen = marker.length;
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    let leakStart = -1;
+    let sawOpenTag = false;
+
+    if (LEAK_ROLE_LINE_RE.test(line)) {
+      const next = lines[i + 1] ?? "";
+      const next2 = lines[i + 2] ?? "";
+      if (LEAK_PREAMBLE_LINE_RE.test(next)) {
+        leakStart = i;
+        i += 2;
+      } else if (LEAK_DIRECT_OPEN_INLINE_RE.test(next)) {
+        leakStart = i;
+        sawOpenTag = true;
+        i += 2;
+      } else if (LEAK_DIRECT_OPEN_BARE_RE.test(next) && LEAK_MESSAGE_HEADER_RE.test(next2)) {
+        leakStart = i;
+        sawOpenTag = true;
+        i += 3;
+      }
+    } else if (LEAK_PREAMBLE_LINE_RE.test(line)) {
+      leakStart = i;
+      i += 1;
+    } else if (LEAK_DIRECT_OPEN_INLINE_RE.test(line)) {
+      leakStart = i;
+      sawOpenTag = true;
+      i += 1;
+    } else if (LEAK_DIRECT_OPEN_BARE_RE.test(line) && LEAK_MESSAGE_HEADER_RE.test(lines[i + 1] ?? "")) {
+      leakStart = i;
+      sawOpenTag = true;
+      i += 2;
+    }
+
+    if (leakStart < 0) {
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    let linesSincePreamble = 0;
+    let closed = false;
+    while (i < lines.length) {
+      const cur = lines[i]!;
+      const closeIdx = cur.indexOf(LEAK_CLOSE_TAG);
+      if (closeIdx >= 0) {
+        const trailing = cur.slice(closeIdx + LEAK_CLOSE_TAG.length).trim();
+        if (trailing) out.push(trailing);
+        i++;
+        closed = true;
+        break;
+      }
+      if (!sawOpenTag) {
+        if (LEAK_DIRECT_OPEN_INLINE_RE.test(cur) || LEAK_DIRECT_OPEN_BARE_RE.test(cur)) {
+          sawOpenTag = true;
+        } else {
+          linesSincePreamble++;
+          if (linesSincePreamble > 4 && cur.trim() !== "") {
+            break;
+          }
+        }
+      }
+      i++;
+    }
+
+    while (out.length > 0 && out[out.length - 1]!.trim() === "" && (i >= lines.length || !closed)) {
+      out.pop();
+    }
+  }
+
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function parseTurnContent(turn: Turn): { thinking: string; content: string } {
   let thinking = (turn.thinking || "").trim();
   let content = turn.content || "";
@@ -285,6 +406,7 @@ export function parseTurnContent(turn: Turn): { thinking: string; content: strin
       content = content.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").trim();
     }
   }
+  content = stripHallucinatedSystemMessages(content);
   content = stripTransientStatusPrefix(content);
   return { thinking, content };
 }
@@ -325,7 +447,8 @@ export function formatExcerpt(raw: string): string {
     }
   }
 
-  // Strip Antigravity & AI tool XML tags
+  // Strip Antigravity & AI tool XML tags and leaked system-message blocks
+  text = stripHallucinatedSystemMessages(text);
   text = text.replace(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/g, "用户: $1");
   text = text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "");
   text = text.replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, "");

@@ -10,6 +10,7 @@ import { withoutNul, type Db } from "../db/client";
 import { askConversations, conversationMessages, documents, machines } from "../db/pulled/schema";
 import { pgToIso, pgMs } from "../pytime";
 import { isJunkOrUuidTitle, stripInjectedContext } from "./ingest-service";
+import { stripHallucinatedSystemMessages } from "./reply-sanitize";
 import { cleanText, isCompactSummaryText } from "./session-compactor";
 import { slimOlderTurnsForStorage } from "./turn-slim";
 import { publishEvent } from "./sse";
@@ -415,7 +416,7 @@ export function foldExchange(msgs: RawMessageRow[], origin = "agent"): TimelineT
         stepsBuf.push(parseToolCall(raw, meta, ts));
       }
       const parts = raw.split(/\[Tool: ([^\]]+)\]\n?/);
-      const lead = parts[0]?.trim();
+      const lead = stripHallucinatedSystemMessages(parts[0] || "").trim();
       if (lead) textBuf.push(lead);
       for (let i = 1; i < parts.length - 1; i += 2) {
         stepsBuf.push({

@@ -365,3 +365,256 @@ export function isTransientAgyError(message: string): boolean {
     message,
   );
 }
+
+const STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
+const STREAM_OPEN_TAG = "<SYSTEM_MESSAGE>";
+const STREAM_CLOSE_TAG = "</SYSTEM_MESSAGE>";
+const STREAM_MSG_HEADER = "[Message";
+const STREAM_FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+
+function isPrefixOf(candidate: string, target: string): boolean {
+  return target.startsWith(candidate);
+}
+
+/**
+ * Real-time chunk-by-chunk filter for Antigravity `agent_message_chunk` streams.
+ * Silently drops hallucinated `<SYSTEM_MESSAGE>` turn-boundary bleeds (e.g. Gemini continuing past EOS with
+ * `user\nThe following is a <SYSTEM_MESSAGE>...\n<SYSTEM_MESSAGE>\n[Message] ... </SYSTEM_MESSAGE>`)
+ * with zero latency on normal prose and strict preservation of Markdown fenced code blocks.
+ */
+export class HallucinatedSystemMessageFilter {
+  private fenceChar: "`" | "~" | null = null;
+  private fenceLen = 0;
+  private atLineStart = true;
+  private lineBuf = "";
+  private roleBuf = "";
+  private openTagBuf = "";
+  private suppressing = false;
+  private suppressTail = "";
+
+  push(chunk: string): string {
+    if (!chunk) return "";
+    const text = chunk.replace(/\r\n?/g, "\n");
+    let out = "";
+    let idx = 0;
+
+    while (idx < text.length) {
+      if (this.suppressing) {
+        this.suppressTail += text.slice(idx);
+        const closeIdx = this.suppressTail.indexOf(STREAM_CLOSE_TAG);
+        if (closeIdx < 0) {
+          if (this.suppressTail.length > 32) {
+            this.suppressTail = this.suppressTail.slice(-32);
+          }
+          return out;
+        }
+        let remainder = this.suppressTail.slice(closeIdx + STREAM_CLOSE_TAG.length);
+        remainder = remainder.replace(/^[ \t]*\n/, "");
+        this.suppressing = false;
+        this.suppressTail = "";
+        this.atLineStart = true;
+        if (remainder) out += this.push(remainder);
+        return out;
+      }
+
+      if (!this.atLineStart) {
+        const nl = text.indexOf("\n", idx);
+        if (nl < 0) {
+          out += text.slice(idx);
+          return out;
+        }
+        out += text.slice(idx, nl + 1);
+        this.atLineStart = true;
+        idx = nl + 1;
+        continue;
+      }
+
+      // Inside a fenced code block: only watch for the closing fence line, never strip <SYSTEM_MESSAGE>
+      if (this.fenceChar) {
+        const nl = text.indexOf("\n", idx);
+        const piece = nl < 0 ? text.slice(idx) : text.slice(idx, nl + 1);
+        this.lineBuf += piece;
+        idx = nl < 0 ? text.length : nl + 1;
+        const trimmedStart = this.lineBuf.replace(/^[ \t]{0,3}/, "");
+        const fencePrefixOk = trimmedStart === "" || trimmedStart[0] === this.fenceChar;
+        if (!fencePrefixOk) {
+          out += this.lineBuf;
+          this.lineBuf = "";
+          this.atLineStart = piece.endsWith("\n");
+        } else if (this.lineBuf.endsWith("\n")) {
+          const lineNoNl = this.lineBuf.slice(0, -1);
+          const closeRe =
+            this.fenceChar === "`"
+              ? new RegExp(`^[ \\t]{0,3}\`{${this.fenceLen},}[ \\t]*$`)
+              : new RegExp(`^[ \\t]{0,3}~{${this.fenceLen},}[ \\t]*$`);
+          if (closeRe.test(lineNoNl)) {
+            this.fenceChar = null;
+            this.fenceLen = 0;
+          }
+          out += this.lineBuf;
+          this.lineBuf = "";
+          this.atLineStart = true;
+        }
+        continue;
+      }
+
+      // At line start outside a fence: inspect char-by-char until confirmed leak, confirmed fence, or ruled out
+      const ch = text[idx]!;
+      idx++;
+      this.lineBuf += ch;
+
+      if (ch === "\n") {
+        out += this.commitCompleteLine();
+        continue;
+      }
+
+      // Fast check while line is still incomplete
+      const trimmed = this.lineBuf.replace(/^[ \t]+/, "");
+      const confirmedLeak = this.checkConfirmedLeakPrefix(trimmed);
+      if (confirmedLeak) {
+        this.enterSuppress(this.lineBuf);
+        continue;
+      }
+
+      if (!this.couldBecomeSpecialLine(trimmed)) {
+        out += this.drainPending();
+        this.atLineStart = false;
+      }
+    }
+
+    return out;
+  }
+
+  /** Flushes any harmless buffered text at the end of a turn (never flushes suppressed leak text). */
+  flush(): string {
+    if (this.suppressing) return "";
+    return this.drainPending();
+  }
+
+  /** Resets turn-scoped suppression state when a new prompt or wakeup turn begins. */
+  reset(): void {
+    this.fenceChar = null;
+    this.fenceLen = 0;
+    this.atLineStart = true;
+    this.lineBuf = "";
+    this.roleBuf = "";
+    this.openTagBuf = "";
+    this.suppressing = false;
+    this.suppressTail = "";
+  }
+
+  private drainPending(): string {
+    const combined = this.roleBuf + this.openTagBuf + this.lineBuf;
+    this.roleBuf = "";
+    this.openTagBuf = "";
+    this.lineBuf = "";
+    return combined;
+  }
+
+  private enterSuppress(seed: string): void {
+    this.roleBuf = "";
+    this.openTagBuf = "";
+    this.lineBuf = "";
+    this.suppressing = true;
+    this.suppressTail = seed;
+    const closeIdx = this.suppressTail.indexOf(STREAM_CLOSE_TAG);
+    if (closeIdx >= 0) {
+      this.suppressTail = this.suppressTail.slice(closeIdx);
+    } else if (this.suppressTail.length > 32) {
+      this.suppressTail = this.suppressTail.slice(-32);
+    }
+  }
+
+  private checkConfirmedLeakPrefix(trimmed: string): boolean {
+    if (this.openTagBuf) {
+      // Previous line was bare `<SYSTEM_MESSAGE>\n`; confirm `[Message` + boundary
+      return /^\[Message(?:\s|\])/.test(trimmed);
+    }
+    // `The following is a <SYSTEM_MESSAGE> not actually sent by the user.` (optional same-line `user`/`model` prefix)
+    const afterRole = trimmed.replace(/^(?:user|model)[ \t]+/, "");
+    if (afterRole.startsWith(STREAM_PREAMBLE)) return true;
+    // Direct inline `<SYSTEM_MESSAGE> [Message...`
+    if (/^<SYSTEM_MESSAGE>[ \t]*\[Message(?:\s|\])/.test(trimmed)) return true;
+    return false;
+  }
+
+  private couldBecomeSpecialLine(trimmed: string): boolean {
+    if (this.openTagBuf) {
+      return isPrefixOf(trimmed, `${STREAM_MSG_HEADER} `) || isPrefixOf(trimmed, `${STREAM_MSG_HEADER}]`);
+    }
+    if (!trimmed) return true;
+    // Possible Markdown code fence opener (only if not holding a prior role line)
+    if (!this.roleBuf && (/^`{1,3}/.test(trimmed) || /^~{1,3}/.test(trimmed)) && this.lineBuf.length - trimmed.length <= 3) {
+      return true;
+    }
+    // Possible standalone role line (`user` or `model`) when we don't already have one
+    if (!this.roleBuf && (isPrefixOf(trimmed, "user") || isPrefixOf(trimmed, "model"))) {
+      return true;
+    }
+    // Possible same-line `user The following is a <SYSTEM_MESSAGE>...`
+    if (!this.roleBuf) {
+      const afterRole = /^(?:user|model)[ \t]+(.*)$/.exec(trimmed);
+      if (afterRole) {
+        const rest = afterRole[1]!;
+        return !rest || isPrefixOf(rest, STREAM_PREAMBLE);
+      }
+    }
+    // Possible preamble line
+    if (isPrefixOf(trimmed, STREAM_PREAMBLE)) return true;
+    // Possible direct `<SYSTEM_MESSAGE>` (bare or inline with `[Message`)
+    if (isPrefixOf(trimmed, STREAM_OPEN_TAG)) return true;
+    if (trimmed.startsWith(STREAM_OPEN_TAG)) {
+      const rest = trimmed.slice(STREAM_OPEN_TAG.length).replace(/^[ \t]+/, "");
+      return !rest || isPrefixOf(rest, `${STREAM_MSG_HEADER} `) || isPrefixOf(rest, `${STREAM_MSG_HEADER}]`);
+    }
+    return false;
+  }
+
+  private commitCompleteLine(): string {
+    const rawLine = this.lineBuf;
+    const noNl = rawLine.slice(0, -1);
+    const trimmed = noNl.trim();
+    this.lineBuf = "";
+    this.atLineStart = true;
+
+    if (this.openTagBuf) {
+      if (/^\[Message(?:\s|\]|$)/.test(trimmed)) {
+        this.enterSuppress(rawLine);
+        return "";
+      }
+      const flushed = this.roleBuf + this.openTagBuf + rawLine;
+      this.roleBuf = "";
+      this.openTagBuf = "";
+      return flushed;
+    }
+
+    if (this.checkConfirmedLeakPrefix(trimmed)) {
+      this.enterSuppress(rawLine);
+      return "";
+    }
+
+    if (trimmed === STREAM_OPEN_TAG) {
+      this.openTagBuf = rawLine;
+      return "";
+    }
+
+    if (!this.roleBuf && (trimmed === "user" || trimmed === "model")) {
+      this.roleBuf = rawLine;
+      return "";
+    }
+
+    if (!this.roleBuf) {
+      const fenceMatch = STREAM_FENCE_OPEN_RE.exec(noNl);
+      if (fenceMatch) {
+        const marker = fenceMatch[1]!;
+        this.fenceChar = marker[0] as "`" | "~";
+        this.fenceLen = marker.length;
+        return rawLine;
+      }
+    }
+
+    const flushed = this.roleBuf + rawLine;
+    this.roleBuf = "";
+    return flushed;
+  }
+}

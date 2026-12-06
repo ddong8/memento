@@ -428,6 +428,214 @@ function isTransientAgyError(message) {
     message
   );
 }
+var STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
+var STREAM_OPEN_TAG = "<SYSTEM_MESSAGE>";
+var STREAM_CLOSE_TAG = "</SYSTEM_MESSAGE>";
+var STREAM_MSG_HEADER = "[Message";
+var STREAM_FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+function isPrefixOf(candidate, target) {
+  return target.startsWith(candidate);
+}
+var HallucinatedSystemMessageFilter = class {
+  fenceChar = null;
+  fenceLen = 0;
+  atLineStart = true;
+  lineBuf = "";
+  roleBuf = "";
+  openTagBuf = "";
+  suppressing = false;
+  suppressTail = "";
+  push(chunk) {
+    if (!chunk) return "";
+    const text = chunk.replace(/\r\n?/g, "\n");
+    let out = "";
+    let idx = 0;
+    while (idx < text.length) {
+      if (this.suppressing) {
+        this.suppressTail += text.slice(idx);
+        const closeIdx = this.suppressTail.indexOf(STREAM_CLOSE_TAG);
+        if (closeIdx < 0) {
+          if (this.suppressTail.length > 32) {
+            this.suppressTail = this.suppressTail.slice(-32);
+          }
+          return out;
+        }
+        let remainder = this.suppressTail.slice(closeIdx + STREAM_CLOSE_TAG.length);
+        remainder = remainder.replace(/^[ \t]*\n/, "");
+        this.suppressing = false;
+        this.suppressTail = "";
+        this.atLineStart = true;
+        if (remainder) out += this.push(remainder);
+        return out;
+      }
+      if (!this.atLineStart) {
+        const nl = text.indexOf("\n", idx);
+        if (nl < 0) {
+          out += text.slice(idx);
+          return out;
+        }
+        out += text.slice(idx, nl + 1);
+        this.atLineStart = true;
+        idx = nl + 1;
+        continue;
+      }
+      if (this.fenceChar) {
+        const nl = text.indexOf("\n", idx);
+        const piece = nl < 0 ? text.slice(idx) : text.slice(idx, nl + 1);
+        this.lineBuf += piece;
+        idx = nl < 0 ? text.length : nl + 1;
+        const trimmedStart = this.lineBuf.replace(/^[ \t]{0,3}/, "");
+        const fencePrefixOk = trimmedStart === "" || trimmedStart[0] === this.fenceChar;
+        if (!fencePrefixOk) {
+          out += this.lineBuf;
+          this.lineBuf = "";
+          this.atLineStart = piece.endsWith("\n");
+        } else if (this.lineBuf.endsWith("\n")) {
+          const lineNoNl = this.lineBuf.slice(0, -1);
+          const closeRe = this.fenceChar === "`" ? new RegExp(`^[ \\t]{0,3}\`{${this.fenceLen},}[ \\t]*$`) : new RegExp(`^[ \\t]{0,3}~{${this.fenceLen},}[ \\t]*$`);
+          if (closeRe.test(lineNoNl)) {
+            this.fenceChar = null;
+            this.fenceLen = 0;
+          }
+          out += this.lineBuf;
+          this.lineBuf = "";
+          this.atLineStart = true;
+        }
+        continue;
+      }
+      const ch = text[idx];
+      idx++;
+      this.lineBuf += ch;
+      if (ch === "\n") {
+        out += this.commitCompleteLine();
+        continue;
+      }
+      const trimmed = this.lineBuf.replace(/^[ \t]+/, "");
+      const confirmedLeak = this.checkConfirmedLeakPrefix(trimmed);
+      if (confirmedLeak) {
+        this.enterSuppress(this.lineBuf);
+        continue;
+      }
+      if (!this.couldBecomeSpecialLine(trimmed)) {
+        out += this.drainPending();
+        this.atLineStart = false;
+      }
+    }
+    return out;
+  }
+  /** Flushes any harmless buffered text at the end of a turn (never flushes suppressed leak text). */
+  flush() {
+    if (this.suppressing) return "";
+    return this.drainPending();
+  }
+  /** Resets turn-scoped suppression state when a new prompt or wakeup turn begins. */
+  reset() {
+    this.fenceChar = null;
+    this.fenceLen = 0;
+    this.atLineStart = true;
+    this.lineBuf = "";
+    this.roleBuf = "";
+    this.openTagBuf = "";
+    this.suppressing = false;
+    this.suppressTail = "";
+  }
+  drainPending() {
+    const combined = this.roleBuf + this.openTagBuf + this.lineBuf;
+    this.roleBuf = "";
+    this.openTagBuf = "";
+    this.lineBuf = "";
+    return combined;
+  }
+  enterSuppress(seed) {
+    this.roleBuf = "";
+    this.openTagBuf = "";
+    this.lineBuf = "";
+    this.suppressing = true;
+    this.suppressTail = seed;
+    const closeIdx = this.suppressTail.indexOf(STREAM_CLOSE_TAG);
+    if (closeIdx >= 0) {
+      this.suppressTail = this.suppressTail.slice(closeIdx);
+    } else if (this.suppressTail.length > 32) {
+      this.suppressTail = this.suppressTail.slice(-32);
+    }
+  }
+  checkConfirmedLeakPrefix(trimmed) {
+    if (this.openTagBuf) {
+      return /^\[Message(?:\s|\])/.test(trimmed);
+    }
+    const afterRole = trimmed.replace(/^(?:user|model)[ \t]+/, "");
+    if (afterRole.startsWith(STREAM_PREAMBLE)) return true;
+    if (/^<SYSTEM_MESSAGE>[ \t]*\[Message(?:\s|\])/.test(trimmed)) return true;
+    return false;
+  }
+  couldBecomeSpecialLine(trimmed) {
+    if (this.openTagBuf) {
+      return isPrefixOf(trimmed, `${STREAM_MSG_HEADER} `) || isPrefixOf(trimmed, `${STREAM_MSG_HEADER}]`);
+    }
+    if (!trimmed) return true;
+    if (!this.roleBuf && (/^`{1,3}/.test(trimmed) || /^~{1,3}/.test(trimmed)) && this.lineBuf.length - trimmed.length <= 3) {
+      return true;
+    }
+    if (!this.roleBuf && (isPrefixOf(trimmed, "user") || isPrefixOf(trimmed, "model"))) {
+      return true;
+    }
+    if (!this.roleBuf) {
+      const afterRole = /^(?:user|model)[ \t]+(.*)$/.exec(trimmed);
+      if (afterRole) {
+        const rest = afterRole[1];
+        return !rest || isPrefixOf(rest, STREAM_PREAMBLE);
+      }
+    }
+    if (isPrefixOf(trimmed, STREAM_PREAMBLE)) return true;
+    if (isPrefixOf(trimmed, STREAM_OPEN_TAG)) return true;
+    if (trimmed.startsWith(STREAM_OPEN_TAG)) {
+      const rest = trimmed.slice(STREAM_OPEN_TAG.length).replace(/^[ \t]+/, "");
+      return !rest || isPrefixOf(rest, `${STREAM_MSG_HEADER} `) || isPrefixOf(rest, `${STREAM_MSG_HEADER}]`);
+    }
+    return false;
+  }
+  commitCompleteLine() {
+    const rawLine = this.lineBuf;
+    const noNl = rawLine.slice(0, -1);
+    const trimmed = noNl.trim();
+    this.lineBuf = "";
+    this.atLineStart = true;
+    if (this.openTagBuf) {
+      if (/^\[Message(?:\s|\]|$)/.test(trimmed)) {
+        this.enterSuppress(rawLine);
+        return "";
+      }
+      const flushed2 = this.roleBuf + this.openTagBuf + rawLine;
+      this.roleBuf = "";
+      this.openTagBuf = "";
+      return flushed2;
+    }
+    if (this.checkConfirmedLeakPrefix(trimmed)) {
+      this.enterSuppress(rawLine);
+      return "";
+    }
+    if (trimmed === STREAM_OPEN_TAG) {
+      this.openTagBuf = rawLine;
+      return "";
+    }
+    if (!this.roleBuf && (trimmed === "user" || trimmed === "model")) {
+      this.roleBuf = rawLine;
+      return "";
+    }
+    if (!this.roleBuf) {
+      const fenceMatch = STREAM_FENCE_OPEN_RE.exec(noNl);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        this.fenceChar = marker[0];
+        this.fenceLen = marker.length;
+        return rawLine;
+      }
+    }
+    const flushed = this.roleBuf + rawLine;
+    this.roleBuf = "";
+    return flushed;
+  }
+};
 
 // packages/daemon/src/agy-acp-runner/main.ts
 var argv = process.argv.slice(2);
@@ -660,6 +868,29 @@ var totalCachedReadTokens = 0;
 var totalOutputTokens = 0;
 var hasEmittedText = false;
 var textEndsWithNewline = true;
+var streamTextFilter = new HallucinatedSystemMessageFilter();
+function emitFilteredText(raw, isWakeupChunk = false) {
+  if (!raw) return;
+  let chunk = raw;
+  if (hasEmittedText && !textEndsWithNewline && isWakeupChunk && !wakeupEmittedText && !chunk.startsWith("\n")) {
+    chunk = `
+
+${chunk}`;
+  }
+  hasEmittedText = true;
+  textEndsWithNewline = chunk.endsWith("\n");
+  emit({ kind: "text_delta", text: chunk });
+  if (isWakeupChunk) {
+    wakeupSeenRunning = true;
+    wakeupEmittedText = true;
+    wakeupIdleSince = 0;
+  }
+}
+function flushStreamFilter(resetAfter = false) {
+  const tail = streamTextFilter.flush();
+  if (tail) emitFilteredText(tail, awaitingWakeup);
+  if (resetAfter) streamTextFilter.reset();
+}
 var awaitingWakeup = false;
 var wakeupStartedAt = 0;
 var wakeupActivityAt = 0;
@@ -734,6 +965,7 @@ function markActivity(isStreamEvent = false) {
   }
 }
 function enterWakeup(triggerStepIdx, wasCancel = false) {
+  flushStreamFilter(true);
   const now = Date.now();
   awaitingWakeup = true;
   wakeupStartedAt = now;
@@ -836,6 +1068,7 @@ function backgroundSummaryNames() {
 }
 function finishCleanly(stillRunning = false) {
   if (finished || exiting) return;
+  flushStreamFilter(true);
   finished = true;
   emitUsage();
   if (stillRunning || hasAnyDaemonRunning()) {
@@ -1439,20 +1672,9 @@ function onNotification(msg) {
       if (suppressAskFallbackText && openQuestions.length > 0) break;
       markActivity(true);
       promoteOpenToolsToBackground();
-      let chunk = text;
-      if (hasEmittedText && !textEndsWithNewline && awaitingWakeup && !wakeupEmittedText && !chunk.startsWith("\n")) {
-        chunk = `
-
-${chunk}`;
-      }
-      hasEmittedText = true;
-      textEndsWithNewline = chunk.endsWith("\n");
-      emit({ kind: "text_delta", text: chunk });
-      if (awaitingWakeup) {
-        wakeupSeenRunning = true;
-        wakeupEmittedText = true;
-        wakeupIdleSince = 0;
-      }
+      const cleaned = streamTextFilter.push(text);
+      if (!cleaned) break;
+      emitFilteredText(cleaned, awaitingWakeup);
       break;
     }
     case "tool_call":
@@ -1501,6 +1723,7 @@ function sendPrompt(text, isSteer = false) {
     if (isSteer) emit({ kind: "steer", text, status: "late" });
     return;
   }
+  flushStreamFilter(true);
   if (hasEmittedText && !textEndsWithNewline) {
     emit({ kind: "text_delta", text: "\n\n" });
     textEndsWithNewline = true;

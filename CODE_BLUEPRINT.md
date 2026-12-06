@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4181d3fb` · Updated: `2026-12-06`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ddc8f558` · Updated: `2026-12-06`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -17,7 +17,7 @@
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
 - 最近改动 (Latest): `07326250` (2026-12-06): chore(deploy): 恢复 film.ihasy.com Ingress 直通 filmkit 并同步镜像至 5ea47a8f3fdd
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 109（✅ 109 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L187-L230 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L232-L275 |
 | 8. Development & Verification Commands | L277-L288 |
-| 9. Recent Architectural Evolutions | L290-L296 |
-| 10. Key Environment Variables & Configuration | L298-L310 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L312-L319 |
+| 9. Recent Architectural Evolutions | L290-L295 |
+| 10. Key Environment Variables & Configuration | L297-L309 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L311-L318 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -293,7 +293,6 @@ npm run build
 - `12f4cf39` (2026-12-06): feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189）
 - `404138e5` (2026-12-06): feat(web,daemon): 重构对话中途追问展示与回显排版（v1.0.188）
 - `49037666` (2026-12-06): feat(daemon,server): 闭环双向重命名、离线改名队列、WorkBuddy 运行中桌面同步与 ACP 模型切换（v1.0.187）
-- `b7c59e13` (2026-12-06): fix(server,daemon): 区分自动 Memento 标题与显式重命名标题（保留首条自动标题并优先最新改名）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -311,7 +310,7 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 109（✅ 109 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）

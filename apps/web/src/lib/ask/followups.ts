@@ -1,4 +1,4 @@
-import type { Turn } from "./turns";
+import { stripHallucinatedSystemMessages, type Turn } from "./turns";
 
 /**
  * A message the user sent while a reply was still running. "sent": the running agent took it and reads it
@@ -359,9 +359,10 @@ export function formatReplyForCopy(
   followUps: readonly DeliveredFollowUpEntry[] = [],
   answeredQuestions: readonly DeliveredFollowUpEntry[] = [],
 ): string {
-  if (!content || !content.includes("[输入]")) return content;
-  const { segments } = splitReplyWithFollowUps(content, followUps, answeredQuestions);
-  if (segments.length === 0) return content;
+  const clean = stripHallucinatedSystemMessages(content);
+  if (!clean || !clean.includes("[输入]")) return clean;
+  const { segments } = splitReplyWithFollowUps(clean, followUps, answeredQuestions);
+  if (segments.length === 0) return clean;
   return segments
     .map((seg) => {
       if (seg.kind === "markdown") return seg.text;

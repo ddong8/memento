@@ -2,6 +2,8 @@
 // (server/server/services/conversation_parser.py).
 import { createHash } from "node:crypto";
 
+import { stripHallucinatedSystemMessages } from "./reply-sanitize";
+
 export interface NormalizedMessage {
   role: string; // "user" | "assistant" | "system" | "tool"
   content: string;
@@ -655,7 +657,7 @@ export function parseConversationObject(obj: Record<string, unknown>, toolId: st
         return makeMsg({ role: "tool", content: `[${tname}]`, toolName: tname, toolInput: targs.slice(0, 2000), status: "running", timestamp: createdTs, rawType: "tool_call" });
       }
       const rawContent = obj.content;
-      let content = rawContent ? extractContent(rawContent) : "";
+      let content = rawContent ? stripHallucinatedSystemMessages(extractContent(rawContent)) : "";
       const thinking = String(obj.thinking ?? "").trim();
       if (!content.trim() && thinking) content = "[AI 思考过程]";
       if (content.trim()) return makeMsg({ role: "assistant", content, thinking, timestamp: createdTs, rawType: msgType });

@@ -23,6 +23,7 @@ import {
   storeImages,
 } from "./ask-store";
 import { prepareAgentImages } from "./chat-images";
+import { stripHallucinatedSystemMessages } from "./reply-sanitize";
 import { isDetached } from "./detach";
 import { deliverTask } from "./device-dispatch";
 import { resolveMerged, type MachineRow } from "./device-merge";
@@ -84,7 +85,8 @@ export function cleanStderrNoise(stderr: string): string {
 
 function cleanAgentSummary(text: string): string {
   if (!text) return "";
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const sanitized = stripHallucinatedSystemMessages(text);
+  const lines = sanitized.replace(/\r\n/g, "\n").split("\n");
   let start = -1;
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i]!.trim();
@@ -94,7 +96,7 @@ function cleanAgentSummary(text: string): string {
       break;
     }
   }
-  if (start === -1) return text.replace(/\r\n/g, "\n").trim();
+  if (start === -1) return sanitized.replace(/\r\n/g, "\n").trim();
   return lines
     .slice(start)
     .filter((l) => !l.trim().startsWith("[STATUS_STILL_RUNNING:"))

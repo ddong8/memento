@@ -200,6 +200,7 @@ export function cleanUserMessage(raw: string): string {
     .replace(/^【用户上传了图片[\s\S]*?提示:[^\n]*\n*/g, "")
     .replace(/【用户上传了图片[\s\S]*?】/g, "")
     .replace(/^【用户附加文件:[\s\S]*?```[\s\S]*?```\n*/g, "")
+    .replace(/(?:^|\n)[ \t]*(?:(?:user|model)[ \t]*\n)?[ \t]*(?:(?:user|model)[ \t]+)?The following is a <SYSTEM_MESSAGE> not actually sent by the user\.[^\n]*\n*/g, "\n")
     .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/g, "")
     .trim();
 }

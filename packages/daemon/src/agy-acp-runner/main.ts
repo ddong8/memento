@@ -22,6 +22,7 @@ import {
   clip,
   extractAcpToolOutput,
   formatAskQuestionAnswers,
+  HallucinatedSystemMessageFilter,
   hasBackgroundEndMarker,
   isAsyncToolName,
   isCascadeIdle,
@@ -329,6 +330,29 @@ let totalCachedReadTokens = 0;
 let totalOutputTokens = 0;
 let hasEmittedText = false;
 let textEndsWithNewline = true;
+const streamTextFilter = new HallucinatedSystemMessageFilter();
+
+function emitFilteredText(raw: string, isWakeupChunk = false): void {
+  if (!raw) return;
+  let chunk = raw;
+  if (hasEmittedText && !textEndsWithNewline && isWakeupChunk && !wakeupEmittedText && !chunk.startsWith("\n")) {
+    chunk = `\n\n${chunk}`;
+  }
+  hasEmittedText = true;
+  textEndsWithNewline = chunk.endsWith("\n");
+  emit({ kind: "text_delta", text: chunk });
+  if (isWakeupChunk) {
+    wakeupSeenRunning = true;
+    wakeupEmittedText = true;
+    wakeupIdleSince = 0;
+  }
+}
+
+function flushStreamFilter(resetAfter = false): void {
+  const tail = streamTextFilter.flush();
+  if (tail) emitFilteredText(tail, awaitingWakeup);
+  if (resetAfter) streamTextFilter.reset();
+}
 
 // Wakeup state machine (active after inFlightPrompts === 0 and background tasks/subagents finish)
 let awaitingWakeup = false;
@@ -411,6 +435,7 @@ function markActivity(isStreamEvent = false): void {
 }
 
 function enterWakeup(triggerStepIdx?: number, wasCancel = false): void {
+  flushStreamFilter(true);
   const now = Date.now();
   awaitingWakeup = true;
   wakeupStartedAt = now;
@@ -525,6 +550,7 @@ function backgroundSummaryNames(): string {
 
 function finishCleanly(stillRunning = false): void {
   if (finished || exiting) return;
+  flushStreamFilter(true);
   finished = true;
   emitUsage();
   if (stillRunning || hasAnyDaemonRunning()) {
@@ -1202,18 +1228,9 @@ function onNotification(msg: Json): void {
       markActivity(true);
       // If a run_command/schedule/run_workflow is still open while the agent starts replying, it went async!
       promoteOpenToolsToBackground();
-      let chunk = text;
-      if (hasEmittedText && !textEndsWithNewline && awaitingWakeup && !wakeupEmittedText && !chunk.startsWith("\n")) {
-        chunk = `\n\n${chunk}`;
-      }
-      hasEmittedText = true;
-      textEndsWithNewline = chunk.endsWith("\n");
-      emit({ kind: "text_delta", text: chunk });
-      if (awaitingWakeup) {
-        wakeupSeenRunning = true;
-        wakeupEmittedText = true;
-        wakeupIdleSince = 0;
-      }
+      const cleaned = streamTextFilter.push(text);
+      if (!cleaned) break;
+      emitFilteredText(cleaned, awaitingWakeup);
       break;
     }
     case "tool_call":
@@ -1266,6 +1283,7 @@ function sendPrompt(text: string, isSteer = false): void {
     if (isSteer) emit({ kind: "steer", text, status: "late" });
     return;
   }
+  flushStreamFilter(true);
   if (hasEmittedText && !textEndsWithNewline) {
     emit({ kind: "text_delta", text: "\n\n" });
     textEndsWithNewline = true;

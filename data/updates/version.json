@@ -1,7 +1,7 @@
 {
   "version": "1.0.189",
   "title": "Memento v1.0.189",
-  "release_notes": "1. 全尺寸三栏间隙与宽度自适应重构：中栏升级为 CSS Container Queries（@container askpane），按中栏自身宽度动态调节水平留白、正文最大宽度与气泡内边距，手机端顶栏/消息/输入框与原生底栏对齐在统一 10px 基准线，1024–1440px 三栏态两侧间隙严格对称（31px），2K/4K 超宽屏消除 400px+ 孤岛白带\n2. 窄桌面智能避让与右栏实时夹紧：右栏工作台改为 >= 1280px 自动停靠，在 1024–1279px 手动打开时无损临时折叠左侧导航至 68px 图标栏；窗口缩放与拖拽右栏全程夹紧，确保中栏始终保有 >= 480px 舒适阅读区\n3. 修复平板端（640–1023px）右栏被内联宽度强制拉成全屏的问题，恢复优雅的 460px 侧滑抽屉，并消除拖拽过程中的过渡滞涩\n4. 统一历史会话详情页（/conversations/[id]）为真三栏 Flex 布局，彻底解决移动端挤压与拖拽右栏错位",
+  "release_notes": "1. 彻底屏蔽超长会话中模型跨轮续写出的伪造 user / <SYSTEM_MESSAGE> 系统提示块：在守护进程 Antigravity ACP 执行器新增零延迟流式拦截器（HallucinatedSystemMessageFilter），实时过滤伪造系统块且严格保留围栏代码块与正常行内讨论\n2. 服务端同步补齐流式落库（cleanAgentSummary）、Antigravity 会话采集解析（PLANNER_RESPONSE）与历史时间线同步三处清洗，避免杂乱系统块污染数据库\n3. 前端对话页、历史详情页、搜索摘要、全文复制与 Markdown 导出统一接入清洗兜底，已保存的历史超长会话刷新后立即恢复整洁排版",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.189-win-x64.zip",

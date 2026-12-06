@@ -7,6 +7,7 @@ import { api, ConversationMessage } from "@/lib/api-client";
 import { useI18n, fmt } from "@/lib/i18n";
 import MarkdownViewer from "./MarkdownViewer";
 import { Icon } from "@/components/aurora/Icon";
+import { stripHallucinatedSystemMessages } from "@/lib/ask/turns";
 import { MediaInspectorProvider, useMediaInspector } from "./MediaInspectorContext";
 
 const MediaInspectorPanel = dynamic(
@@ -366,9 +367,10 @@ export const ChatBubble = memo(function ChatBubble({
 
   // Assistant — left aligned, glass white
   if (role === "assistant") {
-    const isLong = msg.content.length > 500;
-    const displayContent = isLong && !expanded ? msg.content.slice(0, 500) + "..." : msg.content;
-    const hasSeparateThinking = Boolean(thinking && thinking !== msg.content.trim());
+    const cleanAssistant = stripHallucinatedSystemMessages(msg.content);
+    const isLong = cleanAssistant.length > 500;
+    const displayContent = isLong && !expanded ? cleanAssistant.slice(0, 500) + "..." : cleanAssistant;
+    const hasSeparateThinking = Boolean(thinking && thinking !== cleanAssistant.trim());
     let durText: string | null = null;
     if (prevUserTimestamp && msg.timestamp) {
       const diffMs = new Date(msg.timestamp).getTime() - new Date(prevUserTimestamp).getTime();

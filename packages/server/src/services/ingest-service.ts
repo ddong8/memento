@@ -129,8 +129,11 @@ export function titleFromUserMessages(contents: (string | null | undefined)[], s
 
 export function extractCustomTitle(content: string | null | undefined, sessionId?: string | null): string | null {
   if (!content || !content.includes('"customTitle"')) return null;
-  // Take the last valid customTitle entry (Claude Code appends newer renames to the end of the JSONL).
-  let latest: string | null = null;
+  // Auto-stamped `Memento: ...` entries come from per-turn `--name` flags where the first valid one is the
+  // original title; explicit renames (Claude Code `/rename` or Memento `session_rename`, without the
+  // `Memento: ` prefix) override it, with the latest explicit rename winning.
+  let firstAuto: string | null = null;
+  let latestExplicit: string | null = null;
   for (const m of content.matchAll(/"customTitle"\s*:\s*"((?:[^"\\]|\\.)+)"/g)) {
     const raw = m[1]!;
     let cand: string;
@@ -140,10 +143,16 @@ export function extractCustomTitle(content: string | null | undefined, sessionId
       cand = raw.trim();
     }
     if (isJunkOrUuidTitle(cand, sessionId)) continue;
-    if (cand.startsWith("Memento: ")) cand = cand.slice("Memento: ".length).trim();
-    if (cand && !isJunkOrUuidTitle(cand, sessionId)) latest = cand.slice(0, 60);
+    const isAuto = cand.startsWith("Memento: ");
+    if (isAuto) cand = cand.slice("Memento: ".length).trim();
+    if (!cand || isJunkOrUuidTitle(cand, sessionId)) continue;
+    if (isAuto) {
+      if (!firstAuto) firstAuto = cand.slice(0, 60);
+    } else {
+      latestExplicit = cand.slice(0, 60);
+    }
   }
-  return latest;
+  return latestExplicit ?? firstAuto;
 }
 
 const NON_TRANSCRIPT_TOOLS = new Set(["claude_code", "workbuddy", "cursor"]);

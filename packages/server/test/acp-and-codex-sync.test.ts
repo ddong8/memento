@@ -98,13 +98,19 @@ describe("ACP tool conversation parsers & timeline conversion", () => {
     ]);
   });
 
-  it("extractCustomTitle prefers the latest rename appended to a Claude Code transcript", () => {
-    const raw = [
+  it("extractCustomTitle prefers the latest explicit rename while keeping first auto Memento title", () => {
+    const autoOnly = [
       JSON.stringify({ type: "custom-title", customTitle: "Memento: 初始标题", sessionId: "s-1" }),
-      JSON.stringify({ type: "user", message: { role: "user", content: "hi" } }),
+      JSON.stringify({ type: "custom-title", customTitle: "Memento: 后续追问", sessionId: "s-1" }),
+    ].join("\n");
+    expect(extractCustomTitle(autoOnly, "s-1")).toBe("初始标题");
+
+    const renamed = [
+      autoOnly,
+      JSON.stringify({ type: "custom-title", customTitle: "第一次改名", sessionId: "s-1" }),
       JSON.stringify({ type: "custom-title", customTitle: "最终重命名标题", sessionId: "s-1" }),
     ].join("\n");
-    expect(extractCustomTitle(raw, "s-1")).toBe("最终重命名标题");
+    expect(extractCustomTitle(renamed, "s-1")).toBe("最终重命名标题");
   });
 
   it("parses GitHub Copilot CLI events.jsonl with tool calls and deduplicated task_complete summary", () => {

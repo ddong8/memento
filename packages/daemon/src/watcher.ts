@@ -461,9 +461,10 @@ export function sessionMetadata(
       cwd = dirname(cwd);
       project = "WorkBuddy";
     }
+    let explicitCustomTitle: string | undefined;
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i]!;
-      if (line.includes('"customTitle"')) {
+      if (!explicitCustomTitle && line.includes('"customTitle"')) {
         const m = /"customTitle"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(line);
         if (m?.[1]) {
           let ct = m[1];
@@ -473,25 +474,22 @@ export function sessionMetadata(
             // keep raw match
           }
           ct = ct.trim();
-          if (ct.startsWith("Memento: ")) ct = ct.slice("Memento: ".length).trim();
-          if (ct) {
-            title = ct.slice(0, 60);
+          if (ct && !ct.startsWith("Memento: ")) {
+            explicitCustomTitle = ct.slice(0, 60);
             break;
           }
         }
       }
-      if (line.includes('"aiTitle"')) {
+      if (!title && line.includes('"aiTitle"')) {
         const t = /"aiTitle"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
-        if (t) {
-          title = t;
-          break;
-        }
+        if (t) title = t;
       }
       if (!title && line.includes('"summary"')) {
         const s = /"summary"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
         if (s) title = s;
       }
     }
+    if (explicitCustomTitle) title = explicitCustomTitle;
     if (!title && toolId === "workbuddy") {
       for (const line of lines) {
         if (!line.includes("<user_query>")) continue;

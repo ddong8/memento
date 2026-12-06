@@ -81,7 +81,30 @@ const ORIGIN_NAMES: Record<string, string> = {
   claude_code: "Claude Code",
   codex: "Codex",
   workbuddy: "WorkBuddy",
+  cursor: "Cursor",
+  gemini: "Gemini CLI",
+  opencode: "OpenCode",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
 };
+
+const MODE_DISPLAY_NAMES: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "OpenAI Codex",
+  antigravity: "Google Antigravity",
+  workbuddy: "WorkBuddy",
+  cursor: "Cursor",
+  gemini: "Gemini CLI",
+  opencode: "OpenCode",
+  kiro: "Kiro",
+  copilot: "Copilot CLI",
+};
+
+/** Display name for an execution mode in session previews and banners. */
+export function executionModeLabel(mode: string | undefined): string {
+  if (!mode) return "Assistant";
+  return MODE_DISPLAY_NAMES[mode] || mode;
+}
 
 /** Where a turn merged from its session was said: "在 Antigravity 里" / "in Antigravity" */
 export function originLabel(origin: string | undefined, zh = true): string | null {

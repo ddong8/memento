@@ -152,6 +152,13 @@ describe("handing the code over", () => {
     expect(codexOut).toMatchObject({ size: 42, last_uuid: "codex:abc123", relative_path: codexAnswer.relative_path });
     expect(codexOut.token).toBeTruthy();
 
+    // WorkBuddy session export forwards tool="workbuddy"
+    env.answer = { path: "/Users/me/.workbuddy/projects/-repo/wb1.jsonl", size: 64, last_uuid: "wb:def456" };
+    const wbOut = await relay("session", { source_device_id: "mac", session_id: "wb1", tool: "workbuddy" });
+    expect(lastReq().slice(0, 2)).toEqual(["tok-mac", { type: "session_export_req", session_id: "wb1", tool: "workbuddy" }]);
+    expect(wbOut).toMatchObject({ size: 64, last_uuid: "wb:def456" });
+    expect(wbOut.token).toBeTruthy();
+
     env.answer = { error: "这台设备上没有会话 s1", code: "not_found" };
     expect(await relay("session", { source_device_id: "mac", session_id: "s1" })).toEqual({ error: "这台设备上没有会话 s1", code: "not_found" });
     env.online = () => false;

@@ -466,6 +466,24 @@ describe.skipIf(!TEST_DB)("ask precheck, routes, cascade, resume/compact, and en
       expect(payload.compact_mode).toBeUndefined();
     }
 
+    // 4c) Another device online + workbuddy: snapshot fallback without workbuddy_session_sync, direct carry when both advertise it
+    {
+      const { payload: fallbackPayload } = await runOnce({ compactMode: null, executionMode: "workbuddy" }, pcId, true);
+      expect(fallbackPayload.session_home).toBeUndefined();
+      expect(fallbackPayload.compact_mode).toBe(true);
+
+      setDeviceCapabilities(["tok-mini", "mini.local (Darwin)", macId], {
+        environment: { platform: "darwin", arch: "arm64", shell: "/bin/zsh", username: "mac-user", features: ["session_sync", "codex_session_sync", "workbuddy_session_sync"] },
+      });
+      setDeviceCapabilities(["tok-pc", "pc-win (Windows)", pcId], {
+        environment: { platform: "win32", arch: "x64", shell: "powershell", username: "win-user", features: ["session_sync", "codex_session_sync", "workbuddy_session_sync"] },
+      });
+      const { payload } = await runOnce({ compactMode: null, executionMode: "workbuddy" }, pcId, true);
+      expect(payload.session_id).toBe("sess-1");
+      expect(payload.session_home).toBe(pcId);
+      expect(payload.compact_mode).toBeUndefined();
+    }
+
     // 5) Another device offline + claude -> snapshot + [跨设备续接]
     {
       const { payload, text } = await runOnce({ compactMode: null }, pcId, false);
@@ -557,5 +575,97 @@ describe.skipIf(!TEST_DB)("ask precheck, routes, cascade, resume/compact, and en
     expect(afterRun?.error).toBe(ORPHAN_STOPPED);
     expect(afterRun?.finishedAt).toBeTruthy();
     expect(afterBg?.status).toBe("still_running");
+  });
+
+  it("reconcileSessionDevice routes built-in ACP tools to their holder and blocks cross-tool mismatches", async () => {
+    await ctx.db
+      .insert(tools)
+      .values([
+        { id: "cursor", displayName: "Cursor", totalFiles: 0, totalSizeBytes: 0 },
+        { id: "gemini", displayName: "Gemini CLI", totalFiles: 0, totalSizeBytes: 0 },
+      ])
+      .onConflictDoNothing();
+    const sid = `cur-${crypto.randomUUID()}`;
+    await ctx.db.insert(documents).values({
+      id: crypto.randomUUID(),
+      machineId: pcId,
+      toolId: "cursor",
+      category: "conversation",
+      relativePath: `projects/-repo/agent-transcripts/${sid}/${sid}.jsonl`,
+      title: "Cursor 会话",
+      contentType: "jsonl",
+      contentHash: crypto.randomUUID(),
+      fileSizeBytes: 10,
+      metadata: { session_id: sid },
+      visibility: "private",
+      needsReview: false,
+      embeddingStatus: "pending",
+      embeddingAttempts: 0,
+      knowledgeStatus: "pending",
+      knowledgeAttempts: 0,
+    });
+
+    // Auto device routes cursor session straight to PC holding it
+    expect(await reconcileSessionDevice(ctx.db, user, ctx.settings, "cursor", "auto", sid)).toEqual([sid, "tok-pc"]);
+    // Cross-tool mismatch (cursor session under gemini or claude) is dropped
+    expect(await reconcileSessionDevice(ctx.db, user, ctx.settings, "gemini", "auto", sid)).toEqual([null, "auto"]);
+    expect(await reconcileSessionDevice(ctx.db, user, ctx.settings, "claude", "auto", sid)).toEqual([null, "auto"]);
+
+    // inferConversationConfig also recognizes ACP binaries
+    const cfg = inferConversationConfig({
+      config: { execution_mode: "ai" },
+      turns: [{ role: "assistant", content: "ok", toolCalls: [{ name: "run_on_device", args: { action: "agent", binary: "cursor", session_id: sid } }] }],
+    });
+    expect(cfg.execution_mode).toBe("cursor");
+  });
+
+  it("PATCH /api/ask/conversations/:id syncs renamed title to documents and pushes session_rename to the holding device", async () => {
+    await ctx.db.insert(tools).values({ id: "codex", displayName: "Codex", totalFiles: 0, totalSizeBytes: 0 }).onConflictDoNothing();
+    const sid = crypto.randomUUID();
+    const docId = crypto.randomUUID();
+    const convId = crypto.randomUUID();
+    await ctx.db.insert(documents).values({
+      id: docId,
+      machineId: macId,
+      toolId: "codex",
+      category: "conversation",
+      relativePath: `sessions/2026/12/06/rollout-${sid}.jsonl`,
+      title: "原标题",
+      contentType: "jsonl",
+      contentHash: crypto.randomUUID(),
+      fileSizeBytes: 10,
+      metadata: { session_id: sid },
+      visibility: "private",
+      needsReview: false,
+      embeddingStatus: "pending",
+      embeddingAttempts: 0,
+      knowledgeStatus: "pending",
+      knowledgeAttempts: 0,
+    });
+    await ctx.db.insert(askConversations).values({
+      id: convId,
+      userId: user.id,
+      title: "原标题",
+      deviceId: "tok-mini",
+      config: { execution_mode: "codex", session_id: sid },
+      turns: [],
+    });
+
+    const sendSpy = vi.spyOn(wsManager, "sendJson").mockResolvedValue(true);
+    const res = await ctx.app.request(`/api/ask/conversations/${convId}`, {
+      method: "PATCH",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ title: "双向同步新标题" }),
+    });
+    expect(res.status).toBe(200);
+
+    const [updatedDoc] = await ctx.db.select({ title: documents.title }).from(documents).where(eq(documents.id, docId)).limit(1);
+    expect(updatedDoc?.title).toBe("双向同步新标题");
+    expect(sendSpy).toHaveBeenCalledWith("tok-mini", {
+      type: "session_rename",
+      tool: "codex",
+      session_id: sid,
+      title: "双向同步新标题",
+    });
   });
 });

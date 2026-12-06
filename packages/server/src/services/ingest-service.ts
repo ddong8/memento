@@ -129,6 +129,8 @@ export function titleFromUserMessages(contents: (string | null | undefined)[], s
 
 export function extractCustomTitle(content: string | null | undefined, sessionId?: string | null): string | null {
   if (!content || !content.includes('"customTitle"')) return null;
+  // Take the last valid customTitle entry (Claude Code appends newer renames to the end of the JSONL).
+  let latest: string | null = null;
   for (const m of content.matchAll(/"customTitle"\s*:\s*"((?:[^"\\]|\\.)+)"/g)) {
     const raw = m[1]!;
     let cand: string;
@@ -139,9 +141,9 @@ export function extractCustomTitle(content: string | null | undefined, sessionId
     }
     if (isJunkOrUuidTitle(cand, sessionId)) continue;
     if (cand.startsWith("Memento: ")) cand = cand.slice("Memento: ".length).trim();
-    if (cand && !isJunkOrUuidTitle(cand, sessionId)) return cand.slice(0, 60);
+    if (cand && !isJunkOrUuidTitle(cand, sessionId)) latest = cand.slice(0, 60);
   }
-  return null;
+  return latest;
 }
 
 const NON_TRANSCRIPT_TOOLS = new Set(["claude_code", "workbuddy", "cursor"]);

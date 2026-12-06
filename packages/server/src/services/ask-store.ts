@@ -462,6 +462,11 @@ export function inferConversationConfigDetail(
       else if (binary.includes("codex") || name === "codex" || cmd.includes("[codex") || tcCmd.includes("[codex")) detected = "codex";
       else if (binary.includes("agy") || binary.includes("antigravity") || name === "antigravity" || cmd.includes("[antigravity") || cmd.includes("[agy")) detected = "antigravity";
       else if (binary.includes("workbuddy") || binary.includes("codebuddy") || name === "workbuddy" || cmd.includes("[workbuddy") || tcCmd.includes("[workbuddy")) detected = "workbuddy";
+      else if (binary === "cursor" || binary.includes("cursor-agent") || name === "cursor" || cmd.includes("[cursor") || tcCmd.includes("[cursor")) detected = "cursor";
+      else if (binary === "gemini" || binary.includes("gemini-cli") || name === "gemini" || cmd.includes("[gemini") || tcCmd.includes("[gemini")) detected = "gemini";
+      else if (binary === "opencode" || binary.includes("opencode") || name === "opencode" || cmd.includes("[opencode") || tcCmd.includes("[opencode")) detected = "opencode";
+      else if (binary === "kiro" || binary.includes("kiro") || name === "kiro" || cmd.includes("[kiro") || tcCmd.includes("[kiro")) detected = "kiro";
+      else if (binary === "copilot" || binary.includes("copilot") || name === "copilot" || cmd.includes("[copilot") || tcCmd.includes("[copilot")) detected = "copilot";
       else if (action === "shell" || ["bash", "sh", "zsh"].includes(binary) || cmd.includes("[shell")) detected = "shell";
       if (detected && !("execution_mode" in inferred)) inferred.execution_mode = detected;
 
@@ -886,6 +891,11 @@ const MODE_TOOL: Record<string, string> = {
   codex: "codex",
   antigravity: "antigravity",
   workbuddy: "workbuddy",
+  cursor: "cursor",
+  gemini: "gemini",
+  opencode: "opencode",
+  kiro: "kiro",
+  copilot: "copilot",
 };
 const KNOWN_AGENT_TOOLS = new Set(Object.values(MODE_TOOL));
 

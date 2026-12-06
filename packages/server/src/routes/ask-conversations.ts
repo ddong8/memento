@@ -20,15 +20,20 @@ import {
   recoverOrphanedTasksForConv,
   resolveConcreteDeviceForConv,
   sanitizeTurnsForResponse,
+  sessionHome,
   sliceTurns,
   storedTurnCount,
   tailTurns,
   turnCount,
 } from "../services/ask-store";
+import { resolveMerged } from "../services/device-merge";
 import { isInvalidProjectName, isJunkOrUuidTitle } from "../services/ingest-service";
 import { buildAiContextStats, compactAiConversation, type CompactState, type HistoryTurn } from "../services/orchestrator-context";
 import { messagesToTurns, syncQuietly } from "../services/session-timeline";
+import { publishEvent } from "../services/sse";
 import { findMachineByIdOrHash } from "../services/user-filter";
+import { userMachineIds } from "../services/visibility";
+import { wsManager } from "../services/ws-manager";
 import { restoreCheckpointOnDevice } from "./git-review";
 
 export const CHECKPOINT_CONFIG_KEY = "_ai_compact";
@@ -712,12 +717,75 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
     config: withoutNul(cfg),
     updatedAt: new Date().toISOString(),
   };
-  if (typeof body.title === "string") patch.title = body.title.trim().slice(0, 500);
+  const newTitle = typeof body.title === "string" ? body.title.trim().slice(0, 500) : null;
+  if (newTitle !== null) patch.title = newTitle;
   if (typeof body.device_id === "string") patch.deviceId = body.device_id.trim() || null;
   if (typeof body.cwd === "string") patch.cwd = body.cwd.trim() || null;
 
   await deps.db.update(askConversations).set(patch).where(eq(askConversations.id, cid));
   await bustConvList(deps, user.id);
+
+  if (newTitle && newTitle !== (conv.title ?? "").trim()) {
+    publishEvent("ask_conversation_synced", { conversation_id: cid, title: newTitle }, user.id);
+    const sid = String(cfg.session_id || cfg.agent_session_id || "").trim();
+    if (sid) {
+      const modeRaw = String(cfg.execution_mode || cfg.executionMode || "").trim().toLowerCase();
+      const modeToTool: Record<string, string> = {
+        claude: "claude_code",
+        claude_code: "claude_code",
+        codex: "codex",
+        antigravity: "antigravity",
+        workbuddy: "workbuddy",
+        cursor: "cursor",
+        gemini: "gemini",
+        opencode: "opencode",
+        kiro: "kiro",
+        copilot: "copilot",
+      };
+      const mappedTool = modeToTool[modeRaw] ?? null;
+      try {
+        const mids = await userMachineIds(deps.db, user, deps.settings);
+        const docConds = [
+          or(
+            sql`${documents.metadata}->>'session_id' = ${sid}`,
+            sql`${documents.metadata}->>'cascade_id' = ${sid}`,
+          ),
+        ];
+        if (mids !== null && mids.length > 0) docConds.push(inArray(documents.machineId, mids));
+        if (mids === null || mids.length > 0) {
+          await deps.db
+            .update(documents)
+            .set({ title: newTitle.slice(0, 200), updatedAt: new Date().toISOString() })
+            .where(and(...docConds));
+        }
+        const home = await sessionHome(deps.db, user, deps.settings, sid);
+        const targetMachine =
+          home?.[1] ??
+          (await resolveMerged(
+            deps.db,
+            await findMachineByIdOrHash(deps.db, deps.settings, patch.deviceId ?? conv.deviceId ?? "", user),
+          ));
+        const renameTool = home?.[0] ?? mappedTool;
+        if (
+          targetMachine?.collectorTokenHash &&
+          renameTool &&
+          ["claude_code", "codex", "antigravity", "workbuddy"].includes(renameTool)
+        ) {
+          await wsManager
+            .sendJson(targetMachine.collectorTokenHash, {
+              type: "session_rename",
+              tool: renameTool,
+              session_id: sid,
+              title: newTitle.slice(0, 120),
+            })
+            .catch(() => false);
+        }
+      } catch {
+        // non-critical: DB conversation title is already updated
+      }
+    }
+  }
+
   return c.json({ ok: true, config: cfg });
 });
 

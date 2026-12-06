@@ -91,7 +91,7 @@ describe("the project a session log is filed under", () => {
 });
 
 describe("how often a changing session log is uploaded", () => {
-  it("uploads a small file once it settles, a large one at most every 5 s however busy it is", async () => {
+  it("uploads a small file once it settles (800ms), a large one at most every 2 s however busy it is", async () => {
     vi.useFakeTimers();
     try {
       const { watcher } = await setup();
@@ -104,25 +104,25 @@ describe("how often a changing session log is uploaded", () => {
       const runs: string[] = [];
       w.enqueue = (file) => runs.push(file);
 
-      // Small: trailing debounce of 2 s
+      // Small: trailing debounce of 800 ms
       w.schedule("small.jsonl", "claude_code");
-      vi.advanceTimersByTime(1500);
-      w.schedule("small.jsonl", "claude_code");
-      vi.advanceTimersByTime(1500);
-      expect(runs).toEqual([]);
       vi.advanceTimersByTime(600);
+      w.schedule("small.jsonl", "claude_code");
+      vi.advanceTimersByTime(600);
+      expect(runs).toEqual([]);
+      vi.advanceTimersByTime(250);
       expect(runs).toEqual(["small.jsonl"]);
 
-      // Large, uploaded just now, written to every second: one upload 5 s after the last
+      // Large, uploaded just now, written to every 500 ms: one upload 2 s after the last
       runs.length = 0;
       w.offsets.set("big.jsonl", 5 * 1024 * 1024);
       w.lastUpload.set("big.jsonl", Date.now());
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 3; i++) {
         w.schedule("big.jsonl", "claude_code");
-        vi.advanceTimersByTime(1000);
+        vi.advanceTimersByTime(500);
       }
       expect(runs).toEqual([]);
-      vi.advanceTimersByTime(1100);
+      vi.advanceTimersByTime(600);
       expect(runs).toEqual(["big.jsonl"]);
     } finally {
       vi.useRealTimers();

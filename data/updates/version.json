@@ -1,7 +1,7 @@
 {
   "version": "1.0.185",
   "title": "Memento v1.0.185",
-  "release_notes": "1. 打通 WorkBuddy 5.8+ 托管网关与桌面端双向实时同步：保留独立登录态，续接前联合检索最新桌面会话，任务完成后原子写回 ~/.workbuddy/projects 并更新 workbuddy.db，watcher 去重避免重复上传\n2. 补齐全部通用 ACP 工具（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）原生发现、实时监听（含 OpenCode/Kiro 只读 SQLite WAL 监听）、服务端解析与时间线 SSE 实时刷新，ACP 执行器同时支持 session/load 与 session/resume\n3. 补齐 OpenAI Codex 跨设备会话同步：经 codex_session_sync 能力协商自动通过 WebRTC 或服务端分片拉取 ~/.codex/sessions rollout 文件，重写工作目录并同步更新 state_*.sqlite 索引",
+  "release_notes": "1. 补齐 5 个内置 ACP 工具（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）在服务端设备自动路由（reconcileSessionDevice）、历史配置推断与前端项目/会话级联加载中的全链路支持\n2. 修复手动停止任务后桌面端同步被跳过的问题：Antigravity 与 WorkBuddy 中途取消的任务仍会同步项目绑定、标题与半途对话记录到桌面端\n3. 接入 Ask 会话列表的 file_synced 实时刷新（新建原生会话无需手动刷新自动出现），采集防抖提速至 800ms / 大文件 2s，并补齐 Gemini CLI $push 增量记录与 Claude Code 最新 customTitle 解析\n4. 新增 WorkBuddy 跨设备无损会话续接（workbuddy_session_sync）：跨机器自动拉取会话并改写工作目录，同时同步至目标机桌面端\n5. 实现 Memento 向本地 CLI / 桌面端的双向会话重命名同步（session_rename），覆盖 Claude Code、Codex、Antigravity 与 WorkBuddy",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.185-win-x64.zip",

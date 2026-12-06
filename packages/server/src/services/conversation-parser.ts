@@ -1178,9 +1178,29 @@ function extractGeminiSingleMessage(rec: Record<string, unknown>, fallbackTs = "
 }
 
 function extractGeminiMessagesFromObject(obj: Record<string, unknown>): NormalizedMessage[] {
-  const fallbackTs = typeof obj.lastUpdated === "string" ? obj.lastUpdated : typeof obj.startTime === "string" ? obj.startTime : "";
   const setObj = obj.$set && typeof obj.$set === "object" && !Array.isArray(obj.$set) ? (obj.$set as Record<string, unknown>) : null;
-  const list = Array.isArray(obj.messages) ? obj.messages : Array.isArray(setObj?.messages) ? setObj.messages : null;
+  const pushObj = obj.$push && typeof obj.$push === "object" && !Array.isArray(obj.$push) ? (obj.$push as Record<string, unknown>) : null;
+  const fallbackTs =
+    typeof obj.lastUpdated === "string"
+      ? obj.lastUpdated
+      : typeof setObj?.lastUpdated === "string"
+        ? setObj.lastUpdated
+        : typeof obj.startTime === "string"
+          ? obj.startTime
+          : "";
+  const pushRaw = pushObj?.messages;
+  const pushList = Array.isArray(pushRaw)
+    ? pushRaw
+    : pushRaw && typeof pushRaw === "object"
+      ? Array.isArray((pushRaw as Record<string, unknown>).$each)
+        ? ((pushRaw as Record<string, unknown>).$each as unknown[])
+        : [pushRaw]
+      : null;
+  const list = Array.isArray(obj.messages)
+    ? obj.messages
+    : Array.isArray(setObj?.messages)
+      ? setObj.messages
+      : pushList;
   if (list) {
     const out: NormalizedMessage[] = [];
     for (const item of list) {

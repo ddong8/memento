@@ -18,12 +18,12 @@ const MAX_WHOLE_LINE = 64 * 1024 * 1024;
 // A last line without its newline is still being written, unless the file has been this quiet
 const PARTIAL_LINE_QUIET_MS = 30_000;
 const HEAD_BYTES = 64 * 1024; // where a session log says which folder it was started in
-const DEBOUNCE_MS = 2000;
+const DEBOUNCE_MS = 800;
 // A large session log goes up at most this often, on a timer that writes to it don't keep pushing back.
 // It was 15 s while the server rewrote a large log whole for each upload; since 10-28 its slices wait in
 // a staging table and go in with one write (content_staging.py), so this is only about request count.
 const LARGE_FILE_BYTES = 1024 * 1024;
-const LARGE_FILE_GAP_MS = 5_000;
+const LARGE_FILE_GAP_MS = 2_000;
 const RESCAN_MS = 60_000;
 // Failures that pass (network, a server restarting): everything waits, 2 s doubling to a minute
 const BACKOFF_MIN_MS = 2_000;
@@ -463,6 +463,23 @@ export function sessionMetadata(
     }
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i]!;
+      if (line.includes('"customTitle"')) {
+        const m = /"customTitle"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(line);
+        if (m?.[1]) {
+          let ct = m[1];
+          try {
+            ct = String(JSON.parse(`"${ct}"`));
+          } catch {
+            // keep raw match
+          }
+          ct = ct.trim();
+          if (ct.startsWith("Memento: ")) ct = ct.slice("Memento: ".length).trim();
+          if (ct) {
+            title = ct.slice(0, 60);
+            break;
+          }
+        }
+      }
       if (line.includes('"aiTitle"')) {
         const t = /"aiTitle"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
         if (t) {

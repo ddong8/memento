@@ -10,14 +10,19 @@ import {
   claudeProjectDirName,
   exportClaudeSession,
   exportCodexSession,
+  exportWorkbuddySession,
   fetchClaudeSession,
   fetchCodexSession,
+  fetchWorkbuddySession,
   findClaudeSession,
   findCodexSession,
+  findWorkbuddySession,
   moveCodexSessionCwd,
   moveSessionCwd,
+  renameLocalSession,
   type SessionRelay,
 } from "../src/session-sync.js";
+import { workbuddyCliDir, workbuddyProjectDirName } from "../src/workbuddy.js";
 
 const SID = "4ffa3fac-1111-2222-3333-444455556666";
 
@@ -275,5 +280,197 @@ describe("a Codex session continued on another device", () => {
 
     await expect(fetchCodexSession({ sessionId: "11111111-2222-3333-4444-555555555555", sourceDeviceId: "mac", workDir: "/w", relay: codexRelayTo(mac), home: vps })).rejects.toThrow(/没有会话/);
     await expect(fetchCodexSession({ sessionId: "../../etc", sourceDeviceId: "mac", workDir: "/w", relay: codexRelayTo(mac), home: vps })).rejects.toThrow(/会话号不对/);
+  });
+});
+
+const WB_SID = "wb-session-1111-2222-3333-444455556666";
+
+function wbTranscript(cwd: string, msgs: string[]): string {
+  return msgs.map((m, i) => line({ type: "user", cwd, id: `m${i}`, message: { role: "user", content: m } })).join("\n") + "\n";
+}
+
+function wbRelayTo(sourceHome: string): SessionRelay & { ops: string[] } {
+  const ops: string[] = [];
+  let file = "";
+  const fn = (async (op: string, body: Record<string, unknown>) => {
+    ops.push(op);
+    if (op === "session") {
+      expect(body.tool).toBe("workbuddy");
+      const r = await exportWorkbuddySession(String(body.session_id), sourceHome);
+      file = r.path;
+      return { size: r.size, last_uuid: r.last_uuid, token: "twb1" };
+    }
+    if (op === "chunk") {
+      const buf = readFileSync(file).subarray(Number(body.offset), Number(body.offset) + Number(body.length));
+      return { data_b64: buf.toString("base64"), bytes_read: buf.length };
+    }
+    throw new Error(`unexpected ${op}`);
+  }) as unknown as SessionRelay & { ops: string[] };
+  fn.ops = ops;
+  return fn;
+}
+
+describe("a WorkBuddy session continued on another device", () => {
+  it("fetches transcript, rewrites cwd, syncs to WorkBuddy Desktop, and keeps local-ahead copies", async () => {
+    const mac = home();
+    const vps = home();
+    const srcProject = join(mac, "proj-a");
+    const dstProject = join(vps, "proj-b");
+    mkdirSync(srcProject, { recursive: true });
+    mkdirSync(dstProject, { recursive: true });
+
+    // Source holds session in WorkBuddy Desktop store (~/.workbuddy/projects)
+    const srcDir = join(mac, ".workbuddy", "projects", workbuddyProjectDirName(srcProject));
+    mkdirSync(srcDir, { recursive: true });
+    writeFileSync(join(srcDir, `${WB_SID}.jsonl`), wbTranscript(srcProject, ["hi from mac", "step 2"]));
+
+    // Target has WorkBuddy Desktop (~/.workbuddy/workbuddy.db)
+    const dstDesktop = join(vps, ".workbuddy");
+    mkdirSync(dstDesktop, { recursive: true });
+    const sqliteMod = (
+      process as unknown as {
+        getBuiltinModule?: (id: string) => {
+          DatabaseSync?: new (path: string) => {
+            exec: (sql: string) => void;
+            prepare: (sql: string) => { get: (...args: unknown[]) => Record<string, unknown> | undefined; run: (...args: unknown[]) => void };
+            close: () => void;
+          };
+        };
+      }
+    ).getBuiltinModule?.("node:sqlite");
+    const wbDbPath = join(dstDesktop, "workbuddy.db");
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(wbDbPath);
+      db.exec(`
+        CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, user_id TEXT, title TEXT, custom_title TEXT, status TEXT, created_at INTEGER, updated_at INTEGER, last_activity_at INTEGER);
+        CREATE TABLE workspaces (path TEXT PRIMARY KEY, last_opened_at INTEGER);
+        INSERT INTO sessions (id, cwd, user_id, title, status, created_at, updated_at, last_activity_at) VALUES ('seed', '/tmp', 'u-1', 'seed', 'completed', 1, 1, 1);
+      `);
+      db.close();
+    }
+
+    // 1) Initial cross-device fetch
+    const got = await fetchWorkbuddySession({
+      sessionId: WB_SID,
+      sourceDeviceId: "mac",
+      workDir: dstProject,
+      relay: wbRelayTo(mac),
+      home: vps,
+      title: "跨设备任务",
+    });
+    expect(got.status).toBe("fetched");
+    expect(got.path).toBe(join(workbuddyCliDir(vps), "projects", workbuddyProjectDirName(dstProject), `${WB_SID}.jsonl`));
+    expect(await findWorkbuddySession(WB_SID, vps)).toBeTruthy();
+    expect(readFileSync(got.path, "utf8")).toContain(JSON.stringify(dstProject));
+    expect(existsSync(join(dstDesktop, "projects", workbuddyProjectDirName(dstProject), `${WB_SID}.jsonl`))).toBe(true);
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(wbDbPath);
+      const row = db.prepare("SELECT id, title, cwd FROM sessions WHERE id = ?").get(WB_SID);
+      expect(row).toEqual({ id: WB_SID, title: "跨设备任务", cwd: dstProject });
+      db.close();
+    }
+
+    // 2) Target moves ahead -> keeps local copy untouched without pulling chunks
+    writeFileSync(got.path, wbTranscript(dstProject, ["hi from mac", "step 2", "step 3 on vps"]));
+    const r2 = wbRelayTo(mac);
+    const kept = await fetchWorkbuddySession({ sessionId: WB_SID, sourceDeviceId: "mac", workDir: dstProject, relay: r2, home: vps });
+    expect(kept.status).toBe("current");
+    expect(r2.ops).toEqual(["session"]);
+    expect(readFileSync(got.path, "utf8")).toContain("step 3 on vps");
+  });
+});
+
+describe("bidirectional local session rename (renameLocalSession)", () => {
+  it("propagates renames to Claude Code, Codex, Antigravity, and WorkBuddy local stores", async () => {
+    const h = home();
+    const sqliteMod = (
+      process as unknown as {
+        getBuiltinModule?: (id: string) => {
+          DatabaseSync?: new (path: string) => {
+            exec: (sql: string) => void;
+            prepare: (sql: string) => { get: (...args: unknown[]) => Record<string, unknown> | undefined; run: (...args: unknown[]) => void };
+            close: () => void;
+          };
+        };
+      }
+    ).getBuiltinModule?.("node:sqlite");
+
+    // 1) Claude Code: appends custom-title entry
+    const claudeFile = put(h, "/Users/me/repo", transcript("/Users/me/repo", ["u1"]));
+    const rClaude = await renameLocalSession("claude_code", SID, "重构认证模块", h);
+    expect(rClaude.updated).toBe(true);
+    const claudeLines = readFileSync(claudeFile, "utf8").trim().split("\n");
+    expect(JSON.parse(claudeLines.at(-1)!)).toEqual({ type: "custom-title", customTitle: "重构认证模块", sessionId: SID });
+
+    // 2) Codex: updates state_5.sqlite title+name AND appends session_index.jsonl
+    putCodex(h, "2026/12/06", codexTranscript("/Users/me/repo", ["hello"]));
+    const codexDbPath = join(h, ".codex", "state_5.sqlite");
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(codexDbPath);
+      db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, title TEXT, name TEXT);");
+      db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?, ?)").run(CODEX_SID, "/p", "/Users/me/repo", "old", "old");
+      db.close();
+    }
+    const rCodex = await renameLocalSession("codex", CODEX_SID, "Codex 新标题", h);
+    expect(rCodex.updated).toBe(true);
+    const idxLines = readFileSync(join(h, ".codex", "session_index.jsonl"), "utf8").trim().split("\n");
+    expect(JSON.parse(idxLines.at(-1)!)).toMatchObject({ id: CODEX_SID, thread_name: "Codex 新标题" });
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(codexDbPath);
+      expect(db.prepare("SELECT title, name FROM threads WHERE id = ?").get(CODEX_SID)).toEqual({
+        title: "Codex 新标题",
+        name: "Codex 新标题",
+      });
+      db.close();
+    }
+
+    // 3) Antigravity: updates conversation_summaries.db + annotations/<sid>.pbtxt, skips absent sessions
+    const agySid = "agy-1111-2222-3333-444455556666";
+    expect((await renameLocalSession("antigravity", agySid, "不存在不应写入", h)).updated).toBe(false);
+    expect(existsSync(join(h, ".gemini", "antigravity", "annotations", `${agySid}.pbtxt`))).toBe(false);
+
+    const agyDir = join(h, ".gemini", "antigravity");
+    mkdirSync(join(agyDir, "brain", agySid, ".system_generated", "logs"), { recursive: true });
+    writeFileSync(join(agyDir, "brain", agySid, ".system_generated", "logs", "transcript.jsonl"), "{}\n");
+    const agyDbPath = join(agyDir, "conversation_summaries.db");
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(agyDbPath);
+      db.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT);");
+      db.prepare("INSERT INTO conversation_summaries VALUES (?, ?)").run(agySid, "old-agy");
+      db.close();
+    }
+    const rAgy = await renameLocalSession("antigravity", agySid, "AGY 重命名", h);
+    expect(rAgy.updated).toBe(true);
+    expect(readFileSync(join(agyDir, "annotations", `${agySid}.pbtxt`), "utf8")).toContain('title:"AGY 重命名"');
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(agyDbPath);
+      expect(db.prepare("SELECT title FROM conversation_summaries WHERE conversation_id = ?").get(agySid)).toEqual({ title: "AGY 重命名" });
+      db.close();
+    }
+
+    // 4) WorkBuddy: updates workbuddy.db title + custom_title AND .meta.json
+    const wbDesktop = join(h, ".workbuddy");
+    const wbProjDir = join(wbDesktop, "projects", "-tmp-demo");
+    mkdirSync(wbProjDir, { recursive: true });
+    const metaPath = join(wbProjDir, `${WB_SID}.meta.json`);
+    writeFileSync(metaPath, JSON.stringify({ id: WB_SID, title: "旧标题" }));
+    const wbDbPath = join(wbDesktop, "workbuddy.db");
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(wbDbPath);
+      db.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, custom_title TEXT, updated_at INTEGER);");
+      db.prepare("INSERT INTO sessions VALUES (?, ?, ?, ?)").run(WB_SID, "旧标题", "", 1);
+      db.close();
+    }
+    const rWb = await renameLocalSession("workbuddy", WB_SID, "WorkBuddy 新标题", h);
+    expect(rWb.updated).toBe(true);
+    expect(JSON.parse(readFileSync(metaPath, "utf8")).title).toBe("WorkBuddy 新标题");
+    if (sqliteMod?.DatabaseSync) {
+      const db = new sqliteMod.DatabaseSync(wbDbPath);
+      expect(db.prepare("SELECT title, custom_title FROM sessions WHERE id = ?").get(WB_SID)).toEqual({
+        title: "WorkBuddy 新标题",
+        custom_title: "WorkBuddy 新标题",
+      });
+      db.close();
+    }
   });
 });

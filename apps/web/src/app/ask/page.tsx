@@ -1196,8 +1196,18 @@ function AskPageContent() {
           detectedMode = "codex";
         } else if (binary.includes("agy") || binary.includes("antigravity") || name === "antigravity" || cmd.includes("[antigravity") || cmd.includes("[agy")) {
           detectedMode = "antigravity";
-        } else if (binary.includes("workbuddy") || name === "workbuddy" || cmd.includes("[workbuddy")) {
+        } else if (binary.includes("workbuddy") || binary.includes("codebuddy") || name === "workbuddy" || cmd.includes("[workbuddy")) {
           detectedMode = "workbuddy";
+        } else if (binary === "cursor" || binary.includes("cursor-agent") || name === "cursor" || cmd.includes("[cursor")) {
+          detectedMode = "cursor";
+        } else if (binary === "gemini" || binary.includes("gemini-cli") || name === "gemini" || cmd.includes("[gemini")) {
+          detectedMode = "gemini";
+        } else if (binary === "opencode" || binary.includes("opencode") || name === "opencode" || cmd.includes("[opencode")) {
+          detectedMode = "opencode";
+        } else if (binary === "kiro" || binary.includes("kiro") || name === "kiro" || cmd.includes("[kiro")) {
+          detectedMode = "kiro";
+        } else if (binary === "copilot" || binary.includes("copilot") || name === "copilot" || cmd.includes("[copilot")) {
+          detectedMode = "copilot";
         } else if (action === "shell" || ["bash", "sh", "zsh"].includes(binary) || cmd.includes("[shell")) {
           detectedMode = "shell";
         }
@@ -2354,6 +2364,47 @@ function AskPageContent() {
     };
   }, [captureRunningTurnSnapshot]);
 
+  const onConversationFileSyncedRef = useRef<((toolId: string) => void) | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let alive = true;
+    onConversationFileSyncedRef.current = (toolId: string) => {
+      const currentMode = executionModeRef.current;
+      if (AGENT_TOOL_ID[currentMode] !== toolId) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (!alive) return;
+        const modeNow = executionModeRef.current;
+        if (AGENT_TOOL_ID[modeNow] !== toolId) return;
+        const projId = selectedProjectIdRef.current;
+        const dev = selectedDeviceRef.current;
+        invalidateApiCache("/api/projects/");
+        if (projId) {
+          void api
+            .getProjectConversations(projId, 0, 50, "desc", dev, SESSION_PICKER_LIST)
+            .then((res) => {
+              if (!alive) return;
+              if (selectedProjectIdRef.current !== projId || AGENT_TOOL_ID[executionModeRef.current] !== toolId) return;
+              const sessList = res.sessions || [];
+              setSessions(sessList);
+              saveCachedSessions(projId, dev, sessList);
+            })
+            .catch(() => {
+              // silent background refresh
+            });
+        } else {
+          void loadProjectsRef.current?.(modeNow, dev);
+        }
+      }, 1000);
+    };
+    return () => {
+      alive = false;
+      onConversationFileSyncedRef.current = null;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
   // Active Run Watchdog: keeps the open conversation's run true to the server when its stream may have
   // died or after background/foreground resume, reusing atomic active_run on idle wakes (zero /run 404).
   useAskRunWatchdog({
@@ -2377,6 +2428,7 @@ function AskPageContent() {
     setTotalTurns,
     scrollConversationToBottom,
     loadConversations,
+    onConversationFileSyncedRef,
     wakeCoalesceMs: WAKE_COALESCE_MS,
   });
 
@@ -2584,7 +2636,7 @@ function AskPageContent() {
   }, [deviceParam]);
 
   useEffect(() => {
-    if (modeParam && ["ai", "claude", "codex", "antigravity", "workbuddy", "shell"].includes(modeParam)) {
+    if (modeParam && ["ai", "claude", "codex", "antigravity", "workbuddy", "cursor", "gemini", "opencode", "kiro", "copilot", "shell"].includes(modeParam)) {
       setExecutionMode(modeParam);
     }
   }, [modeParam]);
@@ -2703,10 +2755,15 @@ function AskPageContent() {
 
       const resolveEngineStr = (m?: string | null) => {
         const raw = String(m || "").toLowerCase().trim();
+        if (raw === "gemini" || raw.includes("gemini-cli")) return "Gemini";
         if (raw.includes("antigravity") || raw.includes("agy") || raw.includes("gemini")) return "AGY";
         if (raw.includes("claude")) return "Claude";
         if (raw.includes("codex") || raw.includes("openai") || raw.includes("gpt")) return "Codex";
         if (raw.includes("workbuddy") || raw.includes("codebuddy")) return "WB";
+        if (raw === "cursor" || raw.includes("cursor-agent")) return "Cursor";
+        if (raw === "opencode" || raw.includes("opencode")) return "OpenCode";
+        if (raw === "kiro" || raw.includes("kiro")) return "Kiro";
+        if (raw === "copilot" || raw.includes("copilot")) return "Copilot";
         if (raw === "shell" || raw === "bash" || raw === "sh") return "Shell";
         return "AI";
       };
@@ -4211,13 +4268,7 @@ function AskPageContent() {
 
   const loadProjectsForMode = useCallback(
     async (mode: ExecutionMode, targetDev?: string, preferredTitle?: string) => {
-      const toolMap: Record<string, string> = {
-        codex: "codex",
-        claude: "claude_code",
-        antigravity: "antigravity",
-        workbuddy: "workbuddy",
-      };
-      const toolId = toolMap[mode];
+      const toolId = AGENT_TOOL_ID[mode];
       const ticket = ++projectsReqRef.current;
       const clearProject = () => {
         ++sessionsReqRef.current;
@@ -4744,6 +4795,26 @@ function AskPageContent() {
             turnInferredMode = "codex";
             break;
           }
+          if (bin === "cursor" || bin.includes("cursor-agent")) {
+            turnInferredMode = "cursor";
+            break;
+          }
+          if (bin === "gemini" || bin.includes("gemini-cli")) {
+            turnInferredMode = "gemini";
+            break;
+          }
+          if (bin === "opencode" || bin.includes("opencode")) {
+            turnInferredMode = "opencode";
+            break;
+          }
+          if (bin === "kiro" || bin.includes("kiro")) {
+            turnInferredMode = "kiro";
+            break;
+          }
+          if (bin === "copilot" || bin.includes("copilot")) {
+            turnInferredMode = "copilot";
+            break;
+          }
         }
       }
       if (turnInferredMode) break;
@@ -4787,7 +4858,13 @@ function AskPageContent() {
         return "#10A37F";
       case "workbuddy":
         return "#0EC7A8";
+      case "cursor":
+        return "#7C8CFF";
       default:
+        if (activeConvAgent.id === "gemini") return "#4285F4";
+        if (activeConvAgent.id === "opencode") return "#F59E0B";
+        if (activeConvAgent.id === "kiro") return "#9B5DE5";
+        if (activeConvAgent.id === "copilot") return "#22C55E";
         return activeConvAgent.id === "shell" ? "#38BDF8" : "var(--aurora-accent)";
     }
   }, [activeConvAgent]);

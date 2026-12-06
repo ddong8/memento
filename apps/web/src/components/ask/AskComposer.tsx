@@ -15,6 +15,7 @@ import {
 } from "react";
 import type { DeviceSummary } from "@/lib/api-client";
 import type { ExecutionMode, Turn } from "@/lib/ask/turns";
+import { isCliAgentMode } from "@/lib/ask/agent-modes";
 import { isDeviceOnline } from "@/lib/ask/devices";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn } from "@/components/aurora/primitives";
@@ -369,7 +370,7 @@ export const AskComposer = memo(
                 name={
                   executionMode === "shell"
                     ? "terminal"
-                    : executionMode === "claude" || executionMode === "codex" || executionMode === "antigravity" || executionMode === "workbuddy"
+                    : isCliAgentMode(executionMode)
                     ? "code"
                     : selectedDevice === "ask_only"
                     ? "sparkles"

@@ -1,10 +1,17 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 
+import {
+  antigravityCliHasConversation,
+  antigravityDesktopHasConversation,
+  getAntigravitySessionInfo,
+  updateAntigravitySessionTitle,
+} from "./antigravity.js";
 import { homeDir } from "./config.js";
 import { DirectPullError, pullDirect } from "./p2p.js";
+import { syncWorkbuddySessionToDesktop, workbuddyCliDir, workbuddyProjectDirName } from "./workbuddy.js";
 
 /**
  * A Claude Code session continued on another device, as is. Claude Code keeps a session only on the
@@ -444,6 +451,338 @@ export async function fetchCodexSession(o: {
   await placeCopy(moveCodexSessionCwd(buf.toString("utf8"), o.workDir), target, local);
   updateCodexStateDb(home, o.sessionId, target, o.workDir);
   return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
+}
+
+// ── WorkBuddy cross-device session sync ───────────────────────────────────
+
+function workbuddyProjectRoots(home: string): string[] {
+  return [
+    join(workbuddyCliDir(home), "projects"),
+    join(home, ".workbuddy", "projects"),
+    join(home, ".codebuddy", "projects"),
+  ];
+}
+
+/** Finds the newest WorkBuddy transcript across managed CLI, WorkBuddy Desktop, and CodeBuddy roots. */
+export async function findWorkbuddySession(sessionId: string, home = homeDir()): Promise<string | undefined> {
+  if (!SESSION_ID.test(sessionId)) return undefined;
+  let best: { path: string; mtime: number; size: number } | undefined;
+  for (const root of workbuddyProjectRoots(home)) {
+    for (const name of await readdir(root).catch(() => [] as string[])) {
+      const path = join(root, name, `${sessionId}.jsonl`);
+      const st = await stat(path).catch(() => null);
+      if (st?.isFile() && (!best || st.mtimeMs > best.mtime || (st.mtimeMs === best.mtime && st.size > best.size))) {
+        best = { path, mtime: st.mtimeMs, size: st.size };
+      }
+    }
+  }
+  return best?.path;
+}
+
+function workbuddyLineHash(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed) return "";
+  try {
+    const obj = JSON.parse(trimmed) as Record<string, unknown>;
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      const rest = { ...obj };
+      delete rest.cwd;
+      return `wb:${createHash("sha1").update(JSON.stringify(rest)).digest("hex").slice(0, 24)}`;
+    }
+  } catch {
+    // fall through to raw line hash
+  }
+  return `wb:${createHash("sha1").update(trimmed).digest("hex").slice(0, 24)}`;
+}
+
+/** Stable fingerprint of the last non-empty JSONL line in a WorkBuddy transcript (independent of cwd). */
+export function lastWorkbuddyEntryMarker(text: string): string {
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (!trimmed) continue;
+    return workbuddyLineHash(trimmed);
+  }
+  return "";
+}
+
+function workbuddyTranscriptHasMarker(text: string, marker: string): boolean {
+  if (!marker) return false;
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (!trimmed) continue;
+    if (workbuddyLineHash(trimmed) === marker) return true;
+  }
+  return false;
+}
+
+/** Source side for WorkBuddy cross-device resume: where the transcript is and its tail marker. */
+export async function exportWorkbuddySession(sessionId: string, home = homeDir()): Promise<SessionExport> {
+  const path = await findWorkbuddySession(sessionId, home);
+  if (!path) throw new Error(`这台设备上没有会话 ${sessionId.slice(0, 8)}`);
+  const st = await stat(path);
+  const handle = await open(path, "r");
+  try {
+    const len = Math.min(st.size, 256 * 1024);
+    const buf = Buffer.alloc(len);
+    await handle.read(buf, 0, len, st.size - len);
+    return { path, size: st.size, last_uuid: lastWorkbuddyEntryMarker(buf.toString("utf8")) };
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Fetches a WorkBuddy session transcript from another device and places it under this device's WorkBuddy
+ * project folder (also syncing into WorkBuddy Desktop when present), so cross-device WorkBuddy resume
+ * keeps the exact same session ID and full context without compaction.
+ */
+export async function fetchWorkbuddySession(o: {
+  sessionId: string;
+  sourceDeviceId: string;
+  workDir: string;
+  relay: SessionRelay;
+  home?: string;
+  title?: string;
+  targetRoot?: string;
+}): Promise<SessionFetch> {
+  const home = o.home ?? homeDir();
+  if (!SESSION_ID.test(o.sessionId)) throw new Error(`会话号不对：${o.sessionId}`);
+  const info = await o.relay("session", { source_device_id: o.sourceDeviceId, session_id: o.sessionId, tool: "workbuddy" }, 60_000);
+  const size = Number(info.size ?? 0);
+  const lastMarker = String(info.last_uuid ?? "");
+  const token = String(info.token ?? "");
+  if (!token || !(size > 0)) throw new Error("源设备没给出会话文件");
+  if (size > MAX_SESSION_BYTES) throw new Error(`会话文件太大（${Math.round(size / 1024 / 1024)} MB）`);
+
+  const cliProjects = join(workbuddyCliDir(home), "projects");
+  const root = o.targetRoot ?? cliProjects;
+  const target = join(root, workbuddyProjectDirName(o.workDir), `${o.sessionId}.jsonl`);
+  const local = await findWorkbuddySession(o.sessionId, home);
+  // Never rename away a copy owned by WorkBuddy Desktop (~/.workbuddy/projects) when copying into managed CLI dir.
+  const olderToMove = local && (local === target || local.startsWith(`${root}${sep}`)) ? local : undefined;
+
+  if (local && lastMarker) {
+    const text = await readFile(local, "utf8").catch(() => "");
+    if (workbuddyTranscriptHasMarker(text, lastMarker)) {
+      if (local !== target) await placeCopy(moveSessionCwd(text, o.workDir), target, olderToMove);
+      if (!o.targetRoot) {
+        await syncWorkbuddySessionToDesktop(o.sessionId, { cwd: o.workDir, gatewayCwd: o.workDir, title: o.title, home }).catch(() => {});
+      }
+      return { status: "current", path: target };
+    }
+  }
+
+  const iceServers = Array.isArray(info.ice_servers) ? info.ice_servers.map(String) : null;
+  const { buf, direct } = await pullSessionBytes({ size, token, iceServers, relay: o.relay });
+  await placeCopy(moveSessionCwd(buf.toString("utf8"), o.workDir), target, olderToMove);
+  if (!o.targetRoot) {
+    await syncWorkbuddySessionToDesktop(o.sessionId, { cwd: o.workDir, gatewayCwd: o.workDir, title: o.title, home }).catch(() => {});
+  }
+  return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
+}
+
+// ── Bidirectional local session rename ────────────────────────────────────
+
+interface BuiltinSqliteDb {
+  prepare: (sql: string) => {
+    get: (...args: unknown[]) => Record<string, unknown> | undefined;
+    all: (...args: unknown[]) => Record<string, unknown>[];
+    run: (...args: unknown[]) => { changes?: number };
+  };
+  exec: (sql: string) => void;
+  close: () => void;
+}
+
+function openBuiltinSqlite(dbPath: string): BuiltinSqliteDb | null {
+  try {
+    const sqlite = (
+      process as unknown as {
+        getBuiltinModule?: (id: string) => {
+          DatabaseSync?: new (path: string) => BuiltinSqliteDb;
+        };
+      }
+    ).getBuiltinModule?.("node:sqlite");
+    if (!sqlite?.DatabaseSync) return null;
+    const db = new sqlite.DatabaseSync(dbPath);
+    db.exec("PRAGMA busy_timeout = 1500");
+    return db;
+  } catch {
+    return null;
+  }
+}
+
+async function appendJsonlLine(filePath: string, obj: Record<string, unknown>): Promise<void> {
+  let prefix = "";
+  const st = await stat(filePath).catch(() => null);
+  if (st?.isFile() && st.size > 0) {
+    const handle = await open(filePath, "r");
+    try {
+      const last = Buffer.alloc(1);
+      await handle.read(last, 0, 1, st.size - 1);
+      if (last[0] !== 0x0a) prefix = "\n";
+    } finally {
+      await handle.close();
+    }
+  }
+  await appendFile(filePath, `${prefix}${JSON.stringify(obj)}\n`, "utf8");
+}
+
+function renameCodexStateDb(home: string, sessionId: string, title: string): boolean {
+  const codexRoot = join(home, ".codex");
+  if (!existsSync(codexRoot)) return false;
+  let updated = false;
+  for (const name of readdirSync(codexRoot)) {
+    if (!/^state_\d+\.sqlite$/.test(name)) continue;
+    const db = openBuiltinSqlite(join(codexRoot, name));
+    if (!db) continue;
+    try {
+      const hasThreads = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='threads'").get();
+      if (!hasThreads) continue;
+      const cols = new Set(db.prepare("PRAGMA table_info(threads)").all().map((c) => String(c.name ?? "")));
+      const sets: string[] = [];
+      const params: unknown[] = [];
+      if (cols.has("title")) {
+        sets.push("title = ?");
+        params.push(title);
+      }
+      if (cols.has("name")) {
+        sets.push("name = ?");
+        params.push(title);
+      }
+      if (!sets.length) continue;
+      params.push(sessionId);
+      const res = db.prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+      if ((res?.changes ?? 0) > 0) updated = true;
+    } catch {
+      // non-fatal
+    } finally {
+      db.close();
+    }
+  }
+  return updated;
+}
+
+function renameWorkbuddyDb(home: string, sessionId: string, title: string): boolean {
+  const dbPath = join(home, ".workbuddy", "workbuddy.db");
+  if (!existsSync(dbPath)) return false;
+  const db = openBuiltinSqlite(dbPath);
+  if (!db) return false;
+  try {
+    const hasSessions = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='sessions'").get();
+    if (!hasSessions) return false;
+    const cols = new Set(db.prepare("PRAGMA table_info(sessions)").all().map((c) => String(c.name ?? "")));
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (cols.has("title")) {
+      sets.push("title = ?");
+      params.push(title);
+    }
+    if (cols.has("custom_title")) {
+      sets.push("custom_title = ?");
+      params.push(title);
+    }
+    if (!sets.length) return false;
+    if (cols.has("updated_at")) {
+      sets.push("updated_at = ?");
+      params.push(Date.now());
+    }
+    params.push(sessionId);
+    const res = db.prepare(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+    return (res?.changes ?? 0) > 0;
+  } catch {
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
+async function renameWorkbuddyMetaFiles(home: string, sessionId: string, title: string): Promise<boolean> {
+  let updated = false;
+  for (const root of workbuddyProjectRoots(home)) {
+    for (const name of await readdir(root).catch(() => [] as string[])) {
+      const metaPath = join(root, name, `${sessionId}.meta.json`);
+      const st = await stat(metaPath).catch(() => null);
+      if (!st?.isFile()) continue;
+      try {
+        const raw = await readFile(metaPath, "utf8");
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+        parsed.title = title;
+        const tmp = `${metaPath}.${randomBytes(4).toString("hex")}.tmp`;
+        await writeFile(tmp, JSON.stringify(parsed, null, 2), "utf8");
+        await rename(tmp, metaPath).catch(async (e) => {
+          await rm(tmp, { force: true }).catch(() => {});
+          throw e;
+        });
+        updated = true;
+      } catch {
+        // skip unreadable meta
+      }
+    }
+  }
+  return updated;
+}
+
+/**
+ * Propagates a conversation rename made in Memento back to the native CLI / Desktop session store
+ * on this device (Claude Code JSONL `custom-title`, Codex `state_*.sqlite` + `session_index.jsonl`,
+ * Antigravity `conversation_summaries.db` + `.pbtxt`, WorkBuddy `workbuddy.db` + `.meta.json`).
+ */
+export async function renameLocalSession(
+  tool: string,
+  sessionId: string,
+  title: string,
+  home = homeDir(),
+): Promise<{ updated: boolean; detail?: string }> {
+  if (!SESSION_ID.test(sessionId)) return { updated: false };
+  const clean = title.replace(/[\r\n\t]+/g, " ").trim().slice(0, 120);
+  if (!clean) return { updated: false };
+  const t = tool.trim().toLowerCase();
+
+  if (t === "claude" || t === "claude_code") {
+    const path = await findClaudeSession(sessionId, home);
+    if (!path) return { updated: false };
+    await appendJsonlLine(path, { type: "custom-title", customTitle: clean, sessionId });
+    return { updated: true, detail: "claude-jsonl" };
+  }
+
+  if (t === "codex") {
+    const dbUpdated = renameCodexStateDb(home, sessionId, clean);
+    const rollout = await findCodexSession(sessionId, home);
+    if (!dbUpdated && !rollout) return { updated: false };
+    const codexRoot = join(home, ".codex");
+    await mkdir(codexRoot, { recursive: true });
+    await appendJsonlLine(join(codexRoot, "session_index.jsonl"), {
+      id: sessionId,
+      thread_name: clean,
+      updated_at: new Date().toISOString(),
+    });
+    return { updated: true, detail: dbUpdated ? "codex-db+index" : "codex-index" };
+  }
+
+  if (t === "antigravity" || t === "agy") {
+    const hasLocal =
+      antigravityDesktopHasConversation(sessionId, home) ||
+      antigravityCliHasConversation(sessionId, home) ||
+      Boolean(getAntigravitySessionInfo(sessionId, home));
+    if (!hasLocal) return { updated: false };
+    const dbUpdated = updateAntigravitySessionTitle(sessionId, clean, home);
+    return { updated: true, detail: dbUpdated ? "antigravity-db+pbtxt" : "antigravity-pbtxt" };
+  }
+
+  if (t === "workbuddy" || t === "codebuddy") {
+    const dbUpdated = renameWorkbuddyDb(home, sessionId, clean);
+    const metaUpdated = await renameWorkbuddyMetaFiles(home, sessionId, clean);
+    if (!dbUpdated && !metaUpdated) return { updated: false };
+    return {
+      updated: true,
+      detail: dbUpdated && metaUpdated ? "workbuddy-db+meta" : dbUpdated ? "workbuddy-db" : "workbuddy-meta",
+    };
+  }
+
+  return { updated: false };
 }
 
 /** Writes the transcript to target (whole, then renamed in) and sets an older copy elsewhere aside. */

@@ -290,6 +290,7 @@ function WatchdogHarness({
   initialTurns,
   onTurns,
   onAttach,
+  onFileSynced,
 }: {
   convId: string;
   initialTurns: Turn[];
@@ -302,6 +303,7 @@ function WatchdogHarness({
     runStartedAt?: number | null,
     runEvents?: number | null,
   ) => Promise<void>;
+  onFileSynced?: (toolId: string) => void;
 }) {
   const activeConversationIdRef = useRef<string | null>(convId);
   const streamingRef = useRef(false);
@@ -315,6 +317,7 @@ function WatchdogHarness({
   const loadConversationRef = useRef(async () => {});
   const attachRunRef = useRef<typeof onAttach | null>(onAttach);
   const postNativeLiveActivityRef = useRef(null);
+  const onConversationFileSyncedRef = useRef<((toolId: string) => void) | null>(onFileSynced ?? null);
 
   const setTurns = useCallback(
     (updater: Turn[] | ((prev: Turn[]) => Turn[])) => {
@@ -347,6 +350,7 @@ function WatchdogHarness({
     setTotalTurns: noop,
     scrollConversationToBottom: noop,
     loadConversations: noop,
+    onConversationFileSyncedRef,
   });
   return null;
 }
@@ -467,5 +471,29 @@ describe("useAskRunWatchdog idle-wake atomic active_run reuse", () => {
       1_796_440_000,
       5,
     );
+  });
+
+  it("forwards conversation file_synced live events to onConversationFileSyncedRef and ignores non-conversation files", async () => {
+    const syncedTools: string[] = [];
+    const onAttach = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
+    await act(async () => {
+      root.render(
+        <WatchdogHarness
+          convId="conv-live"
+          initialTurns={[]}
+          onTurns={() => {}}
+          onAttach={onAttach}
+          onFileSynced={(toolId) => syncedTools.push(toolId)}
+        />,
+      );
+    });
+
+    const listeners = mocks.liveListeners.get("file_synced");
+    expect(listeners && listeners.size > 0).toBe(true);
+    await act(async () => {
+      listeners?.forEach((cb) => cb({ type: "file_synced", data: { category: "memory", tool_id: "claude_code" } }));
+      listeners?.forEach((cb) => cb({ type: "file_synced", data: { category: "conversation", tool_id: "cursor" } }));
+    });
+    expect(syncedTools).toEqual(["cursor"]);
   });
 });

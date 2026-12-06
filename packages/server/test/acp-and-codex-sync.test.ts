@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { jsonSessionMessagesToStore, messagesToStore, parseConversation } from "../src/services/conversation-parser";
+import { extractCustomTitle } from "../src/services/ingest-service";
 import { messagesToTurns } from "../src/services/session-timeline";
 
 describe("ACP tool conversation parsers & timeline conversion", () => {
@@ -70,6 +71,40 @@ describe("ACP tool conversation parsers & timeline conversion", () => {
       ["user", "你好 Gemini"],
       ["assistant", "你好！"],
     ]);
+
+    // $push JSONL delta format (single message object + $each array + $set.lastUpdated)
+    const pushRaw = [
+      JSON.stringify({ sessionId: "gem-3", startTime: "2026-12-06T00:05:00Z" }),
+      JSON.stringify({
+        $set: { lastUpdated: "2026-12-06T00:05:10Z" },
+        $push: { messages: { type: "user", content: "第一句增量" } },
+      }),
+      JSON.stringify({
+        $push: {
+          messages: {
+            $each: [
+              { type: "gemini", content: "第一句回复", timestamp: "2026-12-06T00:05:12Z" },
+              { type: "user", content: "第二句追问", timestamp: "2026-12-06T00:05:20Z" },
+            ],
+          },
+        },
+      }),
+    ].join("\n");
+    const pushParsed = parseConversation(pushRaw, "gemini");
+    expect(pushParsed.map((m) => [m.role, m.content, m.timestamp])).toEqual([
+      ["user", "第一句增量", "2026-12-06T00:05:10Z"],
+      ["assistant", "第一句回复", "2026-12-06T00:05:12Z"],
+      ["user", "第二句追问", "2026-12-06T00:05:20Z"],
+    ]);
+  });
+
+  it("extractCustomTitle prefers the latest rename appended to a Claude Code transcript", () => {
+    const raw = [
+      JSON.stringify({ type: "custom-title", customTitle: "Memento: 初始标题", sessionId: "s-1" }),
+      JSON.stringify({ type: "user", message: { role: "user", content: "hi" } }),
+      JSON.stringify({ type: "custom-title", customTitle: "最终重命名标题", sessionId: "s-1" }),
+    ].join("\n");
+    expect(extractCustomTitle(raw, "s-1")).toBe("最终重命名标题");
   });
 
   it("parses GitHub Copilot CLI events.jsonl with tool calls and deduplicated task_complete summary", () => {

@@ -70,7 +70,7 @@ import {
   type WorkbuddyGatewayHandle,
 } from "./workbuddy.js";
 import { IdleCompactor, matchingBuild } from "./claude-cache.js";
-import { fetchClaudeSession, fetchCodexSession, findClaudeSession } from "./session-sync.js";
+import { fetchClaudeSession, fetchCodexSession, fetchWorkbuddySession, findClaudeSession } from "./session-sync.js";
 import { executorDenyReason, executorOnlyEdits, SourceExecBridge, sourceExecHint } from "./source-exec.js";
 import { TaskWorktree } from "./worktree.js";
 import { TurnCheckpoint } from "./git-checkpoint.js";
@@ -1030,6 +1030,24 @@ export class TaskRunner {
         this.runnerTasks.add(taskId);
       } else if (isWorkbuddy) {
         const isNativeCodebuddy = exe.toLowerCase().includes("codebuddy");
+        const sessionHome = text("session_home");
+        if (sessionId && sessionHome && workDir) {
+          try {
+            if (!this.relay) throw new Error("和服务器的连接还没建立");
+            const got = await fetchWorkbuddySession({
+              sessionId,
+              sourceDeviceId: sessionHome,
+              workDir,
+              relay: this.relay,
+              title: text("title").trim() || extractUserTitleFromText(text("user_question") || prompt),
+              targetRoot: isNativeCodebuddy ? join(homeDir(), ".codebuddy", "projects") : undefined,
+            });
+            this.emitEvent(taskId, { kind: "session_sync", status: got.status, ...(got.bytes ? { bytes: got.bytes } : {}), ...(got.direct ? { direct_bytes: got.direct } : {}) } as unknown as AgentEvent);
+            this.log(`WorkBuddy session ${sessionId} from ${sessionHome}: ${got.status}${got.bytes ? ` (${got.bytes} bytes)` : ""}`);
+          } catch (e) {
+            throw new Error(`${SESSION_UNAVAILABLE} ${sessionId.slice(0, 8)}：${e instanceof Error ? e.message : e}。可以点「瘦身后重试」，用它的核心记忆快照在这台设备上接着做`);
+          }
+        }
         if (!isNativeCodebuddy) {
           // WorkBuddy ≥ 5.8 has no gateway of its own any more: the runner uses the one memento serves for this
           // directory (after the worktree, which moves it).
@@ -1491,20 +1509,12 @@ export class TaskRunner {
         if (done.status !== "unchanged") this.log(`Workspace changes of ${taskId} -> ${run.spec.sourceDeviceId}: ${done.status}`);
       }
 
-      if (this.cancelledTasks.has(taskId)) {
-        this.log(`Task ${taskId} was cancelled by user; skipping final task_finished overwrite`);
-        return;
-      }
+      const wasCancelled = this.cancelledTasks.has(taskId);
+      const finalSessionId = cleanSessionId(parser?.sessionId) ?? sid ?? (sessionFailedFinal ? null : (sessionId || null));
 
-      // Idle from now: compacted before its cache runs out when nobody goes on with it (Claude Code's idle compaction)
-      if (parser instanceof ClaudeStreamParser && parser.sessionId && workDir && !usageLimit && !timedOut) {
-        void this.idleCompactor
-          .schedule({ sessionId: parser.sessionId, cwd: workDir, exe, model: parser.model || model || undefined, env, contextTokens: parser.contextTokens })
-          .catch(() => {});
-      }
-
-      // Keep Google agy CLI's local conversation title & Desktop project aligned with Memento (R-TITLE-CONSISTENT, R-BIDIRECTIONAL-SYNC)
-      const finalAgySid = officialAgy && effectiveExitCode === 0 ? cleanSessionId(parser?.sessionId) : undefined;
+      // Keep Google agy CLI's local conversation title & Desktop project aligned with Memento (R-TITLE-CONSISTENT, R-BIDIRECTIONAL-SYNC),
+      // even when the user stopped a turn mid-flight so the partial session still binds to the right Desktop project.
+      const finalAgySid = officialAgy && (effectiveExitCode === 0 || wasCancelled) ? (cleanSessionId(parser?.sessionId) ?? sid) : undefined;
       if (finalAgySid) {
         const desiredTitle = text("title").trim() || extractUserTitleFromText(text("user_question") || prompt);
         if (desiredTitle) {
@@ -1524,7 +1534,6 @@ export class TaskRunner {
         }
       }
 
-      const finalSessionId = cleanSessionId(parser?.sessionId) ?? sid ?? (sessionFailedFinal ? null : (sessionId || null));
       if (workbuddyManagedCwd && finalSessionId) {
         const wbTitle = text("title").trim() || extractUserTitleFromText(text("user_question") || prompt);
         await syncWorkbuddySessionToDesktop(finalSessionId, {
@@ -1536,6 +1545,18 @@ export class TaskRunner {
             if (r.synced) this.log(`Synced WorkBuddy session ${finalSessionId} to Desktop${r.dbUpdated ? " (+db)" : ""}`);
           })
           .catch((e) => this.log(`WorkBuddy Desktop sync skipped for ${finalSessionId}: ${e instanceof Error ? e.message : e}`));
+      }
+
+      if (wasCancelled) {
+        this.log(`Task ${taskId} was cancelled by user; skipping final task_finished overwrite`);
+        return;
+      }
+
+      // Idle from now: compacted before its cache runs out when nobody goes on with it (Claude Code's idle compaction)
+      if (parser instanceof ClaudeStreamParser && parser.sessionId && workDir && !usageLimit && !timedOut) {
+        void this.idleCompactor
+          .schedule({ sessionId: parser.sessionId, cwd: workDir, exe, model: parser.model || model || undefined, env, contextTokens: parser.contextTokens })
+          .catch(() => {});
       }
 
       this.send(

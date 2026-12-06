@@ -56,6 +56,7 @@ export interface UseAskRunWatchdogParams {
   setTotalTurns: Dispatch<SetStateAction<number>>;
   scrollConversationToBottom: (instant?: boolean) => void;
   loadConversations: (filterDev?: string, opts?: { force?: boolean }) => Promise<void> | void;
+  onConversationFileSyncedRef?: MutableRefObject<((toolId: string) => void) | null>;
   wakeCoalesceMs?: number;
 }
 
@@ -88,6 +89,7 @@ export function useAskRunWatchdog({
   setTotalTurns,
   scrollConversationToBottom,
   loadConversations,
+  onConversationFileSyncedRef,
   wakeCoalesceMs = 3_000,
 }: UseAskRunWatchdogParams) {
   useEffect(() => {
@@ -323,6 +325,14 @@ export function useAskRunWatchdog({
         void checkServerRun(true, 0);
       }
     });
+    // Brand-new or updated native sessions uploaded by daemon emit `file_synced`: refresh Ask's
+    // project/session picker silently so newly started native sessions appear without manual reload.
+    const offFileSynced = onLiveEvent("file_synced", (e) => {
+      const data = e.data as { category?: string; tool_id?: string };
+      if (data.category === "conversation" && data.tool_id) {
+        onConversationFileSyncedRef?.current?.(data.tool_id);
+      }
+    });
 
     // Recheck immediately when window regains visibility from background or wakes. Coming back fires
     // visibilitychange, focus, pageshow and the app's own wake events, on a phone spread over a second
@@ -391,6 +401,7 @@ export function useAskRunWatchdog({
       if (doneGraceTimer) clearTimeout(doneGraceTimer);
       offRunEvent();
       offSyncEvent();
+      offFileSynced();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onWake);
       window.removeEventListener("blur", markHidden);
@@ -410,6 +421,7 @@ export function useAskRunWatchdog({
     lastWakeAtRef,
     loadConversationRef,
     loadConversations,
+    onConversationFileSyncedRef,
     pendingScrollToBottomRef,
     postNativeLiveActivityRef,
     scrollConversationToBottom,

@@ -5,7 +5,7 @@ import { Icon } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { useI18n } from "@/lib/i18n";
 import { formatContextTokens, isJunkSessionTitle, resumeCostNotes, type AgentSessionItem } from "@/lib/ask/sessions";
-import type { ExecutionMode, Turn } from "@/lib/ask/turns";
+import { executionModeLabel, type ExecutionMode, type Turn } from "@/lib/ask/turns";
 
 /**
  * Above the input when a conversation continues an agent session: which session, how big its context is
@@ -274,7 +274,7 @@ export function SessionResumeBanner({
                           ? (isZh ? "用户提问" : "User")
                           : (m.subagent_name
                               ? `${m.subagent_name}`
-                              : `${executionMode === "claude" ? "Claude Code" : executionMode === "codex" ? "OpenAI Codex" : executionMode === "antigravity" ? "Google Antigravity" : executionMode === "workbuddy" ? "WorkBuddy" : "Assistant"}`)}
+                              : executionModeLabel(executionMode))}
                       </span>
                       {m.timestamp && (
                         <span style={{ color: "var(--aurora-fg3)", fontSize: 10 }}>

@@ -13,7 +13,7 @@ import { TaskWorktree } from "./worktree.js";
 import { P2PHost } from "./p2p.js";
 import { probeAllQuotas } from "./quotas.js";
 import type { ServerRoute } from "./server-route.js";
-import { exportClaudeSession, exportCodexSession } from "./session-sync.js";
+import { exportClaudeSession, exportCodexSession, exportWorkbuddySession, renameLocalSession } from "./session-sync.js";
 import { cancelSourceExec, commitOnSource, execOnSource, execStatus, noteExecState, readOnSource, sourceCommandsActive, writeOnSource } from "./source-exec.js";
 import { computeBackoffWithJitter, parseTaskDispatch, TaskRunner } from "./task-runner.js";
 import { applyWorkspaceRequest, exportWorkspace, WorkspaceError } from "./workspace.js";
@@ -332,6 +332,9 @@ export class WsTaskClient {
           break;
         case "session_export_req":
           void this.handleSessionExport(data);
+          break;
+        case "session_rename":
+          void this.handleSessionRename(data);
           break;
         case "agent_login_req":
           void this.handleAgentLogin(data);
@@ -667,17 +670,38 @@ export class WsTaskClient {
     }
   }
 
-  /** Another device is about to continue a Claude Code or Codex session that is here: where its transcript is, for the server to fetch. */
+  /** Another device is about to continue a Claude Code, Codex, or WorkBuddy session that is here: where its transcript is, for the server to fetch. */
   private async handleSessionExport(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     const sid = String(data.session_id ?? "");
     const tool = String(data.tool ?? "claude").toLowerCase();
     try {
-      const r = tool === "codex" ? await exportCodexSession(sid) : await exportClaudeSession(sid);
+      const r =
+        tool === "codex"
+          ? await exportCodexSession(sid)
+          : tool === "workbuddy"
+            ? await exportWorkbuddySession(sid)
+            : await exportClaudeSession(sid);
       this.log(`Session export (${tool}) of ${sid}: ${r.size} bytes`);
       this.sendJson({ type: "workspace_resp", req_id: reqId, ...r });
     } catch (e) {
       this.sendJson({ type: "workspace_resp", req_id: reqId, error: e instanceof Error ? e.message : String(e), code: "not_found" });
+    }
+  }
+
+  /** Memento renamed a conversation: propagate the title back to the local CLI / Desktop session store. */
+  private async handleSessionRename(data: Record<string, unknown>): Promise<void> {
+    const tool = String(data.tool ?? "").trim().toLowerCase();
+    const sid = String(data.session_id ?? "").trim();
+    const title = String(data.title ?? "").trim();
+    if (!tool || !sid || !title) return;
+    try {
+      const r = await renameLocalSession(tool, sid, title);
+      if (r.updated) {
+        this.log(`Renamed local ${tool} session ${sid.slice(0, 8)} -> ${title.slice(0, 40)} (${r.detail ?? "ok"})`);
+      }
+    } catch (e) {
+      this.log(`Local session rename (${tool} ${sid.slice(0, 8)}) failed: ${e instanceof Error ? e.message : e}`);
     }
   }
 

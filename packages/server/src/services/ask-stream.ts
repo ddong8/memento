@@ -182,7 +182,17 @@ function formatSummaryText(
 
     if (resultDict.error_type === USAGE_LIMIT) {
       const toolName =
-        ({ claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", workbuddy: "WorkBuddy" } as Record<string, string>)[binary] ?? binary;
+        ({
+          claude: "Claude Code",
+          codex: "Codex",
+          antigravity: "Antigravity",
+          workbuddy: "WorkBuddy",
+          cursor: "Cursor",
+          gemini: "Gemini CLI",
+          opencode: "OpenCode",
+          kiro: "Kiro",
+          copilot: "GitHub Copilot",
+        } as Record<string, string>)[binary] ?? binary;
       const note = `⛔ ${toolName} 的额度已用完（${errMsg}），这一步没做完。额度恢复后发送“继续”接着做。`;
       const before = stdout ? cleanAgentSummary(stdout.replace(errMsg, "")).trim() : "";
       answer = before ? `${before}\n\n> ${note}` : note;
@@ -240,7 +250,12 @@ async function workspaceSpec(
 
 function canCarrySession(home: MachineRow, target: MachineRow, user: UserRow, settings: Deps["settings"], binary: string): boolean {
   if (!home.collectorTokenHash || !wsManager.isOnline(home.collectorTokenHash)) return false;
-  const feature = binary === "codex" ? "codex_session_sync" : "session_sync";
+  const feature =
+    binary === "codex"
+      ? "codex_session_sync"
+      : binary === "workbuddy"
+        ? "workbuddy_session_sync"
+        : "session_sync";
   return deviceHasFeature(home.name, feature, user, settings) && deviceHasFeature(target.name, feature, user, settings);
 }
 
@@ -335,7 +350,7 @@ export async function* directAgentStream(
           const [homeRow] = await db.select().from(machines).where(eq(machines.id, homeId)).limit(1);
           const home = await resolveMerged(db, homeRow);
           if (home && home.id !== machine.id) {
-            if ((binary === "claude" || binary === "codex") && canCarrySession(home, machine, user, settings, binary)) {
+            if ((binary === "claude" || binary === "codex" || binary === "workbuddy") && canCarrySession(home, machine, user, settings, binary)) {
               sessionHomeId = home.id;
             } else {
               effectiveCompact = true;

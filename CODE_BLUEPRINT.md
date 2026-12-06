@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `07326250` · Updated: `2026-12-06`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4181d3fb` · Updated: `2026-12-06`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L187-L230 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L232-L275 |
 | 8. Development & Verification Commands | L277-L288 |
-| 9. Recent Architectural Evolutions | L290-L297 |
-| 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L320 |
+| 9. Recent Architectural Evolutions | L290-L296 |
+| 10. Key Environment Variables & Configuration | L298-L310 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L312-L319 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -294,7 +294,6 @@ npm run build
 - `404138e5` (2026-12-06): feat(web,daemon): 重构对话中途追问展示与回显排版（v1.0.188）
 - `49037666` (2026-12-06): feat(daemon,server): 闭环双向重命名、离线改名队列、WorkBuddy 运行中桌面同步与 ACP 模型切换（v1.0.187）
 - `b7c59e13` (2026-12-06): fix(server,daemon): 区分自动 Memento 标题与显式重命名标题（保留首条自动标题并优先最新改名）
-- `0fa48236` (2026-12-06): feat(daemon,server,web): 深化全量 Agent 双向同步、WorkBuddy 跨设备续接与双向重命名（v1.0.186）
 
 ## 10. Key Environment Variables & Configuration
 

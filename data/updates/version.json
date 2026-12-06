@@ -1,25 +1,25 @@
 {
-  "version": "1.0.188",
-  "title": "Memento v1.0.188",
+  "version": "1.0.189",
+  "title": "Memento v1.0.189",
   "release_notes": "1. 全尺寸三栏间隙与宽度自适应重构：中栏升级为 CSS Container Queries（@container askpane），按中栏自身宽度动态调节水平留白、正文最大宽度与气泡内边距，手机端顶栏/消息/输入框与原生底栏对齐在统一 10px 基准线，1024–1440px 三栏态两侧间隙严格对称（31px），2K/4K 超宽屏消除 400px+ 孤岛白带\n2. 窄桌面智能避让与右栏实时夹紧：右栏工作台改为 >= 1280px 自动停靠，在 1024–1279px 手动打开时无损临时折叠左侧导航至 68px 图标栏；窗口缩放与拖拽右栏全程夹紧，确保中栏始终保有 >= 480px 舒适阅读区\n3. 修复平板端（640–1023px）右栏被内联宽度强制拉成全屏的问题，恢复优雅的 460px 侧滑抽屉，并消除拖拽过程中的过渡滞涩\n4. 统一历史会话详情页（/conversations/[id]）为真三栏 Flex 布局，彻底解决移动端挤压与拖拽右栏错位",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.188-win-x64.zip",
-      "size": 226549233,
-      "sha256": "b69a40060f826d048b233c6d355406829f01123cad0df3862260e2123bb47501",
-      "sha512": "pG3uhZb7G3tGOnpC1QhkSCt6Vunpv9CTQECANRtYxRqgm2exkjMRf0cWJQK5DH4H6qNZ9lDYcd4WXFP5+eDbiQ=="
+      "asset_name": "Memento-1.0.189-win-x64.zip",
+      "size": 226550623,
+      "sha256": "930a9bb64d439baac88870279977ce249f09ff4c2bc365f31dcb8362b0871a64",
+      "sha512": "WjkVQb+PZQWV/vHR/W6s9WfjwxvB7kJVlmzzEUw5Pkk9hp0AFNbhcB1OBhQ1QVHDblYHs2+JBNnyKQa03NAOrQ=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.188-mac-arm64.zip",
-      "size": 221522984,
-      "sha256": "a25574cfcaf33cff7d31bfb23a2f96ac9e12cd24d8f55648fe2bd7028afe85b6",
-      "sha512": "3oGs6rLbnjV3jSqd4+b/Lv2GSNFf95vUx5e7XDoe8ugZYghGgqaiQqgh0StQEqkSA/nByhxkmdUrGp7d1qBdxg=="
+      "asset_name": "Memento-1.0.189-mac-arm64.zip",
+      "size": 221524266,
+      "sha256": "c0a7e65a1313d6f5ee3e9de49749f78f30dea6abbbe31b6966a60eaf2667a223",
+      "sha512": "DaZrEUTgoNp3fQ0SBvnDeS3Iel+lyb5hZxg6/YLid9OE8kwJMrRMZCdgDPNUZ8hEdrXFsWgOe9JTj2BDU3Lwwg=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.188-linux-x64.tar.gz",
-      "size": 194281173,
-      "sha256": "28ddb3fa7a5921ca512157afe624062e115694c5f252b95a22424058028b46a0",
-      "sha512": "khNWiluHfH+jLtG9D/IG7mOfXstE1G6l8EN9mwFY6nQBfRdYbCsj3ncv1VrdK1E1jgjdlN0Zp4xsvUAkEsThKQ=="
+      "asset_name": "Memento-1.0.189-linux-x64.tar.gz",
+      "size": 194282225,
+      "sha256": "cbd6cd1ff0f0fc09e55db90dec1b12ed19a92ec3031ff8c5c45ba56757803fd6",
+      "sha512": "+DDiWJp9htiz0e38G8DHR8LB00kuk8XDcHPbLwzsrTZSYnpb4WlXkg/ogI0VQpD7hkhrE4bekLRpH+XSOOv9Fw=="
     }
   }
 }

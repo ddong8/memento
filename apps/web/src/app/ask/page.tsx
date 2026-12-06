@@ -54,6 +54,7 @@ import { AskComposer, type AskComposerHandle } from "@/components/ask/AskCompose
 import {
   AttachedImagesPreview,
   BackgroundTasksBanner,
+  QueuedFollowUpsTray,
   SpeechHintPill,
   WaitingQuestionBanner,
 } from "@/components/ask/AskInputBanners";
@@ -78,7 +79,16 @@ import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
 import { cleanProjectPath, homeDeviceOf, isConcreteDevice, pathWithin, projectPathOn } from "@/lib/ask/devices";
 import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
-import { type FollowUp, nextMessage, requeue, steerableTaskId } from "@/lib/ask/followups";
+import {
+  answeredQuestionEntries,
+  deliveredFollowUpEntries,
+  deliveredFollowUps,
+  type FollowUp,
+  formatReplyForCopy,
+  nextMessage,
+  requeue,
+  steerableTaskId,
+} from "@/lib/ask/followups";
 import { AiContextStats, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, compressImageToDataUrl, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
 import {
   formatLiveActivityProgressStep,
@@ -4914,10 +4924,17 @@ function AskPageContent() {
     const assistantTurn = curTurns[assistantIndex];
     const excerpt = questionTurn?.content?.trim().slice(0, 36) || "问答";
     const shareTitle = `${displayConvTitleRef.current || "Memento"} · 提问：${excerpt}${questionTurn?.content?.trim().length > 36 ? "..." : ""}`;
+    const formattedShareContent = assistantTurn?.content
+      ? formatReplyForCopy(
+          assistantTurn.content,
+          deliveredFollowUpEntries(assistantTurn, deliveredFollowUps(assistantTurn)),
+          answeredQuestionEntries(assistantTurn),
+        )
+      : "";
     setShareTargetId(`${convId}:${turnIndices.join(",")}`);
     setShareTitle(shareTitle);
-    setShareContent(assistantTurn?.content || "");
-    setShareInitialTab(assistantTurn?.content && assistantTurn.content.length > 50 ? "publish" : "link");
+    setShareContent(formattedShareContent);
+    setShareInitialTab(formattedShareContent.length > 50 ? "publish" : "link");
     setShareModalOpen(true);
   }, [getTurnAbsIndex]);
 
@@ -6007,53 +6024,15 @@ function AskPageContent() {
             {/* Follow-ups sent while the reply runs */}
             {/* Delivered ones show in the reply instead (AssistantBubble), not here */}
             {waitingFollowUps.length > 0 && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "2px 2px 10px 2px" }}>
-                {waitingFollowUps.map((f) => (
-                  <div
-                    key={f.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      padding: "6px 10px",
-                      borderRadius: 10,
-                      border: `1px solid ${f.status === "queued" ? "rgba(217, 119, 6, 0.35)" : "var(--aurora-border)"}`,
-                      background: f.status === "queued" ? "rgba(217, 119, 6, 0.08)" : "var(--aurora-chip)",
-                      fontSize: 12.5,
-                    }}
-                  >
-                    <Icon
-                      name={f.status === "queued" ? "clock" : f.status === "sent" ? "check" : "refresh"}
-                      size={12}
-                      className={f.status === "sending" ? "animate-spin" : undefined}
-                    />
-                    <span style={{ flex: 1, minWidth: 0, color: "var(--aurora-fg1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {f.text || (isZh ? `${f.images?.length ?? 0} 张图片` : "image")}
-                    </span>
-                    <span style={{ flexShrink: 0, fontSize: 11, color: f.status === "queued" ? "#D97706" : "var(--aurora-fg3)" }}>
-                      {f.status === "queued"
-                        ? isZh ? "这轮结束后接着发" : "Sends when this reply ends"
-                        : f.status === "sent"
-                        ? isZh ? "已送达，下一步读到" : "Delivered"
-                        : isZh ? "发送中" : "Sending"}
-                    </span>
-                    {f.status === "queued" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          updateFollowUps((items) => items.filter((x) => x.id !== f.id));
-                          const convId = followUpConvRef.current;
-                          if (f.held && convId) void api.withdrawAskFollowUp(convId, f.text).catch(() => {});
-                        }}
-                        title={isZh ? "撤回" : "Remove"}
-                        style={{ border: "none", background: "transparent", color: "var(--aurora-fg3)", cursor: "pointer", fontSize: 11, padding: 0, flexShrink: 0 }}
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <QueuedFollowUpsTray
+                items={waitingFollowUps}
+                isZh={isZh}
+                onRemove={(f) => {
+                  updateFollowUps((items) => items.filter((x) => x.id !== f.id));
+                  const convId = followUpConvRef.current;
+                  if (f.held && convId) void api.withdrawAskFollowUp(convId, f.text).catch(() => {});
+                }}
+              />
             )}
 
             {/* Attached images preview list */}

@@ -1,7 +1,14 @@
 "use client";
 
 import type { Translations } from "@/lib/i18n/zh-CN";
-import { deliveredFollowUps } from "@/lib/ask/followups";
+import {
+  answeredQuestionEntries,
+  type DeliveredFollowUpEntry,
+  deliveredFollowUpEntries,
+  deliveredFollowUps,
+  formatReplyForCopy,
+  splitReplyWithFollowUps,
+} from "@/lib/ask/followups";
 import { memo,useEffect,useMemo,useRef,useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
@@ -360,6 +367,242 @@ export const UserBubble = memo(function UserBubble({
   );
 }, areUserPropsEqual);
 
+const FollowUpBubble = memo(function FollowUpBubble({
+  text,
+  at,
+  role = "followup",
+  awaitingReply = false,
+  isZh,
+}: {
+  text: string;
+  at?: string;
+  role?: "followup" | "answer";
+  awaitingReply?: boolean;
+  isZh: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timeInfo = at ? formatTurnTimestamp(at) : null;
+  const label = role === "answer"
+    ? (isZh ? "回复" : "Reply")
+    : awaitingReply
+    ? (isZh ? "追问 · 等待回应" : "Follow-up · Waiting")
+    : (isZh ? "追问" : "Follow-up");
+
+  const handleCopy = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      triggerHapticFeedback(12);
+      setTimeout(() => setCopied(false), 2000);
+    }).catch(() => {});
+  };
+
+  return (
+    <div className="not-prose group/followup flex justify-end w-full min-w-0">
+      <div
+        className="select-text aurora-bevel"
+        data-followup-bubble={role}
+        style={{
+          background: "var(--aurora-accent-soft)",
+          color: "var(--aurora-fg1)",
+          padding: "9px 13px",
+          borderRadius: 12,
+          maxWidth: "min(90%, 640px)",
+          minWidth: 0,
+          fontSize: 14,
+          lineHeight: 1.55,
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+          overflowWrap: "anywhere",
+          display: "flex",
+          flexDirection: "column",
+          gap: 4,
+          userSelect: "text",
+          WebkitUserSelect: "text",
+        }}
+      >
+        <div style={{ color: "var(--aurora-fg1)", fontSize: 14, lineHeight: 1.55 }}>
+          {text}
+        </div>
+        <div
+          className="flex items-center justify-end gap-1.5 select-none"
+          style={{
+            fontSize: 11,
+            lineHeight: 1.2,
+            color: "var(--aurora-fg3)",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          <span className="inline-flex items-center gap-1 opacity-90">
+            {awaitingReply ? (
+              <span
+                className="animate-pulse"
+                aria-hidden="true"
+                style={{
+                  width: 5,
+                  height: 5,
+                  borderRadius: "50%",
+                  background: "var(--aurora-accent)",
+                  display: "inline-block",
+                  flexShrink: 0,
+                }}
+              />
+            ) : (
+              <Icon name="check" size={10.5} style={{ color: "var(--aurora-accent)" }} />
+            )}
+            <span>{label}</span>
+          </span>
+          {timeInfo && (
+            <>
+              <span aria-hidden="true" style={{ opacity: 0.5 }}>·</span>
+              <span title={timeInfo.full} style={{ opacity: 0.85 }}>
+                {timeInfo.short}
+              </span>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="opacity-45 group-hover/followup:opacity-100 focus:opacity-100 transition-opacity p-0.5 text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded hover:bg-white/10 select-none shrink-0 cursor-pointer"
+            aria-label={isZh ? "复制追问" : "Copy follow-up"}
+          >
+            <Icon name={copied ? "check" : "copy"} size={11.5} style={{ color: copied ? "var(--aurora-success)" : undefined }} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const LegacyFollowUpsCard = memo(function LegacyFollowUpsCard({
+  items,
+  isZh,
+}: {
+  items: readonly DeliveredFollowUpEntry[];
+  isZh: boolean;
+}) {
+  const [expanded, setExpanded] = useState(items.length <= 3);
+  const canCollapse = items.length > 3;
+
+  return (
+    <div
+      className="not-prose mt-3.5 w-full min-w-0"
+      data-legacy-followups="true"
+      style={{
+        borderRadius: 12,
+        border: "1px solid var(--aurora-border)",
+        background: "var(--aurora-chip)",
+        overflow: "hidden",
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          if (canCollapse) setExpanded((v) => !v);
+        }}
+        style={{
+          width: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding: "7px 12px",
+          background: "transparent",
+          border: "none",
+          cursor: canCollapse ? "pointer" : "default",
+          color: "var(--aurora-fg2)",
+          fontSize: 12,
+          fontWeight: 500,
+          textAlign: "left",
+        }}
+      >
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          <Icon name="message" size={12} style={{ color: "var(--aurora-accent)" }} />
+          <span>{isZh ? "本轮中途追问" : "Mid-run follow-ups"}</span>
+          <span
+            style={{
+              fontSize: 11,
+              color: "var(--aurora-fg3)",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            · {isZh ? `${items.length} 条` : items.length}
+          </span>
+        </span>
+        {canCollapse && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-[var(--aurora-fg3)] shrink-0">
+            <span>{expanded ? (isZh ? "收起" : "Hide") : (isZh ? "展开" : "Show")}</span>
+            <Icon name={expanded ? "chevron_up" : "chevron_down"} size={12} />
+          </span>
+        )}
+      </button>
+      {expanded && (
+        <div className="flex flex-col">
+          {items.map((item, idx) => {
+            const timeInfo = item.at ? formatTurnTimestamp(item.at) : null;
+            return (
+              <div
+                key={`${idx}-${item.text.slice(0, 24)}`}
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 9,
+                  padding: "8px 12px",
+                  borderTop: "1px solid var(--aurora-border)",
+                  minWidth: 0,
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: 11,
+                    lineHeight: "20px",
+                    color: "var(--aurora-fg3)",
+                    fontVariantNumeric: "tabular-nums",
+                    flexShrink: 0,
+                    minWidth: 16,
+                  }}
+                >
+                  {idx + 1})
+                </span>
+                <span
+                  className="select-text"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    fontSize: 14,
+                    lineHeight: 1.55,
+                    color: "var(--aurora-fg1)",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {item.text}
+                </span>
+                {timeInfo && (
+                  <span
+                    title={timeInfo.full}
+                    style={{
+                      fontSize: 11,
+                      lineHeight: "20px",
+                      color: "var(--aurora-fg3)",
+                      fontVariantNumeric: "tabular-nums",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {timeInfo.short}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+});
+
 export interface AssistantBubbleProps {
   index: number;
   turn: Turn;
@@ -414,7 +657,9 @@ export const AssistantBubble = memo(function AssistantBubble({
   pendingFollowUps,
   t,
 }: AssistantBubbleProps) {
-  const followUps = useMemo(() => deliveredFollowUps(turn, pendingFollowUps), [turn, pendingFollowUps]);
+  const followUpTexts = useMemo(() => deliveredFollowUps(turn, pendingFollowUps), [turn, pendingFollowUps]);
+  const followUpEntries = useMemo(() => deliveredFollowUpEntries(turn, followUpTexts), [turn, followUpTexts]);
+  const answeredEntries = useMemo(() => answeredQuestionEntries(turn), [turn]);
   const liveAgentStdout = useMemo(() => {
     if (turn.content && turn.content.trim().length > 0) return "";
     if (!turn.toolCalls || turn.toolCalls.length === 0) return "";
@@ -435,6 +680,16 @@ export const AssistantBubble = memo(function AssistantBubble({
     [turn, liveAgentStdout]
   );
   const { thinking, content } = parseTurnContent(effectiveTurn);
+  const { segments: replySegments, trailingFollowUps } = useMemo(
+    () => splitReplyWithFollowUps(content, followUpEntries, answeredEntries),
+    [content, followUpEntries, answeredEntries],
+  );
+  const lastMarkdownIdx = useMemo(() => {
+    for (let i = replySegments.length - 1; i >= 0; i--) {
+      if (replySegments[i]?.kind === "markdown") return i;
+    }
+    return -1;
+  }, [replySegments]);
   const isCurrentlyStreaming = Boolean(streaming && isLast);
   const isThinkingActive = Boolean(isCurrentlyStreaming && !content);
   const hasTools = Boolean(turn.toolCalls && turn.toolCalls.length > 0);
@@ -462,7 +717,8 @@ export const AssistantBubble = memo(function AssistantBubble({
   const handleCopyContent = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!content) return;
-    navigator.clipboard.writeText(content).then(() => {
+    const textToCopy = formatReplyForCopy(content, followUpEntries, answeredEntries);
+    navigator.clipboard.writeText(textToCopy).then(() => {
       setCopied(true);
       triggerHapticFeedback(12);
       setTimeout(() => setCopied(false), 2000);
@@ -475,7 +731,8 @@ export const AssistantBubble = memo(function AssistantBubble({
     if (!content || savedTodo) return;
     try {
       triggerHapticFeedback(15);
-      const firstLine = content.trim().split("\n")[0].replace(/^[#*\-\s]+/, "").slice(0, 60);
+      const firstMarkdown = replySegments.find((s) => s.kind === "markdown")?.text || formatReplyForCopy(content, followUpEntries, answeredEntries);
+      const firstLine = firstMarkdown.trim().split("\n")[0].replace(/^[#*\-\s>]+/, "").slice(0, 60);
       const title = firstLine || "来自 AI 执事的重要纪要";
       await api.addTodo(title, { project: turn.model || "AI 执事" });
       setSavedTodo(true);
@@ -578,12 +835,48 @@ export const AssistantBubble = memo(function AssistantBubble({
           />
         </div>
       )}
-      {content ? (
-        <div className="prose prose-sm max-w-none w-full min-w-0 select-text prose-ask-mobile" style={{ fontSize: 14, lineHeight: 1.625, userSelect: "text", WebkitUserSelect: "text" }}>
-          <MarkdownViewer content={content} isStreaming={isCurrentlyStreaming} />
+      {replySegments.length > 0 ? (
+        <div className="w-full min-w-0">
+          {replySegments.map((seg, segIdx) => {
+            if (seg.kind === "markdown") {
+              return (
+                <div
+                  key={`md-${segIdx}`}
+                  className="prose prose-sm max-w-none w-full min-w-0 select-text prose-ask-mobile"
+                  style={{ fontSize: 14, lineHeight: 1.625, userSelect: "text", WebkitUserSelect: "text" }}
+                >
+                  <MarkdownViewer content={seg.text} isStreaming={isCurrentlyStreaming && segIdx === lastMarkdownIdx} />
+                </div>
+              );
+            }
+            const prevKind = segIdx > 0 ? replySegments[segIdx - 1]?.kind : null;
+            const nextKind = segIdx < replySegments.length - 1 ? replySegments[segIdx + 1]?.kind : null;
+            const awaitingReply = isCurrentlyStreaming && segIdx === replySegments.length - 1 && trailingFollowUps.length === 0;
+            return (
+              <div
+                key={`fu-${segIdx}-${seg.text.slice(0, 24)}`}
+                style={{
+                  marginTop: prevKind === "markdown" ? 18 : prevKind === "followup" ? 8 : 0,
+                  paddingTop: prevKind === "markdown" ? 14 : 0,
+                  borderTop: prevKind === "markdown"
+                    ? "1px solid color-mix(in srgb, var(--aurora-border) 75%, transparent)"
+                    : undefined,
+                  marginBottom: nextKind === "markdown" ? 14 : 0,
+                }}
+              >
+                <FollowUpBubble
+                  text={seg.text}
+                  at={seg.at}
+                  role={seg.role}
+                  awaitingReply={awaitingReply}
+                  isZh={isZh}
+                />
+              </div>
+            );
+          })}
         </div>
       ) : (
-        !hasTools && !thinking && (
+        !hasTools && !thinking && trailingFollowUps.length === 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--aurora-fg4)", fontSize: 14, lineHeight: 1.625 }}>
             <span
               style={{
@@ -644,23 +937,33 @@ export const AssistantBubble = memo(function AssistantBubble({
           )}
         </div>
       )}
-      {/* Added while it ran and taken by the agent: in the conversation, no longer in the input area */}
-      {followUps.length > 0 && (
-        <div className="not-prose mt-2.5 flex flex-col items-end gap-1.5">
-          {followUps.map((text, i) => (
-            <div
-              key={`${i}-${text.slice(0, 24)}`}
-              className="max-w-[85%] px-2.5 py-1.5 rounded-xl text-[12.5px] leading-relaxed bg-[var(--aurora-accent-soft)] border border-[var(--aurora-accent)]/25 text-[var(--aurora-fg1)] whitespace-pre-wrap break-words"
-              title="回答过程中追问，智能体已收到"
-            >
-              <span className="inline-flex items-center gap-1 mr-1.5 text-[10.5px] font-semibold text-[var(--aurora-accent)] align-middle">
-                <Icon name="check" size={10} />
-                追问
-              </span>
-              {text}
-            </div>
-          ))}
-        </div>
+      {/* Follow-ups not yet anchored inline in reply text: render calmly without duplicating inline ones */}
+      {trailingFollowUps.length > 0 && (
+        !isCurrentlyStreaming && trailingFollowUps.length >= 2 ? (
+          <LegacyFollowUpsCard items={trailingFollowUps} isZh={isZh} />
+        ) : (
+          <div
+            className="not-prose flex flex-col items-end gap-2 w-full min-w-0"
+            style={{
+              marginTop: replySegments.length > 0 ? 16 : 0,
+              paddingTop: replySegments.length > 0 ? 12 : 0,
+              borderTop: replySegments.length > 0
+                ? "1px solid color-mix(in srgb, var(--aurora-border) 75%, transparent)"
+                : undefined,
+            }}
+          >
+            {trailingFollowUps.map((entry, i) => (
+              <FollowUpBubble
+                key={`trail-${i}-${entry.text.slice(0, 24)}`}
+                text={entry.text}
+                at={entry.at}
+                role={entry.role}
+                awaitingReply={isCurrentlyStreaming}
+                isZh={isZh}
+              />
+            ))}
+          </div>
+        )
       )}
       {isCurrentlyStreaming && (
         <div className="flex items-center justify-between gap-2 mt-3 pt-2 border-t border-[var(--aurora-border)]/30 not-prose select-none text-[11px] text-[var(--aurora-fg3)]">

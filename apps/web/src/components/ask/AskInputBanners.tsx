@@ -2,6 +2,7 @@
 
 import { memo, type RefObject } from "react";
 import { Icon } from "@/components/aurora/Icon";
+import type { FollowUp } from "@/lib/ask/followups";
 
 export interface AttachedImageItem {
   id: string;
@@ -104,6 +105,147 @@ export const BackgroundTasksBanner = memo(function BackgroundTasksBanner({
       <span className="hidden sm:inline" style={{ flexShrink: 0, fontSize: 11, color: "var(--aurora-fg3)" }}>
         {isZh ? "结束后本轮才完成，点停止会一起结束" : "The reply ends with them; Stop ends them too"}
       </span>
+    </div>
+  );
+});
+
+export const QueuedFollowUpsTray = memo(function QueuedFollowUpsTray({
+  items,
+  isZh,
+  onRemove,
+}: {
+  items: readonly FollowUp[];
+  isZh: boolean;
+  onRemove: (item: FollowUp) => void;
+}) {
+  if (items.length === 0) return null;
+  const hasQueued = items.some((f) => f.status === "queued");
+
+  return (
+    <div
+      data-queued-followups-tray="true"
+      style={{
+        margin: "0 2px 10px 2px",
+        borderRadius: 12,
+        border: "1px solid var(--aurora-border)",
+        background: "var(--aurora-surface-solid)",
+        overflow: "hidden",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding: "6px 11px",
+          background: "var(--aurora-chip)",
+          borderBottom: "1px solid var(--aurora-border)",
+          fontSize: 11.5,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+          <span
+            aria-hidden="true"
+            className={hasQueued ? undefined : "animate-pulse"}
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              background: hasQueued ? "var(--aurora-warn)" : "var(--aurora-accent)",
+              flexShrink: 0,
+            }}
+          />
+          <span style={{ fontWeight: 600, color: "var(--aurora-fg2)", whiteSpace: "nowrap" }}>
+            {hasQueued
+              ? (isZh ? `待发追问 · ${items.length} 条` : `Queued follow-ups · ${items.length}`)
+              : (isZh ? "追问发送中" : "Sending follow-up")}
+          </span>
+        </div>
+        {hasQueued && (
+          <span className="hidden sm:inline" style={{ color: "var(--aurora-fg3)", fontSize: 11, whiteSpace: "nowrap" }}>
+            {isZh ? "本轮结束后自动发送" : "Sends automatically after this reply"}
+          </span>
+        )}
+      </div>
+      <div style={{ display: "flex", flexDirection: "column" }}>
+        {items.map((f, idx) => (
+          <div
+            key={f.id}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "7px 11px",
+              borderTop: idx > 0 ? "1px solid var(--aurora-border)" : undefined,
+              minWidth: 0,
+            }}
+          >
+            {items.length > 1 ? (
+              <span
+                style={{
+                  fontSize: 11,
+                  color: "var(--aurora-fg3)",
+                  fontVariantNumeric: "tabular-nums",
+                  flexShrink: 0,
+                  minWidth: 16,
+                }}
+              >
+                {idx + 1})
+              </span>
+            ) : (
+              <Icon
+                name={f.status === "queued" ? "clock" : "refresh"}
+                size={12}
+                className={f.status === "sending" ? "animate-spin" : undefined}
+                style={{ color: f.status === "queued" ? "var(--aurora-warn)" : "var(--aurora-accent)" }}
+              />
+            )}
+            <span
+              className="line-clamp-2"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                fontSize: 13,
+                lineHeight: 1.45,
+                color: "var(--aurora-fg1)",
+                wordBreak: "break-word",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {f.text || (isZh ? `${f.images?.length ?? 0} 张图片` : `${f.images?.length ?? 0} image(s)`)}
+            </span>
+            <span
+              style={{
+                flexShrink: 0,
+                fontSize: 11,
+                color: f.status === "queued" ? "var(--aurora-warn)" : "var(--aurora-fg3)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {f.status === "queued"
+                ? (isZh ? "排队中" : "Queued")
+                : (isZh ? "发送中" : "Sending")}
+            </span>
+            {f.status === "queued" && (
+              <button
+                type="button"
+                onClick={() => onRemove(f)}
+                aria-label={isZh ? "撤回追问" : "Remove queued follow-up"}
+                className="inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+                style={{
+                  width: 24,
+                  height: 24,
+                  border: "none",
+                  background: "transparent",
+                }}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 });

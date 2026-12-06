@@ -39,4 +39,33 @@ describe("buildConversationMarkdown", () => {
     expect(md).toContain("M server/server/db/session.py");
     expect(md).toContain("已将连接池默认上限调整为 35。");
   });
+
+  it("formats inline [输入] follow-ups as readable blockquotes in exported markdown", () => {
+    const md = buildConversationMarkdown(
+      [
+        { role: "user", content: "跑基准测试" },
+        {
+          role: "assistant",
+          content: "正在运行。\n[输入] 进度怎么样了\n已完成 80%。",
+          toolCalls: [
+            {
+              name: "run_on_device",
+              args: { action: "agent", binary: "antigravity" },
+              result: {
+                events: [{ kind: "steer", text: "进度怎么样了", status: "sent" }],
+              },
+            },
+          ],
+        },
+      ],
+      {
+        title: "基准测试",
+        executionMode: "antigravity",
+        exportedAt: "2026-12-06 12:00:00",
+      },
+    );
+    expect(md).not.toContain("[输入]");
+    expect(md).toContain("> 追问：进度怎么样了");
+    expect(md).toContain("已完成 80%。");
+  });
 });

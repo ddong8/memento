@@ -314,8 +314,10 @@ export class TaskRunner {
   }
 
   private echoInput(taskId: string, text: string): void {
-    const echo = `\n[输入] ${text}\n`;
     const out = this.outputs.get(taskId);
+    const prev = out?.stdout ?? "";
+    const prefix = prev.length === 0 ? "" : prev.endsWith("\n\n") ? "" : prev.endsWith("\n") ? "\n" : "\n\n";
+    const echo = `${prefix}[输入] ${text}\n\n`;
     if (out) out.stdout += echo;
     this.sendChunk(taskId, "stdout", echo);
   }

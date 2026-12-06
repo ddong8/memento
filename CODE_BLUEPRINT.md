@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `18ee83cc` · Updated: `2026-12-06`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d37c7264` · Updated: `2026-12-06`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `b7c59e13` (2026-12-06): fix(server,daemon): 区分自动 Memento 标题与显式重命名标题（保留首条自动标题并优先最新改名）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 107（✅ 107 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `S-CONV-TITLE`, `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`
+- 最近改动 (Latest): `49037666` (2026-12-06): feat(daemon,server): 闭环双向重命名、离线改名队列、WorkBuddy 运行中桌面同步与 ACP 模型切换（v1.0.187）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 107（✅ 107 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-SESSION-TIMELINE`, `R-APP-NAME`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -255,8 +255,8 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 82 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 53 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 83 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 52 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 8 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 5 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `standalone-route.test.ts`, `webview-props.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 2 | `ask-stream.test.ts`, `task-events.test.ts` |
@@ -269,10 +269,10 @@ flowchart TD
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (7 commits)
+- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
 - [`apps/web/src/components/viewers/MarkdownViewer.tsx`](apps/web/src/components/viewers/MarkdownViewer.tsx) (5 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `49037666` (2026-12-06): feat(daemon,server): 闭环双向重命名、离线改名队列、WorkBuddy 运行中桌面同步与 ACP 模型切换（v1.0.187）
 - `b7c59e13` (2026-12-06): fix(server,daemon): 区分自动 Memento 标题与显式重命名标题（保留首条自动标题并优先最新改名）
 - `0fa48236` (2026-12-06): feat(daemon,server,web): 深化全量 Agent 双向同步、WorkBuddy 跨设备续接与双向重命名（v1.0.186）
 - `71ab639f` (2026-12-06): fix(daemon): 修复 Linux 路径含 /tmp/ 时 Gemini CLI 相对路径截断问题
 - `a9fa82e7` (2026-12-06): feat(daemon,server,web): 补齐全量 Agent 工具双向实时同步与 Codex 跨设备会话续接（v1.0.185）
 - `c03c5075` (2026-12-05): fix(daemon,desktop,web): 修复云端切回单机后本机在线检测延迟（心跳后并行建连WS、订阅重试、登录即时IPC与1.0.184发版）
-- `c29e2a0c` (2026-12-05): fix(server,web,desktop): 修复切回云端首次登录后本机设备显示离线（清缓存+SSE推送+预热快查）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -317,8 +317,8 @@ npm run build
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `49037666` feat(daemon,server): 闭环双向重命名、离线改名队列、WorkBuddy 运行中桌面同步与 ACP 模型切换（v1.0.187） → `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-SESSION-TIMELINE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-SESSION-HISTORY`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-NOT-COPIED-MIDWAY`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `S-CONV-TITLE`, `S-CLIENT-VERSION`
 - `b7c59e13` fix(server,daemon): 区分自动 Memento 标题与显式重命名标题（保留首条自动标题并优先最新改名） → `S-CONV-TITLE`
-- `0fa48236` feat(daemon,server,web): 深化全量 Agent 双向同步、WorkBuddy 跨设备续接与双向重命名（v1.0.186） → `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-CONTEXT-BAR`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `S-CONV-TITLE`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

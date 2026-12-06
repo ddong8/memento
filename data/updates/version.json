@@ -1,7 +1,7 @@
 {
   "version": "1.0.187",
   "title": "Memento v1.0.187",
-  "release_notes": "1. 彻底闭环双向会话重命名：守护进程实时监听 Codex、WorkBuddy 与 Antigravity 本地元数据改名并经 /api/ingest/sync-titles 上报，服务端将原生改名（含 Claude Code /rename）自动回写至 Memento 对话标题并实时推送前端\n2. 新增离线设备 session_rename 补偿队列：电脑离线/休眠期间在手机改名自动入队并按会话合并去重，设备 WebSocket 重连握手后立即消费写回本地\n3. 新增 WorkBuddy 长任务运行中 6 秒增量桌面同步（status=running → completed），并修补首轮手动取消任务的桌面端同步早退点\n4. 增强通用 ACP 执行器（Cursor、Gemini CLI、OpenCode、Kiro、Copilot CLI）：支持 session/load 失败回退 session/resume 与可见提示、自动缓存服务端模型列表供能力面板展示，以及通过 session/set_model 透传模型切换",
+  "release_notes": "1. 重构对话中途追问展示：将回答内的 [输入] 回显按时间顺序拆分为独立的右侧追问气泡（与用户消息视觉统一，带追问/回复状态、发送时间与快捷复制），彻底消除原始 [输入] 粘连正文与回答底部重复堆叠紫色胶囊的问题\n2. 兼容历史无内联锚点的多条中途追问（收纳为单张克制的汇总卡片），并同步优化全文复制、分享与 Markdown 导出格式\n3. 升级输入框上方待发追问队列条（QueuedFollowUpsTray），统一为清爽的容器化列表与图标化撤回操作，兼顾桌面端与移动端展示\n4. 守护进程追问回显改用标准空行分段（\\n\\n[输入] ...\\n\\n），确保原始日志与正文段落天然分离",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.187-win-x64.zip",

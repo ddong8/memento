@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L822 |
-| 4. 状态归属 | L824-L874 |
-| 自动核对 (Auto Check) | L877-L1026 |
+| 3. 业务规则 | L130-L823 |
+| 4. 状态归属 | L825-L875 |
+| 自动核对 (Auto Check) | L878-L1027 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -371,10 +371,11 @@
 - 要求: `l1: false` @ `packages/server/src/routes/auth.ts`
 
 ### R-FOLLOWUP-NOT-LOST 追问不丢；送达的显示在回答里，不留在输入区
-- 来源: 记忆（11-13）「修了追问丢失……没送达的改由服务端按对话保管」；用户 2026-11-14「追问送达以后怎么输入区还有那个追问的问题，及已送达，下一步读到」
-- 代码: `packages/server/src/services/ask-followups.ts#addFollowup`, `packages/server/src/services/ask-followups.ts#noteSteer`, `apps/web/src/lib/ask/followups.ts#deliveredFollowUps`, `apps/web/src/app/ask/page.tsx#waitingFollowUps`
-- 测试: `packages/server/test/p4.test.ts#handles warmup, capabilities, runs, followups, ensure-by-session, ETag 304, patch, handoff & delete`, `apps/web/test/followups.test.ts#lists what the agent took, from its steer events, then what's delivered but not reported yet`, `apps/web/test/followups.test.ts#puts a follow-up the agent could not take back into the queue, once`
-- 要求: `deliveredFollowUps(` @ `apps/web/src/components/ask/bubbles.tsx`
+- 来源: 记忆（11-13）「修了追问丢失……没送达的改由服务端按对话保管」；用户 2026-11-14「追问送达以后怎么输入区还有那个追问的问题，及已送达，下一步读到」；用户 2026-12-06「现在的追问的展示方式不太好看啊」
+- 说明: 追问回显的 `[输入]` 标记由前端 `splitReplyWithFollowUps` 按时间顺序拆成独立的右侧追问气泡插在对应回答之前，不再把 `[输入]` 直接粘进正文或把所有追问重复堆在回答底部；无内联锚点的历史多条追问收纳为单张精简卡片；待发追问收纳在输入框上方统一的 `QueuedFollowUpsTray` 中；守护进程回显用空行隔开段落。
+- 代码: `packages/server/src/services/ask-followups.ts#addFollowup`, `packages/server/src/services/ask-followups.ts#noteSteer`, `apps/web/src/lib/ask/followups.ts#deliveredFollowUps`, `apps/web/src/lib/ask/followups.ts#splitReplyWithFollowUps`, `apps/web/src/components/ask/AskInputBanners.tsx#QueuedFollowUpsTray`, `apps/web/src/app/ask/page.tsx#waitingFollowUps`
+- 测试: `packages/server/test/p4.test.ts#handles warmup, capabilities, runs, followups, ensure-by-session, ETag 304, patch, handoff & delete`, `apps/web/test/followups.test.ts#lists what the agent took, from its steer events, then what's delivered but not reported yet`, `apps/web/test/followups.test.ts#puts a follow-up the agent could not take back into the queue, once`, `apps/web/test/followup-bubbles.test.tsx#renders inline follow-ups chronologically with zero raw [输入] markers and zero duplicate bottom pills`
+- 要求: `deliveredFollowUps(` @ `apps/web/src/components/ask/bubbles.tsx`; `splitReplyWithFollowUps(` @ `apps/web/src/components/ask/bubbles.tsx`
 
 ### R-REPLY-VISIBLE 回答区不被输入区遮住，回答时跟到最底部
 - 来源: 用户 2026-11-14「有后台任务的时候撑高的输入区域会遮盖回答区域」「回答问题时怎么不会自动滑动到页面最底下啊，有时还要手动往上滑一下」
@@ -939,7 +940,7 @@
 | `R-TITLE-CONSISTENT` | 会话标题所有设备一致，以用户提问提取的标题为准 | 3/3 | 2/2 | — | ✅ |
 | `R-DELETE-GONE-EVERYWHERE` | 删除的对话立即在所有页面、所有副本都看不到 | 3/3 | 1/1 | 2/2 | ✅ |
 | `R-REPLICA-STATE` | 会变的状态不放进单个 api 副本的内存 | 3/3 | 1/1 | 1/1 | ✅ |
-| `R-FOLLOWUP-NOT-LOST` | 追问不丢；送达的显示在回答里，不留在输入区 | 4/4 | 3/3 | 1/1 | ✅ |
+| `R-FOLLOWUP-NOT-LOST` | 追问不丢；送达的显示在回答里，不留在输入区 | 6/6 | 4/4 | 2/2 | ✅ |
 | `R-REPLY-VISIBLE` | 回答区不被输入区遮住，回答时跟到最底部 | 2/2 | — | 5/5 | ✅ |
 | `R-SHOW-TIMES` | 对话显示发送和回复时间 | 2/2 | 2/2 | — | ✅ |
 | `R-NO-STDERR` | 回复里不输出无用的 stderr | 2/2 | 2/2 | — | ✅ |

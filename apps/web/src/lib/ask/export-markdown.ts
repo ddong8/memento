@@ -1,3 +1,9 @@
+import {
+  answeredQuestionEntries,
+  deliveredFollowUpEntries,
+  deliveredFollowUps,
+  formatReplyForCopy,
+} from "@/lib/ask/followups";
 import type { Turn } from "@/lib/ask/turns";
 
 export interface ExportMarkdownOptions {
@@ -61,7 +67,10 @@ export function buildConversationMarkdown(turns: readonly Turn[], opts: ExportMa
       }
       lines.push("#### 总结与分析");
       lines.push("");
-      lines.push(t.content || "任务执行完成。");
+      const formattedBody = t.content
+        ? formatReplyForCopy(t.content, deliveredFollowUpEntries(t, deliveredFollowUps(t)), answeredQuestionEntries(t))
+        : "任务执行完成。";
+      lines.push(formattedBody);
       lines.push("");
       lines.push("---");
       lines.push("");

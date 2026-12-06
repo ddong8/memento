@@ -38,6 +38,15 @@ import { VideoPlayer, AudioPlayer, ImagePreview, MediaAttachmentCard, resolveMed
 import MarkdownViewer from "./MarkdownViewer";
 import { WeChatPublishModal, type WeChatPluginConfig } from "./WeChatPublishModal";
 import { usePlugins } from "@/lib/plugins-context";
+import { useSidebar } from "@/lib/sidebar-context";
+import {
+  clampInspectorWidth,
+  defaultInspectorWidth,
+  DESKTOP_DOCK_MIN_VIEWPORT,
+  shouldYieldSidebarForInspector,
+  SIDEBAR_COLLAPSED_WIDTH,
+  SIDEBAR_EXPANDED_WIDTH,
+} from "@/lib/ask/layout-budget";
 import { getApiBase, authFetch, isOwnUrl } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { OfficePreview, canPreviewOffice } from "./OfficePreview";
@@ -91,21 +100,29 @@ interface MediaInspectorPanelProps {
 export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps) {
   const inspector = useMediaInspector();
   const { isPluginReady } = usePlugins();
+  const sidebar = useSidebar();
   const studioReady = isPluginReady("studio");
+  const sidebarCollapsed = Boolean(sidebar?.collapsed);
+  const setSidebarYielded = sidebar?.setYielded;
+  const sidebarWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH;
   const [panelWidth, setPanelWidth] = useState<number>(() => {
-    if (typeof window !== "undefined") {
-      if (window.innerWidth < 1200) return 380;
-      if (window.innerWidth < 1440) return 420;
-    }
-    return 460;
+    if (typeof window === "undefined") return 440;
+    const vw = window.innerWidth;
+    const initialSidebar = shouldYieldSidebarForInspector(vw, true) || sidebarCollapsed
+      ? SIDEBAR_COLLAPSED_WIDTH
+      : SIDEBAR_EXPANDED_WIDTH;
+    return clampInspectorWidth(defaultInspectorWidth(vw), vw, initialSidebar);
   });
   const [isExpandedFull, setIsExpandedFull] = useState<boolean>(false);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
   const [moreOpen, setMoreOpen] = useState<boolean>(false);
   const [isLandscape, setIsLandscape] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const isDraggingRef = useRef<boolean>(false);
+  const userResizedRef = useRef<boolean>(false);
+  const preferredWidthRef = useRef<number | null>(null);
   const startXRef = useRef<number>(0);
-  const startWidthRef = useRef<number>(460);
+  const startWidthRef = useRef<number>(440);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -121,6 +138,40 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   // Docked as the third column on wide screens: tell fixed overlays (the running-agents pill) how much
   // of the right edge it takes, so they float beside it instead of over its list
   const docked = Boolean(inspector?.isOpen && inspector.activeMedia) && !isExpandedFull;
+
+  // On 1024–1279px narrow desktop / split-screen, temporarily fold the left sidebar to its compact 68px rail
+  // while the right workbench is docked so the center reading column stays spacious (~596px+ instead of 404px).
+  useEffect(() => {
+    if (typeof window === "undefined" || !setSidebarYielded) return;
+    const syncYield = () => {
+      setSidebarYielded(shouldYieldSidebarForInspector(window.innerWidth, docked));
+    };
+    syncYield();
+    window.addEventListener("resize", syncYield);
+    return () => {
+      window.removeEventListener("resize", syncYield);
+      setSidebarYielded(false);
+    };
+  }, [docked, setSidebarYielded]);
+
+  // Keep docked width dynamically calibrated on window resize & sidebar toggle so center pane never gets crushed.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncWidth = () => {
+      const vw = window.innerWidth;
+      if (vw < DESKTOP_DOCK_MIN_VIEWPORT) return;
+      const target =
+        userResizedRef.current && preferredWidthRef.current !== null
+          ? preferredWidthRef.current
+          : defaultInspectorWidth(vw);
+      const clamped = clampInspectorWidth(target, vw, sidebarWidth);
+      setPanelWidth((prev) => (prev === clamped ? prev : clamped));
+    };
+    syncWidth();
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, [sidebarWidth]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const root = document.documentElement;
@@ -218,21 +269,25 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
     }
   };
 
-  // Resize drag handler
+  // Resize drag handler (clamped dynamically so the center column always keeps >= 480px readable space)
   const handleMouseDown = (e: React.MouseEvent) => {
     isDraggingRef.current = true;
+    setIsDragging(true);
     startXRef.current = e.clientX;
     startWidthRef.current = panelWidth;
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       if (!isDraggingRef.current) return;
       const delta = startXRef.current - moveEvent.clientX;
-      const nextWidth = Math.min(840, Math.max(320, startWidthRef.current + delta));
+      const nextWidth = clampInspectorWidth(startWidthRef.current + delta, window.innerWidth, sidebarWidth);
+      userResizedRef.current = true;
+      preferredWidthRef.current = nextWidth;
       setPanelWidth(nextWidth);
     };
 
     const handleMouseUp = () => {
       isDraggingRef.current = false;
+      setIsDragging(false);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
@@ -310,13 +365,15 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         onClick={closeInspector}
       />
 
-      {/* 媒体独立视窗容器: 桌面端为固定第三栏嵌入式展示，移动端为右侧滑出抽屉/全屏沉浸视口 */}
+      {/* 媒体独立视窗容器: 桌面端为固定第三栏嵌入式展示，平板为 460px 右侧抽屉，手机端为全屏滑出抽屉 */}
       <aside
-        className={`bg-[var(--aurora-sidebar)] sm:backdrop-blur-xl border-l border-[var(--aurora-border)] transition-all duration-200 select-none overflow-hidden
+        className={`bg-[var(--aurora-sidebar)] sm:backdrop-blur-xl border-l border-[var(--aurora-border)] ${
+          isDragging ? "transition-none" : "transition-[width] duration-150"
+        } select-none overflow-hidden
           ${
             isExpandedFull
               ? "fixed inset-0 z-[99999] w-screen h-[100dvh] max-w-none max-h-none p-0 m-0 rounded-none border-0 bg-black flex flex-col"
-              : "max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:bottom-0 max-lg:z-50 max-lg:flex max-lg:flex-col max-lg:w-full max-lg:sm:w-[460px] max-lg:max-w-full max-lg:shadow-2xl max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] max-lg:pb-[calc(env(safe-area-inset-bottom,0px)+var(--memento-tabbar-inset,0px))] memento-fullscreen-panel lg:relative lg:flex lg:flex-col lg:h-full lg:shrink-0 lg:z-20"
+              : "max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:bottom-0 max-lg:z-50 max-lg:flex max-lg:flex-col max-lg:w-full max-lg:sm:w-[460px] max-lg:max-w-full max-lg:shadow-2xl max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] max-lg:pb-[calc(env(safe-area-inset-bottom,0px)+var(--memento-tabbar-inset,0px))] memento-fullscreen-panel lg:relative lg:flex lg:flex-col lg:h-full lg:shrink-0 lg:z-20 lg:w-[var(--panel-dock-width)]"
           }
           ${className}`}
         style={{
@@ -346,9 +403,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   height: "100dvh",
                   zIndex: 99999,
                 }
-            : typeof window !== "undefined" && window.innerWidth < 1024
-            ? { width: "100%" }
-            : { width: `${panelWidth}px` }),
+            : ({ "--panel-dock-width": `${panelWidth}px` } as CSSProperties)),
         }}
       >
         {/* Resize Handle on the left border (桌面大屏停靠模式下可见，悬停时浮现极光指示线) */}

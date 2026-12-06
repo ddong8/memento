@@ -5325,8 +5325,8 @@ function AskPageContent() {
       {/* 离线状态全局浮动感知胶囊 */}
       <OfflineCapsule offline={isOffline} recovered={offlineRecovered} />
 
-      {/* 主对话区与输入控制台 */}
-      <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative bg-transparent">
+      {/* 主对话区与输入控制台（容器查询锚点：按中栏自身宽度动态调节留白，三栏不挤压） */}
+      <div className="ask-center-pane flex-1 flex flex-col h-full min-w-0 overflow-hidden relative bg-transparent">
         {/* 对话区顶部 Bar */}
         <AskTopBar
           conversationCount={conversations.length}
@@ -5390,7 +5390,7 @@ function AskPageContent() {
             onTouchEnd={handleTouchEnd}
             onTouchCancel={handleTouchCancel}
             onWheel={handleWheel}
-            className="flex-1 overflow-y-auto px-1 sm:px-5 md:px-8 pt-1.5 pb-2 sm:pt-4 sm:pb-2 select-text"
+            className="flex-1 overflow-y-auto ask-gutter-x pt-1.5 pb-2 sm:pt-4 sm:pb-2 select-text"
             style={{
               overscrollBehaviorY: "contain",
               touchAction: "pan-y",
@@ -5398,7 +5398,7 @@ function AskPageContent() {
               WebkitUserSelect: "text",
             }}
           >
-          <div className="w-full max-w-3xl xl:max-w-4xl 2xl:max-w-5xl mx-auto space-y-2 sm:space-y-4 select-text" style={{ userSelect: "text", WebkitUserSelect: "text" }}>
+          <div className="ask-content-column space-y-2 sm:space-y-4 select-text" style={{ userSelect: "text", WebkitUserSelect: "text" }}>
 
       {handoffOrigin && (
         <div
@@ -5550,8 +5550,9 @@ function AskPageContent() {
           isUserInteractingRef.current = false;
           chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: "smooth" });
         }}
-        className="absolute bottom-4 right-5 sm:right-8 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-xl transition-all transform hover:scale-105 cursor-pointer"
+        className="absolute bottom-4 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-xl transition-all transform hover:scale-105 cursor-pointer"
         style={{
+          right: "var(--ask-gutter, 16px)",
           background: "var(--aurora-surface-solid)",
           border: "1px solid var(--aurora-border-strong)",
           color: "var(--aurora-accent)",
@@ -5566,7 +5567,7 @@ function AskPageContent() {
 
   {/* 多选消息分享操作栏 */}
   {selectTurnsMode && (
-    <div className="shrink-0 bg-[var(--aurora-bg)] px-2 pt-1 sm:px-5 md:px-8">
+    <div className="shrink-0 bg-[var(--aurora-bg)] ask-gutter-x pt-1">
       <MultiSelectShareBar
         isZh={isZh}
         selectedCount={selectedTurnIndices.length}
@@ -5590,7 +5591,7 @@ function AskPageContent() {
   {/* 中栏底部交互控制台：实体底栏（不透出下方文字），与左侧边栏和主画布背景一致 */}
     <footer
       data-ask-footer="true"
-      className="shrink-0 px-2 pt-1.5 sm:px-5 sm:pt-2 md:px-8 bg-[var(--aurora-bg)]"
+      className="shrink-0 ask-gutter-x pt-1.5 sm:pt-2 bg-[var(--aurora-bg)]"
       style={{
         paddingBottom: viewportBottomOffset > 0
           ? `${viewportBottomOffset + 4}px`
@@ -5598,7 +5599,7 @@ function AskPageContent() {
         transition: "padding-bottom 0.15s cubic-bezier(0.16, 1, 0.3, 1)",
       }}
     >
-      <div className="max-w-3xl xl:max-w-4xl 2xl:max-w-5xl mx-auto w-full min-w-0" style={{ boxSizing: "border-box" }}>
+      <div className="ask-content-column min-w-0" style={{ boxSizing: "border-box" }}>
         <div
           className="ask-footer-card px-2 py-2 sm:px-3.5 sm:py-2.5"
           style={{

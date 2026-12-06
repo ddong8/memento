@@ -1,21 +1,28 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 interface SidebarContextValue {
+  /** Effective collapsed state (either user-collapsed or temporarily yielded for 3-column narrow desktop). */
   collapsed: boolean;
+  /** Whether the sidebar is temporarily yielded to its compact rail while a 3rd column is docked on 1024–1279px screens. */
+  yielded?: boolean;
   setCollapsed: (v: boolean | ((prev: boolean) => boolean)) => void;
   toggleCollapsed: () => void;
+  /** Non-destructively yield/restore the sidebar without overwriting the user's saved localStorage preference. */
+  setYielded?: (v: boolean) => void;
 }
 
 const SidebarContext = createContext<SidebarContextValue>({
   collapsed: false,
+  yielded: false,
   setCollapsed: () => {},
   toggleCollapsed: () => {},
+  setYielded: () => {},
 });
 
 export function SidebarProvider({ children }: { children: ReactNode }) {
-  const [collapsed, setCollapsedState] = useState(() => {
+  const [userCollapsed, setUserCollapsedState] = useState(() => {
     if (typeof window === "undefined") return false;
     try {
       return localStorage.getItem("memento_sidebar_collapsed") === "true";
@@ -23,9 +30,35 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       return false;
     }
   });
+  const [yielded, setYieldedState] = useState(false);
+
+  const collapsed = userCollapsed || yielded;
+
+  const setCollapsed = useCallback((v: boolean | ((prev: boolean) => boolean)) => {
+    setYieldedState(false);
+    setUserCollapsedState((prev) => {
+      const next = typeof v === "function" ? v(prev) : v;
+      try {
+        localStorage.setItem("memento_sidebar_collapsed", String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const toggleCollapsed = useCallback(() => {
+    // If the sidebar was only auto-yielded (user prefers it expanded), clicking toggle restores it immediately.
+    if (yielded && !userCollapsed) {
+      setYieldedState(false);
+      return;
+    }
+    setCollapsed((v) => !v);
+  }, [yielded, userCollapsed, setCollapsed]);
+
+  const setYielded = useCallback((v: boolean) => {
+    setYieldedState((prev) => (prev === v ? prev : v));
+  }, []);
 
   useEffect(() => {
-
     const handleKeyDown = (e: KeyboardEvent) => {
       // Cmd+B / Ctrl+B to toggle sidebar on desktop
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
@@ -34,34 +67,21 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
           return;
         }
         e.preventDefault();
-        setCollapsedState((prev) => {
-          const next = !prev;
-          try {
-            localStorage.setItem("memento_sidebar_collapsed", String(next));
-          } catch {}
-          return next;
-        });
+        toggleCollapsed();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [toggleCollapsed]);
 
-  const setCollapsed = (v: boolean | ((prev: boolean) => boolean)) => {
-    setCollapsedState((prev) => {
-      const next = typeof v === "function" ? v(prev) : v;
-      try {
-        localStorage.setItem("memento_sidebar_collapsed", String(next));
-      } catch {}
-      return next;
-    });
-  };
-
-  const toggleCollapsed = () => setCollapsed((v) => !v);
+  const value = useMemo<SidebarContextValue>(
+    () => ({ collapsed, yielded, setCollapsed, toggleCollapsed, setYielded }),
+    [collapsed, yielded, setCollapsed, toggleCollapsed, setYielded],
+  );
 
   return (
-    <SidebarContext.Provider value={{ collapsed, setCollapsed, toggleCollapsed }}>
+    <SidebarContext.Provider value={value}>
       {children}
     </SidebarContext.Provider>
   );

@@ -102,71 +102,72 @@ function ConversationViewerContent({
   }, [messages]);
 
   return (
-    <div
-      ref={containerRef}
-      onScroll={handleScroll}
-      className="h-[calc(100vh-8rem)] sm:h-[calc(100vh-10rem)] md:h-[calc(100vh-12rem)] overflow-y-auto transition-all duration-300"
-      style={{
-        marginRight: inspector?.isOpen ? "clamp(380px, 32vw, 540px)" : undefined,
-      }}
-    >
-      <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginBottom: 16, textAlign: "center" }}>
-        {fmt(t.conversation.messagesTotal, { total: totalMessages, loaded: messages.length })}
-      </div>
-
-      <div className="space-y-4 max-w-3xl mx-auto pb-8">
-        {messages.map((msg, idx) => (
-          <div
-            key={`${msg.id}-${idx}`}
-            style={{
-              contentVisibility: "auto",
-              containIntrinsicSize: msg.role === "user" ? "0 80px" : "0 160px",
-            }}
-          >
-            <ChatBubble
-              msg={msg}
-              prevUserTimestamp={prevUserTimestamps[idx]}
-              locale={locale}
-              t={t}
-            />
+    <div className="flex h-[calc(100vh-8rem)] sm:h-[calc(100vh-10rem)] md:h-[calc(100vh-12rem)] min-w-0 overflow-hidden">
+      <div
+        ref={containerRef}
+        onScroll={handleScroll}
+        className="ask-center-pane flex-1 min-w-0 h-full overflow-y-auto"
+      >
+        <div className="ask-gutter-x w-full">
+          <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginBottom: 16, textAlign: "center" }}>
+            {fmt(t.conversation.messagesTotal, { total: totalMessages, loaded: messages.length })}
           </div>
-        ))}
 
-        {artifacts && artifacts.length > 0 && !hasMore && (
-          <>
-            <div style={{ display: "flex", justifyContent: "center" }}>
+          <div className="ask-content-column space-y-4 pb-8">
+            {messages.map((msg, idx) => (
               <div
+                key={`${msg.id}-${idx}`}
                 style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  padding: "4px 12px",
-                  borderRadius: 9999,
-                  border: "1px solid var(--aurora-border)",
-                  background: "rgba(251,191,36,0.12)",
-                  color: "#A16207",
-                  fontSize: 11,
-                  fontWeight: 600,
+                  contentVisibility: "auto",
+                  containIntrinsicSize: msg.role === "user" ? "0 80px" : "0 160px",
                 }}
               >
-                <Icon name="file_text" size={12} /> Brain Artifacts ({artifacts.length})
+                <ChatBubble
+                  msg={msg}
+                  prevUserTimestamp={prevUserTimestamps[idx]}
+                  locale={locale}
+                  t={t}
+                />
               </div>
-            </div>
-            {artifacts.map((art) => (
-              <ArtifactBubble key={art.id} artifact={art} />
             ))}
-          </>
-        )}
+
+            {artifacts && artifacts.length > 0 && !hasMore && (
+              <>
+                <div style={{ display: "flex", justifyContent: "center" }}>
+                  <div
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "4px 12px",
+                      borderRadius: 9999,
+                      border: "1px solid var(--aurora-border)",
+                      background: "rgba(251,191,36,0.12)",
+                      color: "#A16207",
+                      fontSize: 11,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <Icon name="file_text" size={12} /> Brain Artifacts ({artifacts.length})
+                  </div>
+                </div>
+                {artifacts.map((art) => (
+                  <ArtifactBubble key={art.id} artifact={art} />
+                ))}
+              </>
+            )}
+          </div>
+
+          {loading && (
+            <div style={{ textAlign: "center", padding: 12, color: "var(--aurora-fg4)", fontSize: 13 }}>{t.conversation.loadingMore}</div>
+          )}
+          {!hasMore && messages.length > 0 && (
+            <div style={{ textAlign: "center", padding: 12, color: "var(--aurora-fg4)", fontSize: 13 }}>{t.conversation.allLoaded}</div>
+          )}
+        </div>
       </div>
 
-      {loading && (
-        <div style={{ textAlign: "center", padding: 12, color: "var(--aurora-fg4)", fontSize: 13 }}>{t.conversation.loadingMore}</div>
-      )}
-      {!hasMore && messages.length > 0 && (
-        <div style={{ textAlign: "center", padding: 12, color: "var(--aurora-fg4)", fontSize: 13 }}>{t.conversation.allLoaded}</div>
-      )}
-
-      {/* 右侧媒体独立视窗 */}
+      {/* 右侧媒体独立视窗（桌面端并列第三栏，平板/手机滑出抽屉） */}
       <MediaInspectorPanel />
     </div>
   );

@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { desktop } from "@/lib/desktop";
+import { shouldAutoOpenInspector } from "@/lib/ask/layout-budget";
 import { deviceOfCall, rememberFileDevice, setLocalDeviceName, type FileDevice } from "@/lib/file-devices";
 import { detectMediaType, dirOfPath, getFilenameFromUrl, hasWildcard, isLocalFilePath, resolveRelativeLink, safeDecodePath, type MediaType } from "./MediaPreview";
 
@@ -313,10 +314,10 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
         }
       }
 
-      // 如果有媒体，且用户未在当前会话显式关闭，自动展开为第三栏视窗 (仅在大屏桌面端自动停靠，移动端不遮挡主对话)
+      // 如果有媒体，且用户未在当前会话显式关闭，自动展开为第三栏视窗 (仅在 >= 1280px 宽桌面自动停靠，1024-1279px 与移动端不主动挤占主对话)
       if (discovered.length > 0) {
         if (!userManuallyClosedRef.current) {
-          const isDesktopLarge = typeof window !== "undefined" ? window.innerWidth >= 1024 : true;
+          const isDesktopLarge = typeof window !== "undefined" ? shouldAutoOpenInspector(window.innerWidth) : true;
           if (isDesktopLarge) {
             setIsOpen(true);
           }

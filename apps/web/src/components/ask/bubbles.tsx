@@ -746,7 +746,7 @@ export const AssistantBubble = memo(function AssistantBubble({
   return (
     <div style={{ width: "100%" }}>
       <Glass
-        padding="clamp(6px, 1.3vw, 18px)"
+        padding="var(--ask-bubble-pad-y, 14px) var(--ask-bubble-pad-x, 16px)"
         radius={14}
         className="select-text ask-assistant-bubble-card aurora-bevel"
         style={{

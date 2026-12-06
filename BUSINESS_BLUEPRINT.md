@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 107（✅ 107 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L823 |
-| 4. 状态归属 | L825-L875 |
-| 自动核对 (Auto Check) | L878-L1027 |
+| 3. 业务规则 | L130-L831 |
+| 4. 状态归属 | L833-L883 |
+| 自动核对 (Auto Check) | L886-L1036 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -815,6 +815,14 @@
 - 测试: `packages/daemon/test/workbuddy-gateway.test.ts#syncs sessions bidirectionally between WorkBuddy Desktop (~/.workbuddy) and Memento's managed gateway`, `packages/daemon/test/acp-bidirectional-sync.test.ts#reads OpenCode & Kiro SQLite stores and uploads only changed sessions via FileWatcher.syncSqliteAcp`, `packages/daemon/test/acp-bidirectional-sync.test.ts#detects out-of-band native renames in Codex, WorkBuddy, and Antigravity and syncs only changed titles via FileWatcher.syncNativeTitles`, `packages/daemon/test/acp-runner.test.ts#reports visible fallback notice when session/load fails, caches advertised models, and applies session/set_model`, `packages/daemon/test/session-sync.test.ts#fetches a Codex rollout into ~/.codex/sessions, keeps local-ahead copies, and updates state_5.sqlite`, `packages/daemon/test/session-sync.test.ts#fetches transcript, rewrites cwd, syncs to WorkBuddy Desktop, and keeps local-ahead copies`, `packages/daemon/test/session-sync.test.ts#propagates renames to Claude Code, Codex, Antigravity, and WorkBuddy local stores`, `packages/server/test/acp-and-codex-sync.test.ts#parses Gemini CLI both in $set JSONL delta format and legacy whole JSON format`, `packages/server/test/ask-dispatch-core.test.ts#directAgentStream handles in-place resume, explicit compact, cross-device session_home / snapshot, workspace spec, and env fingerprint`, `packages/server/test/ask-dispatch-core.test.ts#reconcileSessionDevice routes built-in ACP tools to their holder and blocks cross-tool mismatches`, `packages/server/test/ask-dispatch-core.test.ts#PATCH /api/ask/conversations/:id syncs renamed title to documents and pushes session_rename to the holding device`, `packages/server/test/ask-dispatch-core.test.ts#reverse native rename propagates from syncNativeSessionTitle and syncConversation to ask_conversations.title`, `apps/web/test/conversation-agent.test.ts#resolves all built-in ACP agents and maps AGENT_TOOL_ID for session cascade queries`, `apps/web/test/run-sync.test.tsx#forwards conversation file_synced live events to onConversationFileSyncedRef and ignores non-conversation files`
 - 要求: `syncWorkbuddySessionToDesktop(` @ `packages/daemon/src/task-runner.ts`; `fetchCodexSession(` @ `packages/daemon/src/task-runner.ts`; `fetchWorkbuddySession(` @ `packages/daemon/src/task-runner.ts`; `"codex_session_sync"` @ `packages/daemon/src/capabilities.ts`; `"workbuddy_session_sync"` @ `packages/daemon/src/capabilities.ts`; `codex_session_sync` @ `packages/server/src/services/ask-stream.ts`; `workbuddy_session_sync` @ `packages/server/src/services/ask-stream.ts`; `session_rename` @ `packages/server/src/routes/ask-conversations.ts`; `enqueueCommand(` @ `packages/server/src/routes/ask-conversations.ts`; `case "session_rename":` @ `packages/daemon/src/ws-client.ts`; `"/sync-titles"` @ `packages/server/src/routes/ingest.ts`; `session/set_model` @ `packages/daemon/src/acp-runner/main.ts`; `onLiveEvent("file_synced"` @ `apps/web/src/hooks/ask/useAskRunWatchdog.ts`
 
+### R-THREE-COL-SPACING 三栏间隙与宽度按容器自适应，各尺寸不挤压不断联
+- 来源: 用户 2026-12-06「三栏之间的间隙现在是最优的吗，在不同设备，不同尺寸的屏幕下」→「确认」
+- 说明: 中栏使用 CSS Container Queries（`.ask-center-pane` / `@container askpane`）按自身宽度而非全局视口控制水平留白（`--ask-gutter`）、正文限宽（`--ask-content-max`）与气泡内边距，让手机端顶栏/消息/输入框与原生底栏对齐在统一 10px 竖线上、1024–1440px 三栏态两侧留白对称（31px）、2K/4K 宽屏适度放宽避免孤岛死白；右侧工作台仅在 `>= 1280px` 自动停靠，在 1024–1279px 手动打开时临时无损收拢左侧边栏为 68px 窄栏，且缩放与拖拽均经 `clampInspectorWidth` 保证中栏至少 480px 可读宽度；平板 640–1023px 保持 460px 右侧抽屉不被内联宽度覆盖；历史会话详情页与 `/ask` 统一采用 `flex` 真三栏布局。
+- 代码: `apps/web/src/lib/ask/layout-budget.ts#clampInspectorWidth`, `apps/web/src/lib/ask/layout-budget.ts#shouldYieldSidebarForInspector`, `apps/web/src/lib/sidebar-context.tsx#SidebarProvider`, `apps/web/src/components/viewers/MediaInspectorPanel.tsx#MediaInspectorPanel`, `apps/web/src/components/viewers/ConversationViewer.tsx#ConversationViewer`
+- 测试: `apps/web/test/three-column-layout.test.tsx#clamps dragged inspector width so the center column always retains >= 480px readable space`, `apps/web/test/three-column-layout.test.tsx#yields and restores sidebar without overwriting saved user preference, and lets user override via toggle`, `apps/web/test/three-column-layout.test.tsx#uses container queries on .ask-center-pane and unified gutter/content helpers`
+- 要求: `container-name: askpane;` @ `apps/web/src/app/globals.css`; `lg:w-[var(--panel-dock-width)]` @ `apps/web/src/components/viewers/MediaInspectorPanel.tsx`; `clampInspectorWidth(` @ `apps/web/src/components/viewers/MediaInspectorPanel.tsx`
+- 禁止: `clamp(380px, 32vw, 540px)` @ `apps/web/src/components/viewers/ConversationViewer.tsx`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -879,7 +887,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 107（✅ 107 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 108（✅ 108 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1010,6 +1018,7 @@
 | `R-STUDIO-PUBLISH-PULL` | 多平台分发由 Mac 上的代理主动领任务，结果如实回报 | 5/5 | 2/2 | 2/2 | ✅ |
 | `R-PLUGIN-MARKETPLACE` | 演播台与公众号分发做成插件市场按需安装并配置后启用 | 5/5 | 3/3 | 6/6 | ✅ |
 | `R-ALL-AGENTS-BIDIRECTIONAL` | 全量 Agent 工具双向实时同步、跨设备续接与双向重命名 | 24/24 | 14/14 | 13/13 | ✅ |
+| `R-THREE-COL-SPACING` | 三栏间隙与宽度按容器自适应，各尺寸不挤压不断联 | 5/5 | 3/3 | 4/4 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 6/6 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

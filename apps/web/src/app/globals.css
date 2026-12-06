@@ -935,7 +935,7 @@ html.memento-glass-tabbar {
 /* Mobile Ask View: Maximize width & vertical real estate for dialogue bubbles */
 @media (max-width: 640px) {
   .ask-assistant-bubble-card {
-    padding: 6px 8px !important;
+    padding: var(--ask-bubble-pad-y, 8px) var(--ask-bubble-pad-x, 10px) !important;
     border-radius: 11px !important;
   }
   .thinking-scroll-content {
@@ -1052,9 +1052,9 @@ html[data-client="desktop"][data-os="windows"] [data-window-controls] {
   padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 4px) !important;
 }
 /* With the workbench docked as the third column, its bar is the one at the window's right end (it keeps clear
-   of the buttons above); the center column's header stops short of them and needs no gap. */
+   of the buttons above); the center column's header stops short of them and needs no extra gap. */
 html[data-client="desktop"][data-os="windows"][data-inspector="docked"] header {
-  padding-right: 1.25rem !important; /* the header's own sm:px-5 */
+  padding-right: var(--ask-gutter, 1.25rem) !important;
 }
 
 button,
@@ -1382,5 +1382,87 @@ html[data-theme="dark"] .quota-badge-blue {
 }
 
 /* 极窄容器（<= 420px，小屏手机、超窄分屏）不再给模型徽章限宽：左侧一组会换行，模型名始终完整显示 */
+
+/* =========================================================================
+   Ask 3-Column Adaptive Spacing — Container-Query Driven
+   Horizontal breathing room tracks the CENTER PANE's own inline width
+   rather than the global viewport, keeping 3-column gaps symmetric across
+   375px phones, 768px tablets, 1024-1440px laptops, and 2560px+ ultrawides.
+   ========================================================================= */
+
+.ask-center-pane {
+  container-type: inline-size;
+  container-name: askpane;
+}
+
+.ask-center-pane > * {
+  --ask-gutter: 10px;
+  --ask-content-max: 100%;
+  --ask-bubble-pad-x: 10px;
+  --ask-bubble-pad-y: 8px;
+}
+
+@container askpane (min-width: 400px) {
+  .ask-center-pane > * {
+    --ask-gutter: 12px;
+    --ask-bubble-pad-x: 12px;
+    --ask-bubble-pad-y: 10px;
+  }
+}
+
+/* 3-column laptops (1024-1440px) & tablets: 16px center gutter pairs with 14px side panes (~31px symmetric gap) */
+@container askpane (min-width: 520px) {
+  .ask-center-pane > * {
+    --ask-gutter: 16px;
+    --ask-bubble-pad-x: 15px;
+    --ask-bubble-pad-y: 13px;
+  }
+}
+
+/* MacBook Pro 14"/16" (1512-1728px 3-col) & 2-column laptops */
+@container askpane (min-width: 820px) {
+  .ask-center-pane > * {
+    --ask-gutter: 24px;
+    --ask-content-max: 900px;
+    --ask-bubble-pad-x: 18px;
+    --ask-bubble-pad-y: 16px;
+  }
+}
+
+/* Full HD / 2K desktop */
+@container askpane (min-width: 1120px) {
+  .ask-center-pane > * {
+    --ask-gutter: 32px;
+    --ask-content-max: 1024px;
+  }
+}
+
+/* Ultrawide 2K+ / 4K: moderate widening prevents 400px+ stranded dead voids between columns */
+@container askpane (min-width: 1480px) {
+  .ask-center-pane > * {
+    --ask-gutter: 36px;
+    --ask-content-max: 1140px;
+  }
+}
+
+/* Native mobile shell with floating glass tab bar (10px side inset): lock TopBar, messages,
+   and composer to the exact same 10px vertical rail on phone viewports */
+@media (max-width: 639.98px) {
+  html.memento-glass-tabbar .ask-center-pane > * {
+    --ask-gutter: 10px;
+  }
+}
+
+.ask-gutter-x {
+  padding-left: var(--ask-gutter, 16px);
+  padding-right: var(--ask-gutter, 16px);
+}
+
+.ask-content-column {
+  width: 100%;
+  max-width: var(--ask-content-max, 100%);
+  margin-left: auto;
+  margin-right: auto;
+}
 
 

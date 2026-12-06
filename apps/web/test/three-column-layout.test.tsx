@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ImagePreview } from "../src/components/viewers/MediaPreview";
 import {
   CENTER_MIN_READABLE_WIDTH,
   clampInspectorWidth,
@@ -163,5 +165,23 @@ describe("3-column CSS & layout structural guards", () => {
     const viewer = readFileSync(resolve(process.cwd(), "src/components/viewers/ConversationViewer.tsx"), "utf8");
     expect(viewer).toContain("ask-center-pane");
     expect(viewer).not.toContain('clamp(380px, 32vw, 540px)');
+  });
+
+  it("centers workbench stage images horizontally and vertically in docked and fullscreen modes", () => {
+    const dockedHtml = renderToString(
+      createElement(ImagePreview, { src: "https://example.com/demo.webp", alt: "demo", variant: "stage" }),
+    );
+    expect(dockedHtml).toContain('data-workbench-image-stage="true"');
+    expect(dockedHtml).toContain("flex items-center justify-center");
+    expect(dockedHtml).toContain("mx-auto");
+    expect(dockedHtml).toContain("max-h-[65vh]");
+
+    const fullHtml = renderToString(
+      createElement(ImagePreview, { src: "https://example.com/demo.webp", alt: "demo", variant: "stage", fullScreen: true }),
+    );
+    expect(fullHtml).toContain("max-h-[calc(100dvh-56px)]");
+
+    const inspector = readFileSync(resolve(process.cwd(), "src/components/viewers/MediaInspectorPanel.tsx"), "utf8");
+    expect(inspector).toContain('variant="stage"');
   });
 });

@@ -315,7 +315,15 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
       case "audio":
         return <AudioPlayer key={activeMedia.url} src={activeMedia.url} title={displayTitle} />;
       case "image":
-        return <ImagePreview key={activeMedia.url} src={activeMedia.url} alt={displayTitle} />;
+        return (
+          <ImagePreview
+            key={activeMedia.url}
+            src={activeMedia.url}
+            alt={displayTitle}
+            variant="stage"
+            fullScreen={isExpandedFull}
+          />
+        );
       case "markdown":
         return <MarkdownDocViewer key={`${activeMedia.url || activeMedia.id}_${inspector.refreshKey}`} item={activeMedia} />;
       case "presentation":
@@ -645,8 +653,8 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
           <div
             className={`w-full ${
               isExpandedFull
-                ? `flex-1 h-full min-h-0 rounded-none border-0 flex flex-col justify-center ${darkStage ? "bg-black" : "bg-[var(--aurora-surface-solid)]"}`
-                : `rounded-xl overflow-hidden border border-[var(--aurora-border)] ${darkStage ? "bg-black/85 shadow-md" : "bg-[var(--aurora-surface-solid)]"}`
+                ? `flex-1 h-full min-h-0 rounded-none border-0 flex flex-col ${activeMedia.type === "image" ? "items-center " : ""}justify-center ${darkStage ? "bg-black" : "bg-[var(--aurora-surface-solid)]"}`
+                : `rounded-xl overflow-hidden border border-[var(--aurora-border)] ${activeMedia.type === "image" ? "flex items-center justify-center " : ""}${darkStage ? "bg-black/85 shadow-md" : "bg-[var(--aurora-surface-solid)]"}`
             }`}
           >
             {renderPlayer()}

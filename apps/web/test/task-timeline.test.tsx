@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import TaskTimeline, { stepFiles } from "../src/components/TaskTimeline";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import TaskTimeline, { isRenderableTimelineEvent, stepFiles } from "../src/components/TaskTimeline";
+import ExecutionCard, { type ToolCallItem } from "../src/components/ExecutionCard";
 import { MediaInspectorProvider, useMediaInspector } from "../src/components/viewers/MediaInspectorContext";
 import { fileDevice } from "../src/lib/file-devices";
 import type { TaskEvent } from "@memento/core";
@@ -169,6 +170,92 @@ describe("TaskTimeline", () => {
     // Pinned even with >6 newer steps, and labelled clearly as background rather than completed
     expect(text).toContain("kubectl exec deploy/filmkit");
     expect(text).toContain("后台运行中");
+  });
+
+  it("ignores non-renderable streaming events (thinking/text/background) so '全部 N 条' never counts invisible rows or expands empty", () => {
+    // 1) Pure non-renderable streaming events (11 thinking/text/background events, 0 tool steps):
+    //    must NOT render a bogus "全部 11 条" button with 0 visible rows.
+    const invisibleOnly: TaskEvent[] = [
+      ...Array.from({ length: 8 }, (_, i) => ({ kind: "thinking" as const, text: `thought ${i}` })),
+      { kind: "text", text: "draft reply" },
+      { kind: "text_delta", text: "more" },
+      { kind: "background", tasks: [{ id: "bg-1", description: "poll" }] },
+    ];
+    expect(invisibleOnly.every((e) => !isRenderableTimelineEvent(e))).toBe(true);
+    act(() => {
+      root.render(<TaskTimeline events={invisibleOnly} running taskId="task-invis" />);
+    });
+    expect(container.textContent).toBe("");
+
+    // 2) Mixed streaming events: 11 real tool steps interleaved with 15 thinking/text/background events
+    //    including 6 trailing thinking events after the last tool.
+    const onUserInteract = vi.fn();
+    const mixedEvents: TaskEvent[] = [
+      ...Array.from({ length: 11 }, (_, i) => [
+        { kind: "thinking" as const, text: `pre-thought ${i}` },
+        { kind: "tool" as const, id: `step_${i}`, name: "Read", detail: `src/file_${i}.ts`, status: "done" as const },
+      ]).flat(),
+      ...Array.from({ length: 6 }, (_, i) => ({ kind: "thinking" as const, text: `tail-thought ${i}` })),
+      { kind: "text", text: "final answer text" },
+      { kind: "background", tasks: [] },
+    ];
+
+    act(() => {
+      root.render(<TaskTimeline events={mixedEvents} running taskId="task-mix" onUserInteract={onUserInteract} />);
+    });
+
+    // Collapsed header must report exact renderable count (11, not 30) and show all 6 recent tool rows (file_5..file_10)
+    const collapsedText = container.textContent || "";
+    expect(collapsedText).toContain("全部 11 条");
+    expect(collapsedText).toContain("前面还有 5 条");
+    expect(collapsedText).not.toContain("file_0.ts");
+    expect(collapsedText).toContain("file_5.ts");
+    expect(collapsedText).toContain("file_10.ts");
+
+    // Clicking "全部 11 条" reveals all 11 rows and notifies parent ExecutionCard
+    const toggleBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("全部 11 条"));
+    expect(toggleBtn).toBeTruthy();
+    act(() => toggleBtn!.click());
+
+    expect(onUserInteract).toHaveBeenCalledTimes(1);
+    const expandedText = container.textContent || "";
+    expect(expandedText).toContain("只看最近");
+    expect(expandedText).not.toContain("前面还有");
+    for (let i = 0; i < 11; i++) {
+      expect(expandedText).toContain(`file_${i}.ts`);
+    }
+  });
+
+  it("keeps ExecutionCard expanded when user clicks '全部 N 条' mid-stream and reply text starts arriving", () => {
+    const events: TaskEvent[] = Array.from({ length: 8 }, (_, i) => ({
+      kind: "tool" as const,
+      id: `t_${i}`,
+      name: "Read",
+      detail: `src/mod_${i}.ts`,
+      status: "done" as const,
+    }));
+    const call: ToolCallItem = {
+      id: "call_stream",
+      name: "run_on_device",
+      status: "running",
+      args: { binary: "antigravity", prompt: "analyze" },
+      result: { task_id: "t-stream", status: "running", events },
+    };
+
+    act(() => {
+      root.render(<ExecutionCard call={call} parentContent="" userPrompt="analyze" />);
+    });
+    const showAllBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("全部 8 条"));
+    expect(showAllBtn).toBeTruthy();
+    act(() => showAllBtn!.click());
+    expect(container.textContent || "").toContain("mod_0.ts");
+
+    // Now the agent begins streaming reply text (parentContent becomes non-empty): card must NOT auto-collapse
+    act(() => {
+      root.render(<ExecutionCard call={call} parentContent="开始输出正文回答..." userPrompt="analyze" />);
+    });
+    expect(container.textContent || "").toContain("mod_0.ts");
+    expect(container.textContent || "").toContain("mod_7.ts");
   });
 });
 

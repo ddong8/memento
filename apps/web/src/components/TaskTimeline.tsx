@@ -65,6 +65,53 @@ export function stepFiles(detail: string): StepFile[] {
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 
+const WORKSPACE_VISIBLE_STATUSES = new Set([
+  "syncing",
+  "synced",
+  "applied",
+  "conflict",
+  "saved",
+  "pending",
+  "unchanged",
+  "failed",
+]);
+
+const WORKTREE_VISIBLE_STATUSES = new Set(["created", "removed", "skipped"]);
+
+/**
+ * Only events that actually render a visible row in TaskTimeline belong in `rows`.
+ * Streaming telemetry/text events (`thinking`, `text`, `text_delta`, `background`, `usage`, `session`,
+ * `worktree(kept)`, non-created `checkpoint`, or unknown kinds) return null in `row()` and must never
+ * inflate "全部 N 条" / "前面还有 M 条" or occupy slots in the collapsed recent-6 window.
+ */
+export function isRenderableTimelineEvent(e: TaskEvent): boolean {
+  const ev = e as TaskEvent & Record<string, unknown>;
+  switch (e.kind) {
+    case "tool":
+    case "subagent":
+    case "steer":
+    case "error":
+    case "compact":
+    case "source_exec":
+    case "session_sync":
+    case "question":
+      return true;
+    case "worktree":
+      return WORKTREE_VISIBLE_STATUSES.has(str(ev.status));
+    case "checkpoint":
+      return ev.status === "created";
+    case "workspace": {
+      const commits = Array.isArray(ev.commits)
+        ? (ev.commits as Array<{ sha?: string }>).some((c) => Boolean(c && c.sha))
+        : false;
+      const push = Boolean(ev.push && typeof ev.push === "object");
+      return WORKSPACE_VISIBLE_STATUSES.has(str(ev.status)) || commits || Boolean(str(ev.commits_error)) || push;
+    }
+    default:
+      return false;
+  }
+}
+
 /**
  * The steps of a structured agent run (Claude Code, Codex): tool calls as they
  * happen, follow-ups, the worktree it ran in, and what it cost.
@@ -74,12 +121,15 @@ export default function TaskTimeline({
   running,
   taskId,
   device,
+  onUserInteract,
 }: {
   events: readonly TaskEvent[];
   running: boolean;
   taskId?: string;
   /** The device the task ran on, so a file it read or edited opens from that device. */
   device?: FileDevice;
+  /** Called when the user interacts with timeline controls so parent ExecutionCard does not auto-collapse mid-stream. */
+  onUserInteract?: () => void;
 }) {
   const { t, locale } = useI18n();
   const isZh = locale === "zh-CN";
@@ -97,10 +147,9 @@ export default function TaskTimeline({
     }
     const childrenMap = new Map<string, TaskEvent[]>();
     const synthesized = new Set<string>();
-    const topRows: TaskEvent[] = [];
+    const rawTopRows: TaskEvent[] = [];
 
     for (const e of events) {
-      if (e.kind === "usage" || e.kind === "session") continue;
       if (e.kind === "tool" && e.subagent_id) {
         const sid = e.subagent_id;
         const list = childrenMap.get(sid) ?? [];
@@ -108,7 +157,7 @@ export default function TaskTimeline({
         childrenMap.set(sid, list);
         if (!knownSubagents.has(sid) && !synthesized.has(sid)) {
           synthesized.add(sid);
-          topRows.push({
+          rawTopRows.push({
             kind: "subagent",
             id: sid,
             name: e.subagent_name || sid,
@@ -118,12 +167,35 @@ export default function TaskTimeline({
         }
         continue;
       }
-      topRows.push(e);
+      if (!isRenderableTimelineEvent(e)) continue;
+      rawTopRows.push(e);
     }
+
+    // Filter out running `source_exec` entries that already have a later finished entry for the same command
+    // so they don't inflate `rows.length` or occupy slots in the collapsed window.
+    const topRows = rawTopRows.filter((e, idx) => {
+      if (e.kind !== "source_exec" || e.status !== "running") return true;
+      const cmd = (e as { command?: string }).command;
+      return !rawTopRows.slice(idx + 1).some(
+        (later) => later.kind === "source_exec" && (later as { command?: string }).command === cmd && later.status !== "running",
+      );
+    });
+
     return { rows: topRows, subagentChildren: childrenMap };
   }, [events]);
 
   const kept = [...events].reverse().find((e) => e.kind === "worktree" && e.status === "kept") as (TaskEvent & Record<string, unknown>) | undefined;
+  const hasUsageSummary = useMemo(
+    () =>
+      events.some(
+        (e) =>
+          e.kind === "usage" &&
+          ((typeof e.input_tokens === "number" && e.input_tokens > 0) ||
+            (typeof e.cost_usd === "number" && e.cost_usd > 0) ||
+            (typeof e.duration_ms === "number" && e.duration_ms > 0)),
+      ),
+    [events],
+  );
 
   const isPinnedRow = (e: TaskEvent) =>
     (e.kind === "question" && (e.status === "waiting" || !e.status)) ||
@@ -294,7 +366,11 @@ export default function TaskTimeline({
           type="button"
           // Not `disabled`: a disabled button swallows clicks on the file names inside it.
           aria-disabled={!output || undefined}
-          onClick={() => output && setOpenTool(open ? null : id)}
+          onClick={() => {
+            if (!output) return;
+            onUserInteract?.();
+            setOpenTool(open ? null : id);
+          }}
           style={{
             display: "flex",
             width: "100%",
@@ -476,6 +552,7 @@ export default function TaskTimeline({
         const isExpanded = expandedSubagents[subId] ?? (status === "running" && hasBody);
         const toggle = () => {
           if (!hasBody) return;
+          onUserInteract?.();
           setExpandedSubagents((prev) => ({ ...prev, [subId]: !isExpanded }));
         };
 
@@ -854,6 +931,10 @@ export default function TaskTimeline({
 
   const merge = kept ? `git merge ${str(kept.branch)}` : "";
 
+  if (rows.length === 0 && !kept && !hasUsageSummary) {
+    return null;
+  }
+
   return (
     <div
       style={{
@@ -871,13 +952,23 @@ export default function TaskTimeline({
         <span style={{ fontSize: 12, fontWeight: 600, color: "var(--aurora-fg2)", flexShrink: 0 }}>{tl.title}</span>
         <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--aurora-fg3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{taskRunSummary(events)}</span>
         {rows.length > COLLAPSED && (
-          <button type="button" onClick={() => setShowAll((v) => !v)} style={{ background: "none", border: 0, cursor: "pointer", fontSize: 12, color: "var(--aurora-accent)", flexShrink: 0 }}>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUserInteract?.();
+              setShowAll((v) => !v);
+            }}
+            style={{ background: "none", border: 0, cursor: "pointer", fontSize: 12, color: "var(--aurora-accent)", flexShrink: 0 }}
+          >
             {showAll ? tl.recentOnly : fmt(tl.showAll, { n: rows.length })}
           </button>
         )}
       </div>
       {hidden > 0 && <div style={{ fontSize: 11.5, color: "var(--aurora-fg4)", marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fmt(tl.hiddenBefore, { n: hidden })}</div>}
-      <div style={{ marginTop: 4, minWidth: 0, maxWidth: "100%", overflow: "hidden" }}>{visible.map(row)}</div>
+      {visible.length > 0 && (
+        <div style={{ marginTop: 4, minWidth: 0, maxWidth: "100%", overflow: "hidden" }}>{visible.map(row)}</div>
+      )}
       {kept && (
         <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 8, background: "var(--aurora-accent-soft)" }}>
           <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--aurora-fg1)" }}>

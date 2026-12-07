@@ -817,7 +817,13 @@ const ExecutionCard = memo(function ExecutionCard({
           )}
 
           {result?.events && result.events.length > 0 && (
-            <TaskTimeline events={result.events} running={isRunning} taskId={result?.task_id} device={device} />
+            <TaskTimeline
+              events={result.events}
+              running={isRunning}
+              taskId={result?.task_id}
+              device={device}
+              onUserInteract={() => setUserToggled(true)}
+            />
           )}
           {/* Follow-ups go in from the main input below: it steers the running agent or queues for the next message */}
 

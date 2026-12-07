@@ -30,7 +30,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: filmkit
-          image: ghcr.io/ddong8/filmkit:378da4378aea
+          image: ghcr.io/ddong8/filmkit:96d8e90b4b7a
           imagePullPolicy: IfNotPresent
           env:
             - name: FILMKIT_ROOT

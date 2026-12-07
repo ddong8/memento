@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `dda7295f` · Updated: `2026-12-06`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2383b9c5` · Updated: `2026-12-07`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `4aa7bead` (2026-12-07): fix(web): 工作台图片视窗水平垂直居中展示并放宽全屏预览高度
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 110（✅ 110 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `T-FOLLOWUP`, `R-AGY-APP-CSRF`, `R-SESSION-TIMELINE`, `R-FOLLOWUP-NOT-LOST`, `R-NO-STDERR`
+- 最近改动 (Latest): `d3aee547` (2026-12-07): fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 111（✅ 111 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-DELETE`, `R-DELETE-GONE-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-CONV-PIN-INSTANT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -266,13 +266,13 @@ flowchart TD
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
 - [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (8 commits)
+- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (7 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
-- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (5 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (5 commits)
-- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `d3aee547` (2026-12-07): fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题
 - `4aa7bead` (2026-12-07): fix(web): 工作台图片视窗水平垂直居中展示并放宽全屏预览高度
 - `b83ddef9` (2026-12-06): chore(deploy): 升级 filmkit 镜像至 378da4378aea（锁脸路径解析与临时目录隔离加固）
 - `8c604716` (2026-12-06): fix(daemon,server,web): 全链路过滤模型跨轮续写出的伪造 SYSTEM_MESSAGE（v1.0.190）
 - `07326250` (2026-12-06): chore(deploy): 恢复 film.ihasy.com Ingress 直通 filmkit 并同步镜像至 5ea47a8f3fdd
 - `12f4cf39` (2026-12-06): feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189）
-- `404138e5` (2026-12-06): feat(web,daemon): 重构对话中途追问展示与回显排版（v1.0.188）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,13 +312,13 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 110（✅ 110 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 111（✅ 111 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `d3aee547` fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题 → `F-DELETE`, `R-DELETE-GONE-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-CONV-PIN-INSTANT`, `S-CONV-LIST`
 - `4aa7bead` fix(web): 工作台图片视窗水平垂直居中展示并放宽全屏预览高度 → `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`
-- `8c604716` fix(daemon,server,web): 全链路过滤模型跨轮续写出的伪造 SYSTEM_MESSAGE（v1.0.190） → `T-FOLLOWUP`, `R-AGY-APP-CSRF`, `R-SESSION-TIMELINE`, `R-FOLLOWUP-NOT-LOST`, `R-NO-STDERR`, `R-APP-NAME`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-ALL-TYPESCRIPT`, `R-NO-HALLUCINATED-SYSMESSAGE`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

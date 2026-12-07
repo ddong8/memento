@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import fs from "node:fs";
+import path from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,5 +82,33 @@ describe("AskTopBar button placement", () => {
     expect(moreMenuDropdown).toBeDefined();
     const dropdownText = moreMenuDropdown?.textContent ?? "";
     expect(dropdownText).not.toContain("历史对话");
+  });
+
+  it("uses @container askbar responsive tiers and Windows titlebar safe clearance so ThemeToggle never overlaps caption buttons", () => {
+    const srcRoot = path.resolve(__dirname, "../src");
+    const css = fs.readFileSync(path.join(srcRoot, "app/globals.css"), "utf-8");
+    const topBarSrc = fs.readFileSync(path.join(srcRoot, "components/ask/AskTopBar.tsx"), "utf-8");
+    const historySrc = fs.readFileSync(path.join(srcRoot, "components/ask/HistoryDrawer.tsx"), "utf-8");
+    const sourcesSrc = fs.readFileSync(path.join(srcRoot, "components/ask/SourcesDrawer.tsx"), "utf-8");
+
+    // 1) AskTopBar wraps its content in .ask-topbar-inner (@container askbar) instead of viewport xl:/2xl: rules
+    //    so a 1280px Windows desktop window (1040px center pane - 148px titleBarOverlay = ~868px usable)
+    //    collapses secondary actions and keeps ThemeToggle clear of Windows minimize "—".
+    expect(topBarSrc).toContain("ask-topbar-inner");
+    expect(topBarSrc).toContain("askbar-show-1160");
+    expect(topBarSrc).toContain("askbar-only-lt-1160");
+    expect(topBarSrc).not.toContain("hidden xl:flex");
+    expect(topBarSrc).not.toContain("block xl:hidden");
+
+    // 2) globals.css defines @container askbar tiers and enforces >=148px Windows caption-button right clearance
+    expect(css).toContain("container-name: askbar;");
+    expect(css).toContain("@container askbar (min-width: 860px)");
+    expect(css).toContain("@container askbar (min-width: 1160px)");
+    expect(css).toContain("max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px)");
+
+    // 3) Fixed right-edge drawers also clear Windows' top-right caption buttons
+    expect(css).toContain('html[data-client="desktop"][data-os="windows"] [data-window-controls-top]');
+    expect(historySrc).toContain("data-window-controls-top");
+    expect(sourcesSrc).toContain("data-window-controls-top");
   });
 });

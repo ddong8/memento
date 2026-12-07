@@ -1047,14 +1047,19 @@ body {
    traffic lights at the left (see Sidebar), Linux has the system title bar above the page, so nothing overlaps. */
 html[data-client="desktop"][data-os="windows"] header,
 html[data-client="desktop"][data-os="windows"] [data-window-controls] {
-  /* Only 4px more: each system button is ~46px wide with its glyph centered, so the minimize "—" already sits
-     ~23px in; +24 looked far too wide (11-16), +12 looked cramped only because the bar's icons spilled over it */
-  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 4px) !important;
+  /* Keep clear of Windows native titleBarOverlay (3 caption buttons × ~46px = 138px on Win11) + 10px breathing room,
+     with a 148px floor so transient env() fallback during resize/DPI change never lets icons touch "—". */
+  padding-right: max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px) !important;
 }
 /* With the workbench docked as the third column, its bar is the one at the window's right end (it keeps clear
    of the buttons above); the center column's header stops short of them and needs no extra gap. */
 html[data-client="desktop"][data-os="windows"][data-inspector="docked"] header {
   padding-right: var(--ask-gutter, 1.25rem) !important;
+}
+/* Fixed right-edge drawers (HistoryDrawer / SourcesDrawer) sit under Windows' always-on-top titleBarOverlay:
+   push their header below the 48px caption buttons so drawer close/action buttons never overlap "— □ ×". */
+html[data-client="desktop"][data-os="windows"] [data-window-controls-top] {
+  padding-top: calc(max(env(titlebar-area-height, 48px), 48px) + 8px) !important;
 }
 
 button,
@@ -1463,6 +1468,63 @@ html[data-theme="dark"] .quota-badge-blue {
   max-width: var(--ask-content-max, 100%);
   margin-left: auto;
   margin-right: auto;
+}
+
+/* =========================================================================
+   AskTopBar — Container-Query Driven Responsive Action Strip (@container askbar)
+   Measures the header's actual usable inner width AFTER subtracting left sidebar,
+   docked workbench, and Windows titleBarOverlay padding-right, so the title always
+   remains readable and right-side buttons NEVER spill into Windows "— □ ×".
+   ========================================================================= */
+.ask-topbar-inner {
+  container-type: inline-size;
+  container-name: askbar;
+}
+
+.askbar-show-520 { display: none; }
+.askbar-show-680 { display: none; }
+.askbar-show-860 { display: none; }
+.askbar-show-1020 { display: none; }
+.askbar-show-1160 { display: none; }
+.askbar-show-1380 { display: none; }
+.askbar-show-1380-block { display: none; }
+.askbar-wb-short { display: none; }
+.askbar-wb-full { display: none; }
+.askbar-only-lt-520 { display: flex; }
+.askbar-only-lt-680 { display: flex; }
+.askbar-only-lt-1160 { display: block; }
+.askbar-sep-lt-520 { display: block; }
+
+@container askbar (min-width: 520px) {
+  .askbar-show-520 { display: inline-flex; }
+  .askbar-only-lt-520 { display: none; }
+  .askbar-sep-lt-520 { display: none; }
+}
+
+@container askbar (min-width: 680px) {
+  .askbar-show-680 { display: inline-flex; }
+  .askbar-only-lt-680 { display: none; }
+}
+
+@container askbar (min-width: 860px) {
+  .askbar-show-860 { display: inline; }
+  .askbar-wb-short { display: inline; }
+}
+
+@container askbar (min-width: 1020px) {
+  .askbar-show-1020 { display: inline; }
+  .askbar-wb-short { display: none; }
+  .askbar-wb-full { display: inline; }
+}
+
+@container askbar (min-width: 1160px) {
+  .askbar-show-1160 { display: flex; }
+  .askbar-only-lt-1160 { display: none; }
+}
+
+@container askbar (min-width: 1380px) {
+  .askbar-show-1380 { display: inline; }
+  .askbar-show-1380-block { display: inline-block; }
 }
 
 

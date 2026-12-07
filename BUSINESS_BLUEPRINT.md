@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 110（✅ 110 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 111（✅ 111 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L845 |
-| 4. 状态归属 | L847-L897 |
-| 自动核对 (Auto Check) | L900-L1052 |
+| 3. 业务规则 | L130-L853 |
+| 4. 状态归属 | L855-L905 |
+| 自动核对 (Auto Check) | L908-L1061 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -837,6 +837,14 @@
 - 测试: `apps/web/test/conversation-pin-sync.test.ts#invalidates the 60s conversation list cache and ETag when updateAskConversation toggles pinned`, `apps/web/test/conversation-pin-sync.test.ts#prevents an in-flight pre-PATCH GET from poisoning the list cache after PATCH resolves`, `apps/web/test/conversation-pin-sync.test.ts#preserves optimistic pin across pre-PATCH and mid-PATCH list fetches, then yields to post-PATCH server truth`, `packages/server/test/python-ported-routes.test.ts#a pinned conversation comes first, the rest newest first`, `packages/server/test/python-ported-routes.test.ts#pin-only PATCH busts list cache immediately, preserves updated_at, and updates detail ETag`
 - 要求: `invalidateApiCache("/api/ask/conversations");` @ `apps/web/src/lib/api-client.ts`; `createConversationMutationTracker(` @ `apps/web/src/app/ask/page.tsx`; `CASE WHEN (${askConversations.config}->>'pinned') = 'true' THEN 0 ELSE 1 END` @ `packages/server/src/routes/ask-conversations.ts`
 
+### R-TOPBAR-WIN-CLEARANCE 顶栏按钮按实际可用宽度容器查询自适应，绝不挤压标题或与 Windows 标题栏按钮重叠
+- 来源: 用户 2026-12-07「这两个按钮有重叠了」（截图展示 Windows 客户端 1280px 窗口下顶栏主题切换按钮与系统最小化按钮「—」重叠）
+- 说明: 根因是 `AskTopBar` 按全局视口断点（`xl:`/`2xl:`）展开全部按钮文案并平铺多选/导出/分享；在 1280px Windows 客户端中扣除 240px 左侧边栏和约 148px 右侧系统标题栏覆盖区后可用宽度仅约 868px，右侧 `shrink-0` 按钮条（约 881px）直接压扁标题并溢出到 `padding-right` 撞上最小化按钮。修复：1) `AskTopBar` 内层改为 `.ask-topbar-inner`（`@container askbar`），按扣除侧边栏、工作台和系统按钮后的实际可用宽度分级（520/680/860/1020/1160/1380px）展开图标、文字与二级操作，`openMoreMenu` 同步按实测 `clientWidth` 补齐折叠项；2) `globals.css` 将 Windows `titleBarOverlay` 右侧安全留白加固为至少 148px（`+ 10px` 缓冲），并给固定右贴边抽屉（`HistoryDrawer`、`SourcesDrawer`）增加 `data-window-controls-top` 避让顶部系统按钮。
+- 代码: `apps/web/src/components/ask/AskTopBar.tsx#AskTopBar`, `apps/web/src/components/ask/HistoryDrawer.tsx#HistoryDrawer`, `apps/web/src/components/ask/SourcesDrawer.tsx#SourcesDrawer`
+- 测试: `apps/web/test/ask-top-bar.test.tsx#uses @container askbar responsive tiers and Windows titlebar safe clearance so ThemeToggle never overlaps caption buttons`
+- 要求: `container-name: askbar;` @ `apps/web/src/app/globals.css`; `ask-topbar-inner` @ `apps/web/src/components/ask/AskTopBar.tsx`; `data-window-controls-top` @ `apps/web/src/components/ask/HistoryDrawer.tsx`
+- 禁止: `hidden xl:flex` @ `apps/web/src/components/ask/AskTopBar.tsx`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -901,7 +909,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 110（✅ 110 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 111（✅ 111 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1035,6 +1043,7 @@
 | `R-THREE-COL-SPACING` | 三栏间隙与宽度按容器自适应，各尺寸不挤压不断联 | 5/5 | 3/3 | 4/4 | ✅ |
 | `R-NO-HALLUCINATED-SYSMESSAGE` | 过滤助手回复里模型跨轮续写出的伪造 SYSTEM_MESSAGE，不误伤代码块与正文讨论 | 4/4 | 3/3 | 4/4 | ✅ |
 | `R-CONV-PIN-INSTANT` | 置顶/重命名历史会话即时生效并持久同步，不因 60 秒列表缓存或并发拉取回退 | 5/5 | 5/5 | 3/3 | ✅ |
+| `R-TOPBAR-WIN-CLEARANCE` | 顶栏按钮按实际可用宽度容器查询自适应，绝不挤压标题或与 Windows 标题栏按钮重叠 | 3/3 | 1/1 | 4/4 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

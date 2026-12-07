@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2383b9c5` · Updated: `2026-12-07`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d783ac98` · Updated: `2026-12-07`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `d3aee547` (2026-12-07): fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题
+- 最近改动 (Latest): `d783ac98` (2026-12-07): chore(deploy): filmkit 镜像升级至 96d8e90b4b7a（集成 Gemini Omni 多图原照锁脸）
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 111（✅ 111 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-DELETE`, `R-DELETE-GONE-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-CONV-PIN-INSTANT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -265,9 +265,9 @@ flowchart TD
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
-- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (8 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (7 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
+- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (7 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
@@ -289,12 +289,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `d783ac98` (2026-12-07): chore(deploy): filmkit 镜像升级至 96d8e90b4b7a（集成 Gemini Omni 多图原照锁脸）
 - `d3aee547` (2026-12-07): fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题
 - `4aa7bead` (2026-12-07): fix(web): 工作台图片视窗水平垂直居中展示并放宽全屏预览高度
 - `b83ddef9` (2026-12-06): chore(deploy): 升级 filmkit 镜像至 378da4378aea（锁脸路径解析与临时目录隔离加固）
 - `8c604716` (2026-12-06): fix(daemon,server,web): 全链路过滤模型跨轮续写出的伪造 SYSTEM_MESSAGE（v1.0.190）
 - `07326250` (2026-12-06): chore(deploy): 恢复 film.ihasy.com Ingress 直通 filmkit 并同步镜像至 5ea47a8f3fdd
-- `12f4cf39` (2026-12-06): feat(web): 优化全尺寸三栏间隙、容器自适应留白与窄屏避让（v1.0.189）
 
 ## 10. Key Environment Variables & Configuration
 

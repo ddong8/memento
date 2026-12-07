@@ -44,8 +44,9 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
           zIndex: 1,
         }}
       >
-        {/* Drawer Header */}
+        {/* Drawer Header (data-window-controls-top keeps close button below Windows titleBarOverlay) */}
         <div
+          data-window-controls-top
           style={{
             display: "flex",
             alignItems: "center",

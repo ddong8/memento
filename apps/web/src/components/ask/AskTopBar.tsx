@@ -84,6 +84,7 @@ export const AskTopBar = memo(function AskTopBar({
   const isDesktopApp = useIsDesktopApp();
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
+  const topBarInnerRef = useRef<HTMLDivElement>(null);
 
   // The desktop app shows this menu as the system's own menu; a browser and the mobile app get the page's
   const openMoreMenu = async () => {
@@ -91,9 +92,11 @@ export const AskTopBar = memo(function AskTopBar({
       setMoreMenuOpen((v) => !v);
       return;
     }
-    const narrow = window.innerWidth < 640; // the bar's own buttons are hidden then (sm)
+    const barWidth = topBarInnerRef.current?.clientWidth || window.innerWidth;
+    const hideDesktopPrimary = barWidth < 520;
+    const hideGitAndHandoff = barWidth < 680;
     const items: NativeMenuItem[] = [];
-    if (narrow) {
+    if (hideDesktopPrimary) {
       if (inspector && inspector.mediaList.length > 0) {
         items.push({ id: "workbench", label: inspector.isOpen ? (isZh ? "折叠工作台视窗" : "Close Workbench") : (isZh ? "展开工作台视窗" : "Open Workbench") });
       }
@@ -105,16 +108,16 @@ export const AskTopBar = memo(function AskTopBar({
       items.push({ type: "separator" });
     }
     if (activeConversationId) {
-      if (canReviewGit && onOpenGitDiff) {
+      if (hideGitAndHandoff && canReviewGit && onOpenGitDiff) {
         items.push({ id: "git_diff", label: isZh ? "代码审阅与 Git 交付" : "Diff Review & Git" });
       }
-      if (turnCount > 0 && onOpenHandoff) {
+      if (hideGitAndHandoff && turnCount > 0 && onOpenHandoff) {
         items.push({ id: "handoff", label: isZh ? "跨智能体移交任务" : "Handoff to Another Agent" });
       }
       items.push({ id: "select", label: isZh ? "批量多选消息" : "Select messages", checked: selecting });
       items.push({ id: "export", label: isZh ? "导出 Markdown" : "Export Markdown" });
       items.push({ id: "share", label: isZh ? "分享完整会话" : "Share conversation" });
-    } else if (canReviewGit && onOpenGitDiff) {
+    } else if (hideGitAndHandoff && canReviewGit && onOpenGitDiff) {
       items.push({ id: "git_diff", label: isZh ? "代码审阅与 Git 交付" : "Diff Review & Git" });
     }
     if (!items.some((it) => !("type" in it))) return;
@@ -135,8 +138,12 @@ export const AskTopBar = memo(function AskTopBar({
   };
 
   return (
-    <header className={`memento-glass-chrome memento-glass-bar ask-gutter-x h-11 sm:h-12 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/96 flex items-center justify-between gap-1.5 sm:gap-2.5 shrink-0 select-none relative z-20 ${isDesktopApp ? "app-region-drag" : ""}`}>
-      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 mr-1 sm:mr-2 overflow-hidden">
+    <header className={`memento-glass-chrome memento-glass-bar ask-gutter-x h-11 sm:h-12 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/96 shrink-0 select-none relative z-20 ${isDesktopApp ? "app-region-drag" : ""}`}>
+      <div
+        ref={topBarInnerRef}
+        className={`ask-topbar-inner w-full h-full min-w-0 flex items-center justify-between gap-1.5 sm:gap-2.5 ${isDesktopApp ? "app-region-drag" : ""}`}
+      >
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
         {/* 移动端与平板侧边菜单开关 */}
         <button
           type="button"
@@ -196,9 +203,9 @@ export const AskTopBar = memo(function AskTopBar({
       </div>
 
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative app-region-no-drag">
-        {/* 工作台独立视窗快捷开关 (桌面端展示；移动端收拢至更多菜单) */}
+        {/* 工作台独立视窗快捷开关 (按顶栏实际可用宽度 @container askbar 自适应显隐与文案) */}
         {inspector && inspector.mediaList.length > 0 && (
-          <div className="hidden sm:inline-flex shrink-0">
+          <div className="askbar-show-520 shrink-0">
             <Btn
               // Open: a quiet accent tint, not the solid gradient of the send button (it outweighed the whole header)
               variant="glass"
@@ -212,13 +219,13 @@ export const AskTopBar = memo(function AskTopBar({
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                 <span className="font-medium">
                   {inspector.isOpen ? (
-                    <span className="hidden 2xl:inline">{isZh ? "工作台" : "Desk"}</span>
+                    <span className="askbar-show-860">{isZh ? "工作台" : "Desk"}</span>
                   ) : (
                     <>
-                      <span className="hidden xl:inline">
+                      <span className="askbar-wb-full">
                         {inspector.mediaList.some((m) => m.type === "markdown") ? (isZh ? "工作台预览" : "Workbench") : (isZh ? "媒体视窗" : "Media")}
                       </span>
-                      <span className="hidden md:inline xl:hidden">{isZh ? "工作台" : "Desk"}</span>
+                      <span className="askbar-wb-short">{isZh ? "工作台" : "Desk"}</span>
                     </>
                   )}
                 </span>
@@ -230,9 +237,9 @@ export const AskTopBar = memo(function AskTopBar({
           </div>
         )}
 
-        {/* 工作台插件：AI 演播台（仅在插件市场安装并配置后出现于工作台区，工作台展开时自动收敛为图标避免挤压标题） */}
+        {/* 工作台插件：AI 演播台（仅在插件市场安装并配置后出现于工作台区，随容器宽度自动收敛为图标） */}
         {studioReady && (
-          <div className="hidden sm:inline-flex shrink-0">
+          <div className="askbar-show-520 shrink-0">
             <Btn
               variant="glass"
               size="sm"
@@ -240,16 +247,16 @@ export const AskTopBar = memo(function AskTopBar({
               onClick={openStudio}
               aria-label={isZh ? "AI 演播台" : "AI Studio"}
             >
-              <span className={inspector?.isOpen ? "hidden 2xl:inline font-medium" : "hidden xl:inline font-medium"}>
+              <span className="askbar-show-1020 font-medium">
                 {isZh ? "演播台" : "Studio"}
               </span>
             </Btn>
           </div>
         )}
 
-        {/* 代码审阅与 Git 交付入口（桌面端常驻，移动端收拢至更多菜单） */}
+        {/* 代码审阅与 Git 交付入口（随顶栏容器宽度自适应显隐与文字展开） */}
         {canReviewGit && onOpenGitDiff && (
-          <div className="hidden md:inline-flex shrink-0">
+          <div className="askbar-show-680 shrink-0">
             <Btn
               variant="glass"
               size="sm"
@@ -257,16 +264,16 @@ export const AskTopBar = memo(function AskTopBar({
               onClick={onOpenGitDiff}
               aria-label={isZh ? "代码审阅与 Git 交付" : "Diff Review & Git"}
             >
-              <span className={inspector?.isOpen ? "hidden 2xl:inline font-medium" : "hidden xl:inline font-medium"}>
+              <span className="askbar-show-1020 font-medium">
                 {isZh ? "代码审阅" : "Diff"}
               </span>
             </Btn>
           </div>
         )}
 
-        {/* 跨智能体移交入口（有对话轮次后出现，桌面端展示，移动端收拢至更多菜单） */}
+        {/* 跨智能体移交入口（有对话轮次后出现，随顶栏容器宽度自适应） */}
         {activeConversationId && turnCount > 0 && onOpenHandoff && (
-          <div className="hidden md:inline-flex shrink-0">
+          <div className="askbar-show-680 shrink-0">
             <Btn
               variant="glass"
               size="sm"
@@ -274,15 +281,15 @@ export const AskTopBar = memo(function AskTopBar({
               onClick={onOpenHandoff}
               aria-label={isZh ? "跨智能体移交任务" : "Handoff to another agent"}
             >
-              <span className="hidden 2xl:inline font-medium">
+              <span className="askbar-show-1380 font-medium">
                 {isZh ? "移交" : "Handoff"}
               </span>
             </Btn>
           </div>
         )}
 
-        {/* AI 订阅与额度监控入口 (桌面端展示；移动端收拢至更多菜单，杜绝挤压标题) */}
-        <div className="hidden sm:inline-flex shrink-0">
+        {/* AI 订阅与额度监控入口 (随顶栏容器宽度自适应，杜绝挤压标题或溢出 Windows 标题栏按钮) */}
+        <div className="askbar-show-520 shrink-0">
           <Btn
             variant="glass"
             size="sm"
@@ -299,11 +306,11 @@ export const AskTopBar = memo(function AskTopBar({
           >
             <span className="flex items-center gap-1">
               <span
-                className={`hidden 2xl:inline-block w-1.5 h-1.5 rounded-full ${
+                className={`askbar-show-1380-block w-1.5 h-1.5 rounded-full ${
                   quotasData?.device_online === false ? "bg-amber-400" : "bg-cyan-400"
                 }`}
               />
-              <span className="hidden 2xl:inline text-xs font-medium">AI 额度</span>
+              <span className="askbar-show-1380 text-xs font-medium">AI 额度</span>
               {(() => {
                 if (quotasData?.device_online === false) {
                   return (
@@ -371,7 +378,7 @@ export const AskTopBar = memo(function AskTopBar({
           title={isZh ? "查看历史对话" : "View history"}
           className="shrink-0"
         >
-          <span className={inspector?.isOpen ? "hidden 2xl:inline" : "hidden md:inline"}>{t.ask.historyTitle}</span>
+          <span className="askbar-show-860">{t.ask.historyTitle}</span>
           {conversationCount > 0 && (
             <span
               style={{
@@ -398,12 +405,12 @@ export const AskTopBar = memo(function AskTopBar({
           title={t.ask.newChat}
           className="shrink-0"
         >
-          <span className={inspector?.isOpen ? "hidden 2xl:inline" : "hidden xl:inline"}>{t.ask.newChat}</span>
+          <span className="askbar-show-1020">{t.ask.newChat}</span>
         </Btn>
 
-        {/* 桌面大屏幕且未展开工作台视窗时平铺操作按钮 (>= xl 屏幕) */}
-        {activeConversationId && turnCount > 0 && !inspector?.isOpen && (
-          <div className="hidden xl:flex items-center gap-1 sm:gap-1.5">
+        {/* 顶栏可用宽度充裕 (>= 1160px) 时平铺二级操作按钮，避免在 1280px Windows 窗口下溢出撞上最小化按钮 */}
+        {activeConversationId && turnCount > 0 && (
+          <div className="askbar-show-1160 items-center gap-1 sm:gap-1.5">
             <Btn
               variant={selecting ? "primary" : "glass"}
               size="sm"
@@ -414,7 +421,7 @@ export const AskTopBar = memo(function AskTopBar({
               title={isZh ? "多选消息/问答分享" : "Select messages to share"}
               className="shrink-0"
             >
-              <span className="hidden 2xl:inline">{isZh ? "多选" : "Select"}</span>
+              <span className="askbar-show-1380">{isZh ? "多选" : "Select"}</span>
             </Btn>
             <Btn
               variant="glass"
@@ -424,7 +431,7 @@ export const AskTopBar = memo(function AskTopBar({
               title={isZh ? "导出 Markdown" : "Export Markdown report"}
               className="shrink-0"
             >
-              <span className="hidden 2xl:inline">{isZh ? "导出" : "Export"}</span>
+              <span className="askbar-show-1380">{isZh ? "导出" : "Export"}</span>
             </Btn>
             <Btn
               variant="glass"
@@ -434,12 +441,12 @@ export const AskTopBar = memo(function AskTopBar({
               title={isZh ? "分享整场对话" : "Share full conversation"}
               className="shrink-0"
             >
-              <span className="hidden 2xl:inline">{isZh ? "分享" : "Share"}</span>
+              <span className="askbar-show-1380">{isZh ? "分享" : "Share"}</span>
             </Btn>
           </div>
         )}
-        {/* 更多菜单：移动端常驻，大屏收纳 */}
-        <div ref={moreRef} className={`relative shrink-0 ${inspector?.isOpen ? "block" : "block xl:hidden"}`}>
+        {/* 更多菜单：顶栏宽度不足 1160px 时收纳二级操作（含窄屏下的主入口） */}
+        <div ref={moreRef} className="askbar-only-lt-1160 relative shrink-0">
           <Btn
             variant={selecting ? "primary" : "glass"}
             size="sm"
@@ -458,7 +465,7 @@ export const AskTopBar = memo(function AskTopBar({
               <div
                 className="absolute right-0 top-10 z-50 min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/98 backdrop-blur-xl shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
               >
-                {/* 移动端专属：工作台媒体/研报视窗 */}
+                {/* 窄顶栏专属：工作台媒体/研报视窗 */}
                 {inspector && inspector.mediaList.length > 0 && (
                   <button
                     type="button"
@@ -466,7 +473,7 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       inspector.toggleInspector();
                     }}
-                    className="px-3 py-2 text-xs flex items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)] sm:hidden"
+                    className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
                   >
                     <span className="flex items-center gap-2">
                       <Icon name="sidebar" size={14} className="text-emerald-400" />
@@ -478,7 +485,7 @@ export const AskTopBar = memo(function AskTopBar({
                   </button>
                 )}
 
-                {/* 移动端专属：工作台插件 · AI 演播台 */}
+                {/* 窄顶栏专属：工作台插件 · AI 演播台 */}
                 {studioReady && (
                   <button
                     type="button"
@@ -486,7 +493,7 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       openStudio();
                     }}
-                    className="px-3 py-2 text-xs flex items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)] sm:hidden"
+                    className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
                   >
                     <span className="flex items-center gap-2">
                       <Icon name="film" size={14} className="text-[var(--aurora-accent)]" />
@@ -498,14 +505,14 @@ export const AskTopBar = memo(function AskTopBar({
                   </button>
                 )}
 
-                {/* 移动端专属：AI 额度查看 */}
+                {/* 窄顶栏专属：AI 额度查看 */}
                 <button
                   type="button"
                   onClick={() => {
                     setMoreMenuOpen(false);
                     onOpenQuota();
                   }}
-                  className="px-3 py-2 text-xs flex items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)] sm:hidden"
+                  className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
                 >
                   <span className="flex items-center gap-2">
                     <Icon name="activity" size={14} className="text-cyan-400" />
@@ -531,14 +538,14 @@ export const AskTopBar = memo(function AskTopBar({
                   })()}
                 </button>
 
-                {/* 移动端专属：主题切换 */}
+                {/* 窄顶栏专属：主题切换 */}
                 <button
                   type="button"
                   onClick={() => {
                     toggleTheme();
                     setMoreMenuOpen(false);
                   }}
-                  className="px-3 py-2 text-xs flex items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)] sm:hidden"
+                  className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
                 >
                   <span className="flex items-center gap-2">
                     <Icon name={theme === "dark" ? "sun" : "moon"} size={14} className="text-amber-400" />
@@ -547,7 +554,7 @@ export const AskTopBar = memo(function AskTopBar({
                   <span className="text-[10px] text-[var(--aurora-fg3)] capitalize">{theme}</span>
                 </button>
 
-                <div className="my-1 border-t border-[var(--aurora-border)] sm:hidden" />
+                <div className="askbar-sep-lt-520 my-1 border-t border-[var(--aurora-border)]" />
 
                 {canReviewGit && onOpenGitDiff && (
                   <button
@@ -556,7 +563,7 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       onOpenGitDiff();
                     }}
-                    className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left md:hidden"
+                    className="askbar-only-lt-680 px-3 py-2 text-xs items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
                   >
                     <Icon name="code" size={14} className="text-[var(--aurora-accent)]" />
                     <span>{isZh ? "代码审阅与 Git 交付" : "Diff Review & Git"}</span>
@@ -570,7 +577,7 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       onOpenHandoff();
                     }}
-                    className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left md:hidden"
+                    className="askbar-only-lt-680 px-3 py-2 text-xs items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
                   >
                     <Icon name="arrow_right" size={14} className="text-[var(--aurora-accent)]" />
                     <span>{isZh ? "跨智能体移交任务" : "Handoff to Another Agent"}</span>
@@ -621,9 +628,10 @@ export const AskTopBar = memo(function AskTopBar({
           )}
         </div>
         {/* 桌面端明暗主题切换 */}
-        <div className="hidden sm:inline-flex shrink-0">
+        <div className="askbar-show-520 shrink-0">
           <ThemeToggle />
         </div>
+      </div>
       </div>
     </header>
   );

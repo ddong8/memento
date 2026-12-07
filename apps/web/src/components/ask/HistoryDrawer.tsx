@@ -1299,8 +1299,9 @@ export const HistoryDrawer = memo(function HistoryDrawer({
           zIndex: 1,
         }}
       >
-        {/* Drawer Header */}
+        {/* Drawer Header (data-window-controls-top keeps close/action buttons below Windows titleBarOverlay) */}
         <div
+          data-window-controls-top
           style={{
             display: "flex",
             flexDirection: "column",

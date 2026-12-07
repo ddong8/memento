@@ -69,7 +69,8 @@ import {
   sessionMessagesToTurns,
   type AgentSessionItem,
 } from "@/lib/ask/sessions";
-import { CONVERSATIONS_CACHE_KEY, CachedAskState, FALLBACK_AGENT_MODELS, LocalConvSnapshot, QUOTAS_CACHE_KEY, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveLocalConvSnapshot, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
+import { CachedAskState, FALLBACK_AGENT_MODELS, LocalConvSnapshot, QUOTAS_CACHE_KEY, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, saveCachedConversations, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveLocalConvSnapshot, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
+import { createConversationMutationTracker } from "@/lib/ask/conversation-mutations";
 import { modelQuotaOf } from "@/lib/ask/model-limits";
 import { summarizeModeQuota } from "@/lib/ask/quota-status";
 import { createDeviceWarmupGuard, startDevicePolling, subscribeDeviceWakeups } from "@/lib/ask/device-polling";
@@ -111,6 +112,8 @@ const SESSION_PICKER_LIST = { messagesPerSession: 5, artifacts: false };
 const NO_TURNS: Turn[] = [];
 /** Conversations deleted in this page's lifetime: no list fetched later brings them back (see loadConversations). */
 const deletedConversationIds = new Set<string>();
+/** Guards optimistic pin/rename edits against in-flight list fetches started before PATCH settled. */
+const conversationMutations = createConversationMutationTracker();
 // Coming back to the page fires several wake events: within this long (or while one check runs) they're one
 const WAKE_COALESCE_MS = 3_000;
 
@@ -967,19 +970,21 @@ function AskPageContent() {
     try {
       // 桌面/网页端默认加载全量历史会话 ("all")，由抽屉内置的高性能 filter 进行设备级瞬时切换
       const devToQuery = filterDev !== undefined ? filterDev : "all";
+      const fetchStartSeq = conversationMutations.currentSeq();
       const list = await api.listAskConversations(
         devToQuery,
         500,
         undefined,
         opts?.force ? { skipCache: true, timeoutMs: 8_000 } : undefined,
       );
-      // A list fetched around a delete can still carry the deleted one (another api replica's cache, a
-      // request already on its way): it never comes back
-      const safeList = (list || []).filter((c) => !deletedConversationIds.has(c.id));
+      // A list fetched around a delete, pin or rename can still carry the pre-mutation state (another
+      // api replica's cache, or a request already on its way): reconcile against pending mutations
+      const safeList = conversationMutations.reconcileList(
+        (list || []).filter((c) => !deletedConversationIds.has(c.id)),
+        fetchStartSeq,
+      );
       setConversations(safeList);
-      try {
-        localStorage.setItem(CONVERSATIONS_CACHE_KEY, JSON.stringify(safeList.slice(0, 500)));
-      } catch {}
+      saveCachedConversations(safeList);
 
       // Idle prefetch: on desktop only, gently warm up to 2 recent uncached conversations after startup settles
       // (mobile skips eager background prefetch to avoid main-thread JSON/localStorage stalls).
@@ -1014,6 +1019,8 @@ function AskPageContent() {
       rawTitle;
     setConversations((prev) => {
       const idx = prev.findIndex((c) => c.id === detail.id);
+      const pendingPin = conversationMutations.pendingPinOf(detail.id);
+      const pendingTitle = conversationMutations.pendingTitleOf(detail.id);
       const mergedConfig = {
         ...(idx >= 0 ? prev[idx].config : undefined),
         ...(detail.config || {}),
@@ -1022,10 +1029,11 @@ function AskPageContent() {
         ...(detail.session_id ? { session_id: detail.session_id } : {}),
         ...(detail.device_id ? { device_id: detail.device_id } : {}),
         ...(detail.cwd ? { cwd: detail.cwd } : {}),
+        ...(pendingPin !== undefined ? { pinned: pendingPin } : {}),
       };
       if (idx >= 0) {
         const cur = prev[idx];
-        const nextTitle = resolvedTitle || cur.title;
+        const nextTitle = pendingTitle ?? (resolvedTitle || cur.title);
         const nextUpdated = detail.updated_at ?? cur.updated_at;
         const nextCount = detail.total_turns ?? detail.turns?.length ?? cur.message_count;
         if (
@@ -1033,7 +1041,8 @@ function AskPageContent() {
           cur.updated_at === nextUpdated &&
           cur.message_count === nextCount &&
           cur.project_title === (detail.project_title ?? cur.project_title) &&
-          cur.config?.session_id === mergedConfig.session_id
+          cur.config?.session_id === mergedConfig.session_id &&
+          Boolean(cur.config?.pinned) === Boolean(mergedConfig.pinned)
         ) {
           return prev;
         }
@@ -1049,11 +1058,12 @@ function AskPageContent() {
           updated_at: nextUpdated,
           message_count: nextCount,
         };
+        saveCachedConversations(next);
         return next;
       }
       const added: AskConversationSummary = {
         id: detail.id,
-        title: resolvedTitle || "",
+        title: pendingTitle ?? (resolvedTitle || ""),
         created_at: detail.created_at ?? new Date().toISOString(),
         updated_at: detail.updated_at ?? new Date().toISOString(),
         device_id: detail.device_id ?? null,
@@ -1063,7 +1073,9 @@ function AskPageContent() {
         config: mergedConfig,
         message_count: detail.total_turns ?? detail.turns?.length ?? 0,
       };
-      return [added, ...prev];
+      const next = [added, ...prev];
+      saveCachedConversations(next);
+      return next;
     });
   }, []);
 
@@ -1818,13 +1830,30 @@ function AskPageContent() {
       if (!trimmed) {
         return;
       }
+      let prevTitle: string | undefined;
+      const opSeq = conversationMutations.beginTitle(id, trimmed);
+      setConversations((prev) => {
+        const next = prev.map((c) => {
+          if (c.id !== id) return c;
+          prevTitle = c.title;
+          return { ...c, title: trimmed };
+        });
+        saveCachedConversations(next);
+        return next;
+      });
       try {
         await api.updateAskConversation(id, { title: trimmed });
-        setConversations((prev) =>
-          prev.map((c) => (c.id === id ? { ...c, title: trimmed } : c))
-        );
+        conversationMutations.finishTitle(id, opSeq);
       } catch (err) {
         console.error("Failed to rename conversation:", err);
+        if (conversationMutations.rollbackTitle(id, opSeq) && prevTitle !== undefined) {
+          const revertTitle = prevTitle;
+          setConversations((prev) => {
+            const next = prev.map((c) => (c.id === id ? { ...c, title: revertTitle } : c));
+            saveCachedConversations(next);
+            return next;
+          });
+        }
       }
     },
     []
@@ -1834,21 +1863,41 @@ function AskPageContent() {
   const togglePinConversation = useCallback(
     async (e: React.MouseEvent, id: string, currentPinned?: boolean) => {
       e.stopPropagation();
-      const nextPinned = !currentPinned;
-      setConversations((prev) =>
-        prev.map((c) =>
+      const prevPinned = Boolean(currentPinned);
+      const nextPinned = !prevPinned;
+      const opSeq = conversationMutations.beginPin(id, nextPinned);
+      setConversations((prev) => {
+        const next = prev.map((c) =>
           c.id === id
             ? { ...c, config: { ...(c.config || {}), pinned: nextPinned } }
             : c
-        )
-      );
+        );
+        saveCachedConversations(next);
+        return next;
+      });
       try {
         await api.updateAskConversation(id, { pinned: nextPinned });
+        conversationMutations.finishPin(id, opSeq);
       } catch (err) {
         console.error("Failed to toggle pin state:", err);
+        if (conversationMutations.rollbackPin(id, opSeq)) {
+          setConversations((prev) => {
+            const next = prev.map((c) =>
+              c.id === id
+                ? { ...c, config: { ...(c.config || {}), pinned: prevPinned } }
+                : c
+            );
+            saveCachedConversations(next);
+            return next;
+          });
+          showInAppToast(
+            isZh ? "置顶状态保存失败" : "Failed to update pin state",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       }
     },
-    []
+    [isZh]
   );
 
   // Delete conversation
@@ -5068,10 +5117,13 @@ function AskPageContent() {
     t,
   ]);
 
+  const refreshHistoryConversations = useCallback(() => {
+    void loadConversations("all", { force: true });
+  }, [loadConversations]);
+
   const handleOpenHistoryTopBar = useCallback(() => {
     setHistoryOpen(true);
-    void loadConversations("all");
-  }, [loadConversations]);
+  }, []);
 
   const handleOpenQuotaTopBar = useCallback(() => {
     setQuotaOpen(true);
@@ -6207,7 +6259,7 @@ function AskPageContent() {
         onOpenBatchShare={shareFromHistory}
         onPrefetchTurns={prefetchConversationTurns}
         onFilterDeviceChange={handleHistoryFilterDeviceChange}
-        onRefreshConversations={loadConversations}
+        onRefreshConversations={refreshHistoryConversations}
         isZh={isZh}
         t={t}
         runningConversationIds={runningConversationIds}

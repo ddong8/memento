@@ -63,9 +63,10 @@ function convEtag(
   limit: number,
   before: number | null,
   device: string | null,
+  pinned = false,
 ): string {
   const page = before === null ? `${limit}` : `${limit}:${before}`;
-  const seed = `v6:${convId}:${updatedAtIso || ""}:${totalTurns}:${page}:${device || ""}:${mediaUrlEpoch()}`;
+  const seed = `v6:${convId}:${updatedAtIso || ""}:${totalTurns}:${page}:${device || ""}:${pinned ? 1 : 0}:${mediaUrlEpoch()}`;
   return `"${createHash("sha1").update(seed, "utf8").digest("hex")}"`;
 }
 
@@ -310,7 +311,10 @@ askConversationRoutes.get("/conversations", async (c) => {
     })
     .from(askConversations)
     .where(and(...conds))
-    .orderBy(desc(askConversations.updatedAt))
+    .orderBy(
+      sql`CASE WHEN (${askConversations.config}->>'pinned') = 'true' THEN 0 ELSE 1 END`,
+      desc(askConversations.updatedAt),
+    )
     .limit(limit)
     .offset(offset);
 
@@ -622,7 +626,8 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
   const totalTurns = conv.messageCount > 0 ? conv.messageCount : await turnCount(deps.db, cid);
   const createdAtIso = pgToIso(conv.createdAt);
   const updatedAtIso = pgToIso(conv.updatedAt);
-  const etag = convEtag(cid, updatedAtIso, totalTurns, limit, before, conv.deviceId);
+  const isPinned = Boolean(conv.config && typeof conv.config === "object" && (conv.config as Record<string, unknown>).pinned);
+  const etag = convEtag(cid, updatedAtIso, totalTurns, limit, before, conv.deviceId, isPinned);
   if (!activeRun && etagMatches(c.req.header("if-none-match"), etag)) {
     return c.body(null, 304, { ETag: etag, "Cache-Control": "private, no-cache" });
   }
@@ -707,16 +712,20 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
     .limit(1);
   if (!conv) throw new HttpError(404, "Conversation not found");
 
-  const cfg = { ...((conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>) };
+  const prevCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
+  const prevPinned = Boolean(prevCfg.pinned);
+  const cfg = { ...prevCfg };
   if (body.config && typeof body.config === "object" && !Array.isArray(body.config)) Object.assign(cfg, body.config);
   for (const k of ["execution_mode", "model", "effort", "project_id", "session_id", "worktree", "source_device_id", "compact_mode", "pinned"] as const) {
     if (body[k] !== undefined && body[k] !== null) cfg[k] = body[k];
   }
   if (typeof body.permission_mode === "string") cfg.permission_mode = normalizePermissionMode(body.permission_mode);
 
+  const nonNullKeys = Object.keys(body).filter((k) => body[k] !== undefined && body[k] !== null);
+  const isPinOnlyPatch = nonNullKeys.length === 1 && nonNullKeys[0] === "pinned";
   const patch: Partial<typeof askConversations.$inferInsert> = {
     config: withoutNul(cfg),
-    updatedAt: new Date().toISOString(),
+    ...(isPinOnlyPatch ? {} : { updatedAt: new Date().toISOString() }),
   };
   const newTitle = typeof body.title === "string" ? body.title.trim().slice(0, 500) : null;
   if (newTitle !== null) {
@@ -732,8 +741,22 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
   await deps.db.update(askConversations).set(patch).where(eq(askConversations.id, cid));
   await bustConvList(deps, user.id);
 
-  if (newTitle && newTitle !== (conv.title ?? "").trim()) {
-    publishEvent("ask_conversation_synced", { conversation_id: cid, title: newTitle }, user.id);
+  const nextPinned = Boolean(cfg.pinned);
+  const titleChanged = Boolean(newTitle && newTitle !== (conv.title ?? "").trim());
+  const pinnedChanged = prevPinned !== nextPinned;
+  if (titleChanged || pinnedChanged) {
+    publishEvent(
+      "ask_conversation_synced",
+      {
+        conversation_id: cid,
+        ...(titleChanged ? { title: newTitle } : {}),
+        ...(pinnedChanged ? { pinned: nextPinned } : {}),
+      },
+      user.id,
+    );
+  }
+
+  if (titleChanged && newTitle) {
     const sid = String(cfg.session_id || cfg.agent_session_id || "").trim();
     if (sid) {
       const modeRaw = String(cfg.execution_mode || cfg.executionMode || "").trim().toLowerCase();

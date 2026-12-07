@@ -319,9 +319,11 @@ export function useAskRunWatchdog({
     // The open conversation got turns from its session (said in the tool's own app, issue #20): what was
     // saved, as when coming back to the page. A run of it going here is its own, nothing to merge then.
     const offSyncEvent = onLiveEvent("ask_conversation_synced", (e) => {
-      const convId = (e.data as { conversation_id?: string }).conversation_id;
+      const data = e.data as { conversation_id?: string; title?: string; pinned?: boolean };
+      const convId = data.conversation_id;
       void loadConversations(undefined, { force: true });
-      if (convId && convId === activeConversationIdRef.current && !streamingRef.current) {
+      const isPinOnly = data.pinned !== undefined && data.title === undefined;
+      if (!isPinOnly && convId && convId === activeConversationIdRef.current && !streamingRef.current) {
         void checkServerRun(true, 0);
       }
     });

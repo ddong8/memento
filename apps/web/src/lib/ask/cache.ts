@@ -640,6 +640,13 @@ export function getCachedConversations(): AskConversationSummary[] {
   return [];
 }
 
+export function saveCachedConversations(list: AskConversationSummary[]) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(CONVERSATIONS_CACHE_KEY, JSON.stringify(list.slice(0, 500)));
+  } catch {}
+}
+
 export function getLocalCachedQuotas(deviceId?: string): AgentQuotasResponse | null {
   if (typeof window === "undefined") return null;
   try {

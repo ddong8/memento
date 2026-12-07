@@ -1,6 +1,6 @@
 // Ask API: RAG, AI Orchestrator, direct device agent SSE streaming, background run lifecycle & capabilities
 // (server/server/api/ask.py).
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
@@ -719,8 +719,13 @@ askRoutes.post("/", async (c) => {
           cwd: cwd || conv.cwd || (typeof effCfg.cwd === "string" ? effCfg.cwd : null),
           signal,
           onCompactUpdate: async (state) => {
-            const nextCfg = { ...effCfg, [CHECKPOINT_CONFIG_KEY]: state };
-            await runDeps.db.update(askConversations).set({ config: withoutNul(nextCfg) }).where(eq(askConversations.id, convId));
+            const patchJson = JSON.stringify(withoutNul({ [CHECKPOINT_CONFIG_KEY]: state }));
+            await runDeps.db
+              .update(askConversations)
+              .set({
+                config: sql`coalesce(${askConversations.config}, '{}'::jsonb) || ${patchJson}::jsonb` as unknown as typeof askConversations.$inferInsert.config,
+              })
+              .where(eq(askConversations.id, convId));
           },
         });
         while (true) {

@@ -33,6 +33,10 @@ const CACHE_TTL_MS = 60_000;
 // HTTP ETag cache for conditional GET requests (HTTP 304 Not Modified)
 const _etagCache = new Map<string, { etag: string; data: unknown }>();
 
+// Monotonic invalidation epoch: any in-flight GET started before a mutation invalidates
+// the cache must not write its pre-mutation response back into _cache / _etagCache.
+let _cacheEpoch = 0;
+
 export function seedApiEtagCache<T>(path: string, etag: string, data: T) {
   const base = getApiBase();
   const urlKey = `${base}${path}`;
@@ -40,13 +44,16 @@ export function seedApiEtagCache<T>(path: string, etag: string, data: T) {
 }
 
 export function invalidateApiCache(prefix?: string) {
+  _cacheEpoch += 1;
   if (!prefix) {
     _cache.clear();
     _etagCache.clear();
+    _inflight.clear();
     return;
   }
   for (const k of _cache.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _cache.delete(k);
   for (const k of _etagCache.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _etagCache.delete(k);
+  for (const k of _inflight.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _inflight.delete(k);
 }
 
 async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
@@ -78,6 +85,7 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
     if (pending) return pending;
   }
 
+  const reqEpoch = _cacheEpoch;
   const etagEntry = method === "GET" ? _etagCache.get(fullUrl) : undefined;
   if (etagEntry?.etag && !headers["If-None-Match"]) {
     headers["If-None-Match"] = etagEntry.etag;
@@ -117,7 +125,7 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
     }
     const data = (await res.json()) as T;
     const resEtag = res.headers.get("etag") || res.headers.get("ETag");
-    if (method === "GET") {
+    if (method === "GET" && reqEpoch === _cacheEpoch) {
       if (cacheKey) _cache.set(cacheKey, { ts: Date.now(), data });
       if (resEtag) {
         if (data && typeof data === "object") {
@@ -131,7 +139,9 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
 
   if (cacheKey) {
     _inflight.set(cacheKey, run);
-    run.finally(() => _inflight.delete(cacheKey));
+    run.finally(() => {
+      if (_inflight.get(cacheKey) === run) _inflight.delete(cacheKey);
+    });
   }
   return run;
 }
@@ -1188,16 +1198,22 @@ export const api = {
       config: ConversationConfig;
     }>
   ) => {
-    invalidateApiCache(`/api/ask/conversations/${id}`);
+    // Bust both list (/api/ask/conversations?limit=...) and detail (/api/ask/conversations/:id) caches
+    // before AND after the PATCH so neither pre-PATCH cache hits nor mid-PATCH list fetches leave stale pin/title state.
+    invalidateApiCache("/api/ask/conversations");
     return apiFetch<{ ok: boolean; config?: ConversationConfig }>(`/api/ask/conversations/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
+    }).finally(() => {
+      invalidateApiCache("/api/ask/conversations");
     });
   },
   deleteAskConversation: (id: string) => {
-    invalidateApiCache(`/api/ask/conversations`);
-    return apiFetch<{ ok: boolean }>(`/api/ask/conversations/${id}`, { method: "DELETE" });
+    invalidateApiCache("/api/ask/conversations");
+    return apiFetch<{ ok: boolean }>(`/api/ask/conversations/${id}`, { method: "DELETE" }).finally(() => {
+      invalidateApiCache("/api/ask/conversations");
+    });
   },
   compactAskConversation: (id: string, keepRecent = 4) => {
     invalidateApiCache(`/api/ask/conversations/${id}`);

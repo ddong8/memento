@@ -142,8 +142,52 @@ describe.skipIf(!TEST_DB)("ported from the Python server's route tests (against 
       await mk("Newer Unpinned", "2026-10-02T00:00:00Z");
       const list = (await (await ctx.app.request("/api/ask/conversations", { headers: { authorization: `Bearer ${token}` } })).json()) as { title: string }[];
       expect(list.map((c) => c.title)).toEqual(["Pinned Old", "Newer Unpinned", "New Unpinned"]);
+      // SQL must order pinned rows first BEFORE applying LIMIT so old pinned chats are never dropped
+      const top1 = (await (await ctx.app.request("/api/ask/conversations?limit=1&offset=0", { headers: { authorization: `Bearer ${token}` } })).json()) as { title: string }[];
+      expect(top1.map((c) => c.title)).toEqual(["Pinned Old"]);
       const page = (await (await ctx.app.request("/api/ask/conversations?limit=1&offset=1", { headers: { authorization: `Bearer ${token}` } })).json()) as { title: string }[];
-      expect(page).toHaveLength(1);
+      expect(page.map((c) => c.title)).toEqual(["Newer Unpinned"]);
+    });
+
+    it("pin-only PATCH busts list cache immediately, preserves updated_at, and updates detail ETag", async () => {
+      const u = await addUser(ctx.db);
+      const token = await createAccessToken(u.id, u.role, ctx.settings.secretKey, 60);
+      const h = { authorization: `Bearer ${token}` };
+      const oldId = crypto.randomUUID();
+      const newId = crypto.randomUUID();
+      await ctx.db.insert(askConversations).values([
+        { id: oldId, userId: u.id, title: "Old Chat", turns: [], config: {}, updatedAt: "2026-09-01T00:00:00Z" },
+        { id: newId, userId: u.id, title: "New Chat", turns: [], config: {}, updatedAt: "2026-10-02T00:00:00Z" },
+      ]);
+
+      // Warm list cache and capture detail ETag before pinning
+      const beforeList = (await (await ctx.app.request("/api/ask/conversations", { headers: h })).json()) as { id: string; updated_at: string; config?: { pinned?: boolean } }[];
+      expect(beforeList.map((c) => c.id)).toEqual([newId, oldId]);
+      const oldUpdatedBefore = beforeList.find((c) => c.id === oldId)!.updated_at;
+      const detBefore = await ctx.app.request(`/api/ask/conversations/${oldId}`, { headers: h });
+      const etagBefore = detBefore.headers.get("etag");
+      expect(etagBefore).toBeTruthy();
+
+      // Pin the older conversation
+      const pinRes = await ctx.app.request(`/api/ask/conversations/${oldId}`, {
+        method: "PATCH",
+        headers: { ...h, "content-type": "application/json" },
+        body: JSON.stringify({ pinned: true }),
+      });
+      expect(pinRes.status).toBe(200);
+
+      // Immediate list read reflects pinned order without stale cache, and keeps original updated_at
+      const afterList = (await (await ctx.app.request("/api/ask/conversations", { headers: h })).json()) as { id: string; updated_at: string; config?: { pinned?: boolean } }[];
+      expect(afterList.map((c) => c.id)).toEqual([oldId, newId]);
+      expect(afterList[0]!.config?.pinned).toBe(true);
+      expect(afterList[0]!.updated_at).toBe(oldUpdatedBefore);
+
+      // Detail ETag changes on pin toggle so clients do not receive a stale 304
+      const detAfter = await ctx.app.request(`/api/ask/conversations/${oldId}`, {
+        headers: { ...h, "if-none-match": etagBefore! },
+      });
+      expect(detAfter.status).toBe(200);
+      expect(detAfter.headers.get("etag")).not.toBe(etagBefore);
     });
 
     it("someone else's conversation isn't listed or opened", async () => {

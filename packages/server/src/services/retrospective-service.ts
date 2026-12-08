@@ -222,6 +222,7 @@ interface Candidate {
   toolId: string;
   project: string | null;
   projectSlug: string | null;
+  machineId?: string | null;
   messages: number;
   toolCalls: number;
   lastAtIso: string;
@@ -232,7 +233,7 @@ async function pickSessions(db: Db, userId: string, sinceMs: number, nowMs: numb
   const sinceIso = new Date(sinceMs).toISOString();
   const settleIso = new Date(nowMs - SETTLE_MS).toISOString();
   const rows = (await db.execute(sql`
-    SELECT d.id, d.title, d.tool_id, p.title AS project, p.slug AS project_slug,
+    SELECT d.id, d.title, d.tool_id, d.machine_id, p.title AS project, p.slug AS project_slug,
            count(cm.id)::int AS n_msgs,
            sum(CASE WHEN cm.message_type = 'tool_call'
                       OR (cm.role = 'assistant' AND cm.metadata ? 'tool_name')
@@ -246,7 +247,7 @@ async function pickSessions(db: Db, userId: string, sinceMs: number, nowMs: numb
       AND d.synced_at >= ${sinceIso}::timestamptz
       AND d.relative_path !~ ${SUBAGENT_PATH_REGEX}
       AND NOT coalesce(d.metadata ? 'parent_session_id', false)
-    GROUP BY d.id, d.title, d.tool_id, p.title, p.slug
+    GROUP BY d.id, d.title, d.tool_id, d.machine_id, p.title, p.slug
     HAVING count(cm.id) >= ${MIN_MESSAGES}
        AND max(cm.timestamp) <= ${settleIso}::timestamptz
        AND max(cm.timestamp) >= ${sinceIso}::timestamptz
@@ -254,6 +255,7 @@ async function pickSessions(db: Db, userId: string, sinceMs: number, nowMs: numb
     id: string;
     title: string | null;
     tool_id: string;
+    machine_id: string | null;
     project: string | null;
     project_slug: string | null;
     n_msgs: number;
@@ -295,6 +297,7 @@ async function pickSessions(db: Db, userId: string, sinceMs: number, nowMs: numb
       toolId: r.tool_id,
       project: r.project,
       projectSlug: r.project_slug,
+      machineId: r.machine_id ? String(r.machine_id) : null,
       messages: Number(r.n_msgs),
       toolCalls: tools,
       lastAtIso: pgToIso(String(r.last_at)) ?? new Date(nowMs).toISOString().replace("Z", "+00:00"),
@@ -354,7 +357,7 @@ interface KnownItems {
   todos: Map<string, TodoRow>;
 }
 
-async function loadKnown(db: Db, userId: string, project: string | null): Promise<KnownItems> {
+async function loadKnown(db: Db, userId: string, project: string | null, pin: readonly string[] = []): Promise<KnownItems> {
   const skillRows = await db
     .select()
     .from(skills)
@@ -372,6 +375,11 @@ async function loadKnown(db: Db, userId: string, project: string | null): Promis
   if (project) {
     const mark = `/pitfall/${projectKey(project)}/`;
     pitfallRows.sort((a, b) => Number(!(a.treePath || "").toLowerCase().includes(mark)) - Number(!(b.treePath || "").toLowerCase().includes(mark)));
+  }
+  if (pin.length) {
+    // This device's pitfalls first, so the reviewer can tell when a session shows one no longer holds
+    const pinned = new Set(pin);
+    pitfallRows.sort((a, b) => Number(!pinned.has(a.id)) - Number(!pinned.has(b.id)));
   }
   const todoRows = await openTodos(db, userId);
   return {
@@ -411,7 +419,8 @@ export async function reviewSession(
   cand: Candidate,
 ): Promise<Record<string, unknown>> {
   const transcript = await loadTranscript(db, cand.docId, cand.prevMessages);
-  const known = await loadKnown(db, user.id, cand.project);
+  const onDevice = cand.machineId ? ((await devicePitfalls(db, redis, user))[cand.machineId] ?? []).map((p) => p.id) : [];
+  const known = await loadKnown(db, user.id, cand.project, onDevice);
   const { skillsText, pitfallsText, todosText } = renderKnown(known);
 
   const prompt = `你在帮一位开发者复盘他和 AI 编程工具的一次会话，目的是让以后的 AI 少走弯路。下面是会话的压缩记录：【用户】是他亲手打的话，【AI】是 AI 的回复，⚙ 是 AI 调用的工具，↳ 出错 是失败的工具结果。
@@ -440,12 +449,13 @@ ${todosText}
    - ${PITFALL_KINDS}
 4. todos_new：会话结束时还没做完、而用户明确想做的事（用户说了以后再做，或 AI 提出后用户同意留到以后）。AI 自己随口建议但用户没回应的不算。title 是动宾短语，due 为 YYYY-MM-DD 或 null。
 5. todos_done：已知待办里，这次会话明确做完了的，填编号（如 "d1"）和一句依据。
+6. pitfalls_cleared：已记下的坑里，这次会话亲眼证明已经不成立的，填编号（如 "p2"）和一句依据。例如坑里说缺某个命令、某个命令不可用，这次会话里直接用它跑成功了。只是没碰到、或只是相关的，不算。
 
 宁缺毋滥：拿不准就不填。只输出 JSON：
-{"outcome": "done", "summary": "...", "skill": null, "pitfalls": [], "todos_new": [], "todos_done": []}
+{"outcome": "done", "summary": "...", "skill": null, "pitfalls": [], "todos_new": [], "todos_done": [], "pitfalls_cleared": []}
 skill 的格式：{"match": null, "slug": "...", "title": "...", "description": "...", "body": "...", "project": "...", "changes": ""}
 pitfall 的格式：{"kind": "env", "match": null, "title": "...", "symptom": "...", "cause": "...", "fix": "...", "project": "..."}
-todo 的格式：{"title": "...", "detail": null, "due": null}；done 的格式：{"d": "d1", "evidence": "..."}`;
+todo 的格式：{"title": "...", "detail": null, "due": null}；done 的格式：{"d": "d1", "evidence": "..."}；cleared 的格式：{"p": "p2", "evidence": "..."}`;
 
   const raw = await callPlainChat(
     settings,
@@ -466,6 +476,7 @@ todo 的格式：{"title": "...", "detail": null, "due": null}；done 的格式�
     pitfalls_new: 0,
     pitfalls_seen: [] as string[],
     pitfalls_added: [] as string[],
+    pitfalls_cleared: [] as string[],
     slips: 0,
     todos_new: 0,
     todos_done: 0,
@@ -524,6 +535,13 @@ todo 的格式：{"title": "...", "detail": null, "due": null}；done 的格式�
       todo.status = "done";
       result.todos_done = Number(result.todos_done) + 1;
     }
+  }
+
+  for (const item of Array.isArray(data.pitfalls_cleared) ? (data.pitfalls_cleared as Record<string, unknown>[]) : []) {
+    if (!item || typeof item !== "object") continue;
+    const pit = known.pitfalls.get(String(item.p ?? ""));
+    const cleared = result.pitfalls_cleared as string[];
+    if (pit && !(result.pitfalls_seen as string[]).includes(pit.id) && !cleared.includes(pit.id)) cleared.push(pit.id);
   }
 
   const rawOut = String(data.outcome ?? "unknown");
@@ -723,6 +741,16 @@ function reviewPitfallIds(result: unknown): [string[], string[]] {
   return [seen, added];
 }
 
+function reviewClearedIds(result: unknown): string[] {
+  const obj = result && typeof result === "object" && !Array.isArray(result) ? (result as Record<string, unknown>) : {};
+  return Array.isArray(obj.pitfalls_cleared) ? obj.pitfalls_cleared.map(String) : [];
+}
+
+/** Pitfalls a session showed no longer hold, as the ids of the rows in force. */
+export function pitfallsCleared(result: unknown, inForce: Map<string, [string, string]>): string[] {
+  return [...new Set(reviewClearedIds(result).map((id) => inForce.get(id)?.[0]).filter((id): id is string => Boolean(id)))];
+}
+
 export function pitfallsHitAgain(result: unknown, inForce: Map<string, [string, string]>): string[] {
   const [seen, added] = reviewPitfallIds(result);
   const hits: string[] = [];
@@ -806,7 +834,7 @@ export async function devicePitfalls(
   user: Pick<UserRow, "id">,
   days = DEVICE_PITFALL_DAYS,
 ): Promise<Record<string, { id: string; content: string; hits: number; last: string }[]>> {
-  const cacheKey = `device_pitfalls:v3:${user.id}:${days}`;
+  const cacheKey = `device_pitfalls:v4:${user.id}:${days}`;
   try {
     const cached = await cacheGet(redis, cacheKey);
     if (cached && typeof cached === "object" && !Array.isArray(cached)) {
@@ -828,14 +856,27 @@ export async function devicePitfalls(
     const [seen, added] = reviewPitfallIds(r.result);
     for (const id of seen) ids.add(id);
     for (const id of added) ids.add(id);
+    for (const id of reviewClearedIds(r.result)) ids.add(id);
   }
   const inForce = ids.size ? await pitfallsInForce(db, user.id, ids) : new Map();
+  // A later session on the same device that showed the pitfall no longer holds wipes the hits before it
+  const cleared = new Map<string, string>();
+  for (const r of rows) {
+    if (!r.machineId) continue;
+    for (const pid of pitfallsCleared(r.result, inForce)) {
+      const k = `${r.machineId}|${pid}`;
+      const prev = cleared.get(k);
+      if (!prev || r.reviewedAt > prev) cleared.set(k, r.reviewedAt);
+    }
+  }
   const hits = new Map<string, number>();
   const last = new Map<string, string>();
   for (const r of rows) {
     if (!r.machineId) continue;
     for (const pid of pitfallsHitAgain(r.result, inForce)) {
       const k = `${r.machineId}|${pid}`;
+      const clearedAt = cleared.get(k);
+      if (clearedAt && r.reviewedAt <= clearedAt) continue;
       hits.set(k, (hits.get(k) ?? 0) + 1);
       const prev = last.get(k);
       if (!prev || r.reviewedAt > prev) last.set(k, r.reviewedAt);

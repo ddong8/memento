@@ -15,7 +15,7 @@ import * as aiProvider from "../src/services/ai-provider";
 import { isCodeBlueprintPath, pickFreshest } from "../src/services/blueprint-pick";
 import { pickDevicePitfalls, pitfallLine, renderDeviceProfile } from "../src/services/profile-read";
 import { INJECTION_TARGETS, profileTargets, targetsOff } from "../src/services/profile-targets";
-import { devicePitfalls, isSlipMemory, reviewSession, reviewStats } from "../src/services/retrospective-service";
+import { devicePitfalls, isSlipMemory, pitfallsCleared, reviewSession, reviewStats } from "../src/services/retrospective-service";
 import { buildUserBlueprint } from "../src/services/user-blueprint-service";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
@@ -112,6 +112,17 @@ describe("blueprint picking, code blueprint rename, pitfalls formatting, and pro
       "openclaw",
     ]);
     expect(targetsOff(["claude_code", "codex", "antigravity", "openclaw"])).toEqual(["workbuddy", "hermes"]);
+  });
+
+  it("pitfallsCleared maps the cleared ids to the rows in force, once each", () => {
+    const inForce = new Map<string, [string, string]>([
+      ["merged", ["kept", "c"]],
+      ["kept", ["kept", "c"]],
+      ["solo", ["solo", "c"]],
+    ]);
+    expect(pitfallsCleared({ pitfalls_cleared: ["merged", "kept", "gone", "solo"] }, inForce)).toEqual(["kept", "solo"]);
+    expect(pitfallsCleared({ pitfalls_seen: ["solo"] }, inForce)).toEqual([]);
+    expect(pitfallsCleared(null, inForce)).toEqual([]);
   });
 });
 
@@ -399,5 +410,56 @@ describe.skipIf(!TEST_DB)("blueprints, device pitfalls, slips, and profile targe
     // reviewStats counts only active non-slip pitfalls hit again
     const stats = await reviewStats(ctx.db, user);
     expect(stats.pitfall_repeats).toBe(1);
+  });
+
+  it("a device pitfall a later session on that device showed no longer holds drops out until hit again", async () => {
+    const u = await addUser(ctx.db);
+    const devId = crypto.randomUUID();
+    await ctx.db.insert(machines).values({ id: devId, name: "win", collectorTokenHash: `tok-clear-${devId.slice(0, 6)}`, userId: u.id });
+    const pitId = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    await ctx.db.insert(userMemories).values([
+      { id: other, userId: u.id, category: "pitfall", key: "pitfall_other", content: "【x】另一个坑：bash 不是内部或外部命令", confidence: 0.9, source: "dreaming", status: "active", isFolder: false },
+      { id: pitId, userId: u.id, category: "pitfall", key: "pitfall_py", content: "【memento】python 不是内部或外部命令", confidence: 0.9, source: "dreaming", status: "active", isFolder: false },
+    ]);
+    const session = async (result: Record<string, unknown>, daysAgo: number) => {
+      const docId = crypto.randomUUID();
+      await ctx.db.insert(documents).values({ id: docId, machineId: devId, toolId: "claude_code", category: "conversation", contentType: "jsonl", relativePath: `clear-${docId}.jsonl`, contentHash: `hc-${docId}`, fileSizeBytes: 1, metadata: {}, visibility: "private", needsReview: false, embeddingStatus: "done", embeddingAttempts: 0, knowledgeStatus: "done", knowledgeAttempts: 0 });
+      await ctx.db.insert(sessionReviews).values({ documentId: docId, userId: u.id, messageCount: 10, outcome: "done", result, reviewedAt: new Date(Date.now() - daysAgo * 86400_000).toISOString() });
+      return docId;
+    };
+    await session({ pitfalls_seen: [pitId] }, 5);
+    await session({ pitfalls_seen: [pitId] }, 4);
+    expect((await devicePitfalls(ctx.db, null, u))[devId]!.map((p) => [p.id, p.hits])).toEqual([[pitId, 2]]);
+
+    // The reviewer sees this device's pitfall first and says the session showed it no longer holds
+    const docId = await session({}, 3);
+    const chat = vi.spyOn(aiProvider, "callPlainChat").mockResolvedValue(
+      JSON.stringify({ outcome: "done", summary: "ran python fine", pitfalls: [], pitfalls_cleared: [{ p: "p1", evidence: "python -V 成功" }] }),
+    );
+    const rev = await reviewSession(ctx.db, ctx.settings, null, u, {
+      docId,
+      toolId: "claude_code",
+      project: "memento",
+      projectSlug: "memento",
+      machineId: devId,
+      title: "python works",
+      messages: 10,
+      toolCalls: 3,
+      prevMessages: 0,
+      lastAtIso: new Date().toISOString(),
+    });
+    const prompt = String((chat.mock.calls[0]![2] as { content: string }[])[1]!.content);
+    expect(prompt).toContain("p1 【memento】python 不是内部或外部命令");
+    expect(rev.pitfalls_cleared).toEqual([pitId]);
+    await ctx.db
+      .update(sessionReviews)
+      .set({ reviewedAt: new Date(Date.now() - 3 * 86400_000).toISOString() })
+      .where(eq(sessionReviews.documentId, docId));
+    expect((await devicePitfalls(ctx.db, null, u))[devId]).toBeUndefined();
+
+    // Hit again after that: back, counting only the hits since it was cleared
+    await session({ pitfalls_seen: [pitId] }, 1);
+    expect((await devicePitfalls(ctx.db, null, u))[devId]!.map((p) => [p.id, p.hits])).toEqual([[pitId, 1]]);
   });
 });

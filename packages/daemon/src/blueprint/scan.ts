@@ -228,7 +228,8 @@ export function detectTechStack(root: string): TechStack {
     frameworks.push("Docker");
   }
   if (isDir(pjoin(root, "deploy", "k8s")) || isDir(pjoin(root, "k8s")) || iterRepoFiles(root, "**/k8s/*.y*ml", 5).length) {
-    frameworks.push("Kubernetes / Fleet");
+    const gitops = detectGitOps(root);
+    frameworks.push(gitops.length ? `Kubernetes / ${gitops.join(" / ")}` : "Kubernetes");
   }
 
   return {
@@ -237,6 +238,25 @@ export function detectTechStack(root: string): TechStack {
     languages: uniq(stack),
     frameworks: uniq(frameworks),
   };
+}
+
+// The GitOps tools a repo's manifests are written for, from their API groups (and Fleet's fleet.yaml):
+// a repo with plain k8s manifests is not assumed to use any.
+const GITOPS_MARKERS: [string, RegExp][] = [
+  ["Flux", /^\s*apiVersion:\s*["']?[\w.-]*toolkit\.fluxcd\.io\//m],
+  ["Fleet", /^\s*apiVersion:\s*["']?fleet\.cattle\.io\//m],
+  ["Argo CD", /^\s*apiVersion:\s*["']?argoproj\.io\//m],
+];
+
+export function detectGitOps(root: string): string[] {
+  const found = new Set<string>();
+  for (const f of iterRepoFiles(root, "**/*.y*ml", 400)) {
+    if (/^fleet\.ya?ml$/i.test(pname(f))) found.add("Fleet");
+    const text = readCode(f, 20_000);
+    for (const [name, rx] of GITOPS_MARKERS) if (rx.test(text)) found.add(name);
+    if (found.size === GITOPS_MARKERS.length) break;
+  }
+  return GITOPS_MARKERS.map(([name]) => name).filter((name) => found.has(name));
 }
 
 // ---------------------------------------------------------------- about

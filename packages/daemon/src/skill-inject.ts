@@ -15,6 +15,12 @@ import { homeDir, mementoDir } from "./config.js";
  * the user made is never touched; one we wrote that the user then edited is left
  * alone and handed over to them. State lives in ~/.memento/skill_inject.json, so
  * the desktop app's embedded daemon and the standalone daemon see the same ownership.
+ *
+ * An older copy of the same Memento skill (same memento-id, lower memento-version)
+ * is not a user's edit: it was put back by a restore, a sync or an older install.
+ * It would otherwise sit there for good with steps the server has since replaced,
+ * so it is replaced, after saving it under ~/.memento/backups/skills. Copies handed
+ * over to the user are recorded and stay theirs.
  */
 export const SKILL_SYNC_MS = 5 * 60_000;
 
@@ -40,6 +46,26 @@ export const isValidSkillName = (name: string) => name.length <= 64 && SLUG.test
 
 type Owned = Record<string, { hash: string; version?: unknown }>;
 
+/** State key of the copies handed over to the user, "<folder>/<slug>" -> hash at hand-over. */
+const RELEASED = "_released";
+
+/** The memento-id and memento-version a Memento-rendered SKILL.md carries in its front matter. */
+export function mementoStamp(text: string): { id: string; version: number } | null {
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
+  if (!fm || !/^\s*source:\s*["']?memento["']?\s*$/m.test(fm)) return null;
+  const id = /^\s*memento-id:\s*["']?([^"'\s]+)["']?\s*$/m.exec(fm)?.[1];
+  const version = Number(/^\s*memento-version:\s*["']?(\d+)["']?\s*$/m.exec(fm)?.[1]);
+  return id && Number.isFinite(version) ? { id: id.toLowerCase(), version } : null;
+}
+
+/** The file's version when it is an older copy of this Memento skill than `than`, else null. */
+function olderCopy(current: string, skill: Record<string, unknown>, than: unknown): number | null {
+  const stamp = mementoStamp(current);
+  const id = String(skill.id ?? "").toLowerCase();
+  const limit = Number(than);
+  return stamp && id && stamp.id === id && Number.isFinite(limit) && stamp.version < limit ? stamp.version : null;
+}
+
 async function loadState(path: string): Promise<Record<string, Owned>> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as Record<string, Owned>;
@@ -62,6 +88,8 @@ export async function applySkillInjection(options: {
   const dirs = options.dirs ?? defaultSkillDirs();
   const statePath = options.statePath ?? join(mementoDir(), "skill_inject.json");
   const state = await loadState(statePath);
+  const released: Owned = { ...(state[RELEASED] ?? {}) };
+  const backupDir = join(dirname(statePath), "backups", "skills");
   const results: Record<string, string> = {};
 
   for (const [key, target] of Object.entries(dirs)) {
@@ -85,26 +113,38 @@ export async function applySkillInjection(options: {
         try {
           const file = join(target.dir, name, "SKILL.md");
           const mine = owned[name];
+          let replaced: number | null = null;
           if (existsSync(file)) {
             const current = await readFile(file, "utf8");
             if (!mine) {
-              results[label] = "skipped: a skill with this name already exists";
-              continue;
-            }
-            if (skillHash(current) !== mine.hash) {
-              delete owned[name]; // edited by hand after we wrote it: the user's now
-              results[label] = "kept: edited locally";
-              continue;
-            }
-            if (current === content) {
+              replaced = released[label] ? null : olderCopy(current, skill, skill.version);
+              if (replaced === null) {
+                results[label] = "skipped: a skill with this name already exists";
+                continue;
+              }
+            } else if (skillHash(current) !== mine.hash) {
+              replaced = olderCopy(current, skill, mine.version);
+              if (replaced === null) {
+                delete owned[name]; // edited by hand after we wrote it: the user's now
+                released[label] = { hash: skillHash(current), version: mine.version };
+                results[label] = "kept: edited locally";
+                continue;
+              }
+            } else if (current === content) {
               results[label] = "unchanged";
               continue;
             }
+            if (replaced !== null) {
+              await mkdir(backupDir, { recursive: true });
+              await writeFile(join(backupDir, `${key}-${name}-v${replaced}-${Date.now()}.md`), current);
+            }
+          } else {
+            delete released[label]; // gone from disk: no longer the user's copy
           }
           await mkdir(dirname(file), { recursive: true });
           await writeFile(file, content);
           owned[name] = { hash: skillHash(content), version: skill.version };
-          results[label] = mine ? "updated" : "written";
+          results[label] = replaced !== null ? `replaced: older Memento copy v${replaced}` : mine ? "updated" : "written";
         } catch (e) {
           results[label] = `error: ${e instanceof Error ? e.message : e}`.slice(0, 200);
         }
@@ -134,9 +174,16 @@ export async function applySkillInjection(options: {
       }
     }
 
+    // A handed-over copy stops being tracked once the skill is no longer published here.
+    for (const label of Object.keys(released)) {
+      if (label.startsWith(`${key}/`) && !wantedNames.has(label.slice(key.length + 1))) delete released[label];
+    }
+
     if (Object.keys(owned).length) state[key] = owned;
     else delete state[key];
   }
+  if (Object.keys(released).length) state[RELEASED] = released;
+  else delete state[RELEASED];
 
   await mkdir(dirname(statePath), { recursive: true });
   await writeFile(statePath, JSON.stringify(state, null, 2));

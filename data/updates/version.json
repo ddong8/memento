@@ -1,25 +1,25 @@
 {
-  "version": "1.0.190",
-  "title": "Memento v1.0.190",
+  "version": "1.0.191",
+  "title": "Memento v1.0.191",
   "release_notes": "1. 桌面端断连/离线页升级为完整恢复面板：明确展示不可达服务器地址的来源（如 ~/.memento/collector.json 或环境变量），支持一键「改用单机模式（本机运行）」、在线「切换服务器」与本机单机服务重启，系统托盘同步新增一键切单机入口\n2. 过程时间轴过滤不可渲染流式事件（thinking/text/background），修复回答过程中点开「全部 N 条」显示为空及流式输出自动折起卡片的问题\n3. 顶栏升级为按实际可用宽度容器查询自适应（@container askbar），根治 Windows 1280px 窗口下主题按钮与系统最小化按钮重叠及右侧抽屉遮挡\n4. 修复历史会话置顶需重启 App 才生效的问题（清理列表缓存与在途拉取竞态、SQL 置顶优先排序与跨端实时同步），并优化工作台图片水平垂直居中展示",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.190-win-x64.zip",
-      "size": 226548576,
-      "sha256": "48f9f136a2db1b49eb89b850d9c85b7c3c124555f7c5106929319c7967191bf7",
-      "sha512": "b6QgGzKgyrYdyUSf58BSRF01LZ1mo9PjC4AKaVjEVGC2XRoNO5bZoQTSBU1ThKfbH06ShLstJr/67/aT3tOHfQ=="
+      "asset_name": "Memento-1.0.191-win-x64.zip",
+      "size": 226556165,
+      "sha256": "f7355fc557d2b60e7851b10a1b18b09883dd6d2355d1d7d8433f1af0a56ed004",
+      "sha512": "6U5i+fyF89Xjxdqsq9e1LKRFp4/AfQTudk/SEu4QomG6s9d+sMrJ+a9yyPX+zskTWluUQAPOZcQVrCGDiHRMew=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.190-mac-arm64.zip",
-      "size": 221522108,
-      "sha256": "b14ce7bf7bcb08a0ca3d3cff9e1da33ca610eacc5e8d3327c3dbb8205099af7e",
-      "sha512": "FJoodH93jQpVIIDNF72WQBay7v21RTW7YI+srPaudLnJLZsAyHnayAj91Ol64+Dw5QJqrHAlBx6Z2PpmIuJu8w=="
+      "asset_name": "Memento-1.0.191-mac-arm64.zip",
+      "size": 221530784,
+      "sha256": "fd9b63a689288e6ecb0676827652bf86c5e33ceeb5f315f71144add05a3bccce",
+      "sha512": "JshMHDFZbPVFTVmHk4q4YFPoBYCVOuHQISHWRytgHiQPQwXv2dgr+F+ojE8lbAaB64tVxtbgBZa8+WscIGGhJg=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.190-linux-x64.tar.gz",
-      "size": 194240840,
-      "sha256": "efa844b9150b18c65b3cd42ddbcf82176644759c6b14633da8b012efa538c592",
-      "sha512": "fJiGXy8brp2lojuC30R3HyueWJ9i93RGviRVa+Dk7yecFMSzSDVMoxJhTTv1X9aeBzDxdRbUoV7egUmA2/ukVg=="
+      "asset_name": "Memento-1.0.191-linux-x64.tar.gz",
+      "size": 194248928,
+      "sha256": "2f01ae2b8b8584786846d6fa2cbee44037608649ac20fd4ad0a3e2032aa14a18",
+      "sha512": "F44ilwTCrD5jGBBGeIS+o3jizJf8XEa1ovjgBN4mTqrRJKbbWttuGIYlprP05Fmz/EEmH01y2FIPpb70tzSshA=="
     }
   }
 }

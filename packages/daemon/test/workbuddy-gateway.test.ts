@@ -12,12 +12,17 @@ import {
   adoptWorkbuddySession,
   cancelWorkbuddySession,
   ensureWorkbuddyGateway,
+  expandWorkbuddyResourceDirs,
   findWorkbuddyDesktopSessionDir,
   findWorkbuddyLiteCli,
   hasWorkbuddyDesktopSession,
   isWorkbuddyDirGateway,
+  parseActivationRecordVersion,
   parseGatewayBanner,
+  parseWindowsWorkbuddyHints,
+  parseWindowsWorkbuddyRegCommand,
   reapWorkbuddyGateways,
+  resolveWorkbuddyLiteCli,
   stopWorkbuddyGateway,
   syncWorkbuddySessionToDesktop,
   touchWorkbuddyGateway,
@@ -92,6 +97,119 @@ describe("WorkBuddy ≥ 5.8 discovery", () => {
       entry,
     });
     expect(findWorkbuddyLiteCli(home, {}, "linux")).toBeNull();
+  });
+
+  it("discovers WorkBuddy >= 5.12 Windows versioned layout (versions/<ver>/resources) and respects activation.record & semver", async () => {
+    const home = await tempHome();
+    const localAppData = join(home, "AppData", "Local");
+    const installRoot = join(localAppData, "Programs", "WorkBuddy");
+    const makeVer = async (ver: string, complete = true) => {
+      const cli = join(installRoot, "versions", ver, "resources", "app.asar.unpacked", "cli", "dist", "codebuddy-lite-wb.mjs");
+      await mkdir(join(installRoot, "versions", ver, "resources", "app.asar.unpacked", "cli", "dist"), { recursive: true });
+      await writeFile(cli, "// wb cli\n");
+      if (complete) await writeFile(join(installRoot, "versions", ver, ".versioned-layout-complete.json"), "{}");
+      return cli;
+    };
+
+    const cli59 = await makeVer("5.9.0", true);
+    const cli5123 = await makeVer("5.12.3", true);
+    const cli51210 = await makeVer("5.12.10", true);
+    const cli5130Incomplete = await makeVer("5.13.0", false);
+
+    // Without activation.record: prefers complete layout with highest semver (5.12.10 > 5.12.3 > 5.9.0; incomplete 5.13.0 after).
+    expect(findWorkbuddyLiteCli(home, { LOCALAPPDATA: localAppData }, "win32")?.entry).toBe(cli51210);
+    const expanded = expandWorkbuddyResourceDirs(installRoot, "win32");
+    expect(expanded.indexOf(join(installRoot, "versions", "5.12.10", "resources"))).toBeLessThan(
+      expanded.indexOf(join(installRoot, "versions", "5.12.3", "resources")),
+    );
+    expect(expanded.indexOf(join(installRoot, "versions", "5.12.3", "resources"))).toBeLessThan(
+      expanded.indexOf(join(installRoot, "versions", "5.9.0", "resources")),
+    );
+    expect(expanded.indexOf(join(installRoot, "versions", "5.9.0", "resources"))).toBeLessThan(
+      expanded.indexOf(join(installRoot, "versions", "5.13.0", "resources")),
+    );
+    expect(cli59).toBeTruthy();
+    expect(cli5130Incomplete).toBeTruthy();
+
+    // With activation.record naming 5.12.3: picks active version 5.12.3 first.
+    await writeFile(join(installRoot, "activation.record"), "WB-ACTIVATION-1\n1\nhealthy\n5.12.3\n-\n0\n");
+    expect(parseActivationRecordVersion("WB-ACTIVATION-1\r\n1\r\nhealthy\r\n5.12.3\r\n-\r\n0\r\n")).toBe("5.12.3");
+    expect(findWorkbuddyLiteCli(home, { LOCALAPPDATA: localAppData }, "win32")?.entry).toBe(cli5123);
+
+    // Async resolveWorkbuddyLiteCli resolves a concrete Node runtime even when WorkBuddy hasn't unpacked binaries/node yet.
+    const resolved = await resolveWorkbuddyLiteCli(home, { LOCALAPPDATA: localAppData }, "win32");
+    expect(resolved?.entry).toBe(cli5123);
+    expect(resolved?.node).not.toBe("node");
+    expect(existsSync(resolved!.node)).toBe(true);
+  });
+
+  it("parses Windows WorkBuddy registry commands (Chinese & English) and process/uninstall install hints", () => {
+    const regOut = [
+      "",
+      "HKEY_CURRENT_USER\\Software\\Classes\\workbuddy\\shell\\open\\command",
+      '    (默认)    REG_SZ    "D:\\Soft\\WorkBuddy\\WorkBuddy.exe" "%1"',
+      "HKEY_CLASSES_ROOT\\workbuddy\\shell\\open\\command",
+      '    (Default)    REG_SZ    "C:\\Users\\Admin\\AppData\\Local\\Programs\\WorkBuddy\\WorkBuddy.exe" "%1"',
+    ].join("\r\n");
+    expect(parseWindowsWorkbuddyRegCommand(regOut)).toEqual([
+      "D:\\Soft\\WorkBuddy",
+      "C:\\Users\\Admin\\AppData\\Local\\Programs\\WorkBuddy",
+    ]);
+
+    const hints = parseWindowsWorkbuddyHints([
+      "E:\\MyApps\\WorkBuddy\\versions\\5.12.3\\WorkBuddy-app.exe",
+      "D:\\Soft\\WorkBuddy\\WorkBuddy.exe,0",
+      '"F:\\Tools\\WorkBuddy\\Uninstall WorkBuddy.exe" /currentuser',
+    ]);
+    expect(hints).toEqual([
+      "E:\\MyApps\\WorkBuddy\\versions\\5.12.3",
+      "E:\\MyApps\\WorkBuddy",
+      "D:\\Soft\\WorkBuddy",
+      "F:\\Tools\\WorkBuddy",
+    ]);
+  });
+
+  it("surfaces real gateway startup errors immediately in workbuddy_cli.mjs instead of hanging on dead pre-5.8 ports", async () => {
+    const home = await tempHome();
+    // Stale pre-5.8 session file with a guaranteed dead PID + unreachable port
+    await mkdir(join(home, ".workbuddy", "sessions"), { recursive: true });
+    await writeFile(
+      join(home, ".workbuddy", "sessions", "999999.json"),
+      JSON.stringify({ pid: 999999, endpoint: "http://127.0.0.1:1", startedAt: Date.now() }),
+    );
+
+    const t0 = Date.now();
+    const res = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, [RUNNER, "-p", "hello"], {
+        env: {
+          ...process.env,
+          HOME: home,
+          USERPROFILE: home,
+          MEMENTO_WORKBUDDY_GATEWAY_ERROR: "WorkBuddy gateway did not come up: EACCES",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stderr = "";
+      child.stderr.on("data", (c) => (stderr += String(c)));
+      child.on("close", (code) => resolve({ code, stderr }));
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("Memento 启动 WorkBuddy 本地网关失败");
+    expect(res.stderr).toContain("EACCES");
+    // Short-circuits immediately instead of spending 8–42s polling dead pre-5.8 gateways
+    expect(Date.now() - t0).toBeLessThan(4000);
+  });
+
+  it("includes sanitized log tail when startGateway exits early", async () => {
+    const home = await tempHome();
+    const badCli = join(home, "bad-cli.mjs");
+    await writeFile(badCli, 'console.error("Password super-secret-pw\\nFatal: missing module"); process.exit(2);\n');
+    await expect(
+      ensureWorkbuddyGateway(home, { cli: { node: process.execPath, entry: badCli }, timeoutMs: 5_000 }),
+    ).rejects.toThrow(/Fatal: missing module/);
+    await expect(
+      ensureWorkbuddyGateway(home, { cli: { node: process.execPath, entry: badCli }, timeoutMs: 5_000 }),
+    ).rejects.not.toThrow(/super-secret-pw/);
   });
 });
 

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4ce5b7b8` · Updated: `2026-12-08`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f417662e` · Updated: `2026-12-08`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 5 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `796c7e1c` (2026-12-08): fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 114（✅ 114 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
+- 最近改动 (Latest): `c12f375d` (2026-12-08): fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 115（✅ 115 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-PANEL-TRUE`, `R-CONFIG-LOCK`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L280-L291 |
 | 9. Recent Architectural Evolutions | L293-L300 |
 | 10. Key Environment Variables & Configuration | L302-L314 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L316-L325 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L316-L324 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -266,16 +266,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
+- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (5 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (5 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -292,12 +292,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `c12f375d` (2026-12-08): fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192）
 - `796c7e1c` (2026-12-08): fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191）
 - `e018fbd8` (2026-12-07): chore(deploy): 更新 filmkit 镜像至 cd06e44bd622（人声区间字幕对齐与标准普通话发声约束）
 - `84852ff1` (2026-12-07): fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态
 - `c8a8a47e` (2026-12-07): fix(web): 顶栏改为容器查询自适应并避让 Windows 系统标题栏按钮
 - `d783ac98` (2026-12-07): chore(deploy): filmkit 镜像升级至 96d8e90b4b7a（集成 Gemini Omni 多图原照锁脸）
-- `d3aee547` (2026-12-07): fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题
 
 ## 10. Key Environment Variables & Configuration
 
@@ -315,14 +315,13 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 114（✅ 114 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 115（✅ 115 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `c12f375d` fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192） → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-PANEL-TRUE`, `R-CONFIG-LOCK`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-STANDALONE-DISCOVERY-SYNC`, `S-QUOTA`, `S-CLIENT-VERSION`
 - `796c7e1c` fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191） → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
-- `84852ff1` fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态 → `R-WS-BIG-UNTRACKED`, `R-TIMELINE-RENDERABLE-ROWS`
-- `c8a8a47e` fix(web): 顶栏改为容器查询自适应并避让 Windows 系统标题栏按钮 → `R-LATEX-MATH`, `R-TOPBAR-WIN-CLEARANCE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

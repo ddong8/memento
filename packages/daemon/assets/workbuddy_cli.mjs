@@ -157,6 +157,17 @@ function sameDir(a, b) {
   return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
 }
 
+// PID_ALIVE_CHECK: skip stale pre-5.8 session/gateway files whose process already exited (avoids ~2s/port Windows TCP SYN hangs).
+function pidAlive(pid) {
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
 async function discoverGateway(home) {
   for (const file of mementoGatewayFiles(home)) {
     const managed = mementoGateway(file);
@@ -169,7 +180,7 @@ async function discoverGateway(home) {
   try {
     if (existsSync(lgState)) {
       const raw = JSON.parse(readFileSync(lgState, "utf8"));
-      if (typeof raw?.port === "number" && raw.port > 0) {
+      if (typeof raw?.port === "number" && raw.port > 0 && (typeof raw?.pid !== "number" || pidAlive(raw.pid))) {
         candidates.push({
           endpoint: `http://127.0.0.1:${raw.port}`,
           startedAt: Number(statSync(lgState).mtimeMs ?? Date.now()),
@@ -187,6 +198,7 @@ async function discoverGateway(home) {
       const full = join(sessionsDir, f);
       try {
         const raw = JSON.parse(readFileSync(full, "utf8"));
+        if (typeof raw?.pid === "number" && raw.pid > 0 && !pidAlive(raw.pid)) continue;
         if (typeof raw?.endpoint === "string" && raw.endpoint.startsWith("http://127.0.0.1:")) {
           candidates.push({
             endpoint: raw.endpoint.replace(/\/+$/, ""),
@@ -211,8 +223,13 @@ async function discoverGateway(home) {
 async function ensureGatewayRunning(home) {
   let gw = await discoverGateway(home);
   if (gw) return gw;
+  // GATEWAY_ERROR_ENV: daemon found WorkBuddy >= 5.8 CLI but starting its managed gateway failed; surface that directly.
+  if (process.env.MEMENTO_WORKBUDDY_GATEWAY_ERROR) return null;
   // WorkBuddy ≥ 5.8: memento's daemon serves the gateway; launching the app won't bring one up.
   if (mementoGatewayFiles(home).some((f) => existsSync(f))) return null;
+
+  const appSpawnEnv = { ...process.env };
+  delete appSpawnEnv.ELECTRON_RUN_AS_NODE;
 
   // Try launching WorkBuddy desktop app if installed so its local gateway boots up
   if (process.platform === "darwin") {
@@ -220,7 +237,7 @@ async function ensureGatewayRunning(home) {
     for (const appPath of macApps) {
       if (existsSync(appPath)) {
         try {
-          const child = spawn("open", ["-g", "-a", appPath], { detached: true, stdio: "ignore" });
+          const child = spawn("open", ["-g", "-a", appPath], { detached: true, stdio: "ignore", env: appSpawnEnv });
           child.unref();
         } catch {
           // ignore
@@ -229,17 +246,24 @@ async function ensureGatewayRunning(home) {
       }
     }
   } else if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA ?? join(home, "AppData", "Local");
+    const appData = process.env.APPDATA ?? join(home, "AppData", "Roaming");
     const winCandidates = [
-      join(process.env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "Programs", "WorkBuddy", "WorkBuddy.exe"),
-      join(process.env.APPDATA ?? join(home, "AppData", "Roaming"), "WorkBuddy", "WorkBuddy.exe"),
+      join(localAppData, "Programs", "WorkBuddy", "WorkBuddy.exe"),
+      join(localAppData, "WorkBuddy", "WorkBuddy.exe"),
+      join(appData, "WorkBuddy", "WorkBuddy.exe"),
       "C:\\Program Files\\WorkBuddy\\WorkBuddy.exe",
       "C:\\Program Files (x86)\\WorkBuddy\\WorkBuddy.exe",
       "D:\\Program Files\\WorkBuddy\\WorkBuddy.exe",
+      "D:\\Program Files (x86)\\WorkBuddy\\WorkBuddy.exe",
+      "D:\\WorkBuddy\\WorkBuddy.exe",
+      "E:\\Program Files\\WorkBuddy\\WorkBuddy.exe",
+      "E:\\WorkBuddy\\WorkBuddy.exe",
     ];
     for (const exe of winCandidates) {
       if (existsSync(exe)) {
         try {
-          const child = spawn(exe, [], { detached: true, stdio: "ignore", windowsHide: true });
+          const child = spawn(exe, [], { detached: true, stdio: "ignore", windowsHide: true, env: appSpawnEnv });
           child.unref();
         } catch {
           // ignore
@@ -258,7 +282,7 @@ async function ensureGatewayRunning(home) {
     for (const bin of linuxCandidates) {
       if (existsSync(bin)) {
         try {
-          const child = spawn(bin, [], { detached: true, stdio: "ignore" });
+          const child = spawn(bin, [], { detached: true, stdio: "ignore", env: appSpawnEnv });
           child.unref();
         } catch {
           // ignore
@@ -442,10 +466,13 @@ async function main() {
   const cwd = process.cwd();
   const gw = await ensureGatewayRunning(home);
   if (!gw) {
+    const gwErr = process.env.MEMENTO_WORKBUDDY_GATEWAY_ERROR;
     process.stderr.write(
-      mementoGatewayFiles(home).some((f) => existsSync(f))
-        ? "💡 memento 为 WorkBuddy 启动的本地服务没有响应，请稍后重试；仍不行请重启 Memento 客户端。\n"
-        : "💡 未检测到正在运行的 WorkBuddy 本地网关服务。请先启动 WorkBuddy 客户端并登录账号后再试。\n",
+      gwErr
+        ? `💡 Memento 启动 WorkBuddy 本地网关失败：${gwErr}\n请确认 WorkBuddy 客户端完整安装且可正常打开，然后重试。\n`
+        : mementoGatewayFiles(home).some((f) => existsSync(f))
+          ? "💡 memento 为 WorkBuddy 启动的本地服务没有响应，请稍后重试；仍不行请重启 Memento 客户端。\n"
+          : "💡 未检测到正在运行的 WorkBuddy 本地网关服务（也未找到 WorkBuddy 5.8+ 内置 CLI）。请先启动并登录 WorkBuddy 客户端后重试；若安装在自定义目录，保持 WorkBuddy 运行再试即可自动识别。\n",
     );
     process.exit(1);
   }

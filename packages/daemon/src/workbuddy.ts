@@ -2,10 +2,11 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, cp, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { homeDir, mementoDir } from "./config.js";
+import { executionEnvironment, findExecutable } from "./exec-env.js";
 
 /**
  * WorkBuddy (Tencent Cloud AI Agent) is driven over ACP (Agent Client Protocol) on a
@@ -43,6 +44,8 @@ const RUNNER_MARKERS = [
   "UNHANDLED_CLIENT_REQUEST",
   "TASK_CWD_NOTE",
   "GATEWAY_PER_CWD",
+  "PID_ALIVE_CHECK",
+  "GATEWAY_ERROR_ENV",
 ];
 
 /** Installs `~/.workbuddy/bin/workbuddy_cli.mjs` and a `workbuddy` wrapper on PATH. */
@@ -98,7 +101,7 @@ export async function discoverWorkbuddyGateway(home = homeDir()): Promise<Workbu
     if (existsSync(lgState)) {
       try {
         const lgData = JSON.parse(await readFile(lgState, "utf8")) as { port?: number; pid?: number };
-        if (typeof lgData.port === "number" && lgData.port > 0) {
+        if (typeof lgData.port === "number" && lgData.port > 0 && (typeof lgData.pid !== "number" || pidAlive(lgData.pid))) {
           const ep = `http://127.0.0.1:${lgData.port}`;
           const res = await fetch(`${ep}/api/v1/health`, {
             signal: AbortSignal.timeout(1200),
@@ -136,6 +139,7 @@ export async function discoverWorkbuddyGateway(home = homeDir()): Promise<Workbu
           version?: string;
         };
         if (!data.endpoint) continue;
+        if (typeof data.pid === "number" && data.pid > 0 && !pidAlive(data.pid)) continue;
         const res = await fetch(`${data.endpoint}/api/v1/health`, {
           signal: AbortSignal.timeout(1200),
         }).catch(() => null);
@@ -156,34 +160,52 @@ export async function discoverWorkbuddyGateway(home = homeDir()): Promise<Workbu
   return null;
 }
 
+/** Known WorkBuddy desktop installation roots for this OS, most likely first. */
+export function workbuddyInstallDirs(
+  home = homeDir(),
+  env: NodeJS.ProcessEnv = process.env,
+  platform = process.platform,
+): string[] {
+  if (platform === "darwin") {
+    return ["/Applications/WorkBuddy.app", join(home, "Applications", "WorkBuddy.app")];
+  }
+  if (platform === "win32") {
+    const localAppData = env.LOCALAPPDATA ?? join(home, "AppData", "Local");
+    const appData = env.APPDATA ?? join(home, "AppData", "Roaming");
+    const programFiles = env.ProgramFiles ?? env.PROGRAMFILES ?? "C:\\Program Files";
+    const programFilesX86 = env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
+    const raw = [
+      join(localAppData, "Programs", "WorkBuddy"),
+      join(localAppData, "WorkBuddy"),
+      join(programFiles, "WorkBuddy"),
+      join(programFilesX86, "WorkBuddy"),
+      "D:\\Program Files\\WorkBuddy",
+      "D:\\Program Files (x86)\\WorkBuddy",
+      "D:\\WorkBuddy",
+      "E:\\Program Files\\WorkBuddy",
+      "E:\\WorkBuddy",
+      join(appData, "WorkBuddy"),
+    ];
+    const seen = new Set<string>();
+    return raw.filter((d) => {
+      const k = d.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+  return ["/opt/WorkBuddy", "/opt/workbuddy", "/usr/lib/workbuddy", join(home, ".local", "share", "WorkBuddy")];
+}
+
 /** Checks whether WorkBuddy desktop app or `~/.workbuddy` is present on this machine. */
-export function isWorkbuddyInstalled(home = homeDir()): boolean {
+export function isWorkbuddyInstalled(
+  home = homeDir(),
+  env: NodeJS.ProcessEnv = process.env,
+  platform = process.platform,
+): boolean {
   if (existsSync(join(home, ".workbuddy")) || existsSync(join(home, ".codebuddy"))) return true;
-  if (
-    process.platform === "darwin" &&
-    (existsSync("/Applications/WorkBuddy.app") || existsSync(join(home, "Applications", "WorkBuddy.app")))
-  ) {
-    return true;
-  }
-  if (
-    process.platform === "win32" &&
-    (existsSync(join(home, "AppData", "Local", "Programs", "WorkBuddy")) ||
-      existsSync(join(home, "AppData", "Roaming", "WorkBuddy")) ||
-      existsSync("C:\\Program Files\\WorkBuddy") ||
-      existsSync("C:\\Program Files (x86)\\WorkBuddy") ||
-      existsSync("D:\\Program Files\\WorkBuddy"))
-  ) {
-    return true;
-  }
-  if (
-    process.platform === "linux" &&
-    (existsSync("/opt/WorkBuddy") ||
-      existsSync("/opt/workbuddy") ||
-      existsSync("/usr/share/workbuddy") ||
-      existsSync(join(home, ".local", "share", "WorkBuddy")))
-  ) {
-    return true;
-  }
+  if (workbuddyInstallDirs(home, env, platform).some((d) => existsSync(d))) return true;
+  if (platform === "linux" && existsSync("/usr/share/workbuddy")) return true;
   return false;
 }
 
@@ -192,28 +214,242 @@ export function isWorkbuddyInstalled(home = homeDir()): boolean {
 const LITE_CLI = ["app.asar.unpacked", "cli", "dist", "codebuddy-lite-wb.mjs"];
 
 export interface WorkbuddyLiteCli {
-  /** Node runtime to run it with: the one WorkBuddy installs for its CLI, else `node` on PATH. */
+  /** Node runtime to run it with: WorkBuddy's bundled node, system node, or Memento's own runtime. */
   node: string;
   /** `.../cli/dist/codebuddy-lite-wb.mjs` */
   entry: string;
+  /** True when `node` is an Electron binary (`process.execPath`) and requires `ELECTRON_RUN_AS_NODE=1`. */
+  useElectronNode?: boolean;
 }
 
-/** WorkBuddy's app resources directories (the one holding `app.asar`), most likely first. */
-export function workbuddyResourceDirs(home = homeDir(), env: NodeJS.ProcessEnv = process.env, platform = process.platform): string[] {
-  if (platform === "darwin") {
-    return ["/Applications/WorkBuddy.app/Contents/Resources", join(home, "Applications", "WorkBuddy.app", "Contents", "Resources")];
+/** Extracts the active version from WorkBuddy ≥ 5.12's Windows `activation.record` (or a `current` pointer file). */
+export function parseActivationRecordVersion(text: string): string | null {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return null;
+  // Format observed on WorkBuddy 5.12.3 Windows:
+  // WB-ACTIVATION-1 / <gen> / healthy / 5.12.3 / - / 0
+  if (lines[0]!.startsWith("WB-ACTIVATION-") && lines[3] && lines[3] !== "-" && !/[\\/]/.test(lines[3])) {
+    return lines[3];
   }
-  const installs =
-    platform === "win32"
-      ? [
-          join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "Programs", "WorkBuddy"),
-          join(env.ProgramFiles ?? "C:\\Program Files", "WorkBuddy"),
-          join(env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "WorkBuddy"),
-          "D:\\Program Files\\WorkBuddy",
-          join(env.APPDATA ?? join(home, "AppData", "Roaming"), "WorkBuddy"),
-        ]
-      : ["/opt/WorkBuddy", "/opt/workbuddy", "/usr/lib/workbuddy", join(home, ".local", "share", "WorkBuddy")];
-  return installs.map((d) => join(d, "resources"));
+  for (const line of lines) {
+    if (/^\d+\.\d+(?:\.\d+)*(?:[-+][\w.-]+)?$/.test(line)) return line;
+  }
+  return null;
+}
+
+function compareVersionsDesc(a: string, b: string): number {
+  const pa = a.split(/[.-]/);
+  const pb = b.split(/[.-]/);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const sa = pa[i] ?? "";
+    const sb = pb[i] ?? "";
+    if (sa === sb) continue;
+    const na = /^\d+$/.test(sa) ? Number(sa) : NaN;
+    const nb = /^\d+$/.test(sb) ? Number(sb) : NaN;
+    if (!Number.isNaN(na) && !Number.isNaN(nb)) return nb - na;
+    return sb.localeCompare(sa);
+  }
+  return 0;
+}
+
+/**
+ * Expands a WorkBuddy install root into candidate `resources` directories:
+ * - macOS: `<app>/Contents/Resources`
+ * - Windows / Linux ≥ 5.12 versioned layout: `<root>/versions/<active-or-newest>/resources`
+ * - Windows / Linux 5.8–5.11 flat layout (or already a `versions/<ver>` dir): `<root>/resources`
+ */
+export function expandWorkbuddyResourceDirs(installDir: string, platform: NodeJS.Platform = process.platform): string[] {
+  if (!installDir) return [];
+  if (platform === "darwin") {
+    if (installDir.endsWith(".app")) return [join(installDir, "Contents", "Resources")];
+    if (basename(installDir) === "Resources") return [installDir];
+    return [join(installDir, "Contents", "Resources"), join(installDir, "resources"), installDir];
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (dir: string) => {
+    const key = platform === "win32" ? dir.toLowerCase() : dir;
+    if (!dir || seen.has(key)) return;
+    seen.add(key);
+    out.push(dir);
+  };
+
+  // WorkBuddy ≥ 5.12 on Windows places the app under `<installDir>/versions/<ver>/resources` with
+  // `<installDir>/activation.record` naming the active version.
+  const versionsDir = join(installDir, "versions");
+  let activeVer: string | null = null;
+  for (const pointer of [join(installDir, "activation.record"), join(versionsDir, "current"), join(installDir, "current")]) {
+    try {
+      activeVer = parseActivationRecordVersion(readFileSync(pointer, "utf8"));
+      if (activeVer) break;
+    } catch {
+      // pointer absent
+    }
+  }
+  if (activeVer) {
+    push(join(versionsDir, activeVer, "resources"));
+  }
+  try {
+    const subdirs = readdirSync(versionsDir)
+      .filter((name) => !name.startsWith(".") && name !== "current" && name !== activeVer)
+      .filter((name) => {
+        try {
+          return statSync(join(versionsDir, name)).isDirectory();
+        } catch {
+          return false;
+        }
+      })
+      .sort((a, b) => {
+        const aComplete = existsSync(join(versionsDir, a, ".versioned-layout-complete.json")) ? 1 : 0;
+        const bComplete = existsSync(join(versionsDir, b, ".versioned-layout-complete.json")) ? 1 : 0;
+        if (aComplete !== bComplete) return bComplete - aComplete;
+        return compareVersionsDesc(a, b);
+      });
+    for (const ver of subdirs) {
+      push(join(versionsDir, ver, "resources"));
+    }
+  } catch {
+    // no versioned layout under this root
+  }
+
+  // Flat layout (WorkBuddy 5.8–5.11) or `installDir` already pointing at `versions/<ver>`
+  push(join(installDir, "resources"));
+  if (basename(installDir).toLowerCase() === "resources") push(installDir);
+  return out;
+}
+
+/** WorkBuddy's app resources directories (holding `app.asar` / `app.asar.unpacked`), most likely first. */
+export function workbuddyResourceDirs(home = homeDir(), env: NodeJS.ProcessEnv = process.env, platform = process.platform): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const install of workbuddyInstallDirs(home, env, platform)) {
+    for (const resDir of expandWorkbuddyResourceDirs(install, platform)) {
+      const key = platform === "win32" ? resDir.toLowerCase() : resDir;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(resDir);
+    }
+  }
+  return out;
+}
+
+/** Parses `reg query ...\\workbuddy\\shell\\open\\command /ve` output (locale-independent) into install dirs. */
+export function parseWindowsWorkbuddyRegCommand(stdout: string): string[] {
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = /REG_(?:EXPAND_)?SZ\s+(.+)$/i.exec(line);
+    if (!match?.[1]) continue;
+    const val = match[1].trim();
+    const quoted = /^"([^"]+\.exe)"/i.exec(val)?.[1];
+    const unquoted = !quoted ? /^([^\s"]+\.exe)(?:\s|$|,)/i.exec(val)?.[1] : undefined;
+    const exePath = (quoted ?? unquoted)?.trim();
+    if (!exePath) continue;
+    const dir = win32.dirname(exePath);
+    const key = dir.toLowerCase();
+    if (dir && dir !== "." && !seen.has(key)) {
+      seen.add(key);
+      dirs.push(dir);
+    }
+  }
+  return dirs;
+}
+
+/** Parses Windows process paths & Uninstall registry hints (ExecutablePath, InstallLocation, DisplayIcon, UninstallString) into install dirs. */
+export function parseWindowsWorkbuddyHints(lines: string[]): string[] {
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  const push = (d: string) => {
+    const clean = d.trim().replace(/[\\/]+$/, "");
+    if (!clean || clean === ".") return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    dirs.push(clean);
+  };
+  for (const raw of lines) {
+    let s = raw.trim();
+    if (!s) continue;
+    const quoted = /^"([^"]+)"/.exec(s)?.[1];
+    if (quoted) s = quoted.trim();
+    s = s.replace(/,-?\d+$/, "").trim();
+    const exeMatch = /^(.+?\.exe)(?:\s|$)/i.exec(s);
+    const dir = exeMatch?.[1] ? win32.dirname(exeMatch[1]) : s;
+    push(dir);
+    // Running WorkBuddy-app.exe lives in `<installRoot>\versions\<ver>`: also record `<installRoot>`.
+    const parent = win32.dirname(dir);
+    if (win32.basename(parent).toLowerCase() === "versions") {
+      push(win32.dirname(parent));
+    }
+  }
+  return dirs;
+}
+
+let cachedWinInstallDirs: { dirs: string[]; expiresAt: number } | null = null;
+
+/** Clears cached Windows WorkBuddy install discovery (used by tests). */
+export function resetWorkbuddyDiscoveryCache(): void {
+  cachedWinInstallDirs = null;
+}
+
+function queryRegWorkbuddyCommand(regKey: string): Promise<string[]> {
+  return new Promise((resolve) => {
+    execFile(
+      "reg",
+      ["query", regKey, "/ve"],
+      { timeout: 1500, windowsHide: true, maxBuffer: 256 * 1024 },
+      (err, stdout) => resolve(err ? [] : parseWindowsWorkbuddyRegCommand(String(stdout || ""))),
+    );
+  });
+}
+
+function queryPsWorkbuddyInstallHints(): Promise<string[]> {
+  const script = [
+    "$out = @()",
+    "Get-CimInstance Win32_Process -Filter \"Name='WorkBuddy-app.exe' OR Name='WorkBuddy.exe'\" -ErrorAction SilentlyContinue | ForEach-Object { if ($_.ExecutablePath) { $out += $_.ExecutablePath } }",
+    "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*WorkBuddy*' } | ForEach-Object { if ($_.InstallLocation) { $out += $_.InstallLocation }; if ($_.DisplayIcon) { $out += $_.DisplayIcon }; if ($_.UninstallString) { $out += $_.UninstallString } }",
+    "$out | Sort-Object -Unique",
+  ].join("; ");
+  return new Promise((resolve) => {
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { timeout: 5000, windowsHide: true, maxBuffer: 512 * 1024 },
+      (err, stdout) => resolve(err ? [] : parseWindowsWorkbuddyHints(String(stdout || "").split(/\r?\n/))),
+    );
+  });
+}
+
+/** Discovers custom Windows WorkBuddy install directories via URL protocol registry, running process, and Uninstall registry. */
+async function discoverWindowsWorkbuddyInstallDirs(): Promise<string[]> {
+  if (process.platform !== "win32") return [];
+  const now = Date.now();
+  if (cachedWinInstallDirs && cachedWinInstallDirs.expiresAt > now) return cachedWinInstallDirs.dirs;
+
+  const regDirs = (
+    await Promise.all([
+      queryRegWorkbuddyCommand("HKCU\\Software\\Classes\\workbuddy\\shell\\open\\command"),
+      queryRegWorkbuddyCommand("HKCR\\workbuddy\\shell\\open\\command"),
+    ])
+  ).flat();
+  const hasCli = (dirs: string[]) =>
+    dirs.some((d) => expandWorkbuddyResourceDirs(d, "win32").some((r) => existsSync(join(r, ...LITE_CLI))));
+
+  let combined = parseWindowsWorkbuddyHints(regDirs);
+  if (!hasCli(combined)) {
+    const psDirs = await queryPsWorkbuddyInstallHints();
+    combined = parseWindowsWorkbuddyHints([...combined, ...psDirs]);
+  }
+  cachedWinInstallDirs = {
+    dirs: combined,
+    expiresAt: now + (combined.length > 0 ? 5 * 60_000 : 30_000),
+  };
+  return combined;
 }
 
 /** The Node runtime WorkBuddy downloads for its CLI (`~/.workbuddy/binaries/node/versions/<current>`). */
@@ -242,7 +478,7 @@ export function workbuddyBundledNode(home = homeDir(), platform = process.platfo
   return null;
 }
 
-/** WorkBuddy ≥ 5.8's bundled CLI, if this machine has one. */
+/** WorkBuddy ≥ 5.8's bundled CLI (synchronous scan of standard + versioned install paths). */
 export function findWorkbuddyLiteCli(
   home = homeDir(),
   env: NodeJS.ProcessEnv = process.env,
@@ -254,6 +490,43 @@ export function findWorkbuddyLiteCli(
   );
   if (!entry) return null;
   return { node: workbuddyBundledNode(home, platform) ?? "node", entry };
+}
+
+/**
+ * Full async WorkBuddy ≥ 5.8 CLI & Node runtime resolution:
+ * 1) Standard + versioned (`versions/<ver>/resources`) install paths;
+ * 2) On Windows, dynamic Registry / running-process discovery for custom install directories;
+ * 3) Node runtime priority: WorkBuddy bundled node → system node via full executionEnvironment() → Memento's own runtime.
+ */
+export async function resolveWorkbuddyLiteCli(
+  home = homeDir(),
+  env: NodeJS.ProcessEnv = process.env,
+  platform = process.platform,
+): Promise<WorkbuddyLiteCli | null> {
+  let found = findWorkbuddyLiteCli(home, env, platform);
+  if (!found && platform === "win32" && process.platform === "win32") {
+    const extraInstalls = await discoverWindowsWorkbuddyInstallDirs();
+    const entry = extraInstalls
+      .flatMap((d) => expandWorkbuddyResourceDirs(d, platform))
+      .map((d) => join(d, ...LITE_CLI))
+      .find((p) => existsSync(p));
+    if (entry) {
+      found = { node: workbuddyBundledNode(home, platform) ?? "node", entry };
+    }
+  }
+  if (!found) return null;
+  if (found.node !== "node") return found;
+  const execEnv = await executionEnvironment().catch(() => env);
+  const systemNode = await findExecutable(["node"], execEnv);
+  if (systemNode) return { ...found, node: systemNode };
+  if (process.execPath && existsSync(process.execPath)) {
+    return {
+      ...found,
+      node: process.execPath,
+      ...(process.versions.electron ? { useElectronNode: true } : {}),
+    };
+  }
+  return found;
 }
 
 export interface MementoWorkbuddyGateway {
@@ -400,11 +673,12 @@ export function parseGatewayBanner(text: string): { endpoint: string; password: 
 }
 
 const pidAlive = (pid: number) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException | undefined)?.code === "EPERM";
   }
 };
 
@@ -440,8 +714,26 @@ async function readGatewayFile(file: string): Promise<MementoWorkbuddyGateway | 
 
 async function writeGatewayFile(file: string, gw: MementoWorkbuddyGateway): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await writeFile(`${file}.tmp`, JSON.stringify(gw), { mode: 0o600 });
-  await rename(`${file}.tmp`, file);
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmp, JSON.stringify(gw), { mode: 0o600 });
+  try {
+    await rename(tmp, file);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+function summarizeGatewayLog(raw: string): string {
+  const clean = raw
+    .replace(/\x1b\[[0-9;]*m/g, "")
+    .replace(/(Password\s+)\S+/gi, "$1***")
+    .replace(/(password=)[^\s&]+/gi, "$1***");
+  const lines = clean
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return lines.slice(-3).join(" | ").slice(0, 300);
 }
 
 async function startGateway(
@@ -461,25 +753,45 @@ async function startGateway(
     await mkdir(join(dir, "gateways"), { recursive: true, mode: 0o700 });
     logPath = join(dir, "gateways", `${basename(file, ".json")}.log`);
   }
+  const baseEnv: NodeJS.ProcessEnv = { ...(await executionEnvironment().catch(() => process.env)) };
+  if (cli.useElectronNode) {
+    baseEnv.ELECTRON_RUN_AS_NODE = "1";
+  } else {
+    delete baseEnv.ELECTRON_RUN_AS_NODE;
+    if (cli.node !== "node" && existsSync(cli.node)) {
+      const nodeDir = dirname(cli.node);
+      const isWin = process.platform === "win32";
+      const pathKey = Object.keys(baseEnv).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+      const sep = isWin ? ";" : ":";
+      const parts = (baseEnv[pathKey] ?? "").split(sep).filter(Boolean);
+      const has = parts.some((p) => (isWin ? p.toLowerCase() === nodeDir.toLowerCase() : p === nodeDir));
+      if (!has) baseEnv[pathKey] = [...parts, nodeDir].join(sep);
+    }
+  }
   const fd = openSync(logPath, "w", 0o600);
   let pid: number | undefined;
+  let spawnError: Error | undefined;
   try {
     const child = spawn(cli.node, [cli.entry, "--serve", "--host", "127.0.0.1"], {
       // Config, sessions and login stay shared; only the directory sessions run in differs.
       cwd: cwd ?? dir,
-      env: workbuddyGatewayEnv(dir, credentials),
+      env: workbuddyGatewayEnv(dir, credentials, baseEnv),
       detached: true,
       stdio: ["ignore", fd, fd],
       windowsHide: true,
     });
     // A failed spawn (no pid) is reported below; without a listener its error event would crash the daemon.
-    child.on("error", () => {});
+    child.on("error", (err) => {
+      spawnError = err;
+    });
     child.unref();
     pid = child.pid;
   } finally {
     closeSync(fd);
   }
-  if (!pid) throw new Error("WorkBuddy gateway did not start");
+  if (!pid) {
+    throw new Error(`WorkBuddy gateway did not start${spawnError ? `: ${spawnError.message}` : ""}`);
+  }
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -508,7 +820,8 @@ async function startGateway(
   } catch {
     // already gone
   }
-  throw new Error(`WorkBuddy gateway did not come up (see ${logPath})`);
+  const detail = summarizeGatewayLog(await readFile(logPath, "utf8").catch(() => ""));
+  throw new Error(`WorkBuddy gateway did not come up (see ${logPath})${detail ? `: ${detail}` : ""}`);
 }
 
 /** The process's command line ("" when it is gone or can't be read). */
@@ -538,7 +851,10 @@ async function killGateway(gw: MementoWorkbuddyGateway, cli: Pick<WorkbuddyLiteC
   const cmd = await processCommandLine(gw.pid);
   if (!cmd) return !pidAlive(gw.pid);
   // Gateways from before 1.0.72 didn't record their CLI: it was the one installed now.
-  if (!cmd.includes("--serve") || !cmd.includes(gw.entry ?? cli.entry)) return true;
+  const expectedEntry = gw.entry ?? cli.entry;
+  const cmdNorm = process.platform === "win32" ? cmd.toLowerCase() : cmd;
+  const entryNorm = process.platform === "win32" ? expectedEntry.toLowerCase() : expectedEntry;
+  if (!cmdNorm.includes("--serve") || !cmdNorm.includes(entryNorm)) return true;
   try {
     process.kill(gw.pid, "SIGTERM");
   } catch {
@@ -621,7 +937,7 @@ export async function ensureWorkbuddyGateway(
   home = homeDir(),
   options: { cli?: WorkbuddyLiteCli | null; timeoutMs?: number; busy?: boolean; cwd?: string; inUse?: ReadonlySet<string> } = {},
 ): Promise<WorkbuddyGatewayHandle | null> {
-  const cli = options.cli === undefined ? findWorkbuddyLiteCli(home) : options.cli;
+  const cli = options.cli === undefined ? await resolveWorkbuddyLiteCli(home) : options.cli;
   if (!cli) return null;
   const credentials = (await workbuddyCliKeepsOwnLogin(cli.entry)) ? "own-file" : "memory";
   let cwd = options.cwd && credentials === "own-file" && isDirectory(options.cwd) ? canonicalDir(options.cwd) : undefined;
@@ -668,7 +984,7 @@ export async function stopWorkbuddyGateway(file: string, home = homeDir()): Prom
   if (gatewayStarts.has(file)) return false;
   const gw = await readGatewayFile(file);
   if (!gw) return true;
-  const entry = gw.entry ?? findWorkbuddyLiteCli(home)?.entry;
+  const entry = gw.entry ?? (await resolveWorkbuddyLiteCli(home))?.entry;
   if (!entry || !(await killGateway(gw, { entry }))) return false;
   await unlink(file).catch(() => {});
   return true;
@@ -683,7 +999,7 @@ export async function reapWorkbuddyGateways(
   home = homeDir(),
   options: { inUse?: ReadonlySet<string>; idleMs?: number; max?: number; cli?: WorkbuddyLiteCli | null; now?: number } = {},
 ): Promise<string[]> {
-  const cli = options.cli === undefined ? findWorkbuddyLiteCli(home) : options.cli;
+  const cli = options.cli === undefined ? await resolveWorkbuddyLiteCli(home) : options.cli;
   const inUse = options.inUse ?? new Set<string>();
   const idleMs = options.idleMs ?? workbuddyGatewayIdleMs();
   const max = options.max ?? workbuddyGatewayMax();

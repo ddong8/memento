@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 114（✅ 114 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 115（✅ 115 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L875 |
-| 4. 状态归属 | L877-L927 |
-| 自动核对 (Auto Check) | L930-L1086 |
+| 3. 业务规则 | L130-L882 |
+| 4. 状态归属 | L884-L934 |
+| 自动核对 (Auto Check) | L937-L1094 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -867,6 +867,13 @@
 - 要求: `await ensureTool(db, toolId)` @ `packages/server/src/services/ingest-service.ts`; `device_discovery` @ `packages/server/src/routes/ingest.ts`; `dialog:pick-directory` @ `apps/desktop/src/main.ts`
 - 禁止: `invalidateApiCache("/api/projects/")` @ `apps/web/src/app/ask/page.tsx`
 
+### R-WORKBUDDY-WIN-LAYOUT Windows 端兼容 WorkBuddy 5.12+ 版本化安装目录、自定义安装路径与无 Node 环境启动托管网关
+- 来源: 用户 2026-12-08「同事安装的单机版，调用workbuddy还是调不通，报错如图」（Windows 5.12.3 单机版等 41.6 秒报未检测到本地网关服务）
+- 说明: 1) WorkBuddy 5.12+ 在 Windows 改为版本化目录布局（`<installRoot>\versions\<ver>\resources\app.asar.unpacked\cli\dist\codebuddy-lite-wb.mjs` 与 `activation.record`），原 `workbuddyResourceDirs` 仅查顶层 `<installRoot>\resources` 导致 `findWorkbuddyLiteCli` 返回空，进而回落到旧版 5.7 逻辑并反复探测僵尸 `sessions/*.json` 端口 41 秒后误报「未检测到正在运行的 WorkBuddy 本地网关服务」。2) `expandWorkbuddyResourceDirs` 按 `activation.record` 激活版本优先、完整布局与语义化版本降序展开 `versions/<ver>/resources` 并保留扁平布局回退；`resolveWorkbuddyLiteCli` 在 Windows 静态路径未命中时通过 `workbuddy://` 注册表协议、运行中 `WorkBuddy-app.exe` 进程与 Uninstall 注册表自动发现自定义安装目录。3) 无系统 `node` 的单机版 Windows 电脑上，托管网关按 `workbuddyBundledNode` → `executionEnvironment()` 系统 `node` → `process.execPath`（`ELECTRON_RUN_AS_NODE=1`）三级回退，`task-runner.ts` 同样以 `process.execPath` 运行 `workbuddy_cli.mjs` 并补齐 `wbExtraDirs`；网关启动失败时通过 `MEMENTO_WORKBUDDY_GATEWAY_ERROR` 与脱敏日志尾部立即显式报错，且 `discoverGateway` / `discoverWorkbuddyGateway` 先校验 `pidAlive` 跳过已退出进程的僵尸端口。
+- 代码: `packages/daemon/src/workbuddy.ts#expandWorkbuddyResourceDirs`, `packages/daemon/src/workbuddy.ts#parseActivationRecordVersion`, `packages/daemon/src/workbuddy.ts#parseWindowsWorkbuddyRegCommand`, `packages/daemon/src/workbuddy.ts#parseWindowsWorkbuddyHints`, `packages/daemon/src/workbuddy.ts#resolveWorkbuddyLiteCli`, `packages/daemon/src/task-runner.ts#workbuddyGateway`, `packages/daemon/assets/workbuddy_cli.mjs`
+- 测试: `packages/daemon/test/workbuddy-gateway.test.ts#discovers WorkBuddy >= 5.12 Windows versioned layout (versions/<ver>/resources) and respects activation.record & semver`, `packages/daemon/test/workbuddy-gateway.test.ts#parses Windows WorkBuddy registry commands (Chinese & English) and process/uninstall install hints`, `packages/daemon/test/workbuddy-gateway.test.ts#surfaces real gateway startup errors immediately in workbuddy_cli.mjs instead of hanging on dead pre-5.8 ports`, `packages/daemon/test/workbuddy-gateway.test.ts#includes sanitized log tail when startGateway exits early`
+- 要求: `expandWorkbuddyResourceDirs(` @ `packages/daemon/src/workbuddy.ts`; `resolveWorkbuddyLiteCli(` @ `packages/daemon/src/workbuddy.ts`; `MEMENTO_WORKBUDDY_GATEWAY_ERROR` @ `packages/daemon/src/task-runner.ts`; `MEMENTO_WORKBUDDY_GATEWAY_ERROR` @ `packages/daemon/assets/workbuddy_cli.mjs`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -931,7 +938,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 114（✅ 114 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 115（✅ 115 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1069,6 +1076,7 @@
 | `R-TIMELINE-RENDERABLE-ROWS` | 过程时间轴只统计可渲染事件，点击「全部 N 条」始终展示真实步骤且流式过程不自动收起 | 3/3 | 2/2 | 2/2 | ✅ |
 | `R-OFFLINE-RECOVERY` | 桌面端连接失败页必须提供一键切单机模式与切换服务器，不得成为死胡同 | 5/5 | 2/2 | 3/3 | ✅ |
 | `R-STANDALONE-DISCOVERY-SYNC` | 首次登录/单机版实时检出智能体工具与项目目录（含中文空格路径与一键选目录） | 9/9 | 4/4 | 4/4 | ✅ |
+| `R-WORKBUDDY-WIN-LAYOUT` | Windows 端兼容 WorkBuddy 5.12+ 版本化安装目录、自定义安装路径与无 Node 环境启动托管网关 | 7/7 | 4/4 | 4/4 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

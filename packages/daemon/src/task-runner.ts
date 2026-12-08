@@ -200,12 +200,18 @@ export class TaskRunner {
    * The gateway memento serves for a WorkBuddy task in `workDir` (null: none, the runner looks for the app's).
    * A session to resume that ran in another directory is copied over first, since a gateway only finds its own.
    */
-  private async workbuddyGateway(taskId: string, workDir: string | undefined, sessionId: string): Promise<WorkbuddyGatewayHandle | null> {
+  private async workbuddyGateway(
+    taskId: string,
+    workDir: string | undefined,
+    sessionId: string,
+  ): Promise<{ gateway: WorkbuddyGatewayHandle | null; error?: string }> {
+    let error: string | undefined;
     const gateway = await ensureWorkbuddyGateway(undefined, { cwd: workDir, inUse: this.gatewaysInUse(taskId) }).catch((err) => {
-      this.log(`WorkBuddy gateway failed to start: ${err instanceof Error ? err.message : String(err)}`);
+      error = err instanceof Error ? err.message : String(err);
+      this.log(`WorkBuddy gateway failed to start: ${error}`);
       return null;
     });
-    if (!gateway) return null;
+    if (!gateway) return { gateway: null, error };
     const sess = this.taskSessions.get(taskId);
     if (sess) sess.gatewayFile = gateway.file;
     if (sessionId) {
@@ -216,7 +222,7 @@ export class TaskRunner {
         .catch((err) => this.log(`Failed to copy WorkBuddy session: ${err instanceof Error ? err.message : String(err)}`));
     }
     this.sweepIdleGateways();
-    return gateway;
+    return { gateway };
   }
 
   /** Stops WorkBuddy gateways no task has used for a while (the daemon runs this every few minutes too). */
@@ -743,8 +749,9 @@ export class TaskRunner {
     let exe = "";
     let args: string[] = [];
     let isAntigravity = false;
-    // memento's Antigravity runner (agy_cli.mjs), run on this process's own runtime like the Codex runner
+    // memento's Antigravity runner (agy_cli.mjs) & WorkBuddy runner (workbuddy_cli.mjs), run on this process's own runtime
     let agyRunner: string | undefined;
+    let wbRunner: string | undefined;
     /** Google's own agy CLI runs the task: the Antigravity app isn't running here (or 2.34+ exposes no CSRF). */
     let officialAgy = false;
     /** Set when Google's official agy CLI runs via memento's ACP runner (`agy_acp.mjs` driving `agy acp --stdio`). */
@@ -888,7 +895,10 @@ export class TaskRunner {
       }
       const acp = acpAgent(binary, customAcpAgents);
       const candidates = binary === "workbuddy" ? ["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"] : acp ? acp.bins : [binary];
-      const resolved = isAntigravity ? await antigravityExecutable() : await findExecutable(candidates);
+      const wbExtraDirs = isWorkbuddy
+        ? [join(homeDir(), ".workbuddy", "bin"), join(homeDir(), "AppData", "Local", "workbuddy", "bin"), join(homeDir(), ".local", "bin")]
+        : undefined;
+      const resolved = isAntigravity ? await antigravityExecutable() : await findExecutable(candidates, undefined, undefined, wbExtraDirs);
       if (!resolved) {
         let tip = "";
         if (isAntigravity) {
@@ -1054,12 +1064,20 @@ export class TaskRunner {
           }
         }
         if (!isNativeCodebuddy) {
+          // Run workbuddy_cli.mjs on Memento's own runtime (Electron as Node in the desktop app) so machines
+          // without a global system `node` binary still execute WorkBuddy tasks seamlessly.
+          if (exe.toLowerCase().endsWith(".mjs")) {
+            wbRunner = exe;
+            exe = process.execPath;
+          }
           // WorkBuddy ≥ 5.8 has no gateway of its own any more: the runner uses the one memento serves for this
           // directory (after the worktree, which moves it).
-          const gateway = await this.workbuddyGateway(taskId, workDir, sessionId);
+          const { gateway, error: gatewayError } = await this.workbuddyGateway(taskId, workDir, sessionId);
           if (gateway) {
             env0.MEMENTO_WORKBUDDY_GATEWAY_FILE = gateway.file;
             workbuddyManagedCwd = gateway.cwd ?? workbuddyCliDir();
+          } else if (gatewayError) {
+            env0.MEMENTO_WORKBUDDY_GATEWAY_ERROR = gatewayError;
           }
           args = [
             ...(sessionId ? ["--resume", sessionId] : []),
@@ -1121,9 +1139,9 @@ export class TaskRunner {
     }
 
     try {
-      // The Codex and Antigravity runners run on this process's own runtime (Electron as Node in the desktop app)
-      const env = { ...withExeDirOnPath(await executionEnvironment(), codex?.codex ?? agyRunner ?? acpExe ?? exe), ...env0 };
-      if (codex || agyRunner) env.ELECTRON_RUN_AS_NODE = "1";
+      // The Codex, Antigravity and WorkBuddy runners run on this process's own runtime (Electron as Node in the desktop app)
+      const env = { ...withExeDirOnPath(await executionEnvironment(), codex?.codex ?? agyRunner ?? wbRunner ?? acpExe ?? exe), ...env0 };
+      if (codex || agyRunner || wbRunner) env.ELECTRON_RUN_AS_NODE = "1";
       /** Has this task run on Google's agy CLI from here on: ACP runner when supported, else stream-json print mode. */
       const toOfficialCli = async (cli: string) => {
         agyRunner = undefined;
@@ -1224,9 +1242,10 @@ export class TaskRunner {
       let runFrom = 0;
       const run = (spec: Omit<RunSpec, "exe" | "cwd" | "env">) => {
         runFrom = out.stderr.length;
+        const runnerPrefix = agyRunner ? [agyRunner] : wbRunner ? [wbRunner] : [];
         return this.runOnce(
           taskId,
-          { exe, cwd: workDir, env, verbatim: shellVerbatim, ...spec, args: agyRunner ? [agyRunner, ...spec.args] : spec.args },
+          { exe, cwd: workDir, env, verbatim: shellVerbatim, ...spec, args: [...runnerPrefix, ...spec.args] },
           task.timeoutSeconds,
         );
       };
@@ -1449,7 +1468,7 @@ export class TaskRunner {
           parser = new CodexStreamParser();
           exitCode = await run({ args: codexArgs({ ...codex!, workDir, effort, model, permissionMode, prompt }), parser });
         } else if (binary.includes("workbuddy") || binary.includes("codebuddy")) {
-          const isNativeCodebuddy = exe.toLowerCase().includes("codebuddy");
+          const isNativeCodebuddy = !wbRunner && exe.toLowerCase().includes("codebuddy");
           if (!isNativeCodebuddy) {
             parser = new UniversalStreamParser({ sessionFromStdout: false });
             exitCode = await run({

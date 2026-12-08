@@ -56,6 +56,9 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
       ipcRenderer.invoke("local-server:migrate", options),
     bootRetry: () => ipcRenderer.invoke("boot:retry"),
     bootUseCloud: () => ipcRenderer.invoke("boot:use-cloud"),
+    offlineRetry: () => ipcRenderer.invoke("offline:retry"),
+    offlineUseStandalone: () => ipcRenderer.invoke("offline:use-standalone"),
+    offlineSwitchServer: (url: string) => ipcRenderer.invoke("offline:switch-server", url),
     onProgress: subscribe("local-server:progress"),
   },
   // 单机模式手机连接：局域网直连 + Tailscale Serve + 无状态 HTTPS 盲隧道

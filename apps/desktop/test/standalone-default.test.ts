@@ -1,5 +1,15 @@
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { hasConfiguredServer, isSameLocalOrigin, resolveDefaultDesktopRoute, resolveStartupMode } from "../src/helpers";
+import {
+  describeServerConfigSource,
+  hasConfiguredServer,
+  isBundledStaticPage,
+  isSameLocalOrigin,
+  resolveDefaultDesktopRoute,
+  resolveStartupMode,
+} from "../src/helpers";
 
 describe("desktop standalone-by-default startup", () => {
   const EMBEDDED = "http://127.0.0.1:8770";
@@ -74,5 +84,35 @@ describe("desktop standalone-by-default startup", () => {
     expect(resolveDefaultDesktopRoute({ hasToken: true, lastRoute: "/" })).toBe("/ask");
     expect(resolveDefaultDesktopRoute({ hasToken: true, lastRoute: "/memory" })).toBe("/memory");
     expect(resolveDefaultDesktopRoute({ hasToken: false, target: "/auth/register" })).toBe("/auth/register");
+  });
+
+  it("restricts offline/boot recovery IPCs strictly to bundled static HTML pages", () => {
+    const staticDir = path.resolve(__dirname, "../static");
+    const offlineUrl = `${pathToFileURL(path.join(staticDir, "offline.html")).href}?server=http%3A%2F%2F192.168.1.239%3A8001`;
+    const bootingUrl = pathToFileURL(path.join(staticDir, "booting.html")).href;
+    const outsideUrl = pathToFileURL(path.resolve(staticDir, "../package.json")).href;
+
+    expect(isBundledStaticPage(offlineUrl, staticDir)).toBe(true);
+    expect(isBundledStaticPage(bootingUrl, staticDir)).toBe(true);
+    expect(isBundledStaticPage(outsideUrl, staticDir)).toBe(false);
+    expect(isBundledStaticPage("https://mem.ihasy.com/ask", staticDir)).toBe(false);
+    expect(isBundledStaticPage("http://192.168.1.239:8001/ask", staticDir)).toBe(false);
+    expect(isBundledStaticPage(undefined, staticDir)).toBe(false);
+  });
+
+  it("explains where an unreachable server URL came from and exposes standalone/server recovery on offline.html", () => {
+    expect(describeServerConfigSource({ managedServerUrl: "https://corp.example.com" })).toContain("managed.json");
+    expect(describeServerConfigSource({ envServerUrl: "http://192.168.1.239:8001" })).toContain("MEMENTO_SERVER_URL");
+    expect(describeServerConfigSource({ isLocalStandalone: true })).toContain("单机服务");
+    expect(describeServerConfigSource({ savedConfigFile: "collector.json" })).toContain("~/.memento/collector.json");
+    expect(describeServerConfigSource({})).toBe("");
+
+    const offlineHtml = fs.readFileSync(path.resolve(__dirname, "../static/offline.html"), "utf8");
+    expect(offlineHtml).toContain("offlineUseStandalone");
+    expect(offlineHtml).toContain("offlineRetry");
+    expect(offlineHtml).toContain("offlineSwitchServer");
+    expect(offlineHtml).toContain("memento:open-server-switch");
+    expect(offlineHtml).toContain("改用单机模式（本机运行）");
+    expect(offlineHtml).toContain("切换服务器");
   });
 });

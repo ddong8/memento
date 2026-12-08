@@ -29,9 +29,11 @@ import { LocalServer } from "./local-server";
 import { MobileConnectManager, type MobileConnectUpdate } from "./mobile-connect";
 import {
   createNotificationDeduper,
+  describeServerConfigSource,
   getMediaMimeType,
   getTodayKey,
   hasConfiguredServer,
+  isBundledStaticPage,
   isSameLocalOrigin,
   mediaRemoteUrl,
   normalizeDesktopAppName,
@@ -86,18 +88,78 @@ const embeddedBundleDir = app.isPackaged
 const localServer = new LocalServer(join(__dirname, "local-server"), undefined, process.platform, spawnEmbeddedServer, embeddedBundleDir);
 const mobileConnect = new MobileConnectManager(localServer.embedded.dataDir);
 
-function hasSavedCollectorConfig(): boolean {
+const staticDir = join(__dirname, "static");
+
+function findSavedCollectorConfigFile(): string | undefined {
   const dir = join(homedir(), ".memento");
   for (const name of ["collector.json", "config.json", "config.toml"]) {
     const file = join(dir, name);
     if (!existsSync(file)) continue;
     try {
-      if (hasConfiguredServer(readFileSync(file, "utf8"))) return true;
+      if (hasConfiguredServer(readFileSync(file, "utf8"))) return name;
     } catch {
       /* ignore unreadable config */
     }
   }
-  return false;
+  return undefined;
+}
+
+function hasSavedCollectorConfig(): boolean {
+  return Boolean(findSavedCollectorConfigFile());
+}
+
+async function loadOfflinePage(): Promise<void> {
+  if (!win || win.isDestroyed()) return;
+  const embeddedUrl = localServer.embedded.url();
+  const isLocal = isSameLocalOrigin(config?.serverUrl, embeddedUrl);
+  const source = describeServerConfigSource({
+    managedServerUrl: managedPolicy().serverUrl,
+    envServerUrl: process.env.MEMENTO_SERVER_URL,
+    savedConfigFile: findSavedCollectorConfigFile(),
+    isLocalStandalone: isLocal,
+  });
+  await win.loadFile(join(staticDir, "offline.html"), {
+    query: {
+      server: serverOrigin(),
+      embedded: localServer.embedded.isAvailable() ? "1" : "0",
+      isLocal: isLocal ? "1" : "0",
+      locked: managedPolicy().serverUrl ? "1" : "0",
+      defaultUrl: defaultServerUrl(),
+      source,
+    },
+  });
+}
+
+async function switchToStandaloneFromRecovery(): Promise<{ ok: boolean; error?: string }> {
+  const fixed = managedPolicy().serverUrl;
+  if (fixed) return { ok: false, error: `这台电脑的管理员已指定服务器 ${fixed}，不能改用本机服务` };
+  if (!localServer.embedded.isAvailable()) return { ok: false, error: "当前安装包未包含内置单机服务" };
+  switchingServer = true;
+  try {
+    const embeddedUrl = localServer.embedded.url();
+    daemon.log(`Switching from recovery page to standalone mode: ${config?.serverUrl ?? "?"} -> ${embeddedUrl}`);
+    config = { ...config, serverUrl: embeddedUrl, webUrl: undefined, token: "", lastRoute: undefined };
+    await saveConfig(config);
+    try {
+      if (daemon.mode === "running" || daemon.mode === "starting" || daemon.mode === "external") {
+        await daemon.stopAll();
+      }
+      daemon.setNoToken();
+    } catch (err) {
+      console.warn("Daemon stop on standalone recovery error:", err);
+    }
+    refreshTray();
+    if (win && !win.isDestroyed()) {
+      try {
+        await win.webContents.session.clearStorageData({ storages: ["cookies", "localstorage"] });
+      } catch {}
+      await win.loadFile(join(staticDir, "booting.html"));
+    }
+    void bootEmbeddedAndLoad();
+    return { ok: true };
+  } finally {
+    switchingServer = false;
+  }
 }
 
 async function bootEmbeddedAndLoad(): Promise<void> {
@@ -265,7 +327,7 @@ async function loadApp(target?: string): Promise<void> {
   try {
     await win.loadURL(url);
   } catch {
-    await win.loadFile(join(__dirname, "static", "offline.html"), { query: { server: serverOrigin() } });
+    await loadOfflinePage();
   }
 }
 
@@ -447,7 +509,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   win.webContents.on("did-finish-load", () => void adoptWebLoginAndRoute());
   win.webContents.on("did-fail-load", (_e, code, _desc, url, isMainFrame) => {
     if (isMainFrame && code !== -3 && isCurrentServerUrl(url)) {
-      void win?.loadFile(join(__dirname, "static", "offline.html"), { query: { server: serverOrigin() } });
+      void loadOfflinePage();
     }
   });
 
@@ -1217,6 +1279,17 @@ function refreshTray(): void {
             },
           ]
         : []),
+      ...(localServer.embedded.isAvailable() && !isSameLocalOrigin(config?.serverUrl, localServer.url()) && !managedPolicy().serverUrl
+        ? [
+            {
+              label: "切换到单机模式（本机运行）",
+              click: () => {
+                showWindow();
+                void switchToStandaloneFromRecovery();
+              },
+            },
+          ]
+        : []),
       {
         label: "切换运行模式 / 服务器...",
         click: () => {
@@ -1825,15 +1898,41 @@ function setupIpc(): void {
     return { ok: true };
   });
   ipcMain.handle("boot:retry", async (e) => {
-    const url = e.senderFrame?.url ?? "";
-    if (!url.startsWith("file:")) return { ok: false };
+    if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false };
     void bootEmbeddedAndLoad();
     return { ok: true };
   });
   ipcMain.handle("boot:use-cloud", async (e) => {
-    const url = e.senderFrame?.url ?? "";
-    if (!url.startsWith("file:")) return { ok: false };
+    if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false };
     await switchServer(defaultServerUrl(), true);
+    return { ok: true };
+  });
+  ipcMain.handle("offline:retry", async (e) => {
+    if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false };
+    if (localServer.embedded.isAvailable() && isSameLocalOrigin(config?.serverUrl, localServer.embedded.url())) {
+      if (win && !win.isDestroyed()) await win.loadFile(join(staticDir, "booting.html"));
+      void bootEmbeddedAndLoad();
+      return { ok: true };
+    }
+    await loadApp();
+    return { ok: true };
+  });
+  ipcMain.handle("offline:use-standalone", async (e) => {
+    if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false, error: "not allowed" };
+    return switchToStandaloneFromRecovery();
+  });
+  ipcMain.handle("offline:switch-server", async (e, rawUrl: unknown) => {
+    if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false, error: "not allowed" };
+    if (typeof rawUrl !== "string") return { ok: false, error: "无效的服务器地址" };
+    const cleanUrl = rawUrl.trim().replace(/\/+$/, "");
+    const fixed = managedPolicy().serverUrl;
+    if (fixed && cleanUrl !== fixed) {
+      return { ok: false, error: `这台电脑的管理员已指定服务器 ${fixed}，不能切换` };
+    }
+    if (!/^https?:\/\/[^/]/.test(cleanUrl) || !URL.canParse(cleanUrl)) {
+      return { ok: false, error: "服务器地址必须以 http:// 或 https:// 开头" };
+    }
+    await switchServer(cleanUrl, true);
     return { ok: true };
   });
 

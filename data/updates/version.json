@@ -1,7 +1,7 @@
 {
   "version": "1.0.190",
   "title": "Memento v1.0.190",
-  "release_notes": "1. 彻底屏蔽超长会话中模型跨轮续写出的伪造 user / <SYSTEM_MESSAGE> 系统提示块：在守护进程 Antigravity ACP 执行器新增零延迟流式拦截器（HallucinatedSystemMessageFilter），实时过滤伪造系统块且严格保留围栏代码块与正常行内讨论\n2. 服务端同步补齐流式落库（cleanAgentSummary）、Antigravity 会话采集解析（PLANNER_RESPONSE）与历史时间线同步三处清洗，避免杂乱系统块污染数据库\n3. 前端对话页、历史详情页、搜索摘要、全文复制与 Markdown 导出统一接入清洗兜底，已保存的历史超长会话刷新后立即恢复整洁排版",
+  "release_notes": "1. 桌面端断连/离线页升级为完整恢复面板：明确展示不可达服务器地址的来源（如 ~/.memento/collector.json 或环境变量），支持一键「改用单机模式（本机运行）」、在线「切换服务器」与本机单机服务重启，系统托盘同步新增一键切单机入口\n2. 过程时间轴过滤不可渲染流式事件（thinking/text/background），修复回答过程中点开「全部 N 条」显示为空及流式输出自动折起卡片的问题\n3. 顶栏升级为按实际可用宽度容器查询自适应（@container askbar），根治 Windows 1280px 窗口下主题按钮与系统最小化按钮重叠及右侧抽屉遮挡\n4. 修复历史会话置顶需重启 App 才生效的问题（清理列表缓存与在途拉取竞态、SQL 置顶优先排序与跨端实时同步），并优化工作台图片水平垂直居中展示",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.190-win-x64.zip",

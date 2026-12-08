@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 112（✅ 112 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 113（✅ 113 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L860 |
-| 4. 状态归属 | L862-L912 |
-| 自动核对 (Auto Check) | L915-L1069 |
+| 3. 业务规则 | L130-L867 |
+| 4. 状态归属 | L869-L919 |
+| 自动核对 (Auto Check) | L922-L1077 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -852,6 +852,13 @@
 - 测试: `apps/web/test/task-timeline.test.tsx#ignores non-renderable streaming events (thinking/text/background) so '全部 N 条' never counts invisible rows or expands empty`, `apps/web/test/task-timeline.test.tsx#keeps ExecutionCard expanded when user clicks '全部 N 条' mid-stream and reply text starts arriving`
 - 要求: `isRenderableTimelineEvent(` @ `apps/web/src/components/TaskTimeline.tsx`; `onUserInteract={() => setUserToggled(true)}` @ `apps/web/src/components/ExecutionCard.tsx`
 
+### R-OFFLINE-RECOVERY 桌面端连接失败页必须提供一键切单机模式与切换服务器，不得成为死胡同
+- 来源: 用户 2026-12-08「同事单机版安装后报这个错误」（截图显示旧机 ~/.memento/collector.json 遗留不可达局域网地址 http://192.168.1.239:8001 导致落入 offline.html 且仅有「重新连接」按钮无法脱困）
+- 说明: 当本机已有历史配置或环境变量指向不可达远程地址时，桌面端会按既有服务器配置连接并在失败后显示 `offline.html`。此前 `offline.html` 只有「重新连接」按钮且未监听托盘 `memento:open-server-switch`，导致用户无法一键改用本机内置单机模式或切换服务器。修复：1) `offline.html` 展示地址配置来源（`describeServerConfigSource`），内置「改用单机模式（本机运行）」「重新连接」「切换服务器」三个操作并响应托盘切换事件；2) 主进程仅对内置 `static/` 本地页放行（`isBundledStaticPage`）`offline:retry`、`offline:use-standalone`、`offline:switch-server`，并在系统托盘新增「切换到单机模式（本机运行）」快捷入口；3) 本机单机模式断连时「重新连接」会直接拉起内置服务而非盲目刷新死链。
+- 代码: `apps/desktop/src/helpers.ts#isBundledStaticPage`, `apps/desktop/src/helpers.ts#describeServerConfigSource`, `apps/desktop/src/main.ts#loadOfflinePage`, `apps/desktop/src/main.ts#switchToStandaloneFromRecovery`, `apps/desktop/static/offline.html`
+- 测试: `apps/desktop/test/standalone-default.test.ts#restricts offline/boot recovery IPCs strictly to bundled static HTML pages`, `apps/desktop/test/standalone-default.test.ts#explains where an unreachable server URL came from and exposes standalone/server recovery on offline.html`
+- 要求: `offline:use-standalone` @ `apps/desktop/src/main.ts`; `offlineUseStandalone` @ `apps/desktop/static/offline.html`; `memento:open-server-switch` @ `apps/desktop/static/offline.html`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -916,7 +923,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 112（✅ 112 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 113（✅ 113 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1052,6 +1059,7 @@
 | `R-CONV-PIN-INSTANT` | 置顶/重命名历史会话即时生效并持久同步，不因 60 秒列表缓存或并发拉取回退 | 5/5 | 5/5 | 3/3 | ✅ |
 | `R-TOPBAR-WIN-CLEARANCE` | 顶栏按钮按实际可用宽度容器查询自适应，绝不挤压标题或与 Windows 标题栏按钮重叠 | 3/3 | 1/1 | 4/4 | ✅ |
 | `R-TIMELINE-RENDERABLE-ROWS` | 过程时间轴只统计可渲染事件，点击「全部 N 条」始终展示真实步骤且流式过程不自动收起 | 3/3 | 2/2 | 2/2 | ✅ |
+| `R-OFFLINE-RECOVERY` | 桌面端连接失败页必须提供一键切单机模式与切换服务器，不得成为死胡同 | 5/5 | 2/2 | 3/3 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

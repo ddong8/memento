@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0e6b17fc` · Updated: `2026-12-07`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e018fbd8` · Updated: `2026-12-07`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,26 +13,26 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Next.js, TailwindCSS, Electron, Model Context Protocol (MCP), Docker, Kubernetes / Fleet
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 2 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
+- 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 5 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `84852ff1` (2026-12-07): fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 112（✅ 112 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-BIG-UNTRACKED`, `R-TIMELINE-RENDERABLE-ROWS`, `R-LATEX-MATH`, `R-TOPBAR-WIN-CLEARANCE`, `F-DELETE`, `R-DELETE-GONE-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`
+- 最近改动 (Latest): `e018fbd8` (2026-12-07): chore(deploy): 更新 filmkit 镜像至 cd06e44bd622（人声区间字幕对齐与标准普通话发声约束）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 113（✅ 113 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-BIG-UNTRACKED`, `R-TIMELINE-RENDERABLE-ROWS`, `R-LATEX-MATH`, `R-TOPBAR-WIN-CLEARANCE`, `F-DELETE`, `R-DELETE-GONE-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
 | 1. Project Overview & Tech Stack | L37-L43 |
 | 2. High-Level Architecture Topology | L45-L68 |
 | 3. Subsystem Breakdown & Responsibilities | L70-L82 |
-| 4. Key Entry Points & API Endpoints | L84-L137 |
-| 5. Core Domain Services & Background Schedules | L139-L179 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L181-L185 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L187-L230 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L232-L275 |
-| 8. Development & Verification Commands | L277-L288 |
-| 9. Recent Architectural Evolutions | L290-L297 |
-| 10. Key Environment Variables & Configuration | L299-L311 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L313-L322 |
+| 4. Key Entry Points & API Endpoints | L84-L140 |
+| 5. Core Domain Services & Background Schedules | L142-L182 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L184-L188 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L190-L233 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L235-L278 |
+| 8. Development & Verification Commands | L280-L291 |
+| 9. Recent Architectural Evolutions | L293-L300 |
+| 10. Key Environment Variables & Configuration | L302-L314 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L316-L325 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -131,6 +131,9 @@ flowchart TD
 
 - `IPC boot:retry`
 - `IPC boot:use-cloud`
+- `IPC offline:retry`
+- `IPC offline:use-standalone`
+- `IPC offline:switch-server`
 
 ### Core Database Models (`models.py`)
 
@@ -266,8 +269,8 @@ flowchart TD
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
-- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (7 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
+- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (5 commits)
@@ -289,12 +292,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `e018fbd8` (2026-12-07): chore(deploy): 更新 filmkit 镜像至 cd06e44bd622（人声区间字幕对齐与标准普通话发声约束）
 - `84852ff1` (2026-12-07): fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态
 - `c8a8a47e` (2026-12-07): fix(web): 顶栏改为容器查询自适应并避让 Windows 系统标题栏按钮
 - `d783ac98` (2026-12-07): chore(deploy): filmkit 镜像升级至 96d8e90b4b7a（集成 Gemini Omni 多图原照锁脸）
 - `d3aee547` (2026-12-07): fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题
 - `4aa7bead` (2026-12-07): fix(web): 工作台图片视窗水平垂直居中展示并放宽全屏预览高度
-- `b83ddef9` (2026-12-06): chore(deploy): 升级 filmkit 镜像至 378da4378aea（锁脸路径解析与临时目录隔离加固）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -312,7 +315,7 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 112（✅ 112 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 113（✅ 113 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）

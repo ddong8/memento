@@ -2,6 +2,8 @@
  * The desktop app's pure helpers, kept out of main.ts (which needs Electron) so they can be tested.
  */
 
+import { isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { deviceFilePath } from "@memento/daemon";
 
 /** A notification shown twice within two minutes (from the push stream and the feed poll) is dropped;
@@ -311,4 +313,40 @@ export function resolveDefaultDesktopRoute(opts: { target?: string; lastRoute?: 
   if (!opts.hasToken) return "/auth/login";
   if (opts.lastRoute && opts.lastRoute !== "/") return opts.lastRoute;
   return "/ask";
+}
+
+/** True only when a renderer frame URL points to a bundled local file inside `staticDir` (e.g. offline.html / booting.html). */
+export function isBundledStaticPage(
+  frameUrl: string | undefined,
+  staticDir: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!frameUrl || !staticDir) return false;
+  try {
+    const parsed = new URL(frameUrl);
+    if (parsed.protocol !== "file:") return false;
+    parsed.search = "";
+    parsed.hash = "";
+    const target = resolve(fileURLToPath(parsed));
+    const base = resolve(staticDir);
+    const norm = (p: string) => (platform === "win32" ? p.toLowerCase() : p);
+    const rel = relative(norm(base), norm(target));
+    return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+  } catch {
+    return false;
+  }
+}
+
+/** Explain to the user on offline.html where the unreachable server URL came from. */
+export function describeServerConfigSource(opts: {
+  managedServerUrl?: string;
+  envServerUrl?: string;
+  savedConfigFile?: string;
+  isLocalStandalone?: boolean;
+}): string {
+  if (opts.managedServerUrl) return "由企业管控策略指定（managed.json）";
+  if (opts.envServerUrl) return "由系统环境变量 MEMENTO_SERVER_URL 指定";
+  if (opts.isLocalStandalone) return "本机内置单机服务（可点击重新连接重启）";
+  if (opts.savedConfigFile) return `来自本机历史配置（~/.memento/${opts.savedConfigFile}）`;
+  return "";
 }

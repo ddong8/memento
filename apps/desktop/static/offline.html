@@ -8,14 +8,17 @@
   :root {
     color-scheme: light dark;
     --bg: #f6f5fa;
-    --card: rgba(255, 255, 255, 0.76);
-    --surface-mute: rgba(244, 241, 251, 0.72);
+    --card: rgba(255, 255, 255, 0.78);
+    --surface-mute: rgba(244, 241, 251, 0.78);
     --fg: #14121e;
+    --fg2: #3a354b;
     --muted: #625c75;
-    --border: rgba(24, 18, 42, 0.085);
-    --border-strong: rgba(24, 18, 42, 0.14);
+    --border: rgba(24, 18, 42, 0.09);
+    --border-strong: rgba(24, 18, 42, 0.15);
     --accent: #7c3aed;
     --accent-hover: #6d28d9;
+    --danger: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.09);
     --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 0 0 1px rgba(255, 255, 255, 0.48), 0 24px 56px -22px rgba(32, 20, 64, 0.18), 0 4px 12px -2px rgba(20, 16, 36, 0.06);
     --orb1: rgba(124, 58, 237, 0.11);
     --orb2: rgba(236, 72, 153, 0.075);
@@ -24,14 +27,17 @@
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #0b0a12;
-      --card: rgba(24, 21, 36, 0.72);
-      --surface-mute: rgba(31, 27, 46, 0.62);
+      --card: rgba(24, 21, 36, 0.74);
+      --surface-mute: rgba(31, 27, 46, 0.68);
       --fg: #f5f4fa;
+      --fg2: #cbc7db;
       --muted: #9993ad;
       --border: rgba(255, 255, 255, 0.10);
       --border-strong: rgba(255, 255, 255, 0.16);
       --accent: #7c3aed;
       --accent-hover: #8b5cf6;
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
       --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13), inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 28px 64px -20px rgba(0, 0, 0, 0.76);
       --orb1: rgba(124, 58, 237, 0.22);
       --orb2: rgba(236, 72, 153, 0.14);
@@ -81,8 +87,8 @@
   main {
     position: relative;
     z-index: 1;
-    width: min(420px, 92vw);
-    padding: 36px 30px 32px;
+    width: min(460px, 92vw);
+    padding: 34px 28px 30px;
     border-radius: 20px;
     background: var(--card);
     backdrop-filter: blur(30px) saturate(185%);
@@ -106,7 +112,7 @@
   p {
     color: var(--muted);
     font-size: 13.5px;
-    margin: 0 0 16px;
+    margin: 0 0 14px;
     line-height: 1.6;
   }
   .server-pill {
@@ -119,26 +125,111 @@
     color: var(--fg);
     font-family: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei UI", monospace;
     font-size: 12.5px;
-    margin: 0 0 22px;
+    margin: 0 0 8px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     user-select: text;
     -webkit-app-region: no-drag;
   }
+  .source-hint {
+    display: none;
+    color: var(--muted);
+    font-size: 12px;
+    margin: 0 0 18px;
+    word-break: break-word;
+  }
+  .source-hint.show { display: block; }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 8px;
+    -webkit-app-region: no-drag;
+  }
   button {
     -webkit-app-region: no-drag;
-    border: 0;
+    border: 1px solid var(--border-strong);
     border-radius: 9px;
-    padding: 10px 22px;
-    font: 600 13.5px/1.2 inherit;
+    padding: 9px 16px;
+    font: 500 13.5px/1.2 inherit;
+    background: var(--surface-mute);
+    color: var(--fg);
+    cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, opacity 140ms ease;
+  }
+  button:hover:not(:disabled) { opacity: 0.92; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary {
+    border-color: transparent;
     background: var(--accent);
     color: #ffffff;
-    cursor: pointer;
-    transition: background-color 160ms ease;
+    font-weight: 600;
   }
-  button:hover { background: var(--accent-hover); }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); opacity: 1; }
+  .switch-box {
+    display: none;
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    text-align: left;
+    -webkit-app-region: no-drag;
+  }
+  .switch-box.show { display: block; }
+  .switch-label {
+    font-size: 12px;
+    color: var(--fg2);
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .link-btn {
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    padding: 0;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .link-btn:hover { text-decoration: underline; opacity: 1; }
+  .switch-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  input[type="url"] {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-mute);
+    color: var(--fg);
+    font: 13px/1.3 ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei UI", monospace;
+    outline: none;
+    user-select: text;
+    -webkit-app-region: no-drag;
+  }
+  input[type="url"]:focus { border-color: var(--accent); }
+  .err {
+    display: none;
+    margin-top: 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 12.5px;
+    line-height: 1.5;
+    text-align: left;
+    word-break: break-word;
+    user-select: text;
+  }
+  .err.show { display: block; }
   @media (prefers-reduced-motion: reduce) {
     button { transition: none; }
   }
@@ -163,16 +254,166 @@
     </g>
   </svg>
   <h1>连不上 Memento 服务</h1>
-  <p>请检查网络后重试。本机采集照常在后台运行，恢复连接后会自动补传。</p>
+  <p id="desc">请检查网络后重试。本机采集照常在后台运行，恢复连接后会自动补传。</p>
   <div class="server-pill" id="server"></div>
-  <div>
-    <button id="retry">重新连接</button>
+  <div class="source-hint" id="source-hint"></div>
+  <div class="actions">
+    <button id="standalone" class="primary" style="display:none;">改用单机模式（本机运行）</button>
+    <button id="retry" class="primary">重新连接</button>
+    <button id="toggle-switch" style="display:none;">切换服务器</button>
   </div>
+  <div id="switch-box" class="switch-box">
+    <div class="switch-label">
+      <span>输入新的服务器地址</span>
+      <button type="button" id="fill-default" class="link-btn"></button>
+    </div>
+    <div class="switch-row">
+      <input id="server-input" type="url" placeholder="https://mem.ihasy.com" autocomplete="off" spellcheck="false" />
+      <button type="button" id="apply-switch" class="primary">切换</button>
+    </div>
+  </div>
+  <div id="err" class="err"></div>
 </main>
 <script>
-  const server = new URLSearchParams(location.search).get("server") || "https://mem.ihasy.com";
+  const params = new URLSearchParams(location.search);
+  const server = params.get("server") || "https://mem.ihasy.com";
+  const defaultUrl = params.get("defaultUrl") || "https://mem.ihasy.com";
+  const embeddedAvailable = params.get("embedded") === "1";
+  const isLocal = params.get("isLocal") === "1";
+  const locked = params.get("locked") === "1";
+  const source = params.get("source") || "";
+  const api = window.mementoDesktop && window.mementoDesktop.localServer;
+
+  const descEl = document.getElementById("desc");
+  const sourceEl = document.getElementById("source-hint");
+  const standaloneBtn = document.getElementById("standalone");
+  const retryBtn = document.getElementById("retry");
+  const toggleSwitchBtn = document.getElementById("toggle-switch");
+  const switchBox = document.getElementById("switch-box");
+  const serverInput = document.getElementById("server-input");
+  const fillDefaultBtn = document.getElementById("fill-default");
+  const applySwitchBtn = document.getElementById("apply-switch");
+  const errEl = document.getElementById("err");
+
   document.getElementById("server").textContent = server;
-  document.getElementById("retry").onclick = () => { location.href = server.replace(/\/+$/, "") + "/ask"; };
+  if (source) {
+    sourceEl.textContent = source;
+    sourceEl.classList.add("show");
+  }
+
+  function showError(msg) {
+    errEl.textContent = String(msg || "操作失败，请重试");
+    errEl.classList.add("show");
+  }
+  function clearError() {
+    errEl.classList.remove("show");
+    errEl.textContent = "";
+  }
+
+  if (embeddedAvailable && !locked && !isLocal) {
+    descEl.textContent = "当前配置的远程地址暂时无法访问。你可以重新连接，或直接切换为本机单机模式运行。";
+    standaloneBtn.style.display = "inline-block";
+    retryBtn.classList.remove("primary");
+  } else if (isLocal) {
+    descEl.textContent = "本机单机服务尚未就绪或已停止，点击下方按钮可重新启动本机服务。";
+  }
+
+  if (!locked && api && typeof api.offlineSwitchServer === "function") {
+    toggleSwitchBtn.style.display = "inline-block";
+    fillDefaultBtn.textContent = "填入默认地址";
+    fillDefaultBtn.onclick = () => {
+      serverInput.value = defaultUrl;
+      serverInput.focus();
+    };
+  }
+
+  function openSwitchPanel() {
+    if (locked) return;
+    clearError();
+    switchBox.classList.add("show");
+    if (!serverInput.value) serverInput.value = defaultUrl;
+    serverInput.focus();
+    serverInput.select();
+  }
+
+  toggleSwitchBtn.onclick = () => {
+    if (switchBox.classList.contains("show")) {
+      switchBox.classList.remove("show");
+    } else {
+      openSwitchPanel();
+    }
+  };
+
+  // System tray "切换运行模式 / 服务器..." works even while the window is on offline.html
+  window.addEventListener("memento:open-server-switch", openSwitchPanel);
+
+  standaloneBtn.onclick = async () => {
+    clearError();
+    if (!api || typeof api.offlineUseStandalone !== "function") return;
+    standaloneBtn.disabled = true;
+    standaloneBtn.textContent = "正在启动单机模式…";
+    try {
+      const res = await api.offlineUseStandalone();
+      if (res && res.ok === false) {
+        showError(res.error || "切换单机模式失败");
+        standaloneBtn.disabled = false;
+        standaloneBtn.textContent = "改用单机模式（本机运行）";
+      }
+    } catch (e) {
+      showError(e && e.message ? e.message : String(e));
+      standaloneBtn.disabled = false;
+      standaloneBtn.textContent = "改用单机模式（本机运行）";
+    }
+  };
+
+  retryBtn.onclick = async () => {
+    clearError();
+    if (api && typeof api.offlineRetry === "function") {
+      retryBtn.disabled = true;
+      try {
+        await api.offlineRetry();
+      } catch (e) {
+        showError(e && e.message ? e.message : String(e));
+      } finally {
+        retryBtn.disabled = false;
+      }
+      return;
+    }
+    location.href = server.replace(/\/+$/, "") + "/ask";
+  };
+
+  async function submitServerSwitch() {
+    clearError();
+    const nextUrl = serverInput.value.trim();
+    if (!nextUrl) {
+      showError("请输入以 http:// 或 https:// 开头的服务器地址");
+      serverInput.focus();
+      return;
+    }
+    if (!api || typeof api.offlineSwitchServer !== "function") return;
+    applySwitchBtn.disabled = true;
+    applySwitchBtn.textContent = "切换中…";
+    try {
+      const res = await api.offlineSwitchServer(nextUrl);
+      if (res && res.ok === false) {
+        showError(res.error || "切换服务器失败");
+        applySwitchBtn.disabled = false;
+        applySwitchBtn.textContent = "切换";
+      }
+    } catch (e) {
+      showError(e && e.message ? e.message : String(e));
+      applySwitchBtn.disabled = false;
+      applySwitchBtn.textContent = "切换";
+    }
+  }
+
+  applySwitchBtn.onclick = submitServerSwitch;
+  serverInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      void submitServerSwitch();
+    }
+  });
 </script>
 </body>
 </html>

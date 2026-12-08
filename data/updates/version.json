@@ -1,25 +1,25 @@
 {
-  "version": "1.0.191",
-  "title": "Memento v1.0.191",
+  "version": "1.0.192",
+  "title": "Memento v1.0.192",
   "release_notes": "1. 根治全新单机版/Windows 首次登录后检测不到 Agent 工具与找不到项目目录的问题：服务端自动补全 tools 外键并即时推送 device_discovery/device_capabilities 实时事件，设备列表合并已发现工具与在线 CLI 能力\n2. 全面增强 Windows 工具与目录探测：补充 pnpm/bun/volta/scoop/nvm/fnm/自定义 npmrc prefix、用户注册表 PATH 与 Claude VS Code 内置二进制路径，修复 .cmd 包装脚本执行报错、WorkBuddy 首次探测竞态及 5.8+ 凭据识别\n3. 保留含中文与空格的 Windows/macOS 项目路径不被截断，新增本地 Git 仓库、VS Code 工作区与 Codex CLI 会话目录发现，并修复 Windows 下 Claude 项目名解码错误\n4. 桌面端新增原生系统文件夹选择弹窗，在 AI 执事工作目录处一键浏览目录；当所选工具尚无历史项目时自动兜底展示本机代码项目",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.191-win-x64.zip",
-      "size": 226556165,
-      "sha256": "f7355fc557d2b60e7851b10a1b18b09883dd6d2355d1d7d8433f1af0a56ed004",
-      "sha512": "6U5i+fyF89Xjxdqsq9e1LKRFp4/AfQTudk/SEu4QomG6s9d+sMrJ+a9yyPX+zskTWluUQAPOZcQVrCGDiHRMew=="
+      "asset_name": "Memento-1.0.192-win-x64.zip",
+      "size": 226573287,
+      "sha256": "e0faca044abdba0566581b3cbb862907ba29d66dfb19a7180a2b0efcb9f257cd",
+      "sha512": "ycrrgnVGwjeYCbDKVBRZEmrzoHMZnKQDcRlg5WUJXnArproC+rEcKLqZm6XoB5/mfr53nFA+P4ucVvCg/efYSg=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.191-mac-arm64.zip",
-      "size": 221530784,
-      "sha256": "fd9b63a689288e6ecb0676827652bf86c5e33ceeb5f315f71144add05a3bccce",
-      "sha512": "JshMHDFZbPVFTVmHk4q4YFPoBYCVOuHQISHWRytgHiQPQwXv2dgr+F+ojE8lbAaB64tVxtbgBZa8+WscIGGhJg=="
+      "asset_name": "Memento-1.0.192-mac-arm64.zip",
+      "size": 221547068,
+      "sha256": "b345c797fee551313320c613ee685074ac718af16f0c944b4234dd6ce458fbea",
+      "sha512": "s0LDUeNkRs0/+pi/3xplC6r7LIhYGEP3972HlSQi8jOnfcumXB2r5iUIWWqyS/mf1FPcwoqdO2s2chJs+/kd6A=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.191-linux-x64.tar.gz",
-      "size": 194248928,
-      "sha256": "2f01ae2b8b8584786846d6fa2cbee44037608649ac20fd4ad0a3e2032aa14a18",
-      "sha512": "F44ilwTCrD5jGBBGeIS+o3jizJf8XEa1ovjgBN4mTqrRJKbbWttuGIYlprP05Fmz/EEmH01y2FIPpb70tzSshA=="
+      "asset_name": "Memento-1.0.192-linux-x64.tar.gz",
+      "size": 194267793,
+      "sha256": "4313b1cb3c4efad8416fd43a5fb60f7268aa4c406ef61db8f8f389efee2feacc",
+      "sha512": "zjEcuvc7GzeCDm2p5FiEP3BGgP7k2LLBspE8boJE3YNOt9Tm4vDDV1CL4ELLl2kGB67oC0e5TAjq1tFZtykrDA=="
     }
   }
 }

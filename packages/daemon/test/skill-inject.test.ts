@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { applySkillInjection, isValidSkillName, type SkillDirTarget } from "../src/skill-inject.js";
+import { applySkillInjection, isValidSkillName, mementoStamp, type SkillDirTarget } from "../src/skill-inject.js";
 
 const md = (name: string, step: string) => `---\nname: ${name}\ndescription: "deploy it"\n---\n\n# ${name}\n\n1. ${step}\n`;
 
@@ -79,6 +79,67 @@ it("switching a tool off takes its skills back out, other folders stay", async (
   const out = await run(skills, ["claude"]);
   expect(out["agents/deploy"]).toBe("removed");
   expect(existsSync(skillFile(".claude", "deploy"))).toBe(true);
+});
+
+const ID = "d7bc703d-2f35-494e-b8d4-1fe3c99edc02";
+const stamped = (name: string, version: number, step: string, id = ID) =>
+  `---\nname: ${name}\ndescription: "deploy it"\nmetadata:\n  source: memento\n  memento-id: "${id}"\n  memento-version: ${version}\n---\n\n# ${name}\n\n1. ${step}\n`;
+const published = (version: number, step: string) => [{ slug: "deploy", id: ID, version, content: stamped("deploy", version, step) }];
+const backups = () => {
+  const dir = join(tmp, "backups", "skills");
+  return existsSync(dir) ? readdirSync(dir) : [];
+};
+const state = () => JSON.parse(readFileSync(statePath, "utf8"));
+
+it("reads the memento stamp from a rendered SKILL.md", () => {
+  expect(mementoStamp(stamped("deploy", 3, "x"))).toEqual({ id: ID, version: 3 });
+  expect(mementoStamp(stamped("deploy", 3, "x").replaceAll("\n", "\r\n"))).toEqual({ id: ID, version: 3 });
+  expect(mementoStamp(md("deploy", "x"))).toBeNull();
+  expect(mementoStamp("no front matter")).toBeNull();
+});
+
+it("an older copy put back over the one we wrote is replaced, not handed over", async () => {
+  await run(published(2, "v2 steps"), ["claude"]);
+  writeFileSync(skillFile(".claude", "deploy"), stamped("deploy", 1, "v1 steps")); // e.g. restored from a backup
+  const out = await run(published(2, "v2 steps"), ["claude"]);
+  expect(out["claude/deploy"]).toBe("replaced: older Memento copy v1");
+  expect(readFileSync(skillFile(".claude", "deploy"), "utf8")).toContain("v2 steps");
+  expect(backups()).toHaveLength(1);
+  expect(readFileSync(join(tmp, "backups", "skills", backups()[0]!), "utf8")).toContain("v1 steps");
+  expect((await run(published(3, "v3 steps"), ["claude"]))["claude/deploy"]).toBe("updated");
+});
+
+it("an untracked older copy of the same Memento skill is taken back", async () => {
+  const file = skillFile(".claude", "deploy");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, stamped("deploy", 1, "v1 steps")); // left behind with no state record
+  const out = await run(published(3, "v3 steps"), ["claude"]);
+  expect(out["claude/deploy"]).toBe("replaced: older Memento copy v1");
+  expect(readFileSync(file, "utf8")).toContain("v3 steps");
+  expect(state().claude.deploy.version).toBe(3);
+  expect((await run([], ["claude"]))["claude/deploy"]).toBe("removed");
+});
+
+it("a same-version or other skill's Memento copy is left alone", async () => {
+  const file = skillFile(".claude", "deploy");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, stamped("deploy", 3, "same version"));
+  expect((await run(published(3, "v3 steps"), ["claude"]))["claude/deploy"]).toMatch(/^skipped/);
+  writeFileSync(file, stamped("deploy", 1, "another skill", "00000000-0000-0000-0000-000000000000"));
+  expect((await run(published(3, "v3 steps"), ["claude"]))["claude/deploy"]).toMatch(/^skipped/);
+  expect(backups()).toHaveLength(0);
+});
+
+it("a copy handed over after a local edit stays the user's when the server moves on", async () => {
+  await run(published(1, "v1 steps"), ["claude"]);
+  writeFileSync(skillFile(".claude", "deploy"), stamped("deploy", 1, "my tweak"));
+  expect((await run(published(1, "v1 steps"), ["claude"]))["claude/deploy"]).toBe("kept: edited locally");
+  expect((await run(published(2, "v2 steps"), ["claude"]))["claude/deploy"]).toMatch(/^skipped/);
+  expect(readFileSync(skillFile(".claude", "deploy"), "utf8")).toContain("my tweak");
+  // Once the user deletes it, the published version is written again.
+  rmSync(dirname(skillFile(".claude", "deploy")), { recursive: true });
+  expect((await run(published(2, "v2 steps"), ["claude"]))["claude/deploy"]).toBe("written");
+  expect(state()._released).toBeUndefined();
 });
 
 it("invalid names are refused", async () => {

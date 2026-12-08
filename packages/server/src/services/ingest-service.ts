@@ -32,7 +32,10 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   opencode: "OpenCode",
   kiro: "Kiro",
   copilot: "Copilot CLI",
+  windsurf: "Windsurf",
+  vscode: "VS Code",
   hermes: "Hermes",
+  workspace: "本地项目",
 };
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -318,7 +321,7 @@ export function cleanSourcePath(path: string | null | undefined): string | null 
   s = s.replaceAll("\\", "/").replace(/^\/\/\?\//, "").replace(/^\\\\?\?\\/, "");
   if (/^\/[a-zA-Z]:/.test(s)) s = s.slice(1);
   s = s.replace(/^["'\\` ]+|["'\\` ]+$/g, "");
-  const m = /((?:[a-zA-Z]:\/|\/)[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*)/.exec(s);
+  const m = /((?:[a-zA-Z]:\/|\/)[^"'`,\r\n<>|*?:]+(?:\/[^"'`,\r\n<>|*?:]+)*)/.exec(s);
   if (m) {
     const cand = m[1]!.replace(/\/+$/, "").replace(/^["'\\` ]+|["'\\` ]+$/g, "");
     const last = cand.split("/").pop()!.replace(STRIP_EDGE_RE, "");
@@ -430,6 +433,10 @@ export async function ensureProject(db: Db, toolId: string, rawHash: string, raw
   const slug = `${toolId}/${projectHash}`;
   const [existing] = await db.select().from(projects).where(eq(projects.slug, slug)).limit(1);
   if (!existing) {
+    // A brand-new standalone database starts with an empty `tools` table, while `projects.tool_id`
+    // has a foreign key to `tools.id`: ensure the tool row exists before inserting the project so
+    // POST /api/ingest/discovery and GET /api/projects never silently drop discovered projects.
+    await ensureTool(db, toolId);
     const [inserted] = await db
       .insert(projects)
       .values({ id: randomUUID(), slug, title: projectHash, toolId, sourcePath: sourcePath || projectHash, visibility: "private" })

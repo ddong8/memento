@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
+import { onLiveEvent } from "@/lib/live-events";
+import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { Glass, TopBar, SectionLabel, Skeleton } from "@/components/aurora/primitives";
 import { timeAgo } from "@/lib/constants";
@@ -23,6 +25,7 @@ const TOOL_NAMES: Record<string, string> = {
   claude_code: "Claude Code", codex: "Codex", antigravity: "Antigravity", workbuddy: "WorkBuddy",
   openclaw: "OpenClaw", obsidian: "Obsidian", cursor: "Cursor", gemini: "Gemini CLI",
   opencode: "OpenCode", kiro: "Kiro", copilot: "Copilot CLI", windsurf: "Windsurf", vscode: "VS Code", hermes: "Hermes",
+  workspace: "本地项目",
 };
 
 /** Directories made by tools, not projects a person works on: executor clones, WorkBuddy's dated task folders, scratch repos. */
@@ -54,24 +57,52 @@ export default function ProjectsPage() {
   const [query, setQuery] = useState("");
   const [showScratch, setShowScratch] = useState(false);
 
-  useEffect(() => {
-    authFetch(`${getApiBase()}/api/devices`)
+  const fetchDevicesList = useCallback(() => {
+    authFetch(`${getApiBase()}/api/devices`, { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => setDevices(d || []))
+      .then((d) => setDevices(Array.isArray(d) ? d : []))
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
+  const fetchProjectsList = useCallback(() => {
     const params = new URLSearchParams();
     if (filterTool) params.set("tool_id", filterTool);
     if (filterDevice) params.set("device_id", filterDevice);
     const url = params.toString() ? `${getApiBase()}/api/projects?${params}` : `${getApiBase()}/api/projects`;
-    authFetch(url)
+    authFetch(url, { cache: "no-store" })
       .then((r) => r.json())
-      .then(setProjects)
+      .then((data) => setProjects(Array.isArray(data) ? data : []))
       .catch(console.error)
       .finally(() => setLoaded(true));
   }, [filterTool, filterDevice]);
+
+  useEffect(() => {
+    fetchDevicesList();
+  }, [fetchDevicesList]);
+
+  useEffect(() => {
+    fetchProjectsList();
+  }, [fetchProjectsList]);
+
+  useEffect(() => {
+    const offDisc = onLiveEvent("device_discovery", () => {
+      fetchDevicesList();
+      fetchProjectsList();
+    });
+    const offStatus = onLiveEvent("device_status", () => {
+      fetchDevicesList();
+      fetchProjectsList();
+    });
+    return () => {
+      offDisc();
+      offStatus();
+    };
+  }, [fetchDevicesList, fetchProjectsList]);
+
+  useRouteShown(() => {
+    fetchDevicesList();
+    fetchProjectsList();
+  });
 
   const scratchCount = useMemo(() => projects.filter(isScratch).length, [projects]);
   const shown = useMemo(() => {
@@ -119,6 +150,8 @@ export default function ProjectsPage() {
                   <option value="workbuddy">WorkBuddy</option>
                   <option value="obsidian">Obsidian</option>
                   <option value="cursor">Cursor</option>
+                  <option value="vscode">VS Code</option>
+                  <option value="workspace">本地项目</option>
                 </select>
               </label>
             </div>

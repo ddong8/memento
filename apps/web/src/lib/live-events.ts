@@ -112,12 +112,21 @@ export function wakeLiveEvents(): void {
 function dispatch(event: LiveEvent): void {
   // A run started or ended: what was shared of its status is out of date
   if (event.type === "ask_run") forgetRunStatus((event.data as { conversation_id?: string }).conversation_id);
-  // Device presence or quota report changed: drop cached snapshots before listeners re-fetch
+  // Device presence, capabilities, discovery or quota report changed: drop cached snapshots before listeners re-fetch
   if (event.type === "device_status") {
     invalidateApiCache("/api/devices");
     invalidateApiCache("/api/agent/quotas");
+    invalidateApiCache("/api/ask/capabilities");
   } else if (event.type === "device_quotas") {
     invalidateApiCache("/api/agent/quotas");
+  } else if (event.type === "device_capabilities") {
+    invalidateApiCache("/api/devices");
+    invalidateApiCache("/api/ask/capabilities");
+    invalidateApiCache("/api/tools");
+  } else if (event.type === "device_discovery") {
+    invalidateApiCache("/api/devices");
+    invalidateApiCache("/api/projects");
+    invalidateApiCache("/api/tools");
   }
   const set = handlers.get(event.type);
   if (!set) return;

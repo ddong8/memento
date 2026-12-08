@@ -133,13 +133,48 @@ function parsePgTsMs(ts: string | null | undefined): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-function acpAgentsFor(name: string | null | undefined, user: UserRow, settings: Settings): string[] {
-  if (!name) return [];
-  const caps = getCachedDeviceCapabilities(name, null, user, settings);
-  if (!caps || typeof caps !== "object") return [];
+function capsForMachine(
+  m: Pick<MachineRow, "id" | "name" | "collectorTokenHash">,
+  user: UserRow,
+  settings: Settings,
+): Record<string, unknown> | null {
+  const keys = [m.collectorTokenHash, m.name, m.name ? normalizeDeviceName(m.name) : null, String(m.id)];
+  for (const k of keys) {
+    if (!k) continue;
+    const caps = getCachedDeviceCapabilities(k, null, user, settings);
+    if (caps && typeof caps === "object") return caps;
+  }
+  return null;
+}
+
+function acpAgentsFromCaps(caps: Record<string, unknown> | null): string[] {
+  if (!caps) return [];
   return Object.entries(caps)
     .filter(([, v]) => Boolean(v && typeof v === "object" && (v as Record<string, unknown>).protocol === "acp"))
     .map(([k]) => k);
+}
+
+function capabilitiesToolIds(caps: Record<string, unknown> | null): string[] {
+  if (!caps) return [];
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(caps)) {
+    if (k === "environment" || k === "system" || k === "workspace") continue;
+    if (!v || typeof v !== "object") continue;
+    const rec = v as Record<string, unknown>;
+    if (rec.available === false) continue;
+    const norm = k === "claude" ? "claude_code" : k;
+    if (!out.includes(norm)) out.push(norm);
+  }
+  return out;
+}
+
+function machineHasFeature(caps: Record<string, unknown> | null, name: string | null | undefined, feature: string, user: UserRow, settings: Settings): boolean {
+  const env = caps?.environment;
+  if (env && typeof env === "object") {
+    const features = (env as Record<string, unknown>).features;
+    if (Array.isArray(features) && features.includes(feature)) return true;
+  }
+  return deviceHasFeature(name, feature, user, settings);
 }
 
 async function collectMetrics(deps: Deps, machineIds: string[]): Promise<Record<string, Record<string, unknown>>> {
@@ -697,7 +732,31 @@ deviceRoutes.get("", async (c) => {
         const mname = r.machineId ? (nameByMid.get(r.machineId) ?? "") : "";
         totalsByName[mname] = (totalsByName[mname] ?? 0) + Number(r.cnt ?? 0);
         const list = (toolsByName[mname] ??= []);
-        if (r.toolId && !list.includes(r.toolId)) list.push(r.toolId);
+        if (r.toolId && r.toolId !== "workspace" && !list.includes(r.toolId)) list.push(r.toolId);
+      }
+      // Include tools discovered by the daemon before any session files have finished uploading
+      const discRows = await db
+        .select({ machineId: documents.machineId, content: documents.content })
+        .from(documents)
+        .where(and(inArray(documents.machineId, machineIds), eq(documents.toolId, "system"), eq(documents.category, "discovery")))
+        .orderBy(desc(documents.syncedAt));
+      const seenDiscMid = new Set<string>();
+      for (const dr of discRows) {
+        if (!dr.machineId || seenDiscMid.has(dr.machineId) || !dr.content) continue;
+        seenDiscMid.add(dr.machineId);
+        const mname = nameByMid.get(dr.machineId) ?? "";
+        if (!mname) continue;
+        try {
+          const parsed = JSON.parse(dr.content) as Record<string, unknown>;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const list = (toolsByName[mname] ??= []);
+            for (const tid of Object.keys(parsed)) {
+              if (tid && tid !== "system" && tid !== "workspace" && !list.includes(tid)) list.push(tid);
+            }
+          }
+        } catch {
+          /* ignore malformed discovery json */
+        }
       }
       await cacheSet(c.var.deps.redis(), statsCacheKey, { totals: totalsByName, tools: toolsByName }, 60);
     }
@@ -717,6 +776,12 @@ deviceRoutes.get("", async (c) => {
       const pStatus = (m.profileStatus && typeof m.profileStatus === "object" ? m.profileStatus : {}) as Record<string, unknown>;
       const cStatus = m.collectStatus && typeof m.collectStatus === "object" && Object.keys(m.collectStatus as object).length ? m.collectStatus : null;
 
+      const caps = capsForMachine(m, user, settings);
+      const mergedTools = [...(toolsByName[m.name] ?? [])];
+      for (const tid of capabilitiesToolIds(caps)) {
+        if (!mergedTools.includes(tid)) mergedTools.push(tid);
+      }
+
       items.push({
         id: String(m.id),
         name: m.name,
@@ -726,13 +791,13 @@ deviceRoutes.get("", async (c) => {
         online: isOnline && !isArch,
         created_at: pgToIso(m.createdAt),
         document_count: totalsByName[m.name] ?? 0,
-        tools: toolsByName[m.name] ?? [],
+        tools: mergedTools,
         is_archived: isArch,
         archived_at: pgToIso(m.archivedAt),
         direct_endpoints: Array.isArray(pStatus.direct_endpoints) ? pStatus.direct_endpoints : [],
         blueprint: pStatus.blueprint ?? null,
-        agent_login: deviceHasFeature(m.name, "agent_login", user, settings),
-        acp_agents: acpAgentsFor(m.name, user, settings),
+        agent_login: machineHasFeature(caps, m.name, "agent_login", user, settings),
+        acp_agents: acpAgentsFromCaps(caps),
         mcp: pStatus.mcp ?? null,
         collect: cStatus,
         ...(collectByMid[String(m.id)] ?? {}),

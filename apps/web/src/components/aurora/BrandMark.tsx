@@ -18,6 +18,7 @@ export const BRAND_COLORS: Record<string, string> = {
   workbuddy:   "#0EC7A8", // Tencent WorkBuddy official teal-emerald
   openclaw:    "#FF4D4D", // OpenClaw official lobster red
   hermes:      "#0EA5E9",
+  workspace:   "#4F46E5",
   notes:       "#F59E0B",
 };
 
@@ -177,6 +178,17 @@ const BRAND_PATHS: Record<BrandId, DrawFn> = {
       <path d="M12 8c-2-1.2-4-1.2-5.5 0 1.5 1 3.5 1.2 5.5 0z" fill={fill} stroke="none" />
       <path d="M12 8c2-1.2 4-1.2 5.5 0-1.5 1-3.5 1.2-5.5 0z" fill={fill} stroke="none" />
     </g>
+  ),
+  workspace: (fill) => (
+    /* Clean geometric local folder glyph */
+    <path
+      fill="none"
+      stroke={fill}
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"
+    />
   ),
 };
 

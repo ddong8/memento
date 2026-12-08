@@ -7,7 +7,7 @@ import { AgentLogins, LOGIN_AGENTS, type LoginAgent } from "./agent-login.js";
 import { probeCapabilities } from "./capabilities.js";
 import type { CollectorConfig } from "./config.js";
 import { deviceFilePath } from "./file-path.js";
-import { executionEnvironment } from "./exec-env.js";
+import { executionEnvironment, resetExecutionEnvironmentCache } from "./exec-env.js";
 import { deliverGitChanges, getGitDiff, restoreGitCheckpoint } from "./git-checkpoint.js";
 import { TaskWorktree } from "./worktree.js";
 import { P2PHost } from "./p2p.js";
@@ -144,6 +144,16 @@ export class WsTaskClient {
 
   get connected(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /** Re-probe CLI capabilities and quotas (clearing cached PATH first) and push them to the server. */
+  async refreshCapabilitiesAndQuotas(): Promise<void> {
+    resetExecutionEnvironmentCache();
+    if (!this.connected) return;
+    await Promise.all([
+      this.reportCapabilities(true),
+      this.reportQuotas({ force: true, nonBlocking: true }),
+    ]);
   }
 
   dispose(): void {

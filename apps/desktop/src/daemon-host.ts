@@ -103,8 +103,18 @@ export class DaemonHost extends EventEmitter {
       const info = await readLocalApiInfo();
       if (info && info.pid === other) {
         if (expectedServerUrl) {
-          const status = await this.fetchStatus(info);
-          if (status?.serverUrl && !sameServer(status.serverUrl, expectedServerUrl)) {
+          let status = await this.fetchStatus(info);
+          if (!status) {
+            await new Promise((r) => setTimeout(r, 600));
+            status = await this.fetchStatus(info);
+          }
+          if (!status) {
+            this.log(`Existing daemon (pid ${other}) local API is unresponsive: replacing it`);
+            await this.stopExternal(other);
+            this.spawn();
+            return;
+          }
+          if (status.serverUrl && !sameServer(status.serverUrl, expectedServerUrl)) {
             this.log(`Existing daemon (pid ${other}) talks to ${status.serverUrl}, expected ${expectedServerUrl}: replacing it`);
             await this.stopExternal(other);
             this.spawn();

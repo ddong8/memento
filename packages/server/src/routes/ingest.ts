@@ -17,6 +17,7 @@ import { ensureDevice, ensureDeviceWithState, notifyDeviceStatusChange } from ".
 import {
   claimSlice,
   ensureProject,
+  ensureTool,
   ingestFile,
   isInvalidProjectName,
   lockSlice,
@@ -25,6 +26,7 @@ import {
 } from "../services/ingest-service";
 import { droppedSlice, ProjectExcluded } from "../services/project-exclusion";
 import { syncNativeSessionTitle } from "../services/session-timeline";
+import { publishEvent } from "../services/sse";
 
 export const ingestRoutes = new Hono<AppEnv>();
 
@@ -278,6 +280,13 @@ ingestRoutes.post("/discovery", async (c) => {
 
     for (const [tId, info] of Object.entries(toolsData)) {
       if (!info || typeof info !== "object" || Array.isArray(info)) continue;
+      if (tId && tId !== "system") {
+        try {
+          await ensureTool(db, tId);
+        } catch {
+          /* ignore */
+        }
+      }
       const toolInfo = info as Record<string, unknown>;
       if (typeof toolInfo.root === "string") {
         let r = toolInfo.root;
@@ -319,9 +328,10 @@ ingestRoutes.post("/discovery", async (c) => {
 
     const discoveryContent = JSON.stringify(toolsData, null, 2);
     const contentHash = createHash("sha256").update(discoveryContent, "utf8").digest("hex");
+    const r = redis();
     await ingestFile({
       db,
-      redis: redis(),
+      redis: r,
       toolId: "system",
       category: "discovery",
       contentType: "json",
@@ -335,6 +345,25 @@ ingestRoutes.post("/discovery", async (c) => {
       machineId: machine.id,
       userId: user.id,
     });
+    const bustPrefixes = [
+      `devices:list:${user.id}:`,
+      `devices:stats:${user.id}:`,
+      `tools:list:${user.id}:`,
+      `projects:list:${user.id}:`,
+      `projects:list:v2:${user.id}:`,
+      `dashboard:${user.id}:`,
+    ];
+    await Promise.all(bustPrefixes.map((p) => cacheDeletePrefix(r, p).catch(() => 0)));
+    publishEvent(
+      "device_discovery",
+      {
+        device_id: deviceId,
+        machine_id: String(machine.id),
+        name: machine.name,
+        tools: Object.keys(toolsData),
+      },
+      user.id,
+    );
     return c.json({ status: "ok", tools_discovered: Object.keys(toolsData).length });
   });
 });

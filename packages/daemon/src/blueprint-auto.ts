@@ -154,6 +154,20 @@ export async function discoverLocalGitRepositories(): Promise<{ name: string; pa
     join(home, "workspace"),
     join(home, "code"),
     join(home, "repos"),
+    ...(process.platform === "win32"
+      ? [
+          "C:\\dev",
+          "C:\\projects",
+          "C:\\workspace",
+          "C:\\code",
+          "D:\\dev",
+          "D:\\projects",
+          "D:\\workspace",
+          "D:\\code",
+          "E:\\dev",
+          "E:\\projects",
+        ]
+      : []),
   ];
   const found: { name: string; path: string }[] = [];
   const seen = new Set<string>();

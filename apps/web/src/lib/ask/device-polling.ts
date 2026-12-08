@@ -15,11 +15,21 @@ export interface PolledDevice {
   device_id: string;
   online?: boolean;
   last_heartbeat?: string | null;
+  tools?: string[];
+  acp_agents?: string[];
+  agent_login?: boolean;
 }
 
-/** What changes the page's look: who is there, who is online, the last heartbeat. */
+/** What changes the page's look: who is there, who is online, the last heartbeat, and detected tools/agents. */
 export function devicesSignature(list: PolledDevice[]): string {
-  return list.map((d) => `${d.device_id}:${d.online ? 1 : 0}:${d.last_heartbeat ?? ""}`).join("|");
+  return list
+    .map((d) => {
+      const tools = Array.isArray(d.tools) ? [...d.tools].sort().join(",") : "";
+      const acp = Array.isArray(d.acp_agents) ? [...d.acp_agents].sort().join(",") : "";
+      const login = d.agent_login ? 1 : 0;
+      return `${d.device_id}:${d.online ? 1 : 0}:${d.last_heartbeat ?? ""}:${tools}:${acp}:${login}`;
+    })
+    .join("|");
 }
 
 /**
@@ -54,7 +64,14 @@ export function subscribeDeviceWakeups(
   onWake: () => void,
   opts?: { onLocalDeviceId?: (deviceId: string) => void },
 ): () => void {
-  const offLive = onLiveEvent("device_status", () => onWake());
+  const offStatusLive = onLiveEvent("device_status", () => onWake());
+  const offCapsLive = onLiveEvent("device_capabilities", () => onWake());
+  const offDiscLive = onLiveEvent("device_discovery", () => onWake());
+  const offLive = () => {
+    offStatusLive();
+    offCapsLive();
+    offDiscLive();
+  };
   const d = desktop();
   if (!d) return offLive;
 

@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { logLine } from "../access-log";
 import { record as recordAudit } from "../audit";
 import { currentUser, type UserRow } from "../auth/current-user";
+import { cacheDeletePrefix } from "../cache";
 import type { Settings } from "../config";
 import { auditRequest, type AppEnv, type Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
@@ -482,6 +483,18 @@ export async function handleDeviceWsConnection(
       } else if (msgType === "agent_capabilities") {
         const caps = data.capabilities && typeof data.capabilities === "object" ? (data.capabilities as Record<string, unknown>) : {};
         setDeviceCapabilities([realDeviceId, machine.name, machine.name ? normalizeDeviceName(machine.name) : null, String(machine.id)], caps);
+        await cacheDeletePrefix(deps.redis(), "devices:list:").catch(() => 0);
+        publishEventThrottled(
+          "device_capabilities",
+          {
+            device_id: realDeviceId,
+            machine_id: String(machine.id),
+            name: machine.name,
+            tools: Object.keys(caps).filter((k) => k !== "environment"),
+          },
+          machine.userId ? String(machine.userId) : null,
+          2,
+        );
       } else if (msgType === "agent_quotas") {
         const quotas = data.quotas && typeof data.quotas === "object" ? (data.quotas as Record<string, unknown>) : {};
         setCachedDeviceQuotas(realDeviceId, quotas, machine.name, String(machine.id));

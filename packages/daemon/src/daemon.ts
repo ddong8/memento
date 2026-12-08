@@ -19,6 +19,7 @@ import {
 } from "./blueprint-auto.js";
 import { homeDir, loadConfig, mementoDir, saveConfig, withRemoteExecKey, type CollectorConfig } from "./config.js";
 import { discoverAll, toolReport, type DiscoveredTool } from "./discovery.js";
+import { resetExecutionEnvironmentCache } from "./exec-env.js";
 import { checkStop, GUARD_TOOLS, type GuardTool, type StopInput, type Verdict } from "./guard.js";
 import { applyGuards } from "./guard-inject.js";
 import { IngestClient } from "./ingest.js";
@@ -241,9 +242,11 @@ export class Daemon extends EventEmitter {
 
   /** Discover tools again and tell the server (after installing a tool, say). */
   async rediscover(): Promise<void> {
+    resetExecutionEnvironmentCache();
     this.tools = await discoverAll();
     if (this.blueprintAuto) this.startBlueprintCycle();
     await this.ingest?.reportDiscovery(this.tools);
+    void this.ws?.refreshCapabilitiesAndQuotas();
     this.notify();
   }
 

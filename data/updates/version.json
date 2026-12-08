@@ -1,7 +1,7 @@
 {
   "version": "1.0.191",
   "title": "Memento v1.0.191",
-  "release_notes": "1. 桌面端断连/离线页升级为完整恢复面板：明确展示不可达服务器地址的来源（如 ~/.memento/collector.json 或环境变量），支持一键「改用单机模式（本机运行）」、在线「切换服务器」与本机单机服务重启，系统托盘同步新增一键切单机入口\n2. 过程时间轴过滤不可渲染流式事件（thinking/text/background），修复回答过程中点开「全部 N 条」显示为空及流式输出自动折起卡片的问题\n3. 顶栏升级为按实际可用宽度容器查询自适应（@container askbar），根治 Windows 1280px 窗口下主题按钮与系统最小化按钮重叠及右侧抽屉遮挡\n4. 修复历史会话置顶需重启 App 才生效的问题（清理列表缓存与在途拉取竞态、SQL 置顶优先排序与跨端实时同步），并优化工作台图片水平垂直居中展示",
+  "release_notes": "1. 根治全新单机版/Windows 首次登录后检测不到 Agent 工具与找不到项目目录的问题：服务端自动补全 tools 外键并即时推送 device_discovery/device_capabilities 实时事件，设备列表合并已发现工具与在线 CLI 能力\n2. 全面增强 Windows 工具与目录探测：补充 pnpm/bun/volta/scoop/nvm/fnm/自定义 npmrc prefix、用户注册表 PATH 与 Claude VS Code 内置二进制路径，修复 .cmd 包装脚本执行报错、WorkBuddy 首次探测竞态及 5.8+ 凭据识别\n3. 保留含中文与空格的 Windows/macOS 项目路径不被截断，新增本地 Git 仓库、VS Code 工作区与 Codex CLI 会话目录发现，并修复 Windows 下 Claude 项目名解码错误\n4. 桌面端新增原生系统文件夹选择弹窗，在 AI 执事工作目录处一键浏览目录；当所选工具尚无历史项目时自动兜底展示本机代码项目",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.191-win-x64.zip",

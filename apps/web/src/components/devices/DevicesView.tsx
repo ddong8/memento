@@ -5,6 +5,7 @@ import { fmt, useI18n } from "@/lib/i18n";
 import { useNow } from "@/lib/use-now";
 import { getApiBase, authFetch } from "@/lib/api-client";
 import { createDeviceWarmupGuard, startDevicePolling, subscribeDeviceWakeups } from "@/lib/ask/device-polling";
+import { onLiveEvent } from "@/lib/live-events";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { ToolGlyph, PlatformGlyph, Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, TopBar } from "@/components/aurora/primitives";
@@ -118,22 +119,27 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const localDesktopDeviceIdRef = useRef<string | null>(null);
   const discoveriesRef = useRef<Record<string, Record<string, { root?: string }>>>({});
 
+  const fetchDiscoveryForDevice = useCallback((deviceRowId: string) => {
+    authFetch(`${getApiBase()}/api/devices/${deviceRowId}/discovery`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((disc) => {
+        const tools = disc.tools || {};
+        discoveriesRef.current = { ...discoveriesRef.current, [deviceRowId]: tools };
+        setDiscoveries((prev) => ({ ...prev, [deviceRowId]: tools }));
+      })
+      .catch(() => {});
+  }, []);
+
   const applyDevices = useCallback((devs: Device[]) => {
     devicesRef.current = devs;
     setDevices(devs);
     for (const d of devs) {
-      if (!discoveriesRef.current[d.id]) {
-        authFetch(`${getApiBase()}/api/devices/${d.id}/discovery`)
-          .then((r) => r.json())
-          .then((disc) => {
-            const tools = disc.tools || {};
-            discoveriesRef.current = { ...discoveriesRef.current, [d.id]: tools };
-            setDiscoveries((prev) => ({ ...prev, [d.id]: tools }));
-          })
-          .catch(() => {});
+      const cached = discoveriesRef.current[d.id];
+      if (!cached || Object.keys(cached).length === 0) {
+        fetchDiscoveryForDevice(d.id);
       }
     }
-  }, []);
+  }, [fetchDiscoveryForDevice]);
 
   const fetchDevicesList = useCallback(async (includeArch: boolean): Promise<Device[]> => {
     const r = await authFetch(`${getApiBase()}/api/devices?include_archived=${includeArch}`, { cache: "no-store" });
@@ -152,7 +158,7 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
 
   useEffect(() => {
     fetchDevices(showArchived);
-    return startDevicePolling({
+    const stopPolling = startDevicePolling({
       fetch: () => fetchDevicesList(showArchived),
       current: () => devicesRef.current,
       apply: applyDevices,
@@ -166,7 +172,17 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
           },
         }),
     });
-  }, [applyDevices, fetchDevices, fetchDevicesList, showArchived]);
+    const offDiscovery = onLiveEvent("device_discovery", () => {
+      discoveriesRef.current = {};
+      for (const d of devicesRef.current) {
+        fetchDiscoveryForDevice(d.id);
+      }
+    });
+    return () => {
+      stopPolling();
+      offDiscovery();
+    };
+  }, [applyDevices, fetchDevices, fetchDevicesList, fetchDiscoveryForDevice, showArchived]);
 
   // /devices stays mounted via RouteKeepAlive: refresh immediately whenever the user switches back to it
   useRouteShown(() => {
@@ -498,7 +514,7 @@ node packages/daemon/dist/cli.js install-service`}
                             textTransform: "capitalize",
                           }}
                         >
-                          {tool.replace("_", " ")}
+                          {tool === "workspace" ? "本地项目" : tool.replace("_", " ")}
                         </span>
                         <code
                           style={{

@@ -78,7 +78,7 @@ import { onLiveEvent } from "@/lib/live-events";
 import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
-import { cleanProjectPath, homeDeviceOf, isConcreteDevice, pathWithin, projectPathOn } from "@/lib/ask/devices";
+import { cleanProjectPath, homeDeviceOf, isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
 import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
 import {
   answeredQuestionEntries,
@@ -2438,7 +2438,7 @@ function AskPageContent() {
         if (AGENT_TOOL_ID[modeNow] !== toolId) return;
         const projId = selectedProjectIdRef.current;
         const dev = selectedDeviceRef.current;
-        invalidateApiCache("/api/projects/");
+        invalidateApiCache("/api/projects");
         if (projId) {
           void api
             .getProjectConversations(projId, 0, 50, "desc", dev, SESSION_PICKER_LIST)
@@ -2746,6 +2746,11 @@ function AskPageContent() {
     }
   }, [executionMode, selectedDevice, isCustomModel, selectedModel, isZh]);
 
+  const reloadCapabilitiesRef = useRef<((manual?: boolean) => Promise<void>) | null>(null);
+  useEffect(() => {
+    reloadCapabilitiesRef.current = reloadCapabilities;
+  }, [reloadCapabilities]);
+
   useEffect(() => {
     // 0ms instant sync upon switching executionMode or device
     const imm = getImmediateCapabilities(executionMode, selectedDevice);
@@ -2754,6 +2759,32 @@ function AskPageContent() {
     }
     void reloadCapabilities(false);
   }, [executionMode, selectedDevice, reloadCapabilities]);
+
+  // Real-time refresh when the local daemon finishes initial capability probe or tool/project discovery
+  useEffect(() => {
+    const offCaps = onLiveEvent("device_capabilities", () => {
+      void reloadCapabilitiesRef.current?.(false);
+    });
+    const offDisc = onLiveEvent("device_discovery", () => {
+      invalidateApiCache("/api/projects");
+      if (isRestoringRef.current) return;
+      const modeNow = executionModeRef.current;
+      if (modeNow === "ai") {
+        void api
+          .listProjects()
+          .then((list) => {
+            if (Array.isArray(list) && list.length > 0) setProjects(list);
+          })
+          .catch(() => {});
+      } else if (isCliAgentMode(modeNow)) {
+        void loadProjectsRef.current?.(modeNow, selectedDeviceRef.current);
+      }
+    });
+    return () => {
+      offCaps();
+      offDisc();
+    };
+  }, []);
 
   // Throttled patchLast: mutate ref and notify decoupled streamingTurnStore without triggering top-level AskPage re-render
   const patchLast = useCallback((fn: (turn: Turn) => Turn, immediate = false) => {
@@ -4351,6 +4382,13 @@ function AskPageContent() {
       try {
         let list = (await api.listProjects(toolId, listDev)) || [];
         if (ticket !== projectsReqRef.current) return;
+        // Fresh standalone or newly enabled agent with 0 prior sessions: fall back to discovered
+        // local Git / VS Code / other code projects on this device so the user can pick a directory immediately.
+        if (list.length === 0) {
+          const fallbackAll = (await api.listProjects(undefined, listDev)) || [];
+          if (ticket !== projectsReqRef.current) return;
+          list = fallbackAll.filter((p) => p.tool_id !== "obsidian");
+        }
         const curProjId = selectedProjectIdRef.current;
         // An old conversation's project that is no longer listed still shows by name
         if (isRestoringRef.current && curProjId && !list.some((p) => p.id === curProjId)) {
@@ -4724,14 +4762,30 @@ function AskPageContent() {
   const isCurrentDevOnline = currentDev
     ? (currentDev.online ?? (currentDev.last_heartbeat ? (Date.now() - new Date(currentDev.last_heartbeat).getTime()) < 180_000 : false))
     : true;
+  const onlineDeviceCount = devices.filter((d) => isDeviceOnline(d)).length;
   const prevCurrentDevOnlineRef = useRef<boolean>(isCurrentDevOnline);
+  const prevOnlineDeviceCountRef = useRef<number>(onlineDeviceCount);
   useEffect(() => {
     const wasOnline = prevCurrentDevOnlineRef.current;
+    const prevOnlineCount = prevOnlineDeviceCountRef.current;
     prevCurrentDevOnlineRef.current = isCurrentDevOnline;
-    if (!wasOnline && isCurrentDevOnline) {
+    prevOnlineDeviceCountRef.current = onlineDeviceCount;
+    const flippedOnline = (!wasOnline && isCurrentDevOnline) || (prevOnlineCount === 0 && onlineDeviceCount > 0);
+    if (flippedOnline) {
       refreshQuotasNowRef.current?.();
+      void reloadCapabilitiesRef.current?.(false);
+      if (!isRestoringRef.current && projectsRef.current.length === 0) {
+        const modeNow = executionModeRef.current;
+        if (modeNow === "ai") {
+          void api.listProjects().then((list) => {
+            if (Array.isArray(list) && list.length > 0) setProjects(list);
+          }).catch(() => {});
+        } else if (isCliAgentMode(modeNow)) {
+          void loadProjectsRef.current?.(modeNow, selectedDeviceRef.current);
+        }
+      }
     }
-  }, [isCurrentDevOnline]);
+  }, [isCurrentDevOnline, onlineDeviceCount]);
   let placeholderText = t.ask.placeholderAgent;
   let compactPlaceholderText = isZh ? "向 AI 执事提问..." : "Ask Memento...";
   if (executionMode === "claude") {

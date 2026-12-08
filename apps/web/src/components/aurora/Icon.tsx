@@ -129,6 +129,7 @@ export const TOOL_HUE: Record<string, { h: number; bg: string }> = {
   windsurf:    { h: 170, bg: "#0D9488" },
   vscode:      { h: 210, bg: "#007ACC" },
   hermes:      { h: 200, bg: "#0284C7" },
+  workspace:   { h: 235, bg: "#4F46E5" },
 };
 
 const PLATFORM_ICON_NAME: Record<string, IconName> = {

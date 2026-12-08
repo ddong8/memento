@@ -13,7 +13,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 
 import { officialAgyCli } from "./antigravity.js";
-import { executionEnvironment, findExecutable } from "./exec-env.js";
+import { executionEnvironment, findExecutable, prepareCommand } from "./exec-env.js";
 
 export const LOGIN_AGENTS = ["claude", "codex", "agy"] as const;
 export type LoginAgent = (typeof LOGIN_AGENTS)[number];
@@ -55,9 +55,10 @@ export function parseLoginPrompt(agent: LoginAgent, text: string): { url?: strin
   return url ? { url } : {};
 }
 
-function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeout = 20_000): Promise<{ code: number; out: string }> {
+async function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeout = 20_000): Promise<{ code: number; out: string }> {
+  const resolved = await prepareCommand(file, args);
   return new Promise((resolve) => {
-    execFile(file, args, { env, timeout, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+    execFile(resolved.executable, resolved.args, { env, timeout, windowsHide: true, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === "number" ? Number((err as { code: number }).code) : 1) : 0;
       resolve({ code, out: plainText(`${stdout}\n${stderr}`) });
     }).stdin?.on("error", () => {}).end();
@@ -137,7 +138,12 @@ export class AgentLogins {
       if (!file) return { agent, state: "failed", detail: "缺少 script 命令（util-linux），装上后再试" };
       args = ["-qfec", `${shq(exe)} -p ${shq("reply with: ok")}`, "/dev/null"];
     }
-    const proc = spawn(file, args, { env: { ...env, BROWSER: "/bin/false", NO_COLOR: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+    const resolved = await prepareCommand(file, args);
+    const proc = spawn(resolved.executable, resolved.args, {
+      env: { ...env, BROWSER: "/bin/false", NO_COLOR: "1" },
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
     const s: Session = {
       proc,
       out: "",

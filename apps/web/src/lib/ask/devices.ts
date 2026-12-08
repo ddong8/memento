@@ -8,13 +8,14 @@ export function isDeviceOnline(d: DeviceSummary): boolean {
   return d.online ?? (d.last_heartbeat ? Date.now() - new Date(d.last_heartbeat).getTime() < 180_000 : false);
 }
 
-/** A project folder as typed into the working-directory field. */
+/** A project folder as typed into the working-directory field (preserves Unicode & spaces in Windows/macOS paths). */
 export function cleanProjectPath(raw?: string | null): string {
   const s = (raw || "").trim();
   if (!s) return "";
-  const match = s.match(/((?:[a-zA-Z]:[/\\]|\/)[a-zA-Z0-9_.\-]+(?:[/\\][a-zA-Z0-9_.\-]+)*)/);
-  if (match) return match[1].replace(/[/\\]+$/, "");
-  return s.split(/[\r\n",]/)[0].trim().replace(/[/\\]+$/, "");
+  const stripped = s.replace(/^["'`]+|["'`]+$/g, "").trim();
+  const match = stripped.match(/((?:[a-zA-Z]:[/\\]|\/)[^"'`,\r\n<>|*?:]+)/);
+  if (match) return match[1].trim().replace(/[/\\]+$/, "");
+  return stripped.split(/[\r\n",]/)[0].trim().replace(/[/\\]+$/, "");
 }
 
 export function pathWithin(child: string, root: string): boolean {

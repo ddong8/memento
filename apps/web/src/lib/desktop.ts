@@ -151,6 +151,8 @@ export interface MementoDesktop {
   openExternal?(url: string): Promise<void>;
   openPath?(path: string): Promise<string>;
   showItemInFolder?(path: string): Promise<void>;
+  /** v1.0.192+: native OS folder picker so users can pick any project directory directly. */
+  pickDirectory?(defaultPath?: string): Promise<string | null>;
   readFile?(path: string): Promise<{ content?: string; error?: string }>;
   toMediaUrl?(path: string): string;
   /** v1.0.103+: memento-media:// URLs take ?remote=<server relay URL>, used when the file isn't on this computer. */

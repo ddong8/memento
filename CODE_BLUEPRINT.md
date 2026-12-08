@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e018fbd8` · Updated: `2026-12-07`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4ce5b7b8` · Updated: `2026-12-08`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 5 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `e018fbd8` (2026-12-07): chore(deploy): 更新 filmkit 镜像至 cd06e44bd622（人声区间字幕对齐与标准普通话发声约束）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 113（✅ 113 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-BIG-UNTRACKED`, `R-TIMELINE-RENDERABLE-ROWS`, `R-LATEX-MATH`, `R-TOPBAR-WIN-CLEARANCE`, `F-DELETE`, `R-DELETE-GONE-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`
+- 最近改动 (Latest): `796c7e1c` (2026-12-08): fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 114（✅ 114 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -258,8 +258,8 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 85 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 50 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 86 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 49 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 8 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 5 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `standalone-route.test.ts`, `webview-props.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 2 | `ask-stream.test.ts`, `task-events.test.ts` |
@@ -268,10 +268,10 @@ flowchart TD
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
-- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
-- [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) (6 commits)
+- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (5 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (5 commits)
@@ -292,12 +292,12 @@ npm run build
 
 ## 9. Recent Architectural Evolutions
 
+- `796c7e1c` (2026-12-08): fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191）
 - `e018fbd8` (2026-12-07): chore(deploy): 更新 filmkit 镜像至 cd06e44bd622（人声区间字幕对齐与标准普通话发声约束）
 - `84852ff1` (2026-12-07): fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态
 - `c8a8a47e` (2026-12-07): fix(web): 顶栏改为容器查询自适应并避让 Windows 系统标题栏按钮
 - `d783ac98` (2026-12-07): chore(deploy): filmkit 镜像升级至 96d8e90b4b7a（集成 Gemini Omni 多图原照锁脸）
 - `d3aee547` (2026-12-07): fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题
-- `4aa7bead` (2026-12-07): fix(web): 工作台图片视窗水平垂直居中展示并放宽全屏预览高度
 
 ## 10. Key Environment Variables & Configuration
 
@@ -315,14 +315,14 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 113（✅ 113 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 114（✅ 114 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `796c7e1c` fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191） → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
 - `84852ff1` fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态 → `R-WS-BIG-UNTRACKED`, `R-TIMELINE-RENDERABLE-ROWS`
 - `c8a8a47e` fix(web): 顶栏改为容器查询自适应并避让 Windows 系统标题栏按钮 → `R-LATEX-MATH`, `R-TOPBAR-WIN-CLEARANCE`
-- `d3aee547` fix(web,server): 修复置顶历史会话因列表缓存与并发拉取不即时生效的问题 → `F-DELETE`, `R-DELETE-GONE-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-CONV-PIN-INSTANT`, `S-CONV-LIST`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

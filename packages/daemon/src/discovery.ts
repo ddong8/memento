@@ -40,6 +40,8 @@ export interface DiscoveryEnv {
   platform: NodeJS.Platform;
   appData?: string;
   xdgConfig?: string;
+  /** Whether to scan common Windows drive workspace roots (C:\dev, D:\dev, ...); defaults to true only for the real user home. */
+  scanSystemDrives?: boolean;
 }
 
 const defaultEnv = (): DiscoveryEnv => ({
@@ -135,7 +137,7 @@ export function decodeClaudeDir(dirName: string, exists: (p: string) => boolean 
         name = proj;
       }
     } else {
-      const parts = rest.split("/");
+      const parts = decoded.split("/");
       name = parts[parts.length - 1] ?? raw;
     }
     name = prettify(name);
@@ -174,7 +176,8 @@ async function firstCwd(dir: string): Promise<string | undefined> {
 }
 
 export async function discoverClaudeCode(env = defaultEnv()): Promise<DiscoveredTool | null> {
-  const root = join(env.home, ".claude");
+  const customDir = env.home === homeDir() && process.env.CLAUDE_CONFIG_DIR ? process.env.CLAUDE_CONFIG_DIR : undefined;
+  const root = customDir && existsSync(customDir) ? customDir : join(env.home, ".claude");
   if (!existsSync(root)) return null;
   const projects: DiscoveredProject[] = [];
   const seen = new Set<string>();
@@ -199,8 +202,59 @@ export async function discoverClaudeCode(env = defaultEnv()): Promise<Discovered
   return { id: "claude_code", name: "Claude Code", root, projects };
 }
 
+async function collectRecentJsonlFiles(rootDir: string, limit = 80, maxDepth = 4): Promise<string[]> {
+  const files: { path: string; mtimeMs: number }[] = [];
+  const walk = async (dir: string, depth: number) => {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full, depth + 1);
+      } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+        try {
+          const st = await stat(full);
+          files.push({ path: full, mtimeMs: st.mtimeMs });
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+  };
+  await walk(rootDir, 0);
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return files.slice(0, limit).map((f) => f.path);
+}
+
+async function firstCodexCwd(filePath: string): Promise<string | undefined> {
+  const rl = createInterface({ input: createReadStream(filePath, { encoding: "utf8" }) });
+  let n = 0;
+  try {
+    for await (const line of rl) {
+      if (++n > 15) break;
+      if (!line.includes('"cwd"')) continue;
+      try {
+        const obj = JSON.parse(line) as { cwd?: unknown; payload?: { cwd?: unknown } };
+        const cwd = typeof obj.payload?.cwd === "string" ? obj.payload.cwd : typeof obj.cwd === "string" ? obj.cwd : "";
+        if (cwd) return cwd.replace(/\\/g, "/");
+      } catch {
+        // not JSON
+      }
+    }
+  } finally {
+    rl.close();
+  }
+  return undefined;
+}
+
 export async function discoverCodex(env = defaultEnv()): Promise<DiscoveredTool | null> {
-  const root = join(env.home, ".codex");
+  const customDir = env.home === homeDir() && process.env.CODEX_HOME ? process.env.CODEX_HOME : undefined;
+  const root = customDir && existsSync(customDir) ? customDir : join(env.home, ".codex");
   if (!existsSync(root)) return null;
   const projects: DiscoveredProject[] = [];
   const seen = new Set<string>();
@@ -227,13 +281,21 @@ export async function discoverCodex(env = defaultEnv()): Promise<DiscoveredTool 
       if (Array.isArray(roots)) for (const r of roots) add(String(r));
     }
   } catch {
-    // no global state
+    // no global state (Codex CLI users don't have .codex-global-state.json)
   }
   let sessions = 0;
-  try {
-    sessions = (await readdir(join(root, "sessions"))).length;
-  } catch {
-    // none
+  const sessionsDir = join(root, "sessions");
+  if (existsSync(sessionsDir)) {
+    try {
+      const sessionFiles = await collectRecentJsonlFiles(sessionsDir, 80, 4);
+      sessions = sessionFiles.length;
+      for (const file of sessionFiles) {
+        const cwd = await firstCodexCwd(file);
+        if (cwd) add(cwd);
+      }
+    } catch {
+      // none
+    }
   }
   return { id: "codex", name: "OpenAI Codex", root, projects, metadata: { total_sessions: sessions } };
 }
@@ -276,7 +338,10 @@ export async function extractVscWorkspaces(globalStorage: string, platform: Node
   try {
     const content = (await readFile(join(globalStorage, "state.vscdb"))).toString("utf8");
     for (const m of content.matchAll(/"folderUri"\s*:\s*"([^"]+)"/g)) if (m[1]) add(m[1]);
-    for (const m of content.matchAll(/file:\/\/\/[a-zA-Z0-9_%/.-]+/g)) add(m[0]);
+    for (const m of content.matchAll(/file:\/\/\/[^"'`<>\r\n\x00-\x1f\\]+/g)) {
+      const candidate = m[0].replace(/[\]},);]+$/, "");
+      if (candidate.length > 8) add(candidate);
+    }
   } catch {
     // no state db
   }
@@ -489,6 +554,125 @@ export async function discoverKiroCli(env = defaultEnv()): Promise<DiscoveredToo
   return { id: "kiro", name: "Kiro", root: dirname(dbPath), projects };
 }
 
+export async function discoverVsCode(env = defaultEnv()): Promise<DiscoveredTool | null> {
+  const settings = appSettingsDir(env, "Code");
+  const storage = settings ? join(settings, "User", "globalStorage") : undefined;
+  if (!storage || !existsSync(storage)) return null;
+  const projects: DiscoveredProject[] = [];
+  const seen = new Set<string>();
+  for (const rawPath of await extractVscWorkspaces(storage, env.platform)) {
+    const cleaned = cleanPath(rawPath, env.platform);
+    if (!cleaned || !isVolumeMounted(cleaned, env.platform) || seen.has(cleaned)) continue;
+    const projName = basename(cleaned);
+    if (isInvalidProjectName(projName)) continue;
+    seen.add(cleaned);
+    projects.push({ name: projName, path: cleaned });
+  }
+  if (projects.length === 0) return null;
+  return { id: "vscode", name: "VS Code", root: dirname(storage), projects };
+}
+
+/** Local Git repositories in standard home & Windows drive workspace directories, so new installs still show projects. */
+export async function discoverLocalWorkspace(env = defaultEnv()): Promise<DiscoveredTool | null> {
+  const homeRoots = [
+    join(env.home, "dev"),
+    join(env.home, "Desktop", "dev"),
+    join(env.home, "Desktop"),
+    join(env.home, "Documents"),
+    join(env.home, "WorkBuddy"),
+    join(env.home, "projects"),
+    join(env.home, "workspace"),
+    join(env.home, "code"),
+    join(env.home, "repos"),
+    join(env.home, "src"),
+  ];
+  const scanSystemDrives = env.scanSystemDrives ?? env.home === homeDir();
+  const winDriveRoots =
+    env.platform === "win32" && scanSystemDrives
+      ? [
+          "C:\\dev",
+          "C:\\projects",
+          "C:\\workspace",
+          "C:\\code",
+          "C:\\repos",
+          "D:\\dev",
+          "D:\\projects",
+          "D:\\workspace",
+          "D:\\code",
+          "D:\\repos",
+          "E:\\dev",
+          "E:\\projects",
+          "E:\\workspace",
+          "E:\\code",
+          "E:\\repos",
+        ]
+      : [];
+  const searchBases = [...new Set([...homeRoots, ...winDriveRoots])].filter((dir) => existsSync(dir));
+  if (searchBases.length === 0) return null;
+
+  const MAX_REPOS = 80;
+  const projects: DiscoveredProject[] = [];
+  const seen = new Set<string>();
+
+  const checkDir = async (dirPath: string, depth: number): Promise<void> => {
+    if (depth > 2 || projects.length >= MAX_REPOS) return;
+    const key = env.platform === "win32" ? dirPath.toLowerCase() : dirPath;
+    if (seen.has(key)) return;
+    const name = basename(dirPath);
+    const lower = name.toLowerCase();
+    if (
+      !name ||
+      name.startsWith(".") ||
+      lower === "node_modules" ||
+      lower === "venv" ||
+      lower === "appdata" ||
+      lower === "$recycle.bin" ||
+      lower.includes("worktree")
+    ) {
+      return;
+    }
+    if (existsSync(join(dirPath, ".git"))) {
+      seen.add(key);
+      if (!isInvalidProjectName(name)) {
+        projects.push({ name, path: cleanPath(dirPath, env.platform) });
+      }
+      return;
+    }
+    if (depth === 2) return;
+    let entries;
+    try {
+      entries = await readdir(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (projects.length >= MAX_REPOS) break;
+      if (entry.isDirectory()) {
+        await checkDir(join(dirPath, entry.name), depth + 1);
+      }
+    }
+  };
+
+  for (const base of searchBases) {
+    if (projects.length >= MAX_REPOS) break;
+    let entries;
+    try {
+      entries = await readdir(base, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (projects.length >= MAX_REPOS) break;
+      if (entry.isDirectory()) {
+        await checkDir(join(base, entry.name), 1);
+      }
+    }
+  }
+
+  if (projects.length === 0) return null;
+  return { id: "workspace", name: "本地项目", root: searchBases[0]!, projects };
+}
+
 /** Every supported tool installed on this machine, by id. */
 export async function discoverAll(env = defaultEnv()): Promise<Record<string, DiscoveredTool>> {
   const found = await Promise.all([
@@ -502,8 +686,10 @@ export async function discoverAll(env = defaultEnv()): Promise<Record<string, Di
     discoverOpenCode(env),
     discoverKiroCli(env),
     discoverWindsurf(env),
+    discoverVsCode(env),
     discoverCline(env),
     discoverObsidian(env),
+    discoverLocalWorkspace(env),
   ]);
   return Object.fromEntries(found.filter((t): t is DiscoveredTool => t !== null).map((t) => [t.id, t]));
 }

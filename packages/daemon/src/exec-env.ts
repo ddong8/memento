@@ -1,5 +1,5 @@
 import { execFile, type ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 
@@ -72,7 +72,198 @@ function loginShellPath(): Promise<string | undefined> {
   });
 }
 
+const ENV_CACHE_TTL_MS = 2 * 60_000;
 let cachedEnv: NodeJS.ProcessEnv | undefined;
+let cachedEnvAt = 0;
+
+/** Drop the cached execution environment so newly installed tools/wrappers on PATH are found immediately. */
+export function resetExecutionEnvironmentCache(): void {
+  cachedEnv = undefined;
+  cachedEnvAt = 0;
+}
+
+/** Expand Windows `%VAR%` placeholders using `env` (case-insensitive key lookup). */
+function expandWinEnvVars(raw: string, env: NodeJS.ProcessEnv): string {
+  return raw.replace(/%([^%]+)%/g, (full, key: string) => {
+    const found = Object.entries(env).find(([k]) => k.toLowerCase() === key.toLowerCase())?.[1];
+    return found ?? full;
+  });
+}
+
+/** Parse `reg query ... /v Path` output into individual directory entries, expanding `%VAR%` placeholders. */
+export function parseWindowsRegistryPath(stdout: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const dirs: string[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+)$/i.exec(line);
+    if (!match?.[1]) continue;
+    for (const entry of match[1].trim().split(";")) {
+      const expanded = expandWinEnvVars(entry.trim(), env).replace(/^"+|"+$/g, "").trim();
+      if (expanded) dirs.push(expanded);
+    }
+  }
+  return dirs;
+}
+
+function queryWindowsRegistryPath(env: NodeJS.ProcessEnv): Promise<string[]> {
+  const keys = [
+    "HKCU\\Environment",
+    "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+  ];
+  return Promise.all(
+    keys.map(
+      (regKey) =>
+        new Promise<string[]>((resolve) => {
+          execFile(
+            "reg",
+            ["query", regKey, "/v", "Path"],
+            { timeout: 1500, windowsHide: true, maxBuffer: 512 * 1024 },
+            (err, stdout) => resolve(err ? [] : parseWindowsRegistryPath(String(stdout || ""), env)),
+          );
+        }),
+    ),
+  ).then((lists) => lists.flat());
+}
+
+/** Parse custom `prefix=...` from an `.npmrc` file (common on Windows when global npm packages are moved off C:). */
+function readNpmrcPrefix(
+  home: string,
+  env: NodeJS.ProcessEnv,
+  readFileText: (p: string) => string | undefined,
+): string | undefined {
+  const text = readFileText(`${home}\\.npmrc`);
+  if (!text) return undefined;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const match = /^prefix\s*=\s*(.+)$/i.exec(line);
+    if (!match?.[1]) continue;
+    let val = match[1].trim().replace(/^["']|["']$/g, "").trim();
+    if (!val) continue;
+    val = expandWinEnvVars(val, env);
+    if (val.startsWith("~/") || val.startsWith("~\\")) val = `${home}\\${val.slice(2)}`;
+    return val.replace(/\//g, "\\").replace(/\\+$/, "");
+  }
+  return undefined;
+}
+
+/** Candidate Windows binary directories where agent CLIs (npm/pnpm/yarn/bun/volta/scoop/nvm/fnm/IDEs) install. */
+export function windowsExtraPathDirs(
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+  deps?: {
+    isDir?: (p: string) => boolean;
+    readdir?: (p: string) => string[];
+    readFileText?: (p: string) => string | undefined;
+  },
+): string[] {
+  const checkDir = deps?.isDir ?? isDir;
+  const listDir =
+    deps?.readdir ??
+    ((p: string) => {
+      try {
+        return readdirSync(p);
+      } catch {
+        return [];
+      }
+    });
+  const readText =
+    deps?.readFileText ??
+    ((p: string) => {
+      try {
+        return readFileSync(p, "utf8");
+      } catch {
+        return undefined;
+      }
+    });
+
+  const localAppData = env.LOCALAPPDATA || `${home}\\AppData\\Local`;
+  const appData = env.APPDATA || `${home}\\AppData\\Roaming`;
+  const programFiles = env.ProgramFiles || env.PROGRAMFILES || "C:\\Program Files";
+  const programFilesX86 = env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+
+  const candidates: string[] = [
+    `${appData}\\npm`,
+    ...(env.PNPM_HOME ? [env.PNPM_HOME] : []),
+    `${localAppData}\\pnpm`,
+    `${localAppData}\\Yarn\\bin`,
+    `${home}\\.yarn\\bin`,
+    `${home}\\.bun\\bin`,
+    ...(env.VOLTA_HOME ? [`${env.VOLTA_HOME}\\bin`] : []),
+    `${localAppData}\\Volta\\bin`,
+    `${home}\\.volta\\bin`,
+    ...(env.SCOOP ? [`${env.SCOOP}\\shims`] : []),
+    `${home}\\scoop\\shims`,
+    ...(env.ChocolateyInstall ? [`${env.ChocolateyInstall}\\bin`] : []),
+    "C:\\ProgramData\\chocolatey\\bin",
+    ...(env.NVM_SYMLINK ? [env.NVM_SYMLINK] : []),
+    "C:\\nvm4w\\nodejs",
+    `${programFiles}\\nodejs`,
+    `${programFilesX86}\\nodejs`,
+    `${localAppData}\\Programs\\node`,
+    `${home}\\.local\\bin`,
+    `${home}\\.claude\\local`,
+    `${home}\\.claude\\local\\node_modules\\.bin`,
+    `${localAppData}\\agy\\bin`,
+    `${localAppData}\\workbuddy\\bin`,
+    `${localAppData}\\Programs\\Antigravity\\bin`,
+    `${localAppData}\\Programs\\Antigravity`,
+    `${programFiles}\\Antigravity\\bin`,
+    `${localAppData}\\Programs\\WorkBuddy`,
+    `${localAppData}\\Programs\\cursor\\resources\\app\\bin`,
+    `${localAppData}\\cursor-agent`,
+    `${home}\\.cursor\\bin`,
+    `${home}\\.opencode\\bin`,
+    `${home}\\.kiro\\bin`,
+    `${localAppData}\\Programs`,
+    `${home}\\.gemini\\antigravity\\bin`,
+    `${home}\\.antigravity\\bin`,
+    `${home}\\.workbuddy\\bin`,
+    `${home}\\.cargo\\bin`,
+    `${home}\\go\\bin`,
+    `${localAppData}\\fnm_multishells\\current\\bin`,
+  ];
+
+  const npmPrefix = readNpmrcPrefix(home, env, readText);
+  if (npmPrefix) {
+    candidates.unshift(npmPrefix, `${npmPrefix}\\bin`);
+  }
+
+  // nvm-windows & fnm versioned Node installs (global npm binaries sit right beside node.exe)
+  for (const nvmRoot of [env.NVM_HOME, `${appData}\\nvm`].filter((d): d is string => Boolean(d))) {
+    for (const entry of listDir(nvmRoot)) {
+      candidates.push(`${nvmRoot}\\${entry}`);
+    }
+  }
+  for (const fnmRoot of [`${appData}\\fnm\\node-versions`, `${localAppData}\\fnm\\node-versions`]) {
+    for (const entry of listDir(fnmRoot)) {
+      candidates.push(`${fnmRoot}\\${entry}\\installation`);
+    }
+  }
+  for (const entry of listDir(`${localAppData}\\fnm_multishells`)) {
+    if (entry !== "current") candidates.push(`${localAppData}\\fnm_multishells\\${entry}`);
+  }
+
+  // Claude Code VS Code extension bundles its native binary under ~/.vscode/extensions/anthropic.claude-code-*
+  for (const ext of listDir(`${home}\\.vscode\\extensions`)) {
+    if (ext.toLowerCase().startsWith("anthropic.claude-code-")) {
+      candidates.push(`${home}\\.vscode\\extensions\\${ext}\\resources\\native-binary`);
+    }
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const dir of candidates) {
+    const clean = dir.trim().replace(/\\+$/, "");
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    if (checkDir(clean)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
 
 /**
  * The environment agent tasks run in. A daemon started by launchd or a desktop
@@ -90,8 +281,8 @@ export function utf8Locale(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): N
   return { LANG: platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" };
 }
 
-export async function executionEnvironment(): Promise<NodeJS.ProcessEnv> {
-  if (cachedEnv) return { ...cachedEnv };
+export async function executionEnvironment(options?: { refresh?: boolean }): Promise<NodeJS.ProcessEnv> {
+  if (!options?.refresh && cachedEnv && Date.now() - cachedEnvAt < ENV_CACHE_TTL_MS) return { ...cachedEnv };
   const env: NodeJS.ProcessEnv = { ...process.env, PYTHONUNBUFFERED: "1" };
   // Dispatched tasks mustn't look like subagents of a dead Antigravity conversation.
   for (const k of ["ANTIGRAVITY_SOURCE_METADATA", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_TRAJECTORY_ID"]) {
@@ -122,8 +313,15 @@ export async function executionEnvironment(): Promise<NodeJS.ProcessEnv> {
       "/usr/local/bin",
       "/usr/local/sbin",
       `${home}/.local/bin`,
+      `${home}/.claude/local`,
+      `${home}/.claude/local/node_modules/.bin`,
       `${home}/.cargo/bin`,
       `${home}/go/bin`,
+      `${home}/.bun/bin`,
+      `${home}/.opencode/bin`,
+      `${home}/.cursor/bin`,
+      `${home}/.kiro/bin`,
+      ...(process.platform === "darwin" ? [`${home}/Library/pnpm`] : [`${home}/.local/share/pnpm`]),
       `${home}/.npm-global/bin`,
       `${home}/.volta/bin`,
       `${home}/.fnm/current/bin`,
@@ -146,34 +344,22 @@ export async function executionEnvironment(): Promise<NodeJS.ProcessEnv> {
     if (wbNode && !parts.includes(posix.dirname(wbNode))) parts.push(posix.dirname(wbNode));
     env.PATH = parts.join(":");
   } else if (process.platform === "win32") {
-    const extra = [
-      `${home}\\AppData\\Roaming\\npm`,
-      "C:\\Program Files\\nodejs",
-      "C:\\Program Files (x86)\\nodejs",
-      `${home}\\AppData\\Local\\Programs\\node`,
-      `${home}\\AppData\\Local\\agy\\bin`,
-      `${home}\\AppData\\Local\\workbuddy\\bin`,
-      `${home}\\AppData\\Local\\Programs\\Antigravity`,
-      `${home}\\AppData\\Local\\Programs\\WorkBuddy`,
-      `${home}\\AppData\\Local\\Programs`,
-      `${home}\\.gemini\\antigravity\\bin`,
-      `${home}\\.antigravity\\bin`,
-      `${home}\\.workbuddy\\bin`,
-      `${home}\\.cargo\\bin`,
-      `${home}\\go\\bin`,
-      `${home}\\.local\\bin`,
-      `${home}\\AppData\\Local\\fnm_multishells\\current\\bin`,
-    ];
     const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "Path";
-    const parts = (env[key] ?? "").split(";");
-    for (const d of extra) if (!parts.some((p) => p.toLowerCase() === d.toLowerCase()) && isDir(d)) parts.unshift(d);
+    const parts = (env[key] ?? "").split(";").map((s) => s.trim()).filter(Boolean);
+    const hasPart = (d: string) => parts.some((p) => p.toLowerCase() === d.toLowerCase());
+    // GUI-launched Electron apps inherit a stale login-session PATH; merge fresh User/System Registry Path first.
+    const regDirs = await queryWindowsRegistryPath(env);
+    for (const d of regDirs) if (!hasPart(d) && isDir(d)) parts.push(d);
+    const extra = windowsExtraPathDirs(home, env);
+    for (const d of extra) if (!hasPart(d)) parts.unshift(d);
     // Last resort for `node` (e.g. the WorkBuddy runner): the runtime WorkBuddy installs for its own CLI.
     const wbNode = workbuddyBundledNode(home);
     const wbNodeDir = wbNode ? win32.dirname(wbNode) : undefined;
-    if (wbNodeDir && !parts.some((p) => p.toLowerCase() === wbNodeDir.toLowerCase())) parts.push(wbNodeDir);
+    if (wbNodeDir && !hasPart(wbNodeDir)) parts.push(wbNodeDir);
     env[key] = parts.join(";");
   }
   cachedEnv = env;
+  cachedEnvAt = Date.now();
   return { ...env };
 }
 
@@ -182,11 +368,20 @@ export async function findExecutable(
   names: string[],
   env?: NodeJS.ProcessEnv,
   skip?: (file: string) => boolean,
+  extraDirs?: string[],
 ): Promise<string | undefined> {
   const e = env ?? (await executionEnvironment());
   const isWin = process.platform === "win32";
   const pathKey = Object.keys(e).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-  const dirs = (e[pathKey] ?? "").split(isWin ? ";" : ":").filter(Boolean);
+  const rawDirs = [...(extraDirs ?? []), ...(e[pathKey] ?? "").split(isWin ? ";" : ":")].filter(Boolean);
+  const dirs: string[] = [];
+  const seenDirs = new Set<string>();
+  for (const d of rawDirs) {
+    const key = isWin ? d.toLowerCase() : d;
+    if (seenDirs.has(key)) continue;
+    seenDirs.add(key);
+    dirs.push(d);
+  }
   const exts = isWin ? [".exe", ".cmd", ".bat", ".ps1", ""] : [""];
   const sep = isWin ? "\\" : "/";
   for (const name of names) {

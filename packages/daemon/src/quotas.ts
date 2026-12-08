@@ -10,8 +10,8 @@ import { type AgyModel, listAgyModels } from "./agy-models.js";
 import { type AntigravityLanguageServer, findAntigravityLanguageServer, officialAgyCli } from "./antigravity.js";
 import { homeDir } from "./config.js";
 import { clearModelLimit, defaultModel, limitedModels, modelFamily, noteModelLimit, type LimitAgent, type LimitedModel } from "./model-limits.js";
-import { executionEnvironment, findExecutable } from "./exec-env.js";
-import { discoverWorkbuddyGateway, isWorkbuddyInstalled } from "./workbuddy.js";
+import { executionEnvironment, findExecutable, prepareCommand } from "./exec-env.js";
+import { discoverWorkbuddyGateway, isWorkbuddyInstalled, workbuddyAuthDir, workbuddyGatewayLoginSaved } from "./workbuddy.js";
 import { workbuddyProductModels } from "./workbuddy-models.js";
 
 export interface QuotaModelItem {
@@ -58,9 +58,11 @@ export interface DeviceQuotasReport {
   };
 }
 
-function run(cmd: string, args: string[], timeout = 6000): Promise<{ code: number; stdout: string }> {
+async function run(cmd: string, args: string[], timeout = 6000, env?: NodeJS.ProcessEnv): Promise<{ code: number; stdout: string }> {
+  const execEnv = env ?? (await executionEnvironment());
+  const resolved = await prepareCommand(cmd, args);
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) =>
+    execFile(resolved.executable, resolved.args, { env: execEnv, timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) =>
       resolve({ code: err ? 1 : 0, stdout: String(stdout || "") }),
     );
   });
@@ -853,7 +855,12 @@ const CLAUDE_MODEL_ALIASES: Array<{ label: string; model_id: string }> = [
 /** Probe Claude Code for active subscription & account info with real usage utilization. */
 export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaInfo> {
   try {
-    const cJsonPath = join(home, ".claude.json");
+    const own = home === homeDir();
+    const claudeDir = (own && process.env.CLAUDE_CONFIG_DIR) || join(home, ".claude");
+    const cJsonCandidates = own && process.env.CLAUDE_CONFIG_DIR
+      ? [join(claudeDir, ".claude.json"), join(home, ".claude.json")]
+      : [join(home, ".claude.json")];
+    const cJsonPath = cJsonCandidates.find((p) => existsSync(p)) ?? join(home, ".claude.json");
     let d: Record<string, any> = {};
     if (existsSync(cJsonPath)) {
       try {
@@ -861,7 +868,7 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
       } catch {}
     }
 
-    const sJsonPath = join(home, ".claude", "settings.json");
+    const sJsonPath = join(claudeDir, "settings.json");
     let sJson: Record<string, any> = {};
     if (existsSync(sJsonPath)) {
       try {
@@ -870,7 +877,6 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
     }
 
     const oauth = d.oauthAccount || {};
-    const own = home === homeDir();
     const login = own ? await getClaudeLogin() : {};
     const token = login.token;
     const account: string | undefined = oauth.accountUuid || undefined;
@@ -1183,14 +1189,16 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now = Date.now()):
   // Tests don't start the real Codex
   const exe = process.env.MEMENTO_CODEX_BIN || (process.env.VITEST ? undefined : await findExecutable(["codex", "codex-cli"]).catch(() => undefined));
   if (!exe) return undefined;
+  const execEnv = await executionEnvironment();
+  const resolved = await prepareCommand(exe, ["app-server"]);
   const value = await new Promise<CodexRateLimits | undefined>((resolve) => {
-    // npm installs Codex on Windows as codex.cmd, which only a shell starts; the path may have spaces
-    const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(exe);
     let child: ReturnType<typeof spawn>;
     try {
-      child = viaShell
-        ? spawn(`"${exe}" app-server`, { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, shell: true })
-        : spawn(exe, ["app-server"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+      child = spawn(resolved.executable, resolved.args, {
+        env: execEnv,
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+      });
     } catch {
       resolve(undefined);
       return;
@@ -1243,7 +1251,9 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now = Date.now()):
 /** Probe OpenAI Codex for active subscription & account info. */
 export async function probeCodexQuota(home = homeDir()): Promise<ToolQuotaInfo> {
   try {
-    const authPath = join(home, ".codex", "auth.json");
+    const own = home === homeDir();
+    const codexDir = (own && process.env.CODEX_HOME) || join(home, ".codex");
+    const authPath = join(codexDir, "auth.json");
     if (existsSync(authPath)) {
       const raw = await readFile(authPath, "utf8");
       const d = JSON.parse(raw);
@@ -1287,7 +1297,7 @@ export async function probeCodexQuota(home = homeDir()): Promise<ToolQuotaInfo> 
       const planDisplay = planType.charAt(0).toUpperCase() + planType.slice(1);
 
       // 从真实 models_cache.json 提取模型清单
-      const modelsCachePath = join(home, ".codex", "models_cache.json");
+      const modelsCachePath = join(codexDir, "models_cache.json");
       const models: QuotaModelItem[] = [];
       const modelStatus = hasApiKey
         ? "API Key 按量计费"
@@ -1390,8 +1400,12 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
     let editionType = "free";
     let isPro = false;
 
-    const snapPath = join(home, ".workbuddy", "storage", "skeleton", "account-snapshot.json");
-    if (existsSync(snapPath)) {
+    const snapCandidates = [
+      join(home, ".workbuddy", "storage", "skeleton", "account-snapshot.json"),
+      join(home, ".codebuddy", "storage", "skeleton", "account-snapshot.json"),
+    ];
+    const snapPath = snapCandidates.find((p) => existsSync(p));
+    if (snapPath) {
       try {
         const snap = JSON.parse(await readFile(snapPath, "utf8"));
         const primary = snap?.primary || {};
@@ -1403,9 +1417,14 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
     }
 
     const gateway = await discoverWorkbuddyGateway(home);
+    const hasAuthInfo =
+      (await workbuddyGatewayLoginSaved(home)) ||
+      existsSync(join(workbuddyAuthDir(home), "workbuddy-desktop.info"));
     const models: QuotaModelItem[] = [];
-    const modelsConfigPath = join(home, ".workbuddy", "models.json");
-    if (existsSync(modelsConfigPath)) {
+    const modelsConfigPath = [join(home, ".workbuddy", "models.json"), join(home, ".codebuddy", "models.json")].find((p) =>
+      existsSync(p),
+    );
+    if (modelsConfigPath) {
       try {
         const parsed = JSON.parse(await readFile(modelsConfigPath, "utf8"));
         const list = Array.isArray(parsed) ? parsed : (parsed?.models || []);
@@ -1439,7 +1458,7 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
       models.push({ label: m.name, model_id: m.id, remaining_fraction: null, remaining_percent: null, status_text: defaultModelStatus });
     }
 
-    if (!gateway && !uid && !nickname) {
+    if (!gateway && !uid && !nickname && !hasAuthInfo) {
       return {
         tool: "workbuddy",
         name: "WorkBuddy",
@@ -1452,7 +1471,7 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
       tool: "workbuddy",
       name: "WorkBuddy",
       available: true,
-      logged_in: Boolean(uid || nickname || gateway),
+      logged_in: Boolean(uid || nickname || gateway || hasAuthInfo),
       account_name: nickname || "WorkBuddy 用户",
       account_email: uid ? `UID: ${uid.slice(0, 8)}...` : "",
       plan_name: isPro ? "WorkBuddy Pro" : "WorkBuddy 个人版",
@@ -1461,7 +1480,11 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
       quota_desc: gateway
         ? "WorkBuddy 本地网关直连 (无远程配额限制)"
         : (isPro ? "WorkBuddy Pro 尊享配额通道" : "WorkBuddy 个人版 (免费动态调用)"),
-      probe_source: gateway ? "本地网关 ACP 守护进程" : "~/.workbuddy/account-snapshot.json",
+      probe_source: gateway
+        ? "本地网关 ACP 守护进程"
+        : snapPath
+          ? "~/.workbuddy/account-snapshot.json"
+          : "WorkBuddy 本地登录凭据",
       remaining_percent: null,
       reset_time: null,
       models,

@@ -175,6 +175,9 @@ async function bootEmbeddedAndLoad(): Promise<void> {
     if (config.token && daemon.mode !== "running" && daemon.mode !== "external") {
       await daemon.start(config.serverUrl);
       refreshTray();
+    } else if (!config.token) {
+      daemon.setNoToken();
+      refreshTray();
     }
     void mobileConnect.startIfEnabled(res.url).catch(() => {});
     await loadApp();
@@ -265,7 +268,14 @@ let adoptingWebLogin: Promise<void> | null = null;
 /** After a sign-in in the window, give the daemon the user's collector token and start it against the current server. */
 async function adoptWebLogin(directCollectorToken?: string): Promise<void> {
   const provided = directCollectorToken?.trim() || "";
-  if (!provided && config.token) return;
+  if (!provided && config.token) {
+    if (daemon.mode !== "running" && daemon.mode !== "starting" && daemon.mode !== "external") {
+      daemon.log(`Resuming daemon on ${config.serverUrl} with saved token`);
+      await daemon.start(config.serverUrl);
+      refreshTray();
+    }
+    return;
+  }
   if (provided && config.token === provided && (daemon.mode === "running" || daemon.mode === "starting" || daemon.mode === "external")) {
     return;
   }
@@ -295,8 +305,8 @@ async function adoptWebLogin(directCollectorToken?: string): Promise<void> {
         await daemon.start(config.serverUrl);
       }
       refreshTray();
-    } catch {
-      // try again on the next navigation
+    } catch (err) {
+      daemon.log(`adoptWebLogin deferred (${err instanceof Error ? err.message : String(err)}); will retry on next navigation`);
     }
   })().finally(() => {
     adoptingWebLogin = null;
@@ -1770,6 +1780,18 @@ function setupIpc(): void {
     const path = typeof action === "string" ? paths[action] : undefined;
     if (!path) throw new Error("unknown action");
     return daemon.call("POST", path);
+  });
+  handle("dialog:pick-directory", async (e, rawDefaultPath: unknown) => {
+    const owner = BrowserWindow.fromWebContents(e.sender) ?? win ?? undefined;
+    const candidate = typeof rawDefaultPath === "string" ? rawDefaultPath.trim() : "";
+    const defaultPath = candidate && existsSync(candidate) ? candidate : undefined;
+    const opts: Electron.OpenDialogOptions = {
+      title: "选择项目目录",
+      ...(defaultPath ? { defaultPath } : {}),
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const res = owner ? await dialog.showOpenDialog(owner, opts) : await dialog.showOpenDialog(opts);
+    return res.canceled || !res.filePaths[0] ? null : res.filePaths[0];
   });
   handle("app:info", () => ({
     version: app.getVersion(),

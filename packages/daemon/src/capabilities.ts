@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { listAgyModels, type AgyModel } from "./agy-models.js";
 import { antigravityExecutable, findAntigravityLanguageServer, officialAgyCli, type AntigravityLanguageServer } from "./antigravity.js";
 import { homeDir } from "./config.js";
-import { executionEnvironment, findExecutable, findPython } from "./exec-env.js";
+import { executionEnvironment, findExecutable, findPython, resetExecutionEnvironmentCache } from "./exec-env.js";
 import { ensureWorkbuddyCliInstalled, isWorkbuddyInstalled } from "./workbuddy.js";
 import { workbuddyProductModels } from "./workbuddy-models.js";
 
@@ -700,9 +700,24 @@ export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Rec
     findExecutable(["pnpm"]),
   ]);
 
-  const devDirs = ["Desktop/dev", "dev", "projects", "code", "workspace", "src"]
-    .map((sub) => join(home, sub))
-    .filter((dir) => existsSync(dir));
+  const candidateDirs = [
+    ...["Desktop/dev", "dev", "projects", "code", "workspace", "src", "WorkBuddy", "Desktop", "Documents"].map((sub) => join(home, sub)),
+    ...(os.platform() === "win32"
+      ? [
+          "C:\\dev",
+          "C:\\projects",
+          "C:\\workspace",
+          "C:\\code",
+          "D:\\dev",
+          "D:\\projects",
+          "D:\\workspace",
+          "D:\\code",
+          "E:\\dev",
+          "E:\\projects",
+        ]
+      : []),
+  ];
+  const devDirs = [...new Set(candidateDirs)].filter((dir) => existsSync(dir));
 
   let username = "";
   try {
@@ -753,24 +768,36 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
   if (!options?.force && cachedCapabilities && cachedCapabilities.home === home && cachedCapabilities.expiresAt > now) {
     return cachedCapabilities.caps;
   }
+  if (options?.force) {
+    resetExecutionEnvironmentCache();
+  }
+  // Prepare WorkBuddy CLI wrappers BEFORE executionEnvironment() populates PATH cache, so newly created
+  // ~/.workbuddy/bin and %LOCALAPPDATA%\workbuddy\bin directories are never missed on first boot.
+  const workbuddyInstalled = isWorkbuddyInstalled(home);
+  if (workbuddyInstalled) {
+    await ensureWorkbuddyCliInstalled(home);
+  }
+  const env = await executionEnvironment({ refresh: Boolean(options?.force) });
   const caps: Capabilities = {};
-  const claude = await findExecutable(["claude", "claude-code"]);
+  const claude = await findExecutable(["claude", "claude-code"], env);
   if (claude) {
     const info = await claudeCapabilities(claude, home);
     caps.claude = info;
     caps.claude_code = info;
   }
-  const codex = await findExecutable(["codex", "codex-cli"]);
+  const codex = await findExecutable(["codex", "codex-cli"], env);
   if (codex) caps.codex = await codexCapabilities(codex, home);
   const agy = await antigravityExecutable(home);
   if (agy) {
     caps.antigravity = await antigravityCapabilities(agy, home);
   }
-  if (isWorkbuddyInstalled(home)) {
-    await ensureWorkbuddyCliInstalled(home);
-  }
-  const wb = await findExecutable(["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"]);
-  if (wb && isWorkbuddyInstalled(home)) {
+  const wbExtraDirs = [
+    join(home, ".workbuddy", "bin"),
+    join(home, "AppData", "Local", "workbuddy", "bin"),
+    join(home, ".local", "bin"),
+  ];
+  const wb = await findExecutable(["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"], env, undefined, wbExtraDirs);
+  if (wb && workbuddyInstalled) {
     caps.workbuddy = await workbuddyCapabilities(wb, home);
   }
   // Agent Client Protocol agents (built-in OpenCode/Gemini/Cursor/Kiro/Copilot + user custom_acp_agents from collector.json).
@@ -781,7 +808,7 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
   } catch {
     customAcp = allAcpAgents();
   }
-  const acpFound = await Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins)] as const));
+  const acpFound = await Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins, env)] as const));
   for (const [a, path] of acpFound) {
     if (!path) continue;
     const cached = readCachedAcpModels(a.id, home);

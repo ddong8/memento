@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
   openPath: (path: string) => ipcRenderer.invoke("shell:open-path", path),
   showItemInFolder: (path: string) => ipcRenderer.invoke("shell:show-item-in-folder", path),
+  pickDirectory: (defaultPath?: string) => ipcRenderer.invoke("dialog:pick-directory", defaultPath),
   readFile: (path: string) => ipcRenderer.invoke("fs:read-file", path),
   fetchText: (url: string) => ipcRenderer.invoke("net:fetch-text", url),
   // Each segment encoded, so "#" and "?" in a file name stay part of it

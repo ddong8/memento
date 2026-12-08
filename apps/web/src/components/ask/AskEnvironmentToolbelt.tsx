@@ -1,8 +1,9 @@
 "use client";
 
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import { useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { Icon } from "@/components/aurora/Icon";
+import { desktop } from "@/lib/desktop";
 import type { AgentCapabilities, AgentQuotasResponse, AskConversationSummary, DeviceSummary, ProjectSummary } from "@/lib/api-client";
 import { isCliAgentMode } from "@/lib/ask/agent-modes";
 import { FALLBACK_AGENT_MODELS, resolveSafeProjectName } from "@/lib/ask/cache";
@@ -68,7 +69,43 @@ export interface AskEnvironmentToolbeltProps {
   worktreeMode: boolean;
 }
 
+const noopSubscribe = () => () => {};
+const readCanPickDir = () => Boolean(desktop()?.pickDirectory);
+const readServerCanPickDir = () => false;
+
 export function AskEnvironmentToolbelt({ activeConversation, capabilities, codeDevice, configLocked, configLockedRef, conversations, cwd, devices, executionMode, folderDev, handleCodeDeviceChange, handleDeviceChange, handleSelectProject, handleSelectSession, isCurrentDevOnline, isCustomModel, isRefreshingCaps, isZh, loadingSessions, permissionMode, persistCurrentConfig, projects, quotasData, reloadCapabilities, selectedDevice, selectedEffort, selectedModel, selectedProjectId, selectedProjectIdRef, selectedProjectTitle, selectedSessionId, sessions, sessionsReqRef, setCwd, setIsCustomModel, setPermissionMode, setSelectedEffort, setSelectedModel, setSelectedProjectId, setSelectedSessionId, setSessions, setShowCwd, setWorktreeMode, showCwd, t, takeOverCascade, worktreeMode }: AskEnvironmentToolbeltProps) {
+  const canPickDir = useSyncExternalStore(noopSubscribe, readCanPickDir, readServerCanPickDir);
+
+  const handlePickDirectory = async () => {
+    if (configLocked) return;
+    const picker = desktop()?.pickDirectory;
+    if (!picker) {
+      setShowCwd(true);
+      return;
+    }
+    try {
+      const picked = await picker(cwd.trim() || undefined);
+      setShowCwd(true);
+      if (!picked) return;
+      takeOverCascade();
+      setCwd(picked);
+      const proj = projects.find((p) => p.id === selectedProjectId);
+      const root = projectPathOn(proj, folderDev(selectedDevice));
+      if (proj && root && !pathWithin(picked, root)) {
+        ++sessionsReqRef.current;
+        setSelectedProjectId("");
+        selectedProjectIdRef.current = "";
+        setSelectedSessionId("");
+        setSessions([]);
+        persistCurrentConfig({ cwd: picked, project_id: "", session_id: "" });
+      } else {
+        persistCurrentConfig({ cwd: picked });
+      }
+    } catch {
+      setShowCwd(true);
+    }
+  };
+
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, flexWrap: "wrap", width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box" }}>
       {/* Target device selector */}
@@ -265,6 +302,26 @@ export function AskEnvironmentToolbelt({ activeConversation, capabilities, codeD
                 minWidth: 0,
               }}
             />
+            {canPickDir && !configLocked && (
+              <button
+                type="button"
+                onClick={() => void handlePickDirectory()}
+                style={{
+                  background: "var(--aurora-surface-solid)",
+                  border: "1px solid var(--aurora-border)",
+                  borderRadius: 6,
+                  color: "var(--aurora-fg2)",
+                  cursor: "pointer",
+                  fontSize: 11,
+                  fontWeight: 500,
+                  padding: "2px 7px",
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                }}
+              >
+                {isZh ? "浏览" : "Browse"}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowCwd(false)}
@@ -276,7 +333,13 @@ export function AskEnvironmentToolbelt({ activeConversation, capabilities, codeD
         ) : (
           <button
             type="button"
-            onClick={() => setShowCwd(true)}
+            onClick={() => {
+              if (canPickDir && !configLocked && !cwd.trim()) {
+                void handlePickDirectory();
+              } else {
+                setShowCwd(true);
+              }
+            }}
             style={{
               display: "inline-flex",
               alignItems: "center",

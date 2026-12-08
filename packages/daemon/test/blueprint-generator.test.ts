@@ -123,6 +123,25 @@ describe("what the generator finds", () => {
     expect(stack.frameworks).toEqual(expect.arrayContaining(["FastAPI", "Next.js"]));
   });
 
+  it("names the GitOps tool the k8s manifests are written for, not Fleet by default", () => {
+    write("k8s/app/deployment.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: app\n");
+    // A vendored upstream manifest that only mentions Fleet in a comment
+    write("k8s/app/upstream/kustomization.yaml", "# deployed upstream by fleet\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n");
+    expect(detectTechStack(r()).frameworks).toContain("Kubernetes");
+    expect(detectTechStack(r()).frameworks.join()).not.toContain("Fleet");
+  });
+
+  it.each([
+    ["clusters/home/apps.yaml", "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\n", "Kubernetes / Flux"],
+    ["deploy/fleet/gitrepo.yaml", "apiVersion: fleet.cattle.io/v1alpha1\nkind: GitRepo\n", "Kubernetes / Fleet"],
+    ["deploy/k8s/fleet.yaml", "defaultNamespace: app\n", "Kubernetes / Fleet"],
+    ["argo/app.yaml", 'apiVersion: "argoproj.io/v1alpha1"\nkind: Application\n', "Kubernetes / Argo CD"],
+  ])("detects the GitOps tool from %s", (file, text, label) => {
+    write("k8s/app/deployment.yaml", "apiVersion: apps/v1\nkind: Deployment\n");
+    write(file, text);
+    expect(detectTechStack(r()).frameworks).toContain(label);
+  });
+
   it("lists a monorepo's subsystems", () => {
     write("apps/web/package.json", '{"name": "@test/web", "description": "Web client app"}');
     write("packages/daemon/package.json", '{"name": "@test/daemon", "description": "Background daemon"}');

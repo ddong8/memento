@@ -4737,7 +4737,8 @@ function detectTechStack(root) {
     frameworks.push("Docker");
   }
   if (isDir(pjoin(root, "deploy", "k8s")) || isDir(pjoin(root, "k8s")) || iterRepoFiles(root, "**/k8s/*.y*ml", 5).length) {
-    frameworks.push("Kubernetes / Fleet");
+    const gitops = detectGitOps(root);
+    frameworks.push(gitops.length ? `Kubernetes / ${gitops.join(" / ")}` : "Kubernetes");
   }
   return {
     project_type: projectType,
@@ -4745,6 +4746,21 @@ function detectTechStack(root) {
     languages: uniq(stack),
     frameworks: uniq(frameworks)
   };
+}
+var GITOPS_MARKERS = [
+  ["Flux", /^\s*apiVersion:\s*["']?[\w.-]*toolkit\.fluxcd\.io\//m],
+  ["Fleet", /^\s*apiVersion:\s*["']?fleet\.cattle\.io\//m],
+  ["Argo CD", /^\s*apiVersion:\s*["']?argoproj\.io\//m]
+];
+function detectGitOps(root) {
+  const found = /* @__PURE__ */ new Set();
+  for (const f of iterRepoFiles(root, "**/*.y*ml", 400)) {
+    if (/^fleet\.ya?ml$/i.test(pname(f))) found.add("Fleet");
+    const text = readCode(f, 2e4);
+    for (const [name, rx] of GITOPS_MARKERS) if (rx.test(text)) found.add(name);
+    if (found.size === GITOPS_MARKERS.length) break;
+  }
+  return GITOPS_MARKERS.map(([name]) => name).filter((name) => found.has(name));
 }
 var README_BOILERPLATE = [
   "this template should help get you started",
@@ -6184,7 +6200,7 @@ function detectVerificationCommands(root) {
 }
 
 // packages/daemon/src/blueprint/meta.ts
-var BLUEPRINT_SCRIPT_VERSION = 20261126;
+var BLUEPRINT_SCRIPT_VERSION = 20261208;
 var BLUEPRINT_FILE = "CODE_BLUEPRINT.md";
 var LEGACY_BLUEPRINT_FILE = "PROJECT_BLUEPRINT.md";
 var CODE_BLUEPRINT_FILES = [BLUEPRINT_FILE, LEGACY_BLUEPRINT_FILE];

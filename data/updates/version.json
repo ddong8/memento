@@ -1,25 +1,25 @@
 {
-  "version": "1.0.192",
-  "title": "Memento v1.0.192",
+  "version": "1.0.193",
+  "title": "Memento v1.0.193",
   "release_notes": "1. 修复 Windows 单机版调用 WorkBuddy 5.12+ 报「未检测到正在运行的 WorkBuddy 本地网关服务」的问题：适配 WorkBuddy 5.12+ 的 versions/<版本号>/resources 版本化目录与 activation.record 激活版本识别，并保留 5.8–5.11 扁平目录兼容\n2. 新增 Windows 自定义安装路径自动发现：通过 workbuddy:// 注册表协议、运行中 WorkBuddy 进程与卸载注册表定位任意磁盘（D:/E: 等自定义目录）下的 WorkBuddy 安装目录\n3. 彻底消除对本机全局 Node.js 的依赖：WorkBuddy 托管网关按自带 Node → 系统 Node → Memento 内置运行时三级回退，workbuddy_cli.mjs 统一使用 Memento 内置运行时执行，无 Node 环境的 Windows 单机版也能直接拉起 WorkBuddy\n4. 优化网关故障诊断与速度：跳过已退出进程的僵尸会话端口（告别 40 秒空等），网关启动失败时立即透出真实脱敏原因",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.192-win-x64.zip",
-      "size": 226573287,
-      "sha256": "e0faca044abdba0566581b3cbb862907ba29d66dfb19a7180a2b0efcb9f257cd",
-      "sha512": "ycrrgnVGwjeYCbDKVBRZEmrzoHMZnKQDcRlg5WUJXnArproC+rEcKLqZm6XoB5/mfr53nFA+P4ucVvCg/efYSg=="
+      "asset_name": "Memento-1.0.193-win-x64.zip",
+      "size": 226586460,
+      "sha256": "38ecafa32f39456cb1753d8af21b01f7bf17e7c393ed049434f13fe7961eb772",
+      "sha512": "7r4e2Y8vpFZTslSeuhfpQ0Q+VKkNtJmWerE0y+V72+MD+KYdkxzqN6ol59bfWSL57vagMnh3Y1TCG+f3dE3+GA=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.192-mac-arm64.zip",
-      "size": 221547068,
-      "sha256": "b345c797fee551313320c613ee685074ac718af16f0c944b4234dd6ce458fbea",
-      "sha512": "s0LDUeNkRs0/+pi/3xplC6r7LIhYGEP3972HlSQi8jOnfcumXB2r5iUIWWqyS/mf1FPcwoqdO2s2chJs+/kd6A=="
+      "asset_name": "Memento-1.0.193-mac-arm64.zip",
+      "size": 221559464,
+      "sha256": "07491cd1ab9097992f909214bcc57dae62a8fcd8b765dc99d8ec29d758279118",
+      "sha512": "IhMDQeqDn6lNznQNWp7djn29t020KS/RsDhA2kJp6QE6v7SZySbdATzGfPBSeTH9M4PZk9zScWGrX0u9YIeZxw=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.192-linux-x64.tar.gz",
-      "size": 194267793,
-      "sha256": "4313b1cb3c4efad8416fd43a5fb60f7268aa4c406ef61db8f8f389efee2feacc",
-      "sha512": "zjEcuvc7GzeCDm2p5FiEP3BGgP7k2LLBspE8boJE3YNOt9Tm4vDDV1CL4ELLl2kGB67oC0e5TAjq1tFZtykrDA=="
+      "asset_name": "Memento-1.0.193-linux-x64.tar.gz",
+      "size": 194279387,
+      "sha256": "1d7d300b83ba0f669410bc1cf3beb4add0d174ccb286a3bab64ef69e63d52590",
+      "sha512": "OY1OoxNTvhwwFjNeYFaAffxJq5/sITPmefnZe+a/Lumu1Ewy39tCbWm+4cPifhMeQcT3M2Vnmf2md+LqvGyyaQ=="
     }
   }
 }

@@ -115,4 +115,30 @@ describe("desktop standalone-by-default startup", () => {
     expect(offlineHtml).toContain("改用单机模式（本机运行）");
     expect(offlineHtml).toContain("切换服务器");
   });
+
+  it("detaches the old page before mutating serverUrl/clearing storage on switch so stale 401s cannot loop openExternal", () => {
+    const mainTs = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
+    const doSwitchStart = mainTs.indexOf("async function doSwitchServer(");
+    const setupIpcStart = mainTs.indexOf("function setupIpc()", doSwitchStart);
+    const doSwitchBody = mainTs.slice(doSwitchStart, setupIpcStart > doSwitchStart ? setupIpcStart : doSwitchStart + 3000);
+    const detachIdx = doSwitchBody.indexOf("await detachWindowForSwitch(");
+    const mutateIdx = doSwitchBody.indexOf("config.serverUrl = targetUrl;");
+    const clearIdx = doSwitchBody.indexOf("clearStorageData(");
+    expect(detachIdx).toBeGreaterThan(-1);
+    expect(mutateIdx).toBeGreaterThan(detachIdx);
+    expect(clearIdx).toBeGreaterThan(mutateIdx);
+    expect(doSwitchBody).toContain("runWithTimeout(");
+
+    const recoveryStart = mainTs.indexOf("async function switchToStandaloneFromRecovery(");
+    const recoveryBody = mainTs.slice(recoveryStart, recoveryStart + 1600);
+    const recDetachIdx = recoveryBody.indexOf("await detachWindowForSwitch(");
+    const recMutateIdx = recoveryBody.indexOf("config = { ...config, serverUrl: embeddedUrl");
+    const recClearIdx = recoveryBody.indexOf("clearStorageData(");
+    expect(recDetachIdx).toBeGreaterThan(-1);
+    expect(recMutateIdx).toBeGreaterThan(recDetachIdx);
+    expect(recClearIdx).toBeGreaterThan(recMutateIdx);
+
+    const bootingHtml = fs.readFileSync(path.resolve(__dirname, "../static/booting.html"), "utf8");
+    expect(bootingHtml).toContain('bootMode === "switch"');
+  });
 });

@@ -69,6 +69,15 @@ export function clearServerHistory(): void {
 }
 
 let _pendingServerSwitchOpen = false;
+let _serverSwitchingInProgress = false;
+
+export function setServerSwitchingInProgress(active: boolean): void {
+  _serverSwitchingInProgress = active;
+}
+
+export function isServerSwitchingInProgress(): boolean {
+  return _serverSwitchingInProgress;
+}
 
 export function openServerSwitchModal(): void {
   if (typeof window !== "undefined") {
@@ -150,6 +159,7 @@ export function authFetch(url: string, init?: RequestInit): Promise<Response> {
   }
   return fetch(url, { ...init, headers }).then((res) => {
     if (res.status === 401 && own && typeof window !== "undefined") {
+      if (_serverSwitchingInProgress) return res;
       const onAuthPage = window.location.pathname.startsWith("/auth/");
       localStorage.removeItem("dr_token");
       if (!onAuthPage) {

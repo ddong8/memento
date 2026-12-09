@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `469efea9` · Updated: `2026-12-09`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9a5d0a1b` · Updated: `2026-12-09`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 93 个服务模块 · 282 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 93 个服务模块 · 283 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `469efea9` (2026-12-09): refactor: 全项目安全加固、性能与单机体验治理、蓝图修复及全仓零告警门禁（v1.0.194）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `T-QUOTA`, `T-FOLLOWUP`, `T-BLUEPRINT`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`
+- 最近改动 (Latest): `a760f536` (2026-12-09): test(mobile): 无预构建原生目录的 CI 环境下跳过 gitignore 产物检查
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `T-QUOTA`, `T-FOLLOWUP`, `T-BLUEPRINT`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L714-L731 |
 | 9. Recent Architectural Evolutions | L733-L740 |
 | 10. Key Environment Variables & Configuration | L742-L754 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L756-L764 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L756-L763 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -689,7 +689,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 89 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 90 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 87 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `ai-provider-calls.test.ts`, `ask-dispatch-core.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 77 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 11 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts`, `helpers.test.ts` |
@@ -708,8 +708,8 @@ flowchart TD
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (6 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (6 commits)
-- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (6 commits)
+- [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -732,12 +732,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `a760f536` (2026-12-09): test(mobile): 无预构建原生目录的 CI 环境下跳过 gitignore 产物检查
 - `469efea9` (2026-12-09): refactor: 全项目安全加固、性能与单机体验治理、蓝图修复及全仓零告警门禁（v1.0.194）
 - `720610ad` (2026-12-08): fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193）
 - `c12f375d` (2026-12-08): fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192）
 - `796c7e1c` (2026-12-08): fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191）
 - `e018fbd8` (2026-12-07): chore(deploy): 更新 filmkit 镜像至 cd06e44bd622（人声区间字幕对齐与标准普通话发声约束）
-- `84852ff1` (2026-12-07): fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态
 
 ## 10. Key Environment Variables & Configuration
 
@@ -755,13 +755,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `469efea9` refactor: 全项目安全加固、性能与单机体验治理、蓝图修复及全仓零告警门禁（v1.0.194） → `T-CONVERSATION`, `T-QUOTA`, `T-FOLLOWUP`, `T-BLUEPRINT`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `F-CLIENT-UPGRADE`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-WS-BIG-UNTRACKED`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-WS-EXEC-STOP`, `R-QUOTA-AGY-GROUPS`, `R-QUOTA-PANEL-TRUE`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CONFIG-LOCK`, `R-FOLLOWUP-NOT-LOST`, `R-CLAUDE-RESUME-IN-PLACE`, `R-NEWCHAT-WORKS`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-STANDALONE-PHONE-QR`, `R-DOCS-WRITE-LIGHT`, `R-PUBLIC-REPO-CLEAN`, `R-NO-CONFIGMAP-HOTFIX`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-MAC-TRAY`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-STUDIO-INLINE-PLAY`, `R-STUDIO-SMOOTH-PLAY`, `R-STUDIO-PUBLISH-PULL`, `R-PLUGIN-MARKETPLACE`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-THREE-COL-SPACING`, `R-CONV-PIN-INSTANT`, `R-TOPBAR-WIN-CLEARANCE`, `R-SERVER-SECURITY-HARDENING`, `R-DAEMON-EVENT-PATH-MCP`, `R-CLIENT-HARDENING-20261209`, `S-QUOTA`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-FOLLOWUPS`, `S-DEVICE-CONNECTION`, `S-LOGIN-TICKET`, `S-CLIENT-VERSION`
-- `720610ad` fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193） → `F-ASK`, `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-WORKBUDDY-WIN-LAYOUT`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

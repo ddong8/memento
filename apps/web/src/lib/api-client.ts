@@ -14,7 +14,7 @@ export {
   authFetch,
   type ServerHistoryItem,
 } from "./server-endpoint";
-import { _getToken, authFetch, getApiBase } from "./server-endpoint";
+import { _getToken, authFetch, getApiBase, isServerSwitchingInProgress } from "./server-endpoint";
 import { LruMap } from "./lru-map";
 
 interface FetchOptions extends RequestInit {
@@ -131,6 +131,7 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
     }
     if (!res.ok) {
       if (res.status === 401 && typeof window !== "undefined" && !isPublic) {
+        if (isServerSwitchingInProgress()) throw new Error("Unauthorized");
         const onAuthPage = window.location.pathname.startsWith("/auth/");
         const onLanding = window.location.pathname === "/";
         localStorage.removeItem("dr_token");

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/lib/i18n";
 import { desktop } from "@/lib/desktop";
-import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
+import { consumePendingServerSwitchModal, setServerSwitchingInProgress } from "@/lib/server-endpoint";
 import {
   DEFAULT_LOCAL_SERVER,
   DEFAULT_OFFICIAL_SERVER,
@@ -160,9 +160,11 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
     try {
       const d = desktop();
       if (d?.server?.set) {
-        // Electron Desktop flow
+        // Electron Desktop flow: suppress stale 401 -> /auth/login redirects while main detaches the window
+        setServerSwitchingInProgress(true);
         const res = await d.server.set({ url: clean, resetAuth });
         if (!res.ok) {
+          setServerSwitchingInProgress(false);
           setStatusMsg({ text: res.error || s.connectFailed, tone: "error" });
           setSwitching(false);
           return;
@@ -200,6 +202,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
         window.location.reload();
       }, 500);
     } catch (err: unknown) {
+      setServerSwitchingInProgress(false);
       setSwitching(false);
       setStatusMsg({
         text: err instanceof Error ? err.message : s.connectFailed,

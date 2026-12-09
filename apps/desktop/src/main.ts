@@ -27,6 +27,7 @@ import { dispatchPlatformNotificationFallback, fetchTextWithLimits, nodeReadable
 import { MobileConnectManager, type MobileConnectUpdate } from "./mobile-connect";
 import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type DownloadedUpdateInfo } from "./updater";
 import {
+  classifyWillNavigate,
   createNotificationDeduper,
   describeServerConfigSource,
   getMediaMimeType,
@@ -49,8 +50,36 @@ const HIDDEN_ARG = "--hidden";
 let win: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let quitting = false;
-/** A server switch is under way: the daemon watchdog keeps its hands off until it is done. */
+/** A server switch is under way: the daemon watchdog and navigation external-opener keep hands off until done. */
 let switchingServer = false;
+let activeServerSwitch: Promise<void> | null = null;
+let recoveringWindowOrigin = false;
+/** Origins we recently switched away from (30s TTL): lingering 401 redirects to them never open an external browser. */
+const recentPreviousOrigins = new Map<string, number>();
+const PREVIOUS_ORIGIN_TTL_MS = 30_000;
+
+function recordPreviousOrigins(origins: string[]): void {
+  const now = Date.now();
+  for (const [k, ts] of recentPreviousOrigins.entries()) {
+    if (now - ts > PREVIOUS_ORIGIN_TTL_MS) recentPreviousOrigins.delete(k);
+  }
+  for (const origin of origins) {
+    if (origin) recentPreviousOrigins.set(origin, now);
+  }
+}
+
+function getRecentPreviousOrigins(): string[] {
+  const now = Date.now();
+  const out: string[] = [];
+  for (const [origin, ts] of recentPreviousOrigins.entries()) {
+    if (now - ts > PREVIOUS_ORIGIN_TTL_MS) {
+      recentPreviousOrigins.delete(origin);
+    } else {
+      out.push(origin);
+    }
+  }
+  return out;
+}
 const DAEMON_WATCHDOG_MS = 20_000;
 let config: CollectorConfig;
 const daemon = new DaemonHost();
@@ -128,19 +157,65 @@ async function loadOfflinePage(): Promise<void> {
   });
 }
 
+async function detachWindowForSwitch(targetUrl: string, switchingToEmbedded: boolean): Promise<void> {
+  if (!win || win.isDestroyed()) return;
+  // Unload the previous origin FIRST so:
+  // 1) Stale pages can't fire 401 -> window.location.href="/auth/login" redirects that abort loadURL or trigger openExternal;
+  // 2) Chromium releases LocalStorage/Cookie file locks on Windows before clearStorageData runs.
+  try {
+    win.webContents.stop();
+  } catch {
+    /* ignore */
+  }
+  const loadBoot = () =>
+    win!.loadFile(join(staticDir, "booting.html"), {
+      query: switchingToEmbedded
+        ? { mode: "standalone", target: targetUrl }
+        : { mode: "switch", target: targetUrl },
+    });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!win || win.isDestroyed()) return;
+    try {
+      win.webContents.stop();
+    } catch {
+      /* ignore */
+    }
+    await runWithTimeout(loadBoot, 2_500);
+    if (!win || win.isDestroyed()) return;
+    const cur = win.webContents.getURL();
+    if (cur.startsWith("file:") || cur === "about:blank") return;
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  if (!win || win.isDestroyed()) return;
+  await runWithTimeout(() => win!.loadURL("about:blank"), 1_500);
+}
+
+function recoverWindowToCurrentServer(): void {
+  if (recoveringWindowOrigin || switchingServer || !win || win.isDestroyed()) return;
+  recoveringWindowOrigin = true;
+  void loadApp()
+    .catch(() => {})
+    .finally(() => {
+      recoveringWindowOrigin = false;
+    });
+}
+
 async function switchToStandaloneFromRecovery(): Promise<{ ok: boolean; error?: string }> {
   const fixed = managedPolicy().serverUrl;
   if (fixed) return { ok: false, error: `这台电脑的管理员已指定服务器 ${fixed}，不能改用本机服务` };
   if (!localServer.embedded.isAvailable()) return { ok: false, error: "当前安装包未包含内置单机服务" };
   switchingServer = true;
+  let handedOffToBoot = false;
   try {
     const embeddedUrl = localServer.embedded.url();
+    recordPreviousOrigins(serverOrigins());
     daemon.log(`Switching from recovery page to standalone mode: ${config?.serverUrl ?? "?"} -> ${embeddedUrl}`);
+    await detachWindowForSwitch(embeddedUrl, true);
     config = { ...config, serverUrl: embeddedUrl, webUrl: undefined, token: "", lastRoute: undefined };
     await saveConfig(config);
     try {
       if (daemon.mode === "running" || daemon.mode === "starting" || daemon.mode === "external") {
-        await daemon.stopAll();
+        await runWithTimeout(() => daemon.stopAll(), 10_000);
       }
       daemon.setNoToken();
     } catch (err) {
@@ -148,15 +223,20 @@ async function switchToStandaloneFromRecovery(): Promise<{ ok: boolean; error?: 
     }
     refreshTray();
     if (win && !win.isDestroyed()) {
-      try {
-        await win.webContents.session.clearStorageData({ storages: ["cookies", "localstorage"] });
-      } catch {}
-      await win.loadFile(join(staticDir, "booting.html"));
+      await runWithTimeout(
+        () => win!.webContents.session.clearStorageData({ storages: ["cookies", "localstorage"] }),
+        4_000,
+      );
     }
-    void bootEmbeddedAndLoad();
+    handedOffToBoot = true;
+    void bootEmbeddedAndLoad().finally(() => {
+      switchingServer = false;
+    });
     return { ok: true };
   } finally {
-    switchingServer = false;
+    if (!handedOffToBoot) {
+      switchingServer = false;
+    }
   }
 }
 
@@ -313,8 +393,10 @@ async function adoptWebLogin(directCollectorToken?: string): Promise<void> {
 }
 
 async function adoptWebLoginAndRoute(): Promise<void> {
+  if (switchingServer || !win || win.isDestroyed()) return;
+  if (!isCurrentServerUrl(win.webContents.getURL())) return;
   await adoptWebLogin();
-  if (!win || win.isDestroyed()) return;
+  if (switchingServer || !win || win.isDestroyed() || !isCurrentServerUrl(win.webContents.getURL())) return;
   try {
     const route = (await win.webContents.executeJavaScript('localStorage.getItem("memento_last_route")', true)) as string | null;
     if (route && route !== config.lastRoute && route.startsWith("/") && !route.startsWith("/auth/")) {
@@ -325,18 +407,32 @@ async function adoptWebLoginAndRoute(): Promise<void> {
 }
 
 async function loadApp(target?: string): Promise<void> {
-  if (!win) return;
+  if (!win || win.isDestroyed()) return;
   const route = resolveDefaultDesktopRoute({
     target,
     lastRoute: config.lastRoute,
     hasToken: Boolean(config.token),
   });
   const url = (await handoffUrl(route)) ?? `${serverOrigin()}${route}`;
-  try {
-    await win.loadURL(url);
-  } catch {
-    await loadOfflinePage();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!win || win.isDestroyed()) return;
+    try {
+      await win.loadURL(url);
+      return;
+    } catch (err) {
+      if (!win || win.isDestroyed()) return;
+      const errno = (err as { errno?: number } | null)?.errno;
+      if (errno === -3) {
+        if (isCurrentServerUrl(win.webContents.getURL())) return;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 100));
+          continue;
+        }
+      }
+      break;
+    }
   }
+  await loadOfflinePage().catch(() => {});
 }
 
 function getWindowIcon(): Electron.NativeImage | undefined {
@@ -498,24 +594,48 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   // Only web and mail links leave the app: a file:// or memento-media:// one handed to the system opened
   // Finder / Explorer (or the file in some other app) by itself; the workbench opens those.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    const inAppPath = resolveSameOriginAppPath(url, [serverOrigin()]);
+    const origins = serverOrigins();
+    const inAppPath = resolveSameOriginAppPath(url, origins);
     if (inAppPath) {
       void navigateApp(inAppPath);
       return { action: "deny" };
     }
-    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url);
+    const action = classifyWillNavigate({
+      targetUrl: url,
+      currentUrl: win?.webContents.getURL(),
+      appOrigins: origins,
+      previousOrigins: getRecentPreviousOrigins(),
+      switchingServer,
+    });
+    if (action === "recover-app") {
+      recoverWindowToCurrentServer();
+      return { action: "deny" };
+    }
+    if (action === "open-external" && /^(https?|mailto):/i.test(url)) {
+      void shell.openExternal(url);
+    }
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, url) => {
-    const { origin, hostname } = new URL(url);
-    const appOrigin = serverOrigin();
-    if (origin === appOrigin || isSameLocalOrigin(origin, appOrigin) || hostname === "github.com" || url.startsWith("file:")) return;
+    const action = classifyWillNavigate({
+      targetUrl: url,
+      currentUrl: win?.webContents.getURL(),
+      appOrigins: serverOrigins(),
+      previousOrigins: getRecentPreviousOrigins(),
+      switchingServer,
+    });
+    if (action === "allow") return;
     event.preventDefault();
-    void shell.openExternal(url);
+    if (action === "recover-app") {
+      recoverWindowToCurrentServer();
+    } else if (action === "open-external") {
+      void shell.openExternal(url);
+    }
   });
   win.webContents.on("did-navigate-in-page", () => void adoptWebLoginAndRoute());
   win.webContents.on("did-finish-load", () => void adoptWebLoginAndRoute());
   win.webContents.on("did-fail-load", (_e, code, _desc, url, isMainFrame) => {
+    if (switchingServer) return;
     if (isMainFrame && code !== -3 && isCurrentServerUrl(url)) {
       void loadOfflinePage();
     }
@@ -537,8 +657,10 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
 
   win.on("focus", () => {
+    if (switchingServer || !win || win.isDestroyed()) return;
+    if (!isCurrentServerUrl(win.webContents.getURL())) return;
     // 切换回桌面端窗口时，立即向 web 发出应用激活事件（各模块均统一监听 memento_app_active，避免双事件重复唤醒）
-    win?.webContents.executeJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;").catch(() => {});
+    win.webContents.executeJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;").catch(() => {});
   });
 
   if (opts.deferLoad) {
@@ -555,6 +677,7 @@ async function navigateApp(path?: string): Promise<void> {
     await loadApp(targetPath);
     return;
   }
+  if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
   try {
@@ -585,8 +708,22 @@ function showWindow(path?: string): void {
       createWindow(true);
       return;
     }
+    if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
+    // Self-heal if the window was somehow stranded on an outdated non-app HTTP(S) origin
+    if (!switchingServer) {
+      const cur = win.webContents.getURL();
+      if (/^https?:\/\//i.test(cur) && !isCurrentServerUrl(cur)) {
+        try {
+          if (new URL(cur).hostname.toLowerCase() !== "github.com") {
+            recoverWindowToCurrentServer();
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
   }
 }
 
@@ -599,6 +736,7 @@ function toggleButlerWindow(): void {
   if (win.isVisible() && win.isFocused()) {
     win.hide();
   } else {
+    if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
     const cur = win.webContents.getURL();
@@ -1430,21 +1568,34 @@ function clearCacheOnNewVersion(): void {
 
 /** Point the app and this device's daemon at another server (the user already confirmed). */
 async function switchServer(cleanUrl: string, resetAuth: boolean): Promise<void> {
-  switchingServer = true;
-  try {
-    await doSwitchServer(cleanUrl, resetAuth);
-  } finally {
-    switchingServer = false;
+  if (activeServerSwitch) {
+    await activeServerSwitch.catch(() => {});
   }
+  switchingServer = true;
+  const run = doSwitchServer(cleanUrl, resetAuth).finally(() => {
+    switchingServer = false;
+    if (activeServerSwitch === run) activeServerSwitch = null;
+  });
+  activeServerSwitch = run;
+  return run;
 }
 
 async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<void> {
   daemon.log(`Switching server: ${config?.serverUrl ?? "?"} -> ${cleanUrl}${resetAuth ? " (sign in again)" : ""}`);
+  recordPreviousOrigins(serverOrigins());
   const switchingToEmbedded = isSameLocalOrigin(cleanUrl, localServer.embedded.url());
+  // Detach the window from the previous origin BEFORE mutating config or clearing storage,
+  // so the old page cannot emit 401 -> /auth/login navigations (which would abort loadURL and
+  // trigger shell.openExternal) or hold Windows LevelDB locks during clearStorageData.
+  await detachWindowForSwitch(cleanUrl, switchingToEmbedded);
+
   let targetUrl = cleanUrl;
   if (switchingToEmbedded) {
     if (localServer.embedded.isAvailable() && !(await localServer.embedded.healthy(cleanUrl))) {
-      const started = await localServer.embedded.start((line) => daemon.log(`[embedded] ${line}`));
+      const started = await localServer.embedded.start((line) => {
+        daemon.log(`[embedded] ${line}`);
+        if (win && !win.isDestroyed()) win.webContents.send("local-server:progress", line);
+      });
       if (started.ok && started.url) targetUrl = started.url;
     }
     void mobileConnect.startIfEnabled(targetUrl).catch(() => {});
@@ -1461,7 +1612,7 @@ async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<voi
 
   try {
     if (daemon.mode === "running" || daemon.mode === "starting" || daemon.mode === "external") {
-      await daemon.stopAll();
+      await runWithTimeout(() => daemon.stopAll(), 10_000);
     }
     if (config.token) {
       await daemon.start(config.serverUrl);
@@ -1474,13 +1625,18 @@ async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<voi
   refreshTray();
 
   if (win && !win.isDestroyed()) {
-    try {
-      if (resetAuth) {
-        await win.webContents.session.clearStorageData({
-          storages: ["cookies", "localstorage"],
-        });
-      }
-    } catch {}
+    if (resetAuth) {
+      await runWithTimeout(
+        () =>
+          win!.webContents.session.clearStorageData({
+            storages: ["cookies", "localstorage"],
+          }),
+        4_000,
+      );
+    }
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
     await loadApp(resetAuth ? "/auth/login" : undefined);
   }
 }

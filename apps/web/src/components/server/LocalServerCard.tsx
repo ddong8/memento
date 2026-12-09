@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { MobileConnectPanel } from "@/components/server/MobileConnectPanel";
 import { desktop, type LocalServerStatus } from "@/lib/desktop";
+import { setServerSwitchingInProgress } from "@/lib/server-endpoint";
 
 const DOCKER_URL = "https://www.docker.com/products/docker-desktop/";
 
@@ -80,12 +81,19 @@ export function LocalServerCard({
     setBusy(true);
     setError("");
     setLine("");
+    setServerSwitchingInProgress(true);
+    let switched = false;
     try {
       const res = await bridge.start();
-      if (!res.ok && res.code !== "cancelled") setError(res.error || "启动失败");
+      if (!res.ok) {
+        if (res.code !== "cancelled") setError(res.error || "启动失败");
+      } else {
+        switched = true;
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      if (!switched) setServerSwitchingInProgress(false);
       setBusy(false);
       void refresh();
     }

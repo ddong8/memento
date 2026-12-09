@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  classifyWillNavigate,
   normalizeMenuItems,
   createNotificationDeduper,
   getMediaMimeType,
@@ -136,5 +137,154 @@ describe("same-origin window.open / target=_blank interception", () => {
     expect(resolveSameOriginAppPath("https://github.com/ddong8/memento", origins)).toBeNull();
     expect(resolveSameOriginAppPath("mailto:test@example.com", origins)).toBeNull();
     expect(resolveSameOriginAppPath("not a url", origins)).toBeNull();
+  });
+
+  it("treats localhost and 127.0.0.1 on the same port as same-origin in-app routes", () => {
+    expect(resolveSameOriginAppPath("http://localhost:8770/ask?id=1", ["http://127.0.0.1:8770"])).toBe("/ask?id=1");
+  });
+});
+
+describe("will-navigate classification & server-switch browser loop protection", () => {
+  it("allows current app origins, loopback equivalents, bundled file pages, about:blank, and github OAuth", () => {
+    expect(
+      classifyWillNavigate({
+        targetUrl: "https://mem.ihasy.com/auth/login",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["https://mem.ihasy.com"],
+        switchingServer: false,
+      }),
+    ).toBe("allow");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "http://localhost:8770/ask",
+        currentUrl: "http://127.0.0.1:8770/auth/login",
+        appOrigins: ["http://127.0.0.1:8770"],
+        switchingServer: false,
+      }),
+    ).toBe("allow");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "file:///Applications/Memento.app/Contents/Resources/app.asar/dist/static/booting.html?mode=switch",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["http://127.0.0.1:8770"],
+        switchingServer: true,
+      }),
+    ).toBe("allow");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "about:blank",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["http://127.0.0.1:8770"],
+        switchingServer: true,
+      }),
+    ).toBe("allow");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "https://github.com/login/oauth/authorize?client_id=abc",
+        currentUrl: "https://mem.ihasy.com/auth/login",
+        appOrigins: ["https://mem.ihasy.com"],
+        switchingServer: false,
+      }),
+    ).toBe("allow");
+  });
+
+  it("blocks all renderer HTTP(S) navigations (even same-origin 401 redirects) during an active server switch", () => {
+    expect(
+      classifyWillNavigate({
+        targetUrl: "http://127.0.0.1:8770/auth/login",
+        currentUrl: "http://127.0.0.1:8770/ask",
+        appOrigins: ["http://127.0.0.1:8770"],
+        switchingServer: true,
+      }),
+    ).toBe("ignore");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "http://127.0.0.1:8770/auth/login",
+        currentUrl: "http://127.0.0.1:8770/ask",
+        appOrigins: ["https://mem.ihasy.com"],
+        switchingServer: true,
+      }),
+    ).toBe("ignore");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "https://mem.ihasy.com/auth/login",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["http://127.0.0.1:8770"],
+        switchingServer: true,
+      }),
+    ).toBe("ignore");
+  });
+
+  it("recovers the window instead of opening external tabs when a stale origin redirects to /auth/login", () => {
+    expect(
+      classifyWillNavigate({
+        targetUrl: "http://127.0.0.1:8770/auth/login",
+        currentUrl: "http://127.0.0.1:8770/ask",
+        appOrigins: ["https://mem.ihasy.com"],
+        switchingServer: false,
+      }),
+    ).toBe("recover-app");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "https://mem.ihasy.com/auth/login",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["http://127.0.0.1:8770"],
+        switchingServer: false,
+      }),
+    ).toBe("recover-app");
+    // Late queued navigation arriving after window already loaded booting.html (file://) must be ignored, not opened externally
+    expect(
+      classifyWillNavigate({
+        targetUrl: "https://mem.ihasy.com/auth/login",
+        currentUrl: "file:///Applications/Memento.app/Contents/Resources/app.asar/dist/static/booting.html?mode=standalone",
+        appOrigins: ["http://127.0.0.1:8770"],
+        switchingServer: false,
+      }),
+    ).toBe("ignore");
+    // Lingering redirect targeting an origin we just switched away from recovers in-app instead of opening a browser tab
+    expect(
+      classifyWillNavigate({
+        targetUrl: "http://127.0.0.1:8770/auth/login",
+        currentUrl: "https://mem.ihasy.com/auth/login",
+        appOrigins: ["https://mem.ihasy.com"],
+        previousOrigins: ["http://127.0.0.1:8770"],
+        switchingServer: false,
+      }),
+    ).toBe("recover-app");
+  });
+
+  it("still opens genuine third-party links and mailto externally, while rejecting unsafe schemes", () => {
+    expect(
+      classifyWillNavigate({
+        targetUrl: "https://docs.example.com/guide",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["https://mem.ihasy.com"],
+        switchingServer: false,
+      }),
+    ).toBe("open-external");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "mailto:support@ihasy.com",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["https://mem.ihasy.com"],
+        switchingServer: false,
+      }),
+    ).toBe("open-external");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "javascript:alert(1)",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["https://mem.ihasy.com"],
+        switchingServer: false,
+      }),
+    ).toBe("ignore");
+    expect(
+      classifyWillNavigate({
+        targetUrl: "memento-media://local/tmp/video.mp4",
+        currentUrl: "https://mem.ihasy.com/ask",
+        appOrigins: ["https://mem.ihasy.com"],
+        switchingServer: false,
+      }),
+    ).toBe("ignore");
   });
 });

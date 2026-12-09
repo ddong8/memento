@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L903 |
-| 4. 状态归属 | L905-L955 |
-| 自动核对 (Auto Check) | L958-L1118 |
+| 3. 业务规则 | L130-L910 |
+| 4. 状态归属 | L912-L962 |
+| 自动核对 (Auto Check) | L965-L1126 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -895,6 +895,13 @@
 - 测试: `apps/desktop/test/frontmost-app.test.ts#spawns a single hidden PowerShell worker and reuses it across many queries`, `apps/desktop/test/updater.test.ts#macOS quit-time install triggers reliably after choosing 'Later' and re-prompts on manual re-check`, `apps/web/test/navigation-security.test.ts#blocks dangerous protocols, protocol-relative URLs, control chars, and cross-origin redirects`, `apps/mobile/test/webview-bridge.test.ts#enforces same-origin / bundled local page check across all sensitive bridge message types`
 - 要求: `resolveSafeInternalUrl(` @ `apps/web/src/app/client-layout.tsx`; `isTrustedWebViewOrigin(` @ `apps/mobile/src/app/index.tsx`; `--max-warnings 0` @ `packages/daemon/package.json`; `--max-warnings 0` @ `packages/server/package.json`
 
+### R-SERVER-SWITCH-NO-BROWSER-LOOP 桌面端单机/云端双向切服必须先卸载旧页且严禁因旧页 401 误开外部浏览器死循环
+- 来源: 用户 2026-12-09「现在从本地切换回云服务器、从云服务器切回本地版都会打开网页，然后App无法打开，一点就新开一个网页」
+- 说明: 此前 `doSwitchServer` 与 `switchToStandaloneFromRecovery` 先把 `config.serverUrl` 改成新地址再清 `localStorage`，旧页在 `loadURL` 期间因 401 触发 `window.location.href = "/auth/login"`（指向旧域），既用 `ERR_ABORTED (-3)` 中断新域加载，又被 `will-navigate` 判定为非当前域而调用 `shell.openExternal()` 弹出系统浏览器；之后每次点开 App 窗口聚焦都会再次触发 401 重定向并新开网页死循环。修复：1) 切服最先调用 `detachWindowForSwitch`（停掉旧页并切至 `booting.html?mode=switch`），再更新配置、停旧守护进程并用 `runWithTimeout` 有界清理存储，最后加载新域（遇 `ERR_ABORTED (-3)` 自动重试）；2) `classifyWillNavigate` 在 `switchingServer` 期间拦截所有渲染进程 HTTP(S) 导航、在 `file:` 过渡页拦截晚到导航，对滞留旧域或近期切出域的同源重定向走 `recover-app` 窗内自愈而非 `shell.openExternal`；3) Web 端切服期间经 `setServerSwitchingInProgress(true)` 抑制 401 跳登录页，且 `showWindow` 在 Windows 最小化时显式 `restore()` 并自愈失配旧域。
+- 代码: `apps/desktop/src/helpers.ts#classifyWillNavigate`, `apps/desktop/src/main.ts#detachWindowForSwitch`, `apps/desktop/src/main.ts#doSwitchServer`, `apps/desktop/src/main.ts#switchToStandaloneFromRecovery`, `apps/web/src/lib/server-endpoint.ts#setServerSwitchingInProgress`
+- 测试: `apps/desktop/test/helpers.test.ts#blocks all renderer HTTP(S) navigations (even same-origin 401 redirects) during an active server switch`, `apps/desktop/test/helpers.test.ts#recovers the window instead of opening external tabs when a stale origin redirects to /auth/login`, `apps/desktop/test/standalone-default.test.ts#detaches the old page before mutating serverUrl/clearing storage on switch so stale 401s cannot loop openExternal`, `apps/web/test/server-switch-401-guard.test.ts#does not clear token or redirect to /auth/login on 401 while a desktop server switch is in progress`
+- 要求: `classifyWillNavigate(` @ `apps/desktop/src/main.ts`; `detachWindowForSwitch(` @ `apps/desktop/src/main.ts`; `setServerSwitchingInProgress(` @ `apps/web/src/components/server/ServerSwitchModal.tsx`; `setServerSwitchingInProgress(` @ `apps/web/src/components/server/LocalServerCard.tsx`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -959,7 +966,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1101,6 +1108,7 @@
 | `R-SERVER-SECURITY-HARDENING` | 服务端防越权分享、全链路 SSRF 拦截、异步密码与 WS 异常不崩进程 | 6/6 | 6/6 | 4/4 | ✅ |
 | `R-DAEMON-EVENT-PATH-MCP` | 守护进程思考流合并保弹窗、PATH 序不倒置、MCP 切服热跟随与未登录不崩溃 | 5/5 | 3/3 | 2/2 | ✅ |
 | `R-CLIENT-HARDENING-20261209` | 桌面单机版、移动端与 Web 消息桥安全、缓存有界及全仓 0 告警 Lint 门禁 | 6/6 | 4/4 | 4/4 | ✅ |
+| `R-SERVER-SWITCH-NO-BROWSER-LOOP` | 桌面端单机/云端双向切服必须先卸载旧页且严禁因旧页 401 误开外部浏览器死循环 | 5/5 | 4/4 | 4/4 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

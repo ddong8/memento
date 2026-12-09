@@ -213,12 +213,95 @@ export function resolveSameOriginAppPath(rawUrl: string, appOrigins: string[]): 
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    if (!appOrigins.includes(u.origin)) return null;
+    if (!appOrigins.some((origin) => origin === u.origin || isSameLocalOrigin(origin, u.origin))) return null;
     if (u.pathname.startsWith("/api/") || u.pathname.startsWith("/s/")) return null;
     return u.pathname + u.search + u.hash;
   } catch {
     return null;
   }
+}
+
+export type WillNavigateAction = "allow" | "ignore" | "recover-app" | "open-external";
+
+/**
+ * Decide how the desktop window should handle a renderer-initiated `will-navigate` event.
+ *
+ * A stale page from a previous server origin (e.g. an in-flight 401 redirect to `/auth/login`
+ * during or after a standalone <-> cloud server switch) must NEVER be handed to `shell.openExternal()`,
+ * which would spawn browser tabs and trap the desktop app behind the browser on every click/focus.
+ */
+export function classifyWillNavigate(opts: {
+  targetUrl: string;
+  currentUrl?: string;
+  appOrigins: string[];
+  previousOrigins?: string[];
+  switchingServer: boolean;
+}): WillNavigateAction {
+  const rawTarget = (opts.targetUrl || "").trim();
+  if (!rawTarget) return "ignore";
+  if (rawTarget === "about:blank") return "allow";
+
+  let target: URL;
+  try {
+    target = new URL(rawTarget);
+  } catch {
+    return "ignore";
+  }
+
+  if (target.protocol === "file:") return "allow";
+
+  // During an active server switch, block ALL renderer-initiated HTTP(S) navigations
+  // (including same-origin 401 -> /auth/login redirects from the dying old page) so they can
+  // neither open external browser tabs nor abort win.loadFile(booting.html) / win.loadURL(newUrl).
+  if (opts.switchingServer) {
+    return "ignore";
+  }
+
+  if (target.hostname.toLowerCase() === "github.com") return "allow";
+
+  const matchesList = (origin: string, list: string[]) =>
+    list.some((candidate) => origin === candidate || isSameLocalOrigin(origin, candidate));
+
+  if ((target.protocol === "http:" || target.protocol === "https:") && matchesList(target.origin, opts.appOrigins)) {
+    return "allow";
+  }
+
+  if (target.protocol !== "http:" && target.protocol !== "https:" && target.protocol !== "mailto:") {
+    return "ignore";
+  }
+
+  if (target.protocol === "http:" || target.protocol === "https:") {
+    // Late queued navigations arriving while the window is on a bundled file:// page (booting.html / offline.html)
+    // must never pop an external browser tab.
+    if (opts.currentUrl) {
+      try {
+        const cur = new URL(opts.currentUrl);
+        if (cur.protocol === "file:") {
+          return "ignore";
+        }
+        // If the window is still on a stale previous HTTP(S) origin (mismatching appOrigins), a same-origin
+        // navigation within that stale page (e.g. 401 -> OLD_ORIGIN/auth/login) is not an external link:
+        // recover the window onto the currently configured server instead of opening a browser tab.
+        if (
+          (cur.protocol === "http:" || cur.protocol === "https:") &&
+          !matchesList(cur.origin, opts.appOrigins) &&
+          (target.origin === cur.origin || isSameLocalOrigin(target.origin, cur.origin))
+        ) {
+          return "recover-app";
+        }
+      } catch {
+        /* ignore unparseable currentUrl */
+      }
+    }
+
+    // Any lingering redirect targeting an origin we just switched away from must recover or be ignored,
+    // never handed to shell.openExternal().
+    if (opts.previousOrigins?.length && matchesList(target.origin, opts.previousOrigins)) {
+      return "recover-app";
+    }
+  }
+
+  return "open-external";
 }
 
 /** The menu items a page asked for, kept to plain labels (at most 40, 120 characters each). */

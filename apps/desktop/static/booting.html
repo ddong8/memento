@@ -221,6 +221,13 @@
   const titleEl = document.getElementById("title");
   const spinnerEl = document.getElementById("spinner");
   const actionsEl = document.getElementById("actions");
+  const params = new URLSearchParams(location.search);
+  const bootMode = params.get("mode") || "";
+  const bootTarget = params.get("target") || "";
+  if (bootMode === "switch") {
+    titleEl.textContent = "正在切换 Memento 服务器";
+    stepEl.textContent = bootTarget ? `正在连接 ${bootTarget}…` : "正在切换到新的服务器…";
+  }
 
   window.__mementoBootProgress = (line) => {
     if (line) stepEl.textContent = String(line);

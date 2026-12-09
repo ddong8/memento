@@ -1100,7 +1100,8 @@ gitReviewRoutes.post("/pr/check-logs", async (c) => {
   const headBranch = typeof body.head_branch === "string" ? body.head_branch.trim() : "";
   const checkName = typeof body.check_name === "string" ? body.check_name.trim() : "";
 
-  let { runId, jobId } = parseCheckUrlRunIds(checkUrl);
+  const { runId: parsedRunId, jobId } = parseCheckUrlRunIds(checkUrl);
+  let runId = parsedRunId;
   if (!runId && headBranch && /^[A-Za-z0-9._/-]+$/.test(headBranch)) {
     try {
       const listRaw = await runGh(
@@ -1151,7 +1152,7 @@ async function clearConversationWorktreeConfig(deps: Deps, user: UserRow, convId
   cfg.worktree = false;
   await deps.db.update(askConversations).set({ config: withoutNul(cfg), updatedAt: new Date().toISOString() }).where(eq(askConversations.id, cid));
   const redis = deps.redis();
-  if (redis) await cacheDeletePrefix(redis, `ask_conv_list:${user.id}:`).catch(() => {});
+  await cacheDeletePrefix(redis, `ask_conv_list:${user.id}:`).catch(() => {});
 }
 
 gitReviewRoutes.post("/worktree/status", async (c) => {
@@ -1261,9 +1262,9 @@ gitReviewRoutes.post("/files/read", async (c) => {
   const cmd = windows
     ? [
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
-        `$root = (Resolve-Path -LiteralPath .).Path;`,
+        `$root = (Resolve-Path -LiteralPath .).Path.TrimEnd('\\','/');`,
         `$target = (Resolve-Path -LiteralPath ${psQuote(relPath)} -ErrorAction Stop).Path;`,
-        `if (-not $target.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { Write-Error 'OUT_OF_ROOT'; exit 2 }`,
+        `if (-not ($target.Equals($root, [System.StringComparison]::OrdinalIgnoreCase) -or $target.StartsWith($root + '\\', [System.StringComparison]::OrdinalIgnoreCase))) { Write-Error 'OUT_OF_ROOT'; exit 2 }`,
         `$item = Get-Item -LiteralPath $target; if ($item.Length -gt 262144) { Write-Error 'TOO_LARGE'; exit 3 }`,
         `[Convert]::ToBase64String([System.IO.File]::ReadAllBytes($target))`,
       ].join(" ")
@@ -1297,9 +1298,9 @@ gitReviewRoutes.post("/files/write", async (c) => {
   const windows = isWindowsDevice(machine, user, c.var.deps.settings, cwd);
   const cmd = windows
     ? [
-        `$root = (Resolve-Path -LiteralPath .).Path;`,
+        `$root = (Resolve-Path -LiteralPath .).Path.TrimEnd('\\','/');`,
         `$target = [System.IO.Path]::GetFullPath((Join-Path $root ${psQuote(relPath)}));`,
-        `if (-not $target.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { Write-Error 'OUT_OF_ROOT'; exit 2 }`,
+        `if (-not ($target.Equals($root, [System.StringComparison]::OrdinalIgnoreCase) -or $target.StartsWith($root + '\\', [System.StringComparison]::OrdinalIgnoreCase))) { Write-Error 'OUT_OF_ROOT'; exit 2 }`,
         `$dir = Split-Path -Parent $target; if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }`,
         `[System.IO.File]::WriteAllBytes($target, [Convert]::FromBase64String(${psQuote(b64)})); Write-Output 'OK'`,
       ].join(" ")

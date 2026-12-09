@@ -15,7 +15,7 @@ export default function HomePage() {
         router.replace(lastRoute);
         return;
       }
-      const inDesktop = Boolean((window as unknown as { mementoDesktop?: unknown }).mementoDesktop);
+      const inDesktop = Boolean(window.mementoDesktop);
       if (inDesktop) {
         router.replace("/auth/login");
       }

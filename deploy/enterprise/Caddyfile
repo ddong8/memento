@@ -3,11 +3,12 @@
 	{$MEMENTO_TLS}
 	encode gzip
 
-	@api path /api/* /health /health/* /docs /docs/* /openapi.json /install /install/* /install.sh /install.ps1
+	@api path /api/* /health /health/* /docs /docs/* /openapi.json /install /install/* /install.sh /install.ps1 /agent/quotas /agent/quotas/* /quotas /quotas/*
 	handle @api {
 		# Answers stream (SSE) and devices hold WebSockets: pass everything through as it comes
 		reverse_proxy api:8000 {
 			flush_interval -1
+			header_up X-Real-IP {remote_host}
 		}
 	}
 	handle {

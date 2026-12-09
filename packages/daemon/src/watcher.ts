@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, watch, type FSWatcher } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 
@@ -9,6 +9,7 @@ import { findKiroDb, findOpenCodeDb, readCopilotWorkspaceCwd, readGeminiProjectR
 import type { IngestClient, IngestDocument, UploadResult } from "./ingest.js";
 import { contentHash } from "./sanitizer.js";
 import { readAllNativeTitles, readCodexNativeTitle, readWorkbuddyNativeTitle } from "./native-titles.js";
+import { sqliteRows } from "./sqlite.js";
 import { hasWorkbuddyDesktopSession, workbuddyCliDir } from "./workbuddy.js";
 
 const MAX_BATCH = 512 * 1024; // bytes per upload
@@ -26,6 +27,8 @@ const DEBOUNCE_MS = 800;
 const LARGE_FILE_BYTES = 1024 * 1024;
 const LARGE_FILE_GAP_MS = 2_000;
 const RESCAN_MS = 60_000;
+const OFFSETS_SAVE_DEBOUNCE_MS = 1_500;
+const CONVERSATION_DB_HEAD_BYTES = 256 * 1024;
 // Failures that pass (network, a server restarting): everything waits, 2 s doubling to a minute
 const BACKOFF_MIN_MS = 2_000;
 const BACKOFF_MAX_MS = 60_000;
@@ -420,11 +423,41 @@ export function sessionMetadata(
 
     if (!cwd) {
       for (const subdir of ["antigravity", "antigravity-cli"] as const) {
-        try {
-          const db = readFileSync(join(home, ".gemini", subdir, "conversations", `${sessionId}.db`)).toString("utf8");
+        const dbPath = join(home, ".gemini", subdir, "conversations", `${sessionId}.db`);
+        if (!existsSync(dbPath)) continue;
+        // Read trajectory_metadata_blob via SQLite first instead of slurping an entire multi-MB .db file into UTF-8.
+        let haystack = "";
+        const metaRows = sqliteRows(dbPath, "SELECT data FROM trajectory_metadata_blob LIMIT 4");
+        if (metaRows && metaRows.length > 0) {
+          haystack = metaRows
+            .map((r) => {
+              const v = r[0];
+              if (v instanceof Uint8Array) return Buffer.from(v).toString("utf8");
+              return typeof v === "string" ? v : "";
+            })
+            .join("\n");
+        }
+        if (!haystack) {
+          let fd: number | undefined;
+          try {
+            fd = openSync(dbPath, "r");
+            const buf = Buffer.alloc(CONVERSATION_DB_HEAD_BYTES);
+            const n = readSync(fd, buf, 0, CONVERSATION_DB_HEAD_BYTES, 0);
+            if (n > 0) haystack = buf.subarray(0, n).toString("utf8");
+          } catch {
+            // unreadable db
+          } finally {
+            if (fd !== undefined) {
+              try {
+                closeSync(fd);
+              } catch {}
+            }
+          }
+        }
+        if (haystack) {
           // The first folder it mentions outside Antigravity's own files: the db also names files the agent
           // wrote (brain/<id>/.system_generated/steps/2/output.txt became a project "output.txt")
-          for (const ws of db.matchAll(/file:\/\/(\/[a-zA-Z]:\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*|\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*)/g)) {
+          for (const ws of haystack.matchAll(/file:\/\/(\/[a-zA-Z]:\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*|\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*)/g)) {
             let raw = ws[1]!;
             if (/^\/[a-zA-Z]:/.test(raw)) raw = raw.slice(1);
             const candidate = cleanPath(raw);
@@ -432,8 +465,6 @@ export function sessionMetadata(
             if (setProject(candidate)) break;
           }
           if (cwd) break;
-        } catch {
-          // no conversation db
         }
       }
     }
@@ -743,8 +774,13 @@ export class FileWatcher {
   private readonly nativeTitles = new Map<string, string>();
   private nativeTitlesInitialized = false;
   private nativeTitleTimer: NodeJS.Timeout | undefined;
+  private lastNativeTitleSig = "";
+  private nativeTitlesFlushing: Promise<void> = Promise.resolve();
+  /** Last observed (mtimeMs, size) per scanned file so periodic rescans skip unchanged files without re-queuing. */
+  private readonly scannedStats = new Map<string, { mtimeMs: number; size: number }>();
   private rescan: NodeJS.Timeout | undefined;
   private saveOffsetsTimer: NodeJS.Timeout | undefined;
+  private offsetsDirty = false;
   private targets = new Map<string, string>();
   private processing = false;
   private disposed = false;
@@ -808,7 +844,10 @@ export class FileWatcher {
       this.ensureSqliteAcpWatchers();
       for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath);
       this.ensureNativeTitleWatchers();
-      void this.syncNativeTitles().catch(() => {});
+      const titleSig = this.nativeTitleStoreSignature();
+      if (!this.nativeTitlesInitialized || titleSig !== this.lastNativeTitleSig) {
+        void this.syncNativeTitles().catch(() => {});
+      }
       void healAllAntigravitySessions().catch(() => {});
     }, RESCAN_MS);
     this.rescan.unref?.();
@@ -818,7 +857,9 @@ export class FileWatcher {
   async resync(): Promise<void> {
     this.offsets.clear();
     this.mtimes.clear();
+    this.scannedStats.clear();
     this.mtimesDirty = true;
+    this.offsetsDirty = true;
     this.failures.clear();
     this.retryAt.clear();
     await this.saveOffsets(true);
@@ -839,6 +880,8 @@ export class FileWatcher {
       for (const file of await this.listLogs(dir, toolId)) {
         if (!wanted.has(`${toolId}\u0000${relativePathFor(file, toolId, this.config.extraWatchDirs)}`)) continue;
         this.offsets.set(file, 0);
+        this.offsetsDirty = true;
+        this.scannedStats.delete(file);
         this.failures.delete(file);
         this.retryAt.delete(file);
         this.enqueue(file, toolId);
@@ -887,6 +930,8 @@ export class FileWatcher {
         const next = d.expectedOffset > size ? 0 : d.expectedOffset;
         this.log(`Reconcile: ${d.relativePath} goes on from ${next} (offset here ${sent.get(file)}, server's copy ends at ${d.expectedOffset})`);
         this.offsets.set(file, next);
+        this.offsetsDirty = true;
+        this.scannedStats.delete(file);
         this.enqueue(file, d.tool);
         changed++;
       }
@@ -931,6 +976,7 @@ export class FileWatcher {
     this.urgent.length = 0;
     this.queued.clear();
     await this.saveOffsets(true);
+    await this.nativeTitlesFlushing.catch(() => {});
   }
 
   /** Upload a changed file after it settles; a large one at most every LARGE_FILE_GAP_MS. */
@@ -941,13 +987,12 @@ export class FileWatcher {
     clearTimeout(pending);
     const sinceLast = Date.now() - (this.lastUpload.get(file) ?? 0);
     const delay = large ? Math.max(DEBOUNCE_MS, LARGE_FILE_GAP_MS - sinceLast) : DEBOUNCE_MS;
-    this.debounce.set(
-      file,
-      setTimeout(() => {
-        this.debounce.delete(file);
-        this.enqueue(file, toolId, true);
-      }, delay),
-    );
+    const timer = setTimeout(() => {
+      this.debounce.delete(file);
+      this.enqueue(file, toolId, true);
+    }, delay);
+    timer.unref?.();
+    this.debounce.set(file, timer);
   }
 
   private ensureSqliteAcpWatchers(): void {
@@ -1072,9 +1117,33 @@ export class FileWatcher {
     }
   }
 
+  /** Lightweight mtime/size fingerprint of native title stores so idle rescans skip redundant SQLite scans. */
+  private nativeTitleStoreSignature(): string {
+    const candidates = [
+      join(this.home, ".codex", "session_index.jsonl"),
+      join(this.home, ".workbuddy", "workbuddy.db"),
+      join(this.home, ".workbuddy", "workbuddy.db-wal"),
+      join(this.home, ".gemini", "antigravity", "conversation_summaries.db"),
+      join(this.home, ".gemini", "antigravity", "conversation_summaries.db-wal"),
+      join(this.home, ".gemini", "antigravity-cli", "conversation_summaries.db"),
+      join(this.home, ".gemini", "antigravity-cli", "conversation_summaries.db-wal"),
+    ];
+    const parts: string[] = [];
+    for (const p of candidates) {
+      try {
+        const st = statSync(p);
+        parts.push(`${p}:${st.mtimeMs}:${st.size}`);
+      } catch {
+        // missing
+      }
+    }
+    return parts.join("|");
+  }
+
   /** Diffs Codex / WorkBuddy / Antigravity native session titles against the persisted baseline and pushes changes. */
   async syncNativeTitles(opts?: { initialPush?: boolean }): Promise<number> {
     if (this.disposed) return 0;
+    this.lastNativeTitleSig = this.nativeTitleStoreSignature();
     const all = readAllNativeTitles(this.home);
     if (!this.nativeTitlesInitialized) {
       this.nativeTitlesInitialized = true;
@@ -1115,15 +1184,17 @@ export class FileWatcher {
     return changed.length;
   }
 
-  private async persistNativeTitles(): Promise<void> {
-    try {
-      await mkdir(dirname(this.nativeTitlesPath), { recursive: true });
-      const tmp = `${this.nativeTitlesPath}.tmp`;
-      await writeFile(tmp, JSON.stringify(Object.fromEntries(this.nativeTitles)), "utf8");
-      await rename(tmp, this.nativeTitlesPath);
-    } catch {
-      // non-fatal
-    }
+  private persistNativeTitles(): Promise<void> {
+    const run = this.nativeTitlesFlushing.then(async () => {
+      try {
+        await mkdir(dirname(this.nativeTitlesPath), { recursive: true });
+        await writeWhole(this.nativeTitlesPath, JSON.stringify(Object.fromEntries(this.nativeTitles)));
+      } catch {
+        // non-fatal
+      }
+    });
+    this.nativeTitlesFlushing = run;
+    return run;
   }
 
   private watchDir(dir: string, toolId: string): void {
@@ -1148,7 +1219,37 @@ export class FileWatcher {
         if (this.disposed) return;
         if (!e.isFile()) continue;
         const full = join(e.parentPath, e.name);
-        if (isWatchedFile(full, toolId, this.home)) this.enqueue(full, toolId);
+        let st: Awaited<ReturnType<typeof stat>>;
+        try {
+          st = await stat(full);
+        } catch {
+          continue;
+        }
+        const prev = this.scannedStats.get(full);
+        const unchanged = prev !== undefined && prev.mtimeMs === st.mtimeMs && prev.size === st.size;
+        if (unchanged && !this.failures.has(full)) {
+          if (isJsonl(full) && this.offsets.get(full) === st.size) continue;
+          if (!isJsonl(full) && this.mtimes.get(full) === st.mtimeMs) continue;
+        }
+        // Skip unchanged already-synced files on first scan after restart too before running heavier filters
+        if (!this.failures.has(full)) {
+          if (isJsonl(full) && this.offsets.get(full) === st.size) {
+            this.scannedStats.set(full, { mtimeMs: st.mtimeMs, size: st.size });
+            continue;
+          }
+          if (!isJsonl(full) && this.mtimes.get(full) === st.mtimeMs) {
+            this.scannedStats.set(full, { mtimeMs: st.mtimeMs, size: st.size });
+            continue;
+          }
+        }
+        if (isWatchedFile(full, toolId, this.home)) {
+          this.scannedStats.set(full, { mtimeMs: st.mtimeMs, size: st.size });
+          this.enqueue(full, toolId);
+        } else if (unchanged) {
+          continue;
+        } else {
+          this.scannedStats.set(full, { mtimeMs: st.mtimeMs, size: st.size });
+        }
       }
     } catch (e) {
       this.log(`Scan note on ${dir}: ${e instanceof Error ? e.message : e}`);
@@ -1307,6 +1408,10 @@ export class FileWatcher {
     try {
       // Where reading goes on: past `offset` by lines with nothing to send, which go with the next slice
       let pos = offset;
+      // Read the file head & resolve sessionMetadata (SQLite / annotations) once per syncJsonl invocation
+      // instead of repeating it on every 512KB slice.
+      let cachedHead: string[] | undefined;
+      let baseMeta: Record<string, unknown> | undefined;
       while (!this.disposed) {
         const size = (await handle.stat()).size;
         if (size <= pos) break;
@@ -1340,10 +1445,18 @@ export class FileWatcher {
         }
         const raw = slice.toString("utf8");
         const lines = raw.trim() ? cleanLines(raw) : [];
-        // A later slice still belongs to the folder the session was started in
-        const head = pos > 0 ? await readHead(handle) : lines;
+        // A later slice still belongs to the folder the session was started in; read head at most once per sync
+        if (!cachedHead) {
+          cachedHead = pos > 0 ? await readHead(handle) : lines;
+        }
         pos += consumed;
         if (!lines.length) continue;
+        if (!baseMeta) {
+          baseMeta = sessionMetadata(file, toolId, relPath, lines, this.home, cachedHead);
+        } else if (toolId === "claude_code" || toolId === "workbuddy") {
+          const sliceTitle = extractSliceTitle(lines);
+          if (sliceTitle) baseMeta = { ...baseMeta, title: sliceTitle };
+        }
         const batch = lines.join("\n");
         const mode = offset > 0 ? "delta" : "full";
         this.log(`Syncing ${relPath} (${toolId}) ${offset > 0 ? `delta: ${pos - offset}B at offset ${offset}` : `initial: ${pos}B`} (file size: ${size}B)`);
@@ -1359,7 +1472,7 @@ export class FileWatcher {
           endOffset: pos,
           mode,
           mtimeMs,
-          metadata: sessionMetadata(file, toolId, relPath, lines, this.home, head),
+          metadata: baseMeta,
         } as const;
         const result = await this.ingest.ingestDocument(doc);
         uploaded = true;
@@ -1369,6 +1482,7 @@ export class FileWatcher {
           if (result.nextOffset !== undefined && result.nextOffset > pos && result.nextOffset <= size) pos = result.nextOffset;
           offset = pos;
           this.offsets.set(file, offset);
+          this.offsetsDirty = true;
           await this.saveOffsets(false);
         } else if (result.expectedOffset !== undefined) {
           // The slice doesn't follow the server's copy: on from where that ends (from the start when it
@@ -1378,13 +1492,14 @@ export class FileWatcher {
           this.log(`Server's copy of ${relPath} ends at ${result.expectedOffset}: going on from ${next} (offset was ${offset})`);
           offset = pos = next;
           this.offsets.set(file, offset);
-          await this.saveOffsets(true);
+          this.offsetsDirty = true;
+          await this.saveOffsets(false);
           if (++conflicts >= 3) break; // something keeps moving it: the next scan comes back to it
           continue;
         } else {
           const fails = this.failed(file, result);
           this.log(`Upload failed for ${relPath} at offset ${offset} (attempt ${fails}), retaining offset to retry`);
-          await this.saveOffsets(true);
+          await this.saveOffsets(false);
           break;
         }
         if (pos >= size) break;
@@ -1394,7 +1509,7 @@ export class FileWatcher {
         }
         await sleep(50);
       }
-      await this.saveOffsets(true);
+      if (this.offsetsDirty) await this.saveOffsets(false);
     } finally {
       await handle.close();
     }
@@ -1484,7 +1599,16 @@ export class FileWatcher {
       try {
         const map = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
         this.offsets.clear();
-        for (const [k, v] of Object.entries(map)) if (typeof v === "number") this.offsets.set(k, Math.trunc(v));
+        let pruned = 0;
+        for (const [k, v] of Object.entries(map)) {
+          if (typeof v !== "number") continue;
+          if (!existsSync(k)) {
+            pruned++;
+            continue;
+          }
+          this.offsets.set(k, Math.trunc(v));
+        }
+        if (pruned > 0) this.offsetsDirty = true;
         loaded = true;
         break;
       } catch {
@@ -1515,7 +1639,7 @@ export class FileWatcher {
       this.saveOffsetsTimer = setTimeout(() => {
         this.saveOffsetsTimer = undefined;
         void this.flushOffsets();
-      }, 500);
+      }, OFFSETS_SAVE_DEBOUNCE_MS);
       this.saveOffsetsTimer.unref?.();
     }
   }
@@ -1533,15 +1657,47 @@ export class FileWatcher {
   private async writeOffsets(): Promise<void> {
     try {
       await mkdir(dirname(this.offsetsPath), { recursive: true });
+      this.offsetsDirty = false;
       await writeWhole(this.offsetsPath, JSON.stringify(Object.fromEntries(this.offsets)));
       if (this.mtimesDirty) {
         this.mtimesDirty = false;
         await writeWhole(this.mtimesPath, JSON.stringify(Object.fromEntries(this.mtimes)));
       }
     } catch {
+      this.offsetsDirty = true;
       this.mtimesDirty = true; // try again on the next slice
     }
   }
+}
+
+/** Fast in-memory check for updated custom/ai/summary titles inside a subsequent JSONL slice. */
+function extractSliceTitle(lines: string[]): string | undefined {
+  let fallback: string | undefined;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (line.includes('"customTitle"')) {
+      const m = /"customTitle"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(line);
+      if (m?.[1]) {
+        let ct = m[1];
+        try {
+          ct = String(JSON.parse(`"${ct}"`));
+        } catch {
+          // keep raw match
+        }
+        ct = ct.trim();
+        if (ct && !ct.startsWith("Memento: ")) return ct.slice(0, 60);
+      }
+    }
+    if (!fallback && line.includes('"aiTitle"')) {
+      const t = /"aiTitle"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
+      if (t) fallback = t;
+    }
+    if (!fallback && line.includes('"summary"')) {
+      const s = /"summary"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
+      if (s) fallback = s;
+    }
+  }
+  return fallback;
 }
 
 /**

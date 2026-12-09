@@ -17,17 +17,45 @@ const OWNER_TTL = 3600;
 const KEEPALIVE_MS = 15_000;
 const MAX_INPUT = 64 * 1024;
 
-const localOwners = new Map<string, string>();
+const MAX_LOCAL_OWNERS = 1000;
+const localOwners = new Map<string, { value: string; expiresAt: number }>();
+
+function pruneLocalOwners(nowMs = Date.now()): void {
+  for (const [k, v] of localOwners) {
+    if (v.expiresAt <= nowMs) localOwners.delete(k);
+  }
+  while (localOwners.size >= MAX_LOCAL_OWNERS) {
+    const oldest = localOwners.keys().next().value;
+    if (oldest === undefined) break;
+    localOwners.delete(oldest);
+  }
+}
 
 async function kvSet(key: string, value: string): Promise<void> {
   const r = cluster.redis;
-  if (!r) localOwners.set(key, value);
-  else await r.set(key, value, "EX", OWNER_TTL);
+  if (!r) {
+    const now = Date.now();
+    if (!localOwners.has(key) && localOwners.size >= MAX_LOCAL_OWNERS) pruneLocalOwners(now);
+    localOwners.delete(key);
+    localOwners.set(key, { value, expiresAt: now + OWNER_TTL * 1000 });
+  } else {
+    await r.set(key, value, "EX", OWNER_TTL);
+  }
 }
 
 async function kvGet(key: string): Promise<string | null> {
   const r = cluster.redis;
-  if (!r) return localOwners.get(key) ?? null;
+  if (!r) {
+    const hit = localOwners.get(key);
+    if (!hit) return null;
+    const now = Date.now();
+    if (hit.expiresAt <= now) {
+      localOwners.delete(key);
+      return null;
+    }
+    hit.expiresAt = now + OWNER_TTL * 1000;
+    return hit.value;
+  }
   const raw = await r.get(key);
   if (raw !== null) await r.expire(key, OWNER_TTL).catch(() => {});
   return raw;

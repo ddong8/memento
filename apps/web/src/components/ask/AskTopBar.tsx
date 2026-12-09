@@ -7,7 +7,7 @@ import { BrandMark } from "@/components/aurora/BrandMark";
 import { Btn, ThemeToggle } from "@/components/aurora/primitives";
 import { useMediaInspector } from "@/components/viewers/MediaInspectorContext";
 import { usePlugins } from "@/lib/plugins-context";
-import { resolveConversationAgent } from "@/components/ask/HistoryDrawer";
+import type { resolveConversationAgent } from "@/lib/ask/conversation-agent";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme-context";
 import { useSidebar } from "@/lib/sidebar-context";
@@ -72,9 +72,8 @@ export const AskTopBar = memo(function AskTopBar({
   const { isPluginReady } = usePlugins();
   const studioReady = isPluginReady("studio");
   const openStudio = () => {
-    const nav = window as unknown as { __memento_navigate?: (u: string) => void };
-    if (typeof nav.__memento_navigate === "function") {
-      nav.__memento_navigate("/studio");
+    if (typeof window.__memento_navigate === "function") {
+      window.__memento_navigate("/studio");
     } else {
       window.location.assign("/studio");
     }

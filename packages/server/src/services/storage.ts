@@ -1,13 +1,14 @@
 // Object storage for media (images & videos): S3/MinIO or local folder (single-installer mode).
 // Wire-compatible with server/server/services/storage_service.py signatures and URL formats.
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
+import { createHash, createHmac } from "node:crypto";
+import { mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, resolve } from "node:path";
 
-import { CreateBucketCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { CreateBucketCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import type { Settings } from "../config";
+import { safeEqual } from "../utils/common";
 
 export const MEDIA_IMAGE_PREFIX = "/api/media/image/";
 export const MEDIA_VIDEO_PREFIX = "/api/media/video/";
@@ -45,12 +46,6 @@ function shareFileSig(secretKey: string, shareToken: string, deviceId: string, c
   return createHmac("sha256", secretKey).update(`share-file:${shareToken}:${deviceId}:${cleanPath}:${exp}`, "utf8").digest("hex").slice(0, 32);
 }
 
-function safeHexEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ba.length === bb.length && timingSafeEqual(ba, bb);
-}
-
 export function signShareFileParams(
   secretKey: string,
   shareToken: string,
@@ -72,7 +67,7 @@ export function shareFileSignatureOk(
   now?: number,
 ): boolean {
   if (!shareToken || !exp || !sig || exp < (now ?? Date.now() / 1000)) return false;
-  return safeHexEqual(shareFileSig(secretKey, shareToken, deviceId, cleanPath, exp), sig);
+  return safeEqual(shareFileSig(secretKey, shareToken, deviceId, cleanPath, exp), sig);
 }
 
 export function signMediaUrl<T>(url: T, secretKey: string, now?: number): T {
@@ -97,7 +92,7 @@ export function mediaSignatureOk(
   } catch {
     return false;
   }
-  return safeHexEqual(mediaSig(secretKey, normalized, exp), sig);
+  return safeEqual(mediaSig(secretKey, normalized, exp), sig);
 }
 
 export function signVideoUrl<T>(url: T, secretKey: string, now?: number): T {
@@ -122,7 +117,7 @@ export function videoSignatureOk(
   } catch {
     return false;
   }
-  return safeHexEqual(mediaSig(secretKey, normalized, exp), sig);
+  return safeEqual(mediaSig(secretKey, normalized, exp), sig);
 }
 
 const VIDEO_LINK_RE = /\/api\/media\/video\/[A-Za-z0-9_.\-/]+(?:\?[^\s)"'>]*)?/g;
@@ -287,6 +282,111 @@ export async function getBytes(settings: Settings, key: string): Promise<[Buffer
   } catch {
     return [null, ""];
   }
+}
+
+/**
+ * Best-effort object deletion for S3/MinIO or local storageDir (including sidecar `.ctype` and local video fallback).
+ * Never throws so callers deleting DB rows are never blocked by storage outages.
+ */
+export async function deleteObject(settings: Settings, key: string): Promise<boolean> {
+  const cleanKey = (key || "").replace(/^\/+/, "");
+  if (!cleanKey || cleanKey.includes("..") || cleanKey.includes("\x00")) return false;
+  let removed = false;
+  if (settings.storageDir) {
+    const dest = safeResolveUnder(settings.storageDir, cleanKey);
+    if (!dest) return false;
+    try {
+      await unlink(dest);
+      removed = true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        console.warn("[storage] local unlink failed:", cleanKey, (e as Error).message);
+      }
+    }
+    await unlink(`${dest}.ctype`).catch(() => {});
+  } else {
+    const client = getS3Client(settings);
+    if (client) {
+      try {
+        await client.send(new DeleteObjectCommand({ Bucket: settings.s3Bucket, Key: cleanKey }));
+        removed = true;
+      } catch (e) {
+        console.warn("[storage] S3 DeleteObject failed:", cleanKey, (e as Error).message);
+      }
+    }
+  }
+  if (cleanKey.startsWith("videos/")) {
+    const fallbackRoot = settings.storageDir || settings.studioLocalVideoDir;
+    const localVideo = fallbackRoot ? safeResolveUnder(fallbackRoot, cleanKey) : null;
+    if (localVideo) {
+      try {
+        await unlink(localVideo);
+        removed = true;
+      } catch {
+        /* ignore missing local fallback */
+      }
+    }
+  }
+  return removed;
+}
+
+const IMAGE_LINK_RE = /\/api\/media\/image\/[A-Za-z0-9_.\-/]+(?:\?[^\s)"'>]*)?/g;
+const CHAT_IMG_PATH_RE = /(?:\/tmp\/memento_images|\/data2\/memento\/images)\/([A-Za-z0-9_-]{1,80})\/(image_[A-Za-z0-9_]{1,40}\.(?:png|jpe?g|webp|gif|bmp|avif))/gi;
+
+/** Extract storage keys owned by a conversation's turns (user-scoped videos & chat-images). */
+export function extractConversationMediaKeys(turns: unknown, userId?: string | null): string[] {
+  if (!Array.isArray(turns)) return [];
+  const keys = new Set<string>();
+  const safeUid = userId ? String(userId).replace(/[^A-Za-z0-9_-]/g, "") : "";
+  const scanText = (text: string) => {
+    if (!text) return;
+    if (text.includes(MEDIA_VIDEO_PREFIX)) {
+      for (const m of text.matchAll(VIDEO_LINK_RE)) {
+        const path = m[0].split("?", 1)[0]!;
+        try {
+          const k = videoMediaKey(path.slice(MEDIA_VIDEO_PREFIX.length));
+          // Only auto-delete user-scoped videos belonging to this user when userId is known.
+          if (!safeUid || k.startsWith(`videos/u/${safeUid}/`)) keys.add(k);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    if (text.includes(MEDIA_IMAGE_PREFIX)) {
+      for (const m of text.matchAll(IMAGE_LINK_RE)) {
+        const path = m[0].split("?", 1)[0]!;
+        try {
+          const k = mediaKey(path.slice(MEDIA_IMAGE_PREFIX.length));
+          if (safeUid && k.startsWith(`images/u/${safeUid}/`)) keys.add(k);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    if (userId && (text.includes("/tmp/memento_images/") || text.includes("/data2/memento/images/"))) {
+      for (const m of text.matchAll(CHAT_IMG_PATH_RE)) {
+        keys.add(`chat-images/${userId}/${m[1]}/${m[2]!.toLowerCase()}`);
+      }
+    }
+  };
+  for (const t of turns) {
+    if (!t || typeof t !== "object") continue;
+    const rec = t as Record<string, unknown>;
+    if (typeof rec.content === "string") scanText(rec.content);
+    if (Array.isArray(rec.images)) {
+      for (const img of rec.images) {
+        if (typeof img === "string") scanText(img);
+      }
+    }
+  }
+  return [...keys];
+}
+
+export async function cleanupConversationMedia(settings: Settings, turns: unknown, userId?: string | null): Promise<number> {
+  const keys = extractConversationMediaKeys(turns, userId);
+  if (!keys.length) return 0;
+  const results = await Promise.allSettled(keys.map((k) => deleteObject(settings, k)));
+  return results.filter((r) => r.status === "fulfilled" && r.value).length;
 }
 
 export async function storeImageB64(settings: Settings, dataUri: string): Promise<string> {

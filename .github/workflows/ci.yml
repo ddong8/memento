@@ -14,6 +14,7 @@ jobs:
   ts-server:
     name: ts · server (typecheck + tests + empty-db migrate)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -28,9 +29,9 @@ jobs:
         image: redis:7-alpine
         ports: ["6379:6379"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -60,10 +61,11 @@ jobs:
   ts-client:
     name: ts · core + daemon + mcp + desktop
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -75,9 +77,10 @@ jobs:
           # Typechecking the desktop app doesn't need the Electron binary.
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
-      - name: core · typecheck & test
+      - name: core · typecheck, lint & test
         run: |
           npm run typecheck -w @memento/core
+          npm run lint -w @memento/core
           npm run test -w @memento/core
 
       - name: daemon · typecheck & test
@@ -95,17 +98,19 @@ jobs:
           node scripts/project_blueprint.mjs --business --root .
           git diff --quiet -- BUSINESS_BLUEPRINT.md || echo "::warning file=BUSINESS_BLUEPRINT.md::生成区域不是最新：本地跑 node scripts/project_blueprint.mjs --business 后提交"
 
-      - name: mcp · typecheck & test
+      - name: mcp · typecheck, lint & test
         run: |
           npm run typecheck -w @memento/mcp
+          npm run lint -w @memento/mcp
           npm run test -w @memento/mcp
 
-      - name: desktop · typecheck, test & bundle
+      - name: desktop · typecheck, lint, test & bundle
         run: |
           npm run build -w @memento/daemon
           npm run build -w @memento/mcp
           npm run build -w @memento/server
           npm run typecheck -w @memento/desktop
+          npm run lint -w @memento/desktop
           npm run test -w @memento/desktop
           node apps/desktop/scripts/build.mjs
 
@@ -118,10 +123,11 @@ jobs:
   ts-mobile:
     name: ts · mobile
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -139,16 +145,18 @@ jobs:
           # (a copy nested under apps/mobile crashes `expo start` / `expo run:ios`).
           node -e "require.resolve('expo-router/package.json', { paths: [require.resolve('@expo/router-server/package.json')] })"
           npx tsc --noEmit
+          npm run lint
           npx vitest run
           npx expo export --platform android --output-dir /tmp/mobile-export
 
   ts-web:
     name: ts · web
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -162,7 +170,7 @@ jobs:
         run: npm run build -w @memento/core
 
       - name: Next.js cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ github.workspace }}/apps/web/.next/cache
           key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('apps/web/**.[jt]s', 'apps/web/**.[jt]sx') }}

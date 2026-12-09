@@ -2,9 +2,10 @@ import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, type AppStateStatus, Linking, Platform, Settings } from "react-native";
 
-import { ApiError } from "./api";
+import { ApiError, fetchWithTimeout } from "./api";
 import { isPairingDeepLink, subscribePairingDeepLink } from "./deeplink";
 import { registerForPushNotificationsAsync, syncPushTokenToServer, unregisterPushTokenFromServer } from "./notifications";
+import { refreshStoredToken, serializeBoundedSnapshot } from "./session-helpers";
 import {
   claimPairingCode,
   maybeUpgradeStandaloneRoute,
@@ -24,7 +25,9 @@ export const SNAPSHOT_TODOS_KEY = "memento.snapshot.todos";
 
 export async function saveLocalSnapshot(key: string, data: unknown): Promise<void> {
   try {
-    await SecureStore.setItemAsync(key, JSON.stringify(data));
+    const serialized = serializeBoundedSnapshot(data);
+    if (!serialized) return;
+    await SecureStore.setItemAsync(key, serialized);
   } catch (e) {
     console.warn("Failed to save local snapshot:", e);
   }
@@ -130,21 +133,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setCustomApiBase(activeCustom);
       setRouteMode(activeMode);
 
-      // Tokens last a day: trade the stored one for a fresh one on each start.
+      // Tokens last a day: trade the stored one for a fresh one on each start (with 8s timeout so poor networks never hang on blank screen).
       if (t) {
-        try {
-          const res = await fetch(`${activeApi}/api/auth/refresh`, { method: "POST", headers: { Authorization: `Bearer ${t}` } });
-          if (res.ok) {
-            const { access_token } = (await res.json()) as { access_token: string };
-            await SecureStore.setItemAsync(TOKEN_KEY, access_token);
-            setToken(access_token);
-          } else if (res.status === 401) {
-            await SecureStore.deleteItemAsync(TOKEN_KEY);
-          } else {
-            setToken(t);
-          }
-        } catch {
-          setToken(t); // offline: keep it, calls will fail visibly
+        const outcome = await refreshStoredToken(activeApi, t);
+        if (outcome.kind === "refreshed") {
+          await SecureStore.setItemAsync(TOKEN_KEY, outcome.token);
+          setToken(outcome.token);
+        } else if (outcome.kind === "unauthorized") {
+          await SecureStore.deleteItemAsync(TOKEN_KEY);
+        } else {
+          setToken(outcome.token);
         }
       }
       setReady(true);
@@ -314,11 +312,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (serverUrl: string, email: string, password: string) => {
     const base = (serverUrl.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
-    const res = await fetch(`${base}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: email.trim(), password }),
-    });
+    const res = await fetchWithTimeout(
+      `${base}/api/auth/login`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password }),
+      },
+      15_000,
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { detail?: string };
       throw new ApiError(res.status === 401 ? "邮箱或密码不对" : data.detail || `登录失败（${res.status}）`, res.status);
@@ -380,14 +382,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const deleteAccount = useCallback(async (confirmation: string) => {
     if (!token) throw new ApiError("未登录", 401);
-    const res = await fetch(`${apiBase}/api/profile/account`, {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+    const res = await fetchWithTimeout(
+      `${apiBase}/api/profile/account`,
+      {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ confirmation }),
       },
-      body: JSON.stringify({ confirmation }),
-    });
+      15_000,
+    );
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { detail?: string };
       throw new ApiError(data.detail || `注销失败（${res.status}）`, res.status);

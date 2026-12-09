@@ -186,6 +186,39 @@ it("event log cuts the oldest outputs down once they add up past the budget", ()
   expect(c).toBe("c".repeat(1000));
 });
 
+it("event log merges consecutive thinking chunks and never evicts waiting questions or running tools", () => {
+  const log = new AgentEventLog(800);
+  for (let i = 0; i < 1200; i++) {
+    const live = log.add({ kind: "thinking", text: `tok${i} ` });
+    // Live return value stays incremental so streaming consumers don't duplicate prior text
+    expect(live.text).toBe(`tok${i} `);
+  }
+  // 1200 consecutive thinking tokens occupy only 1 slot
+  expect(log.events).toHaveLength(1);
+  expect(log.events[0]!.kind).toBe("thinking");
+  expect(String(log.events[0]!.text)).toContain("tok0 ");
+  expect(String(log.events[0]!.text)).toContain("tok1199 ");
+
+  log.add({ kind: "question", id: "q1", question: "Proceed?", status: "waiting" });
+  log.add({ kind: "tool", id: "t1", name: "Bash", status: "running" });
+  expect(log.events.find((e) => e.kind === "question" && e.id === "q1")).toMatchObject({ status: "waiting" });
+  expect(log.events.find((e) => e.kind === "tool" && e.id === "t1")).toMatchObject({ name: "Bash", status: "running" });
+
+  // Even when the log hits its hard limit with interleaved thinking/tools, waiting questions and running tools/subagents survive
+  const small = new AgentEventLog(10);
+  small.add({ kind: "question", id: "q-wait", question: "Confirm?", status: "waiting" });
+  small.add({ kind: "tool", id: "t-run", name: "Bash", status: "running" });
+  small.add({ kind: "subagent", id: "s-run", name: "Worker", status: "running" });
+  for (let i = 0; i < 20; i++) {
+    small.add({ kind: "thinking", text: `step-${i}` });
+    small.add({ kind: "tool", id: `done-${i}`, name: "Read", status: "done" });
+  }
+  expect(small.events.find((e) => e.kind === "question" && e.id === "q-wait")).toMatchObject({ status: "waiting" });
+  expect(small.events.find((e) => e.kind === "tool" && e.id === "t-run")).toMatchObject({ status: "running" });
+  expect(small.events.find((e) => e.kind === "subagent" && e.id === "s-run")).toMatchObject({ status: "running" });
+  expect(small.dropped).toBeGreaterThan(0);
+});
+
 describe("Background task detection", () => {
   it("Claude detects background bash command", () => {
     const parser = new ClaudeStreamParser();

@@ -10,7 +10,7 @@ import { type AgyModel, listAgyModels } from "./agy-models.js";
 import { type AntigravityLanguageServer, findAntigravityLanguageServer, officialAgyCli } from "./antigravity.js";
 import { homeDir } from "./config.js";
 import { clearModelLimit, defaultModel, limitedModels, modelFamily, noteModelLimit, type LimitAgent, type LimitedModel } from "./model-limits.js";
-import { executionEnvironment, findExecutable, prepareCommand } from "./exec-env.js";
+import { executionEnvironment, findExecutable, killProcessTree, prepareCommand } from "./exec-env.js";
 import { discoverWorkbuddyGateway, isWorkbuddyInstalled, workbuddyAuthDir, workbuddyGatewayLoginSaved } from "./workbuddy.js";
 import { workbuddyProductModels } from "./workbuddy-models.js";
 
@@ -68,9 +68,121 @@ async function run(cmd: string, args: string[], timeout = 6000, env?: NodeJS.Pro
   });
 }
 
+type JsonRecord = Record<string, unknown>;
+
+interface AgySummaryBucketRaw {
+  window?: string;
+  displayName?: string;
+  remainingFraction?: number;
+  resetTime?: string;
+}
+
+interface AgySummaryGroupRaw {
+  displayName?: string;
+  description?: string;
+  buckets?: AgySummaryBucketRaw[];
+}
+
+export interface AgyQuotaSummaryRaw {
+  groups?: AgySummaryGroupRaw[];
+}
+
+interface AgyRawModelConfig {
+  disabled?: boolean;
+  label?: string;
+  modelId?: string;
+  modelOrAlias?: { model?: string };
+  quotaInfo?: { remainingFraction?: number; resetTime?: string };
+}
+
+interface AgyUserStatusRaw {
+  name?: string;
+  email?: string;
+  userTier?: { name?: string };
+  planStatus?: {
+    planInfo?: { planName?: string; teamsTier?: string; monthlyPromptCredits?: number; monthlyFlowCredits?: number };
+    availablePromptCredits?: number;
+    availableFlowCredits?: number;
+  };
+  cascadeModelConfigData?: {
+    clientModelConfigs?: AgyRawModelConfig[];
+    defaultOverrideModelConfig?: { modelOrAlias?: { model?: string } };
+  };
+}
+
+interface AgyAvailableModelMeta {
+  displayName?: string;
+  isInternal?: boolean;
+  quotaInfo?: { remainingFraction?: number; resetTime?: string };
+}
+
+interface AgyAvailableModelsRaw {
+  models?: Record<string, AgyAvailableModelMeta>;
+  tieredModelIds?: Record<string, string[]>;
+  agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>;
+  defaultAgentModelId?: string;
+}
+
+interface AgyRetrieveQuotaRaw {
+  buckets?: Array<{ modelId?: string; remainingFraction?: number; resetTime?: string }>;
+}
+
+interface AgyLoadCodeAssistRaw {
+  paidTier?: { id?: string; name?: string };
+  currentTier?: { id?: string; name?: string };
+}
+
+interface ClaudeUsageWindowRaw {
+  utilization?: number;
+  resets_at?: string | null;
+}
+
+interface ClaudeUsageLimitRaw {
+  group?: string;
+  kind?: string;
+  severity?: string;
+  resets_at?: string | null;
+}
+
+interface ClaudeUsage extends JsonRecord {
+  five_hour?: ClaudeUsageWindowRaw;
+  seven_day?: ClaudeUsageWindowRaw;
+  limits?: ClaudeUsageLimitRaw[];
+  error?: string;
+  statusCode?: number;
+}
+
+interface ClaudeJsonFile {
+  oauthAccount?: {
+    accountUuid?: string;
+    accountEmailAddress?: string;
+    emailAddress?: string;
+    displayName?: string;
+    fullName?: string;
+    organizationName?: string;
+    organizationRateLimitTier?: string;
+    organizationType?: string;
+    billingType?: string;
+  };
+  cachedUsageUtilization?: { utilization?: ClaudeUsage };
+  additionalModelOptionsCache?: Array<{ label?: string; value?: string; description?: unknown }>;
+  userID?: string;
+}
+
+interface ClaudeSettingsFile {
+  env?: Record<string, string | undefined>;
+  model?: string;
+}
+
+interface CodexJwtClaims {
+  email?: string;
+  name?: string;
+  "https://api.openai.com/auth"?: { chatgpt_plan_type?: string };
+}
+
 /** GetUserStatus from the language server's Connect RPC API; undefined when it doesn't answer. */
 /** The app's quota groups (its language server's RetrieveUserQuotaSummary); undefined when it has none. */
-async function antigravityQuotaSummary(ls: AntigravityLanguageServer): Promise<any> {
+async function antigravityQuotaSummary(ls: AntigravityLanguageServer): Promise<AgyQuotaSummaryRaw | undefined> {
   try {
     const res = await fetch(`http://127.0.0.1:${ls.port}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`, {
       method: "POST",
@@ -79,13 +191,13 @@ async function antigravityQuotaSummary(ls: AntigravityLanguageServer): Promise<a
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return undefined;
-    return ((await res.json()) as { response?: unknown }).response || undefined;
+    return ((await res.json()) as { response?: AgyQuotaSummaryRaw }).response || undefined;
   } catch {
     return undefined;
   }
 }
 
-async function antigravityUserStatus(ls: AntigravityLanguageServer): Promise<any> {
+async function antigravityUserStatus(ls: AntigravityLanguageServer): Promise<AgyUserStatusRaw | undefined> {
   try {
     const res = await fetch(`http://127.0.0.1:${ls.port}/exa.language_server_pb.LanguageServerService/GetUserStatus`, {
       method: "POST",
@@ -94,7 +206,7 @@ async function antigravityUserStatus(ls: AntigravityLanguageServer): Promise<any
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return undefined;
-    return ((await res.json()) as { userStatus?: unknown }).userStatus || undefined;
+    return ((await res.json()) as { userStatus?: AgyUserStatusRaw }).userStatus || undefined;
   } catch {
     return undefined;
   }
@@ -135,7 +247,7 @@ export async function probeAntigravityQuota(
       };
     }
 
-    const rawModels: any[] = us.cascadeModelConfigData?.clientModelConfigs || [];
+    const rawModels: AgyRawModelConfig[] = us.cascadeModelConfigData?.clientModelConfigs || [];
     const models: QuotaModelItem[] = [];
     for (const m of rawModels) {
       if (m.disabled) continue;
@@ -144,7 +256,7 @@ export async function probeAntigravityQuota(
       if (qi && (typeof qi.remainingFraction === "number" || qi.resetTime)) {
         const fraction = Math.max(0, Math.min(1, typeof qi.remainingFraction === "number" ? qi.remainingFraction : 0));
         if (fraction === 0 && m.modelId) {
-          const until = Date.parse(qi.resetTime);
+          const until = qi.resetTime ? Date.parse(qi.resetTime) : NaN;
           noteModelLimit("antigravity", m.modelId, "额度用完", Number.isFinite(until) ? until : undefined);
         }
         const pct = Math.round(fraction * 1000) / 10;
@@ -211,12 +323,12 @@ export async function probeAntigravityQuota(
         quota_groups: shownGroups(groups),
       },
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       tool: "antigravity",
       name: "Google Antigravity",
       available: false,
-      error: err.message,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 }
@@ -280,8 +392,8 @@ async function agyCliModelList(home: string, force = false): Promise<AgyModel[] 
   return agyModelsInFlight;
 }
 
-let agyUsageCache: { home: string; at: number; ok: boolean; summary: any } | undefined;
-let agyUsageInFlight: Promise<any> | undefined;
+let agyUsageCache: { home: string; at: number; ok: boolean; summary: AgyQuotaSummaryRaw | undefined } | undefined;
+let agyUsageInFlight: Promise<AgyQuotaSummaryRaw | undefined> | undefined;
 
 /**
  * The quota groups `agy -p /usage --output-format json` reports, in retrieveUserQuotaSummary's shape
@@ -290,38 +402,38 @@ let agyUsageInFlight: Promise<any> | undefined;
  * retrieveUserQuotaSummary leaves out: the Gemini models' weekly and 5-hour limits and Gemini 4 Argon's
  * weekly one (2026-11-19 on vps3: retrieveUserQuotaSummary only had Claude and GPT).
  */
-export function agyUsageSummary(stdout: string): any {
+export function agyUsageSummary(stdout: string): AgyQuotaSummaryRaw | undefined {
   for (const line of stdout.split("\n").reverse()) {
-    let out: any;
+    let out: { command?: { data?: { groups?: Array<{ name?: unknown; description?: unknown; buckets?: Array<{ window?: string; name?: string; remaining_fraction?: unknown; reset_time?: string }> }> } } };
     try {
-      out = JSON.parse(line.trim());
+      out = JSON.parse(line.trim()) as typeof out;
     } catch {
       continue;
     }
     const data = out?.command?.data;
     if (!Array.isArray(data?.groups)) continue;
-    const groups = data.groups
-      .filter((g: any) => typeof g?.name === "string" && Array.isArray(g.buckets))
-      .map((g: any) => ({
+    const groups: AgySummaryGroupRaw[] = data.groups
+      .filter((g): g is { name: string; description?: unknown; buckets: Array<{ window?: string; name?: string; remaining_fraction?: unknown; reset_time?: string }> } => typeof g?.name === "string" && Array.isArray(g.buckets))
+      .map((g) => ({
         displayName: g.name,
         description: typeof g.description === "string" ? g.description : "",
         buckets: g.buckets
-          .filter((b: any) => typeof b?.remaining_fraction === "number" || Boolean(b?.reset_time))
-          .map((b: any) => ({
+          .filter((b) => typeof b?.remaining_fraction === "number" || Boolean(b?.reset_time))
+          .map((b) => ({
             window: b.window,
             displayName: b.name,
             remainingFraction: typeof b.remaining_fraction === "number" ? b.remaining_fraction : undefined,
             resetTime: b.reset_time,
           })),
       }))
-      .filter((g: any) => g.buckets.length);
+      .filter((g) => g.buckets.length > 0);
     return groups.length ? { groups } : undefined;
   }
   return undefined;
 }
 
 /** The CLI's own quota report (agyUsageSummary), at most once a minute (5s on force); it answers from the API, no conversation, no model. */
-async function agyCliUsage(home: string, force = false): Promise<any> {
+async function agyCliUsage(home: string, force = false): Promise<AgyQuotaSummaryRaw | undefined> {
   const now = Date.now();
   const minTtl = force ? 5_000 : agyUsageCache?.ok ? 60_000 : 15_000;
   if (agyUsageCache && agyUsageCache.home === home && now - agyUsageCache.at < minTtl) {
@@ -360,7 +472,7 @@ async function agyCliAccessToken(home: string): Promise<{ token: string; email?:
   return saved && agyTokenUsable(saved.token) ? { token: saved.token.access_token, email: saved.email, models } : undefined;
 }
 
-async function cloudcode(method: string, token: string, body: unknown): Promise<any> {
+async function cloudcode(method: string, token: string, body: unknown): Promise<unknown> {
   for (const base of CLOUDCODE_HOSTS) {
     try {
       const res = await fetch(`${base}:${method}`, {
@@ -370,7 +482,7 @@ async function cloudcode(method: string, token: string, body: unknown): Promise<
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(8000),
       });
-      if (res.ok) return await res.json();
+      if (res.ok) return (await res.json()) as unknown;
     } catch {}
   }
   return undefined;
@@ -393,13 +505,13 @@ function tightest(buckets: QuotaBucket[]): QuotaBucket | undefined {
  * server), each with the models in it and its limits. A limit whose reset time has passed is full again
  * (a summary the app's server kept from before the reset still says otherwise).
  */
-export function quotaGroups(summary: any, now = Date.now()): Array<{ name: string; members: string[]; buckets: QuotaBucket[] }> {
+export function quotaGroups(summary: AgyQuotaSummaryRaw | undefined, now = Date.now()): Array<{ name: string; members: string[]; buckets: QuotaBucket[] }> {
   const groups: Array<{ name: string; members: string[]; buckets: QuotaBucket[] }> = [];
   for (const g of summary?.groups || []) {
     const buckets: QuotaBucket[] = (g?.buckets || [])
-      .filter((b: any) => typeof b?.remainingFraction === "number" || b?.resetTime)
-      .map((b: any) => {
-        const reset = Date.parse(b.resetTime);
+      .filter((b) => typeof b?.remainingFraction === "number" || Boolean(b?.resetTime))
+      .map((b) => {
+        const reset = b.resetTime ? Date.parse(b.resetTime) : NaN;
         const over = Number.isFinite(reset) && reset <= now;
         return {
           // A spent limit's 0 is left out of proto3 JSON: only its reset time is there
@@ -443,13 +555,13 @@ function shownGroups(groups: ReturnType<typeof quotaGroups>) {
  */
 export function agyCliQuotaModels(input: {
   list?: AgyModel[];
-  available?: any;
-  quota?: any;
-  summary?: any;
+  available?: AgyAvailableModelsRaw;
+  quota?: AgyRetrieveQuotaRaw;
+  summary?: AgyQuotaSummaryRaw;
   /** For tests: when the limits' reset times are compared to. */
   now?: number;
 }): { models: QuotaModelItem[]; defaultId: string; groups: Array<{ name: string; buckets: Array<{ label: string; remaining_percent: number; reset_time?: string }> }> } {
-  const all: Record<string, any> = input.available?.models || {};
+  const all: Record<string, AgyAvailableModelMeta> = input.available?.models || {};
   const perModel = new Map<string, QuotaBucket>();
   for (const b of input.quota?.buckets || []) {
     if (b?.modelId && typeof b.remainingFraction === "number") perModel.set(b.modelId, { fraction: b.remainingFraction, reset: b.resetTime });
@@ -506,13 +618,13 @@ export function agyCliQuotaModels(input: {
 export interface AgyCliQuotaDeps {
   readAccessToken?: (home: string) => Promise<{ token: string; email?: string; models?: AgyModel[] } | undefined>;
   fetchCloudcode?: typeof cloudcode;
-  readUsage?: (home: string, force?: boolean) => Promise<any>;
+  readUsage?: (home: string, force?: boolean) => Promise<AgyQuotaSummaryRaw | undefined>;
   readModels?: (home: string, force?: boolean) => Promise<AgyModel[] | undefined>;
 }
 
 interface AgyCliDiskCache {
   updated_at: number;
-  usage: any;
+  usage: AgyQuotaSummaryRaw;
   models?: AgyModel[];
 }
 
@@ -535,7 +647,7 @@ async function readAgyCliDiskCache(home: string): Promise<AgyCliDiskCache | unde
   }
 }
 
-async function writeAgyCliDiskCache(home: string, usage: any, models?: AgyModel[]): Promise<void> {
+async function writeAgyCliDiskCache(home: string, usage: AgyQuotaSummaryRaw | undefined, models?: AgyModel[]): Promise<void> {
   if (!usage) return;
   try {
     const dir = join(home, ".memento");
@@ -573,23 +685,28 @@ export async function probeAntigravityCliQuota(
   const readModels = options?.deps?.readModels ?? agyCliModelList;
 
   const login = await readAccessToken(home);
-  let assist: any;
-  let available: any;
-  let quota: any;
-  let summary: any;
-  let usage: any;
+  let assist: AgyLoadCodeAssistRaw | undefined;
+  let available: AgyAvailableModelsRaw | undefined;
+  let quota: AgyRetrieveQuotaRaw | undefined;
+  let summary: AgyQuotaSummaryRaw | undefined;
+  let usage: AgyQuotaSummaryRaw | undefined;
   let usageCapturedAt = Date.now();
   let modelList: AgyModel[] | undefined = login?.models;
 
   if (login) {
     const reuseMemUsage = nonBlocking && agyUsageCache?.home === home && agyUsageCache.ok;
-    [assist, available, quota, summary, usage] = await Promise.all([
+    const [rawAssist, rawAvailable, rawQuota, rawSummary, rawUsage] = await Promise.all([
       fetchCloudcode("loadCodeAssist", login.token, { metadata: { ideType: "ANTIGRAVITY" } }),
       fetchCloudcode("fetchAvailableModels", login.token, {}),
       fetchCloudcode("retrieveUserQuota", login.token, {}),
       fetchCloudcode("retrieveUserQuotaSummary", login.token, {}),
       reuseMemUsage ? Promise.resolve(agyUsageCache!.summary) : readUsage(home, force),
     ]);
+    assist = rawAssist as AgyLoadCodeAssistRaw | undefined;
+    available = rawAvailable as AgyAvailableModelsRaw | undefined;
+    quota = rawQuota as AgyRetrieveQuotaRaw | undefined;
+    summary = rawSummary as AgyQuotaSummaryRaw | undefined;
+    usage = rawUsage;
     usageCapturedAt = reuseMemUsage ? agyUsageCache!.at : agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.at : Date.now();
     if (!modelList?.length) modelList = nonBlocking && agyModelsCache?.home === home ? agyModelsCache.models : await readModels(home, force);
     if (usage) void writeAgyCliDiskCache(home, usage, modelList);
@@ -757,8 +874,6 @@ export function claudePlanTier(subscription?: string, rateTier?: string): string
   return "PRO";
 }
 
-type ClaudeUsage = Record<string, any>;
-
 /** The last live usage read, kept so a failed read (an expired token, a slow network) still shows it. */
 let lastClaudeUsage: { usage: ClaudeUsage; at: number; account?: string } | undefined;
 const CLAUDE_USAGE_TTL = 60_000;
@@ -778,7 +893,7 @@ async function rememberClaudeUsage(usage: ClaudeUsage, account?: string): Promis
 async function rememberedClaudeUsage(account?: string): Promise<{ usage: ClaudeUsage; at: number } | undefined> {
   if (!lastClaudeUsage) {
     try {
-      lastClaudeUsage = JSON.parse(await readFile(claudeUsageFile(), "utf8"));
+      lastClaudeUsage = JSON.parse(await readFile(claudeUsageFile(), "utf8")) as { usage: ClaudeUsage; at: number; account?: string };
     } catch {
       return undefined;
     }
@@ -791,16 +906,16 @@ async function rememberedClaudeUsage(account?: string): Promise<{ usage: ClaudeU
 /** A remembered read brought up to now: a window whose reset time has passed starts over at 0. */
 export function agedClaudeUsage(usage: ClaudeUsage, now = Date.now()): ClaudeUsage {
   const out: ClaudeUsage = { ...usage };
-  for (const key of ["five_hour", "seven_day"]) {
+  for (const key of ["five_hour", "seven_day"] as const) {
     const w = usage[key];
     const reset = w?.resets_at ? Date.parse(w.resets_at) : NaN;
     if (w && Number.isFinite(reset) && reset <= now) out[key] = { utilization: 0, resets_at: null };
   }
-  out.limits = (usage.limits || []).filter((l: any) => !(l?.resets_at && Date.parse(l.resets_at) <= now));
+  out.limits = (usage.limits || []).filter((l) => !(l?.resets_at && Date.parse(l.resets_at) <= now));
   return out;
 }
 
-function fetchAnthropicLiveUsage(token: string): Promise<Record<string, any> | undefined> {
+function fetchAnthropicLiveUsage(token: string): Promise<ClaudeUsage | undefined> {
   return new Promise((resolve) => {
     const req = https.request(
       "https://api.anthropic.com/api/oauth/usage",
@@ -861,18 +976,18 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
       ? [join(claudeDir, ".claude.json"), join(home, ".claude.json")]
       : [join(home, ".claude.json")];
     const cJsonPath = cJsonCandidates.find((p) => existsSync(p)) ?? join(home, ".claude.json");
-    let d: Record<string, any> = {};
+    let d: ClaudeJsonFile = {};
     if (existsSync(cJsonPath)) {
       try {
-        d = JSON.parse(await readFile(cJsonPath, "utf8"));
+        d = JSON.parse(await readFile(cJsonPath, "utf8")) as ClaudeJsonFile;
       } catch {}
     }
 
     const sJsonPath = join(claudeDir, "settings.json");
-    let sJson: Record<string, any> = {};
+    let sJson: ClaudeSettingsFile = {};
     if (existsSync(sJsonPath)) {
       try {
-        sJson = JSON.parse(await readFile(sJsonPath, "utf8"));
+        sJson = JSON.parse(await readFile(sJsonPath, "utf8")) as ClaudeSettingsFile;
       } catch {}
     }
 
@@ -882,7 +997,7 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
     const account: string | undefined = oauth.accountUuid || undefined;
 
     // 1. 优先尝试直接调用 Anthropic 官方实时 /api/oauth/usage 端点获取 100% 鲜活数据（一分钟内复用上次结果）
-    let liveUsage: Record<string, any> | undefined;
+    let liveUsage: ClaudeUsage | undefined;
     let rememberedAt: number | undefined;
     const recent = own ? await rememberedClaudeUsage(account) : undefined;
     if (recent && Date.now() - recent.at < CLAUDE_USAGE_TTL) {
@@ -902,7 +1017,7 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
       }
     }
 
-    let ut: Record<string, any> = {};
+    let ut: ClaudeUsage = {};
     let isStaleCache = false;
 
     if (liveUsage && (liveUsage.seven_day || liveUsage.five_hour)) {
@@ -923,11 +1038,11 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
       }
     }
 
-    const limits: any[] = ut.limits || [];
+    const limits: ClaudeUsageLimitRaw[] = ut.limits || [];
     const rawSevenDayUtil = typeof ut.seven_day?.utilization === "number" ? ut.seven_day.utilization : null;
     const rawFiveHourUtil = typeof ut.five_hour?.utilization === "number" ? ut.five_hour.utilization : null;
-    const weeklyLimit = limits.find((l: any) => l.group === "weekly" || l.kind === "weekly_all");
-    const sessionLimit = limits.find((l: any) => l.group === "session" || l.kind === "session");
+    const weeklyLimit = limits.find((l) => l.group === "weekly" || l.kind === "weekly_all");
+    const sessionLimit = limits.find((l) => l.group === "session" || l.kind === "session");
 
     let sevenDayUtil = rawSevenDayUtil;
     let fiveHourUtil = rawFiveHourUtil;
@@ -1110,12 +1225,12 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
       available: false,
       error: "未检测到 Claude Code 登录凭据",
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       tool: "claude_code",
       name: "Claude Code",
       available: false,
-      error: err.message,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 }
@@ -1174,78 +1289,97 @@ export function codexQuotaFromLimits(r: CodexRateLimits): { percent: number | nu
 }
 
 let codexLimitsCache: { at: number; value: CodexRateLimits | undefined } | undefined;
+let codexLimitsInFlight: Promise<CodexRateLimits | undefined> | undefined;
 
 /** For tests: reads Codex again next time. */
 export function resetCodexRateLimits(): void {
   codexLimitsCache = undefined;
+  codexLimitsInFlight = undefined;
 }
 
 /**
  * Codex's rate limits right now, as its own app-server reads them from the account (JSON-RPC over stdio:
- * initialize, then account/rateLimits/read). Kept 30 seconds; undefined when Codex isn't there or doesn't answer.
+ * initialize, then account/rateLimits/read). Kept 30 seconds; coalesces concurrent calls so only one
+ * app-server spawns at a time; undefined when Codex isn't there or doesn't answer.
  */
 export async function readCodexRateLimits(timeoutMs = 10_000, now = Date.now()): Promise<CodexRateLimits | undefined> {
   if (codexLimitsCache && now - codexLimitsCache.at < 30_000) return codexLimitsCache.value;
-  // Tests don't start the real Codex
-  const exe = process.env.MEMENTO_CODEX_BIN || (process.env.VITEST ? undefined : await findExecutable(["codex", "codex-cli"]).catch(() => undefined));
-  if (!exe) return undefined;
-  const execEnv = await executionEnvironment();
-  const resolved = await prepareCommand(exe, ["app-server"]);
-  const value = await new Promise<CodexRateLimits | undefined>((resolve) => {
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(resolved.executable, resolved.args, {
-        env: execEnv,
-        stdio: ["pipe", "pipe", "ignore"],
-        windowsHide: true,
-      });
-    } catch {
-      resolve(undefined);
-      return;
-    }
-    let done = false;
-    const finish = (v: CodexRateLimits | undefined) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
+  if (codexLimitsInFlight) return codexLimitsInFlight;
+  const runPromise = (async (): Promise<CodexRateLimits | undefined> => {
+    // Tests don't start the real Codex
+    const exe = process.env.MEMENTO_CODEX_BIN || (process.env.VITEST ? undefined : await findExecutable(["codex", "codex-cli"]).catch(() => undefined));
+    if (!exe) return undefined;
+    const execEnv = await executionEnvironment();
+    const resolved = await prepareCommand(exe, ["app-server"]);
+    const value = await new Promise<CodexRateLimits | undefined>((resolve) => {
+      let child: ReturnType<typeof spawn>;
       try {
-        child.stdin?.end();
-        child.kill();
+        child = spawn(resolved.executable, resolved.args, {
+          env: execEnv,
+          stdio: ["pipe", "pipe", "ignore"],
+          windowsHide: true,
+        });
       } catch {
-        // gone already
+        resolve(undefined);
+        return;
       }
-      resolve(v);
-    };
-    const timer = setTimeout(() => finish(undefined), timeoutMs);
-    child.on("error", () => finish(undefined));
-    child.on("exit", () => finish(undefined));
-    // An app-server that quits before reading (signed out, broken install) makes the writes below fail
-    // with EPIPE; unhandled, that error would take the whole daemon down
-    child.stdin?.on("error", () => finish(undefined));
-    child.stdout?.on("error", () => finish(undefined));
-    let buf = "";
-    child.stdout?.on("data", (c: Buffer) => {
-      buf += c.toString("utf8");
-      let i: number;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (!line) continue;
+      let done = false;
+      const finish = (v: CodexRateLimits | undefined) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
         try {
-          const msg = JSON.parse(line);
-          if (msg.id === 2) finish(msg.result && typeof msg.result === "object" ? (msg.result as CodexRateLimits) : undefined);
+          child.stdin?.end();
         } catch {
-          // not JSON
+          // gone already
         }
-      }
+        if (process.platform === "win32") {
+          killProcessTree(child);
+        } else {
+          try {
+            child.kill();
+          } catch {
+            // gone already
+          }
+        }
+        resolve(v);
+      };
+      const timer = setTimeout(() => finish(undefined), timeoutMs);
+      timer.unref?.();
+      child.on("error", () => finish(undefined));
+      child.on("exit", () => finish(undefined));
+      // An app-server that quits before reading (signed out, broken install) makes the writes below fail
+      // with EPIPE; unhandled, that error would take the whole daemon down
+      child.stdin?.on("error", () => finish(undefined));
+      child.stdout?.on("error", () => finish(undefined));
+      let buf = "";
+      child.stdout?.on("data", (c: Buffer) => {
+        buf += c.toString("utf8");
+        let i: number;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          if (!line) continue;
+          try {
+            const msg = JSON.parse(line) as { id?: number; result?: unknown };
+            if (msg.id === 2) finish(msg.result && typeof msg.result === "object" ? (msg.result as CodexRateLimits) : undefined);
+          } catch {
+            // not JSON
+          }
+        }
+      });
+      const send = (m: unknown) => child.stdin?.write(`${JSON.stringify(m)}\n`);
+      send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" } } });
+      send({ jsonrpc: "2.0", method: "initialized" });
+      send({ jsonrpc: "2.0", id: 2, method: "account/rateLimits/read" });
     });
-    const send = (m: unknown) => child.stdin?.write(`${JSON.stringify(m)}\n`);
-    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" } } });
-    send({ jsonrpc: "2.0", method: "initialized" });
-    send({ jsonrpc: "2.0", id: 2, method: "account/rateLimits/read" });
+    codexLimitsCache = { at: now, value };
+    return value;
+  })().finally(() => {
+    if (codexLimitsInFlight === runPromise) codexLimitsInFlight = undefined;
   });
-  codexLimitsCache = { at: now, value };
-  return value;
+  codexLimitsInFlight = runPromise;
+  return runPromise;
 }
 
 /** Probe OpenAI Codex for active subscription & account info. */
@@ -1269,14 +1403,16 @@ export async function probeCodexQuota(home = homeDir()): Promise<ToolQuotaInfo> 
       if (token && token.includes(".")) {
         try {
           const parts = token.split(".");
-          let b64 = parts[1]!;
-          b64 += "=".repeat((4 - (b64.length % 4)) % 4);
-          const claims = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
-          email = claims.email || "";
-          name = claims.name || "";
-          const authInfo = claims["https://api.openai.com/auth"];
-          if (authInfo && authInfo.chatgpt_plan_type) {
-            planType = authInfo.chatgpt_plan_type;
+          if (parts[1]) {
+            let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+            b64 += "=".repeat((4 - (b64.length % 4)) % 4);
+            const claims = JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as CodexJwtClaims;
+            email = claims.email || "";
+            name = claims.name || "";
+            const authInfo = claims["https://api.openai.com/auth"];
+            if (authInfo && authInfo.chatgpt_plan_type) {
+              planType = authInfo.chatgpt_plan_type;
+            }
           }
         } catch {}
       }
@@ -1373,12 +1509,12 @@ export async function probeCodexQuota(home = homeDir()): Promise<ToolQuotaInfo> 
       available: false,
       error: "未找到 Codex 授权凭据",
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       tool: "codex",
       name: "OpenAI Codex",
       available: false,
-      error: err.message,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 }
@@ -1495,19 +1631,20 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
         is_free_tier: !isPro,
       },
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       tool: "workbuddy",
       name: "WorkBuddy",
       available: false,
-      error: err.message,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 }
 
 let cachedQuotasReport: { report: DeviceQuotasReport; expiresAt: number; home: string } | null = null;
+const probeAllInFlight = new Map<string, Promise<DeviceQuotasReport>>();
 
-/** Aggregates quotas for all AI tools on this device with fast-path in-memory caching. */
+/** Aggregates quotas for all AI tools on this device with fast-path in-memory caching & in-flight deduplication. */
 export async function probeAllQuotas(
   home = homeDir(),
   options?: { force?: boolean; nonBlocking?: boolean; onRefreshed?: () => void },
@@ -1517,46 +1654,56 @@ export async function probeAllQuotas(
     return cachedQuotasReport.report;
   }
 
-  const [agy, claude, codex, wb] = await Promise.all([
-    probeAntigravityQuota(undefined, () =>
-      probeAntigravityCliQuota(home, {
-        force: options?.force,
-        nonBlocking: options?.nonBlocking,
-        onRefreshed: options?.onRefreshed,
-      }),
-    ),
-    probeClaudeCodeQuota(home),
-    probeCodexQuota(home),
-    probeWorkbuddyQuota(home),
-  ]);
+  const key = `${home}\0${options?.force ? "force" : options?.nonBlocking ? "nb" : "std"}`;
+  const existing = probeAllInFlight.get(key) ?? (!options?.force ? probeAllInFlight.get(`${home}\0force`) : undefined);
+  if (existing) return existing;
 
-  const withLimits = (info: ToolQuotaInfo, agent: LimitAgent): ToolQuotaInfo => {
-    // A model this read shows has quota again is no longer held back (reset early, or the plan changed);
-    // never let a cached reading captured *before* the model ran out clear a newer limit, and never clear unsupported models.
-    const capturedAt = typeof info.details?.captured_at === "number" ? info.details.captured_at : Date.now();
-    for (const m of info.models ?? []) {
-      if (agent === "claude" || typeof m.remaining_percent !== "number" || m.remaining_percent < 10) continue;
-      const fam = modelFamily(agent, m.model_id);
-      const held = limitedModels(agent).find((l) => l.family === fam);
-      const heldSince = held?.since ? Date.parse(held.since) : NaN;
-      if (held && !/not supported/i.test(held.message) && (!Number.isFinite(heldSince) || capturedAt > heldSince)) {
-        clearModelLimit(agent, fam);
+  const task = (async (): Promise<DeviceQuotasReport> => {
+    const [agy, claude, codex, wb] = await Promise.all([
+      probeAntigravityQuota(undefined, () =>
+        probeAntigravityCliQuota(home, {
+          force: options?.force,
+          nonBlocking: options?.nonBlocking,
+          onRefreshed: options?.onRefreshed,
+        }),
+      ),
+      probeClaudeCodeQuota(home),
+      probeCodexQuota(home),
+      probeWorkbuddyQuota(home),
+    ]);
+
+    const withLimits = (info: ToolQuotaInfo, agent: LimitAgent): ToolQuotaInfo => {
+      // A model this read shows has quota again is no longer held back (reset early, or the plan changed);
+      // never let a cached reading captured *before* the model ran out clear a newer limit, and never clear unsupported models.
+      const capturedAt = typeof info.details?.captured_at === "number" ? info.details.captured_at : Date.now();
+      for (const m of info.models ?? []) {
+        if (agent === "claude" || typeof m.remaining_percent !== "number" || m.remaining_percent < 10) continue;
+        const fam = modelFamily(agent, m.model_id);
+        const held = limitedModels(agent).find((l) => l.family === fam);
+        const heldSince = held?.since ? Date.parse(held.since) : NaN;
+        if (held && !/not supported/i.test(held.message) && (!Number.isFinite(heldSince) || capturedAt > heldSince)) {
+          clearModelLimit(agent, fam);
+        }
       }
-    }
-    const def = defaultModel(agent);
-    return { ...info, limited_models: limitedModels(agent), ...(def ? { default_model: def } : {}) };
-  };
-  const report: DeviceQuotasReport = {
-    timestamp: new Date().toISOString(),
-    tools: {
-      antigravity: withLimits(agy, "antigravity"),
-      claude_code: withLimits(claude, "claude"),
-      codex: withLimits(codex, "codex"),
-      workbuddy: wb,
-    },
-  };
+      const def = defaultModel(agent);
+      return { ...info, limited_models: limitedModels(agent), ...(def ? { default_model: def } : {}) };
+    };
+    const report: DeviceQuotasReport = {
+      timestamp: new Date().toISOString(),
+      tools: {
+        antigravity: withLimits(agy, "antigravity"),
+        claude_code: withLimits(claude, "claude"),
+        codex: withLimits(codex, "codex"),
+        workbuddy: wb,
+      },
+    };
 
-  cachedQuotasReport = { report, expiresAt: now + 5000, home };
-  return report;
+    cachedQuotasReport = { report, expiresAt: Date.now() + 5000, home };
+    return report;
+  })().finally(() => {
+    if (probeAllInFlight.get(key) === task) probeAllInFlight.delete(key);
+  });
+  probeAllInFlight.set(key, task);
+  return task;
 }
 

@@ -65,7 +65,24 @@ describe.skipIf(!TEST_DB)("/api/todos (against Postgres)", () => {
   });
   const req = (method: string, path: string, body?: unknown) =>
     ctx.app.request(path, { method, headers: auth, body: body === undefined ? undefined : JSON.stringify(body) });
-  const j = async (r: Response) => (await r.json()) as any;
+  interface TodoItem {
+    id: string;
+    title: string;
+    source: string;
+    status: string;
+    created_at: string;
+    closed_at: string | null;
+    [k: string]: unknown;
+  }
+  interface TodoBody {
+    created?: boolean;
+    todo: TodoItem;
+    open: TodoItem[];
+    closed: TodoItem[];
+    counts: Record<string, number>;
+    detail?: string;
+  }
+  const j = async (r: Response): Promise<TodoBody> => (await r.json()) as TodoBody;
 
   it("adding the same title twice keeps one open todo and fills its empty fields", async () => {
     const a = await j(await req("POST", "/api/todos", { title: "  给 memento  加分页 ", source: "mcp" }));
@@ -91,15 +108,15 @@ describe.skipIf(!TEST_DB)("/api/todos (against Postgres)", () => {
     await req("POST", "/api/todos", { title: "no due" });
     await req("POST", "/api/todos", { title: "soon", due: "2029-01-01", project: "Memento" });
     let list = await j(await req("GET", "/api/todos"));
-    expect(list.open.map((t: any) => t.title)).toEqual(["soon", "later", "no due"]);
+    expect(list.open.map((t) => t.title)).toEqual(["soon", "later", "no due"]);
     expect(list.counts).toEqual({ open: 3, overdue: 0, done_recent: 0, added_recent: 3 });
     const done = await j(await req("PUT", `/api/todos/${t1.id}`, { status: "done" }));
     expect(done.todo).toMatchObject({ status: "done", close_evidence: "手动标记" });
     expect(done.todo.closed_at).toBeTruthy();
     list = await j(await req("GET", "/api/todos"));
-    expect(list.closed.map((t: any) => t.title)).toEqual(["later"]);
+    expect(list.closed.map((t) => t.title)).toEqual(["later"]);
     expect(list.counts).toMatchObject({ open: 2, done_recent: 1 });
-    expect((await j(await req("GET", "/api/todos?project=mem"))).open.map((t: any) => t.title)).toEqual(["soon"]);
+    expect((await j(await req("GET", "/api/todos?project=mem"))).open.map((t) => t.title)).toEqual(["soon"]);
   });
 
   it("edit: fields, reopening clears the close, bad status 400, someone else's todo 404", async () => {

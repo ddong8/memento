@@ -10,8 +10,7 @@
     "test": "vitest run",
     "start": "node dist/main.mjs",
     "db:pull": "drizzle-kit pull && node scripts/fix-pulled.mjs",
-    "contract": "node --experimental-strip-types scripts/contract.mts",
-    "lint": "eslint src test"
+    "lint": "eslint src test --max-warnings 0"
   },
   "engines": {
     "node": ">=22"

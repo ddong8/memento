@@ -16,64 +16,117 @@ import type { Translations } from "@/lib/i18n/zh-CN";
 
 /**
  * The row under the composer that says where the next message runs: device, where the code is, folder, model,
- * effort, permission mode, worktree, project and session. Moved out of the ask page (7000 lines) as is; the page
- * keeps the state and passes it in.
+ * effort, permission mode, worktree, project and session. Props are grouped by domain so callers don't pass
+ * 48 flat attributes.
  */
-export interface AskEnvironmentToolbeltProps {
-  activeConversation: AskConversationSummary | undefined;
-  capabilities: AgentCapabilities | null;
-  codeDevice: string;
-  configLocked: boolean;
-  configLockedRef: RefObject<boolean>;
-  conversations: AskConversationSummary[];
-  cwd: string;
+export interface ToolbeltDeviceState {
   devices: DeviceSummary[];
-  executionMode: ExecutionMode;
-  folderDev: (dev: string) => string;
-  handleCodeDeviceChange: (next: string) => void;
-  handleDeviceChange: (newDev: string) => void;
-  handleSelectProject: (projId: string, customProjects?: ProjectSummary[], explicitDev?: string) => Promise<void>;
-  handleSelectSession: (sid: string) => Promise<void>;
-  isCurrentDevOnline: boolean;
-  isCustomModel: boolean;
-  isRefreshingCaps: boolean;
-  isZh: boolean;
-  loadingSessions: boolean;
-  permissionMode: PermissionMode;
-  persistCurrentConfig: (patch: Record<string, unknown>) => void;
-  projects: ProjectSummary[];
-  quotasData: AgentQuotasResponse | null;
-  reloadCapabilities: (manual?: boolean) => Promise<void>;
   selectedDevice: string;
-  selectedEffort: string;
-  selectedModel: string;
+  codeDevice: string;
+  isCurrentDevOnline: boolean;
+  cwd: string;
+  showCwd: boolean;
+  worktreeMode: boolean;
+  folderDev: (dev: string) => string;
+}
+
+export interface ToolbeltProjectState {
+  projects: ProjectSummary[];
   selectedProjectId: string;
   selectedProjectIdRef: RefObject<string>;
   selectedProjectTitle: string;
-  selectedSessionId: string;
+}
+
+export interface ToolbeltSessionState {
   sessions: AgentSessionItem[];
+  selectedSessionId: string;
+  loadingSessions: boolean;
   sessionsReqRef: RefObject<number>;
+  conversations: AskConversationSummary[];
+  activeConversation: AskConversationSummary | undefined;
+}
+
+export interface ToolbeltModelState {
+  executionMode: ExecutionMode;
+  capabilities: AgentCapabilities | null;
+  quotasData: AgentQuotasResponse | null;
+  selectedModel: string;
+  selectedEffort: string;
+  isCustomModel: boolean;
+  isRefreshingCaps: boolean;
+  permissionMode: PermissionMode;
+}
+
+export interface ToolbeltActions {
+  handleDeviceChange: (newDev: string) => void;
+  handleCodeDeviceChange: (next: string) => void;
+  handleSelectProject: (projId: string, customProjects?: ProjectSummary[], explicitDev?: string) => Promise<void>;
+  handleSelectSession: (sid: string) => Promise<void>;
+  reloadCapabilities: (manual?: boolean) => Promise<void>;
+  persistCurrentConfig: (patch: Record<string, unknown>) => void;
+  takeOverCascade: () => void;
   setCwd: Dispatch<SetStateAction<string>>;
-  setIsCustomModel: Dispatch<SetStateAction<boolean>>;
-  setPermissionMode: Dispatch<SetStateAction<PermissionMode>>;
-  setSelectedEffort: Dispatch<SetStateAction<string>>;
-  setSelectedModel: Dispatch<SetStateAction<string>>;
+  setShowCwd: Dispatch<SetStateAction<boolean>>;
+  setWorktreeMode: Dispatch<SetStateAction<boolean>>;
   setSelectedProjectId: Dispatch<SetStateAction<string>>;
   setSelectedSessionId: Dispatch<SetStateAction<string>>;
   setSessions: Dispatch<SetStateAction<AgentSessionItem[]>>;
-  setShowCwd: Dispatch<SetStateAction<boolean>>;
-  setWorktreeMode: Dispatch<SetStateAction<boolean>>;
-  showCwd: boolean;
+  setSelectedModel: Dispatch<SetStateAction<string>>;
+  setSelectedEffort: Dispatch<SetStateAction<string>>;
+  setIsCustomModel: Dispatch<SetStateAction<boolean>>;
+  setPermissionMode: Dispatch<SetStateAction<PermissionMode>>;
+}
+
+export interface AskEnvironmentToolbeltProps {
+  deviceState: ToolbeltDeviceState;
+  projectState: ToolbeltProjectState;
+  sessionState: ToolbeltSessionState;
+  modelState: ToolbeltModelState;
+  actions: ToolbeltActions;
+  configLocked: boolean;
+  configLockedRef: RefObject<boolean>;
+  isZh: boolean;
   t: Translations;
-  takeOverCascade: () => void;
-  worktreeMode: boolean;
 }
 
 const noopSubscribe = () => () => {};
 const readCanPickDir = () => Boolean(desktop()?.pickDirectory);
 const readServerCanPickDir = () => false;
 
-export function AskEnvironmentToolbelt({ activeConversation, capabilities, codeDevice, configLocked, configLockedRef, conversations, cwd, devices, executionMode, folderDev, handleCodeDeviceChange, handleDeviceChange, handleSelectProject, handleSelectSession, isCurrentDevOnline, isCustomModel, isRefreshingCaps, isZh, loadingSessions, permissionMode, persistCurrentConfig, projects, quotasData, reloadCapabilities, selectedDevice, selectedEffort, selectedModel, selectedProjectId, selectedProjectIdRef, selectedProjectTitle, selectedSessionId, sessions, sessionsReqRef, setCwd, setIsCustomModel, setPermissionMode, setSelectedEffort, setSelectedModel, setSelectedProjectId, setSelectedSessionId, setSessions, setShowCwd, setWorktreeMode, showCwd, t, takeOverCascade, worktreeMode }: AskEnvironmentToolbeltProps) {
+export function AskEnvironmentToolbelt({
+  deviceState,
+  projectState,
+  sessionState,
+  modelState,
+  actions,
+  configLocked,
+  configLockedRef,
+  isZh,
+  t,
+}: AskEnvironmentToolbeltProps) {
+  const { devices, selectedDevice, codeDevice, isCurrentDevOnline, cwd, showCwd, worktreeMode, folderDev } = deviceState;
+  const { projects, selectedProjectId, selectedProjectIdRef, selectedProjectTitle } = projectState;
+  const { sessions, selectedSessionId, loadingSessions, sessionsReqRef, conversations, activeConversation } = sessionState;
+  const { executionMode, capabilities, quotasData, selectedModel, selectedEffort, isCustomModel, isRefreshingCaps, permissionMode } = modelState;
+  const {
+    handleDeviceChange,
+    handleCodeDeviceChange,
+    handleSelectProject,
+    handleSelectSession,
+    reloadCapabilities,
+    persistCurrentConfig,
+    takeOverCascade,
+    setCwd,
+    setShowCwd,
+    setWorktreeMode,
+    setSelectedProjectId,
+    setSelectedSessionId,
+    setSessions,
+    setSelectedModel,
+    setSelectedEffort,
+    setIsCustomModel,
+    setPermissionMode,
+  } = actions;
   const canPickDir = useSyncExternalStore(noopSubscribe, readCanPickDir, readServerCanPickDir);
 
   const handlePickDirectory = async () => {

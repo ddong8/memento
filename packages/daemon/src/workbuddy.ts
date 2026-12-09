@@ -665,7 +665,6 @@ export const workbuddyGatewayHeaders = (password: string): Record<string, string
 
 /** Pulls the endpoint and password out of the CLI's `--serve` banner (it is printed with ANSI colours). */
 export function parseGatewayBanner(text: string): { endpoint: string; password: string } | null {
-  // eslint-disable-next-line no-control-regex
   const plain = text.replace(/\x1b\[[0-9;]*m/g, "");
   const endpoint = /Endpoint\s+(http:\/\/127\.0\.0\.1:\d+)/.exec(plain)?.[1];
   const password = /Password\s+(\S+)/.exec(plain)?.[1];

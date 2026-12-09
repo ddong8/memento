@@ -199,4 +199,116 @@ describe("desktop daemon host", () => {
       server.close();
     }
   });
+
+  it("stopExternal escalates to SIGKILL when an external daemon ignores SIGTERM, then clears pid files", async () => {
+    const { DaemonHost } = await import("../src/daemon-host");
+    // Spawn a child that explicitly traps and ignores SIGTERM
+    const stubborn = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"], {
+      stdio: "ignore",
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    try {
+      writeFileSync(pidPath(), String(stubborn.pid));
+      const host = new DaemonHost({ externalStopTimeoutMs: 250 });
+      await host.stopAll();
+      expect(existsSync(pidPath())).toBe(false);
+      // Confirm the stubborn process actually exited after SIGKILL
+      let alive = true;
+      try {
+        process.kill(stubborn.pid!, 0);
+      } catch {
+        alive = false;
+      }
+      expect(alive).toBe(false);
+    } finally {
+      try {
+        stubborn.kill("SIGKILL");
+      } catch {}
+    }
+  });
+
+  it("stop() cancels a pending crash-restart timer, and crash-restarts preserve expectedServerUrl", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { DaemonHost } = await import("../src/daemon-host");
+      const host = new DaemonHost();
+      await host.start("https://expected.example.com");
+      expect(forks).toHaveLength(1);
+
+      // Simulate unexpected crash -> schedules restart in 1s (2^0 * 1000)
+      forks[0]!.emit("exit", 1);
+      expect(host.mode).toBe("crashed");
+
+      // Calling stop() before timer fires must cancel the pending restart
+      const stop1 = host.stop();
+      await vi.advanceTimersByTimeAsync(20);
+      await stop1;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(forks).toHaveLength(1);
+
+      // Now start again and let crash restart fire -> verify start receives preserved expectedServerUrl
+      await host.start("https://expected.example.com");
+      expect(forks).toHaveLength(2);
+      const startSpy = vi.spyOn(host, "start");
+      forks[1]!.emit("exit", 1);
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(startSpy).toHaveBeenCalledWith("https://expected.example.com");
+      const stop2 = host.stop();
+      await vi.advanceTimersByTimeAsync(20);
+      await stop2;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reconnects SSE automatically after a transient drop and avoids duplicate subscriptions from ensure()", async () => {
+    const { DaemonHost } = await import("../src/daemon-host");
+    const host = new DaemonHost({ sseReconnectBaseMs: 60 });
+    const statuses: Array<{ seq?: number }> = [];
+    host.on("status", (s: { seq?: number }) => statuses.push(s));
+
+    let eventConns = 0;
+    const server: Server = createServer((req, res) => {
+      if (req.url === "/status") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ running: true, serverUrl: "http://127.0.0.1:8770" }));
+        return;
+      }
+      if (req.url === "/events") {
+        eventConns += 1;
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        res.write(`event: status\ndata: ${JSON.stringify({ seq: eventConns })}\n\n`);
+        // Drop the 1st connection right away to simulate a transient SSE disconnect
+        if (eventConns === 1) {
+          setTimeout(() => res.end(), 30);
+        }
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      await host.start("http://127.0.0.1:8770");
+      const child = forks[0]!;
+      writeFileSync(join(home, ".memento", "daemon.json"), JSON.stringify({ port, token: "sse-tok", pid: child.pid }));
+      child.emit("spawn");
+
+      // Call ensure() while starting to verify it does not abort/race the active subscription loop
+      await host.ensure("http://127.0.0.1:8770");
+
+      const deadline = Date.now() + 3_000;
+      while (statuses.length < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      expect(eventConns).toBeGreaterThanOrEqual(2);
+      expect(statuses.map((s) => s.seq)).toEqual(expect.arrayContaining([1, 2]));
+    } finally {
+      await host.stop().catch(() => {});
+      server.close();
+      server.closeAllConnections?.();
+    }
+  });
 });

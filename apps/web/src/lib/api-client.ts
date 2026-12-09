@@ -15,6 +15,7 @@ export {
   type ServerHistoryItem,
 } from "./server-endpoint";
 import { _getToken, authFetch, getApiBase } from "./server-endpoint";
+import { LruMap } from "./lru-map";
 
 interface FetchOptions extends RequestInit {
   token?: string;
@@ -27,11 +28,24 @@ interface FetchOptions extends RequestInit {
 const _inflight = new Map<string, Promise<unknown>>();
 
 // Short-lived response cache for idempotent GETs (60s), lives for the tab session.
-const _cache = new Map<string, { ts: number; data: unknown }>();
+const MAX_CACHE_ENTRIES = 300;
+const _cache = new LruMap<string, { ts: number; data: unknown }>(MAX_CACHE_ENTRIES);
 const CACHE_TTL_MS = 60_000;
 
 // HTTP ETag cache for conditional GET requests (HTTP 304 Not Modified)
-const _etagCache = new Map<string, { etag: string; data: unknown }>();
+const MAX_ETAG_ENTRIES = 300;
+const _etagCache = new LruMap<string, { etag: string; data: unknown }>(MAX_ETAG_ENTRIES);
+
+function pruneExpiredCacheEntries(now: number) {
+  for (const [k, entry] of _cache.entries()) {
+    if (now - entry.ts >= CACHE_TTL_MS) {
+      _cache.delete(k);
+    } else {
+      // LruMap preserves insertion/access order; break once non-expired entries are reached
+      break;
+    }
+  }
+}
 
 // Monotonic invalidation epoch: any in-flight GET started before a mutation invalidates
 // the cache must not write its pre-mutation response back into _cache / _etagCache.
@@ -80,7 +94,10 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
 
   if (cacheKey) {
     const hit = _cache.get(cacheKey);
-    if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return hit.data as T;
+    if (hit) {
+      if (Date.now() - hit.ts < CACHE_TTL_MS) return hit.data as T;
+      _cache.delete(cacheKey);
+    }
     const pending = _inflight.get(cacheKey) as Promise<T> | undefined;
     if (pending) return pending;
   }
@@ -126,7 +143,11 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
     const data = (await res.json()) as T;
     const resEtag = res.headers.get("etag") || res.headers.get("ETag");
     if (method === "GET" && reqEpoch === _cacheEpoch) {
-      if (cacheKey) _cache.set(cacheKey, { ts: Date.now(), data });
+      if (cacheKey) {
+        const now = Date.now();
+        pruneExpiredCacheEntries(now);
+        _cache.set(cacheKey, { ts: now, data });
+      }
       if (resEtag) {
         if (data && typeof data === "object") {
           (data as { _etag?: string })._etag = resEtag;

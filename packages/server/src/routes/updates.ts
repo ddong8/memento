@@ -1,7 +1,8 @@
 // /api/system/update: desktop client auto-update distribution (server/server/api/updates.py).
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { Hono, type Context } from "hono";
@@ -32,8 +33,31 @@ interface ReleaseData {
 const releaseCache: { repo: string; time: number; data: ReleaseData | null } = { repo: "", time: 0, data: null };
 const inFlightReleaseFetch = new Map<string, Promise<ReleaseData | null>>();
 const yamlCache = new Map<string, { time: number; bytes: Uint8Array }>();
+const YAML_CACHE_MAX = 100;
+const SAFE_VERSION_RE = /^[vV]?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,32})?$/;
 
 const REDIS_RELEASE_PREFIX = "memento:update:gh_release:";
+
+function setYamlCache(key: string, time: number, bytes: Uint8Array, ttlSec: number): void {
+  yamlCache.delete(key);
+  yamlCache.set(key, { time, bytes });
+  if (yamlCache.size > YAML_CACHE_MAX) {
+    for (const [k, v] of [...yamlCache.entries()]) {
+      if (time - v.time >= ttlSec) yamlCache.delete(k);
+    }
+    while (yamlCache.size > YAML_CACHE_MAX) {
+      const oldest = yamlCache.keys().next().value;
+      if (oldest === undefined) break;
+      yamlCache.delete(oldest);
+    }
+  }
+}
+
+export function sanitizeVersionTag(raw: string | null | undefined): string {
+  const s = (raw ?? "").trim();
+  if (!s || s.length > 48 || !SAFE_VERSION_RE.test(s)) return "";
+  return s;
+}
 
 /** For unit tests */
 export function resetReleaseCache(): void {
@@ -41,6 +65,11 @@ export function resetReleaseCache(): void {
   releaseCache.time = 0;
   releaseCache.data = null;
   inFlightReleaseFetch.clear();
+  yamlCache.clear();
+}
+
+export function _yamlCacheSizeForTests(): number {
+  return yamlCache.size;
 }
 
 function updatesDirOf(settings: Settings): string {
@@ -488,15 +517,18 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
         if (isYaml) {
           headers.pragma = "no-cache";
           headers.expires = "0";
+          return new Response(isHead ? null : await readFile(filePath), { status: 200, headers });
         }
-        return new Response(isHead ? null : await readFile(filePath), { status: 200, headers });
+        if (isHead) return new Response(null, { status: 200, headers });
+        const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream<Uint8Array>;
+        return new Response(stream, { status: 200, headers });
       }
     } catch {
       /* fall through to GitHub */
     }
   }
 
-  let tag = (version ?? "").trim();
+  let tag = sanitizeVersionTag(version);
   if (!tag) {
     const m = /[vV]?(\d+\.\d+\.\d+)/.exec(safeName);
     if (m) tag = m[1]!;
@@ -504,12 +536,12 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
   const ghRelease = await fetchLatestGithubRelease(settings, false, c.var.deps.redis());
   if (!tag) {
     const meta = await readJsonFile(resolve(dir, "version.json"));
-    const localVer = String(meta.version ?? "").trim().replace(/^[vV]+/, "");
-    const ghVer = String(ghRelease?.tag_name ?? "").trim().replace(/^[vV]+/, "");
+    const localVer = sanitizeVersionTag(String(meta.version ?? "").trim().replace(/^[vV]+/, ""));
+    const ghVer = sanitizeVersionTag(String(ghRelease?.tag_name ?? "").trim().replace(/^[vV]+/, ""));
     if (ghVer && localVer) tag = compareSemver(ghVer, localVer) ? ghVer : localVer;
     else tag = ghVer || localVer;
   }
-  const tagName = tag.startsWith("v") ? tag : tag ? `v${tag}` : "v1.0.66";
+  const tagName = tag.startsWith("v") || tag.startsWith("V") ? `v${tag.slice(1)}` : tag ? `v${tag}` : "v1.0.66";
   const matchedAsset = Array.isArray(ghRelease?.assets) ? ghRelease!.assets!.find((a) => a.name === safeName) ?? null : null;
 
   if (isYaml) {
@@ -523,6 +555,9 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
     const ck = `${tagName}:${safeName}`;
     const cached = yamlCache.get(ck);
     if (cached && now - cached.time < settings.updateCacheTtl) {
+      // Refresh LRU position on hit
+      yamlCache.delete(ck);
+      yamlCache.set(ck, cached);
       return new Response(isHead ? null : new Uint8Array(cached.bytes), { status: 200, headers: yamlHeaders });
     }
     if (matchedAsset?.url) {
@@ -533,7 +568,7 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
         if (resp.ok) {
           const bytes = new Uint8Array(await resp.arrayBuffer());
           if (bytes.length) {
-            yamlCache.set(ck, { time: now, bytes });
+            setYamlCache(ck, now, bytes, settings.updateCacheTtl);
             return new Response(isHead ? null : new Uint8Array(bytes), { status: 200, headers: yamlHeaders });
           }
         }

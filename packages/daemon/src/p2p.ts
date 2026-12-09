@@ -86,16 +86,29 @@ export class P2PHost {
       if (state === "closed" || state === "failed") this.close(id);
     });
     pc.onDataChannel((dc) => this.serve(dc, session));
+    let gatherTimer: NodeJS.Timeout | undefined;
     const gathered = new Promise<void>((resolve) => {
+      const done = () => {
+        if (gatherTimer) {
+          clearTimeout(gatherTimer);
+          gatherTimer = undefined;
+        }
+        resolve();
+      };
       pc.onGatheringStateChange((state) => {
-        if (state === "complete") resolve();
+        if (state === "complete") done();
       });
       // STUN can take a while (or never answer behind some proxies): host candidates are enough on a LAN
-      setTimeout(resolve, GATHER_MS);
+      gatherTimer = setTimeout(done, GATHER_MS);
+      gatherTimer.unref?.();
     });
     try {
       pc.setRemoteDescription(offerSdp, "offer" as never);
     } catch (e) {
+      if (gatherTimer) {
+        clearTimeout(gatherTimer);
+        gatherTimer = undefined;
+      }
       const message = e instanceof Error ? e.message : String(e);
       this.close(id);
       if (/without ICE transport/i.test(message)) return { error: `the connection failed while the offer was set (${message})`, transient: true };
@@ -117,15 +130,28 @@ export class P2PHost {
 
   private serve(dc: DataChannel, session: Session): void {
     const cancelled = new Set<number>();
-    let drained: (() => void) | null = null;
+    let closed = false;
+    const drainWaiters: Array<() => void> = [];
+    const wakeDrain = () => {
+      while (drainWaiters.length > 0) {
+        const resolve = drainWaiters.shift()!;
+        resolve();
+      }
+    };
     dc.setBufferedAmountLowThreshold(HIGH_WATER / 2);
-    dc.onBufferedAmountLow(() => {
-      drained?.();
-      drained = null;
+    dc.onBufferedAmountLow(wakeDrain);
+    dc.onClosed(() => {
+      closed = true;
+      wakeDrain();
     });
     const room = () =>
-      dc.bufferedAmount() < HIGH_WATER ? Promise.resolve() : new Promise<void>((resolve) => (drained = resolve));
+      closed || dc.bufferedAmount() < HIGH_WATER
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            drainWaiters.push(resolve);
+          });
     const reply = (obj: Record<string, unknown>) => {
+      if (closed) return;
       try {
         dc.sendMessage(JSON.stringify(obj));
       } catch {
@@ -163,20 +189,23 @@ export class P2PHost {
         try {
           handle = await open(path, "r");
           let pos = start;
-          while (pos <= end && !cancelled.has(id)) {
+          while (pos <= end && !cancelled.has(id) && !closed) {
             const len = Math.min(CHUNK, end - pos + 1);
             const frame = Buffer.allocUnsafe(4 + len);
             frame.writeUInt32BE(id, 0);
             const { bytesRead } = await handle.read(frame, 4, len, pos);
             if (bytesRead <= 0) break;
             await room();
+            if (closed || cancelled.has(id)) break;
             dc.sendMessageBinary(bytesRead === len ? frame : frame.subarray(0, 4 + bytesRead));
             pos += bytesRead;
             session.lastActive = Date.now();
           }
-          reply({ id, done: true });
+          if (!closed) reply({ id, done: true });
         } catch (e) {
-          reply({ id, error: (e as NodeJS.ErrnoException).code === "ENOENT" ? `File not found: ${path}` : String((e as Error).message ?? e) });
+          if (!closed) {
+            reply({ id, error: (e as NodeJS.ErrnoException).code === "ENOENT" ? `File not found: ${path}` : String((e as Error).message ?? e) });
+          }
         } finally {
           cancelled.delete(id);
           await handle?.close().catch(() => {});
@@ -247,19 +276,59 @@ export async function pullDirect(o: {
     throw new DirectPullError(`could not open a peer connection: ${e instanceof Error ? e.message : e}`, 0);
   }
   let written = 0;
+  let gatherTimer: NodeJS.Timeout | undefined;
+  let openTimer: NodeJS.Timeout | undefined;
+  let idleTimer: NodeJS.Timeout | undefined;
   try {
     const gathered = new Promise<void>((resolve) => {
+      const done = () => {
+        if (gatherTimer) {
+          clearTimeout(gatherTimer);
+          gatherTimer = undefined;
+        }
+        resolve();
+      };
       pc.onGatheringStateChange((state) => {
-        if (state === "complete") resolve();
+        if (state === "complete") done();
       });
-      setTimeout(resolve, GATHER_MS);
+      gatherTimer = setTimeout(done, GATHER_MS);
+      gatherTimer.unref?.();
     });
     const dc = pc.createDataChannel("files");
-    const opened = new Promise<void>((resolve, reject) => {
-      dc.onOpen(() => resolve());
-      dc.onError((err) => reject(new Error(err)));
-      setTimeout(() => reject(new Error("no direct path to the other device")), PULL_OPEN_MS);
+    // Track open/error lazily and only start the PULL_OPEN_MS timer once we actually await the channel,
+    // preventing UnhandledPromiseRejection if signaling fails before waitOpen() is reached.
+    let dcOpened = false;
+    let dcError: Error | undefined;
+    let notifyOpen: (() => void) | undefined;
+    let notifyError: ((e: Error) => void) | undefined;
+    dc.onOpen(() => {
+      dcOpened = true;
+      notifyOpen?.();
     });
+    dc.onError((err) => {
+      dcError = new Error(err);
+      notifyError?.(dcError);
+    });
+    const waitOpen = (): Promise<void> => {
+      if (dcError) return Promise.reject(dcError);
+      if (dcOpened) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        const settle = (err?: Error) => {
+          if (openTimer) {
+            clearTimeout(openTimer);
+            openTimer = undefined;
+          }
+          notifyOpen = undefined;
+          notifyError = undefined;
+          if (err) reject(err);
+          else resolve();
+        };
+        notifyOpen = () => settle();
+        notifyError = (e) => settle(e);
+        openTimer = setTimeout(() => settle(new Error("no direct path to the other device")), PULL_OPEN_MS);
+        openTimer.unref?.();
+      });
+    };
     await gathered;
     const offer = pc.localDescription();
     if (!offer?.sdp) throw new Error("no offer was generated");
@@ -267,7 +336,7 @@ export async function pullDirect(o: {
     const path = answer.path || o.path;
     if (!answer.sdp || !path) throw new Error("the other device gave no answer");
     pc.setRemoteDescription(answer.sdp, "answer" as never);
-    await opened;
+    await waitOpen();
 
     // One read per window (the host serves at most MAX_READ a request); frames come in order
     let id = 0;
@@ -277,14 +346,27 @@ export async function pullDirect(o: {
       const end = Math.min(o.size, start + MAX_READ) - 1;
       await new Promise<void>((resolve, reject) => {
         let writing: Promise<unknown> = Promise.resolve();
-        let idle: NodeJS.Timeout;
+        let settled = false;
+        const finish = (err?: Error) => {
+          if (settled) return;
+          settled = true;
+          if (idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = undefined;
+          }
+          if (err) reject(err);
+          else resolve();
+        };
         const touch = () => {
-          clearTimeout(idle);
-          idle = setTimeout(() => reject(new Error("the direct transfer stalled")), PULL_IDLE_MS);
+          if (settled) return;
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => finish(new Error("the direct transfer stalled")), PULL_IDLE_MS);
+          idleTimer.unref?.();
         };
         touch();
-        dc.onClosed(() => reject(new Error("the direct channel closed")));
+        dc.onClosed(() => finish(new Error("the direct channel closed")));
         dc.onMessage((msg) => {
+          if (settled) return;
           touch();
           if (typeof msg === "string") {
             let r: { id?: number; done?: boolean; error?: string };
@@ -294,9 +376,8 @@ export async function pullDirect(o: {
               return;
             }
             if (r.id !== id) return;
-            clearTimeout(idle);
-            if (r.error) reject(new Error(r.error));
-            else if (r.done) void writing.then(() => resolve(), reject);
+            if (r.error) finish(new Error(r.error));
+            else if (r.done) void writing.then(() => finish(), (e) => finish(e instanceof Error ? e : new Error(String(e))));
             return;
           }
           const frame = Buffer.from(msg as ArrayBuffer);
@@ -306,7 +387,7 @@ export async function pullDirect(o: {
             await o.write(data, written);
             written += data.length;
           });
-          writing.catch((e) => reject(e as Error));
+          writing.catch((e) => finish(e instanceof Error ? e : new Error(String(e))));
         });
         dc.sendMessage(JSON.stringify({ id, op: "read", path, start, end }));
       });
@@ -316,6 +397,9 @@ export async function pullDirect(o: {
   } catch (e) {
     throw new DirectPullError(e instanceof Error ? e.message : String(e), written);
   } finally {
+    if (gatherTimer) clearTimeout(gatherTimer);
+    if (openTimer) clearTimeout(openTimer);
+    if (idleTimer) clearTimeout(idleTimer);
     try {
       pc.close();
     } catch {

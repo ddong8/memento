@@ -7,7 +7,7 @@ import { fmt, useI18n } from "@/lib/i18n";
 import { Icon } from "./aurora/Icon";
 import { QuestionPrompt, type QuestionPromptProps } from "./QuestionPrompt";
 import { useMediaInspector } from "./viewers/MediaInspectorContext";
-import { detectMediaType, isLocalFilePath } from "./viewers/MediaPreview";
+import { detectMediaType, isLocalFilePath } from "./viewers/media-utils";
 import { dispatchOpenGitDiff } from "@/lib/ask/git-review";
 
 type IconName = Parameters<typeof Icon>[0]["name"];

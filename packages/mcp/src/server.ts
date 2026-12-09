@@ -1,9 +1,38 @@
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import type { Json, RemoteClient } from "./remote.js";
+
+const PACKAGE_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: string };
+    return pkg.version || "0.1.0";
+  } catch {
+    return "0.1.0";
+  }
+})();
+
+function localUserBlueprintPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  let home = platform === "win32" ? env.USERPROFILE || env.HOME || homedir() : env.HOME || homedir();
+  if (platform === "darwin" && home.includes("/Library/Containers/")) home = home.split("/Library/Containers/")[0] || home;
+  return join(home, ".memento", "USER_BLUEPRINT.md");
+}
+
+function readLocalUserBlueprint(): string | null {
+  try {
+    const p = localUserBlueprintPath();
+    if (existsSync(p)) {
+      const content = readFileSync(p, "utf8").trim();
+      if (content) return content;
+    }
+  } catch {
+    // unreadable local user blueprint
+  }
+  return null;
+}
 
 export const INSTRUCTIONS =
   "Personal AI memory — search conversations, recall knowledge, explore project context from your Memento data. " +
@@ -27,12 +56,37 @@ const localToday = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-type Text = { content: { type: "text"; text: string }[] };
+type Text = { content: { type: "text"; text: string }[]; isError?: boolean };
 const text = (t: string): Text => ({ content: [{ type: "text", text: t }] });
-const failed = (what: string, e: unknown) => text(`${what}: ${e instanceof Error ? e.message : String(e)}`);
+const failed = (what: string, e: unknown): Text => ({
+  content: [{ type: "text", text: `${what}: ${e instanceof Error ? e.message : String(e)}` }],
+  isError: true,
+});
+
+const LIST_CACHE_TTL_MS = 15_000;
+const projectsCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; items: Json[] }>();
+const devicesCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; items: Json[] }>();
+
+async function cachedProjects(remote: RemoteClient): Promise<Json[]> {
+  const now = Date.now();
+  const hit = projectsCache.get(remote);
+  if (hit && hit.baseUrl === remote.baseUrl && now - hit.at < LIST_CACHE_TTL_MS) return hit.items;
+  const items = await remote.get<Json[]>("/api/projects");
+  projectsCache.set(remote, { baseUrl: remote.baseUrl, at: now, items });
+  return items;
+}
+
+async function cachedDevices(remote: RemoteClient, force = false): Promise<Json[]> {
+  const now = Date.now();
+  const hit = devicesCache.get(remote);
+  if (!force && hit && hit.baseUrl === remote.baseUrl && now - hit.at < LIST_CACHE_TTL_MS) return hit.items;
+  const items = await remote.get<Json[]>("/api/devices");
+  devicesCache.set(remote, { baseUrl: remote.baseUrl, at: now, items });
+  return items;
+}
 
 async function findProject(remote: RemoteClient, name: string): Promise<Json | undefined> {
-  const projects = await remote.get<Json[]>("/api/projects");
+  const projects = await cachedProjects(remote);
   const q = name.toLowerCase();
   return projects.find((p) => s(p.title).toLowerCase().includes(q));
 }
@@ -164,7 +218,7 @@ export async function dailySummary(remote: RemoteClient, date?: string): Promise
 export async function projectContext(remote: RemoteClient, projectName: string): Promise<string> {
   const match = await findProject(remote, projectName);
   if (!match) return `No project found matching '${projectName}'.`;
-  const project = await remote.get<Json>(`/api/projects/${s(match.id)}`, { include_content: "true" });
+  const project = await remote.get<Json>(`/api/projects/${encodeURIComponent(s(match.id))}`, { include_content: "true" });
   const parts = [`# Project: ${s(project.title) || projectName}`, `**Tool**: ${s(project.tool_id)}`];
   const localSourcePath = s(project.source_path);
   if (localSourcePath) parts.push(`**Path**: \`${localSourcePath}\``);
@@ -213,7 +267,7 @@ async function coreMemory(remote: RemoteClient, category?: string): Promise<stri
 }
 
 /** The Memento MCP server: tools and resources over the remote API. */
-export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer {
+export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): McpServer {
   const server = new McpServer({ name: "Memento", version }, { instructions: INSTRUCTIONS });
 
   // ---- find ----------------------------------------------------------------
@@ -292,7 +346,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
       await Promise.all(
         tools.map(async (tool) => {
           try {
-            for (const f of await remote.get<Json[]>(`/api/tools/${s(tool.id)}/files`, { category })) files.push({ ...f, _tool_id: s(tool.id) });
+            for (const f of await remote.get<Json[]>(`/api/tools/${encodeURIComponent(s(tool.id))}/files`, { category })) files.push({ ...f, _tool_id: s(tool.id) });
           } catch {
             // skip a tool that fails
           }
@@ -349,7 +403,12 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
           const ubp = await remote.get<Json>("/api/profile/blueprint");
           const md = s(ubp.markdown);
           if (md) return text(blueprintSection(md, section));
+          const localMd = readLocalUserBlueprint();
+          if (localMd) return text(blueprintSection(localMd, section));
+          return text("No user blueprint found yet (neither on the server nor at ~/.memento/USER_BLUEPRINT.md).");
         } catch (e) {
+          const localMd = readLocalUserBlueprint();
+          if (localMd) return text(blueprintSection(localMd, section));
           return failed("User blueprint fetch failed", e);
         }
       }
@@ -362,7 +421,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
       if (!match) return text(`No project found matching '${project_name}'.`);
       let bp: Json;
       try {
-        bp = await remote.get<Json>(`/api/projects/${s(match.id)}/blueprint`, { recent_convs: recent_conversations });
+        bp = await remote.get<Json>(`/api/projects/${encodeURIComponent(s(match.id))}/blueprint`, { recent_convs: recent_conversations });
       } catch (e) {
         return failed("Blueprint fetch failed", e);
       }
@@ -511,7 +570,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
     },
     async ({ doc_id }) => {
       try {
-        const doc = await remote.get<Json>(`/api/documents/${doc_id}`);
+        const doc = await remote.get<Json>(`/api/documents/${encodeURIComponent(doc_id)}`);
         let header =
           `# ${s(doc.title) || s(doc.relative_path) || "Untitled"}\n` +
           `**Tool**: ${s(doc.tool_id)}  ·  **Category**: ${s(doc.category)}  ·  **Synced**: ${day(doc.synced_at)}\n` +
@@ -537,7 +596,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
     },
     async ({ doc_id, limit = 50, offset = 0 }) => {
       try {
-        const data = await remote.get<Json>(`/api/conversations/${doc_id}/messages`, { limit, offset });
+        const data = await remote.get<Json>(`/api/conversations/${encodeURIComponent(doc_id)}/messages`, { limit, offset });
         const msgs = arr(data.messages);
         const total = Number(data.total ?? msgs.length);
         if (!msgs.length) return text(`No messages in document ${doc_id}.`);
@@ -583,7 +642,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
       const primary = entities[0]!;
       let detail: Json;
       try {
-        detail = await remote.get<Json>(`/api/memory/entities/${s(primary.id)}`);
+        detail = await remote.get<Json>(`/api/memory/entities/${encodeURIComponent(s(primary.id))}`);
       } catch (e) {
         return failed(`Found entity '${s(primary.name)}' but detail fetch failed`, e);
       }
@@ -800,7 +859,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
           id = s(matches[0]!.id);
         }
         const fields = Object.fromEntries(Object.entries({ status, title, due }).filter(([, v]) => v !== undefined));
-        const res = await remote.put<Json>(`/api/todos/${id}`, fields);
+        const res = await remote.put<Json>(`/api/todos/${encodeURIComponent(id)}`, fields);
         const todo = obj(res.todo);
         return text(`Updated: ${todoLine(todo)} [${s(todo.status)}]`);
       } catch (e) {
@@ -816,7 +875,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
   const maxDelegationDepth = () => Math.max(1, Number(process.env.MEMENTO_MAX_DELEGATION_DEPTH || "2") || 2);
 
   async function resolveDevice(name: string): Promise<Json> {
-    const list = await remote.get<Json[]>("/api/devices");
+    const list = await cachedDevices(remote);
     const q = name.trim().toLowerCase();
     const hits = list.filter((d) => !d.is_archived && [s(d.name), s(d.device_id), s(d.id)].some((v) => v.toLowerCase() === q || v.toLowerCase().startsWith(q)));
     if (hits.length === 0) throw new Error(`No device matches '${name}'. Use device_list.`);
@@ -863,7 +922,7 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
     async () => {
       try {
         const [rawList, capSnap] = await Promise.all([
-          remote.get<Json[]>("/api/devices"),
+          cachedDevices(remote, true),
           remote.get<Json>("/api/plans/capabilities").catch(() => null),
         ]);
         const list = rawList.filter((d) => !d.is_archived);
@@ -913,18 +972,27 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
     async ({ device, lines }) => {
       try {
         const d = await resolveDevice(device);
-        const before = await remote.get<Json>(`/api/devices/${s(d.id)}/logs`).catch(() => ({}) as Json);
-        await remote.post<Json>(`/api/devices/${s(d.id)}/command?action=upload_logs`, {});
+        const devPath = encodeURIComponent(s(d.id));
+        const before = await remote.get<Json>(`/api/devices/${devPath}/logs`).catch(() => ({}) as Json);
         let log = before;
-        for (let i = 0; i < 15; i++) {
-          await new Promise((r) => setTimeout(r, 2000));
-          log = await remote.get<Json>(`/api/devices/${s(d.id)}/logs`).catch(() => log);
-          if (s(log.uploaded_at) && s(log.uploaded_at) !== s(before.uploaded_at)) break;
+        // Skip the 30s live-upload polling wait when the device is already offline; show the last cached log immediately.
+        if (d.online) {
+          await remote.post<Json>(`/api/devices/${devPath}/command?action=upload_logs`, {});
+          for (let i = 0; i < 15; i++) {
+            await new Promise((r) => setTimeout(r, 2000));
+            log = await remote.get<Json>(`/api/devices/${devPath}/logs`).catch(() => log);
+            if (s(log.uploaded_at) && s(log.uploaded_at) !== s(before.uploaded_at)) break;
+          }
         }
         const all = Array.isArray(log.lines) ? (log.lines as unknown[]).filter((l): l is string => typeof l === "string") : [];
         if (!all.length) return text(`${s(d.name)}: no log uploaded yet (the device ${d.online ? "didn't answer in 30 s" : "is offline"}).`);
-        const fresh = s(log.uploaded_at) !== s(before.uploaded_at);
-        const head = `${s(d.name)} — log uploaded ${s(log.uploaded_at)}${fresh ? "" : " (the device didn't send a new one; this is the last it sent)"}`;
+        const fresh = Boolean(d.online) && s(log.uploaded_at) !== s(before.uploaded_at);
+        const note = !d.online
+          ? " (device is offline; showing last cached log)"
+          : fresh
+            ? ""
+            : " (the device didn't send a new one; this is the last it sent)";
+        const head = `${s(d.name)} — log uploaded ${s(log.uploaded_at)}${note}`;
         return text(`${head}\n${all.slice(-(lines ?? 150)).join("\n")}`);
       } catch (e) {
         return failed("Device log failed", e);
@@ -1056,11 +1124,39 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
         const ids = [...new Set(task_ids)];
         const waitMode = mode ?? "all";
         const deadline = Date.now() + (wait_seconds ?? 120) * 1000;
+        const latest = new Map<string, Json>();
+        let consecutiveErrors = 0;
         for (;;) {
-          const rows = await Promise.all(ids.map((id) => remote.get<Json>(`/api/tasks/${encodeURIComponent(id)}`)));
+          const settled = await Promise.allSettled(ids.map((id) => remote.get<Json>(`/api/tasks/${encodeURIComponent(id)}`)));
+          let anyError: unknown = null;
+          let okCount = 0;
+          settled.forEach((res, i) => {
+            if (res.status === "fulfilled") {
+              latest.set(ids[i]!, res.value);
+              okCount++;
+            } else {
+              anyError = res.reason;
+            }
+          });
+          if (okCount === 0 && anyError) {
+            consecutiveErrors++;
+            if (consecutiveErrors >= 3 || Date.now() >= deadline) throw anyError;
+            await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(200, deadline - Date.now()))));
+            continue;
+          }
+          consecutiveErrors = 0;
+          if (latest.size < ids.length) {
+            if (Date.now() >= deadline) {
+              if (anyError) throw anyError;
+            } else {
+              await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(200, deadline - Date.now()))));
+              continue;
+            }
+          }
+          const rows = ids.map((id) => latest.get(id)).filter((r): r is Json => Boolean(r));
           const done = rows.filter((t) => TERMINAL.has(s(t.status))).length;
           const asking = rows.some((t) => !TERMINAL.has(s(t.status)) && arr(t.events).some((e) => e.kind === "question" && (e.status === "waiting" || !e.status)));
-          const ready = asking || (waitMode === "any" && done > 0) || (waitMode === "all" && done >= rows.length) || Date.now() >= deadline;
+          const ready = asking || (waitMode === "any" && done > 0) || (waitMode === "all" && done >= ids.length) || Date.now() >= deadline;
           if (ready) {
             return text(`# Tasks (${done}/${rows.length} finished${asking ? ", waiting for reply" : ""})\n\n${rows.map(taskReport).join("\n\n---\n\n")}`);
           }
@@ -1253,13 +1349,18 @@ export function createServer(remote: RemoteClient, version = "0.1.0"): McpServer
     new ResourceTemplate("memory://identity/{tool}", { list: undefined }),
     { description: "A tool's identity files (AGENTS.md, SOUL.md, ...)", mimeType: "text/markdown" },
     async (uri, { tool }) => {
-      const files = await remote.get<Json[]>(`/api/tools/${String(tool)}/files`, { category: "identity" });
-      if (!files.length) return resourceText(uri, `No identity files found for ${String(tool)}.`);
-      const parts: string[] = [];
-      for (const f of files) {
-        const doc = await remote.get<Json>(`/api/documents/${s(f.id)}`);
-        parts.push(`## ${s(doc.title)}\n\n${s(doc.content) || "(empty)"}`);
+      let toolName = String(tool);
+      try {
+        toolName = decodeURIComponent(toolName);
+      } catch {
+        // leave as-is if already unencoded with stray %
       }
+      const files = await remote.get<Json[]>(`/api/tools/${encodeURIComponent(toolName)}/files`, { category: "identity" });
+      if (!files.length) return resourceText(uri, `No identity files found for ${toolName}.`);
+      const docs = await Promise.all(
+        files.map((f) => remote.get<Json>(`/api/documents/${encodeURIComponent(s(f.id))}`)),
+      );
+      const parts = docs.map((doc) => `## ${s(doc.title)}\n\n${s(doc.content) || "(empty)"}`);
       return resourceText(uri, parts.join("\n\n---\n\n"));
     },
   );

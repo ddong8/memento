@@ -2,7 +2,7 @@
 // (server/server/api/share.py).
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { and, asc, count, desc, eq, inArray, isNull, lte, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, lte, ne, or, type SQL } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
 import { currentUser, optionalUser, type UserRow } from "../auth/current-user";
@@ -14,6 +14,8 @@ import {
   documents,
   knowledgeEntities,
   knowledgeRelations,
+  permissions,
+  projects,
   shareLinks,
   shareViews,
   users,
@@ -21,7 +23,9 @@ import {
 import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso, pyDateFromIso } from "../pytime";
 import { lookupGeoIp } from "../services/geoip";
+import { canViewDocument } from "../services/permissions";
 import { signMediaUrl, signVideoLinksInText } from "../services/storage";
+import { machineFilter, userMachineIds } from "../services/visibility";
 import { getDailyData } from "./daily";
 import { getProjectConversationsData } from "./projects";
 
@@ -162,15 +166,64 @@ async function recordView(db: Db, linkId: string, c: Context<AppEnv>): Promise<v
 
 // ---- Owner & Viewer Routes ----
 shareRoutes.post("", async (c) => {
-  const { db } = c.var.deps;
+  const { db, settings } = c.var.deps;
   const user = await currentUser(c);
   const body = await parseJsonObject(c);
   const kind = typeof body.kind === "string" ? body.kind : "";
-  const targetId = typeof body.target_id === "string" ? body.target_id : "";
+  let targetId = typeof body.target_id === "string" ? body.target_id : "";
+  if (!targetId && Array.isArray(body.target_ids) && body.target_ids.length) {
+    targetId = body.target_ids.map((x) => String(x ?? "").trim()).filter(Boolean).join(",");
+  }
   if (!(VALID_KINDS as readonly string[]).includes(kind)) {
     throw new HttpError(400, `kind must be one of (${VALID_KINDS.map((k) => `'${k}'`).join(", ")})`);
   }
   validateTarget(kind, targetId);
+
+  // Ownership / access authorization check before creating share link (prevents IDOR)
+  const mids = await userMachineIds(db, user, settings);
+  if (kind === "timeline") {
+    const pid = normalizeUuid(targetId)!;
+    const [proj] = await db.select().from(projects).where(eq(projects.id, pid)).limit(1);
+    if (!proj) throw new HttpError(404, "project not found");
+    if (mids !== null && proj.visibility !== "public") {
+      const mf = machineFilter(mids, documents.machineId);
+      const docConds: SQL[] = [eq(documents.projectId, pid)];
+      if (mf) docConds.push(mf);
+      const [ownedDoc] = await db.select({ id: documents.id }).from(documents).where(and(...docConds)).limit(1);
+      if (!ownedDoc) {
+        const [perm] = await db
+          .select({ id: permissions.id })
+          .from(permissions)
+          .where(and(eq(permissions.userId, user.id), or(eq(permissions.projectId, pid), isNull(permissions.projectId))))
+          .limit(1);
+        if (!perm) throw new HttpError(403, "无权分享该项目");
+      }
+    }
+  } else if (kind === "conversation") {
+    const parsedTargets = parseConversationTargets(targetId);
+    const convIds = [...new Set(parsedTargets.map(([cid]) => cid))];
+    const askRows = await db
+      .select({ id: askConversations.id })
+      .from(askConversations)
+      .where(and(inArray(askConversations.id, convIds), eq(askConversations.userId, user.id)));
+    const allowedIds = new Set(askRows.map((r) => r.id));
+    const remIds = convIds.filter((cid) => !allowedIds.has(cid));
+    if (remIds.length) {
+      const docConds: SQL[] = [inArray(documents.id, remIds), eq(documents.category, "conversation")];
+      const mf = machineFilter(mids, documents.machineId);
+      if (mf) docConds.push(mf);
+      const docRows = await db.select().from(documents).where(and(...docConds));
+      for (const d of docRows) {
+        if (await canViewDocument(db, settings, user, d)) {
+          allowedIds.add(d.id);
+        }
+      }
+    }
+    const unauthorized = convIds.filter((cid) => !allowedIds.has(cid));
+    if (unauthorized.length) {
+      throw new HttpError(403, "无权分享指定对话或会话不存在");
+    }
+  }
 
   let targetUserId: string | null = null;
   if (typeof body.target_user_id === "string" && body.target_user_id) {
@@ -353,11 +406,19 @@ shareRoutes.get("/public/:token/data", async (c) => {
     const remIds = convIds.filter((cid) => !askMap.has(cid));
     const docMap = new Map<string, typeof documents.$inferSelect>();
     if (remIds.length) {
+      const ownerMids = await userMachineIds(db, owner, settings);
+      const docConds: SQL[] = [inArray(documents.id, remIds), eq(documents.category, "conversation")];
+      const mf = machineFilter(ownerMids, documents.machineId);
+      if (mf) docConds.push(mf);
       const docRows = await db
         .select()
         .from(documents)
-        .where(and(inArray(documents.id, remIds), eq(documents.category, "conversation")));
-      for (const d of docRows) docMap.set(d.id, d);
+        .where(and(...docConds));
+      for (const d of docRows) {
+        if (await canViewDocument(db, settings, owner, d)) {
+          docMap.set(d.id, d);
+        }
+      }
     }
 
     const conversationsData: Record<string, unknown>[] = [];

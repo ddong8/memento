@@ -135,8 +135,8 @@ export function WorkbenchBlock() {
                 {t.landing.workbench_table_desc}
               </p>
 
-              <div style={{ overflowX: "auto", borderRadius: 10, border: "1px solid var(--aurora-border)" }}>
-                <table style={{ width: "100%", minWidth: 540, borderCollapse: "collapse", fontSize: 13, textAlign: "left" }}>
+              <div style={{ overflowX: "auto", overscrollBehaviorX: "contain", borderRadius: 10, border: "1px solid var(--aurora-border)" }}>
+                <table className="w-full sm:min-w-[540px]" style={{ borderCollapse: "collapse", fontSize: 13, textAlign: "left" }}>
                   <thead style={{ background: "var(--aurora-surface-mute)", borderBottom: "1px solid var(--aurora-border)" }}>
                     <tr>
                       <th style={{ padding: "10px 12px", width: 44, color: "var(--aurora-fg3)", fontWeight: 600 }}>#</th>

@@ -7,7 +7,7 @@ import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg
 
 import { PairScanner } from "../components/PairScanner";
 import { Button, Note } from "../components/ui";
-import { describeError } from "../lib/api";
+import { describeError, fetchWithTimeout } from "../lib/api";
 import { DEFAULT_SERVER, useSession } from "../lib/session";
 import { radius, useTheme } from "../lib/theme";
 
@@ -71,7 +71,7 @@ export default function LoginScreen() {
       setTicketStatus("pending");
       setCountdown(300);
       completedRef.current = false;
-      const res = await fetch(`${baseServer}/api/auth/wechat/ticket`, { signal: AbortSignal.timeout(10_000) });
+      const res = await fetchWithTimeout(`${baseServer}/api/auth/wechat/ticket`, {}, 10_000);
       if (!res.ok) throw new Error("获取口令失败");
       const data = (await res.json()) as { ticket: string };
       setTicket(data.ticket);
@@ -110,7 +110,7 @@ export default function LoginScreen() {
   const checkPoll = useCallback(async () => {
     if (!ticket || ticketStatus !== "pending" || completedRef.current || authTab !== "wechat") return;
     try {
-      const res = await fetch(`${baseServer}/api/auth/wechat/poll?ticket=${encodeURIComponent(ticket)}`, { signal: AbortSignal.timeout(5000) });
+      const res = await fetchWithTimeout(`${baseServer}/api/auth/wechat/poll?ticket=${encodeURIComponent(ticket)}`, {}, 5_000);
       if (!res.ok) return;
       const data = (await res.json()) as { status: string; access_token?: string; detail?: string };
       if (data.status === "success" && data.access_token) {

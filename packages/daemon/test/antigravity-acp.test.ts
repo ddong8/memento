@@ -14,10 +14,12 @@ import {
   isCascadeRunning,
   isFailedToolOutput,
   isTransientAgyError,
+  JsonlTailer,
   parseAskQuestionArgs,
   parseSubagentLaunch,
   readAgyConversationState,
   resolveAcpModel,
+  resolveAgyHome,
 } from "../src/agy-acp-runner/helpers.js";
 import {
   antigravityDesktopStorePresent,
@@ -74,7 +76,7 @@ function setDbState(cid, status, notFullyIdle, stepCount = 1) {
     const sqlite = process.getBuiltinModule?.("node:sqlite");
     if (!sqlite) return;
     mkdirSync(cliDataDir, { recursive: true });
-    const db = new sqlite.DatabaseSync(dbPath);
+    const db = new sqlite.DatabaseSync(dbPath, { timeout: 5000 });
     try {
       db.exec("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id text PRIMARY KEY, status text NOT NULL DEFAULT '', not_fully_idle numeric NOT NULL DEFAULT 0, step_count integer NOT NULL DEFAULT 0, killed numeric NOT NULL DEFAULT 0)");
       db.prepare("INSERT OR REPLACE INTO conversation_summaries (conversation_id, status, not_fully_idle, step_count, killed) VALUES (?, ?, ?, ?, 0)").run(cid, status, notFullyIdle ? 1 : 0, stepCount);
@@ -1018,3 +1020,24 @@ it.skipIf(process.platform === "win32")(
   },
   30_000,
 );
+
+it("resolveAgyHome prefers USERPROFILE on Windows and HOME on POSIX", () => {
+  expect(resolveAgyHome({ HOME: "C:\\msys\\home\\u", USERPROFILE: "C:\\Users\\Alice" }, "win32")).toBe("C:\\Users\\Alice");
+  expect(resolveAgyHome({ HOME: "C:\\msys\\home\\u" }, "win32")).toBe("C:\\msys\\home\\u");
+  expect(resolveAgyHome({ HOME: "/Users/alice", USERPROFILE: "C:\\ignored" }, "darwin")).toBe("/Users/alice");
+});
+
+it("JsonlTailer decodes multi-byte Chinese JSONL cleanly even when chunk boundaries split UTF-8 sequences", () => {
+  const file = join(dir, "multibyte.jsonl");
+  const row1 = { step_index: 1, content: "中文多字节测试内容一二三四五六七八九十" };
+  const row2 = { step_index: 2, content: "继续测试跨边界编码🚀✨完成" };
+  writeFileSync(file, `${JSON.stringify(row1)}\n${JSON.stringify(row2)}\n`, "utf8");
+
+  const tailer = new JsonlTailer(file, false);
+  const collected: Record<string, unknown>[] = [];
+  // Poll 5 bytes at a time so every 3-byte Chinese char and 4-byte emoji is guaranteed to split across chunks
+  for (let i = 0; i < 100; i++) {
+    collected.push(...tailer.poll(5));
+  }
+  expect(collected).toEqual([row1, row2]);
+});

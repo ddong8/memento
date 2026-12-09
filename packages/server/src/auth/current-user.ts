@@ -1,20 +1,61 @@
 // Auth dependencies matching server/server/middleware/auth.py.
-import { timingSafeEqual } from "node:crypto";
-
 import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 
 import type { AppEnv } from "../context";
 import { users } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, requiredHeader } from "../http";
+import { safeEqual } from "../utils/common";
 import { decodeToken } from "./jwt";
 
 export type UserRow = typeof users.$inferSelect;
 
-function safeEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ba.length === bb.length && timingSafeEqual(ba, bb);
+/**
+ * Slim column projection for hot-path authentication lookups:
+ * omits up-to-2MB base64 `avatar_url`, `hashed_password`, OAuth IDs, and heavy `notify_settings`/`avatar_settings`
+ * JSONB columns; routes that specifically need those fields fetch them on demand.
+ */
+export const AUTH_USER_COLUMNS = {
+  id: users.id,
+  email: users.email,
+  name: users.name,
+  role: users.role,
+  status: users.status,
+  collectorToken: users.collectorToken,
+  proactiveSettings: users.proactiveSettings,
+  llmSettings: users.llmSettings,
+  collectSettings: users.collectSettings,
+  pluginSettings: users.pluginSettings,
+  createdAt: users.createdAt,
+  updatedAt: users.updatedAt,
+} as const;
+
+type AuthUserRow = {
+  id: string;
+  email: string;
+  name: string | null;
+  role: string;
+  status: string;
+  collectorToken: string | null;
+  proactiveSettings: unknown;
+  llmSettings: unknown;
+  collectSettings: unknown;
+  pluginSettings: unknown;
+  createdAt: string;
+  updatedAt: string;
+};
+
+function hydrateAuthUser(row: AuthUserRow): UserRow {
+  return {
+    ...row,
+    avatarUrl: null,
+    hashedPassword: null,
+    githubId: null,
+    wechatOpenid: null,
+    oidcSubject: null,
+    notifySettings: {},
+    avatarSettings: {},
+  };
 }
 
 export async function userFromToken(c: Context<AppEnv>, token: string): Promise<UserRow> {
@@ -22,9 +63,9 @@ export async function userFromToken(c: Context<AppEnv>, token: string): Promise<
   const payload = await decodeToken(token, settings.secretKey, settings.algorithm);
   const userId = normalizeUuid(payload.sub);
   if (!userId) throw new HttpError(401, "Invalid token payload");
-  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  const [user] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, userId)).limit(1);
   if (!user || user.status !== "active") throw new HttpError(401, "User not found or inactive");
-  return user;
+  return hydrateAuthUser(user);
 }
 
 export async function currentUser(c: Context<AppEnv>): Promise<UserRow> {
@@ -56,14 +97,18 @@ export async function optionalUser(c: Context<AppEnv>): Promise<UserRow | null> 
 
 export async function verifyCollectorTokenValue(c: Context<AppEnv>, token: string): Promise<UserRow> {
   const { settings, db } = c.var.deps;
-  const [user] = await db.select().from(users).where(eq(users.collectorToken, token)).limit(1);
+  const [user] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.collectorToken, token)).limit(1);
   if (user) {
     if (user.status !== "active") throw new HttpError(401, "Account is not active");
-    return user;
+    return hydrateAuthUser(user);
   }
   if (safeEqual(token, settings.collectorToken)) {
-    const [owner] = await db.select().from(users).where(and(eq(users.role, "owner"), eq(users.status, "active"))).limit(1);
-    if (owner) return owner;
+    const [owner] = await db
+      .select(AUTH_USER_COLUMNS)
+      .from(users)
+      .where(and(eq(users.role, "owner"), eq(users.status, "active")))
+      .limit(1);
+    if (owner) return hydrateAuthUser(owner);
   }
   throw new HttpError(401, "Invalid collector token");
 }

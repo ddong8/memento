@@ -13,7 +13,7 @@ import {
   FiChevronRight,
   FiMaximize2,
 } from "react-icons/fi";
-import { resolveMediaUrl, getFilenameFromUrl } from "./MediaPreview";
+import { resolveMediaUrl, getFilenameFromUrl } from "./media-utils";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 
 export interface ImageViewerItem {
@@ -343,6 +343,9 @@ export function ImageViewerModal({
 
   const modalContent = (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={currentItem.title || "图片预览"}
       className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/92 backdrop-blur-2xl select-none animate-in fade-in duration-200"
       onClick={onClose}
       onWheel={handleWheel}

@@ -1,3 +1,3 @@
-export { RemoteClient, type Json } from "./remote.js";
+export { RemoteClient, type Json, type RemoteClientOptions, type RemoteCredentials } from "./remote.js";
 export { bestSkill, createServer, dailySummary, INSTRUCTIONS, projectContext, todoLine } from "./server.js";
-export { main } from "./cli.js";
+export { collectorConfigPath, createConfiguredRemote, main, readCollectorConfig, resolveMementoHome } from "./cli.js";

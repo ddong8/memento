@@ -5,11 +5,14 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import { currentUser, currentUserOrCollector, userFromToken, verifyCollectorTokenValue, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix } from "../cache";
+import type { Settings } from "../config";
 import type { AppEnv } from "../context";
 import { HttpError, parseJsonObject } from "../http";
 import { appendConversationTurns, getOrCreateConversation } from "../services/ask-store";
 import { isPluginReady, resolveStudioConnection } from "../services/plugins";
+import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
 import { signVideoUrl, storeVideoBytes } from "../services/storage";
+import { requestOrigin } from "../utils/common";
 
 export const studioRoutes = new Hono<AppEnv>();
 
@@ -27,15 +30,26 @@ function filmkitHeaders(token: string, extra?: Record<string, string>): Record<s
   return h;
 }
 
+async function assertStudioBaseAllowed(settings: Settings, base: string): Promise<boolean> {
+  if (isSameOrigin(base, settings.studioFilmkitUrl)) return true;
+  const checked = await verifyPublicUrl(base);
+  if (!checked.ok) {
+    throw new HttpError(403, `不允许的演播台引擎地址: ${checked.reason}`);
+  }
+  return false;
+}
+
 async function requireStudio(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string }> {
   const user = await currentUser(c);
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
+  await assertStudioBaseAllowed(c.var.deps.settings, base);
   return { user, base, token };
 }
 
 async function requireAgentDevice(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string }> {
   const user = await currentUserOrCollector(c);
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
+  await assertStudioBaseAllowed(c.var.deps.settings, base);
   return { user, base, token };
 }
 
@@ -54,6 +68,7 @@ async function requireMediaUser(c: Context<AppEnv>): Promise<{ user: UserRow; ba
     throw new HttpError(401, "Missing authorization");
   }
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
+  await assertStudioBaseAllowed(c.var.deps.settings, base);
   return { user, base, token };
 }
 
@@ -77,6 +92,7 @@ async function proxyJson(
       method,
       headers,
       body: opts.payload !== undefined ? JSON.stringify(opts.payload) : undefined,
+      redirect: "manual",
       signal: AbortSignal.timeout((opts.timeoutSec ?? 120) * 1000),
     });
   } catch (e) {
@@ -90,6 +106,10 @@ async function proxyJson(
     throw new HttpError(502, `演播台引擎通信失败: ${err.message}`);
   }
 
+  if (resp.status >= 300 && resp.status < 400) {
+    await resp.body?.cancel().catch(() => {});
+    throw new HttpError(502, `演播台引擎返回重定向 (HTTP ${resp.status})，已禁止自动跟随`);
+  }
   const text = await resp.text();
   if (resp.status >= 400) {
     let detail: unknown = text.slice(0, 400);
@@ -113,18 +133,15 @@ async function readOptJson(c: Context<AppEnv>): Promise<Record<string, unknown>>
   return parseJsonObject(c).catch(() => ({}));
 }
 
-function publicAssetHeaders(c: Context<AppEnv>): Record<string, string> {
-  let pub = (c.var.deps.settings.publicUrl || "").trim().replace(/\/+$/, "");
-  if (!pub) {
-    const url = new URL(c.req.url);
-    const proto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(":", "") || "https";
-    const host = c.req.header("x-forwarded-host")?.split(",")[0]?.trim() || c.req.header("host") || "";
-    if (host) pub = `${proto}://${host}`;
-  }
+export function publicAssetHeaders(c: Context<AppEnv>, targetBase?: string): Record<string, string> {
+  const pub = requestOrigin(c, c.var.deps.settings.publicUrl, "https");
   const h: Record<string, string> = {};
   if (pub) h["X-Public-Asset-Base"] = `${pub}/api/studio/assets`;
   const auth = (c.req.header("authorization") || "").trim();
-  if (auth) h["X-Public-Asset-Auth"] = auth;
+  // Only forward user credentials when targeting the server's trusted default filmkit origin.
+  if (auth && targetBase && isSameOrigin(targetBase, c.var.deps.settings.studioFilmkitUrl)) {
+    h["X-Public-Asset-Auth"] = auth;
+  }
   return h;
 }
 
@@ -135,6 +152,7 @@ studioRoutes.get("/health", async (c) => {
   let token: string;
   try {
     [base, token] = resolveStudioConnection(c.var.deps.settings, user);
+    await assertStudioBaseAllowed(c.var.deps.settings, base);
   } catch (e) {
     const detail = e instanceof HttpError ? String(e.detail) : String(e);
     return c.json({
@@ -147,14 +165,16 @@ studioRoutes.get("/health", async (c) => {
     });
   }
   try {
-    const r = await fetch(`${base}/health`, { headers: filmkitHeaders(token), signal: AbortSignal.timeout(5000) });
+    const r = await fetch(`${base}/health`, { headers: filmkitHeaders(token), redirect: "manual", signal: AbortSignal.timeout(5000) });
     if (r.status !== 200) {
+      await r.body?.cancel().catch(() => {});
       return c.json({ online: false, installed: true, configured: true, filmkit_url: base, error: `HTTP ${r.status}` });
     }
     let compute: unknown = null;
     try {
-      const rc = await fetch(`${base}/api/studio/compute/status`, { headers: filmkitHeaders(token), signal: AbortSignal.timeout(5000) });
+      const rc = await fetch(`${base}/api/studio/compute/status`, { headers: filmkitHeaders(token), redirect: "manual", signal: AbortSignal.timeout(5000) });
       if (rc.status === 200) compute = ((await rc.json()) as { compute?: unknown })?.compute ?? null;
+      else await rc.body?.cancel().catch(() => {});
     } catch {
       /* ignore */
     }
@@ -383,6 +403,7 @@ studioRoutes.get("/assets", async (c) => {
   try {
     resp = await fetch(`${base}/api/assets?${new URLSearchParams({ path }).toString()}`, {
       headers: filmkitHeaders(token, range ? { Range: range } : undefined),
+      redirect: "manual",
       signal: AbortSignal.timeout(300_000),
     });
   } catch (e) {
@@ -407,6 +428,7 @@ studioRoutes.get("/tasks/:task_id/video", async (c) => {
   try {
     resp = await fetch(`${base}/api/tasks/${tid}/video`, {
       headers: filmkitHeaders(token, range ? { Range: range } : undefined),
+      redirect: "manual",
       signal: AbortSignal.timeout(120_000),
     });
   } catch (e) {
@@ -460,7 +482,7 @@ studioRoutes.get("/episodes/:eid/latest-video", async (c) => {
 
   for (const url of candidates) {
     try {
-      const resp = await fetch(url, { headers, signal: AbortSignal.timeout(120_000) });
+      const resp = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(120_000) });
       if (resp.status === 200 || resp.status === 206) {
         const outHeaders = new Headers();
         for (const hk of ["content-range", "accept-ranges", "content-length", "etag", "last-modified", "content-type"]) {
@@ -510,7 +532,7 @@ studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
   let mp4Bytes: Buffer | null = null;
   for (const url of candidates) {
     try {
-      const r = await fetch(url, { headers: filmkitHeaders(token), signal: AbortSignal.timeout(180_000) });
+      const r = await fetch(url, { headers: filmkitHeaders(token), redirect: "manual", signal: AbortSignal.timeout(180_000) });
       if (r.status === 200) {
         const buf = Buffer.from(await r.arrayBuffer());
         if (buf.length > 4096) {
@@ -546,7 +568,7 @@ studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
     question: userPrompt,
     answer: assistantMd,
   });
-  await cacheDeletePrefix(redis, "ask_conv_").catch(() => {});
+  await cacheDeletePrefix(redis, `ask_conv_list:${user.id}:`).catch(() => {});
 
   return c.json({
     ok: true,
@@ -636,7 +658,7 @@ studioRoutes.post("/publish/jobs/:jid/dispatch", async (c) => {
   return c.json(
     await proxyJson(base, token, "POST", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}/dispatch`, {
       payload: await readOptJson(c),
-      extraHeaders: publicAssetHeaders(c),
+      extraHeaders: publicAssetHeaders(c, base),
       timeoutSec: 30,
     }),
   );
@@ -647,7 +669,7 @@ studioRoutes.post("/episodes/:eid/publish/dispatch-batch", async (c) => {
   return c.json(
     await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/publish/dispatch-batch`, {
       payload: await readOptJson(c),
-      extraHeaders: publicAssetHeaders(c),
+      extraHeaders: publicAssetHeaders(c, base),
       timeoutSec: 60,
     }),
   );
@@ -670,6 +692,7 @@ studioRoutes.get("/episodes/:eid/publish/bundle.zip", async (c) => {
   try {
     resp = await fetch(`${base}/api/studio/episodes/${eid}/publish/bundle.zip`, {
       headers: filmkitHeaders(token),
+      redirect: "manual",
       signal: AbortSignal.timeout(180_000),
     });
   } catch (e) {

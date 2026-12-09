@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.193",
+    "version": "1.0.194",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -37,8 +37,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.ihasy.memento",
-      "permissions": ["android.permission.PACKAGE_USAGE_STATS"]
+      "package": "com.ihasy.memento"
     },
 
     "web": {

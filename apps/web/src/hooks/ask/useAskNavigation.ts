@@ -1,5 +1,6 @@
 import { useEffect, type MutableRefObject } from "react";
 import type { CachedAskState } from "@/lib/ask/cache";
+import { resolveSafeInternalUrl } from "@/lib/navigation-security";
 
 export interface UseAskNavigationParams {
   streamingRef: MutableRefObject<boolean>;
@@ -81,7 +82,10 @@ export function useAskNavigation({
     };
     window.addEventListener("memento_switch_chat", handleSwitchChat);
 
-    window.__memento_open_chat = (id: string, options?: { force?: boolean }) => {
+    const prevOpenChat = window.__memento_open_chat;
+    const prevNavigate = window.__memento_navigate;
+
+    const askOpenChat = (id: string, options?: { force?: boolean }) => {
       if (!id) return;
       try {
         localStorage.setItem("memento_last_ask_conv_id", id);
@@ -108,11 +112,14 @@ export function useAskNavigation({
       }
       void loadConversation(id, { force: Boolean(options?.force), preserveScroll: false });
     };
+    window.__memento_open_chat = askOpenChat;
 
-    window.__memento_navigate = (url: string) => {
-      if (url.includes("/ask")) {
+    const askNavigate = (url: string) => {
+      const safePath = resolveSafeInternalUrl(url, window.location.origin);
+      if (!safePath) return;
+      if (safePath === "/ask" || safePath.startsWith("/ask/") || safePath.startsWith("/ask?")) {
         try {
-          const parsed = new URL(url, window.location.origin);
+          const parsed = new URL(safePath, window.location.origin);
           const id = parsed.searchParams.get("id");
           if (id) {
             try {
@@ -137,7 +144,7 @@ export function useAskNavigation({
               if (typeof pushFn === "function") {
                 pushFn(`/ask?id=${encodeURIComponent(id)}&scroll=bottom`);
               } else {
-                window.location.href = url;
+                window.location.href = safePath;
                 return;
               }
             } else {
@@ -149,15 +156,24 @@ export function useAskNavigation({
         } catch {}
       }
       const pushFn = window.__memento_client_push;
-      if (typeof pushFn === "function" && url.startsWith(window.location.origin)) {
-        pushFn(url.slice(window.location.origin.length) || "/");
+      if (typeof pushFn === "function") {
+        pushFn(safePath);
         return;
       }
-      window.location.href = url;
+      window.location.href = safePath;
     };
+    window.__memento_navigate = askNavigate;
 
     return () => {
       window.removeEventListener("memento_switch_chat", handleSwitchChat);
+      if (window.__memento_open_chat === askOpenChat) {
+        if (prevOpenChat) window.__memento_open_chat = prevOpenChat;
+        else delete window.__memento_open_chat;
+      }
+      if (window.__memento_navigate === askNavigate) {
+        if (prevNavigate) window.__memento_navigate = prevNavigate;
+        else delete window.__memento_navigate;
+      }
     };
   }, [
     abortRef,

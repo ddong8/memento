@@ -36,16 +36,18 @@ jobs:
             os: ubuntu-latest
             args: --linux
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # npm cache on Linux only: a run for a tag can only restore caches saved on main, and only CI
       # on Linux saves one there. On macOS/Windows each release just stored ~170 MB that no later
       # release could read, crowding the repository's 10 GB of caches.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
+          package-manager-cache: ${{ matrix.os == 'ubuntu-latest' }}
           cache: ${{ matrix.os == 'ubuntu-latest' && 'npm' || '' }}
           cache-dependency-path: package-lock.json
 
@@ -256,7 +258,7 @@ jobs:
           ' "$pgNative"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: electron-${{ matrix.name }}
           path: |
@@ -271,7 +273,7 @@ jobs:
           retention-days: 2
 
       - name: Upload standalone server archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: standalone-${{ matrix.name }}
           path: |
@@ -291,21 +293,23 @@ jobs:
     name: Publish GitHub Release & Update Version Metadata
     needs: [build-electron]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       tag: ${{ steps.release_meta.outputs.tag }}
     steps:
       - name: Checkout repo for version metadata update
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
 
       # scripts/release-metadata.mts runs as TypeScript directly, which needs Node 22.18+
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Download desktop artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           pattern: electron-*
           path: dist
@@ -360,21 +364,30 @@ jobs:
             echo "Version metadata unchanged, skipping commit."
           else
             git commit -m "ci(release): bump update distribution metadata to ${{ steps.release_meta.outputs.tag }} [skip ci]"
+            pushed=false
             for i in 1 2 3; do
               if git pull --rebase origin main && git push origin main; then
                 echo "Successfully updated version.json and channel yml"
+                pushed=true
                 break
               fi
+              echo "Push attempt $i failed, retrying..."
+              git rebase --abort 2>/dev/null || true
               sleep 3
             done
+            if [ "$pushed" != true ]; then
+              echo "::error::Failed to push updated version metadata after 3 attempts"
+              exit 1
+            fi
           fi
 
   attach-standalone:
     name: Attach Standalone Zero-Docker Archives
     needs: [build-electron, publish-release]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           pattern: standalone-*
           path: standalone
@@ -389,8 +402,9 @@ jobs:
     name: Attach Android APK
     needs: [android, publish-release]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           name: android-apk
           path: apk

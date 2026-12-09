@@ -30,7 +30,7 @@ export default function NotifySettings() {
   const isMobileApp = useMemo(() => {
     if (typeof window === "undefined") return false;
     return Boolean(
-      (window as unknown as { ReactNativeWebView?: unknown }).ReactNativeWebView ||
+      window.ReactNativeWebView ||
         (typeof navigator !== "undefined" && navigator.userAgent.includes("MementoMobile"))
     );
   }, []);
@@ -51,7 +51,7 @@ export default function NotifySettings() {
   const isDesktopApp = useMemo(() => {
     if (typeof window === "undefined") return false;
     return Boolean(
-      (window as unknown as { mementoDesktop?: unknown }).mementoDesktop ||
+      window.mementoDesktop ||
         (typeof navigator !== "undefined" && /Electron|MementoDesktop/i.test(navigator.userAgent))
     );
   }, []);

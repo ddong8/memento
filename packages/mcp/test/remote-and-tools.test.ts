@@ -66,7 +66,7 @@ describe("RemoteClient authentication & fallback behavior", () => {
 
   it("falls back from semantic search to keyword search when embedder errors", async () => {
     const seen: string[] = [];
-    const fakeFetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const fakeFetch = (async (input: string | URL | Request) => {
       const url = new URL(String(input));
       seen.push(url.pathname);
       if (url.pathname === "/api/auth/me") return Response.json({ id: "u1" });

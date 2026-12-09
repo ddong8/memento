@@ -19,6 +19,7 @@ import { MEDIA_IMAGE_PREFIX, signMediaUrl, signVideoLinksInText, storeImageB64 }
 import { findMachineByIdOrHash, normalizeDeviceName } from "./user-filter";
 import { userMachineIds } from "./visibility";
 import { markUsageLimit } from "./agent-limits";
+import { asObj as asPlainObj } from "../utils/common";
 
 export type AskConversationRow = typeof askConversations.$inferSelect;
 
@@ -388,17 +389,7 @@ export function extractRealAssistantContent(rawStdout: string | null | undefined
 const EMPTY_IS_A_CHOICE = new Set(["model", "effort", "project_id", "session_id", "source_device_id"]);
 const NO_DEVICE = new Set(["", "auto", "ask_only", "all"]);
 
-const asObj = (v: unknown): Record<string, unknown> => {
-  if (typeof v === "string") {
-    try {
-      const parsed = JSON.parse(v) as unknown;
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-    } catch {
-      return {};
-    }
-  }
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-};
+const asObj = (v: unknown): Record<string, unknown> => asPlainObj(v, { parseJsonString: true });
 
 /**
  * A conversation's runtime settings (agent, model, effort, project, session, device, folder), filled from its turns
@@ -662,19 +653,6 @@ export async function appendConversationTurns(
     titleHint?: string | null;
   },
 ): Promise<{ assistantCreatedAt: string; messageCount: number }> {
-  // Read metadata + array length without fetching the multi-megabyte TOAST `turns` column upfront.
-  const [conv] = await db
-    .select({
-      ...ASK_CONV_META_COLUMNS,
-      actualTurnsLen: sql<number>`jsonb_array_length(coalesce(${askConversations.turns}, '[]'::jsonb))::int`,
-    })
-    .from(askConversations)
-    .where(eq(askConversations.id, convId))
-    .limit(1);
-  const nowIso = new Date().toISOString();
-  const assistantAt = opts.assistantCreatedAt || nowIso;
-  if (!conv) return { assistantCreatedAt: assistantAt, messageCount: 0 };
-
   let storedImgs: string[] | undefined;
   if (opts.images?.length) {
     try {
@@ -684,6 +662,8 @@ export async function appendConversationTurns(
     }
   }
 
+  const nowIso = new Date().toISOString();
+  const assistantAt = opts.assistantCreatedAt || nowIso;
   const startMs = opts.userCreatedAt ? Date.parse(opts.userCreatedAt) : Date.now();
   const cleanToolCalls = Array.isArray(opts.toolCalls) && opts.toolCalls.length
     ? opts.toolCalls.map((tc) => compactToolCallForStorage(tc))
@@ -719,171 +699,194 @@ export async function appendConversationTurns(
     ...(opts.switchedFromMode ? { switched_from_mode: opts.switchedFromMode } : {}),
   });
 
-  const curCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
-  const savedTaskIds: string[] = [];
-  if (opts.taskId) savedTaskIds.push(opts.taskId);
-  for (const tc of cleanToolCalls) {
-    const tid = (tc?.result as Record<string, unknown> | undefined)?.task_id;
-    if (typeof tid === "string" && tid) savedTaskIds.push(tid);
-  }
-  const prevProvSessions =
-    curCfg.provider_sessions && typeof curCfg.provider_sessions === "object" && !Array.isArray(curCfg.provider_sessions)
-      ? { ...(curCfg.provider_sessions as Record<string, string>) }
-      : {};
-  if (opts.executionMode && opts.executionMode !== "shell") {
-    if (opts.forgetSession) {
-      delete prevProvSessions[opts.executionMode];
-    } else if (opts.agentSessionId) {
-      prevProvSessions[opts.executionMode] = opts.agentSessionId;
-    }
-  }
-  const nextCfg: Record<string, unknown> = {
-    ...curCfg,
-    ...(opts.configPatch || {}),
-    ...(opts.forgetSession
-      ? { session_id: "", agent_session_id: "" }
-      : opts.agentSessionId
-        ? { session_id: opts.agentSessionId, agent_session_id: opts.agentSessionId }
-        : {}),
-    ...(opts.executionMode ? { last_execution_mode: opts.executionMode } : {}),
-    ...(Object.keys(prevProvSessions).length ? { provider_sessions: prevProvSessions } : {}),
-    ...(savedTaskIds.length ? { _checked_task_ids: mergeCheckedTaskIds(curCfg._checked_task_ids, savedTaskIds) } : {}),
-    _turns_compacted: true,
-    compact_mode: false,
-  };
-
-  let nextTitle = conv.title;
-  if (!nextTitle || nextTitle === DEFAULT_TITLE || isJunkOrUuidTitle(nextTitle)) {
-    const cand = (opts.titleHint || opts.question || "").trim().split("\n")[0]!.slice(0, 60);
-    if (cand && !isJunkOrUuidTitle(cand)) nextTitle = cand;
-  }
-
-  // Zero-TOAST-transfer fast path for long (>RICH_RECENT_TURNS) already-compacted conversations:
-  // checks in-DB whether any session-imported duplicate exists and slims only the 1..4 turns sliding out of the rich window,
-  // then appends [userTurn, assistTurn] with native JSONB `||` without transferring tens of megabytes through Node.js.
-  const totalTurns = Number(conv.actualTurnsLen ?? 0);
-  if (totalTurns > RICH_RECENT_TURNS && curCfg._turns_compacted === true) {
-    const sessionUserRows = (await db.execute(sql`
-      SELECT
-        t.elem->>'role' AS role,
-        t.elem->>'content' AS content,
-        t.elem->>'created_at' AS created_at,
-        CASE WHEN (t.elem->>'line_number') ~ '^-?[0-9]+$' THEN (t.elem->>'line_number')::int ELSE NULL END AS line_number
-      FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) AS t(elem)
-      WHERE id = ${convId}::uuid
-        AND t.elem->>'role' = 'user'
-        AND (t.elem ? 'line_number')
-        AND coalesce(t.elem->>'task_id', '') = ''
-    `)) as unknown as TimelineTurn[];
-    const hasSessionCopy =
-      sessionUserRows.length > 0 &&
-      dropCopiesOfRun(sessionUserRows, opts.question, opts.answer, Number.isFinite(startMs) ? startMs : null).length < sessionUserRows.length;
-
-    if (!hasSessionCopy) {
-      const keepRichFrom = Math.max(0, totalTurns + 2 - RICH_RECENT_TURNS);
-      const boundaryStart = Math.max(0, keepRichFrom - 4);
-      const boundaryRows = (await db.execute(sql`
-        SELECT (t.ord - 1)::int AS idx, t.elem
-        FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) WITH ORDINALITY AS t(elem, ord)
-        WHERE id = ${convId}::uuid
-          AND t.ord > ${boundaryStart}
-          AND t.ord <= ${keepRichFrom}
-          AND jsonb_typeof(t.elem->'toolCalls') = 'array'
-          AND jsonb_array_length(t.elem->'toolCalls') > 0
-        ORDER BY t.ord ASC
-      `)) as unknown as { idx: number; elem: TimelineTurn }[];
-
-      const boundaryPatches: { idx: number; slimmed: TimelineTurn }[] = [];
-      for (const row of boundaryRows) {
-        const turn = row.elem;
-        if (!Array.isArray(turn.toolCalls) || !turn.toolCalls.length) continue;
-        const slimmedCalls = turn.toolCalls.map((tc) =>
-          tc && typeof tc === "object" ? slimHistoricalToolCall(slimToolCallEntry(tc as Record<string, unknown>), typeof turn.content === "string" ? turn.content : "") : tc,
-        );
-        const slimmedTurn: TimelineTurn = { ...turn, toolCalls: slimmedCalls };
-        if (JSON.stringify(slimmedTurn) !== JSON.stringify(turn)) {
-          boundaryPatches.push({ idx: Number(row.idx), slimmed: slimmedTurn });
-        }
-      }
-
-      const writeFast = async (calls: Record<string, unknown>[]) => {
-        const appended = withoutNul([userTurn, buildAssistTurn(calls)]);
-        const appendedJson = JSON.stringify(appended);
-        let turnsExpr = sql`coalesce(${askConversations.turns}, '[]'::jsonb)`;
-        for (const p of boundaryPatches) {
-          const patchJson = JSON.stringify(withoutNul(p.slimmed));
-          turnsExpr = sql`jsonb_set(${turnsExpr}, ARRAY[${String(p.idx)}]::text[], ${patchJson}::jsonb, false)`;
-        }
-        turnsExpr = sql`(${turnsExpr}) || ${appendedJson}::jsonb`;
-        const newCount = totalTurns + 2;
-        await db
-          .update(askConversations)
-          .set({
-            title: nextTitle,
-            turns: turnsExpr as unknown as typeof askConversations.$inferInsert.turns,
-            messageCount: newCount,
-            config: withoutNul(nextCfg),
-            ...(opts.deviceId ? { deviceId: opts.deviceId.slice(0, 255) } : {}),
-            ...(opts.cwd ? { cwd: opts.cwd.slice(0, 500) } : {}),
-            updatedAt: nowIso,
-          })
-          .where(eq(askConversations.id, convId));
-        return newCount;
-      };
-
-      try {
-        const messageCount = await writeFast(cleanToolCalls);
-        return { assistantCreatedAt: assistantAt, messageCount };
-      } catch {
-        const messageCount = await writeFast(cleanToolCalls.map(slimToolCallEntry));
-        return { assistantCreatedAt: assistantAt, messageCount };
-      }
-    }
-  }
-
-  // Full path (short conversations, first compaction pass, or session-copy deduplication).
-  const [fullRow] = await db.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
-  const existingTurns = Array.isArray(fullRow?.turns) ? (fullRow.turns as TimelineTurn[]) : [];
-  const baseTurns = dropCopiesOfRun(existingTurns, opts.question, opts.answer, Number.isFinite(startMs) ? startMs : null);
-
-  // Keep the most recent RICH_RECENT_TURNS turns (including the 2 turns being appended) intact;
-  // slim older historical toolCalls (strip raw events) so long-running conversations never snowball into 100MB+ JSONB blobs.
-  const keepRichFrom = Math.max(0, baseTurns.length + 2 - RICH_RECENT_TURNS);
-  const compactedBase = baseTurns.map((turn, idx) => {
-    if (idx >= keepRichFrom || !Array.isArray(turn.toolCalls) || !turn.toolCalls.length) return turn;
-    return {
-      ...turn,
-      toolCalls: turn.toolCalls.map((tc) =>
-        tc && typeof tc === "object" ? slimHistoricalToolCall(slimToolCallEntry(tc as Record<string, unknown>), typeof turn.content === "string" ? turn.content : "") : tc,
-      ),
-    };
-  });
-
-  const writeTurns = async (calls: Record<string, unknown>[]) => {
-    const nextTurns = [...compactedBase, userTurn, buildAssistTurn(calls)];
-    await db
-      .update(askConversations)
-      .set({
-        title: nextTitle,
-        turns: withoutNul(nextTurns),
-        messageCount: nextTurns.length,
-        config: withoutNul(nextCfg),
-        ...(opts.deviceId ? { deviceId: opts.deviceId.slice(0, 255) } : {}),
-        ...(opts.cwd ? { cwd: opts.cwd.slice(0, 500) } : {}),
-        updatedAt: nowIso,
+  // Row-level lock inside a transaction prevents concurrent turn appends to the same conversation from clobbering each other.
+  return db.transaction(async (tx) => {
+    // Lock the conversation row & read metadata + array length without shipping the multi-megabyte TOAST `turns` column upfront.
+    const [conv] = await tx
+      .select({
+        ...ASK_CONV_META_COLUMNS,
+        actualTurnsLen: sql<number>`jsonb_array_length(coalesce(${askConversations.turns}, '[]'::jsonb))::int`,
       })
-      .where(eq(askConversations.id, convId));
-    return nextTurns.length;
-  };
+      .from(askConversations)
+      .where(eq(askConversations.id, convId))
+      .for("update")
+      .limit(1);
+    if (!conv) return { assistantCreatedAt: assistantAt, messageCount: 0 };
 
-  try {
-    const messageCount = await writeTurns(cleanToolCalls);
-    return { assistantCreatedAt: assistantAt, messageCount };
-  } catch {
-    // Fallback without heavy event logs so the reply itself is never lost.
-    const messageCount = await writeTurns(cleanToolCalls.map(slimToolCallEntry));
-    return { assistantCreatedAt: assistantAt, messageCount };
-  }
+    const curCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
+    const savedTaskIds: string[] = [];
+    if (opts.taskId) savedTaskIds.push(opts.taskId);
+    for (const tc of cleanToolCalls) {
+      const tid = (tc?.result as Record<string, unknown> | undefined)?.task_id;
+      if (typeof tid === "string" && tid) savedTaskIds.push(tid);
+    }
+    const prevProvSessions =
+      curCfg.provider_sessions && typeof curCfg.provider_sessions === "object" && !Array.isArray(curCfg.provider_sessions)
+        ? { ...(curCfg.provider_sessions as Record<string, string>) }
+        : {};
+    if (opts.executionMode && opts.executionMode !== "shell") {
+      if (opts.forgetSession) {
+        delete prevProvSessions[opts.executionMode];
+      } else if (opts.agentSessionId) {
+        prevProvSessions[opts.executionMode] = opts.agentSessionId;
+      }
+    }
+    const nextCfg: Record<string, unknown> = {
+      ...curCfg,
+      ...(opts.configPatch || {}),
+      ...(opts.forgetSession
+        ? { session_id: "", agent_session_id: "" }
+        : opts.agentSessionId
+          ? { session_id: opts.agentSessionId, agent_session_id: opts.agentSessionId }
+          : {}),
+      ...(opts.executionMode ? { last_execution_mode: opts.executionMode } : {}),
+      ...(Object.keys(prevProvSessions).length ? { provider_sessions: prevProvSessions } : {}),
+      ...(savedTaskIds.length ? { _checked_task_ids: mergeCheckedTaskIds(curCfg._checked_task_ids, savedTaskIds) } : {}),
+      _turns_compacted: true,
+      compact_mode: false,
+    };
+
+    let nextTitle = conv.title;
+    if (!nextTitle || nextTitle === DEFAULT_TITLE || isJunkOrUuidTitle(nextTitle)) {
+      const cand = (opts.titleHint || opts.question || "").trim().split("\n")[0]!.slice(0, 60);
+      if (cand && !isJunkOrUuidTitle(cand)) nextTitle = cand;
+    }
+
+    // Zero-TOAST-transfer fast path for long (>RICH_RECENT_TURNS) already-compacted conversations:
+    // checks in-DB whether any session-imported duplicate exists and slims only the 1..4 turns sliding out of the rich window,
+    // then appends [userTurn, assistTurn] with native JSONB `||` without transferring tens of megabytes through Node.js.
+    const totalTurns = Number(conv.actualTurnsLen ?? 0);
+    if (totalTurns > RICH_RECENT_TURNS && curCfg._turns_compacted === true) {
+      const sessionUserRows = (await tx.execute(sql`
+        SELECT
+          t.elem->>'role' AS role,
+          t.elem->>'content' AS content,
+          t.elem->>'created_at' AS created_at,
+          CASE WHEN (t.elem->>'line_number') ~ '^-?[0-9]+$' THEN (t.elem->>'line_number')::int ELSE NULL END AS line_number
+        FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) AS t(elem)
+        WHERE id = ${convId}::uuid
+          AND t.elem->>'role' = 'user'
+          AND (t.elem ? 'line_number')
+          AND coalesce(t.elem->>'task_id', '') = ''
+      `)) as unknown as TimelineTurn[];
+      const hasSessionCopy =
+        sessionUserRows.length > 0 &&
+        dropCopiesOfRun(sessionUserRows, opts.question, opts.answer, Number.isFinite(startMs) ? startMs : null).length < sessionUserRows.length;
+
+      if (!hasSessionCopy) {
+        const keepRichFrom = Math.max(0, totalTurns + 2 - RICH_RECENT_TURNS);
+        const boundaryStart = Math.max(0, keepRichFrom - 4);
+        const boundaryRows = (await tx.execute(sql`
+          SELECT (t.ord - 1)::int AS idx, t.elem
+          FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) WITH ORDINALITY AS t(elem, ord)
+          WHERE id = ${convId}::uuid
+            AND t.ord > ${boundaryStart}
+            AND t.ord <= ${keepRichFrom}
+            AND jsonb_typeof(t.elem->'toolCalls') = 'array'
+            AND jsonb_array_length(t.elem->'toolCalls') > 0
+          ORDER BY t.ord ASC
+        `)) as unknown as { idx: number; elem: TimelineTurn }[];
+
+        const boundaryPatches: { idx: number; slimmed: TimelineTurn }[] = [];
+        for (const row of boundaryRows) {
+          const turn = row.elem;
+          if (!Array.isArray(turn.toolCalls) || !turn.toolCalls.length) continue;
+          const slimmedCalls = turn.toolCalls.map((tc) =>
+            tc && typeof tc === "object" ? slimHistoricalToolCall(slimToolCallEntry(tc as Record<string, unknown>), typeof turn.content === "string" ? turn.content : "") : tc,
+          );
+          const slimmedTurn: TimelineTurn = { ...turn, toolCalls: slimmedCalls };
+          if (JSON.stringify(slimmedTurn) !== JSON.stringify(turn)) {
+            boundaryPatches.push({ idx: Number(row.idx), slimmed: slimmedTurn });
+          }
+        }
+
+        const writeFast = async (calls: Record<string, unknown>[]) => {
+          const appended = withoutNul([userTurn, buildAssistTurn(calls)]);
+          const appendedJson = JSON.stringify(appended);
+          let turnsExpr = sql`coalesce(${askConversations.turns}, '[]'::jsonb)`;
+          for (const p of boundaryPatches) {
+            const patchJson = JSON.stringify(withoutNul(p.slimmed));
+            turnsExpr = sql`jsonb_set(${turnsExpr}, ARRAY[${String(p.idx)}]::text[], ${patchJson}::jsonb, false)`;
+          }
+          turnsExpr = sql`(${turnsExpr}) || ${appendedJson}::jsonb`;
+          const newCount = totalTurns + 2;
+          await tx
+            .update(askConversations)
+            .set({
+              title: nextTitle,
+              turns: turnsExpr as unknown as typeof askConversations.$inferInsert.turns,
+              messageCount: newCount,
+              config: withoutNul(nextCfg),
+              ...(opts.deviceId ? { deviceId: opts.deviceId.slice(0, 255) } : {}),
+              ...(opts.cwd ? { cwd: opts.cwd.slice(0, 500) } : {}),
+              updatedAt: nowIso,
+            })
+            .where(eq(askConversations.id, convId));
+          return newCount;
+        };
+
+        await tx.execute(sql`SAVEPOINT sp_append_fast`);
+        try {
+          const messageCount = await writeFast(cleanToolCalls);
+          await tx.execute(sql`RELEASE SAVEPOINT sp_append_fast`);
+          return { assistantCreatedAt: assistantAt, messageCount };
+        } catch {
+          await tx.execute(sql`ROLLBACK TO SAVEPOINT sp_append_fast`);
+          await tx.execute(sql`RELEASE SAVEPOINT sp_append_fast`);
+          const messageCount = await writeFast(cleanToolCalls.map(slimToolCallEntry));
+          return { assistantCreatedAt: assistantAt, messageCount };
+        }
+      }
+    }
+
+    // Full path (short conversations, first compaction pass, or session-copy deduplication).
+    const [fullRow] = await tx.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
+    const existingTurns = Array.isArray(fullRow?.turns) ? (fullRow.turns as TimelineTurn[]) : [];
+    const baseTurns = dropCopiesOfRun(existingTurns, opts.question, opts.answer, Number.isFinite(startMs) ? startMs : null);
+
+    // Keep the most recent RICH_RECENT_TURNS turns (including the 2 turns being appended) intact;
+    // slim older historical toolCalls (strip raw events) so long-running conversations never snowball into 100MB+ JSONB blobs.
+    const keepRichFrom = Math.max(0, baseTurns.length + 2 - RICH_RECENT_TURNS);
+    const compactedBase = baseTurns.map((turn, idx) => {
+      if (idx >= keepRichFrom || !Array.isArray(turn.toolCalls) || !turn.toolCalls.length) return turn;
+      return {
+        ...turn,
+        toolCalls: turn.toolCalls.map((tc) =>
+          tc && typeof tc === "object" ? slimHistoricalToolCall(slimToolCallEntry(tc as Record<string, unknown>), typeof turn.content === "string" ? turn.content : "") : tc,
+        ),
+      };
+    });
+
+    const writeTurns = async (calls: Record<string, unknown>[]) => {
+      const nextTurns = [...compactedBase, userTurn, buildAssistTurn(calls)];
+      await tx
+        .update(askConversations)
+        .set({
+          title: nextTitle,
+          turns: withoutNul(nextTurns),
+          messageCount: nextTurns.length,
+          config: withoutNul(nextCfg),
+          ...(opts.deviceId ? { deviceId: opts.deviceId.slice(0, 255) } : {}),
+          ...(opts.cwd ? { cwd: opts.cwd.slice(0, 500) } : {}),
+          updatedAt: nowIso,
+        })
+        .where(eq(askConversations.id, convId));
+      return nextTurns.length;
+    };
+
+    await tx.execute(sql`SAVEPOINT sp_append_full`);
+    try {
+      const messageCount = await writeTurns(cleanToolCalls);
+      await tx.execute(sql`RELEASE SAVEPOINT sp_append_full`);
+      return { assistantCreatedAt: assistantAt, messageCount };
+    } catch {
+      await tx.execute(sql`ROLLBACK TO SAVEPOINT sp_append_full`);
+      await tx.execute(sql`RELEASE SAVEPOINT sp_append_full`);
+      // Fallback without heavy event logs so the reply itself is never lost.
+      const messageCount = await writeTurns(cleanToolCalls.map(slimToolCallEntry));
+      return { assistantCreatedAt: assistantAt, messageCount };
+    }
+  });
 }
 
 const MODE_TOOL: Record<string, string> = {
@@ -984,51 +987,62 @@ export async function recordStoppedOrphans(
   reason = "任务已被用户停止。",
 ): Promise<void> {
   if (!taskIds.length) return;
-  const [conv] = await db.select().from(askConversations).where(eq(askConversations.id, convId)).limit(1);
-  if (!conv) return;
-  const turns = Array.isArray(conv.turns) ? [...(conv.turns as TimelineTurn[])] : [];
-  const recorded = new Set<string>();
-  for (const t of turns) {
-    if (t.task_id) recorded.add(t.task_id);
-    if (Array.isArray(t.toolCalls)) {
-      for (const tc of t.toolCalls) {
-        const tid = (tc?.result as Record<string, unknown> | undefined)?.task_id;
-        if (typeof tid === "string" && tid) recorded.add(tid);
+  const uniqueIds = [...new Set(taskIds.filter(Boolean))];
+  if (!uniqueIds.length) return;
+  // Batch fetch candidate tasks upfront to avoid N+1 DB queries inside the transaction loop.
+  const taskRows = await db.select().from(deviceTasks).where(inArray(deviceTasks.id, uniqueIds));
+  if (!taskRows.length) return;
+  const taskById = new Map(taskRows.map((t) => [t.id, t]));
+
+  await db.transaction(async (tx) => {
+    const [conv] = await tx.select().from(askConversations).where(eq(askConversations.id, convId)).for("update").limit(1);
+    if (!conv) return;
+    const turns = Array.isArray(conv.turns) ? [...(conv.turns as TimelineTurn[])] : [];
+    const recorded = new Set<string>();
+    for (const t of turns) {
+      if (t.task_id) recorded.add(t.task_id);
+      if (Array.isArray(t.toolCalls)) {
+        for (const tc of t.toolCalls) {
+          const tid = (tc?.result as Record<string, unknown> | undefined)?.task_id;
+          if (typeof tid === "string" && tid) recorded.add(tid);
+        }
       }
     }
-  }
-  let changed = false;
-  for (const tid of taskIds) {
-    if (recorded.has(tid)) continue;
-    const [task] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
-    if (!task) continue;
-    const payload = (task.payload && typeof task.payload === "object" ? task.payload : {}) as Record<string, unknown>;
-    const prompt = String(payload.user_question || payload.prompt || payload.command || "").trim();
-    const out = extractRealAssistantContent(task.stdout, Array.isArray(task.events) ? task.events : []);
-    const startIso = pgToIso(task.dispatchedAt || task.createdAt) || new Date().toISOString();
-    const endIso = pgToIso(task.finishedAt) || new Date().toISOString();
-    const { toolCall, thinking } = buildToolCallFromDeviceTask(task);
-    if (prompt) turns.push({ role: "user", content: prompt, created_at: startIso, task_id: tid });
-    turns.push({
-      role: "assistant",
-      content: out ? `${out}\n\n> ⏹ ${reason}` : `⏹ ${reason}`,
-      started_at: startIso,
-      created_at: endIso,
-      ...(thinking ? { thinking } : {}),
-      toolCalls: [toolCall],
-      task_id: tid,
-      ...(task.sessionId ? { agent_session_id: task.sessionId } : {}),
-      ...(typeof payload.model === "string" && payload.model ? { model: payload.model } : {}),
-      execution_mode: typeof payload.execution_mode === "string" ? payload.execution_mode : typeof payload.binary === "string" ? payload.binary : task.action,
-    });
-    changed = true;
-  }
-  if (changed) {
-    await db
-      .update(askConversations)
-      .set({ turns: withoutNul(turns), messageCount: turns.length, updatedAt: new Date().toISOString() })
-      .where(eq(askConversations.id, convId));
-  }
+    let changed = false;
+    for (const tid of uniqueIds) {
+      if (recorded.has(tid)) continue;
+      const task = taskById.get(tid);
+      if (!task) continue;
+      const payload = (task.payload && typeof task.payload === "object" ? task.payload : {}) as Record<string, unknown>;
+      const prompt = String(payload.user_question || payload.prompt || payload.command || "").trim();
+      const out = extractRealAssistantContent(task.stdout, Array.isArray(task.events) ? task.events : []);
+      const startIso = pgToIso(task.dispatchedAt || task.createdAt) || new Date().toISOString();
+      const endIso = pgToIso(task.finishedAt) || new Date().toISOString();
+      const { toolCall, thinking } = buildToolCallFromDeviceTask(task);
+      const compactedCall = compactToolCallForStorage(toolCall);
+      if (prompt) turns.push({ role: "user", content: prompt, created_at: startIso, task_id: tid });
+      turns.push({
+        role: "assistant",
+        content: out ? `${out}\n\n> ⏹ ${reason}` : `⏹ ${reason}`,
+        started_at: startIso,
+        created_at: endIso,
+        ...(thinking ? { thinking } : {}),
+        toolCalls: [compactedCall],
+        task_id: tid,
+        ...(task.sessionId ? { agent_session_id: task.sessionId } : {}),
+        ...(typeof payload.model === "string" && payload.model ? { model: payload.model } : {}),
+        execution_mode: typeof payload.execution_mode === "string" ? payload.execution_mode : typeof payload.binary === "string" ? payload.binary : task.action,
+      });
+      recorded.add(tid);
+      changed = true;
+    }
+    if (changed) {
+      await tx
+        .update(askConversations)
+        .set({ turns: withoutNul(turns), messageCount: turns.length, updatedAt: new Date().toISOString() })
+        .where(eq(askConversations.id, convId));
+    }
+  });
 }
 
 const STOPPED_PLACEHOLDER_RE = /^\s*⏹/;
@@ -1046,20 +1060,28 @@ export async function fillStoppedTurn(db: Db, taskId: string): Promise<boolean> 
   const convId = typeof pl.conversation_id === "string" ? pl.conversation_id : "";
   const out = extractRealAssistantContent(task.stdout, Array.isArray(task.events) ? task.events : []);
   if (!convId || !out) return false;
-  const [conv] = await db.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
-  const turns = Array.isArray(conv?.turns) ? [...(conv!.turns as TimelineTurn[])] : [];
-  const idx = turns.findIndex((t) => t.role === "assistant" && t.task_id === tid && STOPPED_PLACEHOLDER_RE.test(String(t.content ?? "")));
-  if (idx < 0) return false;
   const { toolCall, thinking } = buildToolCallFromDeviceTask(task);
-  turns[idx] = {
-    ...turns[idx]!,
-    content: `${out}\n\n> ⏹ 任务已被用户停止。`,
-    toolCalls: [toolCall],
-    ...(thinking && !turns[idx]!.thinking ? { thinking } : {}),
-    ...(task.sessionId ? { agent_session_id: task.sessionId } : {}),
-  };
-  await db.update(askConversations).set({ turns: withoutNul(turns), updatedAt: new Date().toISOString() }).where(eq(askConversations.id, convId));
-  return true;
+  const compactedCall = compactToolCallForStorage(toolCall);
+  return db.transaction(async (tx) => {
+    const [conv] = await tx
+      .select({ turns: askConversations.turns })
+      .from(askConversations)
+      .where(eq(askConversations.id, convId))
+      .for("update")
+      .limit(1);
+    const turns = Array.isArray(conv?.turns) ? [...(conv!.turns as TimelineTurn[])] : [];
+    const idx = turns.findIndex((t) => t.role === "assistant" && t.task_id === tid && STOPPED_PLACEHOLDER_RE.test(String(t.content ?? "")));
+    if (idx < 0) return false;
+    turns[idx] = {
+      ...turns[idx]!,
+      content: `${out}\n\n> ⏹ 任务已被用户停止。`,
+      toolCalls: [compactedCall],
+      ...(thinking && !turns[idx]!.thinking ? { thinking } : {}),
+      ...(task.sessionId ? { agent_session_id: task.sessionId } : {}),
+    };
+    await tx.update(askConversations).set({ turns: withoutNul(turns), updatedAt: new Date().toISOString() }).where(eq(askConversations.id, convId));
+    return true;
+  });
 }
 
 export async function recoverOrphanedTasksForConv(db: Db, convId: string): Promise<number> {
@@ -1119,6 +1141,7 @@ export async function recoverOrphanedTasksForConv(db: Db, convId: string): Promi
     const endIso = pgToIso(t.finishedAt) || new Date().toISOString();
     const durMs = Math.max(0, Date.parse(endIso) - Date.parse(startIso));
     const { toolCall, thinking } = buildToolCallFromDeviceTask(t);
+    const compactedCall = compactToolCallForStorage(toolCall);
     if (prompt && !turns.slice(-4).some((x) => x.role === "user" && x.content.trim() === prompt)) {
       turns.push({ role: "user", content: prompt, created_at: startIso, task_id: t.id });
     }
@@ -1129,7 +1152,7 @@ export async function recoverOrphanedTasksForConv(db: Db, convId: string): Promi
       created_at: endIso,
       ...(Number.isFinite(durMs) ? { duration_ms: durMs } : {}),
       ...(thinking ? { thinking } : {}),
-      toolCalls: [toolCall],
+      toolCalls: [compactedCall],
       task_id: t.id,
       ...(t.sessionId ? { agent_session_id: t.sessionId } : {}),
       ...(typeof pl.model === "string" && pl.model ? { model: pl.model } : {}),

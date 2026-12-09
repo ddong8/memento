@@ -2,7 +2,7 @@
 // daemon runs memento's TypeScript runner on its own runtime (as Electron-as-Node does in the app), and
 // the runner talks to a fake agentapi and language server. Only finding the app is stubbed out, so the
 // real Antigravity on the machine running the tests is never touched.
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +28,7 @@ const { WsTaskClient } = await import("../src/ws-client.js");
 
 let server: Server;
 let answered = false;
-const rpcCalls: { method: string; body: any }[] = [];
+const rpcCalls: { method: string; body: Record<string, unknown> }[] = [];
 
 beforeAll(async () => {
   mkdirSync(home, { recursive: true });
@@ -161,8 +161,10 @@ it.skipIf(process.platform === "win32")(
       .map((m) => m.event as Record<string, unknown>);
     expect(questions[0]).toMatchObject({ question: "选哪个？", status: "waiting" });
     expect(questions.at(-1)).toMatchObject({ status: "answered", answer: "B" });
-    const submitted = rpcCalls.find((c) => c.method === "HandleCascadeUserInteraction")!.body;
-    expect(submitted.interaction.askQuestion.responses[0].selectedOptionIds).toEqual(["o2"]);
+    const submitted = rpcCalls.find((c) => c.method === "HandleCascadeUserInteraction")!.body as {
+      interaction: { askQuestion: { responses: Array<{ selectedOptionIds: string[] }> } };
+    };
+    expect(submitted.interaction.askQuestion.responses[0]!.selectedOptionIds).toEqual(["o2"]);
     expect(done).toMatchObject({ status: "succeeded" });
     expect(String(done.stdout)).toContain("你选了 B");
   },

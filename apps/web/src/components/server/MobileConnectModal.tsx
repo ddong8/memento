@@ -35,9 +35,9 @@ export function useStandaloneMobileConnect(enabled = true): boolean {
   return standalone;
 }
 
-export default function MobileConnectModal() {
-  const [open, setOpen] = useState(false);
-  const [standalone, setStandalone] = useState<boolean | null>(null);
+export default function MobileConnectModal({ initialOpen = false }: { initialOpen?: boolean } = {}) {
+  const [open, setOpen] = useState(initialOpen);
+  const [standalone, setStandalone] = useState<boolean | null>(() => (initialOpen ? (desktop()?.mobileConnect ? null : false) : null));
   const close = useCallback(() => setOpen(false), []);
 
   useEffect(() => {

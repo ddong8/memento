@@ -1,6 +1,6 @@
 {
   "name": "@memento/mobile",
-  "version": "1.0.193",
+  "version": "1.0.194",
   "main": "expo-router/entry",
   "dependencies": {
     "expo": "~57.0.26",
@@ -38,6 +38,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src test --max-warnings 0",
     "export": "expo export",
     "test": "vitest run"
   },

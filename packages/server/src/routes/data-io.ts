@@ -57,6 +57,16 @@ dataIoRoutes.get("/export", async (c) => {
   } catch (e) {
     if (e instanceof Error && e.message.includes("uncompressed budget")) throw new HttpError(413, e.message);
     if (e instanceof HttpError) throw e;
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "data_export_failed",
+        user_id: user.id,
+        message: e instanceof Error ? e.message : String(e),
+        stack: e instanceof Error ? e.stack : undefined,
+        ts: new Date().toISOString(),
+      }),
+    );
     throw new HttpError(500, "export failed; check server logs");
   } finally {
     await lock.release();
@@ -93,6 +103,17 @@ dataIoRoutes.post("/import", async (c) => {
       return c.json({ ok: true, machine_id: result.machine_id, counts: result.counts, warnings: result.warnings });
     } catch (e) {
       if (e instanceof ImportPackageError) throw new HttpError(400, e.message);
+      if (e instanceof HttpError) throw e;
+      console.error(
+        JSON.stringify({
+          level: "error",
+          event: "data_import_failed",
+          user_id: user.id,
+          message: e instanceof Error ? e.message : String(e),
+          stack: e instanceof Error ? e.stack : undefined,
+          ts: new Date().toISOString(),
+        }),
+      );
       throw new HttpError(500, "import failed; check server logs");
     }
   } finally {

@@ -3,9 +3,8 @@
 // Generated from packages/daemon/src/agy-acp-runner by packages/daemon/scripts/build-runners.mjs: do not edit.
 
 // packages/daemon/src/agy-acp-runner/main.ts
-import { spawn } from "node:child_process";
-import { closeSync, existsSync as existsSync2, openSync, readSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFile, spawn } from "node:child_process";
+import { existsSync as existsSync2, statSync as statSync2 } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -44,7 +43,9 @@ function toolDetail(tc) {
 }
 
 // packages/daemon/src/agy-acp-runner/helpers.ts
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { StringDecoder } from "node:string_decoder";
 
 // packages/daemon/src/sqlite.ts
 import { execFileSync } from "node:child_process";
@@ -636,6 +637,93 @@ var HallucinatedSystemMessageFilter = class {
     return flushed;
   }
 };
+function resolveAgyHome(env = process.env, platform = process.platform) {
+  if (platform === "win32") return env.USERPROFILE || env.HOME || homedir();
+  const home2 = env.HOME || env.USERPROFILE || homedir();
+  if (platform === "darwin" && home2.includes("/Library/Containers/")) {
+    const [outer] = home2.split("/Library/Containers/");
+    if (outer) return outer;
+  }
+  return home2;
+}
+var JsonlTailer = class {
+  constructor(path, startAtEnd) {
+    this.path = path;
+    this.startAtEnd = startAtEnd;
+  }
+  path;
+  startAtEnd;
+  offset = 0;
+  remainder = "";
+  initialized = false;
+  decoder = new StringDecoder("utf8");
+  snapshotEof() {
+    if (this.initialized) return;
+    if (existsSync(this.path)) {
+      try {
+        this.offset = this.startAtEnd ? statSync(this.path).size : 0;
+        this.initialized = true;
+      } catch {
+      }
+    } else if (!this.startAtEnd) {
+      this.offset = 0;
+      this.initialized = true;
+    }
+  }
+  poll(maxBytes = 512 * 1024) {
+    if (!existsSync(this.path)) return [];
+    let size = 0;
+    try {
+      size = statSync(this.path).size;
+    } catch {
+      return [];
+    }
+    if (!this.initialized) {
+      this.offset = this.startAtEnd ? size : 0;
+      this.initialized = true;
+      if (this.startAtEnd) return [];
+    }
+    if (size < this.offset) {
+      this.offset = 0;
+      this.remainder = "";
+      this.decoder = new StringDecoder("utf8");
+    }
+    if (size <= this.offset) return [];
+    const toRead = Math.min(size - this.offset, maxBytes);
+    let fd;
+    let chunk = "";
+    try {
+      fd = openSync(this.path, "r");
+      const buf = Buffer.alloc(toRead);
+      const n = readSync(fd, buf, 0, toRead, this.offset);
+      if (n <= 0) return [];
+      this.offset += n;
+      chunk = this.decoder.write(buf.subarray(0, n));
+    } catch {
+      return [];
+    } finally {
+      if (fd !== void 0) {
+        try {
+          closeSync(fd);
+        } catch {
+        }
+      }
+    }
+    const lines = (this.remainder + chunk).split("\n");
+    this.remainder = lines.pop() ?? "";
+    const rows = [];
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t) continue;
+      try {
+        const parsed = JSON.parse(t);
+        if (isObj2(parsed)) rows.push(parsed);
+      } catch {
+      }
+    }
+    return rows;
+  }
+};
 
 // packages/daemon/src/agy-acp-runner/main.ts
 var argv = process.argv.slice(2);
@@ -676,7 +764,7 @@ var emit = (event) => {
 `);
 };
 var err = (msg) => process.stderr.write(msg);
-var home = process.env.HOME || process.env.USERPROFILE || homedir();
+var home = resolveAgyHome();
 var safeAppDataDir = /^[\w.-]+$/.test(args.appDataDir) ? args.appDataDir : "antigravity-cli";
 var cliDataDir = join(home, ".gemini", safeAppDataDir);
 var cliBrainRoot = join(cliDataDir, "brain");
@@ -688,86 +776,11 @@ var POST_RUNNING_IDLE_MS = Number(process.env.MEMENTO_AGY_POST_RUNNING_IDLE_MS) 
 var CONFIRMED_DB_SETTLE_MS = 150;
 var CONFIRMED_NODB_SETTLE_MS = 500;
 var POLL_INTERVAL_MS = 200;
-var DB_READ_CACHE_MS = 150;
+var DB_READ_CACHE_MS = 380;
+var STARTUP_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_AGY_STARTUP_TIMEOUT_MS) || 3e4;
 var FALLBACK_WAKEUP_QUIET_MS = Number(process.env.MEMENTO_AGY_WAKEUP_FALLBACK_MS) || 12e4;
 var KEEPALIVE_INTERVAL_MS = Number(process.env.MEMENTO_AGY_KEEPALIVE_MS) || 3e4;
 var TIMER_WAKE_GRACE_MS = 12e4;
-var JsonlTailer = class {
-  constructor(path, startAtEnd) {
-    this.path = path;
-    this.startAtEnd = startAtEnd;
-  }
-  path;
-  startAtEnd;
-  offset = 0;
-  remainder = "";
-  initialized = false;
-  snapshotEof() {
-    if (this.initialized) return;
-    if (existsSync2(this.path)) {
-      try {
-        this.offset = this.startAtEnd ? statSync(this.path).size : 0;
-        this.initialized = true;
-      } catch {
-      }
-    } else if (!this.startAtEnd) {
-      this.offset = 0;
-      this.initialized = true;
-    }
-  }
-  poll(maxBytes = 512 * 1024) {
-    if (!existsSync2(this.path)) return [];
-    let size = 0;
-    try {
-      size = statSync(this.path).size;
-    } catch {
-      return [];
-    }
-    if (!this.initialized) {
-      this.offset = this.startAtEnd ? size : 0;
-      this.initialized = true;
-      if (this.startAtEnd) return [];
-    }
-    if (size < this.offset) {
-      this.offset = 0;
-      this.remainder = "";
-    }
-    if (size <= this.offset) return [];
-    const toRead = Math.min(size - this.offset, maxBytes);
-    let fd;
-    let chunk = "";
-    try {
-      fd = openSync(this.path, "r");
-      const buf = Buffer.alloc(toRead);
-      const n = readSync(fd, buf, 0, toRead, this.offset);
-      if (n <= 0) return [];
-      this.offset += n;
-      chunk = buf.toString("utf8", 0, n);
-    } catch {
-      return [];
-    } finally {
-      if (fd !== void 0) {
-        try {
-          closeSync(fd);
-        } catch {
-        }
-      }
-    }
-    const lines = (this.remainder + chunk).split("\n");
-    this.remainder = lines.pop() ?? "";
-    const rows = [];
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t) continue;
-      try {
-        const parsed = JSON.parse(t);
-        if (isObj2(parsed)) rows.push(parsed);
-      } catch {
-      }
-    }
-    return rows;
-  }
-};
 var viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.agy);
 var acpFlags = [
   "acp",
@@ -776,6 +789,8 @@ var acpFlags = [
   ...safeAppDataDir !== "antigravity-cli" ? ["--app-data-dir", safeAppDataDir] : []
 ];
 var server = viaShell ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || void 0, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true }) : spawn(args.agy, acpFlags, { cwd: args.cwd || void 0, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+server.stdin.on("error", () => {
+});
 var exiting = false;
 var finished = false;
 var sessionId = "";
@@ -808,9 +823,38 @@ function shutdown(code) {
     server.stdin.end();
   } catch {
   }
+  if (process.platform === "win32") {
+    const pid = server.pid;
+    const killTimer2 = setTimeout(() => {
+      if (pid && pid > 0) {
+        const hardFallback = setTimeout(done, 1500);
+        hardFallback.unref();
+        execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
+          clearTimeout(hardFallback);
+          try {
+            server.kill("SIGKILL");
+          } catch {
+          }
+          done();
+        });
+      } else {
+        try {
+          server.kill("SIGKILL");
+        } catch {
+        }
+        done();
+      }
+    }, 150);
+    killTimer2.unref();
+    return;
+  }
+  try {
+    server.kill("SIGTERM");
+  } catch {
+  }
   const killTimer = setTimeout(() => {
     try {
-      server.kill();
+      server.kill("SIGKILL");
     } catch {
     }
     done();
@@ -835,20 +879,51 @@ server.stderr.on("data", (chunk) => {
 });
 var nextRpcId = 1;
 var pendingRpc = /* @__PURE__ */ new Map();
-function request(method, params) {
+function safeWriteStdin(line) {
+  if (!server.stdin.writable || server.stdin.destroyed) return false;
+  try {
+    server.stdin.write(line);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function request(method, params, timeoutMs = 0) {
   const id = nextRpcId++;
   const payload = params === void 0 ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params };
-  server.stdin.write(`${JSON.stringify(payload)}
-`);
-  return new Promise((resolve, reject) => pendingRpc.set(id, { resolve: (v) => resolve(isObj2(v) ? v : {}), reject }));
+  if (!safeWriteStdin(`${JSON.stringify(payload)}
+`)) {
+    return Promise.reject(new Error(`Antigravity ACP stdin closed before sending ${method}`));
+  }
+  return new Promise((resolve, reject) => {
+    let timer;
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (!pendingRpc.delete(id)) return;
+        reject(new Error(`Antigravity ACP "${method}" timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      timer.unref();
+    }
+    pendingRpc.set(id, {
+      resolve: (v) => {
+        if (timer) clearTimeout(timer);
+        resolve(isObj2(v) ? v : {});
+      },
+      reject: (e) => {
+        if (timer) clearTimeout(timer);
+        reject(e);
+      },
+      timer
+    });
+  });
 }
 function notify(method, params) {
   const payload = params === void 0 ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", method, params };
-  server.stdin.write(`${JSON.stringify(payload)}
+  safeWriteStdin(`${JSON.stringify(payload)}
 `);
 }
 function respond(id, result) {
-  server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}
+  safeWriteStdin(`${JSON.stringify({ jsonrpc: "2.0", id, result })}
 `);
 }
 var inProgressTools = /* @__PURE__ */ new Map();
@@ -1405,7 +1480,7 @@ function pollBackgroundLogs() {
   for (const bg of activeBgTasks.values()) {
     const p = join(tasksDir, `${bg.shortId}.log`);
     try {
-      const sz = statSync(p).size;
+      const sz = statSync2(p).size;
       const prev = taskLogSizes.get(bg.shortId);
       if (prev !== void 0 && sz > prev) {
         markActivity();
@@ -1498,7 +1573,7 @@ function onServerRequest(msg) {
     });
     return;
   }
-  server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unsupported method: ${method}` } })}
+  safeWriteStdin(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unsupported method: ${method}` } })}
 `);
 }
 function handleToolUpdate(upd) {
@@ -1848,11 +1923,15 @@ async function main() {
     fail("Error: no prompt given");
     return;
   }
-  await request("initialize", {
-    protocolVersion: 1,
-    clientCapabilities: {},
-    clientInfo: { name: "memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" }
-  });
+  await request(
+    "initialize",
+    {
+      protocolVersion: 1,
+      clientCapabilities: {},
+      clientInfo: { name: "memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" }
+    },
+    STARTUP_RPC_TIMEOUT_MS
+  );
   const meta = args.systemAppend ? { _meta: { antigravity: { systemPrompt: { append: args.systemAppend } } } } : {};
   const baseParams = {
     cwd: args.cwd || process.cwd(),
@@ -1865,13 +1944,13 @@ async function main() {
     parentTailer = new JsonlTailer(prePath, true);
     parentTailer.snapshotEof();
     try {
-      sessionRes = await request("session/resume", { sessionId: args.conversation, ...baseParams });
+      sessionRes = await request("session/resume", { sessionId: args.conversation, ...baseParams }, STARTUP_RPC_TIMEOUT_MS);
     } catch (resumeErr) {
       const msg = resumeErr instanceof Error ? resumeErr.message : String(resumeErr);
       if (/session\/load/i.test(msg)) {
         try {
           replayingHistory = true;
-          sessionRes = await request("session/load", { sessionId: args.conversation, ...baseParams });
+          sessionRes = await request("session/load", { sessionId: args.conversation, ...baseParams }, STARTUP_RPC_TIMEOUT_MS);
         } catch (loadErr) {
           replayingHistory = false;
           const lm = loadErr instanceof Error ? loadErr.message : String(loadErr);
@@ -1886,7 +1965,7 @@ async function main() {
       }
     }
   } else {
-    sessionRes = await request("session/new", baseParams);
+    sessionRes = await request("session/new", baseParams, STARTUP_RPC_TIMEOUT_MS);
   }
   sessionId = str2(sessionRes.sessionId) || args.conversation;
   if (!sessionId) {
@@ -1912,7 +1991,7 @@ async function main() {
   }
   if (resolved.modelId) {
     try {
-      await request("session/set_model", { sessionId, modelId: resolved.modelId });
+      await request("session/set_model", { sessionId, modelId: resolved.modelId }, STARTUP_RPC_TIMEOUT_MS);
       activeModel = resolved.modelId;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
@@ -1927,7 +2006,11 @@ async function main() {
   if (resolved.applyEffortSeparately) {
     const eff = normalizeAcpEffort(args.effort);
     if (eff) {
-      await request("session/set_config_option", { sessionId, configId: "thought_level", value: eff }).catch(() => {
+      await request(
+        "session/set_config_option",
+        { sessionId, configId: "thought_level", value: eff },
+        Math.min(STARTUP_RPC_TIMEOUT_MS, 15e3)
+      ).catch(() => {
       });
     }
   }

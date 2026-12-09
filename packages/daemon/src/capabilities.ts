@@ -76,7 +76,7 @@ export function claudeModelRank(model: string): number {
   return -score;
 }
 
-const SLUG_RE = /(?:id|default|firstParty|voice_model):["'](claude-[a-z0-9.\-]+)["']/g;
+const SLUG_RE = /(?:id|default|firstParty|voice_model):["'](claude-[a-z0-9.-]+)["']/g;
 
 /** Model ids Claude Code knows, found in the text of `sources` (its bundle or binary). */
 export function claudeSlugsIn(text: string, into: Set<string>): void {
@@ -208,10 +208,12 @@ async function claudeCapabilities(claudePath: string, home: string): Promise<Rec
       const res = await fetch(endpoint, { headers, signal: controller.signal });
       clearTimeout(timer);
       if (res.ok) {
-        const payload = (await res.json()) as any;
-        const list = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : [];
+        const payload: unknown = await res.json();
+        const dataField = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as { data?: unknown }).data : undefined;
+        const list: unknown[] = Array.isArray(dataField) ? dataField : Array.isArray(payload) ? payload : [];
         for (const item of list) {
-          const mid = String(item?.id || item?.name || "");
+          const obj = item && typeof item === "object" ? (item as { id?: unknown; name?: unknown }) : undefined;
+          const mid = String(obj?.id || obj?.name || "");
           if (mid && mid.toLowerCase().includes("claude-") && !seen.has(mid)) {
             seen.add(mid);
             models.push({
@@ -414,7 +416,23 @@ const ANTIGRAVITY_TIER_ALIASES: ModelOption[] = [
   { id: "flash_lite", name: "flash_lite (官方动态 Flash-Lite 阶梯)", desc: "自动映射超低延迟轻量阶梯" },
 ];
 
-async function fetchAntigravityLiveUserStatus(ls: AntigravityLanguageServer): Promise<Record<string, any> | undefined> {
+interface AntigravityClientModelConfig {
+  modelId?: unknown;
+  label?: unknown;
+  modelOrAlias?: { model?: unknown };
+  quotaInfo?: { remainingFraction?: unknown };
+  tagTitle?: unknown;
+  tagDescription?: unknown;
+}
+
+interface AntigravityLiveUserStatus {
+  cascadeModelConfigData?: {
+    clientModelConfigs?: AntigravityClientModelConfig[];
+    defaultOverrideModelConfig?: { modelOrAlias?: { model?: unknown } };
+  };
+}
+
+async function fetchAntigravityLiveUserStatus(ls: AntigravityLanguageServer): Promise<AntigravityLiveUserStatus | undefined> {
   try {
     const res = await fetch(`http://127.0.0.1:${ls.port}/exa.language_server_pb.LanguageServerService/GetUserStatus`, {
       method: "POST",
@@ -423,7 +441,7 @@ async function fetchAntigravityLiveUserStatus(ls: AntigravityLanguageServer): Pr
       signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return undefined;
-    return ((await res.json()) as { userStatus?: Record<string, any> }).userStatus || undefined;
+    return ((await res.json()) as { userStatus?: AntigravityLiveUserStatus }).userStatus || undefined;
   } catch {
     return undefined;
   }
@@ -440,7 +458,7 @@ export async function antigravityCapabilities(
 
   let defaultModelId = "";
   let defaultModelLabel = "";
-  let discoveredOptions: ModelOption[] = [];
+  const discoveredOptions: ModelOption[] = [];
   let lsWithoutCsrf = false;
 
   const saveModelCache = async () => {
@@ -505,7 +523,7 @@ export async function antigravityCapabilities(
       lsWithoutCsrf = Boolean(ls && !ls.csrf);
       us = ls?.csrf ? await fetchAntigravityLiveUserStatus(ls) : undefined;
     }
-    const rawModels: any[] = us?.cascadeModelConfigData?.clientModelConfigs || [];
+    const rawModels: AntigravityClientModelConfig[] = us?.cascadeModelConfigData?.clientModelConfigs || [];
     if (rawModels.length > 0) {
       const defaultOverride = us?.cascadeModelConfigData?.defaultOverrideModelConfig?.modelOrAlias?.model;
       const defaultRaw = defaultOverride
@@ -557,12 +575,15 @@ export async function antigravityCapabilities(
       defaultModelId = String(cached.default_model_id || "").trim();
       defaultModelLabel = String(cached.default_model_label || defaultModelId).trim();
       for (const item of cached.models) {
-        if (item && typeof item === "object" && (item as any).id) {
-          discoveredOptions.push({
-            id: String((item as any).id),
-            name: String((item as any).name || (item as any).id),
-            desc: String((item as any).desc || "本地缓存模型"),
-          });
+        if (item && typeof item === "object") {
+          const rec = item as Record<string, unknown>;
+          if (rec.id) {
+            discoveredOptions.push({
+              id: String(rec.id),
+              name: String(rec.name || rec.id),
+              desc: String(rec.desc || "本地缓存模型"),
+            });
+          }
         }
       }
     }

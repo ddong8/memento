@@ -3,12 +3,82 @@
 // addresses (::ffff:127.0.0.1, ::ffff:7f00:1) for public ones, and fetch_url asked DNS for a bracketed IPv6 literal
 // — a resolver that answers any name said "public" and the request went to 127.0.0.1 (2026-12-04). This is the
 // document proxy's version, the most complete of the three.
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
 /** A URL's hostname as an address to check: new URL() keeps IPv6 literals in brackets ("[::ffff:7f00:1]") */
 export function hostForCheck(hostname: string): string {
   const h = hostname.trim();
   return h.startsWith("[") && h.endsWith("]") ? h.slice(1, -1) : h;
+}
+
+const PRIVATE_HOSTNAME_RE = /^(localhost|.*\.localhost|.*\.local|.*\.internal|metadata|metadata\.google\.internal|instance-data|169\.254\.169\.254)$/i;
+
+/** Synchronous check for obvious private/loopback/metadata hosts (no DNS lookup). */
+export function isLocalOrPrivateHostname(hostname: string): boolean {
+  const clean = hostForCheck(hostname).toLowerCase().replace(/\.$/, "");
+  if (!clean) return true;
+  if (isIP(clean)) return !isPublicIp(clean);
+  if (PRIVATE_HOSTNAME_RE.test(clean)) return true;
+  // Single-label cluster-internal hostnames (e.g. "redis", "postgres", "minio", "filmkit")
+  if (!clean.includes(".")) return true;
+  return false;
+}
+
+export type PublicUrlCheck =
+  | { ok: true; url: URL; host: string }
+  | { ok: false; reason: string };
+
+/** Parse and synchronously reject non-http(s), loopback, private IP, single-label, and metadata hosts. */
+export function checkPublicUrlSync(rawUrl: string): PublicUrlCheck {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return { ok: false, reason: "URL 不能为空" };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, reason: "URL 格式不合法" };
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+    return { ok: false, reason: "仅支持 http:// 或 https:// 地址" };
+  }
+  const host = hostForCheck(parsed.hostname);
+  if (isLocalOrPrivateHostname(host)) {
+    return { ok: false, reason: "禁止访问内网、回环或元数据地址" };
+  }
+  return { ok: true, url: parsed, host };
+}
+
+/** Full SSRF check: synchronous hostname/IP check + DNS resolution ensuring every resolved IP is public. */
+export async function verifyPublicUrl(
+  rawUrl: string,
+  opts?: { resolveDns?: (host: string) => Promise<string[]> },
+): Promise<PublicUrlCheck> {
+  const sync = checkPublicUrlSync(rawUrl);
+  if (!sync.ok) return sync;
+  if (isIP(sync.host)) return sync;
+  try {
+    const addrs = opts?.resolveDns
+      ? await opts.resolveDns(sync.host)
+      : (await lookup(sync.host, { all: true, verbatim: true })).map((r) => r.address);
+    if (!addrs.length || !addrs.every(isPublicIp)) {
+      return { ok: false, reason: "目标域名解析到私有或回环地址，已被安全策略拦截" };
+    }
+    return sync;
+  } catch {
+    return { ok: false, reason: `无法解析目标域名: ${sync.host}` };
+  }
+}
+
+/** True when both URLs parse cleanly and share protocol + hostname + effective port. */
+export function isSameOrigin(a: string, b: string): boolean {
+  try {
+    const ua = new URL((a || "").trim());
+    const ub = new URL((b || "").trim());
+    return ua.origin === ub.origin;
+  } catch {
+    return false;
+  }
 }
 
 function isPublicIpv4(ip: string): boolean {

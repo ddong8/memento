@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Icon } from "@/components/aurora/Icon";
+import { LruMap } from "@/lib/lru-map";
 
 export interface SkillItem {
   id?: string;
@@ -35,9 +36,11 @@ const TERMINAL_TARGETS = [
   { id: "hermes", label: "Hermes", color: 0xec4899, colorHex: "#EC4899" },
 ];
 
-// 模块级 2D Canvas 纹理缓存池，避免技能列表刷新时重复绘制 Canvas 与上传 GPU 纹理
-const skillTextTextureCache = new Map<string, THREE.CanvasTexture>();
-const terminalLabelTextureCache = new Map<string, THREE.CanvasTexture>();
+// 模块级 2D Canvas 纹理 LRU 缓存池（有界上限 + 淘汰自动 dispose GPU 纹理）
+const MAX_SKILL_TEXTURE_CACHE = 300;
+const skillTextTextureCache = new LruMap<string, THREE.CanvasTexture>(MAX_SKILL_TEXTURE_CACHE, (tex) => tex.dispose());
+const terminalLabelTextureCache = new LruMap<string, THREE.CanvasTexture>(MAX_SKILL_TEXTURE_CACHE, (tex) => tex.dispose());
+let activeSkillMatrixInstances = 0;
 
 /** Create crisp 3D text billboard sprite for skill cores */
 /** Skill names shown all the time; the others appear on hover / selection. */
@@ -221,6 +224,7 @@ export default function SkillMatrix3D({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    activeSkillMatrixInstances += 1;
 
     const width = container.clientWidth || 600;
     const height = container.clientHeight || 460;
@@ -927,6 +931,11 @@ export default function SkillMatrix3D({
       sharedGeos.icosa.dispose();
       sharedGeos.cage.dispose();
       renderer.dispose();
+      activeSkillMatrixInstances = Math.max(0, activeSkillMatrixInstances - 1);
+      if (activeSkillMatrixInstances === 0) {
+        skillTextTextureCache.clearAndEvict();
+        terminalLabelTextureCache.clearAndEvict();
+      }
     };
   }, []);
 

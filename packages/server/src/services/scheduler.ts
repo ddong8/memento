@@ -748,12 +748,16 @@ export class Scheduler {
           const leaseKey = `sched:${job.name}`;
           const got = await cluster.holdLease(leaseKey, job.leaseSeconds);
           if (!got) return;
+          let failed = false;
           try {
             await job.run(deps);
           } catch (e) {
+            failed = true;
             console.warn(`[scheduler] job ${job.name} failed:`, (e as Error).message);
           } finally {
-            await cluster.releaseLease(leaseKey);
+            // Keep a minimum 5s dedup window after normal completion so clock-skewed replicas never double-run fast jobs;
+            // release immediately on failure so recovery isn't blocked.
+            await cluster.releaseLease(leaseKey, failed ? 0 : 5);
           }
         })().finally(() => {
           this.running.delete(job.name);

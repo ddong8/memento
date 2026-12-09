@@ -1,8 +1,8 @@
 // Standalone Desktop <-> Mobile Connection Manager:
-//   1) Zero-restart LAN HTTP/SSE/WS forwarder (0.0.0.0:8771 -> 127.0.0.1:8770)
-//   2) Automatic Tailscale Serve detection & 1-click enable (zero-config HTTPS when Tailscale is present)
+//   1) Zero-restart LAN HTTP/SSE/WS forwarder (0.0.0.0:8772 -> 127.0.0.1:8770)
+//   2) Automatic Tailscale Serve detection (with 30s TTL cache) & 1-click enable
 //   3) Outbound stateless blind HTTPS reverse tunnel (WSS /api/relay/connect) for seamless 4G/5G access
-//      with zero user data stored on the relay server.
+//      with heartbeat liveness detection, incoming request caps, and WebSocket backpressure control.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -17,9 +17,18 @@ import WebSocket from "ws";
 const execFileAsync = promisify(execFile);
 
 export const DEFAULT_RELAY_SERVER_URL = "https://mem.ihasy.com";
-export const DEFAULT_LAN_PORT = 8771;
+/** Default LAN port avoids Docker standalone MEMENTO_HTTPS_PORT=8771 while remaining compatible with saved configs. */
+export const DEFAULT_LAN_PORT = 8772;
 const MAX_TUNNEL_REQ_BYTES = 16 * 1024 * 1024;
 const RELAY_CHUNK_BYTES = 192 * 1024;
+export const TAILSCALE_CACHE_TTL_MS = 30_000;
+const DEFAULT_PING_INTERVAL_MS = 25_000;
+const DEFAULT_PONG_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_INCOMING_REQS = 64;
+const DEFAULT_INCOMING_REQ_TIMEOUT_MS = 60_000;
+const DEFAULT_WS_HIGH_WATER_BYTES = 1024 * 1024;
+const DEFAULT_WS_LOW_WATER_BYTES = 256 * 1024;
+const DEFAULT_UPGRADE_TIMEOUT_MS = 10_000;
 
 const HOP_BY_HOP = new Set([
   "connection",
@@ -141,6 +150,8 @@ function findTailscaleBin(platform: NodeJS.Platform = process.platform): string[
   return ["tailscale", "/usr/bin/tailscale", "/usr/local/bin/tailscale"];
 }
 
+export type TailscaleRunner = (args: string[], timeoutMs?: number) => Promise<{ bin: string; stdout: string } | null>;
+
 async function runTailscale(args: string[], timeoutMs = 3000): Promise<{ bin: string; stdout: string } | null> {
   for (const bin of findTailscaleBin()) {
     if (bin.includes("/") || bin.includes("\\")) {
@@ -156,11 +167,31 @@ async function runTailscale(args: string[], timeoutMs = 3000): Promise<{ bin: st
   return null;
 }
 
-/** Detect whether Tailscale is installed, logged in, and already serving the local Memento port. */
-export async function detectTailscaleServe(localPort: number): Promise<TailscaleServeInfo> {
-  const stRes = await runTailscale(["status", "--json"], 2500);
+const tailscaleCache = new Map<number, { info: TailscaleServeInfo; expiresAt: number }>();
+
+export function clearTailscaleCache(): void {
+  tailscaleCache.clear();
+}
+
+/** Detect whether Tailscale is installed, logged in, and already serving the local Memento port (30s TTL cached). */
+export async function detectTailscaleServe(
+  localPort: number,
+  opts: { force?: boolean; now?: () => number; runner?: TailscaleRunner; execBin?: (bin: string, args: string[], timeoutMs: number) => Promise<string> } = {},
+): Promise<TailscaleServeInfo> {
+  const nowFn = opts.now ?? Date.now;
+  if (!opts.force) {
+    const cached = tailscaleCache.get(localPort);
+    if (cached && cached.expiresAt > nowFn()) {
+      return cached.info;
+    }
+  }
+
+  const runner = opts.runner ?? runTailscale;
+  const stRes = await runner(["status", "--json"], 2500);
   if (!stRes) {
-    return { installed: false, running: false, dnsName: null, serveUrl: null };
+    const info: TailscaleServeInfo = { installed: false, running: false, dnsName: null, serveUrl: null };
+    tailscaleCache.set(localPort, { info, expiresAt: nowFn() + TAILSCALE_CACHE_TTL_MS });
+    return info;
   }
   let running = false;
   let dnsName: string | null = null;
@@ -170,14 +201,17 @@ export async function detectTailscaleServe(localPort: number): Promise<Tailscale
     const rawDns = (parsed.Self?.DNSName || "").replace(/\.+$/, "").trim();
     if (rawDns) dnsName = rawDns;
   } catch {
-    return { installed: true, running: false, dnsName: null, serveUrl: null };
+    const info: TailscaleServeInfo = { installed: true, running: false, dnsName: null, serveUrl: null };
+    tailscaleCache.set(localPort, { info, expiresAt: nowFn() + TAILSCALE_CACHE_TTL_MS });
+    return info;
   }
 
   let serveUrl: string | null = null;
   if (running && dnsName) {
     try {
-      const { stdout } = await execFileAsync(stRes.bin, ["serve", "status", "--json"], { timeout: 2500, windowsHide: true });
-      const raw = stdout || "";
+      const raw = opts.execBin
+        ? await opts.execBin(stRes.bin, ["serve", "status", "--json"], 2500)
+        : (await execFileAsync(stRes.bin, ["serve", "status", "--json"], { timeout: 2500, windowsHide: true })).stdout || "";
       if (raw.includes(`:${localPort}`) && raw.includes(dnsName)) {
         serveUrl = `https://${dnsName}`;
       }
@@ -185,7 +219,9 @@ export async function detectTailscaleServe(localPort: number): Promise<Tailscale
       /* not serving yet */
     }
   }
-  return { installed: true, running, dnsName, serveUrl };
+  const info: TailscaleServeInfo = { installed: true, running, dnsName, serveUrl };
+  tailscaleCache.set(localPort, { info, expiresAt: nowFn() + TAILSCALE_CACHE_TTL_MS });
+  return info;
 }
 
 /** Enable Tailscale Serve in the background to expose the local standalone port over private Tailnet HTTPS. */
@@ -197,7 +233,8 @@ export async function enableTailscaleServe(localPort: number): Promise<{ ok: boo
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
-  const info = await detectTailscaleServe(localPort);
+  clearTailscaleCache();
+  const info = await detectTailscaleServe(localPort, { force: true });
   if (info.dnsName) {
     return { ok: true, serveUrl: info.serveUrl || `https://${info.dnsName}` };
   }
@@ -224,25 +261,54 @@ export function buildPairingUrl(opts: {
   return `memento://pair?${params.toString()}`;
 }
 
-function isAllowedCorsOrigin(origin: string | undefined): boolean {
+export function extractOrigin(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return u.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function isAllowedCorsOrigin(origin: string | undefined, extraAllowedOrigins?: Iterable<string>): boolean {
   if (!origin) return false;
-  return (
+  if (
     /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
     /^https?:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/i.test(origin) ||
     /^https?:\/\/[a-z0-9-]+\.local(:\d+)?$/i.test(origin) ||
     /^https:\/\/[a-z0-9.-]+\.ts\.net$/i.test(origin) ||
     /^https:\/\/mem\.ihasy\.com$/i.test(origin)
-  );
+  ) {
+    return true;
+  }
+  if (extraAllowedOrigins) {
+    const normalized = extractOrigin(origin);
+    if (!normalized) return false;
+    for (const candidate of extraAllowedOrigins) {
+      const allowed = extractOrigin(candidate);
+      if (allowed && allowed === normalized) return true;
+    }
+  }
+  return false;
+}
+
+export interface LanForwarderOptions {
+  allowedOrigins?: string[];
+  upgradeTimeoutMs?: number;
 }
 
 /**
- * Lightweight zero-restart LAN forwarder (0.0.0.0:8771 -> 127.0.0.1:8770).
+ * Lightweight zero-restart LAN forwarder (0.0.0.0:8772 -> 127.0.0.1:8770).
  * Keeps 127.0.0.1:8770 loopback-only when disabled and avoids restarting embedded Postgres/Next.js.
  */
 export class LanForwarder {
   private server: http.Server | null = null;
   private listenPort: number | null = null;
   private targetPort = 8770;
+  private allowedOrigins = new Set<string>();
+  private upgradeTimeoutMs = DEFAULT_UPGRADE_TIMEOUT_MS;
 
   get running(): boolean {
     return Boolean(this.server?.listening && this.listenPort);
@@ -252,14 +318,24 @@ export class LanForwarder {
     return this.listenPort;
   }
 
-  async start(targetLocalUrl: string, preferredPort = DEFAULT_LAN_PORT): Promise<number> {
+  setAllowedOrigins(origins: Iterable<string>): void {
+    this.allowedOrigins.clear();
+    for (const o of origins) {
+      const normalized = extractOrigin(o);
+      if (normalized) this.allowedOrigins.add(normalized);
+    }
+  }
+
+  async start(targetLocalUrl: string, preferredPort = DEFAULT_LAN_PORT, opts: LanForwarderOptions = {}): Promise<number> {
     const parsed = new URL(targetLocalUrl);
     this.targetPort = Number(parsed.port) || (parsed.protocol === "https:" ? 443 : 80);
+    if (opts.allowedOrigins) this.setAllowedOrigins(opts.allowedOrigins);
+    if (opts.upgradeTimeoutMs) this.upgradeTimeoutMs = opts.upgradeTimeoutMs;
     if (this.server?.listening && this.listenPort) return this.listenPort;
 
     const srv = http.createServer((req, res) => {
       const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-      const allowOrigin = isAllowedCorsOrigin(origin) ? origin! : undefined;
+      const allowOrigin = isAllowedCorsOrigin(origin, this.allowedOrigins) ? origin! : undefined;
 
       if (req.method === "OPTIONS" && allowOrigin) {
         res.writeHead(204, {
@@ -281,6 +357,15 @@ export class LanForwarder {
         fwdHeaders[k] = v;
       }
       fwdHeaders.host = `127.0.0.1:${this.targetPort}`;
+      const remoteAddr = req.socket.remoteAddress?.replace(/^::ffff:/, "") || "";
+      const prevXff = typeof req.headers["x-forwarded-for"] === "string" ? req.headers["x-forwarded-for"].trim() : "";
+      if (remoteAddr) {
+        fwdHeaders["x-forwarded-for"] = prevXff ? `${prevXff}, ${remoteAddr}` : remoteAddr;
+      }
+      fwdHeaders["x-forwarded-proto"] = "http";
+      if (typeof req.headers.host === "string" && req.headers.host) {
+        fwdHeaders["x-forwarded-host"] = req.headers.host;
+      }
 
       const upReq = http.request(
         {
@@ -312,29 +397,98 @@ export class LanForwarder {
         if (!res.headersSent) {
           res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
         }
-        res.end(JSON.stringify({ detail: `Local server unreachable: ${err.message}` }));
+        if (!res.writableEnded) {
+          res.end(JSON.stringify({ detail: `Local server unreachable: ${err.message}` }));
+        }
       });
-      req.on("aborted", () => upReq.destroy());
+      // Use res.on("close") instead of deprecated req.on("aborted") so mid-stream SSE disconnects abort upstream reliably.
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          upReq.destroy();
+        }
+      });
       req.pipe(upReq);
     });
 
-    // Forward WebSocket upgrades transparently to 127.0.0.1:<targetPort>
+    // Forward WebSocket upgrades transparently to 127.0.0.1:<targetPort> after origin validation + connect timeout
     srv.on("upgrade", (req, socket, head) => {
+      const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+      if (origin && !isAllowedCorsOrigin(origin, this.allowedOrigins)) {
+        try {
+          socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        } catch {
+          /* ignore */
+        }
+        socket.destroy();
+        return;
+      }
+
+      let connected = false;
       const upstream = net.connect(this.targetPort, "127.0.0.1", () => {
+        connected = true;
+        clearTimeout(connectTimer);
         const headerLines: string[] = [`${req.method || "GET"} ${req.url || "/"} HTTP/1.1`];
+        let origHost = "";
+        let prevXff = "";
         for (let i = 0; i < req.rawHeaders.length; i += 2) {
           const k = req.rawHeaders[i]!;
           const v = req.rawHeaders[i + 1] ?? "";
-          if (k.toLowerCase() === "host") continue;
+          const low = k.toLowerCase();
+          if (low === "host") {
+            origHost = v;
+            continue;
+          }
+          if (low === "x-forwarded-for") {
+            prevXff = v;
+            continue;
+          }
+          if (low === "x-forwarded-proto" || low === "x-forwarded-host") {
+            continue;
+          }
           headerLines.push(`${k}: ${v}`);
+        }
+        const remoteAddr = req.socket.remoteAddress?.replace(/^::ffff:/, "") || "";
+        if (remoteAddr) {
+          headerLines.push(`X-Forwarded-For: ${prevXff ? `${prevXff}, ${remoteAddr}` : remoteAddr}`);
+        }
+        headerLines.push("X-Forwarded-Proto: http");
+        if (origHost) {
+          headerLines.push(`X-Forwarded-Host: ${origHost}`);
         }
         headerLines.push(`Host: 127.0.0.1:${this.targetPort}`, "", "");
         upstream.write(headerLines.join("\r\n"));
         if (head.length > 0) upstream.write(head);
         socket.pipe(upstream).pipe(socket);
       });
-      upstream.on("error", () => socket.destroy());
-      socket.on("error", () => upstream.destroy());
+
+      const connectTimer = setTimeout(() => {
+        if (connected) return;
+        upstream.destroy();
+        try {
+          socket.write("HTTP/1.1 504 Gateway Timeout\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        } catch {
+          /* ignore */
+        }
+        socket.destroy();
+      }, this.upgradeTimeoutMs);
+      connectTimer.unref?.();
+
+      upstream.on("error", () => {
+        clearTimeout(connectTimer);
+        socket.destroy();
+      });
+      upstream.on("close", () => {
+        clearTimeout(connectTimer);
+        if (!socket.destroyed) socket.destroy();
+      });
+      socket.on("error", () => {
+        clearTimeout(connectTimer);
+        upstream.destroy();
+      });
+      socket.on("close", () => {
+        clearTimeout(connectTimer);
+        if (!upstream.destroyed) upstream.destroy();
+      });
     });
 
     const listenOn = (port: number) =>
@@ -368,7 +522,11 @@ export class LanForwarder {
     this.server = null;
     this.listenPort = null;
     if (!srv) return;
-    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    // Force-close active SSE / keep-alive connections so desktop shutdown never hangs waiting on open streams.
+    await new Promise<void>((resolve) => {
+      srv.close(() => resolve());
+      srv.closeAllConnections?.();
+    });
   }
 }
 
@@ -379,6 +537,16 @@ interface IncomingTunnelReq {
   chunks: Buffer[];
   totalBytes: number;
   aborted: boolean;
+  createdAt: number;
+}
+
+export interface RelayTunnelOptions {
+  pingIntervalMs?: number;
+  pongTimeoutMs?: number;
+  maxIncomingRequests?: number;
+  incomingReqTimeoutMs?: number;
+  backpressureHighWaterBytes?: number;
+  backpressureLowWaterBytes?: number;
 }
 
 /**
@@ -393,17 +561,32 @@ export class RelayTunnelClient {
   private stopped = true;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
+  private lastPongAt = 0;
   private backoffMs = 1000;
   private readonly incoming = new Map<string, IncomingTunnelReq>();
   private readonly activeUpstreams = new Map<string, { abort: () => void }>();
   private readyWaiters: Array<(ok: boolean) => void> = [];
 
+  private readonly pingIntervalMs: number;
+  private readonly pongTimeoutMs: number;
+  private readonly maxIncomingRequests: number;
+  private readonly incomingReqTimeoutMs: number;
+  private readonly backpressureHighWaterBytes: number;
+  private readonly backpressureLowWaterBytes: number;
+
   constructor(
     private relayServerUrl: string,
     private readonly secret: string,
     private targetLocalUrl: string,
+    opts: RelayTunnelOptions = {},
   ) {
     this.tunnelId = deriveTunnelId(secret);
+    this.pingIntervalMs = opts.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
+    this.pongTimeoutMs = opts.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS;
+    this.maxIncomingRequests = opts.maxIncomingRequests ?? DEFAULT_MAX_INCOMING_REQS;
+    this.incomingReqTimeoutMs = opts.incomingReqTimeoutMs ?? DEFAULT_INCOMING_REQ_TIMEOUT_MS;
+    this.backpressureHighWaterBytes = opts.backpressureHighWaterBytes ?? DEFAULT_WS_HIGH_WATER_BYTES;
+    this.backpressureLowWaterBytes = opts.backpressureLowWaterBytes ?? DEFAULT_WS_LOW_WATER_BYTES;
   }
 
   get status() {
@@ -488,6 +671,15 @@ export class RelayTunnelClient {
     }
   }
 
+  private pruneExpiredIncoming(now = Date.now()): void {
+    for (const [reqId, rec] of this.incoming.entries()) {
+      if (now - rec.createdAt > this.incomingReqTimeoutMs) {
+        this.incoming.delete(reqId);
+        this.sendJson({ type: "res_error", reqId, status: 408, message: "Request body timeout" });
+      }
+    }
+  }
+
   private connect(): void {
     if (this.stopped) return;
     if (this.reconnectTimer) {
@@ -506,20 +698,55 @@ export class RelayTunnelClient {
     }
     this.ws = ws;
 
+    const onDisconnect = (errMsg?: string) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (this.pingTimer) {
+        clearInterval(this.pingTimer);
+        this.pingTimer = null;
+      }
+      this.incoming.clear();
+      for (const up of this.activeUpstreams.values()) up.abort();
+      this.activeUpstreams.clear();
+      if (!this.stopped) {
+        this.state = "error";
+        if (errMsg) this.lastError = errMsg;
+        this.scheduleReconnect();
+      }
+    };
+
     ws.on("open", () => {
       if (this.ws !== ws) return;
+      this.lastPongAt = Date.now();
       this.sendJson({ type: "auth", secret: this.secret });
       if (this.pingTimer) clearInterval(this.pingTimer);
       this.pingTimer = setInterval(() => {
-        if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+        if (this.ws !== ws) return;
+        this.pruneExpiredIncoming();
+        if (Date.now() - this.lastPongAt > this.pongTimeoutMs) {
+          this.lastError = "隧道心跳超时，正在重连…";
+          try {
+            ws.terminate();
+          } catch {
+            /* ignore */
+          }
+          onDisconnect(this.lastError);
+          return;
+        }
+        if (ws.readyState === WebSocket.OPEN) {
           this.sendJson({ type: "ping" });
         }
-      }, 25_000);
+      }, this.pingIntervalMs);
       this.pingTimer.unref?.();
+    });
+
+    ws.on("pong", () => {
+      if (this.ws === ws) this.lastPongAt = Date.now();
     });
 
     ws.on("message", (raw) => {
       if (this.ws !== ws) return;
+      this.lastPongAt = Date.now();
       let frame: Record<string, unknown>;
       try {
         frame = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8")) as Record<string, unknown>;
@@ -535,7 +762,10 @@ export class RelayTunnelClient {
         this.notifyReady(true);
         return;
       }
-      if (type === "pong") return;
+      if (type === "pong") {
+        this.lastPongAt = Date.now();
+        return;
+      }
       if (type === "ping") {
         this.sendJson({ type: "pong" });
         return;
@@ -548,6 +778,11 @@ export class RelayTunnelClient {
       if (type === "req_head") {
         const reqId = String(frame.reqId ?? "");
         if (!reqId) return;
+        this.pruneExpiredIncoming();
+        if (this.incoming.size >= this.maxIncomingRequests && !this.incoming.has(reqId)) {
+          this.sendJson({ type: "res_error", reqId, status: 503, message: "Too many concurrent requests" });
+          return;
+        }
         const headers = (frame.headers && typeof frame.headers === "object" ? frame.headers : {}) as Record<string, string>;
         this.incoming.set(reqId, {
           method: String(frame.method || "GET"),
@@ -556,6 +791,7 @@ export class RelayTunnelClient {
           chunks: [],
           totalBytes: 0,
           aborted: false,
+          createdAt: Date.now(),
         });
         return;
       }
@@ -592,23 +828,6 @@ export class RelayTunnelClient {
         }
       }
     });
-
-    const onDisconnect = (errMsg?: string) => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      if (this.pingTimer) {
-        clearInterval(this.pingTimer);
-        this.pingTimer = null;
-      }
-      this.incoming.clear();
-      for (const up of this.activeUpstreams.values()) up.abort();
-      this.activeUpstreams.clear();
-      if (!this.stopped) {
-        this.state = "error";
-        if (errMsg) this.lastError = errMsg;
-        this.scheduleReconnect();
-      }
-    };
 
     ws.on("error", (err) => {
       this.lastError = err.message || "隧道连接错误";
@@ -659,6 +878,14 @@ export class RelayTunnelClient {
     }
 
     let finished = false;
+    let drainTimer: NodeJS.Timeout | null = null;
+    const clearDrainTimer = () => {
+      if (drainTimer) {
+        clearInterval(drainTimer);
+        drainTimer = null;
+      }
+    };
+
     const upReq = http.request(
       {
         hostname: target.hostname,
@@ -690,14 +917,31 @@ export class RelayTunnelClient {
             const slice = chunk.subarray(off, Math.min(off + RELAY_CHUNK_BYTES, chunk.length));
             this.sendJson({ type: "res_chunk", reqId, b64: slice.toString("base64") });
           }
+          // Apply stream backpressure when the outbound WebSocket send buffer exceeds high-water mark.
+          if (!finished && this.ws && this.ws.bufferedAmount > this.backpressureHighWaterBytes && !drainTimer) {
+            upRes.pause();
+            drainTimer = setInterval(() => {
+              if (finished || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                clearDrainTimer();
+                return;
+              }
+              if (this.ws.bufferedAmount <= this.backpressureLowWaterBytes) {
+                clearDrainTimer();
+                upRes.resume();
+              }
+            }, 15);
+            drainTimer.unref?.();
+          }
         });
         upRes.on("end", () => {
+          clearDrainTimer();
           if (finished) return;
           finished = true;
           this.activeUpstreams.delete(reqId);
           this.sendJson({ type: "res_end", reqId });
         });
         upRes.on("error", (err) => {
+          clearDrainTimer();
           if (finished) return;
           finished = true;
           this.activeUpstreams.delete(reqId);
@@ -709,6 +953,7 @@ export class RelayTunnelClient {
     this.activeUpstreams.set(reqId, {
       abort: () => {
         finished = true;
+        clearDrainTimer();
         try {
           upReq.destroy();
         } catch {
@@ -718,6 +963,7 @@ export class RelayTunnelClient {
     });
 
     upReq.on("error", (err) => {
+      clearDrainTimer();
       if (finished) return;
       finished = true;
       this.activeUpstreams.delete(reqId);
@@ -786,6 +1032,11 @@ export class MobileConnectManager {
     }
   }
 
+  private dynamicAllowedOrigins(): string[] {
+    const relayOrigin = extractOrigin(this.cfg.relayServerUrl);
+    return relayOrigin ? [relayOrigin] : [];
+  }
+
   async syncRuntime(targetLocalUrl: string): Promise<void> {
     this.targetLocalUrl = targetLocalUrl.replace(/\/+$/, "");
     if (!this.cfg.enabled) {
@@ -793,9 +1044,12 @@ export class MobileConnectManager {
       return;
     }
 
+    const allowedOrigins = this.dynamicAllowedOrigins();
+    this.lan.setAllowedOrigins(allowedOrigins);
+
     if (this.cfg.lanEnabled) {
       if (!this.lan.running) {
-        await this.lan.start(this.targetLocalUrl, this.cfg.lanPort);
+        await this.lan.start(this.targetLocalUrl, this.cfg.lanPort, { allowedOrigins });
       }
     } else {
       await this.lan.stop();

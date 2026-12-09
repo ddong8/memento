@@ -27,7 +27,7 @@ export async function addUser(db: ReturnType<typeof createDb>["db"], over: Parti
     .values({
       id: crypto.randomUUID(),
       email: `u${Math.random().toString(36).slice(2, 8)}@example.com`,
-      hashedPassword: hashPassword("pass-123456"),
+      hashedPassword: await hashPassword("pass-123456"),
       role: "viewer",
       status: "active",
       collectorToken: crypto.randomUUID().replaceAll("-", ""),

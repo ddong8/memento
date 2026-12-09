@@ -531,11 +531,6 @@ export function checkBusinessBlueprint(root: string, text?: string): BusinessRep
 
 const MARK: Record<Verdict, string> = { ok: "✅", warn: "⚠️", fail: "❌" };
 
-function anchorLink(a: Anchor): string {
-  const target = a.line ? `${a.path}#L${a.line}` : a.path;
-  return `[\`${a.ref}\`](${target})`;
-}
-
 /** One line counting it all, for section 0 of both blueprints. */
 export function summaryLine(r: BusinessReport): string {
   const c = r.counts;

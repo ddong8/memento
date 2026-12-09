@@ -1,5 +1,5 @@
 // /api/auth/oidc: OpenID Connect SSO with PKCE (server/server/api/sso.py).
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 
 import { eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
@@ -13,6 +13,7 @@ import { auditRequest, type AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { users } from "../db/pulled/schema";
 import { HttpError } from "../http";
+import { requestOrigin, safeEqual } from "../utils/common";
 
 const STATE_TTL = 600;
 const DISCOVERY_TTL = 3600;
@@ -31,11 +32,7 @@ function frontendBase(settings: Settings): string {
 }
 
 function redirectUri(c: Context<AppEnv>, settings: Settings): string {
-  if (settings.publicUrl) return `${settings.publicUrl.replace(/\/+$/, "")}/api/auth/oidc/callback`;
-  const url = new URL(c.req.url);
-  const proto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(":", "");
-  const host = c.req.header("x-forwarded-host")?.split(",")[0]?.trim() || c.req.header("host") || url.host;
-  return `${proto}://${host}/api/auth/oidc/callback`;
+  return `${requestOrigin(c, settings.publicUrl)}/api/auth/oidc/callback`;
 }
 
 async function fetchJsonCached(url: string, key: string): Promise<Record<string, unknown>> {
@@ -51,12 +48,6 @@ async function fetchJsonCached(url: string, key: string): Promise<Record<string,
 
 function signData(secretKey: string, data: string): string {
   return createHmac("sha256", secretKey).update(`oidc:${data}`).digest("hex");
-}
-
-function safeEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
 function b64url(buf: Buffer): string {

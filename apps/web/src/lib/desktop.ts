@@ -202,6 +202,6 @@ export interface MementoDesktop {
 /** The desktop bridge, or null in a plain browser. */
 export function desktop(): MementoDesktop | null {
   if (typeof window === "undefined") return null;
-  const d = (window as unknown as { mementoDesktop?: MementoDesktop }).mementoDesktop;
+  const d = window.mementoDesktop;
   return d?.isDesktop ? d : null;
 }

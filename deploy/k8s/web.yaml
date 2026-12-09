@@ -3,11 +3,22 @@ kind: Deployment
 metadata:
   name: web
 spec:
-  replicas: 1
+  replicas: 2
   selector: { matchLabels: { app: web } }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   template:
     metadata: { labels: { app: web } }
     spec:
+      terminationGracePeriodSeconds: 30
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels: { app: web }
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: web
           image: ghcr.io/ddong8/memento-web:latest
@@ -19,6 +30,13 @@ spec:
             httpGet: { path: /, port: 3000 }
             initialDelaySeconds: 2
             periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: { path: /, port: 3000 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
             failureThreshold: 6
           lifecycle:
             # 同 api:先等网关摘掉再停,滚动更新时不出 502
@@ -37,3 +55,12 @@ spec:
   ports:
     - port: 3000
       targetPort: 3000
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: web }

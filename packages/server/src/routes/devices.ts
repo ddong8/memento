@@ -51,10 +51,27 @@ import { shareFileSignatureOk } from "../services/storage";
 import { findMachineByIdOrHash, normalizeDeviceName } from "../services/user-filter";
 import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
+import { matchesEtag } from "../utils/common";
 
-// In-memory fallback command queue (when no Redis)
+// In-memory fallback command queue (when no Redis), bounded by TTL and hard caps
 const localCommandQueue = new Map<string, DeviceCommand[]>();
+const LOCAL_CMD_TTL_SEC = 86_400;
+const LOCAL_CMD_MAX_PER_DEVICE = 200;
+const LOCAL_CMD_MAX_DEVICES = 500;
 let localCmdCounter = 0;
+
+function pruneLocalCommands(nowSec = Date.now() / 1000): void {
+  for (const [dev, list] of [...localCommandQueue.entries()]) {
+    const fresh = list.filter((c) => nowSec - (c.created_at ?? 0) <= LOCAL_CMD_TTL_SEC);
+    if (!fresh.length) localCommandQueue.delete(dev);
+    else if (fresh.length !== list.length) localCommandQueue.set(dev, fresh);
+  }
+  while (localCommandQueue.size > LOCAL_CMD_MAX_DEVICES) {
+    const oldest = localCommandQueue.keys().next().value;
+    if (oldest === undefined) break;
+    localCommandQueue.delete(oldest);
+  }
+}
 
 export async function enqueueCommand(deviceCollectorId: string, action: string, payload?: Record<string, unknown> | null): Promise<number> {
   const r = cluster.redis;
@@ -65,8 +82,10 @@ export async function enqueueCommand(deviceCollectorId: string, action: string, 
       /* fallback */
     }
   }
+  const nowSec = Date.now() / 1000;
+  pruneLocalCommands(nowSec);
   localCmdCounter += 1;
-  const cmd: DeviceCommand = { id: localCmdCounter, action, created_at: Date.now() / 1000, ...(payload ? { payload } : {}) };
+  const cmd: DeviceCommand = { id: localCmdCounter, action, created_at: nowSec, ...(payload ? { payload } : {}) };
   let list = localCommandQueue.get(deviceCollectorId) ?? [];
   if (action === "session_rename" && payload?.tool && payload?.session_id) {
     list = list.filter(
@@ -74,11 +93,16 @@ export async function enqueueCommand(deviceCollectorId: string, action: string, 
     );
   }
   list.push(cmd);
+  if (list.length > LOCAL_CMD_MAX_PER_DEVICE) {
+    list = list.slice(list.length - LOCAL_CMD_MAX_PER_DEVICE);
+  }
+  localCommandQueue.delete(deviceCollectorId);
   localCommandQueue.set(deviceCollectorId, list);
   return localCmdCounter;
 }
 
 async function listPendingCommands(deviceCollectorId: string): Promise<DeviceCommand[]> {
+  pruneLocalCommands();
   const out = [...(localCommandQueue.get(deviceCollectorId) ?? [])];
   const r = cluster.redis;
   if (r) {
@@ -93,7 +117,11 @@ async function listPendingCommands(deviceCollectorId: string): Promise<DeviceCom
 
 async function ackDeviceCommand(deviceCollectorId: string, cmdId: number): Promise<void> {
   const q = localCommandQueue.get(deviceCollectorId);
-  if (q) localCommandQueue.set(deviceCollectorId, q.filter((c) => c.id !== cmdId));
+  if (q) {
+    const rest = q.filter((c) => c.id !== cmdId);
+    if (rest.length) localCommandQueue.set(deviceCollectorId, rest);
+    else localCommandQueue.delete(deviceCollectorId);
+  }
   const r = cluster.redis;
   if (r) {
     try {
@@ -102,20 +130,6 @@ async function ackDeviceCommand(deviceCollectorId: string, cmdId: number): Promi
       /* ignore */
     }
   }
-}
-
-function matchesEtag(ifNoneMatch: string | undefined, etag: string): boolean {
-  if (!ifNoneMatch) return false;
-  const raw = ifNoneMatch.trim();
-  if (raw === "*") return true;
-  const clean = etag.replace(/^"+|"+$/g, "").trim();
-  for (const part of raw.split(",")) {
-    let s = part.trim();
-    if (s.startsWith("W/") || s.startsWith("w/")) s = s.slice(2).trim();
-    const stripped = s.replace(/^"+|"+$/g, "").trim();
-    if (stripped === clean || s === etag) return true;
-  }
-  return false;
 }
 
 function parseBoolParam(raw: string | undefined, fallback = false): boolean {
@@ -396,10 +410,17 @@ async function getCachedStat(path: string, userScope = "global"): Promise<[numbe
 
 async function setCachedStat(path: string, size: number, token: string, userScope = "global"): Promise<void> {
   const now = Date.now() / 1000;
-  fileStatCache.set(`${userScope}\0${path}`, [size, token, now]);
+  const key = `${userScope}\0${path}`;
+  fileStatCache.delete(key);
+  fileStatCache.set(key, [size, token, now]);
   if (fileStatCache.size > 2000) {
     for (const [k, [, , ts]] of [...fileStatCache.entries()]) {
       if (now - ts > FILE_STAT_CACHE_TTL) fileStatCache.delete(k);
+    }
+    while (fileStatCache.size > 2000) {
+      const oldest = fileStatCache.keys().next().value;
+      if (oldest === undefined) break;
+      fileStatCache.delete(oldest);
     }
   }
   const r = cluster.redis;
@@ -1156,10 +1177,16 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
       devToken = resolvedToken;
       const errMsg = String(st.error ?? "");
       if (!st.exists && (errMsg.toLowerCase().includes("not found") || errMsg.toLowerCase().includes("enoent"))) {
+        negativeStatCache.delete(negKey);
         negativeStatCache.set(negKey, Date.now() / 1000);
         if (negativeStatCache.size > 2000) {
           const now = Date.now() / 1000;
           for (const [k, ts] of [...negativeStatCache.entries()]) if (now - ts > 60) negativeStatCache.delete(k);
+          while (negativeStatCache.size > 2000) {
+            const oldest = negativeStatCache.keys().next().value;
+            if (oldest === undefined) break;
+            negativeStatCache.delete(oldest);
+          }
         }
       }
       if (!st.exists) {
@@ -1250,80 +1277,95 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   const finalTargetName = targetMachine?.name ?? null;
 
   let cancelled = false;
+  let curr = start;
+  let nextPromise: Promise<Buffer | null> | null = null;
+  let initialHandled = false;
+  const fetchChunk = async (offset: number, length: number): Promise<Buffer | null> => {
+    let ch = await wsManager.requestFileChunk(finalDevToken, streamPath, offset, length);
+    if ((!ch || !ch.length) && deviceId !== finalDevToken) ch = await wsManager.requestFileChunk(deviceId, streamPath, offset, length);
+    if ((!ch || !ch.length) && finalTargetName) ch = await wsManager.requestFileChunk(finalTargetName, streamPath, offset, length);
+    return ch;
+  };
+  const closeSafe = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    try {
+      controller.close();
+    } catch {
+      /* already closed */
+    }
+  };
+
   const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let curr = start;
+    async pull(controller) {
+      if (cancelled || totalSize <= 0 || curr > end) {
+        closeSafe(controller);
+        return;
+      }
       try {
         if (localCopy) {
           const chunkSize = 1024 * 1024;
-          while (curr <= end && totalSize > 0 && !cancelled) {
-            const readLen = Math.min(chunkSize, end - curr + 1);
-            const data = await readLocalSlice(streamPath, curr, readLen);
-            if (!data.length) break;
-            curr += data.length;
-            controller.enqueue(new Uint8Array(data));
+          const readLen = Math.min(chunkSize, end - curr + 1);
+          const data = await readLocalSlice(streamPath, curr, readLen);
+          if (cancelled) return;
+          if (!data.length) {
+            closeSafe(controller);
+            return;
           }
-        } else {
-          const chunkSize = 512 * 1024;
-          const fetchChunk = async (offset: number, length: number): Promise<Buffer | null> => {
-            let ch = await wsManager.requestFileChunk(finalDevToken, streamPath, offset, length);
-            if ((!ch || !ch.length) && deviceId !== finalDevToken) ch = await wsManager.requestFileChunk(deviceId, streamPath, offset, length);
-            if ((!ch || !ch.length) && finalTargetName) ch = await wsManager.requestFileChunk(finalTargetName, streamPath, offset, length);
-            return ch;
-          };
+          curr += data.length;
+          controller.enqueue(new Uint8Array(data));
+          if (curr > end) closeSafe(controller);
+          return;
+        }
 
-          if (curr === 0 && end <= 1 && totalSize > 0) {
+        const chunkSize = 512 * 1024;
+        if (!initialHandled) {
+          initialHandled = true;
+          if (curr === 0 && end <= 1) {
             const probe = await fetchChunk(0, Math.min(chunkSize, totalSize));
+            if (cancelled) return;
             if (probe && probe.length) {
               if (finalCacheKey) setInitialChunk(finalCacheKey, probe);
               controller.enqueue(new Uint8Array(probe.subarray(0, end + 1)));
-              controller.close();
+              closeSafe(controller);
               return;
             }
           }
-
-          let nextPromise: Promise<Buffer | null> | null = null;
           const init = finalCacheKey ? getInitialChunk(finalCacheKey) : null;
-          if (init && curr === 0 && totalSize > 0) {
+          if (init && curr === 0) {
             const avail = Math.min(init.length, end - curr + 1);
             if (avail > 0) {
               controller.enqueue(new Uint8Array(init.subarray(0, avail)));
               curr += avail;
               if (curr > end) {
-                controller.close();
+                closeSafe(controller);
                 return;
               }
               nextPromise = fetchChunk(curr, Math.min(chunkSize, end - curr + 1));
+              return;
             }
           }
+        }
 
-          while (curr <= end && totalSize > 0 && !cancelled) {
-            const readLen = Math.min(chunkSize, end - curr + 1);
-            const chunk = nextPromise ? await nextPromise.catch(() => null) : await fetchChunk(curr, readLen).catch(() => null);
-            nextPromise = null;
-            if (!chunk || !chunk.length) break;
-            curr += chunk.length;
-            if (curr <= end && !cancelled) {
-              nextPromise = fetchChunk(curr, Math.min(chunkSize, end - curr + 1));
-            }
-            controller.enqueue(new Uint8Array(chunk));
-          }
+        const readLen = Math.min(chunkSize, end - curr + 1);
+        const chunk = nextPromise ? await nextPromise.catch(() => null) : await fetchChunk(curr, readLen).catch(() => null);
+        nextPromise = null;
+        if (cancelled) return;
+        if (!chunk || !chunk.length) {
+          closeSafe(controller);
+          return;
         }
-        try {
-          controller.close();
-        } catch {
-          /* already closed */
+        curr += chunk.length;
+        if (curr <= end && !cancelled) {
+          nextPromise = fetchChunk(curr, Math.min(chunkSize, end - curr + 1));
         }
+        controller.enqueue(new Uint8Array(chunk));
+        if (curr > end) closeSafe(controller);
       } catch {
-        try {
-          controller.close();
-        } catch {
-          /* ignore */
-        }
+        closeSafe(controller);
       }
     },
     cancel() {
       cancelled = true;
+      nextPromise = null;
     },
   });
 

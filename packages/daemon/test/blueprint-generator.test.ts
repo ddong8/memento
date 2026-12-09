@@ -25,6 +25,9 @@ import {
   detectVerificationCommands,
   generateErDiagram,
   scanApiRoutes,
+  scanDataModels,
+  scanHotspotsAndTests,
+  scanMcpAndWsProtocols,
   scanSubsystems,
 } from "../src/blueprint/scan.js";
 
@@ -361,5 +364,62 @@ describe("hooks, exclude entry and records", () => {
     installGitHook(r());
     uninstallRepo(r());
     expect(existsSync(join(root, "CODE_BLUEPRINT.md"))).toBe(true);
+  });
+});
+
+describe("modern TypeScript / Hono / Drizzle / MCP / Electron scanning", () => {
+  it("recognizes Hono *Routes (including empty paths), Electron wrapped handle(), Drizzle+SQL deduplication, .test.mts, dist-embedded ignore, and packages/server Mermaid", () => {
+    write("package.json", '{"name":"demo","workspaces":["apps/*","packages/*"]}');
+    write("packages/server/package.json", '{"name":"@demo/server","dependencies":{"hono":"4","drizzle-orm":"0.40"}}');
+    write(
+      "packages/server/src/app.ts",
+      'import { quotaRoutes } from "./routes/quotas";\napp.route("/api/agent/quotas", quotaRoutes);\n',
+    );
+    write(
+      "packages/server/src/routes/quotas.ts",
+      'export const quotaRoutes = new Hono();\nquotaRoutes.get("", () => {});\nquotaRoutes.post("/refresh", () => {});\n',
+    );
+    write(
+      "apps/desktop/src/main.ts",
+      'const handle = (ch: string, fn: () => void) => ipcMain.handle(ch, fn);\nhandle("server:get", () => {});\nipcMain.handle("boot:retry", () => {});\n',
+    );
+    // dist-embedded must be ignored completely
+    write("apps/desktop/dist-embedded/node_modules/fake/package.json", '{"name":"fake-ignored"}');
+    write("packages/server/src/db/pulled/schema.ts", 'export const users = pgTable("users", { id: text("id") });\n');
+    write("packages/server/sql/schema.sql", "CREATE TABLE public.users (id text);\nCREATE TABLE public.devices (id text);\n");
+    write("scripts/test/check.test.mts", "import test from 'node:test';\n");
+    write(
+      "packages/mcp/src/server.ts",
+      'server.registerTool("memory_search", { description: "Search personal memory" }, async () => {});\n',
+    );
+
+    const stack = detectTechStack(r());
+    expect(stack.frameworks).toEqual(expect.arrayContaining(["Hono", "Drizzle ORM"]));
+
+    const routes = scanApiRoutes(r());
+    const quota = routes.find((x) => x.file === "quotas.ts");
+    expect(quota?.prefix).toBe("/api/agent/quotas");
+    expect(quota?.endpoints).toEqual(expect.arrayContaining(["`GET /api/agent/quotas`", "`POST /api/agent/quotas/refresh`"]));
+    const ipc = routes.find((x) => x.prefix === "ipc://electron");
+    expect(ipc?.endpoints).toEqual(expect.arrayContaining(["`IPC boot:retry`", "`IPC server:get`"]));
+
+    const models = scanDataModels(r());
+    expect(models.models).toEqual(["users", "devices"]);
+
+    const { test_suites } = scanHotspotsAndTests(r());
+    expect(test_suites.find((t) => t.dir === "scripts/test")?.suite).toContain("node --test");
+
+    const { mcp_tools } = scanMcpAndWsProtocols(r());
+    expect(mcp_tools.map((t) => t.name)).toContain("memory_search");
+
+    const subs = [
+      { name: "apps/web", path: "apps/web", type: "Application", description: "Web" },
+      { name: "packages/server", path: "packages/server", type: "Package / Service", description: "Server" },
+    ];
+    const diagram = generateMermaidDiagram(subs, stack);
+    expect(diagram).toContain('API["@memento/server');
+    expect(diagram).toContain("WEB -->|HTTP / SSE / WebSocket| API");
+    expect(diagram).not.toContain("FastAPI");
+    expect(diagram).not.toContain("Celery");
   });
 });

@@ -57,7 +57,7 @@ import { publicRoutes, toolRoutes } from "./routes/tools";
 import { updateRoutes } from "./routes/updates";
 import { accessLogEnabled, logLine, shouldLogRequest } from "./access-log";
 
-/** Paths this server answers, for the entrance and the contract check (scripts/contract.mts). */
+/** Paths this server answers, used by the standalone/reverse-proxy entrance. */
 export const MIGRATED_PATHS = [
   "/api/auth",
   "/api/auth/oidc",

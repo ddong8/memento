@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { StringDecoder } from "node:string_decoder";
 
 import { sqliteRows } from "../sqlite.js";
 
@@ -616,5 +618,106 @@ export class HallucinatedSystemMessageFilter {
     const flushed = this.roleBuf + rawLine;
     this.roleBuf = "";
     return flushed;
+  }
+}
+
+/** Matches config.ts homeDir() precedence across platforms (USERPROFILE before HOME on Windows). */
+export function resolveAgyHome(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === "win32") return env.USERPROFILE || env.HOME || homedir();
+  const home = env.HOME || env.USERPROFILE || homedir();
+  if (platform === "darwin" && home.includes("/Library/Containers/")) {
+    const [outer] = home.split("/Library/Containers/");
+    if (outer) return outer;
+  }
+  return home;
+}
+
+/**
+ * Incremental UTF-8 safe JSONL file tailer. Uses StringDecoder so chunk reads split in the middle
+ * of multi-byte UTF-8 sequences (e.g. CJK characters at a 512KB boundary) never corrupt a JSON line.
+ */
+export class JsonlTailer {
+  private offset = 0;
+  private remainder = "";
+  private initialized = false;
+  private decoder = new StringDecoder("utf8");
+
+  constructor(
+    readonly path: string,
+    private readonly startAtEnd: boolean,
+  ) {}
+
+  snapshotEof(): void {
+    if (this.initialized) return;
+    if (existsSync(this.path)) {
+      try {
+        this.offset = this.startAtEnd ? statSync(this.path).size : 0;
+        this.initialized = true;
+      } catch {
+        // wait until readable
+      }
+    } else if (!this.startAtEnd) {
+      this.offset = 0;
+      this.initialized = true;
+    }
+  }
+
+  poll(maxBytes = 512 * 1024): Json[] {
+    if (!existsSync(this.path)) return [];
+    let size = 0;
+    try {
+      size = statSync(this.path).size;
+    } catch {
+      return [];
+    }
+    if (!this.initialized) {
+      this.offset = this.startAtEnd ? size : 0;
+      this.initialized = true;
+      if (this.startAtEnd) return [];
+    }
+    if (size < this.offset) {
+      this.offset = 0;
+      this.remainder = "";
+      this.decoder = new StringDecoder("utf8");
+    }
+    if (size <= this.offset) return [];
+    const toRead = Math.min(size - this.offset, maxBytes);
+    let fd: number | undefined;
+    let chunk = "";
+    try {
+      fd = openSync(this.path, "r");
+      const buf = Buffer.alloc(toRead);
+      const n = readSync(fd, buf, 0, toRead, this.offset);
+      if (n <= 0) return [];
+      this.offset += n;
+      chunk = this.decoder.write(buf.subarray(0, n));
+    } catch {
+      return [];
+    } finally {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    const lines = (this.remainder + chunk).split("\n");
+    this.remainder = lines.pop() ?? "";
+    const rows: Json[] = [];
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t) continue;
+      try {
+        const parsed = JSON.parse(t) as unknown;
+        if (isObj(parsed)) rows.push(parsed);
+      } catch {
+        // ignore partial/malformed
+      }
+    }
+    return rows;
   }
 }

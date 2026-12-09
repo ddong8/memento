@@ -1,9 +1,16 @@
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
-import * as SecureStore from "expo-secure-store";
 import { Alert, Linking, Platform } from "react-native";
 
+import { fetchWithTimeout, type FetchLike } from "./api";
 import { createNotifyDedupe } from "./notify-dedupe";
+
+export const IOS_NOTIFICATION_PERMISSIONS = {
+  allowAlert: true,
+  allowBadge: true,
+  allowSound: true,
+  allowDisplayInCarPlay: true,
+} as const;
 
 // Configure how notifications appear when the app is in the foreground
 Notifications.setNotificationHandler({
@@ -36,9 +43,16 @@ if (Platform.OS !== "web") {
   }
 }
 
+/** Reject empty or legacy fabricated `client_*` placeholder strings before sending to backend. */
+export function isValidPushToken(token: string | null | undefined): token is string {
+  if (typeof token !== "string") return false;
+  const trimmed = token.trim();
+  if (!trimmed || trimmed.startsWith("client_")) return false;
+  return true;
+}
+
 /**
- * Trigger an immediate native system notification with sound, banner and haptics on device.
- * Uses interruptionLevel: "timeSensitive" so it is shown even when Focus / Do Not Disturb is active.
+ * Trigger an immediate native system notification with sound and banner on device.
  */
 export async function triggerLocalNotification(
   title: string,
@@ -55,13 +69,7 @@ export async function triggerLocalNotification(
     let finalStatus = existingStatus;
     if (existingStatus !== "granted") {
       const { status } = await Notifications.requestPermissionsAsync({
-        ios: {
-          allowAlert: true,
-          allowBadge: true,
-          allowSound: true,
-          allowDisplayInCarPlay: true,
-          allowCriticalAlerts: true,
-        },
+        ios: IOS_NOTIFICATION_PERMISSIONS,
       });
       finalStatus = status;
     }
@@ -94,7 +102,6 @@ export async function triggerLocalNotification(
         body,
         sound: true,
         badge: 1,
-        interruptionLevel: "timeSensitive",
         data: data || {},
         ...(Platform.OS === "android" ? { channelId: "default" } : {}),
       },
@@ -106,8 +113,9 @@ export async function triggerLocalNotification(
 }
 
 /**
- * Request notification permissions and fetch the Push Token for this device.
- * Prioritizes Expo Push Token, with automatic fallback to native APNs token.
+ * Request notification permissions and fetch the real Push Token for this device.
+ * Prioritizes Expo Push Token, with automatic fallback to native APNs/FCM token.
+ * Returns null if neither real push token can be obtained (never fabricates fake tokens).
  */
 export async function registerForPushNotificationsAsync(): Promise<string | null> {
   if (Platform.OS === "web") return null;
@@ -125,13 +133,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
   let finalStatus = existingStatus;
   if (existingStatus !== "granted") {
     const { status } = await Notifications.requestPermissionsAsync({
-      ios: {
-        allowAlert: true,
-        allowBadge: true,
-        allowSound: true,
-        allowDisplayInCarPlay: true,
-        allowCriticalAlerts: true,
-      },
+      ios: IOS_NOTIFICATION_PERMISSIONS,
     });
     finalStatus = status;
   }
@@ -146,57 +148,58 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
       Constants?.easConfig?.projectId;
     if (projectId) {
       const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
-      if (tokenData?.data) {
-        return tokenData.data;
+      if (isValidPushToken(tokenData?.data)) {
+        return tokenData.data.trim();
       }
     }
   } catch {
-    // fallback to native APNs
+    // fallback to native APNs / FCM
   }
 
-  // 2. Fallback to native APNs device push token
+  // 2. Fallback to native APNs / FCM device push token
   try {
     const deviceToken = await Notifications.getDevicePushTokenAsync();
     if (deviceToken?.data) {
-      return typeof deviceToken.data === "string"
-        ? deviceToken.data
-        : JSON.stringify(deviceToken.data);
+      const serialized =
+        typeof deviceToken.data === "string"
+          ? deviceToken.data.trim()
+          : JSON.stringify(deviceToken.data);
+      if (isValidPushToken(serialized)) {
+        return serialized;
+      }
     }
   } catch (err) {
     console.warn("Native device push token error:", err);
   }
 
-  // 3. Fallback: generate and persist an installation client ID so the server recognizes this connected mobile device
-  try {
-    let installId = await SecureStore.getItemAsync("memento_client_install_id");
-    if (!installId) {
-      installId = `client_${Platform.OS}_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
-      await SecureStore.setItemAsync("memento_client_install_id", installId);
-    }
-    return installId;
-  } catch {
-    return `client_${Platform.OS}_active`;
-  }
+  return null;
 }
 
 /**
- * Register this device's push token with the Memento backend.
+ * Register this device's real push token with the Memento backend.
  */
 export async function syncPushTokenToServer(
   server: string,
   authToken: string,
   deviceToken: string,
+  fetchImpl: FetchLike = fetch,
 ): Promise<boolean> {
+  if (!isValidPushToken(deviceToken)) return false;
   try {
     const base = server.replace(/\/+$/, "");
-    const res = await fetch(`${base}/api/notify/device-token`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${authToken}`,
+    const res = await fetchWithTimeout(
+      `${base}/api/notify/device-token`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ token: deviceToken.trim(), platform: Platform.OS }),
       },
-      body: JSON.stringify({ token: deviceToken, platform: Platform.OS }),
-    });
+      10_000,
+      fetchImpl,
+    );
     return res.ok;
   } catch (err) {
     console.warn("Failed to sync push token to server:", err);
@@ -211,17 +214,24 @@ export async function unregisterPushTokenFromServer(
   server: string,
   authToken: string,
   deviceToken: string,
+  fetchImpl: FetchLike = fetch,
 ): Promise<void> {
+  if (!isValidPushToken(deviceToken)) return;
   try {
     const base = server.replace(/\/+$/, "");
-    await fetch(`${base}/api/notify/device-token`, {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${authToken}`,
+    await fetchWithTimeout(
+      `${base}/api/notify/device-token`,
+      {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ token: deviceToken.trim(), platform: Platform.OS }),
       },
-      body: JSON.stringify({ token: deviceToken, platform: Platform.OS }),
-    });
+      8_000,
+      fetchImpl,
+    );
   } catch (err) {
     console.warn("Failed to unregister push token:", err);
   }

@@ -9,9 +9,8 @@
 //
 // Usage:
 //   node agy_acp.mjs --agy BIN [--app-data-dir DIR] [-C DIR] [--conversation ID] [--model M] [--effort E] [--timeout S] [--] PROMPT
-import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -30,12 +29,14 @@ import {
   isFailedToolOutput,
   isObj,
   isTransientAgyError,
+  JsonlTailer,
   normalizeAcpEffort,
   parseAskQuestionArgs,
   parseBackgroundStart,
   parseSubagentLaunch,
   readAgyConversationState,
   resolveAcpModel,
+  resolveAgyHome,
   str,
   timerSeconds,
   unwrapTranscriptArgs,
@@ -85,7 +86,7 @@ const emit = (event: Json) => {
 };
 const err = (msg: string) => process.stderr.write(msg);
 
-const home = process.env.HOME || process.env.USERPROFILE || homedir();
+const home = resolveAgyHome();
 const safeAppDataDir = /^[\w.-]+$/.test(args.appDataDir) ? args.appDataDir : "antigravity-cli";
 const cliDataDir = join(home, ".gemini", safeAppDataDir);
 const cliBrainRoot = join(cliDataDir, "brain");
@@ -99,91 +100,12 @@ const POST_RUNNING_IDLE_MS = Number(process.env.MEMENTO_AGY_POST_RUNNING_IDLE_MS
 const CONFIRMED_DB_SETTLE_MS = 150;
 const CONFIRMED_NODB_SETTLE_MS = 500;
 const POLL_INTERVAL_MS = 200;
-const DB_READ_CACHE_MS = 150;
+// Must exceed POLL_INTERVAL_MS (200ms) so the SQLite read cache actually hits between ticks.
+const DB_READ_CACHE_MS = 380;
+const STARTUP_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_AGY_STARTUP_TIMEOUT_MS) || 30_000;
 const FALLBACK_WAKEUP_QUIET_MS = Number(process.env.MEMENTO_AGY_WAKEUP_FALLBACK_MS) || 120_000;
 const KEEPALIVE_INTERVAL_MS = Number(process.env.MEMENTO_AGY_KEEPALIVE_MS) || 30_000;
 const TIMER_WAKE_GRACE_MS = 120_000;
-
-class JsonlTailer {
-  private offset = 0;
-  private remainder = "";
-  private initialized = false;
-
-  constructor(
-    readonly path: string,
-    private readonly startAtEnd: boolean,
-  ) {}
-
-  snapshotEof(): void {
-    if (this.initialized) return;
-    if (existsSync(this.path)) {
-      try {
-        this.offset = this.startAtEnd ? statSync(this.path).size : 0;
-        this.initialized = true;
-      } catch {
-        // wait until readable
-      }
-    } else if (!this.startAtEnd) {
-      this.offset = 0;
-      this.initialized = true;
-    }
-  }
-
-  poll(maxBytes = 512 * 1024): Json[] {
-    if (!existsSync(this.path)) return [];
-    let size = 0;
-    try {
-      size = statSync(this.path).size;
-    } catch {
-      return [];
-    }
-    if (!this.initialized) {
-      this.offset = this.startAtEnd ? size : 0;
-      this.initialized = true;
-      if (this.startAtEnd) return [];
-    }
-    if (size < this.offset) {
-      this.offset = 0;
-      this.remainder = "";
-    }
-    if (size <= this.offset) return [];
-    const toRead = Math.min(size - this.offset, maxBytes);
-    let fd: number | undefined;
-    let chunk = "";
-    try {
-      fd = openSync(this.path, "r");
-      const buf = Buffer.alloc(toRead);
-      const n = readSync(fd, buf, 0, toRead, this.offset);
-      if (n <= 0) return [];
-      this.offset += n;
-      chunk = buf.toString("utf8", 0, n);
-    } catch {
-      return [];
-    } finally {
-      if (fd !== undefined) {
-        try {
-          closeSync(fd);
-        } catch {
-          // ignore
-        }
-      }
-    }
-    const lines = (this.remainder + chunk).split("\n");
-    this.remainder = lines.pop() ?? "";
-    const rows: Json[] = [];
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t) continue;
-      try {
-        const parsed = JSON.parse(t) as unknown;
-        if (isObj(parsed)) rows.push(parsed);
-      } catch {
-        // ignore partial/malformed
-      }
-    }
-    return rows;
-  }
-}
 
 const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.agy);
 const acpFlags = [
@@ -195,6 +117,9 @@ const acpFlags = [
 const server = viaShell
   ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true })
   : spawn(args.agy, acpFlags, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+
+// Prevent unhandled EPIPE error events if the child exits while a JSON-RPC write is in flight.
+server.stdin.on("error", () => {});
 
 let exiting = false;
 let finished = false;
@@ -231,9 +156,41 @@ function shutdown(code: number): void {
   } catch {
     // ignore
   }
+  if (process.platform === "win32") {
+    const pid = server.pid;
+    const killTimer = setTimeout(() => {
+      if (pid && pid > 0) {
+        const hardFallback = setTimeout(done, 1_500);
+        hardFallback.unref();
+        execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
+          clearTimeout(hardFallback);
+          try {
+            server.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+          done();
+        });
+      } else {
+        try {
+          server.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        done();
+      }
+    }, 150);
+    killTimer.unref();
+    return;
+  }
+  try {
+    server.kill("SIGTERM");
+  } catch {
+    // ignore
+  }
   const killTimer = setTimeout(() => {
     try {
-      server.kill();
+      server.kill("SIGKILL");
     } catch {
       // ignore
     }
@@ -264,22 +221,54 @@ server.stderr.on("data", (chunk: Buffer) => {
 
 // ── JSON-RPC 2.0 client over stdio ───────────────────────────────────────────────
 let nextRpcId = 1;
-const pendingRpc = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+const pendingRpc = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout }>();
 
-function request(method: string, params?: Json): Promise<Json> {
+function safeWriteStdin(line: string): boolean {
+  if (!server.stdin.writable || server.stdin.destroyed) return false;
+  try {
+    server.stdin.write(line);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function request(method: string, params?: Json, timeoutMs = 0): Promise<Json> {
   const id = nextRpcId++;
   const payload = params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params };
-  server.stdin.write(`${JSON.stringify(payload)}\n`);
-  return new Promise((resolve, reject) => pendingRpc.set(id, { resolve: (v) => resolve(isObj(v) ? v : {}), reject }));
+  if (!safeWriteStdin(`${JSON.stringify(payload)}\n`)) {
+    return Promise.reject(new Error(`Antigravity ACP stdin closed before sending ${method}`));
+  }
+  return new Promise((resolve, reject) => {
+    let timer: NodeJS.Timeout | undefined;
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (!pendingRpc.delete(id)) return;
+        reject(new Error(`Antigravity ACP "${method}" timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      timer.unref();
+    }
+    pendingRpc.set(id, {
+      resolve: (v) => {
+        if (timer) clearTimeout(timer);
+        resolve(isObj(v) ? v : {});
+      },
+      reject: (e) => {
+        if (timer) clearTimeout(timer);
+        reject(e);
+      },
+      timer,
+    });
+  });
 }
 
 function notify(method: string, params?: Json): void {
   const payload = params === undefined ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", method, params };
-  server.stdin.write(`${JSON.stringify(payload)}\n`);
+  safeWriteStdin(`${JSON.stringify(payload)}\n`);
 }
 
 function respond(id: unknown, result: Json): void {
-  server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+  safeWriteStdin(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
 }
 
 // ── State tracking for tools, background tasks, subagents, questions & usage ─────
@@ -1032,7 +1021,7 @@ function onServerRequest(msg: Json): void {
     });
     return;
   }
-  server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unsupported method: ${method}` } })}\n`);
+  safeWriteStdin(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unsupported method: ${method}` } })}\n`);
 }
 
 function handleToolUpdate(upd: Json): void {
@@ -1427,11 +1416,15 @@ async function main(): Promise<void> {
     return;
   }
 
-  await request("initialize", {
-    protocolVersion: 1,
-    clientCapabilities: {},
-    clientInfo: { name: "memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" },
-  });
+  await request(
+    "initialize",
+    {
+      protocolVersion: 1,
+      clientCapabilities: {},
+      clientInfo: { name: "memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" },
+    },
+    STARTUP_RPC_TIMEOUT_MS,
+  );
 
   const meta = args.systemAppend
     ? { _meta: { antigravity: { systemPrompt: { append: args.systemAppend } } } }
@@ -1449,13 +1442,13 @@ async function main(): Promise<void> {
     parentTailer = new JsonlTailer(prePath, true);
     parentTailer.snapshotEof();
     try {
-      sessionRes = await request("session/resume", { sessionId: args.conversation, ...baseParams });
+      sessionRes = await request("session/resume", { sessionId: args.conversation, ...baseParams }, STARTUP_RPC_TIMEOUT_MS);
     } catch (resumeErr) {
       const msg = resumeErr instanceof Error ? resumeErr.message : String(resumeErr);
       if (/session\/load/i.test(msg)) {
         try {
           replayingHistory = true;
-          sessionRes = await request("session/load", { sessionId: args.conversation, ...baseParams });
+          sessionRes = await request("session/load", { sessionId: args.conversation, ...baseParams }, STARTUP_RPC_TIMEOUT_MS);
         } catch (loadErr) {
           replayingHistory = false;
           const lm = loadErr instanceof Error ? loadErr.message : String(loadErr);
@@ -1470,7 +1463,7 @@ async function main(): Promise<void> {
       }
     }
   } else {
-    sessionRes = await request("session/new", baseParams);
+    sessionRes = await request("session/new", baseParams, STARTUP_RPC_TIMEOUT_MS);
   }
 
   sessionId = str(sessionRes.sessionId) || args.conversation;
@@ -1504,7 +1497,7 @@ async function main(): Promise<void> {
   }
   if (resolved.modelId) {
     try {
-      await request("session/set_model", { sessionId, modelId: resolved.modelId });
+      await request("session/set_model", { sessionId, modelId: resolved.modelId }, STARTUP_RPC_TIMEOUT_MS);
       activeModel = resolved.modelId;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
@@ -1519,7 +1512,11 @@ async function main(): Promise<void> {
   if (resolved.applyEffortSeparately) {
     const eff = normalizeAcpEffort(args.effort);
     if (eff) {
-      await request("session/set_config_option", { sessionId, configId: "thought_level", value: eff }).catch(() => {});
+      await request(
+        "session/set_config_option",
+        { sessionId, configId: "thought_level", value: eff },
+        Math.min(STARTUP_RPC_TIMEOUT_MS, 15_000),
+      ).catch(() => {});
     }
   }
 

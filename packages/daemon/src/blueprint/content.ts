@@ -36,15 +36,17 @@ export { BLUEPRINT_FILE, BLUEPRINT_SCRIPT_VERSION, GENERATED_MARK };
 
 
 /** A high-level architectural data flow diagram in Mermaid format. */
-export function generateMermaidDiagram(subsystems: Subsystem[], _stack: TechStack, infra: string[] = [], pkgEdges: string[] = []): string {
+export function generateMermaidDiagram(subsystems: Subsystem[], stack: TechStack, infra: string[] = [], pkgEdges: string[] = []): string {
   const lines = ["```mermaid", "flowchart TD"];
 
   const hasWeb = subsystems.some((s) => s.name.includes("apps/web"));
   const hasDesktop = subsystems.some((s) => s.name.includes("apps/desktop"));
   const hasDaemon = subsystems.some((s) => s.name.includes("packages/daemon"));
   const hasMcp = subsystems.some((s) => s.name.includes("packages/mcp"));
-  const hasServer = subsystems.some((s) => s.name === "server" || s.name.includes("server/"));
+  const hasServer = subsystems.some((s) => s.name === "server" || s.name.includes("server/") || s.name === "packages/server");
   const hasEmb = subsystems.some((s) => s.name.includes("embedding"));
+  const isTsServer = subsystems.some((s) => s.name === "packages/server") || stack.frameworks.includes("Hono");
+  const hasCelery = stack.frameworks.includes("Celery") || (!isTsServer && stack.frameworks.includes("FastAPI"));
 
   if (!(hasWeb || hasDesktop || hasDaemon || hasMcp)) {
     // Dynamic layered architecture graph for general repositories using real roles, dependencies & infra
@@ -111,7 +113,14 @@ export function generateMermaidDiagram(subsystems: Subsystem[], _stack: TechStac
   if (hasServer || hasEmb) {
     lines.push('    subgraph CoreBackend["后端中枢与智能计算"]');
     if (hasServer) {
-      lines.push('        API["FastAPI 异步主服务 (REST / SSE / WS)"]', '        CELERY["Celery 异步 Worker (会话整理 / 梦境提炼 / 任务收割)"]');
+      if (isTsServer) {
+        lines.push('        API["@memento/server 主服务 (Hono / REST / SSE / WS / 内置调度)"]');
+      } else {
+        lines.push('        API["Backend 主服务 (REST / SSE / WS)"]');
+      }
+      if (hasCelery) {
+        lines.push('        WORKER["异步 Worker (会话整理 / 梦境提炼 / 任务收割)"]');
+      }
     }
     if (hasEmb) lines.push('        EMB["向量推理服务 (Embedding Pipeline)"]');
     lines.push("    end", "");
@@ -134,11 +143,18 @@ export function generateMermaidDiagram(subsystems: Subsystem[], _stack: TechStac
     lines.push(
       "    API -->|读写会话、实体、向量| PG",
       "    API -->|缓存会话字典、租约分发| REDIS",
-      "    CELERY -->|异步任务编排| REDIS",
-      "    CELERY -->|离线提炼、梦境知识归纳| PG",
     );
+    if (hasCelery) {
+      lines.push(
+        "    WORKER -->|异步任务编排| REDIS",
+        "    WORKER -->|离线提炼、梦境知识归纳| PG",
+      );
+    }
   }
-  if (hasServer && hasEmb) lines.push("    API -->|文本向量化| EMB", "    CELERY -->|离线图嵌入| EMB");
+  if (hasServer && hasEmb) {
+    lines.push("    API -->|文本向量化| EMB");
+    if (hasCelery) lines.push("    WORKER -->|离线图嵌入| EMB");
+  }
 
   lines.push("```");
   return lines.join("\n");
@@ -246,7 +262,7 @@ export function buildBlueprintContent(root: string): string {
   if (routes.length) {
     doc.push("### Registered API Routers & Endpoints", "");
     for (const r of routes) {
-      const rfile = r.file || `${r.name}.py`;
+      const rfile = r.file || `${r.name}.ts`;
       doc.push(`#### \`${r.prefix}\` (${rfile})`);
       if (r.endpoints.length) {
         doc.push("");
@@ -258,7 +274,7 @@ export function buildBlueprintContent(root: string): string {
   }
 
   if (models.length) {
-    doc.push("### Core Database Models (`models.py`)", "", models.map((m) => `\`${m}\``).join(", "), "");
+    doc.push("### Core Database Models", "", models.map((m) => `\`${m}\``).join(", "), "");
   }
 
   if (relations.length) {
@@ -277,7 +293,7 @@ export function buildBlueprintContent(root: string): string {
   if (services.length || schedules.length) {
     doc.push("## 5. Core Domain Services & Background Schedules", "");
     if (schedules.length) {
-      doc.push("### Scheduled Background Jobs (Celery Beat / Cron)", "", "| Job Name | Target Task | Schedule |", "| :--- | :--- | :--- |");
+      doc.push("### Scheduled Background Jobs (Cron / Scheduler)", "", "| Job Name | Target Task | Schedule |", "| :--- | :--- | :--- |");
       for (const sch of schedules) doc.push(`| \`${sch.name}\` | \`${sch.task}\` | \`${sch.schedule}\` |`);
       doc.push("");
     }

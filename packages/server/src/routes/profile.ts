@@ -518,7 +518,14 @@ profileRoutes.post("/simulate", async (c) => {
 // ---- Digital Twin Avatar ----
 profileRoutes.get("/avatar", async (c) => {
   const user = await currentUser(c);
-  const raw = user.avatarSettings && typeof user.avatarSettings === "object" ? { ...(user.avatarSettings as Record<string, unknown>) } : {};
+  const [avRow] = await c.var.deps.db
+    .select({ avatarUrl: users.avatarUrl, avatarSettings: users.avatarSettings })
+    .from(users)
+    .where(eq(users.id, user.id))
+    .limit(1);
+  const avatarUrl = avRow?.avatarUrl ?? null;
+  const avatarSettings = avRow?.avatarSettings ?? null;
+  const raw = avatarSettings && typeof avatarSettings === "object" ? { ...(avatarSettings as Record<string, unknown>) } : {};
   if (!Object.keys(raw).length) {
     return c.json({
       is_initialized: false,
@@ -526,14 +533,14 @@ profileRoutes.get("/avatar", async (c) => {
       style: "geek",
       preset_id: "geek_male",
       nickname: user.name || "极客孪生",
-      avatar_url: user.avatarUrl || "",
+      avatar_url: avatarUrl || "",
       custom_photo_url: "",
       theme_color: "#8B5CF6",
       outfit_color: "#6366F1",
       features: ["全栈极客", "黑框眼镜", "全息代码环"],
     });
   }
-  if (!raw.avatar_url && user.avatarUrl) raw.avatar_url = user.avatarUrl;
+  if (!raw.avatar_url && avatarUrl) raw.avatar_url = avatarUrl;
   return c.json(raw);
 });
 

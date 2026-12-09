@@ -8,7 +8,7 @@ export function triggerHaptic(
 ): void {
   if (typeof window === "undefined") return;
 
-  const fn = (window as unknown as { __memento_haptic?: (s: string) => void }).__memento_haptic;
+  const fn = window.__memento_haptic;
   if (typeof fn === "function") {
     try {
       fn(style);

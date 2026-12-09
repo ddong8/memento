@@ -39,13 +39,13 @@ describe("access tokens", () => {
 });
 
 describe("passwords", () => {
-  it("checks hashes Python's bcrypt wrote, and writes ones it can check", () => {
-    expect(verifyPassword("E2e-test-pass-123", PY_HASH)).toBe(true);
-    expect(verifyPassword("wrong", PY_HASH)).toBe(false);
-    expect(verifyPassword("x", "not-a-hash")).toBe(false);
-    const h = hashPassword("新密码-123");
+  it("checks hashes Python's bcrypt wrote, and writes ones it can check", async () => {
+    expect(await verifyPassword("E2e-test-pass-123", PY_HASH)).toBe(true);
+    expect(await verifyPassword("wrong", PY_HASH)).toBe(false);
+    expect(await verifyPassword("x", "not-a-hash")).toBe(false);
+    const h = await hashPassword("新密码-123");
     expect(h).toMatch(/^\$2[aby]\$12\$/);
-    expect(verifyPassword("新密码-123", h)).toBe(true);
+    expect(await verifyPassword("新密码-123", h)).toBe(true);
   });
 });
 

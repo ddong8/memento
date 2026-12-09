@@ -87,8 +87,8 @@ export async function testServerConnection(url: string): Promise<{ ok: boolean; 
   const clean = url.trim().replace(/\/+$/, "");
   const startTime = Date.now();
   try {
-    if (typeof window !== "undefined" && (window as unknown as { mementoDesktop?: { server?: { test: (u: string) => Promise<{ ok: boolean; latencyMs: number; status?: number; error?: string }> } } }).mementoDesktop?.server?.test) {
-      return await (window as unknown as { mementoDesktop: { server: { test: (u: string) => Promise<{ ok: boolean; latencyMs: number; status?: number; error?: string }> } } }).mementoDesktop.server.test(clean);
+    if (typeof window !== "undefined" && window.mementoDesktop?.server?.test) {
+      return await window.mementoDesktop.server.test(clean);
     }
     // A memento server answers /health with {"status":"ok"}; any other site, or one that is down, doesn't.
     const res = await fetch(`${clean}/health`, { signal: AbortSignal.timeout(5000) });

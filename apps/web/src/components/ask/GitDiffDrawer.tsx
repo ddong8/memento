@@ -336,6 +336,22 @@ export function GitDiffDrawer({
     return map;
   }, [comments]);
 
+  const commentsByAnchor = useMemo(() => {
+    const map = new Map<string, InlineDiffComment[]>();
+    for (const c of comments) {
+      const key = `${c.path}\0${c.side}\0${c.line}`;
+      const bucket = map.get(key);
+      if (bucket) bucket.push(c);
+      else map.set(key, [c]);
+    }
+    return map;
+  }, [comments]);
+
+  const activeFileSplitHunks = useMemo(() => {
+    if (diffLayout !== "split" || !activeFile) return null;
+    return activeFile.hunks.map((hunk) => buildSplitRows(hunk.lines));
+  }, [diffLayout, activeFile]);
+
   const isCheckpointScope = Boolean(
     baseRef && targetRef && baseRef.startsWith("refs/memento/checkpoints/"),
   );
@@ -1135,17 +1151,17 @@ export function GitDiffDrawer({
                               {hunk.header}
                             </div>
                             <div className="overflow-x-auto overscroll-x-contain">
-                              <div className="min-w-full w-max">
+                              <div className={diffLayout === "split" ? "min-w-full w-full md:w-max" : "min-w-full w-max"}>
                                 {(() => {
                                   const q = diffSearch.trim().toLowerCase();
                                   if (diffLayout === "split") {
-                                    const splitRows = buildSplitRows(hunk.lines);
+                                    const splitRows = activeFileSplitHunks?.[hIdx] ?? [];
                                     return splitRows.map((row, rIdx) => {
                                       const lMatch = Boolean(q && row.left?.content.toLowerCase().includes(q));
                                       const rMatch = Boolean(q && row.right?.content.toLowerCase().includes(q));
                                       if (q && !lMatch && !rMatch) return null;
                                       return (
-                                        <div key={rIdx} className="grid grid-cols-2 divide-x divide-[var(--aurora-border)]/50 min-w-[680px]">
+                                        <div key={rIdx} className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--aurora-border)]/50 md:min-w-[680px]">
                                           <div
                                             role={row.left ? "button" : undefined}
                                             tabIndex={row.left ? 0 : undefined}
@@ -1202,9 +1218,10 @@ export function GitDiffDrawer({
                                       draftAnchor.path === activeFile.path &&
                                       draftAnchor.line === anchorLine &&
                                       draftAnchor.side === side;
-                                    const lineComments = comments.filter(
-                                      (c) => c.path === activeFile.path && c.line === anchorLine && c.side === side,
-                                    );
+                                    const lineComments =
+                                      anchorLine != null
+                                        ? commentsByAnchor.get(`${activeFile.path}\0${side}\0${anchorLine}`) ?? []
+                                        : [];
                                     const rowBg = searchHit
                                       ? "rgba(250, 204, 21, 0.24)"
                                       : line.type === "add"

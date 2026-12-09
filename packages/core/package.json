@@ -16,14 +16,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
-    "gen:api": "node scripts/gen-api.mjs"
-  },
-  "dependencies": {
-    "openapi-fetch": "^0.14.0"
+    "lint": "eslint --max-warnings 0",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "openapi-typescript": "^7.9.1",
     "typescript": "^5.9.0",
     "vitest": "^3.2.4"
   }

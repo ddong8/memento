@@ -1,5 +1,5 @@
 // Autonomous Background Missions (server/server/services/mission_service.py).
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 
@@ -8,6 +8,7 @@ import type { Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
 import { agentMissions, deviceTasks, machines, users } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
+import { asObj as asPlainObj, safeEqual } from "../utils/common";
 import { callPlainChat } from "./ai-provider";
 import { claudeEntrypoint } from "./claude-session";
 import { cluster } from "./cluster";
@@ -29,12 +30,6 @@ const AGENT_OUTPUT_PREVIEW = 3000;
 const SHELL_OUTPUT_PREVIEW = 500;
 const ACTIONS = new Set(["finish", "wait", "exec_shell", "run_agent"]);
 const OPEN_TASK_STATUSES = new Set(["queued", "running", "still_running"]);
-
-function safeEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ba.length === bb.length && timingSafeEqual(ba, bb);
-}
 
 function missionsUrl(deps: Deps): string {
   const path = "/profile?tab=proactive";
@@ -60,7 +55,7 @@ function waitUntilMs(ctx: Record<string, unknown>): number | null {
 }
 
 function asObj(v: unknown): Record<string, unknown> {
-  return v && typeof v === "object" && !Array.isArray(v) ? { ...(v as Record<string, unknown>) } : {};
+  return { ...asPlainObj(v) };
 }
 
 function asSteps(v: unknown): Record<string, unknown>[] {

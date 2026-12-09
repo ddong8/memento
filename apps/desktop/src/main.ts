@@ -1,14 +1,10 @@
 import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, MenuItem, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, shell, Tray, utilityProcess } from "electron";
 import { autoUpdater } from "electron-updater";
-import { execFile, execFileSync, spawn } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir, release as osRelease } from "node:os";
 import { join, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { fileURLToPath } from "node:url";
 
 // Lock application display name across macOS menu bar, dock and notification center
 app.name = "Memento";
@@ -25,8 +21,11 @@ const defaultServerUrl = (): string => managedPolicy().serverUrl || DEFAULT_SERV
 
 import { DaemonHost, type DaemonMode } from "./daemon-host";
 import { migrateServerData, type EmbeddedProcessHandle } from "./embedded-server";
+import { ACTIVE_APP_SAMPLE_MS, ACTIVE_APP_SAMPLE_SEC, disposeFrontmostAppWatcher, getFrontmostAppName } from "./frontmost-app";
 import { LocalServer } from "./local-server";
+import { dispatchPlatformNotificationFallback, fetchTextWithLimits, nodeReadableToWebStream } from "./media-and-notify";
 import { MobileConnectManager, type MobileConnectUpdate } from "./mobile-connect";
+import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type DownloadedUpdateInfo } from "./updater";
 import {
   createNotificationDeduper,
   describeServerConfigSource,
@@ -36,7 +35,6 @@ import {
   isBundledStaticPage,
   isSameLocalOrigin,
   mediaRemoteUrl,
-  normalizeDesktopAppName,
   normalizeMenuItems,
   parseByteRange,
   parseMementoMediaFilePath,
@@ -663,28 +661,12 @@ function showNotification(title: string, body: string, targetUrl?: string): void
     }
   }
 
-  if (process.platform === "darwin") {
-    try {
-      const { exec } = require("node:child_process");
-      const cleanTitle = (title || "Memento · AI 执事").replace(/["\\]/g, "");
-      const cleanBody = (body || "").replace(/["\\]/g, "");
-      exec(`osascript -e 'display notification "${cleanBody}" with title "${cleanTitle}" sound name "default"'`);
-    } catch {
-      // ignore
-    }
-  } else if (process.platform === "linux") {
-    try {
-      const { exec } = require("node:child_process");
-      const cleanTitle = (title || "Memento · AI 执事").replace(/["\\]/g, "");
-      const cleanBody = (body || "").replace(/["\\]/g, "");
-      exec(`notify-send "${cleanTitle}" "${cleanBody}"`);
-    } catch {
-      // ignore
-    }
-  }
+  dispatchPlatformNotificationFallback(process.platform, title, body);
 }
 
 let notifyPollTimer: NodeJS.Timeout | null = null;
+let notifyStreamAbort: AbortController | null = null;
+let notifyStreamStopped = false;
 const notifyStartedAt = new Date().toISOString();
 let lastSeenNotifyTime = notifyStartedAt;
 const notifiedDesktopIds = new Set<string>();
@@ -698,6 +680,30 @@ interface FeedItem {
   body: string;
   url?: string;
   created_at: string;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function stopNotificationStream(): void {
+  notifyStreamStopped = true;
+  if (notifyStreamAbort) {
+    notifyStreamAbort.abort();
+    notifyStreamAbort = null;
+  }
 }
 
 function showFeedItem(item: FeedItem): boolean {
@@ -715,19 +721,25 @@ function showFeedItem(item: FeedItem): boolean {
 }
 
 async function startNotificationStream(onUp: () => void): Promise<void> {
+  notifyStreamStopped = false;
+  const lifecycleCtrl = new AbortController();
+  notifyStreamAbort = lifecycleCtrl;
   let delay = 2_000;
-  for (;;) {
+  while (!notifyStreamStopped && !lifecycleCtrl.signal.aborted && !quitting) {
     const jwt = await webToken();
     if (!jwt) {
-      await new Promise((r) => setTimeout(r, 30_000));
+      await sleepAbortable(30_000, lifecycleCtrl.signal);
       continue;
     }
     const ctrl = new AbortController();
+    const onLifecycleAbort = () => ctrl.abort();
+    lifecycleCtrl.signal.addEventListener("abort", onLifecycleAbort, { once: true });
     // The server sends a keepalive every 30 s: 75 s of silence means the connection is gone
     let watchdog: NodeJS.Timeout | null = null;
     const arm = () => {
       if (watchdog) clearTimeout(watchdog);
       watchdog = setTimeout(() => ctrl.abort(), 75_000);
+      watchdog.unref?.();
     };
     try {
       arm();
@@ -742,15 +754,15 @@ async function startNotificationStream(onUp: () => void): Promise<void> {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
-      for (;;) {
+      while (!notifyStreamStopped && !ctrl.signal.aborted) {
         const { value, done } = await reader.read();
         if (done) break;
         arm();
         buf += decoder.decode(value, { stream: true });
-        let sep: number;
-        while ((sep = buf.indexOf("\n\n")) !== -1) {
-          const block = buf.slice(0, sep);
-          buf = buf.slice(sep + 2);
+        let sepIdx: number;
+        while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
+          const block = buf.slice(0, sepIdx);
+          buf = buf.slice(sepIdx + 2);
           const data = block
             .split("\n")
             .filter((l) => l.startsWith("data:"))
@@ -768,11 +780,13 @@ async function startNotificationStream(onUp: () => void): Promise<void> {
     } catch {
       // dropped or refused: retried below
     } finally {
+      lifecycleCtrl.signal.removeEventListener("abort", onLifecycleAbort);
       if (watchdog) clearTimeout(watchdog);
       notifyLive = false;
     }
+    if (notifyStreamStopped || lifecycleCtrl.signal.aborted || quitting) break;
     delay = Math.min(delay * 2, 60_000);
-    await new Promise((r) => setTimeout(r, delay));
+    await sleepAbortable(delay, lifecycleCtrl.signal);
   }
 }
 
@@ -782,11 +796,13 @@ async function startNotificationFeedPoller(): Promise<void> {
   let currentDelay = 10_000;
 
   const scheduleNext = (delay: number) => {
+    if (quitting || notifyStreamStopped) return;
     if (notifyPollTimer) clearTimeout(notifyPollTimer);
     notifyPollTimer = setTimeout(() => void poll(), delay);
   };
 
   const poll = async () => {
+    if (quitting || notifyStreamStopped) return;
     let hasNewItems = false;
     try {
       const jwt = await webToken();
@@ -841,80 +857,6 @@ let appTrackerTimer: NodeJS.Timeout | null = null;
 let appSyncTimer: NodeJS.Timeout | null = null;
 // Store app seconds: { [dateStr: string]: { [appName: string]: number } }
 const appUsageSecondsByDay: Record<string, Record<string, number>> = {};
-
-async function getFrontmostAppName(): Promise<string | null> {
-  if (process.platform === "darwin") {
-    try {
-      const script = `tell application "System Events"
-        set f to first application process whose frontmost is true
-        return (name of f) & ":::" & (bundle identifier of f)
-      end tell`;
-      const { stdout } = await execFileAsync("osascript", ["-e", script], { timeout: 3000 });
-      const trimmed = (stdout || "").trim();
-      if (!trimmed) return null;
-      const [rawName, bundleId] = trimmed.split(":::");
-      let name = (rawName || "").trim();
-      if (bundleId === "com.google.antigravity" || name === "Antigravity") name = "Antigravity";
-      else if (bundleId?.includes("workbuddy") || name.toLowerCase().includes("workbuddy")) name = "WorkBuddy";
-      else if (bundleId === "com.microsoft.VSCode" || name === "Code") name = "VS Code";
-      else if (bundleId === "com.google.Chrome") name = "Google Chrome";
-      else if (bundleId === "com.tencent.xinWeChat") name = "微信";
-      else if (bundleId === "com.apple.Terminal") name = "Terminal";
-      else if (bundleId === "com.googlecode.iterm2") name = "iTerm2";
-      else if (bundleId === "com.electron.memento" || bundleId === "com.ihasy.memento.desktop") name = "Memento";
-      else if (bundleId === "com.apple.Safari") name = "Safari";
-      else if (bundleId === "com.todesktop.230313mzl4w4u92" || name.toLowerCase().includes("cursor")) name = "Cursor";
-      else if (bundleId === "com.electron.lark" || bundleId === "com.bytedance.feishu") name = "飞书";
-
-      const res = normalizeDesktopAppName(name);
-      return res || null;
-    } catch {
-      return null;
-    }
-  } else if (process.platform === "win32") {
-    try {
-      const ps = `Add-Type @"
-        using System;
-        using System.Runtime.InteropServices;
-        public class Win32 {
-          [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-        }
-"@
-      $hwnd = [Win32]::GetForegroundWindow()
-      $pid = 0
-      [Win32]::GetWindowThreadProcessId($hwnd, [ref]$pid)
-      (Get-Process -Id $pid).ProcessName`;
-      const { stdout } = await execFileAsync("powershell", ["-NoProfile", "-Command", ps], { timeout: 3000 });
-      const raw = (stdout || "").trim();
-      return raw ? normalizeDesktopAppName(raw) || null : null;
-    } catch {
-      return null;
-    }
-  } else if (process.platform === "linux") {
-    try {
-      // 1. Try X11 / XWayland active window via xprop
-      const script = `
-        win_id=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | awk -F'# ' '{print $2}')
-        if [ -n "$win_id" ] && [ "$win_id" != "0x0" ]; then
-          xprop -id "$win_id" WM_CLASS 2>/dev/null | awk -F'"' '{print $(NF-1)}'
-        fi
-      `;
-      const { stdout } = await execFileAsync("sh", ["-c", script], { timeout: 2000 });
-      const raw = (stdout || "").trim();
-      if (raw) {
-        return normalizeDesktopAppName(raw) || null;
-      }
-      // 2. Fallback to xdotool
-      const { stdout: xdoOut } = await execFileAsync("xdotool", ["getwindowfocus", "getwindowname"], { timeout: 1500 });
-      const xdoRaw = (xdoOut || "").trim();
-      return xdoRaw ? normalizeDesktopAppName(xdoRaw) || null : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
 
 // What went up last for each day, and when. It went up every minute, the same again while the
 // computer sat idle: 3,153 requests on 2026-10-28. Now it goes when it changed, at most every 5
@@ -994,13 +936,13 @@ function startActiveAppTracker(): void {
       if (!appUsageSecondsByDay[today]) {
         appUsageSecondsByDay[today] = {};
       }
-      appUsageSecondsByDay[today][appName] = (appUsageSecondsByDay[today][appName] || 0) + 5;
+      appUsageSecondsByDay[today][appName] = (appUsageSecondsByDay[today][appName] || 0) + ACTIVE_APP_SAMPLE_SEC;
     } catch {
       // ignore
     }
   };
 
-  appTrackerTimer = setInterval(() => void tick(), 5000);
+  appTrackerTimer = setInterval(() => void tick(), ACTIVE_APP_SAMPLE_MS);
   appSyncTimer = setInterval(() => void syncAppUsageToServer(), 60000);
 
   try {
@@ -1186,6 +1128,7 @@ function setupAppMenu(): void {
 }
 
 function getOpenAtLogin(): boolean {
+  if (process.platform === "linux") return false;
   if (process.platform === "win32") {
     return app.getLoginItemSettings({
       path: process.execPath,
@@ -1196,6 +1139,7 @@ function getOpenAtLogin(): boolean {
 }
 
 function setOpenAtLogin(open: boolean): boolean {
+  if (process.platform === "linux") return false;
   app.setLoginItemSettings({
     openAtLogin: open,
     path: process.execPath,
@@ -1237,6 +1181,10 @@ async function captureDesktopSnapshotAndAttach(): Promise<{ ok: boolean; title?:
 function refreshTray(): void {
   if (!tray) return;
   const openAtLogin = getOpenAtLogin();
+  const localUrl = localServer.url();
+  const onLocal = isSameLocalOrigin(config?.serverUrl, localUrl);
+  const embeddedAvailable = localServer.embedded.isAvailable();
+  const managedLocked = Boolean(managedPolicy().serverUrl);
   tray.setToolTip(`Memento · AI 执事 · ${modeLabel(daemon.mode)}`);
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -1273,10 +1221,10 @@ function refreshTray(): void {
       },
       { type: "separator" },
       {
-        label: isSameLocalOrigin(config?.serverUrl, localServer.url()) ? "当前：单机模式（本机）" : "当前：服务端模式",
+        label: onLocal ? "当前：单机模式（本机）" : "当前：服务端模式",
         enabled: false,
       },
-      ...(isSameLocalOrigin(config?.serverUrl, localServer.url())
+      ...(onLocal
         ? [
             {
               label: "连接手机 App（扫码直连 / 远程）...",
@@ -1289,7 +1237,7 @@ function refreshTray(): void {
             },
           ]
         : []),
-      ...(localServer.embedded.isAvailable() && !isSameLocalOrigin(config?.serverUrl, localServer.url()) && !managedPolicy().serverUrl
+      ...(embeddedAvailable && !onLocal && !managedLocked
         ? [
             {
               label: "切换到单机模式（本机运行）",
@@ -1309,14 +1257,18 @@ function refreshTray(): void {
           }
         },
       },
-      {
-        label: "开机自动启动",
-        type: "checkbox",
-        checked: openAtLogin,
-        click: (item) => {
-          setOpenAtLogin(item.checked);
-        },
-      },
+      ...(process.platform !== "linux"
+        ? [
+            {
+              label: "开机自动启动",
+              type: "checkbox" as const,
+              checked: openAtLogin,
+              click: (item: Electron.MenuItem) => {
+                setOpenAtLogin(item.checked);
+              },
+            },
+          ]
+        : []),
       ...(pendingUpdate
         ? [{ label: `立即重启并更新到 ${pendingUpdate.version}`, click: () => void pendingUpdate?.install() }]
         : []),
@@ -1355,121 +1307,43 @@ function createTray(): void {
   refreshTray();
 }
 
+const MAC_DEVELOPER_ID_AUTHORITY = "Authority=Developer ID Application";
+let updateController: DesktopUpdateController | null = null;
+let shuttingDownServices = false;
+
+async function shutdownBackgroundServices(): Promise<void> {
+  if (shuttingDownServices) return;
+  shuttingDownServices = true;
+  stopNotificationStream();
+  disposeFrontmostAppWatcher();
+  const tasks: Promise<unknown>[] = [mobileConnect.stop().catch(() => {})];
+  if (daemon.mode === "running" || daemon.mode === "starting") {
+    tasks.push(daemon.stop().catch(() => {}));
+  }
+  if (localServer.embedded.isAvailable()) {
+    tasks.push(localServer.embedded.stop().catch(() => {}));
+  }
+  await Promise.allSettled(tasks);
+}
+
 async function checkForUpdates(manual: boolean): Promise<void> {
-  if (!app.isPackaged) return;
-  try {
-    const baseUrl = (config?.serverUrl || defaultServerUrl()).replace(/\/+$/, "");
-    autoUpdater.setFeedURL({
-      provider: "generic",
-      url: `${baseUrl}/api/system/update`,
-    });
-    manualUpdateCheck = manual;
-    const result = await autoUpdater.checkForUpdates();
-    if (manual && !result?.isUpdateAvailable) {
-      void dialog.showMessageBox({ message: "已是最新版本", detail: `Memento ${app.getVersion()}` });
-    }
-  } catch (e) {
-    if (manual) void dialog.showMessageBox({ type: "warning", message: "检查更新失败", detail: e instanceof Error ? e.message : String(e) });
-  }
+  if (!updateController) return;
+  await updateController.checkForUpdates(manual);
 }
 
-async function installMacUpdate(info: any): Promise<void> {
-  const downloadedZip = info?.downloadedFile || join(app.getPath("home"), "Library/Caches/@mementodesktop-updater/update.zip");
-  if (!existsSync(downloadedZip)) {
-    autoUpdater.quitAndInstall();
-    return;
-  }
-
-  // Target app bundle path, e.g. /Applications/Memento.app
-  const targetApp = process.execPath.replace(/\/Contents\/MacOS\/[^/]+$/, "");
-
-  // Extract update.zip to a temporary directory
-  const tempExtractDir = join(app.getPath("temp"), `memento-update-${Date.now()}`);
-  mkdirSync(tempExtractDir, { recursive: true });
-
-  try {
-    execFileSync("unzip", ["-q", downloadedZip, "-d", tempExtractDir]);
-
-    let srcApp = join(tempExtractDir, "Memento.app");
-    if (!existsSync(srcApp)) {
-      const entries = readdirSync(tempExtractDir);
-      const appEntry = entries.find((e) => e.endsWith(".app"));
-      if (appEntry) srcApp = join(tempExtractDir, appEntry);
-    }
-
-    if (!existsSync(srcApp)) {
-      throw new Error(`Extracted update does not contain .app bundle: ${tempExtractDir}`);
-    }
-
-    const shPath = join(tempExtractDir, "updater.sh");
-    const shContent = `#!/bin/sh
-TARGET_PID="$1"
-SRC_APP="$2"
-TARGET_APP="$3"
-TEMP_DIR="$4"
-
-COUNT=0
-while kill -0 "$TARGET_PID" 2>/dev/null; do
-    sleep 0.5
-    COUNT=$((COUNT + 1))
-    if [ "$COUNT" -ge 20 ]; then
-        kill -9 "$TARGET_PID" 2>/dev/null
-        break
-    fi
-done
-sleep 1
-
-if [ -n "$SRC_APP" ] && [ -d "$SRC_APP" ] && [ -n "$TARGET_APP" ]; then
-    PARENT_DIR=$(dirname "$TARGET_APP")
-    if [ ! -w "$PARENT_DIR" ] || ( [ -e "$TARGET_APP" ] && [ ! -w "$TARGET_APP" ] ); then
-        # 增加 45 秒超时防护，避免提权弹窗被第三方安全软件拦截时挂起
-        osascript -e "do shell script \\"rm -rf \\\\\\"$TARGET_APP\\\\\\" && cp -R \\\\\\"$SRC_APP\\\\\\" \\\\\\"$TARGET_APP\\\\\\" && xattr -cr \\\\\\"$TARGET_APP\\\\\\"\\" with administrator privileges" 2>/dev/null &
-        OSA_PID=$!
-        WAIT_COUNT=0
-        while kill -0 "$OSA_PID" 2>/dev/null; do
-            sleep 1
-            WAIT_COUNT=$((WAIT_COUNT + 1))
-            if [ "$WAIT_COUNT" -ge 45 ]; then
-                kill -9 "$OSA_PID" 2>/dev/null
-                break
-            fi
-        done
-    else
-        rm -rf "$TARGET_APP"
-        cp -R "$SRC_APP" "$TARGET_APP"
-        xattr -cr "$TARGET_APP" 2>/dev/null || true
-    fi
-    # An ad-hoc build gets its stable designated requirement back; one signed with a Developer ID keeps that signature
-    if ! codesign -dv "$TARGET_APP" 2>&1 | grep -q "Authority=Developer ID Application"; then
-        codesign --force --deep -s - -r='designated => identifier "com.ihasy.memento.desktop"' "$TARGET_APP" 2>/dev/null || true
-    fi
-fi
-
-if [ -n "$TEMP_DIR" ] && [ -d "$TEMP_DIR" ]; then
-    rm -rf "$TEMP_DIR"
-fi
-
-open "$TARGET_APP" || open -n "$TARGET_APP"
-rm -f "$0"
-`;
-    writeFileSync(shPath, shContent, { mode: 0o755 });
-
-    const child = spawn("/bin/sh", [shPath, process.pid.toString(), srcApp, targetApp, tempExtractDir], {
-      detached: true,
-      stdio: "ignore",
-    });
-    child.unref();
-
-    app.exit(0);
-  } catch (err) {
-    console.error("Failed to perform in-place Mac update, falling back to quitAndInstall:", err);
-    autoUpdater.quitAndInstall();
-  }
+async function installMacUpdate(info: DownloadedUpdateInfo): Promise<void> {
+  await performMacUpdateInstall(info, {
+    homeDir: app.getPath("home"),
+    tempDir: app.getPath("temp"),
+    execPath: process.execPath,
+    pid: process.pid,
+    developerIdAuthority: MAC_DEVELOPER_ID_AUTHORITY,
+    prepareForExit: shutdownBackgroundServices,
+    quitAndInstallFallback: () => autoUpdater.quitAndInstall(),
+    exitProcess: (code) => app.exit(code),
+  });
 }
 
-let updateWhenIdleTimer: NodeJS.Timeout | null = null;
-/** The check under way was asked for from the menu (dialogs) rather than the hourly one (silent). */
-let manualUpdateCheck = false;
 /** An update downloaded and waiting: the tray offers to restart into it; installs on its own when idle. */
 let pendingUpdate: { version: string; install: () => Promise<void> } | null = null;
 /** Installed by itself only when nothing runs and nobody is at the computer for this long. */
@@ -1486,175 +1360,38 @@ async function runningAgentTasks(): Promise<number> {
 }
 
 function setupUpdater(): void {
-  // 解耦 autoDownload，将轻量版本比对与大文件下载分离，避免网络下载阻塞导致检查更新弹窗报错
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = false;
-  let downloadedInfo: any = null;
-  let lastPromptedVersion: string | null = null;
-  let downloadingVersion: string | null = null;
-
-  let downloadAsked = false;
-  autoUpdater.on("update-available", async (info) => {
-    if (downloadingVersion === info.version || downloadedInfo?.version === info.version) {
-      return;
-    }
-    // The hourly check downloads quietly: a dialog for every release meant devices that always have a task
-    // running stayed versions behind (2026-12-03: two Macs on 1.0.175 with 1.0.179 out)
-    if (!manualUpdateCheck) {
-      downloadingVersion = info.version;
-      downloadAsked = false;
-      void autoUpdater.downloadUpdate().catch((err) => {
-        downloadingVersion = null;
-        console.warn("Background update download failed; the next check tries again:", err);
-      });
-      return;
-    }
-    downloadAsked = true;
-    const releaseNotesText = typeof info.releaseNotes === "string" 
-      ? info.releaseNotes 
-      : Array.isArray(info.releaseNotes) 
-      ? info.releaseNotes.map((n: any) => n?.note || "").filter(Boolean).join("\n") 
-      : "";
-    const detailMsg = releaseNotesText ? `${releaseNotesText}\n\n是否立即开始下载更新？` : "点击立即下载以获取最新功能与稳定性修复。";
-    
-    const { response } = await dialog.showMessageBox({
-      type: "info",
-      buttons: ["立即下载", "稍后提醒"],
-      defaultId: 0,
-      cancelId: 1,
-      message: `发现新版本 Memento ${info.version}`,
-      detail: detailMsg,
-    });
-    if (response === 0) {
-      downloadingVersion = info.version;
-      showNotification("开始下载更新", `正在下载 Memento ${info.version}...`);
-      void autoUpdater.downloadUpdate().catch(async (err) => {
-        downloadingVersion = null;
-        if (win && !win.isDestroyed()) {
-          win.setProgressBar(-1);
-        }
-        refreshTray();
-        const { response: errResp } = await dialog.showMessageBox({
-          type: "warning",
-          buttons: ["在浏览器中下载", "稍后重试"],
-          defaultId: 0,
-          cancelId: 1,
-          message: "更新包下载未完成",
-          detail: `下载遇到网络阻断或超时：${err instanceof Error ? err.message : String(err)}\n建议直接通过官网下载完整安装包。`,
-        });
-        if (errResp === 0) {
-          const baseUrl = (config?.serverUrl || defaultServerUrl()).replace(/\/+$/, "");
-          void shell.openExternal(`${baseUrl}/download`);
-        }
-      });
-    }
-  });
-
-  autoUpdater.on("download-progress", (progress) => {
-    if (win && !win.isDestroyed()) {
-      win.setProgressBar(Math.max(0, Math.min(1, (progress.percent || 0) / 100)));
-    }
-    if (tray) {
-      tray.setToolTip(`Memento - 正在下载更新 ${Math.round(progress.percent || 0)}%`);
-    }
-  });
-
-  autoUpdater.on("error", (err) => {
-    console.error("autoUpdater error:", err);
-    downloadingVersion = null;
-    if (win && !win.isDestroyed()) {
-      win.setProgressBar(-1);
-    }
-    refreshTray();
-  });
-
-  autoUpdater.on("update-downloaded", async (info) => {
-    downloadedInfo = info;
-    downloadingVersion = null;
-    if (win && !win.isDestroyed()) {
-      win.setProgressBar(-1);
-    }
-    refreshTray();
-    if (lastPromptedVersion === info.version) {
-      return;
-    }
-    lastPromptedVersion = info.version;
-    const install = async () => {
+  updateController = new DesktopUpdateController({
+    platform: process.platform,
+    isPackaged: () => app.isPackaged,
+    getVersion: () => app.getVersion(),
+    getServerUrl: () => config?.serverUrl,
+    getOfficialServerUrl: () => defaultServerUrl(),
+    autoUpdater,
+    showMessageBox: (opts) => dialog.showMessageBox(opts),
+    showNotification: (title, body) => showNotification(title, body),
+    openExternal: (url) => shell.openExternal(url),
+    setProgressBar: (progress) => {
+      if (win && !win.isDestroyed()) win.setProgressBar(progress);
+    },
+    setTrayTooltip: (text) => {
+      if (tray) tray.setToolTip(text);
+    },
+    refreshTray: () => refreshTray(),
+    runningAgentTasks: () => runningAgentTasks(),
+    getSystemIdleTime: () => (typeof powerMonitor?.getSystemIdleTime === "function" ? powerMonitor.getSystemIdleTime() : 0),
+    isWindowFocused: () => Boolean(win && !win.isDestroyed() && win.isFocused()),
+    idleInstallSeconds: IDLE_INSTALL_SECONDS,
+    isQuitting: () => quitting,
+    markQuitting: () => {
       quitting = true;
-      if (process.platform === "darwin") {
-        await installMacUpdate(info);
-      } else {
-        // Silent installer, and start again after it
-        autoUpdater.quitAndInstall(true, true);
-      }
-    };
-    pendingUpdate = { version: String(info.version), install };
-    refreshTray();
-    if (!downloadAsked) {
-      // Downloaded by itself: installs when no agent runs and nobody is at the computer, or from the tray now
-      showNotification(`Memento ${info.version} 已下载`, "会在没有任务运行、电脑空闲时自动安装；也可以在托盘菜单里立即重启更新。");
-      if (updateWhenIdleTimer) clearInterval(updateWhenIdleTimer);
-      updateWhenIdleTimer = setInterval(() => {
-        if (quitting) return;
-        const idle = typeof powerMonitor?.getSystemIdleTime === "function" ? powerMonitor.getSystemIdleTime() : 0;
-        const focused = Boolean(win && !win.isDestroyed() && win.isFocused());
-        if (idle < IDLE_INSTALL_SECONDS || focused) return;
-        void runningAgentTasks().then((n) => {
-          if (n !== 0 || quitting) return;
-          if (updateWhenIdleTimer) clearInterval(updateWhenIdleTimer);
-          updateWhenIdleTimer = null;
-          void install();
-        });
-      }, 60_000);
-      return;
-    }
-    // Restarting ends the daemon, and with it the pipe of every agent running on this device: the agent goes
-    // on orphaned, and its reply stops reaching the conversation (11-14: a Claude Code run cut off this way).
-    // So with agents running, the restart waits for them by default.
-    const running = await runningAgentTasks();
-    if (running === 0) {
-      const { response } = await dialog.showMessageBox({
-        type: "info",
-        buttons: ["现在重启", "稍后"],
-        defaultId: 0,
-        message: `Memento ${info.version} 已下载`,
-        detail: "重启后生效；也可以稍后退出时自动安装。",
-      });
-      if (response === 0) await install();
-      return;
-    }
-    const { response } = await dialog.showMessageBox({
-      type: "info",
-      buttons: ["任务结束后重启", "立即重启", "稍后"],
-      defaultId: 0,
-      cancelId: 2,
-      message: `Memento ${info.version} 已下载`,
-      detail: `本机还有 ${running} 个智能体任务在运行，现在重启会中断它们的回复。选“任务结束后重启”会在它们都结束后自动重启到新版本。`,
-    });
-    if (response === 1) await install();
-    else if (response === 0) {
-      showNotification("任务结束后自动更新", `还有 ${running} 个任务在运行，结束后重启到 Memento ${info.version}`);
-      if (updateWhenIdleTimer) clearInterval(updateWhenIdleTimer);
-      updateWhenIdleTimer = setInterval(() => {
-        void runningAgentTasks().then((n) => {
-          if (n !== 0 || quitting) return;
-          if (updateWhenIdleTimer) clearInterval(updateWhenIdleTimer);
-          updateWhenIdleTimer = null;
-          void install();
-        });
-      }, 15_000);
-    }
+    },
+    prepareForExit: () => shutdownBackgroundServices(),
+    installMac: (info) => installMacUpdate(info),
+    onPendingUpdateChange: (next) => {
+      pendingUpdate = next;
+    },
   });
-
-  app.on("before-quit", () => {
-    if (downloadedInfo && process.platform === "darwin" && !quitting) {
-      quitting = true;
-      void installMacUpdate(downloadedInfo);
-    }
-  });
-
-  void checkForUpdates(false);
-  setInterval(() => void checkForUpdates(false), UPDATE_CHECK_MS);
+  updateController.init(UPDATE_CHECK_MS);
 }
 
 /** Files that run when opened with their default app (scripts, installers, app bundles, shortcuts). */
@@ -2136,29 +1873,15 @@ function setupIpc(): void {
       }
       const content = await readFile(clean, "utf-8");
       return { content };
-    } catch (err: any) {
-      return { error: err?.message || String(err) };
+    } catch (err: unknown) {
+      return { error: err instanceof Error ? err.message : String(err) };
     }
   });
   handle("net:fetch-text", async (_e, targetUrl: unknown) => {
-    if (typeof targetUrl !== "string" || !/^https?:\/\//i.test(targetUrl)) {
+    if (typeof targetUrl !== "string") {
       return { error: "Invalid URL" };
     }
-    try {
-      const res = await net.fetch(targetUrl, {
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-          "Accept": "text/markdown, text/plain, text/html, */*",
-        },
-      });
-      if (!res.ok) {
-        return { error: `HTTP ${res.status}` };
-      }
-      const content = await res.text();
-      return { content };
-    } catch (err: any) {
-      return { error: err?.message || String(err) };
-    }
+    return fetchTextWithLimits(targetUrl, (url, init) => net.fetch(url, init));
   });
 
   const forward = (channel: string) => (payload: unknown) => {
@@ -2215,18 +1938,23 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => showWindow());
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
+    if (updateController?.handleBeforeQuit(() => event.preventDefault())) {
+      return;
+    }
     quitting = true;
   });
-  let shuttingDownEmbedded = false;
   app.on("will-quit", (event) => {
     try {
       globalShortcut.unregisterAll();
     } catch {}
     if (notifyPollTimer) {
-      clearInterval(notifyPollTimer);
+      clearTimeout(notifyPollTimer);
       notifyPollTimer = null;
     }
+    stopNotificationStream();
+    updateController?.dispose();
+    disposeFrontmostAppWatcher();
     if (appTrackerTimer) {
       clearInterval(appTrackerTimer);
       appTrackerTimer = null;
@@ -2237,15 +1965,11 @@ if (!app.requestSingleInstanceLock()) {
     }
     void syncAppUsageToServer(true);
     const needDaemonStop = daemon.mode === "running" || daemon.mode === "starting";
-    const needEmbeddedStop = !shuttingDownEmbedded && localServer.embedded.isAvailable();
-    if (needDaemonStop || needEmbeddedStop) {
+    const needEmbeddedStop = localServer.embedded.isAvailable();
+    if (!shuttingDownServices && (needDaemonStop || needEmbeddedStop)) {
       event.preventDefault();
-      shuttingDownEmbedded = true;
-      const tasks: Promise<unknown>[] = [mobileConnect.stop().catch(() => {})];
-      if (needDaemonStop) tasks.push(daemon.stop().catch(() => {}));
-      if (needEmbeddedStop) tasks.push(localServer.embedded.stop().catch(() => {}));
-      void Promise.allSettled(tasks).finally(() => app.exit(0));
-    } else {
+      void runWithTimeout(() => shutdownBackgroundServices(), 10_000).finally(() => app.exit(0));
+    } else if (!shuttingDownServices) {
       void mobileConnect.stop().catch(() => {});
     }
   });
@@ -2312,16 +2036,7 @@ if (!app.requestSingleInstanceLock()) {
           const { start, end } = range;
           const chunkSize = end - start + 1;
           const stream = createReadStream(filePath, { start, end });
-          const webStream = new ReadableStream({
-            start(controller) {
-              stream.on("data", (chunk) => controller.enqueue(chunk));
-              stream.on("end", () => controller.close());
-              stream.on("error", (err) => controller.error(err));
-            },
-            cancel() {
-              stream.destroy();
-            },
-          });
+          const webStream = nodeReadableToWebStream(stream);
 
           return new Response(webStream, {
             status: 206,
@@ -2340,16 +2055,7 @@ if (!app.requestSingleInstanceLock()) {
 
         // Full file streaming
         const stream = createReadStream(filePath);
-        const webStream = new ReadableStream({
-          start(controller) {
-            stream.on("data", (chunk) => controller.enqueue(chunk));
-            stream.on("end", () => controller.close());
-            stream.on("error", (err) => controller.error(err));
-          },
-          cancel() {
-            stream.destroy();
-          },
-        });
+        const webStream = nodeReadableToWebStream(stream);
 
         return new Response(webStream, {
           status: 200,
@@ -2376,17 +2082,26 @@ if (!app.requestSingleInstanceLock()) {
     setupDockMenu();
     setupAppMenu();
     try {
-      globalShortcut.register("CommandOrControl+Shift+A", () => toggleButlerWindow());
+      if (!globalShortcut.isRegistered("CommandOrControl+Shift+A")) {
+        globalShortcut.register("CommandOrControl+Shift+A", () => toggleButlerWindow());
+      }
     } catch (e) {
       console.warn("Failed to register shortcut CommandOrControl+Shift+A", e);
     }
-    try {
-      globalShortcut.register("Alt+Space", () => toggleButlerWindow());
-    } catch (e) {
-      console.warn("Failed to register shortcut Alt+Space", e);
+    // Avoid hijacking Windows/Linux system window menu shortcut (Alt+Space); only opt in on macOS when unclaimed.
+    if (process.platform === "darwin") {
+      try {
+        if (!globalShortcut.isRegistered("Alt+Space")) {
+          globalShortcut.register("Alt+Space", () => toggleButlerWindow());
+        }
+      } catch (e) {
+        console.warn("Failed to register shortcut Alt+Space", e);
+      }
     }
     try {
-      globalShortcut.register("CommandOrControl+Shift+9", () => void captureDesktopSnapshotAndAttach());
+      if (!globalShortcut.isRegistered("CommandOrControl+Shift+9")) {
+        globalShortcut.register("CommandOrControl+Shift+9", () => void captureDesktopSnapshotAndAttach());
+      }
     } catch (e) {
       console.warn("Failed to register shortcut CommandOrControl+Shift+9", e);
     }

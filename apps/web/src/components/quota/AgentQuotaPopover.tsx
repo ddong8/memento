@@ -1181,6 +1181,9 @@ export function AgentQuotaPopover({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="智能体实时额度面板"
       style={{
         position: "fixed",
         inset: 0,

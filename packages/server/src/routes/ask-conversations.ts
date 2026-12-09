@@ -32,9 +32,11 @@ import { isInvalidProjectName, isJunkOrUuidTitle } from "../services/ingest-serv
 import { buildAiContextStats, compactAiConversation, type CompactState, type HistoryTurn } from "../services/orchestrator-context";
 import { messagesToTurns, syncQuietly } from "../services/session-timeline";
 import { publishEvent } from "../services/sse";
+import { cleanupConversationMedia } from "../services/storage";
 import { findMachineByIdOrHash } from "../services/user-filter";
 import { userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
+import { matchesEtag } from "../utils/common";
 import { restoreCheckpointOnDevice } from "./git-review";
 
 export const CHECKPOINT_CONFIG_KEY = "_ai_compact";
@@ -71,19 +73,7 @@ function convEtag(
 }
 
 /** RFC 9110 weak ETag comparison: handles gzip-weakened `W/"..."` and comma-separated `If-None-Match` lists. */
-export function etagMatches(ifNoneMatch: string | undefined, etag: string): boolean {
-  if (!ifNoneMatch) return false;
-  const target = etag.trim().replace(/^W\//i, "").replace(/^"|"$/g, "");
-  if (!target) return false;
-  for (const part of ifNoneMatch.split(",")) {
-    const raw = part.trim();
-    if (!raw) continue;
-    if (raw === "*") return true;
-    const norm = raw.replace(/^W\//i, "").replace(/^"|"$/g, "");
-    if (norm === target) return true;
-  }
-  return false;
-}
+export const etagMatches = matchesEtag;
 
 export async function bustConvList(deps: Deps, userId: string): Promise<void> {
   await cacheDeletePrefix(deps.redis(), `ask_conv_list:${userId}:`).catch(() => {});
@@ -1059,10 +1049,17 @@ askConversationRoutes.delete("/conversations/:conv_id", async (c) => {
   if (!cid) throw new HttpError(400, "Invalid conversation ID");
 
   const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
-  const deleted = await deps.db.delete(askConversations).where(cond).returning({ id: askConversations.id });
+  const deleted = await deps.db
+    .delete(askConversations)
+    .where(cond)
+    .returning({ id: askConversations.id, turns: askConversations.turns });
   if (!deleted.length) throw new HttpError(404, "Conversation not found");
 
   await bustConvList(deps, user.id);
+  // Best-effort cleanup of orphan media objects owned by the deleted conversation.
+  void cleanupConversationMedia(deps.settings, deleted[0]!.turns, user.id).catch((err) => {
+    console.warn("[ask-conversations] media cleanup warning:", (err as Error).message);
+  });
   return c.json({ ok: true });
 });
 

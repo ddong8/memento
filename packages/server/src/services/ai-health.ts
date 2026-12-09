@@ -45,6 +45,67 @@ function bucketKey(d: Date): string {
   return `${PREFIX}:h:${y}${mo}${day}${h}`;
 }
 
+const MAX_LOCAL_BUCKETS = 72;
+const localHourlyBuckets = new Map<string, Map<string, number>>();
+const localRecentErrors: Record<string, unknown>[] = [];
+
+function incrLocalBucket(bucket: Map<string, number>, field: string, delta: number): void {
+  bucket.set(field, (bucket.get(field) ?? 0) + delta);
+}
+
+function recordCallLocally(
+  now: Date,
+  kind: string,
+  outcome: "ok" | "fallback" | "failed",
+  opts: {
+    provider?: string | null;
+    model?: string | null;
+    latencyMs?: number | null;
+    failures?: { provider: string; model: string; reason: string; detail: string }[];
+  },
+): void {
+  const key = bucketKey(now);
+  let bucket = localHourlyBuckets.get(key);
+  if (!bucket) {
+    bucket = new Map<string, number>();
+    localHourlyBuckets.set(key, bucket);
+    while (localHourlyBuckets.size > MAX_LOCAL_BUCKETS) {
+      const oldest = localHourlyBuckets.keys().next().value;
+      if (oldest === undefined) break;
+      localHourlyBuckets.delete(oldest);
+    }
+  }
+  incrLocalBucket(bucket, `calls:${kind}:${outcome}`, 1);
+  if (opts.provider && opts.model && outcome !== "failed") {
+    incrLocalBucket(bucket, `model:${opts.provider}|${opts.model}:ok`, 1);
+    if (opts.latencyMs != null) incrLocalBucket(bucket, `model:${opts.provider}|${opts.model}:ms`, Math.round(opts.latencyMs));
+  }
+  for (const f of opts.failures ?? []) {
+    incrLocalBucket(bucket, `model:${f.provider}|${f.model}:fail`, 1);
+    incrLocalBucket(bucket, `reason:${f.reason}`, 1);
+    if (!RETRY_REASONS.has(f.reason)) {
+      localRecentErrors.unshift({
+        at: now.toISOString().replace("Z", "+00:00"),
+        kind,
+        provider: f.provider,
+        model: f.model,
+        reason: f.reason,
+        detail: (f.detail || "").slice(0, 300),
+        fatal: outcome === "failed",
+      });
+      if (localRecentErrors.length > RECENT_KEEP) {
+        localRecentErrors.length = RECENT_KEEP;
+      }
+    }
+  }
+}
+
+export function resetLocalHealthForTests(): void {
+  localHourlyBuckets.clear();
+  localRecentErrors.length = 0;
+  localRecords.clear();
+}
+
 export async function recordCall(
   redis: Redis | null,
   kind: string,
@@ -56,8 +117,11 @@ export async function recordCall(
     failures?: { provider: string; model: string; reason: string; detail: string }[];
   } = {},
 ): Promise<void> {
-  if (!redis) return;
   const now = new Date();
+  if (!redis) {
+    recordCallLocally(now, kind, outcome, opts);
+    return;
+  }
   const key = bucketKey(now);
   try {
     const pipe = redis.pipeline();
@@ -253,7 +317,20 @@ export async function summary(redis: Redis | null, hours = 24): Promise<AiHealth
     hoursList.push(new Date(now.getTime() - i * 3600_000));
   }
   if (!redis) {
-    return { available: false, window_hours: hours, ...aggregate([]) };
+    const buckets: [Date, Record<string, string>][] = hoursList.map((h) => {
+      const m = localHourlyBuckets.get(bucketKey(h));
+      const fields: Record<string, string> = {};
+      if (m) {
+        for (const [k, v] of m.entries()) fields[k] = String(v);
+      }
+      return [h, fields];
+    });
+    const data = aggregate(buckets);
+    const recent = localRecentErrors.map((item) => {
+      const reason = String(item.reason ?? "");
+      return { ...item, label: REASON_LABELS[reason] ?? reason };
+    });
+    return { available: true, window_hours: hours, ...data, recent_errors: recent };
   }
   try {
     const pipe = redis.pipeline();

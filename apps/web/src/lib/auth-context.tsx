@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { api, invalidateApiCache, UserInfo } from "./api-client";
 import { desktop } from "./desktop";
@@ -185,7 +185,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [loading, token, pathname, router]);
 
-  const login = async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string) => {
     const res = await api.login(email, password);
     setToken(res.access_token);
     localStorage.setItem("dr_token", res.access_token);
@@ -198,9 +198,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // and also postMessage when embedded inside an iframe.
     maybePostTokenToDesktop(me.collector_token);
     await notifyDesktopSignedIn(me.collector_token);
-  };
+  }, []);
 
-  const setAccessToken = async (newToken: string) => {
+  const setAccessToken = useCallback(async (newToken: string) => {
     setToken(newToken);
     localStorage.setItem("dr_token", newToken);
     invalidateApiCache("/api/devices");
@@ -211,21 +211,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     maybePostTokenToDesktop(me.collector_token);
     await notifyDesktopSignedIn(me.collector_token);
     return me;
-  };
+  }, []);
 
-  const register = async (email: string, password: string, name?: string, inviteCode?: string) => {
+  const register = useCallback(async (email: string, password: string, name?: string, inviteCode?: string) => {
     return await api.register(email, password, name, inviteCode);
-  };
+  }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     invalidateApiCache();
     setUser(null);
     setToken(null);
     localStorage.removeItem("dr_token");
     router.replace("/auth/login");
-  };
+  }, [router]);
 
-  const refreshMe = async () => {
+  const refreshMe = useCallback(async () => {
     if (!token) return null;
     try {
       const me = await api.getMe(token);
@@ -234,10 +234,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       return null;
     }
-  };
+  }, [token]);
+
+  const contextValue = useMemo(
+    () => ({ user, token, loading, login, setAccessToken, register, logout, refreshMe, setUser }),
+    [user, token, loading, login, setAccessToken, register, logout, refreshMe],
+  );
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, setAccessToken, register, logout, refreshMe, setUser }}>
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

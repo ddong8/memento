@@ -1,15 +1,20 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
+import * as net from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 
 import {
   buildPairingUrl,
+  clearTailscaleCache,
+  DEFAULT_LAN_PORT,
   deriveTunnelId,
+  detectTailscaleServe,
+  isAllowedCorsOrigin,
   LanForwarder,
   MobileConnectManager,
   RelayTunnelClient,
@@ -41,7 +46,29 @@ describe("desktop mobile-connect (LAN forwarder + stateless relay client + pairi
         const chunks: Buffer[] = [];
         for await (const ch of req) chunks.push(Buffer.isBuffer(ch) ? ch : Buffer.from(ch));
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ body: JSON.parse(Buffer.concat(chunks).toString("utf8")), origin: req.headers.origin ?? null }));
+        res.end(
+          JSON.stringify({
+            body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+            origin: req.headers.origin ?? null,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/fwd-headers") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            xff: req.headers["x-forwarded-for"] ?? null,
+            proto: req.headers["x-forwarded-proto"] ?? null,
+            host: req.headers["x-forwarded-host"] ?? null,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/big") {
+        res.writeHead(200, { "content-type": "application/octet-stream" });
+        const payload = Buffer.alloc(600 * 1024, 0x61);
+        res.end(payload);
         return;
       }
       if (req.url === "/api/events/stream") {
@@ -212,5 +239,210 @@ describe("desktop mobile-connect (LAN forwarder + stateless relay client + pairi
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("defaults LAN port to 8772 (avoiding Docker 8771) while preserving saved legacy lanPort", async () => {
+    expect(DEFAULT_LAN_PORT).toBe(8772);
+    const dir = mkdtempSync(join(tmpdir(), "memento-mc-port-"));
+    try {
+      const fresh = new MobileConnectManager(dir);
+      expect(fresh.config.lanPort).toBe(8772);
+
+      // Legacy saved config on 8771 remains respected
+      writeFileSync(
+        join(dir, "mobile-connect.json"),
+        JSON.stringify({
+          enabled: false,
+          lanEnabled: true,
+          relayEnabled: false,
+          relayServerUrl: "https://relay.custom.example.com",
+          tunnelSecret: "b".repeat(64),
+          lanPort: 8771,
+        }),
+      );
+      const legacy = new MobileConnectManager(dir);
+      expect(legacy.config.lanPort).toBe(8771);
+      expect(legacy.config.relayServerUrl).toBe("https://relay.custom.example.com");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("LanForwarder allows dynamic relayServerUrl CORS origin, forwards X-Forwarded-*, rejects cross-origin WS, and closes active SSE on stop()", async () => {
+    const customOrigin = "https://relay.corp.example.com";
+    expect(isAllowedCorsOrigin(customOrigin)).toBe(false);
+    expect(isAllowedCorsOrigin(customOrigin, [customOrigin])).toBe(true);
+    expect(isAllowedCorsOrigin("https://evil.example.com", [customOrigin])).toBe(false);
+
+    const fwd = new LanForwarder();
+    const port = await fwd.start(`http://127.0.0.1:${localPort}`, 0, { allowedOrigins: [customOrigin] });
+    try {
+      // Dynamic CORS origin & X-Forwarded-* headers
+      const res = await fetch(`http://127.0.0.1:${port}/api/fwd-headers`, {
+        headers: { Origin: customOrigin },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBe(customOrigin);
+      const fwdInfo = (await res.json()) as { xff: string | null; proto: string | null; host: string | null };
+      expect(fwdInfo.xff).toBeTruthy();
+      expect(fwdInfo.proto).toBe("http");
+      expect(fwdInfo.host).toContain(String(port));
+
+      // Cross-origin WebSocket upgrade must be rejected with 403 Forbidden
+      const wsResp = await new Promise<string>((resolve, reject) => {
+        const sock = net.connect(port, "127.0.0.1", () => {
+          sock.write(
+            [
+              "GET /api/ws HTTP/1.1",
+              `Host: 127.0.0.1:${port}`,
+              "Upgrade: websocket",
+              "Connection: Upgrade",
+              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+              "Sec-WebSocket-Version: 13",
+              "Origin: https://evil.example.com",
+              "",
+              "",
+            ].join("\r\n"),
+          );
+        });
+        let data = "";
+        sock.on("data", (chunk) => {
+          data += chunk.toString("utf8");
+        });
+        sock.on("close", () => resolve(data));
+        sock.on("error", reject);
+      });
+      expect(wsResp).toContain("403 Forbidden");
+
+      // Active SSE connection: aborting client aborts upstream via res.on("close")
+      const beforeAbort = abortedSseCount;
+      const sseCtrl = new AbortController();
+      const sseRes = await fetch(`http://127.0.0.1:${port}/api/events/hang`, { signal: sseCtrl.signal });
+      const sseReader = sseRes.body!.getReader();
+      await sseReader.read();
+      sseCtrl.abort();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(abortedSseCount).toBeGreaterThan(beforeAbort);
+
+      // Active SSE still open when stop() is called must not hang shutdown
+      const hangRes = await fetch(`http://127.0.0.1:${port}/api/events/hang`);
+      const hangReader = hangRes.body!.getReader();
+      await hangReader.read();
+      const t0 = Date.now();
+      await fwd.stop();
+      expect(Date.now() - t0).toBeLessThan(1500);
+      await hangReader.cancel().catch(() => {});
+    } finally {
+      await fwd.stop();
+    }
+  });
+
+  it("RelayTunnelClient enforces heartbeat pong timeout reconnect, incoming cap (503), and backpressure on big streams", async () => {
+    const relaySrv = http.createServer();
+    const wss = new WebSocketServer({ server: relaySrv, path: "/api/relay/connect" });
+    let connectionCount = 0;
+    let replyToPing = true;
+    let serverWs: import("ws").WebSocket | null = null;
+    const framesByReq = new Map<string, Record<string, unknown>[]>();
+    const endWaiters = new Map<string, () => void>();
+    const errWaiters = new Map<string, (msg: Record<string, unknown>) => void>();
+
+    wss.on("connection", (ws) => {
+      connectionCount += 1;
+      serverWs = ws;
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+        if (msg.type === "auth") {
+          ws.send(JSON.stringify({ type: "ready", tunnelId: deriveTunnelId(String(msg.secret)) }));
+          return;
+        }
+        if (msg.type === "ping") {
+          if (replyToPing) ws.send(JSON.stringify({ type: "pong" }));
+          return;
+        }
+        const reqId = String(msg.reqId || "");
+        if (!reqId) return;
+        const arr = framesByReq.get(reqId) ?? [];
+        arr.push(msg);
+        framesByReq.set(reqId, arr);
+        if (msg.type === "res_end") endWaiters.get(reqId)?.();
+        if (msg.type === "res_error") errWaiters.get(reqId)?.(msg);
+      });
+    });
+
+    await new Promise<void>((resolve) => relaySrv.listen(0, "127.0.0.1", () => resolve()));
+    const relayPort = (relaySrv.address() as AddressInfo).port;
+    const client = new RelayTunnelClient(`http://127.0.0.1:${relayPort}`, "c".repeat(64), `http://127.0.0.1:${localPort}`, {
+      pingIntervalMs: 60,
+      pongTimeoutMs: 140,
+      maxIncomingRequests: 2,
+      backpressureHighWaterBytes: 1024,
+      backpressureLowWaterBytes: 256,
+    });
+
+    try {
+      client.start();
+      expect(await client.waitUntilReady(2000)).toBe(true);
+      expect(connectionCount).toBe(1);
+
+      // 1) Incoming concurrency cap returns 503 on 3rd pending req_head
+      serverWs!.send(JSON.stringify({ type: "req_head", reqId: "cap-1", method: "POST", path: "/api/echo", headers: {} }));
+      serverWs!.send(JSON.stringify({ type: "req_head", reqId: "cap-2", method: "POST", path: "/api/echo", headers: {} }));
+      const err3 = new Promise<Record<string, unknown>>((r) => errWaiters.set("cap-3", r));
+      serverWs!.send(JSON.stringify({ type: "req_head", reqId: "cap-3", method: "POST", path: "/api/echo", headers: {} }));
+      const errFrame = await err3;
+      expect(errFrame.status).toBe(503);
+      // Clean up the 2 pending heads
+      serverWs!.send(JSON.stringify({ type: "req_abort", reqId: "cap-1" }));
+      serverWs!.send(JSON.stringify({ type: "req_abort", reqId: "cap-2" }));
+
+      // 2) Large streamed payload (600KB) completes intact under tight backpressure watermark
+      const bigDone = new Promise<void>((r) => endWaiters.set("req-big", r));
+      serverWs!.send(JSON.stringify({ type: "req_head", reqId: "req-big", method: "GET", path: "/api/big", headers: {} }));
+      serverWs!.send(JSON.stringify({ type: "req_end", reqId: "req-big" }));
+      await bigDone;
+      const receivedBytes = (framesByReq.get("req-big") || [])
+        .filter((f) => f.type === "res_chunk")
+        .reduce((acc, f) => acc + Buffer.from(String(f.b64), "base64").length, 0);
+      expect(receivedBytes).toBe(600 * 1024);
+
+      // 3) Simulate half-open NAT drop (stop answering pings) -> client must terminate and reconnect
+      replyToPing = false;
+      const deadline = Date.now() + 3000;
+      while (connectionCount < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      expect(connectionCount).toBeGreaterThanOrEqual(2);
+    } finally {
+      client.stop();
+      wss.close();
+      await new Promise<void>((resolve) => relaySrv.close(() => resolve()));
+    }
+  });
+
+  it("detectTailscaleServe caches probes for 30s TTL and refreshes after expiration", async () => {
+    clearTailscaleCache();
+    let now = 100_000;
+    const runner = vi.fn(async () => ({
+      bin: "tailscale",
+      stdout: JSON.stringify({ BackendState: "Running", Self: { DNSName: "mac.tailnet.ts.net." } }),
+    }));
+    const execBin = vi.fn(async () => JSON.stringify({ Web: { "mac.tailnet.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:8770" } } } } }));
+
+    const first = await detectTailscaleServe(8770, { now: () => now, runner, execBin });
+    expect(first).toEqual({ installed: true, running: true, dnsName: "mac.tailnet.ts.net", serveUrl: "https://mac.tailnet.ts.net" });
+    expect(runner).toHaveBeenCalledTimes(1);
+
+    // Within 30s TTL: served from cache without shelling out again
+    now += 15_000;
+    const second = await detectTailscaleServe(8770, { now: () => now, runner, execBin });
+    expect(second).toEqual(first);
+    expect(runner).toHaveBeenCalledTimes(1);
+
+    // Past 30s TTL: refreshes
+    now += 20_000;
+    await detectTailscaleServe(8770, { now: () => now, runner, execBin });
+    expect(runner).toHaveBeenCalledTimes(2);
+    clearTailscaleCache();
   });
 });

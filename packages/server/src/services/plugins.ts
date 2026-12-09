@@ -2,6 +2,7 @@
 import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import { HttpError } from "../http";
+import { checkPublicUrlSync } from "./public-address";
 import { maskSecret, reveal, seal } from "./secret-box";
 
 export interface PluginFieldSpec {
@@ -135,18 +136,14 @@ export function serverHasStudioEngine(settings: Pick<Settings, "studioFilmkitUrl
   return true;
 }
 
-function validateHttpUrl(raw: string, label: string): string {
+export function validateHttpUrl(raw: string, label: string): string {
   const val = (raw || "").trim().replace(/\/+$/, "");
   if (!val) return "";
-  try {
-    const parsed = new URL(val);
-    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.host) {
-      throw new Error("bad");
-    }
-    return val;
-  } catch {
-    throw new HttpError(400, `${label}必须是合法的 http:// 或 https:// 地址`);
+  const checked = checkPublicUrlSync(val);
+  if (!checked.ok) {
+    throw new HttpError(400, `${label}不合法: ${checked.reason}`);
   }
+  return val;
 }
 
 export function sanitizeAndSealConfig(

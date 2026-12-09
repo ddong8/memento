@@ -9,13 +9,35 @@ import { cluster, PREFIX } from "./cluster";
 const TTL_SECONDS = 24 * 3600;
 const MAX_ITEMS = 50;
 const MAX_TEXT = 20_000;
+const MAX_LOCAL_QUEUES = 2000;
 
 export interface FollowupItem {
   text: string;
   at: number;
 }
 
-const localQueue = new Map<string, FollowupItem[]>();
+const localQueue = new Map<string, { items: FollowupItem[]; expiresAt: number }>();
+
+function pruneLocalQueues(nowMs = Date.now()): void {
+  for (const [k, v] of localQueue) {
+    if (v.expiresAt <= nowMs || !v.items.length) localQueue.delete(k);
+  }
+  while (localQueue.size >= MAX_LOCAL_QUEUES) {
+    const oldest = localQueue.keys().next().value;
+    if (oldest === undefined) break;
+    localQueue.delete(oldest);
+  }
+}
+
+function getLocalItems(key: string): FollowupItem[] {
+  const entry = localQueue.get(key);
+  if (!entry) return [];
+  if (entry.expiresAt <= Date.now()) {
+    localQueue.delete(key);
+    return [];
+  }
+  return entry.items;
+}
 
 function keyFor(userId: string, convId: string): string {
   return `${PREFIX}ask:followups:${userId}:${convId}`;
@@ -40,10 +62,13 @@ export async function addFollowup(userId: string, convId: string, text: string, 
   const key = keyFor(userId, convId);
   const r = cluster.redis;
   if (!r) {
-    const items = localQueue.get(key) ?? [];
+    const now = Date.now();
+    if (!localQueue.has(key) && localQueue.size >= MAX_LOCAL_QUEUES) pruneLocalQueues(now);
+    const items = [...getLocalItems(key)];
     if (items.length >= MAX_ITEMS || items.some((i) => i.text === clean)) return false;
     items.push(item);
-    localQueue.set(key, items);
+    localQueue.delete(key);
+    localQueue.set(key, { items, expiresAt: now + TTL_SECONDS * 1000 });
     return true;
   }
   try {
@@ -62,7 +87,7 @@ export async function addFollowup(userId: string, convId: string, text: string, 
 export async function peekFollowups(userId: string, convId: string): Promise<FollowupItem[]> {
   const key = keyFor(userId, convId);
   const r = cluster.redis;
-  if (!r) return [...(localQueue.get(key) ?? [])];
+  if (!r) return [...getLocalItems(key)];
   try {
     const raw = await r.lrange(key, 0, -1);
     return raw.map(parseItem).filter((x): x is FollowupItem => x !== null);
@@ -75,7 +100,7 @@ export async function popFollowups(userId: string, convId: string): Promise<Foll
   const key = keyFor(userId, convId);
   const r = cluster.redis;
   if (!r) {
-    const items = localQueue.get(key) ?? [];
+    const items = [...getLocalItems(key)];
     localQueue.delete(key);
     return items;
   }
@@ -96,9 +121,10 @@ export async function removeFollowup(userId: string, convId: string, text: strin
   const key = keyFor(userId, convId);
   const r = cluster.redis;
   if (!r) {
-    const items = localQueue.get(key) ?? [];
+    const items = getLocalItems(key);
     const kept = items.filter((i) => i.text !== clean);
-    localQueue.set(key, kept);
+    if (!kept.length) localQueue.delete(key);
+    else localQueue.set(key, { items: kept, expiresAt: Date.now() + TTL_SECONDS * 1000 });
     return kept.length !== items.length;
   }
   try {

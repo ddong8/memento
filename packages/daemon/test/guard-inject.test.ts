@@ -22,21 +22,26 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-const readJson = (f: string) => JSON.parse(readFileSync(f, "utf8")) as Record<string, any>;
+interface GuardSettingsDoc {
+  model?: string;
+  hooks?: { Stop?: unknown[]; PreToolUse?: unknown[] };
+}
+
+const readJson = (f: string) => JSON.parse(readFileSync(f, "utf8")) as GuardSettingsDoc;
 
 it("adds one Stop entry next to the user's own hooks, and takes only it out again", () => {
   const script = "/h/.memento/hooks/stop-check.sh";
   const command = hookCommand(script, "claude_code");
   const mine = { model: "x", hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }], PreToolUse: [{ matcher: "Bash", hooks: [] }] } };
   const on = withStopHook(mine, script, command, true)!;
-  expect((on.hooks as any).Stop).toHaveLength(2);
+  expect((on.hooks as { Stop?: unknown[] }).Stop).toHaveLength(2);
   expect(withStopHook(on, script, command, true)).toBeNull();
   const off = withStopHook(on, script, command, false)!;
   expect(off).toEqual(mine);
   expect(withStopHook(off, script, command, false)).toBeNull();
   // A stale copy of ours (old command) is replaced, not duplicated
   const stale = { hooks: { Stop: [{ hooks: [{ type: "command", command: `sh ${script} old`, timeout: 5 }] }] } };
-  expect(((withStopHook(stale, script, command, true)!.hooks as any).Stop as unknown[]).length).toBe(1);
+  expect(((withStopHook(stale, script, command, true)!.hooks as { Stop?: unknown[] }).Stop ?? []).length).toBe(1);
 });
 
 it("installs the script and both hooks, trusts the Codex one, then removes everything it created", async () => {
@@ -48,7 +53,7 @@ it("installs the script and both hooks, trusts the Codex one, then removes every
   expect(readFileSync(stopScriptPath(home), "utf8")).toContain(curlConfigPath(home));
   const claude = readJson(targets.claude_code.file);
   expect(claude.model).toBe("opus");
-  expect(claude.hooks.Stop).toHaveLength(2);
+  expect(claude.hooks?.Stop).toHaveLength(2);
   expect(existsSync(`${targets.claude_code.file}.memento.bak`)).toBe(true);
   expect(trust).toHaveBeenCalledWith(targets.codex.file, hookCommand(stopScriptPath(home), "codex"));
 

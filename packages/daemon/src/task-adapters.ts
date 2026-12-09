@@ -1,11 +1,8 @@
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
 
 import { homeDir } from "./config.js";
-import { agyQuotaMessage } from "./agy-models.js";
 import type { AgentEvent, AgentStreamParser } from "./agent-stream.js";
-import type { ToolUse } from "./hook-bridge.js";
 
 /** A task the server dispatched to this device. */
 export interface TaskDispatch {

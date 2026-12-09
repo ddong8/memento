@@ -15,12 +15,56 @@ const gunzipAsync = promisify(gunzip);
 /** Past what the public entry lets through uncompressed (50 MB) */
 export const MAX_INFLATED_BYTES = 64 << 20;
 
+async function readBoundedBody(req: Request, maxCompressedBytes: number): Promise<Uint8Array | null> {
+  const reader = req.body?.getReader();
+  if (!reader) {
+    const buf = new Uint8Array(await req.arrayBuffer());
+    return buf.byteLength > maxCompressedBytes ? null : buf;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxCompressedBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const ch of chunks) {
+    out.set(ch, offset);
+    offset += ch.byteLength;
+  }
+  return out;
+}
+
 export function gzipRequest(maxBytes: number = MAX_INFLATED_BYTES): MiddlewareHandler {
   return async (c, next) => {
     const encoding = c.req.header("content-encoding");
     if (!encoding || encoding.trim().toLowerCase() !== "gzip") return next();
 
-    const compressed = new Uint8Array(await c.req.raw.arrayBuffer());
+    // Reject oversized compressed payloads up front before buffering the entire request into RAM.
+    const maxCompressedBytes = maxBytes + 1024;
+    const clRaw = c.req.header("content-length");
+    if (clRaw !== undefined) {
+      const cl = Number(clRaw.trim());
+      if (Number.isFinite(cl) && cl > maxCompressedBytes) {
+        return c.text("Compressed request body too large", 413);
+      }
+    }
+
+    const compressed = await readBoundedBody(c.req.raw, maxCompressedBytes);
+    if (!compressed) return c.text("Compressed request body too large", 413);
     let body: Buffer;
     try {
       // One byte past the limit tells "too large" apart from "exactly at it"

@@ -18,13 +18,13 @@ export function getLocalNotificationPermission(): NotificationPermissionState {
   if (typeof window === "undefined") return "unsupported";
 
   // 1. Electron Desktop App always has native notification capability
-  const desktop = (window as unknown as { mementoDesktop?: { notify?: unknown } }).mementoDesktop;
+  const desktop = window.mementoDesktop;
   if (desktop && typeof desktop.notify === "function") {
     return "granted";
   }
 
   // 2. Mobile App WebView Bridge
-  const bridge = (window as unknown as { ReactNativeWebView?: { postMessage?: unknown } }).ReactNativeWebView;
+  const bridge = window.ReactNativeWebView;
   if (bridge && typeof bridge.postMessage === "function") {
     return "granted";
   }
@@ -40,12 +40,12 @@ export function getLocalNotificationPermission(): NotificationPermissionState {
 export async function requestLocalNotificationPermission(): Promise<boolean> {
   if (typeof window === "undefined") return false;
 
-  const desktop = (window as unknown as { mementoDesktop?: { notify?: unknown } }).mementoDesktop;
+  const desktop = window.mementoDesktop;
   if (desktop && typeof desktop.notify === "function") {
     return true;
   }
 
-  const bridge = (window as unknown as { ReactNativeWebView?: { postMessage?: unknown } }).ReactNativeWebView;
+  const bridge = window.ReactNativeWebView;
   if (bridge && typeof bridge.postMessage === "function") {
     return true;
   }
@@ -89,7 +89,7 @@ export function showInAppToast(title: string, body: string, url?: string): void 
   toast.style.borderRadius = "16px";
   toast.style.background = "rgba(18, 18, 28, 0.92)";
   toast.style.backdropFilter = "blur(20px)";
-  (toast.style as unknown as { webkitBackdropFilter?: string }).webkitBackdropFilter = "blur(20px)";
+  toast.style.setProperty("-webkit-backdrop-filter", "blur(20px)");
   toast.style.border = "1px solid rgba(255, 255, 255, 0.18)";
   toast.style.boxShadow = "0 12px 36px -4px rgba(0, 0, 0, 0.55)";
   toast.style.color = "#fff";
@@ -142,13 +142,10 @@ export function showInAppToast(title: string, body: string, url?: string): void 
       e.stopPropagation();
       toast.remove();
       if (typeof window !== "undefined") {
-        const win = window as unknown as { __memento_navigate?: (u: string) => void };
-        if (typeof win.__memento_navigate === "function") {
-          win.__memento_navigate(url);
-        } else if (url.startsWith("/")) {
+        if (typeof window.__memento_navigate === "function") {
+          window.__memento_navigate(url);
+        } else if (url.startsWith("/") && !url.startsWith("//")) {
           window.location.href = url;
-        } else {
-          window.location.assign(url);
         }
       }
     };
@@ -235,8 +232,8 @@ export async function sendLocalNotification(
   }
 
   let delivered = false;
-  const desktop = (window as unknown as { mementoDesktop?: { notify?: (opts: { title: string; body: string; url?: string }) => Promise<boolean> | void } }).mementoDesktop;
-  const bridge = (window as unknown as { ReactNativeWebView?: { postMessage: (msg: string) => void } }).ReactNativeWebView;
+  const desktop = window.mementoDesktop;
+  const bridge = window.ReactNativeWebView;
 
   // When serverBacked is true (e.g. task_done), Electron main.ts and Mobile native shell
   // already receive the notification via their native /api/notify/feed poller or APNs.
@@ -273,13 +270,10 @@ export async function sendLocalNotification(
     const handleNotificationClick = () => {
       window.focus();
       if (url) {
-        const win = window as unknown as { __memento_navigate?: (u: string) => void };
-        if (typeof win.__memento_navigate === "function") {
-          win.__memento_navigate(url);
-        } else if (url.startsWith("/")) {
+        if (typeof window.__memento_navigate === "function") {
+          window.__memento_navigate(url);
+        } else if (url.startsWith("/") && !url.startsWith("//")) {
           window.location.href = url;
-        } else {
-          window.location.assign(url);
         }
       }
     };
@@ -342,8 +336,8 @@ export function startNotificationFeedPoller(): () => void {
   if (typeof window === "undefined") return () => {};
   // Both Electron desktop (main.ts) and Mobile app (index.tsx) already run their own native
   // /api/notify/feed pollers + APNs. Do not run a redundant poller inside their embedded WebView.
-  const hasDesktopMainPoller = Boolean((window as unknown as { mementoDesktop?: unknown }).mementoDesktop);
-  const hasMobileNativePoller = Boolean((window as unknown as { ReactNativeWebView?: unknown }).ReactNativeWebView);
+  const hasDesktopMainPoller = Boolean(window.mementoDesktop);
+  const hasMobileNativePoller = Boolean(window.ReactNativeWebView);
   if (hasDesktopMainPoller || hasMobileNativePoller) {
     return () => {};
   }

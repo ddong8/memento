@@ -28,11 +28,23 @@ import { WebView, type WebViewMessageEvent, type WebViewNavigation, type WebView
 import { GlassSurface } from "../components/GlassSurface";
 import { Icon, type IconName } from "../components/Icon";
 import { Button } from "../components/ui";
-import { isPairingDeepLink, normalizeDeepLinkTarget, parseDeepLinkAction, subscribeDeepLinkTarget } from "../lib/deeplink";
+import { fetchWithTimeout } from "../lib/api";
+import { isPairingDeepLink, parseDeepLinkAction, subscribeDeepLinkTarget } from "../lib/deeplink";
 import { isRecentlyNotified, markAsNotified, triggerLocalNotification } from "../lib/notifications";
 import { loadLocalSnapshot, saveLocalSnapshot, SNAPSHOT_CONVOS_KEY, useSession } from "../lib/session";
 import { routeModeLabel } from "../lib/standalone-route";
 import { useTheme } from "../lib/theme";
+import {
+  advanceFeedCursor,
+  buildSinglePathNavigationScript,
+  extractNotificationTargetUrl,
+  isTrustedWebViewOrigin,
+  parseDeepLinkNavigation,
+  PRIVILEGED_BRIDGE_TYPES,
+  type OfflineSnapshotItem,
+  type ServerFeedItem,
+  type WebViewBridgeMessage,
+} from "../lib/webview-bridge";
 
 type TabId = "ask" | "memory" | "daily" | "inbox" | "profile";
 
@@ -291,6 +303,8 @@ export default function WebShell() {
   const blurTargetRef = useRef<View | null>(null);
   const canGoBack = useRef(false);
   const pendingUrlRef = useRef<string | null>(null);
+  const liveActivitySeqRef = useRef(0);
+  const liveActivityQueueRef = useRef<Array<Record<string, unknown>>>([]);
   const [page, setPage] = useState<{
     bg: string;
     pageBg?: string;
@@ -306,7 +320,7 @@ export default function WebShell() {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [initialLoaded, setInitialLoaded] = useState(false);
-  const [offlineSnapshot, setOfflineSnapshot] = useState<Array<{ id: string; title: string; time?: string }> | null>(null);
+  const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineSnapshotItem[] | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -336,18 +350,34 @@ export default function WebShell() {
 
   const origin = useMemo(() => server.match(/^https?:\/\/[^/]+/i)?.[0] ?? server, [server]);
   const activeApiBase = useMemo(() => (apiBase || origin).replace(/\/+$/, ""), [apiBase, origin]);
+  const customApiBaseRef = useRef<string | null>(customApiBase);
+  customApiBaseRef.current = customApiBase;
   // Sign the page in with the app's token (plus optional same-origin relay API base), then land directly on /ask.
+  // Keep `customApiBase` out of WebView remount dependencies so channel/API-base updates never destroy an active chat.
   const start = useMemo(() => {
     if (!token) return null;
-    const apiParam = encodeURIComponent(customApiBase ?? "clear");
+    const apiParam = encodeURIComponent(customApiBaseRef.current ?? "clear");
     return `${origin}/auth/handoff#token=${encodeURIComponent(token)}&api=${apiParam}&next=%2Fask`;
-  }, [origin, token, customApiBase]);
+  }, [origin, token]);
   const customApiBootstrapScript = useMemo(() => {
     if (customApiBase) {
       return `(function(){try{localStorage.setItem("memento_custom_server",${JSON.stringify(customApiBase)});}catch(e){}})();`;
     }
     return `(function(){try{localStorage.removeItem("memento_custom_server");}catch(e){}})();`;
   }, [customApiBase]);
+
+  // Reset loaded state whenever the WebView truly remounts for a different origin
+  useEffect(() => {
+    setInitialLoaded(false);
+  }, [origin]);
+
+  // Smoothly propagate customApiBase changes into an already-mounted WebView without tearing down active streams
+  useEffect(() => {
+    if (!initialLoaded || !web.current) return;
+    web.current.injectJavaScript(
+      `${customApiBootstrapScript}window.dispatchEvent(new CustomEvent("memento_api_base_changed",{detail:${JSON.stringify(customApiBase)}}));true;`,
+    );
+  }, [initialLoaded, customApiBase, customApiBootstrapScript]);
 
   useEffect(() => {
     if (Platform.OS !== "android") return;
@@ -365,10 +395,14 @@ export default function WebShell() {
       const actionData = parseDeepLinkAction(rawTarget);
       if (actionData?.action === "cancel" && actionData.conversationId && token) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        fetch(`${activeApiBase}/api/ask/conversations/${actionData.conversationId}/cancel`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-        }).catch(() => undefined);
+        void fetchWithTimeout(
+          `${activeApiBase}/api/ask/conversations/${encodeURIComponent(actionData.conversationId)}/cancel`,
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+          },
+          8_000,
+        ).catch(() => undefined);
         web.current?.injectJavaScript(`
           try {
             if (typeof window.__memento_stop_task === 'function') {
@@ -379,54 +413,42 @@ export default function WebShell() {
         `);
       }
 
-      const target = normalizeDeepLinkTarget(rawTarget);
-      if (!target || target === "/") return;
-      const fullUrl = target.startsWith("http") ? target : `${origin}${target.startsWith("/") ? "" : "/"}${target}`;
-      const path = target.startsWith("http") ? new URL(target).pathname : target.split("?")[0];
-      const matched = matchTabForPath(path);
+      const nav = parseDeepLinkNavigation(rawTarget, origin);
+      if (!nav) return;
+      const matched = matchTabForPath(nav.pathname);
       if (matched) setActiveTab(matched);
 
       if (web.current && initialLoaded) {
-        const js = `
-          if (typeof window.__memento_navigate === 'function') {
-            window.__memento_navigate(${JSON.stringify(fullUrl)});
-          } else {
-            window.location.assign(${JSON.stringify(fullUrl)});
-          }
-          true;
-        `;
-        web.current.injectJavaScript(js);
-        try {
-          web.current.postMessage(JSON.stringify({ type: "deep_link", url: fullUrl, timestamp: Date.now() }));
-        } catch {}
+        // Single-path navigation: avoid competing injectJavaScript + postMessage navigations.
+        web.current.injectJavaScript(buildSinglePathNavigationScript(nav.fullUrl));
       } else {
-        pendingUrlRef.current = fullUrl;
+        pendingUrlRef.current = nav.fullUrl;
       }
     },
     [origin, activeApiBase, initialLoaded, token],
   );
+  const handleUrlRef = useRef(handleUrl);
+  handleUrlRef.current = handleUrl;
 
   // Open destination URL when a native push notification or Dynamic Island deep link is tapped
   useEffect(() => {
-
     const unsubDeepLink = subscribeDeepLinkTarget((targetPath) => {
-      handleUrl(targetPath);
+      handleUrlRef.current(targetPath);
     });
 
     void Linking.getInitialURL().then((initialUrl) => {
-      if (initialUrl) handleUrl(initialUrl);
+      if (initialUrl) handleUrlRef.current(initialUrl);
     });
 
     const linkSub = Linking.addEventListener("url", (event) => {
-      if (event?.url) handleUrl(event.url);
+      if (event?.url) handleUrlRef.current(event.url);
     });
 
     void Notifications.getLastNotificationResponseAsync().then((response) => {
       if (response) {
         const c = response.notification.request.content;
         markAsNotified(c.title, c.body, response.notification.request.identifier);
-        const target = (c.data?.url || (c as any)?.url) as string | undefined;
-        handleUrl(target);
+        handleUrlRef.current(extractNotificationTargetUrl(c));
       }
     });
 
@@ -434,8 +456,7 @@ export default function WebShell() {
       if (response) {
         const c = response.notification.request.content;
         markAsNotified(c.title, c.body, response.notification.request.identifier);
-        const target = (c.data?.url || (c as any)?.url) as string | undefined;
-        handleUrl(target);
+        handleUrlRef.current(extractNotificationTargetUrl(c));
       }
     });
 
@@ -444,7 +465,7 @@ export default function WebShell() {
       linkSub.remove();
       sub.remove();
     };
-  }, [handleUrl]);
+  }, []);
 
   const onNavigation = useCallback(
     (nav: WebViewNavigation) => {
@@ -482,37 +503,40 @@ export default function WebShell() {
   );
 
   // Real-time server notification synchronization & instant native popups
+  // Uses server-issued `created_at` cursor exclusively and reads handleUrl via ref so load completion never restarts polling.
   useEffect(() => {
     if (!ready || !token) return;
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | null = null;
-    let lastSeen = new Date().toISOString();
+    let serverCursor: string | null = null;
+    let cursorInitialized = false;
 
-    const fetchFeed = async () => {
+    const fetchFeed = async (suppressPopup = false) => {
       try {
-        const res = await fetch(`${activeApiBase}/api/notify/feed?since=${encodeURIComponent(lastSeen)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const items = (await res.json()) as Array<{
-            id: string;
-            title: string;
-            body: string;
-            url?: string;
-            created_at: string;
-          }>;
-          if (Array.isArray(items) && items.length > 0) {
-            for (const item of items) {
-              if (item.created_at > lastSeen) {
-                lastSeen = item.created_at;
-              }
-              if (isRecentlyNotified(item.title, item.body, item.id)) {
-                continue;
-              }
-              markAsNotified(item.title, item.body, item.id);
-              await triggerLocalNotification(item.title, item.body, { url: item.url });
-            }
+        const query = serverCursor ? `?since=${encodeURIComponent(serverCursor)}` : "";
+        const res = await fetchWithTimeout(
+          `${activeApiBase}/api/notify/feed${query}`,
+          { headers: { Authorization: `Bearer ${token}` } },
+          8_000,
+        );
+        if (!res.ok || cancelled) return;
+        const items = (await res.json()) as ServerFeedItem[];
+        if (!Array.isArray(items)) return;
+
+        serverCursor = advanceFeedCursor(serverCursor, items);
+        const silent = suppressPopup || !cursorInitialized;
+        cursorInitialized = true;
+
+        for (const item of items) {
+          if (silent) {
+            markAsNotified(item.title, item.body, item.id);
+            continue;
           }
+          if (isRecentlyNotified(item.title, item.body, item.id)) {
+            continue;
+          }
+          markAsNotified(item.title, item.body, item.id);
+          await triggerLocalNotification(item.title, item.body, { url: item.url });
         }
       } catch {
         // silent on network error
@@ -523,29 +547,28 @@ export default function WebShell() {
       if (timer) clearInterval(timer);
       timer = setInterval(() => {
         if (!cancelled && AppState.currentState === "active") {
-          void fetchFeed();
+          void fetchFeed(false);
         }
       }, 15_000);
     };
 
     if (AppState.currentState === "active") {
-      void fetchFeed();
+      void fetchFeed(true);
       startTimer();
     }
 
     const appStateSub = AppState.addEventListener("change", (state: AppStateStatus) => {
       if (cancelled) return;
       if (state === "active") {
-        // App entered active foreground: advance lastSeen so notifications delivered by APNs while backgrounded aren't replayed
-        lastSeen = new Date().toISOString();
-        void fetchFeed();
+        // Silently advance server cursor on resume so APNs notifications received while backgrounded aren't replayed.
+        void fetchFeed(true);
         startTimer();
         // Immediately wake any sleeping streams or background polling in WebView (all wake listeners subscribe to memento_app_active)
         web.current?.injectJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;");
         if (pendingUrlRef.current) {
           const u = pendingUrlRef.current;
           pendingUrlRef.current = null;
-          handleUrl(u);
+          handleUrlRef.current(u);
         }
       } else if (timer) {
         clearInterval(timer);
@@ -558,117 +581,121 @@ export default function WebShell() {
       if (timer) clearInterval(timer);
       appStateSub.remove();
     };
-  }, [ready, token, activeApiBase, handleUrl]);
+  }, [ready, token, activeApiBase]);
 
-  const onMessage = useCallback((e: WebViewMessageEvent) => {
-    try {
-      const msg = JSON.parse(e.nativeEvent.data) as {
-        type?: string;
-        bg?: string;
-        pageBg?: string;
-        surface?: string;
-        border?: string;
-        accent?: string;
-        accentSoft?: string;
-        fg?: string;
-        dark?: boolean;
-        glass?: boolean;
-        enabled?: boolean;
-        title?: string;
-        body?: string;
-        url?: string;
-        text?: string;
-        data?: Record<string, unknown>;
-      };
-      if (msg.type === "theme" && msg.bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(msg.bg)) {
-        setPage({
-          bg: msg.bg,
-          pageBg: msg.pageBg,
-          surface: msg.surface || msg.bg,
-          border: msg.border,
-          accent: msg.accent,
-          accentSoft: msg.accentSoft,
-          fg: msg.fg,
-          dark: !!msg.dark,
-        });
-        if (typeof msg.glass === "boolean") setGlassEnabled(msg.glass);
-      } else if (msg.type === "glass" && typeof msg.enabled === "boolean") {
-        setGlassEnabled(msg.enabled);
-      } else if (msg.type === "route") {
-        const path = (msg as { path?: string }).path || "";
-        setActiveTab(matchTabForPath(path));
-      } else if (msg.type === "haptic") {
-        const style = (msg as { style?: string }).style || "light";
-        if (style === "selection") {
-          void Haptics.selectionAsync();
-        } else if (style === "medium") {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        } else if (style === "heavy") {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        } else if (style === "success") {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } else if (style === "warning") {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        } else if (style === "error") {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-        } else {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const onMessage = useCallback(
+    (e: WebViewMessageEvent) => {
+      try {
+        const msg = JSON.parse(e.nativeEvent.data) as WebViewBridgeMessage;
+        if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+
+        // Enforce strict same-origin / bundled-local-page verification for every sensitive bridge command.
+        if (PRIVILEGED_BRIDGE_TYPES.has(msg.type) && !isTrustedWebViewOrigin(e.nativeEvent.url, origin)) {
+          return;
         }
-      } else if (msg.type === "notify" && msg.title) {
-        if (!isRecentlyNotified(msg.title, msg.body || "")) {
-          markAsNotified(msg.title, msg.body || "");
-          const notifData = { url: (msg as any).url, ...((msg as any).data || {}) };
-          void triggerLocalNotification(msg.title, msg.body || "", notifData);
-        }
-      } else if (msg.type === "share" && (msg.url || (msg as any).text)) {
-        const targetUrl = msg.url || "";
-        const targetTitle = msg.title || "Memento";
-        const shareContent: { url?: string; message: string; title?: string } = {
-          title: targetTitle,
-          message: Platform.OS === "ios" ? (targetTitle ? `${targetTitle}\n` : "") : (targetUrl ? `${targetTitle}\n${targetUrl}` : targetTitle),
-        };
-        if (Platform.OS === "ios" && targetUrl) {
-          shareContent.url = targetUrl;
-        }
-        void Share.share(shareContent).catch(() => undefined);
-      } else if (msg.type === "live_activity" && Platform.OS === "ios") {
-        try {
-          Settings.set({
-            memento_live_activity_cmd: JSON.stringify({
-              ...msg,
-              ts: Date.now(),
-            }),
+
+        if (msg.type === "theme" && msg.bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(msg.bg)) {
+          setPage({
+            bg: msg.bg,
+            pageBg: msg.pageBg,
+            surface: msg.surface || msg.bg,
+            border: msg.border,
+            accent: msg.accent,
+            accentSoft: msg.accentSoft,
+            fg: msg.fg,
+            dark: !!msg.dark,
           });
-        } catch {}
-      } else if (msg.type === "server:switch" && (msg as { server?: string }).server) {
-        // Only memento's own page may ask, and the user confirms natively, where a script on the page can't tap for them.
-        const from = (e.nativeEvent.url || "").match(/^https?:\/\/[^/]+/i)?.[0]?.toLowerCase();
-        const target = String((msg as { server: string }).server).trim().replace(/\/+$/, "");
-        const reset = (msg as { resetAuth?: boolean }).resetAuth !== false;
-        if (from === origin.toLowerCase() && /^https?:\/\/[^/]/i.test(target)) {
-          Alert.alert(
-            `切换到 ${target}？`,
-            reset
-              ? "切换后需要在新服务器上重新登录。"
-              : "将保留当前登录：登录凭据会发给新服务器。只有新地址是同一台服务器的另一个地址时才应这样做。",
-            [
-              { text: "取消", style: "cancel" },
-              { text: "切换", onPress: () => void switchServer(target, reset) },
-            ],
-          );
+          if (typeof msg.glass === "boolean") setGlassEnabled(msg.glass);
+        } else if (msg.type === "glass" && typeof msg.enabled === "boolean") {
+          setGlassEnabled(msg.enabled);
+        } else if (msg.type === "route") {
+          const path = typeof msg.path === "string" ? msg.path : "";
+          setActiveTab(matchTabForPath(path));
+        } else if (msg.type === "haptic") {
+          const style = typeof msg.style === "string" ? msg.style : "light";
+          if (style === "selection") {
+            void Haptics.selectionAsync();
+          } else if (style === "medium") {
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          } else if (style === "heavy") {
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+          } else if (style === "success") {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          } else if (style === "warning") {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+          } else if (style === "error") {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          } else {
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          }
+        } else if (msg.type === "notify" && msg.title) {
+          if (!isRecentlyNotified(msg.title, msg.body || "")) {
+            markAsNotified(msg.title, msg.body || "");
+            const extraData = msg.data && !Array.isArray(msg.data) ? msg.data : {};
+            const notifData: Record<string, unknown> = { ...extraData, ...(msg.url ? { url: msg.url } : {}) };
+            void triggerLocalNotification(msg.title, msg.body || "", notifData);
+          }
+        } else if (msg.type === "share" && (msg.url || msg.text)) {
+          const targetUrl = msg.url || "";
+          const targetTitle = msg.title || "Memento";
+          const targetText = msg.text || "";
+          const shareContent: { url?: string; message: string; title?: string } = {
+            title: targetTitle,
+            message:
+              Platform.OS === "ios"
+                ? targetText || (targetTitle ? `${targetTitle}\n` : "")
+                : targetUrl
+                  ? `${targetTitle}\n${targetUrl}`
+                  : targetText || targetTitle,
+          };
+          if (Platform.OS === "ios" && targetUrl) {
+            shareContent.url = targetUrl;
+          }
+          void Share.share(shareContent).catch(() => undefined);
+        } else if (msg.type === "live_activity" && Platform.OS === "ios") {
+          try {
+            const seq = ++liveActivitySeqRef.current;
+            const cmd = {
+              ...msg,
+              seq,
+              ts: Date.now(),
+            };
+            const nextQueue = [...liveActivityQueueRef.current, cmd].slice(-16);
+            liveActivityQueueRef.current = nextQueue;
+            Settings.set({
+              memento_live_activity_cmd: JSON.stringify(cmd),
+              memento_live_activity_queue: JSON.stringify(nextQueue),
+            });
+          } catch {}
+        } else if (msg.type === "server:switch" && typeof msg.server === "string" && msg.server.trim()) {
+          const target = msg.server.trim().replace(/\/+$/, "");
+          const reset = msg.resetAuth !== false;
+          if (/^https?:\/\/[^/]/i.test(target)) {
+            Alert.alert(
+              `切换到 ${target}？`,
+              reset
+                ? "切换后需要在新服务器上重新登录。"
+                : "将保留当前登录：登录凭据会发给新服务器。只有新地址是同一台服务器的另一个地址时才应这样做。",
+              [
+                { text: "取消", style: "cancel" },
+                { text: "切换", onPress: () => void switchServer(target, reset) },
+              ],
+            );
+          }
+        } else if (msg.type === "snapshot" && (msg.data || msg.conversations)) {
+          const payload = msg.data || msg.conversations;
+          const key = typeof msg.key === "string" && msg.key ? msg.key : SNAPSHOT_CONVOS_KEY;
+          void saveLocalSnapshot(key, payload);
+          if (Array.isArray(payload)) {
+            setOfflineSnapshot(payload);
+          }
         }
-      } else if (msg.type === "snapshot" && (msg.data || (msg as any).conversations)) {
-        const payload = msg.data || (msg as any).conversations;
-        const key = (msg as { key?: string }).key || SNAPSHOT_CONVOS_KEY;
-        void saveLocalSnapshot(key, payload);
-        if (Array.isArray(payload)) {
-          setOfflineSnapshot(payload as Array<{ id: string; title: string; time?: string }>);
-        }
+      } catch {
+        // not ours
       }
-    } catch {
-      // not ours
-    }
-  }, [origin, switchServer]);
+    },
+    [origin, switchServer],
+  );
 
   // Hug the bottom screen bezel concentrically (left/right 10pt, bottom 8pt on Face ID iPhones
   // where iOS 26 auto-hides the home indicator), keeping the bottom tab bar full-width while scrolling.
@@ -705,7 +732,7 @@ export default function WebShell() {
       <View style={{ height: insets.top, backgroundColor: surface }} />
       <BlurTargetView ref={blurTargetRef} style={{ flex: 1, marginBottom: Platform.OS === "ios" ? keyboardHeight : 0 }}>
         <WebView
-          key={`${origin}|${customApiBase ?? ""}`}
+          key={origin}
           ref={web}
           source={{ uri: start }}
           style={{ flex: 1, backgroundColor: pageBg }}

@@ -7,6 +7,38 @@ export class ApiError extends Error {
   }
 }
 
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * React Native / Hermes compatible fetch timeout wrapper using AbortController
+ * (AbortSignal.timeout is unavailable or inconsistent across Hermes/RN runtimes).
+ */
+export async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs = 8_000,
+  fetchImpl: FetchLike = fetch,
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const externalSignal = init.signal;
+  const onExternalAbort = () => ctrl.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      ctrl.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  try {
+    return await fetchImpl(input, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
 /** Plain-language message for a failed call. */
 export function describeError(e: unknown): string {
   if (e instanceof ApiError) {

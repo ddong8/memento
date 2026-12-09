@@ -46,8 +46,8 @@ interface PaletteAction {
  * - Tier 2: 快捷直达 Jump to（认知大脑、作息节律、工作待办、个人画像、认知星云）
  * - Tier 3: 语义与文档历史搜索（Hybrid keyword + BGE-M3 语义向量融合检索）
  */
-export default function CommandPalette() {
-  const [open, setOpen] = useState(false);
+export default function CommandPalette({ initialOpen = false }: { initialOpen?: boolean } = {}) {
+  const [open, setOpen] = useState(initialOpen);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [semanticUsed, setSemanticUsed] = useState(false);
@@ -378,6 +378,9 @@ export default function CommandPalette() {
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isZh ? "命令面板与全局搜索" : "Command Palette"}
         onClick={(e) => e.stopPropagation()}
         className="aurora-card"
         style={{

@@ -27,6 +27,7 @@ import {
   todos,
   userMemories,
   userProfiles,
+  users,
 } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
 import { withPending } from "./content-staging";
@@ -404,13 +405,23 @@ export async function buildExport(
         created_at: pgToIso(st.createdAt),
       })),
     );
+    const [fullUserRow] = await db
+      .select({
+        notifySettings: users.notifySettings,
+        proactiveSettings: users.proactiveSettings,
+        avatarSettings: users.avatarSettings,
+        collectSettings: users.collectSettings,
+      })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
     const settingsPayload = enc.encode(
       JSON.stringify(
         {
-          notify_settings: user.notifySettings ?? {},
-          proactive_settings: user.proactiveSettings ?? {},
-          avatar_settings: user.avatarSettings ?? {},
-          collect_settings: user.collectSettings ?? {},
+          notify_settings: fullUserRow?.notifySettings ?? user.notifySettings ?? {},
+          proactive_settings: fullUserRow?.proactiveSettings ?? user.proactiveSettings ?? {},
+          avatar_settings: fullUserRow?.avatarSettings ?? user.avatarSettings ?? {},
+          collect_settings: fullUserRow?.collectSettings ?? user.collectSettings ?? {},
         },
         null,
         2,

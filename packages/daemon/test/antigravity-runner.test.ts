@@ -252,7 +252,7 @@ describe.skipIf(!posix)("Antigravity runner, end to end", () => {
   let home: string;
   let server: Server;
   let port: number;
-  let rpcCalls: { method: string; body: any }[];
+  let rpcCalls: { method: string; body: Record<string, unknown> }[];
   let trajectory: () => unknown;
   let onAnswer: (() => void) | undefined;
   // The app's projects, as the language server's ListProjects/ReadProjects/CreateProject keep them

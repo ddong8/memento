@@ -751,7 +751,7 @@ export default function MemoryGalaxy3D({
       if (!userHasManuallyZoomed && !selectedNodeIdRef.current) {
         targetSpherical.radius = getOptimalRadius(newW, newH);
       }
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
       renderer.setSize(newW, newH);
       renderer.render(scene, camera);
     };

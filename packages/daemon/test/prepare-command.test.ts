@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { parseShellExports, prepareCommand } from "../src/exec-env.js";
+import {
+  extractMarkedPath,
+  parseShellExports,
+  prepareCommand,
+  prependPathDirs,
+  withExeDirOnPath,
+} from "../src/exec-env.js";
 
 describe("prepareCommand", () => {
   it("runs the executable directly off Windows", async () => {
@@ -78,6 +84,69 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node
       executable: "C:\\Python312\\python.exe",
       args: ["C:\\Users\\admin\\.gemini\\antigravity\\bin\\agy_cli.py", "-p", "task"],
     });
+  });
+
+  it("wraps a .ps1 script via powershell.exe with ExecutionPolicy Bypass on Windows", async () => {
+    const res = await prepareCommand("C:\\Users\\admin\\AppData\\Roaming\\npm\\claude.ps1", ["-p", "hi"], {
+      isWindows: true,
+    });
+    expect(res).toEqual({
+      executable: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\admin\\AppData\\Roaming\\npm\\claude.ps1", "-p", "hi"],
+    });
+  });
+
+  it("unwraps npm .cmd shims targeting .mjs and .cjs scripts", async () => {
+    const mjsCmd = `@ECHO off\r\n"%_prog%" "%dp0%\\node_modules\\tool\\cli.mjs" %*\r\n`;
+    const cjsCmd = `@ECHO off\r\n"%_prog%" "%~dp0\\node_modules\\tool\\cli.cjs" %*\r\n`;
+    const r1 = await prepareCommand("C:\\npm\\tool.cmd", ["--version"], {
+      isWindows: true,
+      readText: async () => mjsCmd,
+      exists: (p) => p.endsWith("tool.cmd") || p.endsWith("cli.mjs"),
+    });
+    expect(r1).toEqual({ executable: "node", args: ["C:\\npm\\node_modules\\tool\\cli.mjs", "--version"] });
+
+    const r2 = await prepareCommand("C:\\npm\\tool2.cmd", ["run"], {
+      isWindows: true,
+      readText: async () => cjsCmd,
+      exists: (p) => p.endsWith("tool2.cmd") || p.endsWith("cli.cjs"),
+    });
+    expect(r2).toEqual({ executable: "node", args: ["C:\\npm\\node_modules\\tool\\cli.cjs", "run"] });
+  });
+});
+
+describe("PATH priority and boundary extraction", () => {
+  it("preserves priority order when prepending directories instead of reversing them", () => {
+    const result = prependPathDirs(["/usr/bin", "/bin"], ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]);
+    expect(result).toEqual(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]);
+
+    const winResult = prependPathDirs(
+      ["C:\\Windows\\System32", "c:\\users\\alice\\appdata\\roaming\\npm"],
+      ["D:\\npm-global", "C:\\Users\\Alice\\AppData\\Roaming\\npm", "C:\\Users\\Alice\\AppData\\Local\\pnpm"],
+      { caseInsensitive: true },
+    );
+    expect(winResult).toEqual([
+      "D:\\npm-global",
+      "C:\\Users\\Alice\\AppData\\Local\\pnpm",
+      "C:\\Windows\\System32",
+      "c:\\users\\alice\\appdata\\roaming\\npm",
+    ]);
+  });
+
+  it("extracts PATH between boundary markers despite noisy shell startup banners", () => {
+    const noisy = "Welcome to zsh!\nconda initialized\n__MEMENTO_PATH_START__/opt/homebrew/bin:/usr/local/bin:/usr/bin__MEMENTO_PATH_END__\nbye\n";
+    expect(extractMarkedPath(noisy)).toBe("/opt/homebrew/bin:/usr/local/bin:/usr/bin");
+    expect(extractMarkedPath("no markers here")).toBeUndefined();
+  });
+
+  it("deduplicates PATH case-insensitively in withExeDirOnPath on Windows", () => {
+    const env: NodeJS.ProcessEnv = { Path: "c:\\program files\\nodejs;C:\\Windows\\System32" };
+    withExeDirOnPath(env, "C:\\Program Files\\nodejs\\codex.cmd", { platform: "win32", isDir: () => true });
+    expect(env.Path).toBe("c:\\program files\\nodejs;C:\\Windows\\System32");
+
+    const env2: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    withExeDirOnPath(env2, "D:\\npm-global\\claude.cmd", { platform: "win32", isDir: () => true });
+    expect(env2.Path).toBe("D:\\npm-global;C:\\Windows\\System32");
   });
 });
 

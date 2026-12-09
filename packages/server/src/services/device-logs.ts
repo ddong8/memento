@@ -5,9 +5,21 @@ import type { Deps } from "../context";
 
 const TTL_SECONDS = 7 * 86400;
 export const MAX_LOG_LINES = 600;
-const memory = new Map<string, { lines: string[]; at: string }>();
+const MAX_LOCAL_DEVICE_LOGS = 500;
+const memory = new Map<string, { lines: string[]; at: string; expiresAt: number }>();
 
 const key = (machineId: string) => `device_logs:${machineId}`;
+
+function pruneLocalLogs(nowMs = Date.now()): void {
+  for (const [k, v] of memory) {
+    if (v.expiresAt <= nowMs) memory.delete(k);
+  }
+  while (memory.size >= MAX_LOCAL_DEVICE_LOGS) {
+    const oldest = memory.keys().next().value;
+    if (oldest === undefined) break;
+    memory.delete(oldest);
+  }
+}
 
 export function cleanLogLines(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -18,15 +30,29 @@ export function cleanLogLines(raw: unknown): string[] {
 }
 
 export async function storeDeviceLog(deps: Deps, machineId: string, lines: string[]): Promise<void> {
-  const entry = { lines, at: new Date().toISOString() };
+  const now = Date.now();
+  const entry = { lines, at: new Date(now).toISOString() };
   const redis = deps.redis();
-  if (redis) await redis.set(key(machineId), JSON.stringify(entry), "EX", TTL_SECONDS);
-  else memory.set(machineId, entry);
+  if (redis) {
+    await redis.set(key(machineId), JSON.stringify(entry), "EX", TTL_SECONDS);
+  } else {
+    if (!memory.has(machineId) && memory.size >= MAX_LOCAL_DEVICE_LOGS) pruneLocalLogs(now);
+    memory.delete(machineId);
+    memory.set(machineId, { ...entry, expiresAt: now + TTL_SECONDS * 1000 });
+  }
 }
 
 export async function loadDeviceLog(deps: Deps, machineId: string): Promise<{ lines: string[]; at: string } | null> {
   const redis = deps.redis();
-  if (!redis) return memory.get(machineId) ?? null;
+  if (!redis) {
+    const hit = memory.get(machineId);
+    if (!hit) return null;
+    if (hit.expiresAt <= Date.now()) {
+      memory.delete(machineId);
+      return null;
+    }
+    return { lines: hit.lines, at: hit.at };
+  }
   const raw = await redis.get(key(machineId));
   if (!raw) return null;
   try {

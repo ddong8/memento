@@ -14,7 +14,8 @@ import { resolveDevice } from "./git-review";
 const TOKEN_KEY = "memento:preview:";
 const TOKEN_TTL = 2 * 3600;
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,64}$/;
-const localTokens = new Map<string, string>();
+const MAX_LOCAL_TOKENS = 2000;
+const localTokens = new Map<string, { value: string; expiresAt: number }>();
 const PASS_REQ = new Set(["accept", "accept-language", "content-type", "cache-control", "if-none-match", "if-modified-since", "range", "x-requested-with"]);
 const DROP_RES = new Set(["content-security-policy", "x-frame-options", "set-cookie", "strict-transport-security", "access-control-allow-origin"]);
 
@@ -23,15 +24,40 @@ const JS_IMPORT_RE = /((?:\bfrom|\bimport)\s*\(?\s*["'])\/(?!\/)/g;
 const CSS_URL_RE = /(url\(\s*["']?)\/(?!\/)/g;
 const CSS_IMPORT_RE = /(@import\s+["'])\/(?!\/)/g;
 
+function pruneLocalTokens(nowMs = Date.now()): void {
+  for (const [k, v] of localTokens) {
+    if (v.expiresAt <= nowMs) localTokens.delete(k);
+  }
+  while (localTokens.size >= MAX_LOCAL_TOKENS) {
+    const oldest = localTokens.keys().next().value;
+    if (oldest === undefined) break;
+    localTokens.delete(oldest);
+  }
+}
+
 async function kvSet(key: string, value: string): Promise<void> {
   const r = cluster.redis;
-  if (!r) localTokens.set(key, value);
-  else await r.set(key, value, "EX", TOKEN_TTL);
+  if (!r) {
+    const now = Date.now();
+    if (!localTokens.has(key) && localTokens.size >= MAX_LOCAL_TOKENS) pruneLocalTokens(now);
+    localTokens.delete(key);
+    localTokens.set(key, { value, expiresAt: now + TOKEN_TTL * 1000 });
+  } else {
+    await r.set(key, value, "EX", TOKEN_TTL);
+  }
 }
 
 async function kvGet(key: string): Promise<string | null> {
   const r = cluster.redis;
-  if (!r) return localTokens.get(key) ?? null;
+  if (!r) {
+    const hit = localTokens.get(key);
+    if (!hit) return null;
+    if (hit.expiresAt <= Date.now()) {
+      localTokens.delete(key);
+      return null;
+    }
+    return hit.value;
+  }
   return r.get(key);
 }
 

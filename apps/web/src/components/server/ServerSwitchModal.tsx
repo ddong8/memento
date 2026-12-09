@@ -24,6 +24,7 @@ import { LocalServerCard } from "@/components/server/LocalServerCard";
 export interface ServerSwitchModalProps {
   open?: boolean;
   onClose?: () => void;
+  initialOpen?: boolean;
 }
 
 interface LatencyState {
@@ -33,12 +34,12 @@ interface LatencyState {
   error?: string;
 }
 
-export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }: ServerSwitchModalProps) {
+export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, initialOpen = false }: ServerSwitchModalProps) {
   const { t } = useI18n();
   const s = t.serverSwitch;
   const isDesktop = Boolean(desktop());
 
-  const [internalOpen, setInternalOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(initialOpen);
   const isOpen = externalOpen !== undefined ? externalOpen : internalOpen;
 
   const [currentServer, setCurrentServer] = useState<string>(DEFAULT_OFFICIAL_SERVER);
@@ -171,7 +172,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }
       }
 
       // Inside the mobile app: the app asks the user to confirm and reloads on the new server itself.
-      const rn = typeof window !== "undefined" ? (window as unknown as { ReactNativeWebView?: { postMessage: (data: string) => void } }).ReactNativeWebView : undefined;
+      const rn = typeof window !== "undefined" ? window.ReactNativeWebView : undefined;
       if (rn?.postMessage) {
         rn.postMessage(JSON.stringify({ type: "server:switch", server: clean, resetAuth }));
         setSwitching(false);
@@ -247,7 +248,13 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose }
         padding: "16px 16px calc(16px + var(--memento-tabbar-inset, 0px))",
       }}
     >
-      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 32px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={s.title}
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 540, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 32px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}
+      >
         <Glass padding={26} radius={22} style={{ display: "flex", flexDirection: "column", gap: 18, overflowY: "auto" }}>
           {/* Header */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>

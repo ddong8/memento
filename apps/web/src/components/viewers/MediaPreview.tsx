@@ -1,9 +1,10 @@
 "use client";
 
-import type { VendorDocument, LockableOrientation, VendorWindow, VendorVideo, VendorElement } from "@/lib/vendor-dom";
+import type { VendorDocument, VendorWindow, VendorVideo, VendorElement } from "@/lib/vendor-dom";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useIsClient } from "@/hooks/useClientEnv";
+import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
 import {
   FiPlay,
   FiPause,
@@ -242,7 +243,12 @@ export function VideoPlayer({
   });
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState<boolean>(false);
-  const [isLandscapeRotated, setIsLandscapeRotated] = useState<boolean>(false);
+  const {
+    isLandscape: isLandscapeRotated,
+    toggleLandscape,
+    resetLandscape,
+    landscapeStyle: landscapeRotatedStyle,
+  } = useLandscapeFullscreen({ zIndex: 999999 });
   const effectiveFullscreen = isFullscreen || isPseudoFullscreen;
   const [showControls, setShowControls] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -1085,7 +1091,7 @@ export function VideoPlayer({
       );
       setIsFullscreen(isNativeFull);
       if (!isNativeFull && !isPseudoFullscreen) {
-        setIsLandscapeRotated(false);
+        resetLandscape();
       }
     };
 
@@ -1093,7 +1099,7 @@ export function VideoPlayer({
     const onWebkitBegin = () => setIsFullscreen(true);
     const onWebkitEnd = () => {
       setIsFullscreen(false);
-      setIsLandscapeRotated(false);
+      resetLandscape();
     };
 
     document.addEventListener("fullscreenchange", handleFullscreenChange);
@@ -1115,7 +1121,7 @@ export function VideoPlayer({
         v.removeEventListener("webkitendfullscreen", onWebkitEnd);
       }
     };
-  }, [isPseudoFullscreen]);
+  }, [isPseudoFullscreen, resetLandscape]);
 
   useEffect(() => {
     if (effectiveFullscreen) {
@@ -1131,22 +1137,10 @@ export function VideoPlayer({
   }, [effectiveFullscreen]);
 
   const toggleLandscapeRotation = useCallback(() => {
-    triggerHapticFeedback();
-    setIsLandscapeRotated((prev) => {
-      const next = !prev;
-      triggerFlashAction(next ? "已切换为横屏满屏" : "已切换为竖屏模式", "🔄");
-      try {
-        if (screen.orientation && typeof (screen.orientation as LockableOrientation).lock === "function") {
-          if (next) {
-            (screen.orientation as LockableOrientation).lock?.("landscape").catch(() => {});
-          } else if (typeof (screen.orientation as LockableOrientation).unlock === "function") {
-            (screen.orientation as LockableOrientation).unlock?.();
-          }
-        }
-      } catch {}
-      return next;
-    });
-  }, [triggerFlashAction]);
+    const next = !isLandscapeRotated;
+    triggerFlashAction(next ? "已切换为横屏满屏" : "已切换为竖屏模式", "🔄");
+    toggleLandscape();
+  }, [isLandscapeRotated, toggleLandscape, triggerFlashAction]);
 
   const enterNativeFullscreen = useCallback(() => {
     const v = videoRef.current;
@@ -1174,13 +1168,8 @@ export function VideoPlayer({
         wasPlayingBeforePortal.current = !v.paused;
       }
       setIsPseudoFullscreen(false);
-      setIsLandscapeRotated(false);
+      resetLandscape();
       triggerFlashAction("退出全屏", "⛶");
-      try {
-        if (screen.orientation && typeof (screen.orientation as LockableOrientation).unlock === "function") {
-          (screen.orientation as LockableOrientation).unlock?.();
-        }
-      } catch {}
       return;
     }
 
@@ -1203,7 +1192,7 @@ export function VideoPlayer({
           await (document as VendorDocument).msExitFullscreen?.();
         }
         setIsFullscreen(false);
-        setIsLandscapeRotated(false);
+        resetLandscape();
         triggerFlashAction("退出全屏", "⛶");
         return;
       } catch (err) {
@@ -1217,7 +1206,7 @@ export function VideoPlayer({
         if (typeof (v as VendorVideo).webkitExitFullscreen === "function") {
           (v as VendorVideo).webkitExitFullscreen?.();
           setIsFullscreen(false);
-          setIsLandscapeRotated(false);
+          resetLandscape();
           triggerFlashAction("退出全屏", "⛶");
           return;
         }
@@ -1305,7 +1294,7 @@ export function VideoPlayer({
     };
     window.addEventListener("keydown", handleWindowKeyDown);
     return () => window.removeEventListener("keydown", handleWindowKeyDown);
-  }, [isPseudoFullscreen]);
+  }, [isPseudoFullscreen, resetLandscape]);
 
   const togglePiP = async () => {
     const v = videoRef.current;
@@ -1563,22 +1552,7 @@ export function VideoPlayer({
       }`}
       style={{
         boxShadow: effectiveFullscreen ? "none" : "0 12px 36px -8px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--aurora-border-strong)",
-        ...(effectiveFullscreen && isLandscapeRotated
-          ? {
-              position: "fixed",
-              top: "50%",
-              left: "50%",
-              width: "100dvh",
-              height: "100dvw",
-              maxWidth: "100dvh",
-              maxHeight: "100dvw",
-              transform: "translate3d(-50%, -50%, 0) rotate(90deg)",
-              transformOrigin: "center center",
-              willChange: "transform",
-              backfaceVisibility: "hidden",
-              zIndex: 999999,
-            }
-          : {}),
+        ...(effectiveFullscreen && landscapeRotatedStyle ? landscapeRotatedStyle : {}),
       }}
     >
       <style

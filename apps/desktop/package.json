@@ -1,7 +1,7 @@
 {
   "name": "@memento/desktop",
   "productName": "Memento",
-  "version": "1.0.193",
+  "version": "1.0.194",
   "private": true,
   "description": "Memento: the web app in a window, with the local daemon, tray and auto-update",
   "author": "Memento",
@@ -10,6 +10,7 @@
   "scripts": {
     "build": "npm run build -w @memento/daemon && npm run build -w @memento/mcp && npm run build -w @memento/server && node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src test --max-warnings 0",
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder --publish never",
     "test": "vitest run"

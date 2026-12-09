@@ -541,7 +541,9 @@ export class WsTaskClient {
           : undefined,
       });
       this.sendJson({ type: "agent_quotas", quotas: report });
-      const activeTools = Object.keys(report.tools).filter((k) => (report.tools as any)[k]?.available);
+      const activeTools = Object.entries(report.tools)
+        .filter(([, quota]) => quota?.available)
+        .map(([k]) => k);
       this.log(`Reported agent quotas for tools: ${activeTools.join(", ")}`);
     } catch (e) {
       this.log(`Quota probe failed: ${e instanceof Error ? e.message : e}`);

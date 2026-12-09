@@ -92,13 +92,18 @@ interface PendingReq {
   done: boolean;
 }
 
+const MAX_REMOTE_TASKS = 5000;
+const REMOTE_TASK_TTL_MS = 24 * 3600 * 1000;
+const MAX_CANCEL_LATER_DEVICES = 500;
+const MAX_CANCEL_LATER_PER_DEVICE = 500;
+
 export class DeviceConnectionManager {
   private readonly connections = new Map<string, WsLike>();
   private readonly taskQueues = new Map<string, AsyncQueue<Record<string, unknown>>>();
   private readonly taskConnections = new Map<string, WsLike>();
   private readonly pendingFileRequests = new Map<string, PendingReq>();
   private remote = new Map<string, string>();
-  private readonly remoteTasks = new Map<string, string>();
+  private readonly remoteTasks = new Map<string, { pod: string; expiresAt: number }>();
   private readonly cancelLater = new Map<string, Set<string>>();
   private touched: Set<string> | null = null;
   private refresher: NodeJS.Timeout | null = null;
@@ -148,6 +153,9 @@ export class DeviceConnectionManager {
     if (this.refresher) {
       clearInterval(this.refresher);
       this.refresher = null;
+    }
+    for (const reqId of [...this.pendingFileRequests.keys()]) {
+      this.cancelPendingReq(reqId);
     }
   }
 
@@ -291,12 +299,36 @@ export class DeviceConnectionManager {
     }
   }
 
+  private rememberRemoteTask(tid: string, pod: string): void {
+    const now = Date.now();
+    if (!this.remoteTasks.has(tid) && this.remoteTasks.size >= MAX_REMOTE_TASKS) {
+      for (const [k, v] of this.remoteTasks) if (v.expiresAt <= now) this.remoteTasks.delete(k);
+      while (this.remoteTasks.size >= MAX_REMOTE_TASKS) {
+        const oldest = this.remoteTasks.keys().next().value;
+        if (oldest === undefined) break;
+        this.remoteTasks.delete(oldest);
+      }
+    }
+    this.remoteTasks.delete(tid);
+    this.remoteTasks.set(tid, { pod, expiresAt: now + REMOTE_TASK_TTL_MS });
+  }
+
+  private getRemoteTaskPod(tid: string): string | null {
+    const entry = this.remoteTasks.get(tid);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      this.remoteTasks.delete(tid);
+      return null;
+    }
+    return entry.pod;
+  }
+
   async sendTask(deviceId: string, task: Record<string, unknown>): Promise<boolean> {
     if (this.connections.has(deviceId)) return this.sendTaskLocal(deviceId, task);
     const pod = await this.ownerOf(deviceId);
     const ok = await this.remoteCall(pod, "ws.send_task", { device_id: deviceId, task }, 5, false);
     const tid = String(task.id ?? "");
-    if (ok && tid && pod) this.remoteTasks.set(tid, pod);
+    if (ok && tid && pod) this.rememberRemoteTask(tid, pod);
     return ok;
   }
 
@@ -317,7 +349,7 @@ export class DeviceConnectionManager {
   async sendCancel(deviceId: string, taskId: string): Promise<boolean> {
     const tid = String(taskId);
     if (this.taskConnections.has(tid) || this.connections.has(deviceId)) return this.sendCancelLocal(deviceId, tid);
-    const pod = this.remoteTasks.get(tid) ?? (await this.ownerOf(deviceId));
+    const pod = this.getRemoteTaskPod(tid) ?? (await this.ownerOf(deviceId));
     return this.remoteCall(pod, "ws.send_cancel", { device_id: deviceId, task_id: tid }, 5, false);
   }
 
@@ -327,8 +359,17 @@ export class DeviceConnectionManager {
     if (!r) {
       let set = this.cancelLater.get(deviceId);
       if (!set) {
+        while (this.cancelLater.size >= MAX_CANCEL_LATER_DEVICES) {
+          const oldest = this.cancelLater.keys().next().value;
+          if (oldest === undefined) break;
+          this.cancelLater.delete(oldest);
+        }
         set = new Set();
         this.cancelLater.set(deviceId, set);
+      }
+      if (set.size >= MAX_CANCEL_LATER_PER_DEVICE) {
+        const oldestTask = set.values().next().value;
+        if (oldestTask !== undefined) set.delete(oldestTask);
       }
       set.add(String(taskId));
       return false;
@@ -379,7 +420,7 @@ export class DeviceConnectionManager {
     if (this.taskConnections.has(tid) || this.connections.has(deviceId)) {
       return this.sendInputLocal(deviceId, tid, inputText, questionId ?? null);
     }
-    const pod = this.remoteTasks.get(tid) ?? (await this.ownerOf(deviceId));
+    const pod = this.getRemoteTaskPod(tid) ?? (await this.ownerOf(deviceId));
     return this.remoteCall(
       pod,
       "ws.send_input",
@@ -460,11 +501,21 @@ export class DeviceConnectionManager {
 
   pushFinished(taskId: string, result: Record<string, unknown>): void {
     this.taskConnections.delete(taskId);
+    this.remoteTasks.delete(taskId);
     this.push(taskId, { type: "task_finished", task_id: taskId, result });
   }
 
   private reqId(): string {
     return `${this.cl.podId}${REQ_SEP}${randomUUID().replaceAll("-", "")}`;
+  }
+
+  private cancelPendingReq(reqId: string): void {
+    const entry = this.pendingFileRequests.get(reqId);
+    if (!entry) return;
+    entry.done = true;
+    clearTimeout(entry.timer);
+    this.pendingFileRequests.delete(reqId);
+    entry.resolve({});
   }
 
   private awaitReq(reqId: string, timeoutSec: number, timeoutMessage: string): Promise<Record<string, unknown>> {
@@ -518,7 +569,7 @@ export class DeviceConnectionManager {
       await wsSendJson(ws, { type: "file_stat_req", req_id: reqId, path });
       return await wait;
     } catch (e) {
-      this.pendingFileRequests.delete(reqId);
+      this.cancelPendingReq(reqId);
       return { exists: false, error: (e as Error).message || String(e) };
     }
   }
@@ -550,7 +601,7 @@ export class DeviceConnectionManager {
       await wsSendJson(ws, { type: "file_chunk_req", req_id: reqId, path, offset, length });
       return await wait;
     } catch {
-      this.pendingFileRequests.delete(reqId);
+      this.cancelPendingReq(reqId);
       return null;
     }
   }
@@ -576,7 +627,7 @@ export class DeviceConnectionManager {
       await wsSendJson(ws, { type: "p2p_offer", req_id: reqId, sdp, ice_servers: iceServers });
       return await wait;
     } catch (e) {
-      this.pendingFileRequests.delete(reqId);
+      this.cancelPendingReq(reqId);
       return { error: (e as Error).message || String(e) };
     }
   }
@@ -599,13 +650,13 @@ export class DeviceConnectionManager {
     const wait = this.awaitReq(reqId, timeoutSec, "__timeout__");
     try {
       if (!(await this.sendJsonLocal(deviceId, { ...payload, req_id: reqId }))) {
-        this.pendingFileRequests.delete(reqId);
+        this.cancelPendingReq(reqId);
         return { error: "设备不在线", code: "offline" };
       }
       const res = await wait;
       return res && typeof res === "object" ? res : { error: "设备的回应无法识别" };
     } catch (e) {
-      this.pendingFileRequests.delete(reqId);
+      this.cancelPendingReq(reqId);
       if ((e as Error).message === "__timeout__") return { error: `设备 ${Math.trunc(timeoutSec)} 秒没有回应`, code: "timeout" };
       return { error: (e as Error).message || String(e) };
     }

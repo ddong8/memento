@@ -1,6 +1,6 @@
 // What the page hangs on window for the native shells (React Native WebView on phones, Electron on desktop) and
 // for its own parts to reach each other, plus the speech API browsers still ship prefixed. Typed here so callers
-// don't need `window as any`.
+// don't need `window as any` or `window as unknown as ...`.
 
 interface MementoSpeechRecognitionResult {
   readonly isFinal: boolean;
@@ -28,6 +28,7 @@ interface MementoSpeechRecognition {
 }
 
 interface Window {
+  mementoDesktop?: import("@/lib/desktop").MementoDesktop;
   ReactNativeWebView?: { postMessage(message: string): void };
   __memento_client_push?: (path: string) => void;
   __memento_open_chat?: (id: string, options?: { force?: boolean }) => void;

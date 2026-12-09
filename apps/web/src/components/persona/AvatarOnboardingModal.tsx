@@ -58,6 +58,28 @@ export default function AvatarOnboardingModal({
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isSaving) {
+        e.preventDefault();
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("memento_avatar_onboarding_dismissed", "true");
+          } catch {}
+          window.dispatchEvent(
+            new CustomEvent("memento:switch-avatar-gender", {
+              detail: currentSettings?.gender || "male",
+            }),
+          );
+        }
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isSaving, currentSettings?.gender, onClose]);
+
   // 初始化设置同步
   useEffect(() => {
     if (currentSettings) {
@@ -245,6 +267,9 @@ export default function AvatarOnboardingModal({
 
       {/* 主浮窗主体 */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="数字形象定制"
         className="relative w-full max-w-4xl bg-[#090A12]/95 border border-white/20 rounded-3xl shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col z-10 my-auto text-white"
         style={{
           boxShadow: `0 0 50px ${themeColor}20, 0 20px 40px rgba(0,0,0,0.8)`,

@@ -13,6 +13,14 @@ export const OWN_TTL = 60;
 export type OpHandler = (payload: Record<string, unknown>) => Promise<unknown> | unknown;
 export type ChannelHandler = (channel: string, msg: Record<string, unknown>) => Promise<void> | void;
 
+const MAX_LOCAL_LOCKS = 5000;
+const MAX_SHARED_DICT_ENTRIES = 10_000;
+
+const LUA_DEL_IF_MINE = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
+const LUA_RENEW_LOCK = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`;
+const LUA_HOLD_LEASE = `local cur = redis.call("get", KEYS[1]); if (not cur) or (cur == ARGV[1]) then redis.call("set", KEYS[1], ARGV[1], "PX", ARGV[2]); return 1 else return 0 end`;
+const LUA_SHORTEN_LEASE = `if redis.call("get", KEYS[1]) == ARGV[1] then local pt = redis.call("pttl", KEYS[1]); if pt > tonumber(ARGV[2]) then return redis.call("pexpire", KEYS[1], ARGV[2]) end; return 1 else return 0 end`;
+
 export class ClusterUnavailable extends Error {
   constructor(msg: string) {
     super(msg);
@@ -353,7 +361,7 @@ export class Cluster {
 
   private async delIfMine(key: string, value: string): Promise<void> {
     if (!this.cmd) return;
-    if ((await this.cmd.get(PREFIX + key)) === value) await this.cmd.del(PREFIX + key);
+    await this.cmd.eval(LUA_DEL_IF_MINE, 1, PREFIX + key, value);
   }
 
   private async heartbeat(): Promise<void> {
@@ -387,8 +395,19 @@ export class Cluster {
 
   private tryLocalLock(name: string, token: string, ttlSeconds: number): string | null {
     const now = performance.now() / 1000;
+    if (this.localLocks.size >= MAX_LOCAL_LOCKS) {
+      for (const [k, [, exp]] of this.localLocks) {
+        if (exp <= now) this.localLocks.delete(k);
+      }
+      while (this.localLocks.size >= MAX_LOCAL_LOCKS) {
+        const oldest = this.localLocks.keys().next().value;
+        if (oldest === undefined) break;
+        this.localLocks.delete(oldest);
+      }
+    }
     const held = this.localLocks.get(name);
     if (held && held[1] > now) return null;
+    this.localLocks.delete(name);
     this.localLocks.set(name, [token, now + ttlSeconds]);
     return token;
   }
@@ -404,9 +423,7 @@ export class Cluster {
     if (held && held[0] === token) this.localLocks.set(name, [token, performance.now() / 1000 + ttlSeconds]);
     if (!this.available || !this.cmd) return;
     try {
-      if ((await this.cmd.get(`${PREFIX}lock:${name}`)) === token) {
-        await this.cmd.pexpire(`${PREFIX}lock:${name}`, Math.round(ttlSeconds * 1000));
-      }
+      await this.cmd.eval(LUA_RENEW_LOCK, 1, `${PREFIX}lock:${name}`, token, String(Math.max(100, Math.round(ttlSeconds * 1000))));
     } catch {
       /* ignore */
     }
@@ -419,7 +436,10 @@ export class Cluster {
 
   async locked(name: string): Promise<boolean> {
     const held = this.localLocks.get(name);
-    if (held && held[1] > performance.now() / 1000) return true;
+    if (held) {
+      if (held[1] > performance.now() / 1000) return true;
+      this.localLocks.delete(name);
+    }
     if (!this.available || !this.cmd) return false;
     try {
       return Boolean(await this.cmd.exists(`${PREFIX}lock:${name}`));
@@ -432,19 +452,21 @@ export class Cluster {
     if (!this.available || !this.cmd) return true;
     const key = `${PREFIX}lease:${name}`;
     try {
-      if (await this.cmd.set(key, this.podId, "PX", Math.round(ttlSeconds * 1000), "NX")) return true;
-      if ((await this.cmd.get(key)) === this.podId) {
-        await this.cmd.pexpire(key, Math.round(ttlSeconds * 1000));
-        return true;
-      }
-      return false;
+      const ok = await this.cmd.eval(LUA_HOLD_LEASE, 1, key, this.podId, String(Math.max(100, Math.round(ttlSeconds * 1000))));
+      return Number(ok) === 1;
     } catch {
       return false;
     }
   }
 
-  async releaseLease(name: string): Promise<void> {
+  async releaseLease(name: string, minWindowSeconds = 0): Promise<void> {
     if (!this.available || !this.cmd) return;
+    if (minWindowSeconds > 0) {
+      await this.cmd
+        .eval(LUA_SHORTEN_LEASE, 1, `${PREFIX}lease:${name}`, this.podId, String(Math.round(minWindowSeconds * 1000)))
+        .catch(() => {});
+      return;
+    }
     await this.delIfMine(`lease:${name}`, this.podId).catch(() => {});
   }
 }
@@ -458,13 +480,14 @@ export class SharedDict<T = unknown> {
     private readonly cl: Cluster,
     name: string,
     private readonly ttl = 7 * 86400,
+    private readonly maxEntries = MAX_SHARED_DICT_ENTRIES,
   ) {
     this.key = `${PREFIX}dict:${name}`;
     this.channel = `${PREFIX}dict-set:${name}`;
     cl.on(this.channel, (_ch, msg) => {
       if (msg.origin === cl.podId) return;
       const keys = Array.isArray(msg.keys) ? msg.keys : [];
-      for (const k of keys) if (typeof k === "string" && k) this.data.set(k, msg.value as T);
+      for (const k of keys) if (typeof k === "string" && k) this.putLocal(k, msg.value as T);
     });
     cl.onStart(async () => {
       const r = cl.redis;
@@ -473,7 +496,7 @@ export class SharedDict<T = unknown> {
       for (const [k, blob] of Object.entries(all)) {
         if (this.data.has(k)) continue;
         try {
-          this.data.set(k, JSON.parse(blob) as T);
+          this.putLocal(k, JSON.parse(blob) as T);
         } catch {
           /* ignore */
         }
@@ -481,10 +504,20 @@ export class SharedDict<T = unknown> {
     });
   }
 
+  private putLocal(k: string, value: T): void {
+    this.data.delete(k);
+    this.data.set(k, value);
+    while (this.data.size > this.maxEntries) {
+      const oldest = this.data.keys().next().value;
+      if (oldest === undefined) break;
+      this.data.delete(oldest);
+    }
+  }
+
   set(keys: Iterable<string | null | undefined>, value: T): void {
     const clean = [...new Set([...keys].filter((k): k is string => Boolean(k)))];
     if (!clean.length) return;
-    for (const k of clean) this.data.set(k, value);
+    for (const k of clean) this.putLocal(k, value);
     if (this.cl.available) {
       this.cl.publish(this.channel, { keys: clean, value });
       const blob = JSON.stringify(value);

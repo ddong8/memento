@@ -328,7 +328,10 @@ export async function extractVscWorkspaces(globalStorage: string, platform: Node
 
   try {
     const raw = await readFile(join(globalStorage, "storage.json"), "utf8");
-    const data = JSON.parse(raw) as Record<string, any>;
+    const data = JSON.parse(raw) as {
+      backupWorkspaces?: { folders?: Array<{ folderUri?: unknown }> };
+      profileAssociations?: { workspaces?: Record<string, unknown> };
+    };
     for (const f of data.backupWorkspaces?.folders ?? []) if (f?.folderUri) add(String(f.folderUri));
     for (const k of Object.keys(data.profileAssociations?.workspaces ?? {})) add(k);
     for (const m of raw.matchAll(/"(?:folderUri|path)"\s*:\s*"([^"]+)"/g)) if (m[1]) add(m[1]);

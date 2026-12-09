@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -102,4 +102,61 @@ it("lets a model go once a fresh quota read shows it has quota again, but not on
   expect(limitedModels("codex")[0]?.since).toBeTruthy();
   const report = await probeAllQuotas(codexHome(), { force: true });
   expect(report.tools.codex?.limited_models?.map((l) => l.family).sort()).toEqual(["gpt-5.5", "gpt-6-luna"]);
+});
+
+it("decodes base64url JWT claims containing '-' and '_' without falling back to Free", async () => {
+  const home = mkdtempSync(join(tmpdir(), "home-b64url-"));
+  try {
+    mkdirSync(join(home, ".codex"));
+    // Craft payload whose base64url encoding definitely contains '-' and '_'
+    const payload = {
+      email: "user~?>@example.com",
+      name: ">>>???___",
+      pad: ">>>???>>>???\u00ff\u00fe",
+      "https://api.openai.com/auth": { chatgpt_plan_type: "pro" },
+    };
+    const b64url = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    expect(b64url).toMatch(/[-_]/);
+    writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ tokens: { id_token: `hdr.${b64url}.sig`, refresh_token: "r" } }));
+    const q = await probeCodexQuota(home);
+    expect(q.available).toBe(true);
+    expect(q.plan_name).toBe("ChatGPT Pro");
+    expect(q.tier).toBe("PRO");
+    expect(q.account_email).toBe("user~?>@example.com");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it("coalesces concurrent readCodexRateLimits calls into a single app-server spawn", async () => {
+  dir = mkdtempSync(join(tmpdir(), "memento-codex-coalesce-"));
+  const counterFile = join(dir, "spawns.txt");
+  const bin = join(dir, "codex");
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(counterFile)}, "1\\n");
+let buf = "";
+process.stdin.on("data", (c) => {
+  buf += c;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const m = JSON.parse(buf.slice(0, i));
+    buf = buf.slice(i + 1);
+    if (m.id === 1) process.stdout.write(JSON.stringify({ id: 1, result: { userAgent: "fake" } }) + "\\n");
+    if (m.id === 2) setTimeout(() => process.stdout.write(JSON.stringify({ id: 2, result: ${JSON.stringify(LIMITS)} }) + "\\n"), 80);
+  }
+});
+`,
+  );
+  chmodSync(bin, 0o755);
+  process.env.MEMENTO_CODEX_BIN = bin;
+  resetCodexRateLimits();
+
+  const [a, b, c] = await Promise.all([readCodexRateLimits(), readCodexRateLimits(), readCodexRateLimits()]);
+  expect(a?.rateLimits?.secondary?.usedPercent).toBe(37);
+  expect(b).toEqual(a);
+  expect(c).toEqual(a);
+  expect(readFileSync(counterFile, "utf8").trim().split("\n")).toHaveLength(1);
 });

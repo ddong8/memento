@@ -30,8 +30,9 @@ import { publishEvent } from "../services/sse";
 
 export const ingestRoutes = new Hono<AppEnv>();
 
-// Cap concurrent ingest handlers at 24 so collector sync storms never starve web UI DB slots
-const MAX_CONCURRENT_INGEST = 24;
+// Keep concurrent ingest slots strictly below the DB pool size (default 20 -> 12) so sync storms never starve Web auth/UI queries
+const DB_POOL_SIZE = Math.max(4, Number(process.env.MEMENTO_DB_POOL_SIZE || 20) || 20);
+export const MAX_CONCURRENT_INGEST = Math.min(12, Math.max(4, Math.floor(DB_POOL_SIZE * 0.6)));
 let activeIngest = 0;
 const ingestWaiters: (() => void)[] = [];
 

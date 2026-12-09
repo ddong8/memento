@@ -2,18 +2,19 @@
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { currentUser, type UserRow } from "../auth/current-user";
+import { currentUser } from "../auth/current-user";
 import type { AppEnv } from "../context";
-import { withoutNul } from "../db/client";
+import { withoutNul, type Db } from "../db/client";
 import { users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject } from "../http";
 import { maskPushUrl, notifyUser, parsePushUrl, sendApnsLiveActivity } from "../services/notify";
 
 export const notifyRoutes = new Hono<AppEnv>();
 
-function prefsOf(user: UserRow): Record<string, unknown> {
-  return user.notifySettings && typeof user.notifySettings === "object" && !Array.isArray(user.notifySettings)
-    ? { ...(user.notifySettings as Record<string, unknown>) }
+async function loadNotifyPrefs(db: Db, userId: string): Promise<Record<string, unknown>> {
+  const [row] = await db.select({ notifySettings: users.notifySettings }).from(users).where(eq(users.id, userId)).limit(1);
+  return row?.notifySettings && typeof row.notifySettings === "object" && !Array.isArray(row.notifySettings)
+    ? { ...(row.notifySettings as Record<string, unknown>) }
     : {};
 }
 
@@ -36,7 +37,7 @@ function settingsOut(prefs: Record<string, unknown>) {
 notifyRoutes.get("/settings", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
-  const prefs = prefsOf(user);
+  const prefs = await loadNotifyPrefs(db, user.id);
   const ua = c.req.header("user-agent") ?? "";
   if (ua.includes("MementoMobile")) {
     const tokens = Array.isArray(prefs.device_tokens) ? [...(prefs.device_tokens as string[])] : [];
@@ -53,7 +54,7 @@ notifyRoutes.put("/settings", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
   const body = await parseJsonObject(c);
-  const prefs = prefsOf(user);
+  const prefs = await loadNotifyPrefs(db, user.id);
 
   if ("bark_url" in body && body.bark_url !== null && body.bark_url !== undefined) {
     if (typeof body.bark_url !== "string") {
@@ -89,7 +90,7 @@ notifyRoutes.post("/device-token", async (c) => {
   const tok = body.token.trim();
   if (!tok) throw new HttpError(400, "Token cannot be empty");
 
-  const prefs = prefsOf(user);
+  const prefs = await loadNotifyPrefs(db, user.id);
   let tokens = Array.isArray(prefs.device_tokens) ? [...(prefs.device_tokens as string[])] : [];
   const isReal = tok.startsWith("ExponentPushToken") || tok.startsWith("ExpoPushToken") || /^[0-9a-fA-F]{64}$/.test(tok);
   if (isReal) {
@@ -110,7 +111,7 @@ notifyRoutes.delete("/device-token", async (c) => {
     throw new HttpError(422, [{ type: "missing", loc: ["body", "token"], msg: "Field required", input: body }]);
   }
   const tok = body.token.trim();
-  const prefs = prefsOf(user);
+  const prefs = await loadNotifyPrefs(db, user.id);
   const tokens = Array.isArray(prefs.device_tokens) ? [...(prefs.device_tokens as string[])] : [];
   const idx = tokens.indexOf(tok);
   if (idx >= 0) {
@@ -125,7 +126,7 @@ notifyRoutes.post("/live-activity-token", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
   const body = await parseJsonObject(c);
-  const prefs = prefsOf(user);
+  const prefs = await loadNotifyPrefs(db, user.id);
   let changed = false;
 
   if (typeof body.push_to_start_token === "string" && body.push_to_start_token.trim()) {
@@ -158,7 +159,7 @@ notifyRoutes.post("/live-activity-token", async (c) => {
 notifyRoutes.post("/live-activity/clear", async (c) => {
   const { db, settings } = c.var.deps;
   const user = await currentUser(c);
-  const prefs = prefsOf(user);
+  const prefs = await loadNotifyPrefs(db, user.id);
   const actMap = (prefs.live_activity_tokens as Record<string, string> | undefined) ?? {};
   const entries = Object.entries(actMap);
   if (entries.length) {
@@ -182,7 +183,7 @@ notifyRoutes.get("/feed", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
   const since = c.req.query("since") || null;
-  const prefs = prefsOf(user);
+  const prefs = await loadNotifyPrefs(db, user.id);
   const ua = c.req.header("user-agent") ?? "";
   if (ua.includes("MementoMobile")) {
     const tokens = Array.isArray(prefs.device_tokens) ? [...(prefs.device_tokens as string[])] : [];

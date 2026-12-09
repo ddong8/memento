@@ -7,7 +7,7 @@ import { isIP } from "node:net";
 import { and, countDistinct, desc, eq, inArray, ne, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { currentUser, optionalUser, type UserRow } from "../auth/current-user";
+import { currentUser, type UserRow } from "../auth/current-user";
 import { requestIp, type AppEnv } from "../context";
 import { accessLogs, documents, knowledgeEntities, knowledgeObservations } from "../db/pulled/schema";
 import { HttpError, pathUuid, queryInt, queryRequiredString } from "../http";
@@ -195,13 +195,12 @@ async function getDocWithPermission(
 documentRoutes.get("/:docId", async (c) => {
   const { db, settings } = c.var.deps;
   const authUser = await currentUser(c);
-  const optUser = await optionalUser(c);
   const docId = pathUuid(c, "docId");
   const mids = await userMachineIds(db, authUser, settings);
-  const doc = await getDocWithPermission(c, docId, optUser, mids, true);
+  const doc = await getDocWithPermission(c, docId, authUser, mids, true);
 
   await db.insert(accessLogs).values({
-    userId: optUser?.id ?? null,
+    userId: authUser.id,
     documentId: doc.id,
     action: "view_document",
     ipAddress: requestIp(c),
@@ -231,11 +230,10 @@ documentRoutes.get("/:docId", async (c) => {
 documentRoutes.get("/:docId/backlinks", async (c) => {
   const { db, settings } = c.var.deps;
   const authUser = await currentUser(c);
-  const optUser = await optionalUser(c);
   const docId = pathUuid(c, "docId");
   const limit = queryInt(c, "limit", 50, { ge: 1, le: 200 });
   const mids = await userMachineIds(db, authUser, settings);
-  await getDocWithPermission(c, docId, optUser, mids, false);
+  await getDocWithPermission(c, docId, authUser, mids, false);
 
   const entConds: (SQL | undefined)[] = [eq(knowledgeObservations.sourceDocumentId, docId)];
   if (!seesAll(authUser, settings)) entConds.push(eq(knowledgeEntities.userId, authUser.id));

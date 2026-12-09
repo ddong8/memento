@@ -1,20 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { PluginProvider } from "@/lib/plugins-context";
 import { DeviceProvider } from "@/lib/device-context";
 import { ThemeProvider } from "@/lib/theme-context";
 import { I18nContext, locales, type Locale } from "@/lib/i18n";
+import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
+import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { AuroraBackdrop } from "@/components/aurora/AuroraBackdrop";
-import CommandPalette from "@/components/CommandPalette";
 import ActiveRunsMonitor from "@/components/agent/ActiveRunsMonitor";
-import ServerSwitchModal from "@/components/server/ServerSwitchModal";
-import MobileConnectModal from "@/components/server/MobileConnectModal";
 import { reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
+import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
+import { isTrustedMessageOrigin, resolveSafeInternalUrl } from "@/lib/navigation-security";
+
+const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
+const ServerSwitchModal = dynamic(() => import("@/components/server/ServerSwitchModal"), { ssr: false });
+const MobileConnectModal = dynamic(() => import("@/components/server/MobileConnectModal"), { ssr: false });
 
 /** Detect the best initial locale: user's saved choice → browser preference → zh-CN default. */
 function detectInitialLocale(): Locale {
@@ -40,10 +46,15 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   const t = locales[locale].translations;
   const pathname = usePathname();
 
-  const handleSetLocale = (l: Locale) => {
+  const handleSetLocale = useCallback((l: Locale) => {
     setLocale(l);
     localStorage.setItem("dr_locale", l);
-  };
+  }, []);
+
+  const i18nValue = useMemo(
+    () => ({ locale, t, setLocale: handleSetLocale }),
+    [locale, t, handleSetLocale],
+  );
 
   // Server metadata (layout.tsx) hard-codes English tab title since it can't
   // read locale. On every route change, Next.js App Router re-applies the
@@ -63,7 +74,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
 
   return (
     <ThemeProvider>
-      <I18nContext.Provider value={{ locale, t, setLocale: handleSetLocale }}>
+      <I18nContext.Provider value={i18nValue}>
         <AuthProvider>
           <PluginProvider>
             <AuroraBackdrop />
@@ -74,9 +85,6 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     </ThemeProvider>
   );
 }
-
-import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
-import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 
 function AppShellInner({
   sidebarOpen,
@@ -131,74 +139,129 @@ function AppShellInner({
 function AppShell({ children }: { children: React.ReactNode }) {
   const { token, loading } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [commandPaletteMounted, setCommandPaletteMounted] = useState(false);
+  const [serverSwitchMounted, setServerSwitchMounted] = useState(false);
+  const [mobileConnectMounted, setMobileConnectMounted] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
 
+  // Always plain layout for the marketing landing page — its own nav is
+  // rendered by the landing component itself.
+  const isLanding = pathname === "/";
+  // Public share pages are read-only and shouldn't show the app sidebar
+  // (visitors have no account; the sidebar wouldn't work anyway).
+  const isSharePage = pathname.startsWith("/s/") || pathname === "/s";
+  const isAuthedApp = !(isLanding || isSharePage || loading || !token);
+
+  // Lazy-mount global modals only when actually invoked (reduces initial JS payload)
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const openAskChat = (convId: string, options?: { force?: boolean }) => {
-        if (!convId) return;
-        try {
-          localStorage.setItem("memento_last_ask_conv_id", convId);
-          localStorage.setItem("memento_pending_jump_conv_id", convId);
-        } catch {}
-        const targetUrl = `/ask?id=${encodeURIComponent(convId)}&scroll=bottom`;
-        if (!window.location.pathname.startsWith("/ask")) {
-          router.push(targetUrl);
-        } else {
-          window.history.pushState(null, "", targetUrl);
-        }
-        const dispatchSwitch = () => {
-          window.dispatchEvent(
-            new CustomEvent("memento_switch_chat", {
-              detail: { id: convId, forceReload: Boolean(options?.force), scrollToBottom: true },
-            })
-          );
-        };
-        dispatchSwitch();
-      };
+    if (serverSwitchMounted) return;
+    const onOpenServerSwitch = () => {
+      consumePendingServerSwitchModal();
+      setServerSwitchMounted(true);
+    };
+    window.addEventListener("memento:open-server-switch", onOpenServerSwitch);
+    queueMicrotask(() => {
+      if (consumePendingServerSwitchModal()) setServerSwitchMounted(true);
+    });
+    return () => window.removeEventListener("memento:open-server-switch", onOpenServerSwitch);
+  }, [serverSwitchMounted]);
 
-      (window as unknown as { __memento_client_push?: (path: string) => void }).__memento_client_push = (path: string) => {
-        router.push(path);
-      };
-      (window as unknown as { __memento_open_chat?: (id: string, options?: { force?: boolean }) => void }).__memento_open_chat = openAskChat;
-      (window as unknown as { __memento_navigate?: (url: string) => void }).__memento_navigate = (url: string) => {
-        if (!url) return;
-        try {
-          const parsed = new URL(url, window.location.origin);
-          if (parsed.pathname === "/ask" || parsed.pathname.startsWith("/ask/")) {
-            const id = parsed.searchParams.get("id") || localStorage.getItem("memento_last_ask_conv_id");
-            if (id) {
-              openAskChat(id);
-              return;
-            }
-            router.push("/ask");
+  useEffect(() => {
+    if (mobileConnectMounted) return;
+    const onOpenMobileConnect = () => setMobileConnectMounted(true);
+    window.addEventListener("memento:open-mobile-connect", onOpenMobileConnect);
+    return () => window.removeEventListener("memento:open-mobile-connect", onOpenMobileConnect);
+  }, [mobileConnectMounted]);
+
+  useEffect(() => {
+    if (!isAuthedApp || commandPaletteMounted) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteMounted(true);
+      }
+    };
+    const onOpenSearch = () => setCommandPaletteMounted(true);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("memento:open-search", onOpenSearch);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("memento:open-search", onOpenSearch);
+    };
+  }, [isAuthedApp, commandPaletteMounted]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const openAskChat = (convId: string, options?: { force?: boolean }) => {
+      if (!convId) return;
+      try {
+        localStorage.setItem("memento_last_ask_conv_id", convId);
+        localStorage.setItem("memento_pending_jump_conv_id", convId);
+      } catch {}
+      const targetUrl = `/ask?id=${encodeURIComponent(convId)}&scroll=bottom`;
+      if (!window.location.pathname.startsWith("/ask")) {
+        router.push(targetUrl);
+      } else {
+        window.history.pushState(null, "", targetUrl);
+      }
+      window.dispatchEvent(
+        new CustomEvent("memento_switch_chat", {
+          detail: { id: convId, forceReload: Boolean(options?.force), scrollToBottom: true },
+        }),
+      );
+    };
+
+    const clientPush = (path: string) => {
+      const safePath = resolveSafeInternalUrl(path, window.location.origin);
+      if (!safePath) return;
+      router.push(safePath);
+    };
+
+    const navigate = (url: string) => {
+      const safePath = resolveSafeInternalUrl(url, window.location.origin);
+      if (!safePath) return;
+      try {
+        const parsed = new URL(safePath, window.location.origin);
+        if (parsed.pathname === "/ask" || parsed.pathname.startsWith("/ask/")) {
+          const id = parsed.searchParams.get("id") || localStorage.getItem("memento_last_ask_conv_id");
+          if (id) {
+            openAskChat(id);
             return;
           }
-          if (parsed.origin === window.location.origin) {
-            router.push(parsed.pathname + parsed.search + parsed.hash);
-            return;
-          }
-        } catch {}
-        window.location.href = url;
-      };
-
-      const handleNativeMessage = (event: MessageEvent) => {
-        try {
-          const raw = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
-          if (raw && raw.type === "deep_link" && raw.url) {
-            (window as unknown as { __memento_navigate?: (url: string) => void }).__memento_navigate?.(raw.url);
-          }
-        } catch {}
-      };
-      window.addEventListener("message", handleNativeMessage);
-      return () => {
-        window.removeEventListener("message", handleNativeMessage);
-        if (typeof window !== "undefined") {
-          delete (window as unknown as { __memento_client_push?: unknown }).__memento_client_push;
+          router.push("/ask");
+          return;
         }
-      };
-    }
+        router.push(parsed.pathname + parsed.search + parsed.hash);
+      } catch {}
+    };
+
+    window.__memento_client_push = clientPush;
+    window.__memento_open_chat = openAskChat;
+    window.__memento_navigate = navigate;
+
+    const handleNativeMessage = (event: MessageEvent) => {
+      const hasNativeBridge = Boolean(window.ReactNativeWebView || window.mementoDesktop);
+      if (!isTrustedMessageOrigin(event.origin, window.location.origin, hasNativeBridge)) {
+        return;
+      }
+      try {
+        const raw = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        if (raw && raw.type === "deep_link" && typeof raw.url === "string") {
+          const safePath = resolveSafeInternalUrl(raw.url, window.location.origin);
+          if (!safePath) return;
+          window.__memento_navigate?.(safePath);
+        }
+      } catch {}
+    };
+    window.addEventListener("message", handleNativeMessage);
+    return () => {
+      window.removeEventListener("message", handleNativeMessage);
+      delete window.__memento_client_push;
+      delete window.__memento_open_chat;
+      delete window.__memento_navigate;
+    };
   }, [router]);
 
   // Save current route for seamless session restoration on reopening
@@ -217,37 +280,26 @@ function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => watchForNewBuild(), []);
   useEffect(() => reloadIfNewBuild(), [pathname]);
 
-  // Always plain layout for the marketing landing page — its own nav is
-  // rendered by the landing component itself.
-  const isLanding = pathname === "/";
-  // Public share pages are read-only and shouldn't show the app sidebar
-  // (visitors have no account; the sidebar wouldn't work anyway).
-  const isSharePage = pathname.startsWith("/s/") || pathname === "/s";
-
-  if (isLanding || isSharePage || loading || !token) {
-    return (
-      <>
-        <ServerSwitchModal />
-        <MobileConnectModal />
-        <main className="min-h-screen">{children}</main>
-      </>
-    );
-  }
-
   return (
-    <SidebarProvider>
-      <DeviceProvider>
-        <ServerSwitchModal />
-        <MobileConnectModal />
-        {/* Global Cmd/Ctrl+K search. Inside DeviceProvider (it reads the device
-            filter) and inside the authed branch, so it never mounts on the
-            landing or public share pages. */}
-        <CommandPalette />
-        <ActiveRunsMonitor />
-        <AppShellInner sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}>
-          {children}
-        </AppShellInner>
-      </DeviceProvider>
-    </SidebarProvider>
+    <>
+      {serverSwitchMounted && <ServerSwitchModal initialOpen />}
+      {mobileConnectMounted && <MobileConnectModal initialOpen />}
+      {!isAuthedApp ? (
+        <main className="min-h-screen">{children}</main>
+      ) : (
+        <SidebarProvider>
+          <DeviceProvider>
+            {/* Global Cmd/Ctrl+K search. Inside DeviceProvider (it reads the device
+                filter) and inside the authed branch, so it never mounts on the
+                landing or public share pages. */}
+            {commandPaletteMounted && <CommandPalette initialOpen />}
+            <ActiveRunsMonitor />
+            <AppShellInner sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}>
+              {children}
+            </AppShellInner>
+          </DeviceProvider>
+        </SidebarProvider>
+      )}
+    </>
   );
 }

@@ -1,5 +1,5 @@
 // /api/scim/v2: SCIM 2.0 user provisioning (RFC 7643 / 7644) (server/server/api/scim.py).
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { and, asc, count, eq, ne, sql, type SQL } from "drizzle-orm";
 import { Hono, type Context } from "hono";
@@ -12,6 +12,7 @@ import type { Db } from "../db/client";
 import { users } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso } from "../pytime";
+import { requestOrigin, safeEqual } from "../utils/common";
 
 const USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User";
 const LIST_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
@@ -19,12 +20,6 @@ const ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error";
 const MEDIA = "application/scim+json";
 
 const FILTER_RE = /^\s*(userName|emails(?:\.value)?|externalId|id)\s+eq\s+"([^"]*)"\s*$/i;
-
-function safeEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ba.length === bb.length && timingSafeEqual(ba, bb);
-}
 
 function scimError(status: number, detail: string, scimType?: string): HttpError {
   const body: Record<string, unknown> = { schemas: [ERROR_SCHEMA], status: String(status), detail };
@@ -47,9 +42,7 @@ function scimResp(c: Context<AppEnv>, body: unknown, status: ContentfulStatusCod
 
 function toScim(u: UserRow, c: Context<AppEnv>) {
   const name = u.name || "";
-  const url = new URL(c.req.url);
-  const proto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(":", "");
-  const host = c.req.header("x-forwarded-host")?.split(",")[0]?.trim() || c.req.header("host") || url.host;
+  const origin = requestOrigin(c);
   return {
     schemas: [USER_SCHEMA],
     id: u.id,
@@ -62,7 +55,7 @@ function toScim(u: UserRow, c: Context<AppEnv>) {
       resourceType: "User",
       created: pgToIso(u.createdAt),
       lastModified: pgToIso(u.updatedAt ?? u.createdAt),
-      location: `${proto}://${host}/api/scim/v2/Users/${u.id}`,
+      location: `${origin}/api/scim/v2/Users/${u.id}`,
     },
   };
 }

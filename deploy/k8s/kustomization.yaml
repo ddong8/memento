@@ -35,6 +35,7 @@ configMapGenerator:
   - MEMENTO_AI_BACKGROUND_MODEL=deepseek-flash
   - MEMENTO_PORT=8000
   - MEMENTO_PUBLIC_URL=https://mem.ihasy.com
+  - MEMENTO_CORS_ALLOW_ORIGIN_REGEX=^https://([a-z0-9-]+\.)?ihasy\.com$|^http://(localhost|127\.0\.0\.1)(:\d+)?$|^(capacitor|ionic|file)://
   - MEMENTO_REMOTE_EXEC=1
   - MEMENTO_STUDIO_FILMKIT_URL=http://filmkit:8765
   name: memento-config

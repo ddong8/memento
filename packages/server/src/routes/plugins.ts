@@ -15,7 +15,9 @@ import {
   sanitizeAndSealConfig,
   serverHasStudioEngine,
 } from "../services/plugins";
+import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
 import { reveal } from "../services/secret-box";
+import { asObj } from "../utils/common";
 
 export const pluginRoutes = new Hono<AppEnv>();
 
@@ -23,10 +25,6 @@ function ensurePluginExists(pluginId: string) {
   const spec = CATALOG_BY_ID[pluginId];
   if (!spec) throw new HttpError(404, `插件不存在: ${pluginId}`);
   return spec;
-}
-
-function asObj(v: unknown): Record<string, unknown> {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
 pluginRoutes.get("/", async (c) => {
@@ -131,38 +129,62 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
   if (pluginId === "studio") {
     let base: string;
     let token: string;
-    if (merged.use_server_default && serverHasStudioEngine(settings)) {
+    const useServerDefault = Boolean(merged.use_server_default && serverHasStudioEngine(settings));
+    if (useServerDefault) {
       base = (settings.studioFilmkitUrl || "").trim().replace(/\/+$/, "");
       token = (settings.studioFilmkitToken || "").trim();
     } else {
       base = String(merged.filmkit_url ?? "").trim().replace(/\/+$/, "");
       token = typeof merged.filmkit_token === "string" && merged.filmkit_token ? reveal(merged.filmkit_token, settings) : "";
+      if (!isSameOrigin(base, settings.studioFilmkitUrl)) {
+        const checked = await verifyPublicUrl(base);
+        if (!checked.ok) {
+          return c.json({ ok: false, latency_ms: 0, message: `演播台地址被安全策略拦截: ${checked.reason}` });
+        }
+      }
     }
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     try {
-      const r = await fetch(`${base}/health`, { headers, signal: AbortSignal.timeout(8000) });
+      const r = await fetch(`${base}/health`, { headers, redirect: "manual", signal: AbortSignal.timeout(8000) });
+      await r.body?.cancel().catch(() => {});
       const ms = Math.floor(performance.now() - t0);
       if (r.status === 200) return c.json({ ok: true, latency_ms: ms, message: `演播台引擎连接正常 (${ms} ms)` });
+      if (r.status >= 300 && r.status < 400) {
+        return c.json({ ok: false, latency_ms: ms, message: `演播台引擎返回重定向 (HTTP ${r.status})，已禁止跟随` });
+      }
       return c.json({ ok: false, latency_ms: ms, message: `演播台引擎返回 HTTP ${r.status}` });
     } catch (e) {
       const ms = Math.floor(performance.now() - t0);
-      return c.json({ ok: false, latency_ms: ms, message: `无法连接演播台引擎: ${(e as Error).message || e}` });
+      const isTimeout = (e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError";
+      return c.json({ ok: false, latency_ms: ms, message: isTimeout ? "演播台引擎连接超时" : "无法连接演播台引擎" });
     }
   }
 
   if (pluginId === "wechat_publish") {
     const base = String(merged.api_base_url ?? "").trim().replace(/\/+$/, "");
+    const checked = await verifyPublicUrl(base);
+    if (!checked.ok) {
+      return c.json({ ok: false, latency_ms: 0, message: `推送服务地址被安全策略拦截: ${checked.reason}` });
+    }
     const token = typeof merged.api_token === "string" && merged.api_token ? reveal(merged.api_token, settings) : "";
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     try {
-      let r = await fetch(`${base}/health`, { headers, signal: AbortSignal.timeout(8000) });
-      if (r.status === 404) r = await fetch(`${base}/`, { headers, signal: AbortSignal.timeout(8000) });
+      let r = await fetch(`${base}/health`, { headers, redirect: "manual", signal: AbortSignal.timeout(8000) });
+      if (r.status === 404) {
+        await r.body?.cancel().catch(() => {});
+        r = await fetch(`${base}/`, { headers, redirect: "manual", signal: AbortSignal.timeout(8000) });
+      }
+      await r.body?.cancel().catch(() => {});
       const ms = Math.floor(performance.now() - t0);
+      if (r.status >= 300 && r.status < 400) {
+        return c.json({ ok: false, latency_ms: ms, message: `推送服务返回重定向 (HTTP ${r.status})，已禁止跟随` });
+      }
       if (r.status < 500) return c.json({ ok: true, latency_ms: ms, message: `公众号推送服务可达 (HTTP ${r.status}, ${ms} ms)` });
       return c.json({ ok: false, latency_ms: ms, message: `服务异常返回 HTTP ${r.status}` });
     } catch (e) {
       const ms = Math.floor(performance.now() - t0);
-      return c.json({ ok: false, latency_ms: ms, message: `无法连接推送服务: ${(e as Error).message || e}` });
+      const isTimeout = (e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError";
+      return c.json({ ok: false, latency_ms: ms, message: isTimeout ? "推送服务连接超时" : "无法连接推送服务" });
     }
   }
 

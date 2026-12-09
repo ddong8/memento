@@ -225,7 +225,7 @@ describe("quota reads that stay readable", () => {
     };
     const aged = agedClaudeUsage(usage, now);
     expect(aged.five_hour).toEqual({ utilization: 0, resets_at: null });
-    expect(aged.seven_day.utilization).toBe(60);
+    expect(aged.seven_day?.utilization).toBe(60);
   });
 
   it("gives every model the agy CLI offers the quota it really draws on", () => {
@@ -323,7 +323,7 @@ describe("quota reads that stay readable", () => {
     ]);
     // A limit past its reset time is full again; a spent one (no remainingFraction in proto3 JSON) is at 0
     const later = quotaGroups(
-      { groups: [{ displayName: "Gemini 4 Argon", description: "", buckets: [{ window: "weekly", resetTime: "2026-11-25T08:57:52Z" }] }, ...summary.groups] },
+      { groups: [{ displayName: "Gemini 4 Argon", description: "", buckets: [{ window: "weekly", resetTime: "2026-11-25T08:57:52Z" }] }, ...(summary?.groups ?? [])] },
       Date.parse("2026-11-19T12:00:00Z"),
     );
     expect(later[0]!.buckets).toEqual([{ fraction: 0, reset: "2026-11-25T08:57:52Z", label: "周额度" }]);
@@ -380,7 +380,7 @@ describe("quota reads that stay readable", () => {
       expect(quota!.remaining_percent).toBe(85.8);
       expect(quota!.models?.find((m) => m.model_id === "gemini-4-neon-high")?.remaining_percent).toBe(85.8);
       expect(quota!.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(0);
-      expect((quota!.details?.quota_groups as any[])?.length).toBe(2);
+      expect((quota!.details?.quota_groups as unknown[])?.length).toBe(2);
 
       // Returns undefined when neither token file nor agy /usage is available
       const missing = await probeAntigravityCliQuota(homeMissing, {

@@ -26,6 +26,31 @@ import { sealExisting } from "./services/secret-box";
 
 const settings = loadSettings();
 validateProduction(settings);
+
+process.on("unhandledRejection", (reason) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  console.error(
+    JSON.stringify({
+      level: "error",
+      event: "unhandled_rejection",
+      message: err.message,
+      stack: err.stack,
+      ts: new Date().toISOString(),
+    }),
+  );
+});
+process.on("uncaughtException", (err, origin) => {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      event: "uncaught_exception",
+      origin,
+      message: err.message,
+      stack: err.stack,
+      ts: new Date().toISOString(),
+    }),
+  );
+});
 const { sql, db } = createDb(settings.databaseUrl);
 if (parseBool(process.env.MEMENTO_SKIP_DDL_MIGRATIONS, false)) {
   await checkSchemaReady(sql).catch((err) => {

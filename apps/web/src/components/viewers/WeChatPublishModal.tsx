@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { FiX, FiCheck, FiSend, FiAlertCircle, FiImage, FiExternalLink, FiCopy, FiUpload, FiTrash2, FiCheckCircle } from "react-icons/fi";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "react-icons/si";
 
@@ -86,6 +86,18 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
   const [detectedArticleCover, setDetectedArticleCover] = useState<string | null>(null);
   const [showManualMediaId, setShowManualMediaId] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const coverObjectUrlRef = useRef<string | null>(null);
+
+  const revokeCoverObjectUrl = useCallback(() => {
+    if (coverObjectUrlRef.current) {
+      try {
+        URL.revokeObjectURL(coverObjectUrlRef.current);
+      } catch {}
+      coverObjectUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => revokeCoverObjectUrl, [revokeCoverObjectUrl]);
 
   const [loading, setLoading] = useState(false);
   const [stepStatus, setStepStatus] = useState("");
@@ -103,14 +115,27 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
       setDetectedArticleCover(extracted.firstImage || null);
       setThemeId(initialThemeId || "tech");
       setThumbMediaId(configuredDefaultCoverId);
+      revokeCoverObjectUrl();
       setCoverPreviewUrl(null);
       setShowManualMediaId(!configuredDefaultCoverId);
       setError(null);
       setSuccessMediaId(null);
       setStepStatus("");
       setLoading(false);
+    } else {
+      revokeCoverObjectUrl();
+      setCoverPreviewUrl(null);
     }
-  }, [isOpen, markdown, defaultTitle, initialThemeId, configuredDefaultAuthor, configuredDefaultCoverId, configuredOfficialSite]);
+  }, [isOpen, markdown, defaultTitle, initialThemeId, configuredDefaultAuthor, configuredDefaultCoverId, configuredOfficialSite, revokeCoverObjectUrl]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !loading) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, loading, onClose]);
 
   if (!isOpen) return null;
 
@@ -135,7 +160,10 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
         throw new Error(data.error || "封面上传至微信素材库失败");
       }
       setThumbMediaId(data.thumb_media_id);
-      setCoverPreviewUrl(URL.createObjectURL(file));
+      revokeCoverObjectUrl();
+      const nextObjectUrl = URL.createObjectURL(file);
+      coverObjectUrlRef.current = nextObjectUrl;
+      setCoverPreviewUrl(nextObjectUrl);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "封面上传失败");
     } finally {
@@ -166,6 +194,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
         throw new Error(data.error || "转存至微信素材库失败");
       }
       setThumbMediaId(data.thumb_media_id);
+      revokeCoverObjectUrl();
       setCoverPreviewUrl(imgUrl);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "采用正文首图失败");
@@ -176,6 +205,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
 
   const handleResetCover = () => {
     setThumbMediaId(configuredDefaultCoverId);
+    revokeCoverObjectUrl();
     setCoverPreviewUrl(null);
   };
 
@@ -300,8 +330,16 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={() => {
+        if (!loading) onClose();
+      }}
+    >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="多平台内容分发"
         className="w-full max-w-xl bg-[var(--aurora-surface-solid,#0f172a)] border border-[var(--aurora-border-strong)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >

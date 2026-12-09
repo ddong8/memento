@@ -1,7 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import { computeBackoffWithJitter, TaskRunner, type TaskChunkMessage } from "../src/task-runner.js";
+import { appendCappedOutput, computeBackoffWithJitter, TaskRunner, type TaskChunkMessage } from "../src/task-runner.js";
 import { WsTaskClient } from "../src/ws-client.js";
 import type { CollectorConfig } from "../src/config.js";
+
+type WsClientInternals = {
+  pendingOutbox: Record<string, unknown>[];
+  ws?: { readyState: number; send: (data: string) => void; close: () => void };
+};
+
+type TaskRunnerInternals = {
+  taskSessions: Map<string, { binary: string; sessionId?: string; gatewayFile?: string }>;
+  eventLogs: Map<string, unknown>;
+  editOnly: Map<string, unknown>;
+};
 
 describe("Task resilience: exponential backoff with jitter & idempotent log buffer", () => {
   it("computeBackoffWithJitter scales exponentially and clamps within [500, maxMs]", () => {
@@ -82,7 +93,7 @@ describe("Task resilience: exponential backoff with jitter & idempotent log buff
     client.sendJson(chunkA2 as unknown as Record<string, unknown>);
     client.sendJson(chunkA1Duplicate as unknown as Record<string, unknown>);
 
-    const outbox = (client as any).pendingOutbox as Record<string, unknown>[];
+    const outbox = (client as unknown as WsClientInternals).pendingOutbox;
     expect(outbox).toHaveLength(2);
     expect(outbox.map((m) => m.seq)).toEqual([1, 2]);
 
@@ -108,7 +119,7 @@ describe("Task resilience: exponential backoff with jitter & idempotent log buff
 
     // 2. Mock a newly established WebSocket connection (readyState = 1, OPEN)
     const sentFrames: string[] = [];
-    (client as any).ws = {
+    (client as unknown as WsClientInternals).ws = {
       readyState: 1, // WebSocket.OPEN
       send: vi.fn((data: string) => {
         sentFrames.push(data);
@@ -127,8 +138,35 @@ describe("Task resilience: exponential backoff with jitter & idempotent log buff
     expect(parsed[2]).toMatchObject({ seq: 3, text: "step 3" });
 
     // Verify outbox is now empty
-    expect((client as any).pendingOutbox).toHaveLength(0);
+    expect((client as unknown as WsClientInternals).pendingOutbox).toHaveLength(0);
 
     client.dispose();
+  });
+
+  it("appendCappedOutput bounds memory while preserving head and latest tail", () => {
+    let out = "";
+    out = appendCappedOutput(out, "HEAD_START:" + "a".repeat(600), 1000);
+    out = appendCappedOutput(out, "b".repeat(600) + ":TAIL_END", 1000);
+    expect(out.length).toBeLessThanOrEqual(1000);
+    expect(out.startsWith("HEAD_START:")).toBe(true);
+    expect(out.endsWith(":TAIL_END")).toBe(true);
+    expect(out).toContain("已截断保留头尾");
+  });
+
+  it("cleans up taskSessions and eventLogs even when execute returns early on missing executable", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const runner = new TaskRunner((msg) => sent.push(msg));
+    await runner.execute({
+      id: "task-early-return",
+      action: "agent",
+      payload: { binary: "definitely-nonexistent-agent-binary-xyz-999", prompt: "hi" },
+      timeoutSeconds: 30,
+    });
+    const internals = runner as unknown as TaskRunnerInternals;
+    expect(internals.taskSessions.size).toBe(0);
+    expect(internals.eventLogs.size).toBe(0);
+    expect(internals.editOnly.size).toBe(0);
+    expect(sent.some((m) => m.type === "task_finished" && m.status === "failed")).toBe(true);
+    runner.dispose();
   });
 });

@@ -634,6 +634,7 @@ var IGNORED_DIRS = /* @__PURE__ */ new Set([
   ".mypy_cache",
   ".tox",
   "dist",
+  "dist-embedded",
   "build",
   ".next",
   ".turbo",
@@ -1531,7 +1532,7 @@ function decodeLiteral(body, raw, bytes) {
         }
         const close = body[i] === "{" ? body.indexOf("}", i) : -1;
         const name = close > i + 1 ? body.slice(i + 1, close) : "";
-        if (!/^[A-Za-z0-9][A-Za-z0-9 \-]*$/.test(name)) syntaxError("(unicode error) malformed \\N character escape");
+        if (!/^[A-Za-z0-9][A-Za-z0-9 -]*$/.test(name)) syntaxError("(unicode error) malformed \\N character escape");
         out += "�";
         i = close + 1;
         break;
@@ -4682,6 +4683,8 @@ function detectTechStack(root) {
       if (depKeys.has("@tauri-apps/api") || depKeys.has("@tauri-apps/cli")) frameworks.push("Tauri");
       if (depKeys.has("vite")) frameworks.push("Vite");
       if (depKeys.has("tailwindcss")) frameworks.push("TailwindCSS");
+      if (depKeys.has("hono")) frameworks.push("Hono");
+      if (depKeys.has("drizzle-orm")) frameworks.push("Drizzle ORM");
       if (depKeys.has("express")) frameworks.push("Express");
       if (depKeys.has("fastify")) frameworks.push("Fastify");
       if (depKeys.has("socket.io") || depKeys.has("socket.io-client")) frameworks.push("Socket.IO");
@@ -5218,21 +5221,46 @@ function scanApiRoutes(root) {
       routes.push(route(pname(pparent(routeFile)), pname(routeFile), prefix, uniq(methods).map((mm) => `\`${mm} ${prefix}\``)));
     }
   }
-  for (const tsFile of uniqPaths([
-    ...iterRepoFiles(root, "**/*.controller.ts", 30),
-    ...iterRepoFiles(root, "**/routes/**/*.[tj]s", 30),
-    ...iterRepoFiles(root, "server/src/**/*.[tj]s", 20)
+  const tsMountedPrefixes = /* @__PURE__ */ new Map();
+  for (const appCand of uniqPaths([
+    ...iterRepoFiles(root, "**/src/app.ts", 20),
+    ...iterRepoFiles(root, "**/src/server.ts", 20),
+    ...iterRepoFiles(root, "**/src/index.ts", 20)
   ])) {
+    const appTxt = readCode(appCand, 12e4);
+    if (!appTxt.includes(".route(")) continue;
+    for (const rm of reFinditer(R`\b(?:app|router|server)\s*\.\s*route\(\s*["\']([^"\']+)["\']\s*,\s*([a-zA-Z0-9_]+)\s*\)`, appTxt)) {
+      const pfx = rm.g(1);
+      const rvar = rm.g(2);
+      if (rvar && pfx && !tsMountedPrefixes.has(rvar)) tsMountedPrefixes.set(rvar, pfx);
+    }
+  }
+  for (const tsFile of uniqPaths([
+    ...iterRepoFiles(root, "**/*.controller.ts", 40),
+    ...iterRepoFiles(root, "packages/server/src/routes/**/*.ts", 120),
+    ...iterRepoFiles(root, "**/routes/**/*.[tj]s", 120),
+    ...iterRepoFiles(root, "server/src/**/*.[tj]s", 40)
+  ])) {
+    const fn = pname(tsFile);
+    if (fn.includes(".test.") || fn.includes(".spec.")) continue;
     const content = readCode(tsFile);
     const endpoints = [];
     const ctrlM = reSearch(R`@Controller\(\s*["\']?([^"\')\s]*)["\']?\s*\)`, content);
-    const prefix = ctrlM && ctrlM.g(1) ? "/" + pyStrip(ctrlM.g(1), "/") : `/${replaceAll(pstem(tsFile), ".controller", "")}`;
+    let prefix = ctrlM && ctrlM.g(1) ? "/" + pyStrip(ctrlM.g(1), "/") : `/${replaceAll(pstem(tsFile), ".controller", "")}`;
     for (const nm of reFinditer(R`@(Get|Post|Put|Delete|Patch)\(\s*["\']?([^"\')\s]*)["\']?\s*\)`, content)) {
       endpoints.push(`\`${nm.g(1).toUpperCase()} ${joinRoute(prefix, nm.g(2))}\``);
     }
-    for (const exm of reFinditer(R`\b(?:app|router|server)\.(get|post|put|delete|patch)\(\s*["\']([^"\']+)["\']`, content)) {
-      endpoints.push(`\`${exm.g(1).toUpperCase()} ${exm.g(2)}\``);
+    let firstMountedPrefix = "";
+    for (const exm of reFinditer(R`\b([a-zA-Z0-9_]*Routes|routes|app|router|server)\.(get|post|put|delete|patch)\(\s*["\']([^"\']*)["\']`, content)) {
+      const objName = exm.g(1);
+      const method = exm.g(2).toUpperCase();
+      const subPath = exm.g(3);
+      const mounted = tsMountedPrefixes.get(objName);
+      if (mounted && !firstMountedPrefix) firstMountedPrefix = mounted;
+      const fullPath = mounted ? joinRoute(mounted, subPath) : subPath ? subPath : prefix;
+      endpoints.push(`\`${method} ${fullPath}\``);
     }
+    if (firstMountedPrefix) prefix = firstMountedPrefix;
     if (endpoints.length) routes.push(route(pstem(tsFile), pname(tsFile), prefix, endpoints));
   }
   for (const goFile of iterRepoFiles(root, "**/*.go", 40)) {
@@ -5265,10 +5293,14 @@ function scanApiRoutes(root) {
     }
     if (endpoints.length) routes.push(route(pstem(rsFile), pname(rsFile), `ipc://${pstem(rsFile)}`, endpoints));
   }
-  for (const elFile of [...iterRepoFiles(root, "**/main.ts", 15), ...iterRepoFiles(root, "**/ipc*.ts", 15)]) {
+  for (const elFile of uniqPaths([...iterRepoFiles(root, "**/main.ts", 20), ...iterRepoFiles(root, "**/ipc*.ts", 20)])) {
     const content = readCode(elFile);
     if (!content.includes("ipcMain.handle")) continue;
-    const endpoints = Array.from(reFinditer(R`ipcMain\.handle\(\s*["\']([^"\']+)["\']`, content), (im) => `\`IPC ${im.g(1)}\``);
+    const rawEndpoints = [
+      ...Array.from(reFinditer(R`ipcMain\.handle\(\s*["\']([^"\']+)["\']`, content), (im) => `\`IPC ${im.g(1)}\``),
+      ...Array.from(reFinditer(R`(?<![.\w])handle\(\s*["\']([a-zA-Z0-9_:-]+)["\']\s*,`, content), (im) => `\`IPC ${im.g(1)}\``)
+    ];
+    const endpoints = uniq(rawEndpoints);
     if (endpoints.length) routes.push(route(pstem(elFile), pname(elFile), "ipc://electron", endpoints));
   }
   return routes;
@@ -5278,7 +5310,8 @@ function scanDataModels(root) {
   const relations = [];
   const uniqueConstraints = [];
   const addModel = (name) => {
-    if (name && !models.includes(name)) models.push(name);
+    const normalized = pyStrip(name).replace(/^public\./i, "");
+    if (normalized && !models.includes(normalized)) models.push(normalized);
   };
   const addRel = (r) => {
     if (r && !relations.includes(r)) relations.push(r);
@@ -5544,12 +5577,18 @@ function scanServicesAndSchedules(root) {
   const services = [];
   const schedules = [];
   const svcFiles = [];
-  for (const sdir of [pjoin(root, "server", "server", "services"), pjoin(root, "src", "services"), pjoin(root, "services"), pjoin(root, "app", "services")]) {
+  for (const sdir of [
+    pjoin(root, "packages", "server", "src", "services"),
+    pjoin(root, "server", "server", "services"),
+    pjoin(root, "src", "services"),
+    pjoin(root, "services"),
+    pjoin(root, "app", "services")
+  ]) {
     if (isDir(sdir)) {
       svcFiles.push(...sortedPaths(pglob(sdir, "*.py")), ...sortedPaths(pglob(sdir, "*.ts")), ...sortedPaths(pglob(sdir, "*.go")));
     }
   }
-  for (const cand of [...iterRepoFiles(root, "**/services/*.[ptg]*", 40), ...iterRepoFiles(root, "**/*service*.[ptg]*", 30)]) {
+  for (const cand of [...iterRepoFiles(root, "**/services/*.[ptg]*", 120), ...iterRepoFiles(root, "**/*service*.[ptg]*", 80)]) {
     if (!pathIn(svcFiles, cand)) svcFiles.push(cand);
   }
   const seenSvc = new PathSet();
@@ -5604,21 +5643,39 @@ function scanServicesAndSchedules(root) {
     } catch {
     }
   }
-  return { services: services.slice(0, 35), schedules: schedules.slice(0, 25) };
+  return { services: services.slice(0, 100), schedules: schedules.slice(0, 25) };
 }
 function scanMcpAndWsProtocols(root) {
   const mcpTools = [];
+  const seenTools = /* @__PURE__ */ new Set();
   const wsEvents = [];
   const rpcContracts = [];
-  for (const mf of iterRepoFiles(root, "**/*.[tp][sy]", 60)) {
+  const protoFiles = uniqPaths([
+    ...iterRepoFiles(root, "packages/mcp/src/**/*.ts", 40),
+    ...iterRepoFiles(root, "**/*mcp*.[tp][sy]", 40),
+    ...iterRepoFiles(root, "**/ws*.[tp][sy]", 40),
+    ...iterRepoFiles(root, "**/*ws*.[tp][sy]", 40),
+    ...iterRepoFiles(root, "**/*.[tp][sy]", 150)
+  ]);
+  for (const mf of protoFiles) {
+    const fn = pname(mf);
+    if (fn.includes(".test.") || fn.includes(".spec.")) continue;
     const content = readCode(mf);
     try {
       if (content.includes("registerTool") || content.includes("@mcp.tool")) {
         for (const tm of reFinditer(R`registerTool\(\s*["\']([a-zA-Z0-9_-]+)["\']\s*,\s*\{[\s\S]*?description:\s*\n?\s*["\']([^"\']+)["\']`, content)) {
-          mcpTools.push({ name: tm.g(1), description: pySlice(pyStrip(tm.g(2)), 0, 100) });
+          const name = tm.g(1);
+          if (!seenTools.has(name)) {
+            seenTools.add(name);
+            mcpTools.push({ name, description: pySlice(pyStrip(tm.g(2)), 0, 100) });
+          }
         }
         for (const pm of reFinditer(R`@mcp\.tool\([^)]*\)\s*(?:async\s+)?def\s+([a-zA-Z0-9_]+)\s*\([^)]*\)\s*(?:->[^:]+)?:\s*(?:"""([^"]+)""")?`, content)) {
-          mcpTools.push({ name: pm.g(1), description: pySlice(firstLine(pyStrip(pm.group(2) || "Python MCP tool")), 0, 100) });
+          const name = pm.g(1);
+          if (!seenTools.has(name)) {
+            seenTools.add(name);
+            mcpTools.push({ name, description: pySlice(firstLine(pyStrip(pm.group(2) || "Python MCP tool")), 0, 100) });
+          }
         }
       }
       if (content.includes("WebSocket") || pstem(mf).toLowerCase().includes("ws") || content.includes("socket.on(") || content.includes("@sio.on(")) {
@@ -5665,7 +5722,7 @@ function scanMcpAndWsProtocols(root) {
       }
     }
   }
-  return { mcp_tools: mcpTools.slice(0, 25), ws_events: wsEvents.slice(0, 25), rpc_contracts: rpcContracts.slice(0, 20) };
+  return { mcp_tools: mcpTools.slice(0, 50), ws_events: wsEvents.slice(0, 25), rpc_contracts: rpcContracts.slice(0, 20) };
 }
 function scanCicdAndDeploy(root) {
   const items = [];
@@ -5733,10 +5790,11 @@ function scanHotspotsAndTests(root) {
   }
   const testSuites = [];
   const allTestFiles = [
-    ...iterRepoFiles(root, "**/test_*.py", 150),
-    ...iterRepoFiles(root, "**/*_test.py", 100),
-    ...iterRepoFiles(root, "**/*.test.[tj]s*", 150),
-    ...iterRepoFiles(root, "**/*.spec.[tj]s*", 100),
+    ...iterRepoFiles(root, "**/test_*.py", 200),
+    ...iterRepoFiles(root, "**/*_test.py", 150),
+    ...iterRepoFiles(root, "**/*.test.[tj]s*", 500),
+    ...iterRepoFiles(root, "**/*.test.mts", 150),
+    ...iterRepoFiles(root, "**/*.spec.[tj]s*", 150),
     ...iterRepoFiles(root, "**/*_test.go", 100),
     ...iterRepoFiles(root, "**/*Test.java", 100),
     ...iterRepoFiles(root, "**/*Test.kt", 100)
@@ -5749,9 +5807,9 @@ function scanHotspotsAndTests(root) {
     else grouped.set(relDir, [pname(tf)]);
   }
   const ranked = Array.from(grouped).sort((a, b) => b[1].length - a[1].length || cmpStr(a[0], b[0]));
-  for (const [relDir, tfiles] of ranked.slice(0, 10)) {
+  for (const [relDir, tfiles] of ranked.slice(0, 15)) {
     const sfiles = sortedStr(uniq(tfiles));
-    const runner = sfiles.some((n) => n.endsWith(".py")) ? "pytest" : sfiles.some((n) => n.endsWith(".go")) ? "go test" : sfiles.some((n) => endsWithAny(n, [".java", ".kt"])) ? "JUnit" : "vitest / jest";
+    const runner = sfiles.some((n) => n.endsWith(".py")) ? "pytest" : sfiles.some((n) => n.endsWith(".go")) ? "go test" : sfiles.some((n) => endsWithAny(n, [".java", ".kt"])) ? "JUnit" : sfiles.some((n) => n.endsWith(".mts")) ? "node --test" : "vitest / jest";
     testSuites.push({
       suite: `${relDir} (${runner})`,
       dir: relDir,
@@ -6070,21 +6128,21 @@ function manifestScripts(pdata) {
 }
 function detectVerificationCommands(root) {
   const commands = [];
-  if (isDir(pjoin(root, "packages", "daemon")) && isDir(pjoin(root, "server", "server"))) {
+  if (isDir(pjoin(root, "packages", "daemon")) && isDir(pjoin(root, "packages", "server"))) {
     commands.push(
-      "# Backend Tests (Python)",
-      "cd server && uv run pytest -W error::RuntimeWarning",
+      "# Server Typecheck, Lint & Tests (Hono + Drizzle)",
+      "npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server",
       "",
-      "# Backend Lint",
-      "uvx ruff check --isolated --select F server/server",
+      "# Frontend Typecheck, Lint & Tests (Next.js)",
+      "npm run typecheck -w web && npm run lint -w web && npm test -w web",
       "",
-      "# Frontend Tests & Typecheck (Next.js)",
-      "cd apps/web && npx tsc --noEmit && npm test",
+      "# Daemon Typecheck, Lint & Tests",
+      "npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon",
       "",
-      "# Daemon Tests",
-      "cd packages/daemon && npm test",
+      "# MCP Server Typecheck, Lint & Tests",
+      "npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp",
       "",
-      "# Desktop Tests & Typecheck (Electron)",
+      "# Desktop Typecheck & Tests (Electron)",
       "npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test"
     );
     return commands;
@@ -6692,14 +6750,16 @@ function businessSkeleton(name) {
 }
 
 // packages/daemon/src/blueprint/content.ts
-function generateMermaidDiagram(subsystems, _stack, infra = [], pkgEdges = []) {
+function generateMermaidDiagram(subsystems, stack, infra = [], pkgEdges = []) {
   const lines = ["```mermaid", "flowchart TD"];
   const hasWeb = subsystems.some((s) => s.name.includes("apps/web"));
   const hasDesktop = subsystems.some((s) => s.name.includes("apps/desktop"));
   const hasDaemon = subsystems.some((s) => s.name.includes("packages/daemon"));
   const hasMcp = subsystems.some((s) => s.name.includes("packages/mcp"));
-  const hasServer = subsystems.some((s) => s.name === "server" || s.name.includes("server/"));
+  const hasServer = subsystems.some((s) => s.name === "server" || s.name.includes("server/") || s.name === "packages/server");
   const hasEmb = subsystems.some((s) => s.name.includes("embedding"));
+  const isTsServer = subsystems.some((s) => s.name === "packages/server") || stack.frameworks.includes("Hono");
+  const hasCelery = stack.frameworks.includes("Celery") || !isTsServer && stack.frameworks.includes("FastAPI");
   if (!(hasWeb || hasDesktop || hasDaemon || hasMcp)) {
     lines.push('    subgraph Modules["项目核心模块与子系统"]');
     const nodeMap = /* @__PURE__ */ new Map();
@@ -6761,7 +6821,14 @@ function generateMermaidDiagram(subsystems, _stack, infra = [], pkgEdges = []) {
   if (hasServer || hasEmb) {
     lines.push('    subgraph CoreBackend["后端中枢与智能计算"]');
     if (hasServer) {
-      lines.push('        API["FastAPI 异步主服务 (REST / SSE / WS)"]', '        CELERY["Celery 异步 Worker (会话整理 / 梦境提炼 / 任务收割)"]');
+      if (isTsServer) {
+        lines.push('        API["@memento/server 主服务 (Hono / REST / SSE / WS / 内置调度)"]');
+      } else {
+        lines.push('        API["Backend 主服务 (REST / SSE / WS)"]');
+      }
+      if (hasCelery) {
+        lines.push('        WORKER["异步 Worker (会话整理 / 梦境提炼 / 任务收割)"]');
+      }
     }
     if (hasEmb) lines.push('        EMB["向量推理服务 (Embedding Pipeline)"]');
     lines.push("    end", "");
@@ -6780,12 +6847,19 @@ function generateMermaidDiagram(subsystems, _stack, infra = [], pkgEdges = []) {
   if (hasServer) {
     lines.push(
       "    API -->|读写会话、实体、向量| PG",
-      "    API -->|缓存会话字典、租约分发| REDIS",
-      "    CELERY -->|异步任务编排| REDIS",
-      "    CELERY -->|离线提炼、梦境知识归纳| PG"
+      "    API -->|缓存会话字典、租约分发| REDIS"
     );
+    if (hasCelery) {
+      lines.push(
+        "    WORKER -->|异步任务编排| REDIS",
+        "    WORKER -->|离线提炼、梦境知识归纳| PG"
+      );
+    }
   }
-  if (hasServer && hasEmb) lines.push("    API -->|文本向量化| EMB", "    CELERY -->|离线图嵌入| EMB");
+  if (hasServer && hasEmb) {
+    lines.push("    API -->|文本向量化| EMB");
+    if (hasCelery) lines.push("    WORKER -->|离线图嵌入| EMB");
+  }
   lines.push("```");
   return lines.join("\n");
 }
@@ -6878,7 +6952,7 @@ function buildBlueprintContent(root) {
   if (routes.length) {
     doc.push("### Registered API Routers & Endpoints", "");
     for (const r of routes) {
-      const rfile = r.file || `${r.name}.py`;
+      const rfile = r.file || `${r.name}.ts`;
       doc.push(`#### \`${r.prefix}\` (${rfile})`);
       if (r.endpoints.length) {
         doc.push("");
@@ -6889,7 +6963,7 @@ function buildBlueprintContent(root) {
     }
   }
   if (models.length) {
-    doc.push("### Core Database Models (`models.py`)", "", models.map((m) => `\`${m}\``).join(", "), "");
+    doc.push("### Core Database Models", "", models.map((m) => `\`${m}\``).join(", "), "");
   }
   if (relations.length) {
     doc.push("#### Key Entity Relationships (Foreign Keys)", "");
@@ -6905,7 +6979,7 @@ function buildBlueprintContent(root) {
   if (services.length || schedules.length) {
     doc.push("## 5. Core Domain Services & Background Schedules", "");
     if (schedules.length) {
-      doc.push("### Scheduled Background Jobs (Celery Beat / Cron)", "", "| Job Name | Target Task | Schedule |", "| :--- | :--- | :--- |");
+      doc.push("### Scheduled Background Jobs (Cron / Scheduler)", "", "| Job Name | Target Task | Schedule |", "| :--- | :--- | :--- |");
       for (const sch of schedules) doc.push(`| \`${sch.name}\` | \`${sch.task}\` | \`${sch.schedule}\` |`);
       doc.push("");
     }

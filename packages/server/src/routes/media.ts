@@ -159,24 +159,39 @@ mediaRoutes.get("/video/*", async (c) => {
     });
   }
 
-  const streamRange = (start: number, end: number) =>
-    new ReadableStream<Uint8Array>({
-      async start(controller) {
-        let pos = start;
-        try {
-          while (pos <= end) {
-            const chunkEnd = Math.min(end, pos + VIDEO_CHUNK_SIZE - 1);
-            const chunk = await readVideoRange(settings, normalizedKey, pos, chunkEnd);
-            if (!chunk || !chunk.length) break;
-            controller.enqueue(new Uint8Array(chunk));
-            pos += chunk.length;
+  const streamRange = (start: number, end: number) => {
+    let pos = start;
+    let cancelled = false;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (cancelled || pos > end) {
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
           }
-          controller.close();
+          return;
+        }
+        try {
+          const chunkEnd = Math.min(end, pos + VIDEO_CHUNK_SIZE - 1);
+          const chunk = await readVideoRange(settings, normalizedKey, pos, chunkEnd);
+          if (cancelled) return;
+          if (!chunk || !chunk.length) {
+            controller.close();
+            return;
+          }
+          pos += chunk.length;
+          controller.enqueue(new Uint8Array(chunk));
+          if (pos > end) controller.close();
         } catch (err) {
-          controller.error(err);
+          if (!cancelled) controller.error(err);
         }
       },
+      cancel() {
+        cancelled = true;
+      },
     });
+  };
 
   if (parsed !== null) {
     const [start, end] = parsed;

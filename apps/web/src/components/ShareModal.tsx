@@ -121,6 +121,18 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
     return () => { alive = false; };
   }, [open, audience, recipientsTried, targetUserId]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   const publicUrl = existing ? `${typeof window !== "undefined" ? window.location.origin : ""}/s/${existing.token}` : "";
   const isDirected = !!existing?.target_user_id;
 
@@ -356,7 +368,13 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
         padding: "clamp(12px, 3vw, 20px) clamp(12px, 3vw, 20px) calc(clamp(12px, 3vw, 20px) + var(--memento-tabbar-inset, 0px))",
       }}
     >
-      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 24px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={content ? "分享与多平台分发" : t.share.title}
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 540, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 24px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}
+      >
         <Glass padding="clamp(16px, 3vw, 24px)" radius={22} style={{ overflowY: "auto", maxHeight: "min(90dvh, calc(100dvh - 24px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}>
           {/* Header */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>

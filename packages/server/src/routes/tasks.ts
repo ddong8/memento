@@ -1,5 +1,5 @@
 // Remote task dispatch API & device WebSocket channel (server/server/api/tasks.py).
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
 
@@ -13,6 +13,7 @@ import { currentUser, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix } from "../cache";
 import type { Settings } from "../config";
 import { auditRequest, type AppEnv, type Deps } from "../context";
+import { safeEqual } from "../utils/common";
 import { withoutNul, type Db } from "../db/client";
 import { deviceTasks, machines, users } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
@@ -57,12 +58,6 @@ type MindResonanceInjector = (db: Db, user: UserRow, query: string, project: str
 let mindResonanceInjector: MindResonanceInjector | null = null;
 export function registerMindResonanceInjector(fn: MindResonanceInjector): void {
   mindResonanceInjector = fn;
-}
-
-function safeEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
 function requireExecEnabled(settings: Settings, action: string): void {

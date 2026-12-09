@@ -18,7 +18,7 @@ import {
   type SlideShape,
   type XlsxModel,
 } from "@/lib/office-preview";
-import { resolveMediaUrl } from "./MediaPreview";
+import { resolveMediaUrl } from "./media-utils";
 
 /**
  * A Word / PowerPoint / Excel file shown in the workbench, read in the page (see lib/office-preview):

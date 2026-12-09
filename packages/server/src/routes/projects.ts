@@ -1109,7 +1109,56 @@ export async function getProjectConversationsData(
       if (f && Object.keys(f).length) {
         const merged = { ...((d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>), ...f };
         d.metadata = merged;
-        await db.update(documents).set({ metadata: merged }).where(eq(documents.id, d.id)).catch(() => {});
+      }
+    }
+  }
+
+  // Batch prefetch Antigravity annotations & subagent parent titles upfront (eliminates per-session N+1 queries)
+  const pageSessionIds = new Map<string, string>();
+  const agyAnnSids = new Set<string>();
+  const parentLookupSids = new Set<string>();
+  for (const d of pageConvs) {
+    const md = (d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>;
+    let sid =
+      (typeof md.session_id === "string" && md.session_id) ||
+      (typeof md.cascade_id === "string" && md.cascade_id) ||
+      (d.relativePath ? d.relativePath.split("/").pop()!.split(".")[0]! : d.id);
+    if ((!sid || sid === "transcript") && d.relativePath.includes("brain/")) {
+      const bm = /brain\/([0-9a-fA-F-]+)\//.exec(d.relativePath);
+      if (bm) sid = bm[1]!;
+    }
+    pageSessionIds.set(d.id, sid);
+    if (d.toolId === "antigravity" && sid) agyAnnSids.add(sid);
+    if (typeof md.parent_session_id === "string" && md.parent_session_id) parentLookupSids.add(md.parent_session_id);
+  }
+
+  const annBySid = new Map<string, { title: string | null; content: string | null }>();
+  if (agyAnnSids.size) {
+    const annConds = [...agyAnnSids].map((s) => sql`${documents.relativePath} LIKE ${`%annotations/${s}.pbtxt`}`);
+    const annRows = await db
+      .select({ relativePath: documents.relativePath, title: documents.title, content: documents.content })
+      .from(documents)
+      .where(and(eq(documents.toolId, "antigravity"), eq(documents.category, "state"), or(...annConds)!));
+    for (const row of annRows) {
+      const m = /annotations\/([^/]+)\.pbtxt$/.exec(row.relativePath || "");
+      if (m && m[1] && !annBySid.has(m[1])) {
+        annBySid.set(m[1], { title: row.title, content: row.content });
+      }
+    }
+  }
+
+  const parentTitleBySid = new Map<string, string>();
+  if (parentLookupSids.size) {
+    const pSids = [...parentLookupSids];
+    const pRows = await db
+      .select({ toolId: documents.toolId, title: documents.title, metadata: documents.metadata, relativePath: documents.relativePath })
+      .from(documents)
+      .where(sql`${documents.metadata}->>'session_id' IN (${sql.join(pSids.map((s) => sql`${s}`), sql`, `)})`);
+    for (const r of pRows) {
+      const md = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<string, unknown>;
+      const ps = typeof md.session_id === "string" ? md.session_id : "";
+      if (ps && r.title && !parentTitleBySid.has(`${r.toolId}:${ps}`)) {
+        parentTitleBySid.set(`${r.toolId}:${ps}`, r.title);
       }
     }
   }
@@ -1117,14 +1166,7 @@ export async function getProjectConversationsData(
   const sessions: Record<string, unknown>[] = [];
   for (const d of pageConvs) {
     const md = (d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>;
-    let sessionId =
-      (typeof md.session_id === "string" && md.session_id) ||
-      (typeof md.cascade_id === "string" && md.cascade_id) ||
-      (d.relativePath ? d.relativePath.split("/").pop()!.split(".")[0]! : d.id);
-    if ((!sessionId || sessionId === "transcript") && d.relativePath.includes("brain/")) {
-      const bm = /brain\/([0-9a-fA-F-]+)\//.exec(d.relativePath);
-      if (bm) sessionId = bm[1]!;
-    }
+    const sessionId = pageSessionIds.get(d.id) ?? d.id;
     const ts = pgToIso(d.sourceModifiedAt ?? d.syncedAt) ?? "";
 
     let messages = [...(msgsByDoc.get(d.id) ?? [])];
@@ -1162,44 +1204,25 @@ export async function getProjectConversationsData(
     let convTitle = (d.title || "").trim();
     let isJunk = isJunkOrUuidTitle(convTitle, sessionId);
 
-    // 1. Claude Code latest aiTitle
+    // 1. Claude Code latest aiTitle (resolved in-memory on read; background title-backfill handles DB persistence)
     if (d.toolId === "claude_code" && docContents.has(d.id)) {
       const matches = [...docContents.get(d.id)!.matchAll(/"aiTitle"\s*:\s*"([^"]+)"/g)];
       const latestAi = matches.length ? matches[matches.length - 1]![1]!.trim() : "";
       if (latestAi && !isJunkOrUuidTitle(latestAi, sessionId)) {
-        if (convTitle !== latestAi) {
-          convTitle = latestAi;
-          await db.update(documents).set({ title: latestAi }).where(eq(documents.id, d.id)).catch(() => {});
-          for (const ch of childDocs) {
-            await db.update(documents).set({ title: latestAi }).where(eq(documents.id, ch.id)).catch(() => {});
-          }
-        }
+        if (convTitle !== latestAi) convTitle = latestAi;
         isJunk = false;
       }
     }
 
-    // 1.1 Antigravity official title
+    // 1.1 Antigravity official title (from pre-fetched annotations map)
     if (d.toolId === "antigravity") {
       if (typeof md.title === "string" && md.title && !isJunkOrUuidTitle(md.title, sessionId)) {
         const cand = md.title.trim();
-        if (convTitle !== cand) {
-          convTitle = cand;
-          await db.update(documents).set({ title: cand }).where(eq(documents.id, d.id)).catch(() => {});
-        }
+        if (convTitle !== cand) convTitle = cand;
         isJunk = false;
       }
       if (isJunk || convTitle.includes("<USER_REQUEST>") || convTitle.startsWith("💬") || convTitle.includes("\n") || convTitle.length > 35) {
-        const [annDoc] = await db
-          .select({ title: documents.title, content: documents.content })
-          .from(documents)
-          .where(
-            and(
-              eq(documents.toolId, "antigravity"),
-              eq(documents.category, "state"),
-              sql`${documents.relativePath} LIKE ${`%annotations/${sessionId}.pbtxt`}`,
-            ),
-          )
-          .limit(1);
+        const annDoc = annBySid.get(sessionId);
         if (annDoc) {
           let candAnn = annDoc.title || "";
           if (!candAnn && annDoc.content) {
@@ -1209,10 +1232,7 @@ export async function getProjectConversationsData(
           if (candAnn && !candAnn.includes("(.*?)") && !candAnn.endsWith(".pbtxt")) {
             if (candAnn.includes("\\")) candAnn = safeDecodePbtxtString(candAnn);
             if (!isJunkOrUuidTitle(candAnn, sessionId)) {
-              if (convTitle !== candAnn) {
-                convTitle = candAnn;
-                await db.update(documents).set({ title: candAnn }).where(eq(documents.id, d.id)).catch(() => {});
-              }
+              if (convTitle !== candAnn) convTitle = candAnn;
               isJunk = false;
             }
           }
@@ -1226,7 +1246,6 @@ export async function getProjectConversationsData(
       if (mTitle && !isJunkOrUuidTitle(String(mTitle), sessionId)) {
         convTitle = String(mTitle).trim();
         isJunk = false;
-        await db.update(documents).set({ title: convTitle }).where(eq(documents.id, d.id)).catch(() => {});
       }
     }
 
@@ -1237,27 +1256,16 @@ export async function getProjectConversationsData(
       if (cand && !isJunkOrUuidTitle(cand, sessionId)) {
         convTitle = cand;
         isJunk = false;
-        await db.update(documents).set({ title: cand }).where(eq(documents.id, d.id)).catch(() => {});
       }
     }
 
-    // 4. Parent title if subagent
+    // 4. Parent title if subagent (from pre-fetched batch map)
     if (isJunk && typeof md.parent_session_id === "string" && md.parent_session_id) {
       const parentSid = md.parent_session_id;
-      const [pDoc] = await db
-        .select({ title: documents.title })
-        .from(documents)
-        .where(
-          and(
-            eq(documents.toolId, d.toolId),
-            or(sql`${documents.metadata}->>'session_id' = ${parentSid}`, sql`${documents.relativePath} LIKE ${`%${parentSid}%`}`),
-          ),
-        )
-        .limit(1);
-      if (pDoc?.title && !isJunkOrUuidTitle(pDoc.title, parentSid)) {
-        convTitle = d.toolId === "codex" ? `审核: ${pDoc.title}` : pDoc.title;
+      const pTitle = parentTitleBySid.get(`${d.toolId}:${parentSid}`);
+      if (pTitle && !isJunkOrUuidTitle(pTitle, parentSid)) {
+        convTitle = d.toolId === "codex" ? `审核: ${pTitle}` : pTitle;
         isJunk = false;
-        await db.update(documents).set({ title: convTitle }).where(eq(documents.id, d.id)).catch(() => {});
       }
     }
 
@@ -1268,7 +1276,6 @@ export async function getProjectConversationsData(
       if (cTitle) {
         convTitle = cTitle;
         isJunk = false;
-        await db.update(documents).set({ title: cTitle }).where(eq(documents.id, d.id)).catch(() => {});
       }
     }
 

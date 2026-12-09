@@ -1,6 +1,6 @@
 // /api/auth: register, login, refresh, token-exchange, GitHub OAuth, WeChat login, profile & avatar
 // (server/server/api/auth.py).
-import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
 
 import { and, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
@@ -17,6 +17,7 @@ import { inviteCodes, users } from "../db/pulled/schema";
 import { HttpError, jsonBody } from "../http";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
+import { requestOrigin, safeEqual } from "../utils/common";
 import { oidcEnabled, sanitizeNext } from "./sso";
 
 export const LOGIN_WINDOW = 15 * 60;
@@ -29,13 +30,13 @@ export const TOKEN_EXCHANGE_WINDOW = 600;
 export const PAIR_CLAIM_MAX_PER_IP = 20;
 export const PAIR_CLAIM_WINDOW = 600;
 export const PAIR_CODE_TTL_SECONDS = 90;
+export const WECHAT_TICKET_MAX_PER_IP = 30;
+export const WECHAT_TICKET_WINDOW = 600;
+export const WECHAT_POLL_MAX_PER_IP = 180;
+export const WECHAT_POLL_WINDOW = 600;
+export const WECHAT_TICKETS_MAX = 2000;
+const FIRST_USER_LOCK_KEY = 728391041;
 const WECHAT_MAX_SKEW_SECONDS = 300;
-
-const safeEqual = (a: string, b: string) => {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-};
 
 export function userResponse(u: UserRow) {
   return {
@@ -78,11 +79,7 @@ export function cleanAvatar(raw: string): string | null {
 }
 
 function githubRedirectUri(c: Context<AppEnv>, settings: Settings): string {
-  if (settings.publicUrl) return `${settings.publicUrl.replace(/\/+$/, "")}/api/auth/github/callback`;
-  const url = new URL(c.req.url);
-  const proto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(":", "");
-  const host = c.req.header("x-forwarded-host")?.split(",")[0]?.trim() || c.req.header("host") || url.host;
-  return `${proto}://${host}/api/auth/github/callback`;
+  return `${requestOrigin(c, settings.publicUrl)}/api/auth/github/callback`;
 }
 
 function signState(secretKey: string, payloadB64: string): string {
@@ -184,6 +181,14 @@ function cleanExpiredTickets(): void {
   for (const [k, v] of wechatTickets) if (now - (v.created_at || 0) > 600) wechatTickets.delete(k);
 }
 
+export function _wechatTicketsSizeForTests(): number {
+  return wechatTickets.size;
+}
+
+export function _clearWechatTicketsForTests(): void {
+  wechatTickets.clear();
+}
+
 async function getTicketData(c: Context<AppEnv>, code: string): Promise<WechatTicket | null> {
   const redis = c.var.deps.redis();
   const cached = await cacheGet(redis, `wechat_ticket:${code}`, 0);
@@ -192,6 +197,14 @@ async function getTicketData(c: Context<AppEnv>, code: string): Promise<WechatTi
 }
 
 async function setTicketData(c: Context<AppEnv>, code: string, data: WechatTicket, ttlSec = 300): Promise<void> {
+  cleanExpiredTickets();
+  if (!wechatTickets.has(code)) {
+    while (wechatTickets.size >= WECHAT_TICKETS_MAX) {
+      const oldest = wechatTickets.keys().next().value;
+      if (!oldest) break;
+      wechatTickets.delete(oldest);
+    }
+  }
   wechatTickets.set(code, data);
   await cacheSet(c.var.deps.redis(), `wechat_ticket:${code}`, data, ttlSec, { l1: false });
 }
@@ -248,52 +261,68 @@ authRoutes.post("/register", async (c) => {
   await rateLimit.check(redis, ipKey, REGISTER_MAX_PER_IP);
   await rateLimit.hit(redis, ipKey, REGISTER_WINDOW);
 
-  const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.email, req.email)).limit(1);
-  if (dup) throw new HttpError(400, "Email already registered");
+  const hashedPassword = await hashPassword(req.password);
 
-  const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
-  const isFirst = !anyUser;
+  const created = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_USER_LOCK_KEY})`);
 
-  let invite: typeof inviteCodes.$inferSelect | null = null;
-  if (req.invite_code) {
-    const [inv] = await db.select().from(inviteCodes).where(eq(inviteCodes.code, req.invite_code)).limit(1);
-    if (!inv) throw new HttpError(400, "Invalid invite code");
-    if (inv.expiresAt && Date.parse(pgToIso(inv.expiresAt) ?? inv.expiresAt) < Date.now()) {
-      throw new HttpError(400, "Invite code expired");
+    const [dup] = await tx.select({ id: users.id }).from(users).where(eq(users.email, req.email)).limit(1);
+    if (dup) throw new HttpError(400, "Email already registered");
+
+    const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
+    const isFirst = !anyUser;
+
+    let invite: typeof inviteCodes.$inferSelect | null = null;
+    if (req.invite_code) {
+      const [claimed] = await tx
+        .update(inviteCodes)
+        .set({ useCount: sql`${inviteCodes.useCount} + 1` })
+        .where(
+          and(
+            eq(inviteCodes.code, req.invite_code),
+            sql`(${inviteCodes.expiresAt} IS NULL OR ${inviteCodes.expiresAt} > now())`,
+            sql`(${inviteCodes.maxUses} IS NULL OR ${inviteCodes.useCount} < ${inviteCodes.maxUses})`,
+          ),
+        )
+        .returning();
+      if (!claimed) {
+        const [inv] = await tx.select().from(inviteCodes).where(eq(inviteCodes.code, req.invite_code)).limit(1);
+        if (!inv) throw new HttpError(400, "Invalid invite code");
+        if (inv.expiresAt && Date.parse(pgToIso(inv.expiresAt) ?? inv.expiresAt) < Date.now()) {
+          throw new HttpError(400, "Invite code expired");
+        }
+        throw new HttpError(400, "Invite code already used up");
+      }
+      invite = claimed;
     }
-    if (inv.useCount >= inv.maxUses) throw new HttpError(400, "Invite code already used up");
-    invite = inv;
-  }
 
-  if (!isFirst && !settings.passwordLogin) throw new HttpError(403, "请使用企业账号登录");
-  if (!isFirst && !invite) {
-    if (settings.registrationMode === "closed") throw new HttpError(403, "Registration is closed");
-    if (settings.registrationMode === "invite_only") throw new HttpError(403, "invite_code is required");
-  }
+    if (!isFirst && !settings.passwordLogin) throw new HttpError(403, "请使用企业账号登录");
+    if (!isFirst && !invite) {
+      if (settings.registrationMode === "closed") throw new HttpError(403, "Registration is closed");
+      if (settings.registrationMode === "invite_only") throw new HttpError(403, "invite_code is required");
+    }
 
-  let role = "viewer";
-  if (isFirst) role = "owner";
-  else if (invite) role = invite.roleOnAccept === "admin" || invite.roleOnAccept === "viewer" ? invite.roleOnAccept : "viewer";
+    let role = "viewer";
+    if (isFirst) role = "owner";
+    else if (invite) role = invite.roleOnAccept === "admin" || invite.roleOnAccept === "viewer" ? invite.roleOnAccept : "viewer";
 
-  const [created] = await db
-    .insert(users)
-    .values(
-      withoutNul({
-        id: randomUUID(),
-        email: req.email,
-        name: req.name ?? null,
-        hashedPassword: hashPassword(req.password),
-        role,
-        status: "active",
-        collectorToken: randomBytes(32).toString("hex"),
-      }),
-    )
-    .returning();
-
-  if (invite) {
-    await db.update(inviteCodes).set({ useCount: invite.useCount + 1 }).where(eq(inviteCodes.id, invite.id));
-  }
-  return c.json(userResponse(created!));
+    const [row] = await tx
+      .insert(users)
+      .values(
+        withoutNul({
+          id: randomUUID(),
+          email: req.email,
+          name: req.name ?? null,
+          hashedPassword,
+          role,
+          status: "active",
+          collectorToken: randomBytes(32).toString("hex"),
+        }),
+      )
+      .returning();
+    return row!;
+  });
+  return c.json(userResponse(created));
 });
 
 authRoutes.post("/login", async (c) => {
@@ -306,7 +335,7 @@ authRoutes.post("/login", async (c) => {
   await rateLimit.check(redis, ipKey, LOGIN_MAX_PER_IP);
 
   const [user] = await db.select().from(users).where(eq(users.email, req.email)).limit(1);
-  if (!user || !user.hashedPassword || !verifyPassword(req.password, user.hashedPassword)) {
+  if (!user || !user.hashedPassword || !(await verifyPassword(req.password, user.hashedPassword))) {
     await rateLimit.hit(redis, accountKey, LOGIN_WINDOW);
     await rateLimit.hit(redis, ipKey, LOGIN_WINDOW);
     await record(db, user ?? null, "auth.login_failed", auditRequest(c), { detail: { email: req.email.trim().toLowerCase() } });
@@ -472,27 +501,34 @@ authRoutes.get("/github/callback", async (c) => {
     }
   }
   if (!user) {
-    const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
-    if (dup) return fail("github_oauth_failed");
-    const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
-    const isFirst = !anyUser;
-    if (!isFirst && settings.registrationMode !== "open") return fail("registration_closed");
-    if (!isFirst && !settings.passwordLogin) return fail("sso_required");
-    const [created] = await db
-      .insert(users)
-      .values({
-        id: randomUUID(),
-        email,
-        name: String(ghUser.name || ghUser.login || ""),
-        avatarUrl: typeof ghUser.avatar_url === "string" ? ghUser.avatar_url : null,
-        hashedPassword: null,
-        role: isFirst ? "owner" : "viewer",
-        status: "active",
-        collectorToken: randomBytes(32).toString("hex"),
-        githubId: ghId,
-      })
-      .returning();
-    user = created!;
+    const ghOutcome = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_USER_LOCK_KEY})`);
+      const [existingByGh] = await tx.select().from(users).where(eq(users.githubId, ghId)).limit(1);
+      if (existingByGh) return { ok: true as const, user: existingByGh };
+      const [dup] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+      if (dup) return { ok: false as const, code: "github_oauth_failed" };
+      const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
+      const isFirst = !anyUser;
+      if (!isFirst && settings.registrationMode !== "open") return { ok: false as const, code: "registration_closed" };
+      if (!isFirst && !settings.passwordLogin) return { ok: false as const, code: "sso_required" };
+      const [created] = await tx
+        .insert(users)
+        .values({
+          id: randomUUID(),
+          email,
+          name: String(ghUser.name || ghUser.login || ""),
+          avatarUrl: typeof ghUser.avatar_url === "string" ? ghUser.avatar_url : null,
+          hashedPassword: null,
+          role: isFirst ? "owner" : "viewer",
+          status: "active",
+          collectorToken: randomBytes(32).toString("hex"),
+          githubId: ghId,
+        })
+        .returning();
+      return { ok: true as const, user: created! };
+    });
+    if (!ghOutcome.ok) return fail(ghOutcome.code);
+    user = ghOutcome.user;
   }
 
   if (user.status !== "active") return fail("account_disabled");
@@ -504,7 +540,12 @@ authRoutes.get("/github/callback", async (c) => {
 });
 
 // ---- Current user profile & avatar ----
-authRoutes.get("/me", async (c) => c.json(userResponse(await currentUser(c))));
+authRoutes.get("/me", async (c) => {
+  const { db } = c.var.deps;
+  const user = await currentUser(c);
+  const [extra] = await db.select({ avatarUrl: users.avatarUrl }).from(users).where(eq(users.id, user.id)).limit(1);
+  return c.json(userResponse({ ...user, avatarUrl: extra?.avatarUrl ?? null }));
+});
 
 authRoutes.patch("/me", async (c) => {
   const { db } = c.var.deps;
@@ -517,7 +558,10 @@ authRoutes.patch("/me", async (c) => {
     changes.name = clean ? [...clean].slice(0, 255).join("") : null;
   }
   if (req.avatar_url != null) changes.avatarUrl = cleanAvatar(req.avatar_url);
-  if (Object.keys(changes).length === 0) return c.json(userResponse(user));
+  if (Object.keys(changes).length === 0) {
+    const [extra] = await db.select({ avatarUrl: users.avatarUrl }).from(users).where(eq(users.id, user.id)).limit(1);
+    return c.json(userResponse({ ...user, avatarUrl: extra?.avatarUrl ?? null }));
+  }
   const [updated] = await db
     .update(users)
     .set({ ...withoutNul(changes), updatedAt: sql`now()` as unknown as string })
@@ -636,6 +680,11 @@ authRoutes.post("/wechat/webhook", async (c) => {
 
 authRoutes.get("/wechat/ticket", async (c) => {
   c.header("Cache-Control", "no-cache, no-store, must-revalidate");
+  const redis = c.var.deps.redis();
+  const ipKey = `wechat_ticket:ip:${requestIp(c) || "unknown"}`;
+  await rateLimit.check(redis, ipKey, WECHAT_TICKET_MAX_PER_IP);
+  await rateLimit.hit(redis, ipKey, WECHAT_TICKET_WINDOW);
+
   cleanExpiredTickets();
   let code = "";
   for (let i = 0; i < 20; i++) {
@@ -648,6 +697,11 @@ authRoutes.get("/wechat/ticket", async (c) => {
 
 authRoutes.get("/wechat/poll", async (c) => {
   c.header("Cache-Control", "no-cache, no-store, must-revalidate");
+  const redis = c.var.deps.redis();
+  const ipKey = `wechat_poll:ip:${requestIp(c) || "unknown"}`;
+  await rateLimit.check(redis, ipKey, WECHAT_POLL_MAX_PER_IP);
+  await rateLimit.hit(redis, ipKey, WECHAT_POLL_WINDOW);
+
   const ticket = c.req.query("ticket");
   if (!ticket) throw new HttpError(422, [{ type: "missing", loc: ["query", "ticket"], msg: "Field required", input: null }]);
   const data = await getTicketData(c, ticket);
@@ -659,30 +713,37 @@ authRoutes.get("/wechat/poll", async (c) => {
   const openid = data.openid;
   let [user] = await db.select().from(users).where(eq(users.wechatOpenid, openid)).limit(1);
   if (!user) {
-    const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
-    const isFirst = !anyUser;
-    if (!isFirst && settings.registrationMode !== "open") {
-      return c.json({ status: "registration_closed", detail: "系统注册已关闭" });
-    }
-    if (!isFirst && !settings.passwordLogin) {
-      return c.json({ status: "sso_required", detail: "请使用企业账号登录" });
-    }
-    let email = `wx_${openid.slice(0, 10).toLowerCase()}@memento.local`;
-    const [chk] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
-    if (chk) email = `wx_${openid.slice(0, 8).toLowerCase()}_${randomBytes(4).toString("hex")}@memento.local`;
-    const [created] = await db
-      .insert(users)
-      .values({
-        id: randomUUID(),
-        email,
-        name: `微信用户_${openid.slice(-4)}`,
-        role: isFirst ? "owner" : "viewer",
-        status: "active",
-        collectorToken: randomBytes(32).toString("hex"),
-        wechatOpenid: openid,
-      })
-      .returning();
-    user = created!;
+    const wxOutcome = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_USER_LOCK_KEY})`);
+      const [existingByWx] = await tx.select().from(users).where(eq(users.wechatOpenid, openid)).limit(1);
+      if (existingByWx) return { ok: true as const, user: existingByWx };
+      const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
+      const isFirst = !anyUser;
+      if (!isFirst && settings.registrationMode !== "open") {
+        return { ok: false as const, status: "registration_closed", detail: "系统注册已关闭" };
+      }
+      if (!isFirst && !settings.passwordLogin) {
+        return { ok: false as const, status: "sso_required", detail: "请使用企业账号登录" };
+      }
+      let email = `wx_${openid.slice(0, 10).toLowerCase()}@memento.local`;
+      const [chk] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+      if (chk) email = `wx_${openid.slice(0, 8).toLowerCase()}_${randomBytes(4).toString("hex")}@memento.local`;
+      const [created] = await tx
+        .insert(users)
+        .values({
+          id: randomUUID(),
+          email,
+          name: `微信用户_${openid.slice(-4)}`,
+          role: isFirst ? "owner" : "viewer",
+          status: "active",
+          collectorToken: randomBytes(32).toString("hex"),
+          wechatOpenid: openid,
+        })
+        .returning();
+      return { ok: true as const, user: created! };
+    });
+    if (!wxOutcome.ok) return c.json({ status: wxOutcome.status, detail: wxOutcome.detail });
+    user = wxOutcome.user;
   }
 
   if (user.status !== "active") return c.json({ status: "account_disabled", detail: "账号已被停用" });

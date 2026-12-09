@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 115（✅ 115 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L882 |
-| 4. 状态归属 | L884-L934 |
-| 自动核对 (Auto Check) | L937-L1094 |
+| 3. 业务规则 | L130-L903 |
+| 4. 状态归属 | L905-L955 |
+| 自动核对 (Auto Check) | L958-L1118 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -874,6 +874,27 @@
 - 测试: `packages/daemon/test/workbuddy-gateway.test.ts#discovers WorkBuddy >= 5.12 Windows versioned layout (versions/<ver>/resources) and respects activation.record & semver`, `packages/daemon/test/workbuddy-gateway.test.ts#parses Windows WorkBuddy registry commands (Chinese & English) and process/uninstall install hints`, `packages/daemon/test/workbuddy-gateway.test.ts#surfaces real gateway startup errors immediately in workbuddy_cli.mjs instead of hanging on dead pre-5.8 ports`, `packages/daemon/test/workbuddy-gateway.test.ts#includes sanitized log tail when startGateway exits early`
 - 要求: `expandWorkbuddyResourceDirs(` @ `packages/daemon/src/workbuddy.ts`; `resolveWorkbuddyLiteCli(` @ `packages/daemon/src/workbuddy.ts`; `MEMENTO_WORKBUDDY_GATEWAY_ERROR` @ `packages/daemon/src/task-runner.ts`; `MEMENTO_WORKBUDDY_GATEWAY_ERROR` @ `packages/daemon/assets/workbuddy_cli.mjs`
 
+### R-SERVER-SECURITY-HARDENING 服务端防越权分享、全链路 SSRF 拦截、异步密码与 WS 异常不崩进程
+- 来源: 用户 2026-12-09「整个项目你觉得哪里还需要优化的」→「全部优化吧」
+- 说明: 1) `routes/share.ts` 创建与读取分享链接均严格校验 `documents` 归属当前/分享拥有者（杜绝跨用户 IDOR）。2) `plugins.ts`、`studio.ts`（仅放行默认 `settings.studioFilmkitUrl` 与同源认证头）、`llm.ts`（无白名单时禁止内网/回环/元数据并隐藏上游响应体）与 `notify.ts`（ntfy 设 `redirect: "manual"`）统一复用 `public-address.ts` 防 SSRF；`kustomization.yaml` 收紧生产 `MEMENTO_CORS_ALLOW_ORIGIN_REGEX`，`Caddyfile` 强制覆写 `X-Real-IP`。3) `auth/password.ts` 采用异步 `bcrypt.hash`/`compare` 避免阻塞事件循环；`ws-manager.ts` 发送失败时统一 `cancelPendingReq` 清理超时器避免 Node 22 `unhandledRejection` 崩溃，`main.ts` 补齐全局异常日志兜底；`ai-health.ts` 在单机无 Redis 模式下启用进程内统计返回真实健康度，`scheduled-tasks.ts` 写 `user_memories` 使用 `onConflictDoUpdate`。
+- 代码: `packages/server/src/routes/share.ts#shareRoutes`, `packages/server/src/services/public-address.ts#verifyPublicUrl`, `packages/server/src/auth/password.ts#hashPassword`, `packages/server/src/services/ws-manager.ts#DeviceConnectionManager`, `packages/server/src/services/ai-health.ts#recordCall`, `packages/server/src/services/scheduled-tasks.ts#onScheduledTaskFinished`
+- 测试: `packages/server/test/security-and-hardening.test.ts#POST /api/share rejects unauthorized foreign conversation document UUIDs (IDOR)`, `packages/server/test/security-and-hardening.test.ts#GET /api/share/public/:token/data refuses to leak another user's document UUID`, `packages/server/test/security-and-hardening.test.ts#ws-manager cancels pending timers cleanly when send fails (zero unhandledRejection)`, `packages/server/test/security-and-hardening.test.ts#async hashPassword and verifyPassword return promises and verify correctly`, `packages/server/test/security-and-hardening.test.ts#standalone ai-health records in-process metrics and returns available: true without Redis`, `packages/server/test/security-and-hardening.test.ts#onScheduledTaskFinished upserts user_memories via onConflictDoUpdate so repeated runs succeed`
+- 要求: `verifyPublicUrl(` @ `packages/server/src/routes/plugins.ts`; `cancelPendingReq(` @ `packages/server/src/services/ws-manager.ts`; `bcrypt.hash(` @ `packages/server/src/auth/password.ts`; `onConflictDoUpdate(` @ `packages/server/src/services/scheduled-tasks.ts`
+
+### R-DAEMON-EVENT-PATH-MCP 守护进程思考流合并保弹窗、PATH 序不倒置、MCP 切服热跟随与未登录不崩溃
+- 来源: 用户 2026-12-09「整个项目你觉得哪里还需要优化的」→「全部优化吧」
+- 说明: 1) `AgentEventLog` 合并连续 `thinking` 块且 `makeRoom()` 绝不淘汰等待中的 `question` 或运行中 `tool`/`subagent`，避免流式思考撑爆 800 槽导致追问弹窗失灵与超时误杀。2) `exec-env.ts` 使用 `prependPathDirs` 保持高优先级目录在前，支持 `.ps1` 与 `.mjs`/`.cjs` shim 解包。3) `packages/mcp` 经动态 `configLoader` 在切换单机/云端后无需重启 IDE 即时跟随新地址与新令牌，无 token 启动不崩溃退出并在首次调用时懒加载凭据或返回中文引导（带 `isError: true`），非 JWT 采集 token 直接走 `/api/auth/token-exchange` 消除冷启动 401。
+- 代码: `packages/daemon/src/agent-stream.ts#AgentEventLog`, `packages/daemon/src/exec-env.ts#executionEnvironment`, `packages/mcp/src/remote.ts#RemoteClient`, `packages/mcp/src/cli.ts`, `packages/mcp/src/server.ts#createServer`
+- 测试: `packages/daemon/test/agent-stream.test.ts#event log merges consecutive thinking chunks and never evicts waiting questions or running tools`, `packages/mcp/test/tools-and-compat.test.ts#follows server switches dynamically via configLoader without restarting MCP`, `packages/mcp/test/tools-and-compat.test.ts#starts cleanly without token, returns actionable Chinese login guidance with isError, and lazily picks up login later`
+- 要求: `prependPathDirs(` @ `packages/daemon/src/exec-env.ts`; `isError: true` @ `packages/mcp/src/server.ts`
+
+### R-CLIENT-HARDENING-20261209 桌面单机版、移动端与 Web 消息桥安全、缓存有界及全仓 0 告警 Lint 门禁
+- 来源: 用户 2026-12-09「整个项目你觉得哪里还需要优化的」→「全部优化吧」
+- 说明: 1) Windows 前台应用采样改为单个常驻隐藏 PowerShell 进程（不再每 5 秒启动 `Add-Type` 触发 `csc.exe`）；macOS 退出自动安装与单机版更新兜底闭环且替换前优雅停掉内嵌 PG 与守护进程。2) Web 端 `client-layout.tsx` 严格校验 `postMessage` 来源与深链协议（拦截 `javascript:`/外域），所有前端模块缓存（`api-client`、`ask/cache`、`SkillMatrix3D`、`video-cache`）均有容量上限与资源释放；移动端 WebView 全部敏感桥接消息统一同源校验、消除双路径深链导航、切换 `customApiBase` 不重建 WebView。3) 全仓 7 个 workspace（`@memento/core`、`@memento/daemon`、`@memento/mcp`、`@memento/server`、`@memento/desktop`、`@memento/mobile`、`web`）全部接入 `--max-warnings 0` ESLint 门禁并纳入 CI。
+- 代码: `apps/desktop/src/frontmost-app.ts#WindowsFrontmostAppWatcher`, `apps/desktop/src/updater.ts#DesktopUpdateController`, `apps/web/src/lib/navigation-security.ts#isTrustedMessageOrigin`, `apps/web/src/lib/navigation-security.ts#resolveSafeInternalUrl`, `apps/web/src/lib/lru-map.ts#LruMap`, `apps/mobile/src/lib/webview-bridge.ts#isTrustedWebViewOrigin`
+- 测试: `apps/desktop/test/frontmost-app.test.ts#spawns a single hidden PowerShell worker and reuses it across many queries`, `apps/desktop/test/updater.test.ts#macOS quit-time install triggers reliably after choosing 'Later' and re-prompts on manual re-check`, `apps/web/test/navigation-security.test.ts#blocks dangerous protocols, protocol-relative URLs, control chars, and cross-origin redirects`, `apps/mobile/test/webview-bridge.test.ts#enforces same-origin / bundled local page check across all sensitive bridge message types`
+- 要求: `resolveSafeInternalUrl(` @ `apps/web/src/app/client-layout.tsx`; `isTrustedWebViewOrigin(` @ `apps/mobile/src/app/index.tsx`; `--max-warnings 0` @ `packages/daemon/package.json`; `--max-warnings 0` @ `packages/server/package.json`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -938,7 +959,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 115（✅ 115 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1077,6 +1098,9 @@
 | `R-OFFLINE-RECOVERY` | 桌面端连接失败页必须提供一键切单机模式与切换服务器，不得成为死胡同 | 5/5 | 2/2 | 3/3 | ✅ |
 | `R-STANDALONE-DISCOVERY-SYNC` | 首次登录/单机版实时检出智能体工具与项目目录（含中文空格路径与一键选目录） | 9/9 | 4/4 | 4/4 | ✅ |
 | `R-WORKBUDDY-WIN-LAYOUT` | Windows 端兼容 WorkBuddy 5.12+ 版本化安装目录、自定义安装路径与无 Node 环境启动托管网关 | 7/7 | 4/4 | 4/4 | ✅ |
+| `R-SERVER-SECURITY-HARDENING` | 服务端防越权分享、全链路 SSRF 拦截、异步密码与 WS 异常不崩进程 | 6/6 | 6/6 | 4/4 | ✅ |
+| `R-DAEMON-EVENT-PATH-MCP` | 守护进程思考流合并保弹窗、PATH 序不倒置、MCP 切服热跟随与未登录不崩溃 | 5/5 | 3/3 | 2/2 | ✅ |
+| `R-CLIENT-HARDENING-20261209` | 桌面单机版、移动端与 Web 消息桥安全、缓存有界及全仓 0 告警 Lint 门禁 | 6/6 | 4/4 | 4/4 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

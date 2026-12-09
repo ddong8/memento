@@ -3,6 +3,7 @@ import { api,AskConversationSummary,ProjectSummary,type AskConversationDetail,ty
 import type { AgentCapabilities } from "@/lib/api-client";
 import { isConcreteDevice } from "@/lib/ask/devices";
 import { ExecutionMode,Turn } from "@/lib/ask/turns";
+import { LruMap } from "@/lib/lru-map";
 import type { ToolCallItem } from "@/components/ExecutionCard";
 
 export const FALLBACK_AGENT_MODELS: Record<string, Array<{ id: string; name: string; desc?: string }>> = {
@@ -403,11 +404,13 @@ export interface CachedConversationConfig {
   codeDevice?: string;
 }
 
-// Module-level in-memory caches for true zero-latency instant navigation and refreshing
-export const conversationTurnsCache = new Map<string, { turns: Turn[]; config?: CachedConversationConfig }>();
-const capabilitiesMemoryCache = new Map<string, AgentCapabilities>();
-const projectsMemoryCache = new Map<string, ProjectSummary[]>();
-const sessionsMemoryCache = new Map<string, ProjectSession[]>();
+// Module-level in-memory LRU caches for true zero-latency instant navigation and bounded heap usage
+const MAX_CONVERSATION_TURNS_CACHE = 30;
+const MAX_METADATA_MEMORY_CACHE = 50;
+export const conversationTurnsCache = new LruMap<string, { turns: Turn[]; config?: CachedConversationConfig }>(MAX_CONVERSATION_TURNS_CACHE);
+const capabilitiesMemoryCache = new LruMap<string, AgentCapabilities>(MAX_METADATA_MEMORY_CACHE);
+const projectsMemoryCache = new LruMap<string, ProjectSummary[]>(MAX_METADATA_MEMORY_CACHE);
+const sessionsMemoryCache = new LruMap<string, ProjectSession[]>(MAX_METADATA_MEMORY_CACHE);
 const pendingPrefetchIds = new Set<string>();
 
 export const CONVERSATIONS_CACHE_KEY = "memento_cached_ask_convs";

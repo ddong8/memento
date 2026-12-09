@@ -1,0 +1,435 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { describe, expect, it } from "vitest";
+
+import { createConfiguredRemote, readCollectorConfig } from "../src/cli.js";
+import { RemoteClient } from "../src/remote.js";
+import { createServer } from "../src/server.js";
+
+type RouteHandler = (url: URL, init: RequestInit) => { status?: number; body: unknown } | Response | undefined;
+
+function makeStubFetch(
+  routes: Record<string, RouteHandler>,
+  opts?: {
+    calls?: string[];
+    acceptToken?: string;
+    jwt?: string;
+  },
+): typeof fetch {
+  const acceptToken = opts?.acceptToken ?? "ct-1";
+  const jwt = opts?.jwt ?? "hdr.eyJzdWIiOiJ1MSJ9.sig";
+  return (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const method = init.method ?? "GET";
+    opts?.calls?.push(`${method} ${url.origin}${url.pathname}${url.search}`);
+    const headers = new Headers(init.headers);
+
+    if (url.pathname === "/api/auth/me") {
+      return new Response("{}", { status: headers.get("authorization") === `Bearer ${jwt}` ? 200 : 401 });
+    }
+    if (url.pathname === "/api/auth/token-exchange") {
+      return headers.get("x-collector-token") === acceptToken
+        ? Response.json({ access_token: jwt })
+        : new Response(JSON.stringify({ detail: "collector token invalid" }), { status: 401 });
+    }
+    if (headers.get("authorization") !== `Bearer ${jwt}`) {
+      return new Response(JSON.stringify({ detail: "unauthorized" }), { status: 401 });
+    }
+
+    const handler = routes[`${method} ${url.pathname}`];
+    const out = handler?.(url, init);
+    if (!out) return new Response(JSON.stringify({ detail: `not found: ${url.pathname}` }), { status: 404 });
+    if (out instanceof Response) return out;
+    return Response.json(out.body, { status: out.status ?? 200 });
+  }) as typeof fetch;
+}
+
+async function connect(remote: RemoteClient) {
+  const server = createServer(remote);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test-client", version: "1.0.0" });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return client;
+}
+
+const textOf = (res: unknown) => (res as { content: { text: string }[] }).content[0]?.text ?? "";
+const isErrorOf = (res: unknown) => Boolean((res as { isError?: boolean }).isError);
+
+describe("MCP local/standalone compatibility & RemoteClient hardening", () => {
+  it("skips /api/auth/me 401 for non-JWT collector tokens and coalesces concurrent ensureJwt calls", async () => {
+    const calls: string[] = [];
+    let exchanges = 0;
+    const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      calls.push(`${init.method ?? "GET"} ${url.pathname}`);
+      if (url.pathname === "/api/auth/token-exchange") {
+        exchanges++;
+        await new Promise((r) => setTimeout(r, 30));
+        return Response.json({ access_token: "aaa.bbb.ccc" });
+      }
+      if (url.pathname === "/api/projects") return Response.json([]);
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const remote = new RemoteClient("https://mem.example", "ct-collector-opaque", undefined, fetchImpl);
+    await Promise.all([remote.get("/api/projects"), remote.get("/api/projects"), remote.get("/api/projects")]);
+    expect(calls).not.toContain("GET /api/auth/me");
+    expect(exchanges).toBe(1);
+  });
+
+  it("authenticates 3-segment JWT directly via /api/auth/me without calling token-exchange", async () => {
+    const calls: string[] = [];
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.signature123";
+    const remote = new RemoteClient(
+      "https://mem.example",
+      jwt,
+      undefined,
+      makeStubFetch({ "GET /api/projects": () => ({ body: [] }) }, { calls, jwt }),
+    );
+    expect(await remote.get("/api/projects")).toEqual([]);
+    expect(calls.some((c) => c.includes("/api/auth/me"))).toBe(true);
+    expect(calls.some((c) => c.includes("/api/auth/token-exchange"))).toBe(false);
+  });
+
+  it("follows server switches dynamically via configLoader without restarting MCP", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-switch-"));
+    try {
+      const mementoDir = join(home, ".memento");
+      mkdirSync(mementoDir, { recursive: true });
+      const cfgPath = join(mementoDir, "collector.json");
+      writeFileSync(cfgPath, JSON.stringify({ server_url: "https://cloud.example", token: "ct-cloud" }), "utf8");
+
+      const seenOrigins: string[] = [];
+      const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
+        const url = new URL(String(input));
+        const headers = new Headers(init.headers);
+        if (url.pathname === "/api/auth/token-exchange") {
+          const tok = headers.get("x-collector-token");
+          if (url.origin === "https://cloud.example" && tok === "ct-cloud") return Response.json({ access_token: "c.j.w" });
+          if (url.origin === "http://127.0.0.1:8001" && tok === "ct-local") return Response.json({ access_token: "l.j.w" });
+          return new Response("{}", { status: 401 });
+        }
+        seenOrigins.push(url.origin);
+        return Response.json({ origin: url.origin });
+      }) as typeof fetch;
+
+      const remote = await createConfiguredRemote([], { HOME: home }, "darwin", fetchImpl);
+      expect(await remote.get("/api/ping")).toEqual({ origin: "https://cloud.example" });
+      expect(remote.baseUrl).toBe("https://cloud.example");
+
+      // Desktop switches to standalone local server
+      writeFileSync(cfgPath, JSON.stringify({ server_url: "http://127.0.0.1:8001", token: "ct-local" }), "utf8");
+      expect(await remote.get("/api/ping")).toEqual({ origin: "http://127.0.0.1:8001" });
+      expect(remote.baseUrl).toBe("http://127.0.0.1:8001");
+      expect(seenOrigins).toEqual(["https://cloud.example", "http://127.0.0.1:8001"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("starts cleanly without token, returns actionable Chinese login guidance with isError, and lazily picks up login later", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-lazy-login-"));
+    try {
+      const mementoDir = join(home, ".memento");
+      mkdirSync(mementoDir, { recursive: true });
+      const fetchImpl = makeStubFetch({ "GET /api/projects": () => ({ body: [{ id: "p1", title: "Alpha", tool_id: "claude_code" }] }) }, { acceptToken: "ct-later" });
+
+      const remote = await createConfiguredRemote([], { HOME: home }, "darwin", fetchImpl);
+      const client = await connect(remote);
+
+      // Before login: does not crash, returns clear Chinese guidance + isError=true
+      const unauth = await client.callTool({ name: "memory_project_map", arguments: {} });
+      expect(isErrorOf(unauth)).toBe(true);
+      expect(textOf(unauth)).toContain("尚未登录 Memento");
+
+      // User signs in via Desktop app (writes collector.json)
+      writeFileSync(join(mementoDir, "collector.json"), JSON.stringify({ server_url: "http://127.0.0.1:8001", token: "ct-later" }), "utf8");
+      const authed = await client.callTool({ name: "memory_project_map", arguments: {} });
+      expect(isErrorOf(authed)).toBe(false);
+      expect(textOf(authed)).toContain("Alpha");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to legacy config.json and config.toml when collector.json is absent", async () => {
+    const home1 = mkdtempSync(join(tmpdir(), "mcp-legacy-json-"));
+    const home2 = mkdtempSync(join(tmpdir(), "mcp-legacy-toml-"));
+    try {
+      mkdirSync(join(home1, ".memento"), { recursive: true });
+      writeFileSync(join(home1, ".memento", "config.json"), JSON.stringify({ server_url: "http://127.0.0.1:9001", token: "tok-json" }), "utf8");
+      expect(await readCollectorConfig({ HOME: home1 }, "darwin")).toEqual({ server: "http://127.0.0.1:9001", token: "tok-json" });
+
+      mkdirSync(join(home2, ".memento"), { recursive: true });
+      writeFileSync(join(home2, ".memento", "config.toml"), 'server_url = "https://legacy.example"\ntoken = "tok-toml"\n', "utf8");
+      expect(await readCollectorConfig({ HOME: home2 }, "darwin")).toEqual({ server: "https://legacy.example", token: "tok-toml" });
+    } finally {
+      rmSync(home1, { recursive: true, force: true });
+      rmSync(home2, { recursive: true, force: true });
+    }
+  });
+
+  it("surfaces server JSON detail on non-2xx errors and sets isError=true", async () => {
+    const fetchImpl = makeStubFetch({
+      "GET /api/documents/doc%2F1": () => new Response(JSON.stringify({ detail: "文档无权限访问" }), { status: 403, statusText: "Forbidden" }),
+    });
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+    const res = await client.callTool({ name: "memory_open", arguments: { doc_id: "doc/1" } });
+    expect(isErrorOf(res)).toBe(true);
+    expect(textOf(res)).toContain("HTTP 403");
+    expect(textOf(res)).toContain("文档无权限访问");
+  });
+});
+
+describe("MCP tools & resources comprehensive coverage", () => {
+  it("covers memory_recall, memory_context, memory_store, daily_summary, memory_graph, memory_check_rule, memory_pitfall, memory_conversation", async () => {
+    const calls: string[] = [];
+    const nowIso = new Date().toISOString();
+    const fetchImpl = makeStubFetch(
+      {
+        "GET /api/daily/2026-12-08": () => ({
+          body: {
+            total_messages: 12,
+            overview: {
+              tool_stats: { claude_code: 9, codex: 3 },
+              conversations: [{ id: "c1", tool_id: "claude_code", title: "重构记忆检索", user_messages: 5, assistant_messages: 7 }],
+            },
+            summaries: [{ title: "今日进展", summary: "完成了 MCP 重构与测试补齐。" }],
+          },
+        }),
+        "GET /api/tools": () => ({ body: [{ id: "claude_code" }] }),
+        "GET /api/tools/claude_code/files": () => ({
+          body: [
+            { id: "f1", title: "优化守护进程", relative_path: "projects/memento/a.jsonl", synced_at: nowIso },
+            { id: "f2", title: "meta", relative_path: "projects/memento/a.meta.json", synced_at: nowIso },
+          ],
+        }),
+        "GET /api/projects": () => ({
+          body: [{ id: "p-mem", title: "Memento", tool_id: "claude_code", document_count: 5 }],
+        }),
+        "GET /api/projects/p-mem": () => ({
+          body: {
+            id: "p-mem",
+            title: "Memento",
+            tool_id: "claude_code",
+            codebase_blueprint: "# Code Blueprint\n## 0. 速览\n- 全 TS 架构\n## 1. 细节\n- 详情",
+            documents: [
+              { id: "d1", category: "memory", title: "AGENTS.md", relative_path: "AGENTS.md", content: "必须先查蓝图", ai_summary: "规范" },
+              { id: "d2", category: "conversation", title: "讨论", relative_path: "conv.jsonl" },
+            ],
+          },
+        }),
+        "POST /api/memory/observations": (_u, init) => {
+          const body = JSON.parse(String(init.body)) as { entity_name?: string };
+          return { body: { entity_id: "ent-12345678", entity_name: body.entity_name || "Note" } };
+        },
+        "GET /api/memory/search": () => ({
+          body: [
+            { type: "entity", id: "ent-1", name: "Memento", entity_type: "project" },
+            { type: "entity", id: "ent-2", name: "Memento Daemon", entity_type: "component" },
+          ],
+        }),
+        "GET /api/memory/entities/ent-1": () => ({
+          body: {
+            name: "Memento",
+            entity_type: "project",
+            summary: "跨设备 AI 记忆平台",
+            outgoing_relations: [{ relation: "uses", target_name: "MCP", target_type: "protocol" }],
+            incoming_relations: [{ relation: "extends", source_name: "WorkBuddy", source_type: "tool" }],
+            observations: [{ observed_at: "2026-12-08T00:00:00Z", content: "支持单机与云端无感切换" }],
+          },
+        }),
+        "GET /api/learning/check": (u) => ({
+          body: { markdown: `# Check ${u.searchParams.get("action")}\n- 禁止硬编码密钥` },
+        }),
+        "POST /api/learning/pitfalls": () => ({ body: { saved: true } }),
+        "GET /api/conversations/conv%2F99/messages": () => ({
+          body: {
+            total: 2,
+            messages: [
+              { role: "user", timestamp: "2026-12-08T10:00:00Z", content: "检查 MCP 切服问题" },
+              { role: "assistant", timestamp: "2026-12-08T10:00:05Z", thinking: "先查 remote.ts", tool_name: "read_file", content: "已定位问题" },
+            ],
+          },
+        }),
+      },
+      { calls },
+    );
+
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+
+    // memory_recall (by days & project filter, excludes .meta.json noise)
+    const recallDays = textOf(await client.callTool({ name: "memory_recall", arguments: { project: "memento", days: 7 } }));
+    expect(recallDays).toContain("优化守护进程");
+    expect(recallDays).not.toContain("a.meta.json");
+
+    // memory_recall (by date)
+    const recallDate = textOf(await client.callTool({ name: "memory_recall", arguments: { date: "2026-12-08" } }));
+    expect(recallDate).toContain("重构记忆检索");
+
+    // memory_context (also warms findProject TTL cache)
+    const ctx1 = textOf(await client.callTool({ name: "memory_context", arguments: { project_name: "memento" } }));
+    expect(ctx1).toContain("全 TS 架构");
+    expect(ctx1).toContain("必须先查蓝图");
+    expect(ctx1).toContain("Other documents (1)");
+    await client.callTool({ name: "memory_context", arguments: { project_name: "memento" } });
+    // Second findProject hit the 15s TTL cache
+    expect(calls.filter((c) => c.endsWith("/api/projects"))).toHaveLength(1);
+
+    // memory_store
+    const stored = textOf(await client.callTool({ name: "memory_store", arguments: { content: "切服无需重启", entity_name: "Memento" } }));
+    expect(stored).toContain("Memento");
+    expect(stored).toContain("ent-1234");
+
+    // daily_summary
+    const daily = textOf(await client.callTool({ name: "daily_summary", arguments: { date_str: "2026-12-08" } }));
+    expect(daily).toContain("Total messages**: 12");
+    expect(daily).toContain("完成了 MCP 重构与测试补齐");
+
+    // memory_graph
+    const graph = textOf(await client.callTool({ name: "memory_graph", arguments: { entity_name: "Memento" } }));
+    expect(graph).toContain("跨设备 AI 记忆平台");
+    expect(graph).toContain("uses → **MCP**");
+    expect(graph).toContain("**WorkBuddy** (tool) → extends");
+    expect(graph).toContain("Memento Daemon");
+
+    // memory_check_rule
+    const rule = textOf(await client.callTool({ name: "memory_check_rule", arguments: { action_type: "deploy", project_name: "memento" } }));
+    expect(rule).toContain("禁止硬编码密钥");
+
+    // memory_pitfall
+    const pit = textOf(await client.callTool({ name: "memory_pitfall", arguments: { title: "切服卡死", symptom: "401", fix: "动态重载配置" } }));
+    expect(pit).toBe("Saved.");
+
+    // memory_conversation with encoded doc_id
+    const conv = textOf(await client.callTool({ name: "memory_conversation", arguments: { doc_id: "conv/99" } }));
+    expect(conv).toContain("检查 MCP 切服问题");
+    expect(conv).toContain("_thinking_: 先查 remote.ts");
+    expect(conv).toContain("tool: `read_file`");
+  });
+
+  it("device_logs returns cached logs immediately for offline devices without waiting 30s", async () => {
+    const calls: string[] = [];
+    const fetchImpl = makeStubFetch(
+      {
+        "GET /api/devices": () => ({
+          body: [{ id: "dev-off", name: "win-laptop", device_id: "d-win", online: false }],
+        }),
+        "GET /api/devices/dev-off/logs": () => ({
+          body: { uploaded_at: "2026-12-08T08:00:00Z", lines: ["line 1", "line 2", "line 3"] },
+        }),
+      },
+      { calls },
+    );
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+    const started = Date.now();
+    const out = textOf(await client.callTool({ name: "device_logs", arguments: { device: "win-laptop", lines: 20 } }));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(out).toContain("device is offline; showing last cached log");
+    expect(out).toContain("line 3");
+    expect(calls.some((c) => c.includes("upload_logs"))).toBe(false);
+  });
+
+  it("falls back to local ~/.memento/USER_BLUEPRINT.md when remote user blueprint is empty", async () => {
+    const tempHome = mkdtempSync(join(tmpdir(), "mcp-local-ubp-"));
+    const prevHome = process.env.HOME;
+    const prevProfile = process.env.USERPROFILE;
+    try {
+      mkdirSync(join(tempHome, ".memento"), { recursive: true });
+      writeFileSync(
+        join(tempHome, ".memento", "USER_BLUEPRINT.md"),
+        "# 个人全域蓝图\n\n## 0. 速览\n- 本地回退成功\n\n## 1. 详情\n- 长文本",
+        "utf8",
+      );
+      process.env.HOME = tempHome;
+      process.env.USERPROFILE = tempHome;
+      const fetchImpl = makeStubFetch({
+        "GET /api/profile/blueprint": () => ({ body: { markdown: "" } }),
+      });
+      const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+      const out = textOf(await client.callTool({ name: "memory_blueprint", arguments: { project_name: "me" } }));
+      expect(out).toContain("本地回退成功");
+      expect(out).not.toContain("长文本");
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevProfile;
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
+
+  it("loads memory://identity/{tool} documents concurrently and encodes path segments", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const fetchImpl = makeStubFetch({
+      "GET /api/tools/claude%20code/files": () => ({
+        body: [
+          { id: "id/1", title: "AGENTS.md" },
+          { id: "id/2", title: "SOUL.md" },
+        ],
+      }),
+      "GET /api/documents/id%2F1": () =>
+        (async () => {
+          inFlight++;
+          peak = Math.max(peak, inFlight);
+          await new Promise((r) => setTimeout(r, 40));
+          inFlight--;
+          return Response.json({ title: "AGENTS.md", content: "规则正文" });
+        })() as unknown as Response,
+      "GET /api/documents/id%2F2": () =>
+        (async () => {
+          inFlight++;
+          peak = Math.max(peak, inFlight);
+          await new Promise((r) => setTimeout(r, 40));
+          inFlight--;
+          return Response.json({ title: "SOUL.md", content: "人格正文" });
+        })() as unknown as Response,
+    });
+    // Use async-capable wrapper directly so the Promises resolve cleanly
+    const asyncFetch: typeof fetch = (async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/documents/id%2F1" || url.pathname === "/api/documents/id%2F2") {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 40));
+        inFlight--;
+        return Response.json(
+          url.pathname.endsWith("1") ? { title: "AGENTS.md", content: "规则正文" } : { title: "SOUL.md", content: "人格正文" },
+        );
+      }
+      return fetchImpl(input, init);
+    }) as typeof fetch;
+
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, asyncFetch));
+    const res = await client.readResource({ uri: "memory://identity/claude%20code" });
+    const body = (res.contents[0] as { text: string }).text;
+    expect(body).toContain("## AGENTS.md");
+    expect(body).toContain("## SOUL.md");
+    expect(peak).toBe(2);
+  });
+
+  it("task_wait_all tolerates transient single-poll network glitches and still finishes cleanly", async () => {
+    let poll = 0;
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/auth/token-exchange") return Response.json({ access_token: "a.b.c" });
+      if (url.pathname === "/api/tasks/t-glitch") {
+        poll++;
+        if (poll === 1) throw new Error("ECONNRESET transient");
+        return Response.json({ id: "t-glitch", status: "succeeded", action: "agent", payload: { binary: "claude" }, stdout: "recovered ok", events: [] });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+    const res = await client.callTool({ name: "task_wait_all", arguments: { task_ids: ["t-glitch"], wait_seconds: 5 } });
+    expect(isErrorOf(res)).toBe(false);
+    expect(textOf(res)).toContain("recovered ok");
+    expect(poll).toBe(2);
+  });
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 type Theme = "light" | "dark";
 export type Skin = "aurora" | "arc" | "baseline";
@@ -83,13 +83,7 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   meta.content = surface;
 
   // The desktop app: what the system draws (title bar on Windows, macOS vibrancy, scroll bars, menus)
-  const dt = (window as unknown as {
-    mementoDesktop?: {
-      nativeGlass?: boolean;
-      setTheme?: (t: string) => Promise<unknown>;
-      setGlass?: (on: boolean) => Promise<unknown>;
-    };
-  }).mementoDesktop;
+  const dt = window.mementoDesktop;
   document.documentElement.setAttribute("data-native-glass", dt?.nativeGlass ? "1" : "0");
   // Not chosen in the app: "system", so the page keeps seeing the system's changes (Electron's
   // prefers-color-scheme follows nativeTheme.themeSource)
@@ -98,7 +92,7 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   void dt?.setTheme?.(chosen === "light" || chosen === "dark" ? theme : "system")?.catch?.(() => {});
   void dt?.setGlass?.(glass)?.catch?.(() => {});
 
-  const bridge = (window as unknown as { ReactNativeWebView?: { postMessage: (msg: string) => void } }).ReactNativeWebView;
+  const bridge = window.ReactNativeWebView;
   if (bridge?.postMessage) {
     try {
       bridge.postMessage(
@@ -172,32 +166,44 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [skin, theme, glass]);
 
-  const setTheme = (t: Theme) => {
-    try { localStorage.setItem("dr_theme", t); } catch {}
-    setThemeState(t);
-    applyAttrs(skin, t, glass);
-  };
+  const setTheme = useCallback(
+    (t: Theme) => {
+      try { localStorage.setItem("dr_theme", t); } catch {}
+      setThemeState(t);
+      applyAttrs(skin, t, glass);
+    },
+    [skin, glass],
+  );
 
-  const setSkin = (s: Skin) => {
-    setSkinState(s);
-    applyAttrs(s, theme, glass);
-    try { localStorage.setItem("dr_skin", s); } catch {}
-  };
+  const setSkin = useCallback(
+    (s: Skin) => {
+      setSkinState(s);
+      applyAttrs(s, theme, glass);
+      try { localStorage.setItem("dr_skin", s); } catch {}
+    },
+    [theme, glass],
+  );
 
-  const setGlass = (on: boolean) => {
-    setGlassState(on);
-    try { localStorage.setItem("dr_glass", on ? "on" : "off"); } catch {}
-    applyAttrs(skin, theme, on);
-  };
+  const setGlass = useCallback(
+    (on: boolean) => {
+      setGlassState(on);
+      try { localStorage.setItem("dr_glass", on ? "on" : "off"); } catch {}
+      applyAttrs(skin, theme, on);
+    },
+    [skin, theme],
+  );
+
+  const toggleTheme = useCallback(() => {
+    setTheme(theme === "dark" ? "light" : "dark");
+  }, [setTheme, theme]);
+
+  const contextValue = useMemo(
+    () => ({ theme, skin, glass, setTheme, setSkin, setGlass, toggleTheme }),
+    [theme, skin, glass, setTheme, setSkin, setGlass, toggleTheme],
+  );
 
   return (
-    <Ctx.Provider
-      value={{
-        theme, skin, glass,
-        setTheme, setSkin, setGlass,
-        toggleTheme: () => setTheme(theme === "dark" ? "light" : "dark"),
-      }}
-    >
+    <Ctx.Provider value={contextValue}>
       {children}
     </Ctx.Provider>
   );

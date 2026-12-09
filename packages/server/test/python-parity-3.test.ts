@@ -88,7 +88,7 @@ describe("the rest of the Python server's functions answer the same in TS", () =
       for (const c of p.calls) {
         const kw = Object.fromEntries(Object.entries(c.kwargs).map(([k, v]) => [k, both(v)]));
         const args = adapt ? adapt(c.args.map(both), kw) : [...c.args, ...Object.values(c.kwargs)].map(both);
-        const got = fn(...args);
+        const got = await fn(...args);
         const want = JSON.stringify(norm(strip(c.result)));
         const same = JSON.stringify(norm(got)) === want || JSON.stringify(norm(snakeView(got, c.result))) === want;
         expect(same, `${key}(${JSON.stringify(c.args).slice(0, 200)})\n want ${want.slice(0, 300)}\n got  ${JSON.stringify(norm(got)).slice(0, 300)}`).toBe(true);

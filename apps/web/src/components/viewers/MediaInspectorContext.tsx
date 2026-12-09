@@ -4,7 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { desktop } from "@/lib/desktop";
 import { shouldAutoOpenInspector } from "@/lib/ask/layout-budget";
 import { deviceOfCall, rememberFileDevice, setLocalDeviceName, type FileDevice } from "@/lib/file-devices";
-import { detectMediaType, dirOfPath, getFilenameFromUrl, hasWildcard, isLocalFilePath, resolveRelativeLink, safeDecodePath, type MediaType } from "./MediaPreview";
+import { detectMediaType, dirOfPath, getFilenameFromUrl, hasWildcard, isLocalFilePath, resolveRelativeLink, safeDecodePath, type MediaType } from "./media-utils";
 
 /** The device a local path in a chat belongs to, so the workbench opens it from there. */
 function rememberPathDevice(url: string, device: FileDevice | undefined) {

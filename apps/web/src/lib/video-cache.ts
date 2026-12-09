@@ -23,6 +23,8 @@ const LRU_STORAGE_KEY = "memento_video_cache_lru_v1";
 const MAX_CACHED_VIDEOS = 12;
 const MAX_SINGLE_VIDEO_BYTES = 150 * 1024 * 1024; // 150 MB per video
 const MAX_TOTAL_CACHE_BYTES = 400 * 1024 * 1024; // 400 MB total
+const MAX_MEMORY_BLOB_ENTRIES = 3;
+const MAX_MEMORY_BLOB_BYTES = 250 * 1024 * 1024; // 250 MB in-memory Blob URL pool cap
 
 const EPHEMERAL_PARAMS = new Set(["token", "sig", "exp", "_retry", "_t"]);
 
@@ -32,8 +34,53 @@ interface CacheLruEntry {
   at: number;
 }
 
-const blobUrlMap = new Map<string, string>();
+interface BlobPoolEntry {
+  url: string;
+  size: number;
+}
+
+const blobUrlMap = new Map<string, BlobPoolEntry>();
 const inflightMap = new Map<string, Promise<string | null>>();
+
+function revokeBlobEntry(entry: BlobPoolEntry | undefined): void {
+  if (!entry) return;
+  try {
+    URL.revokeObjectURL(entry.url);
+  } catch {
+    // ignore
+  }
+}
+
+function touchBlobPool(key: string): BlobPoolEntry | null {
+  const entry = blobUrlMap.get(key);
+  if (!entry) return null;
+  blobUrlMap.delete(key);
+  blobUrlMap.set(key, entry);
+  return entry;
+}
+
+function rememberBlobUrl(key: string, url: string, size: number): void {
+  const prev = blobUrlMap.get(key);
+  if (prev) {
+    blobUrlMap.delete(key);
+    if (prev.url !== url) revokeBlobEntry(prev);
+  }
+  blobUrlMap.set(key, { url, size: Math.max(0, size) });
+
+  let totalBytes = 0;
+  for (const item of blobUrlMap.values()) totalBytes += item.size;
+
+  while (blobUrlMap.size > 1 && (blobUrlMap.size > MAX_MEMORY_BLOB_ENTRIES || totalBytes > MAX_MEMORY_BLOB_BYTES)) {
+    const oldestKey = blobUrlMap.keys().next().value as string | undefined;
+    if (!oldestKey || oldestKey === key) break;
+    const victim = blobUrlMap.get(oldestKey);
+    blobUrlMap.delete(oldestKey);
+    if (victim) {
+      totalBytes -= victim.size;
+      revokeBlobEntry(victim);
+    }
+  }
+}
 
 function hasCacheApi(): boolean {
   return typeof window !== "undefined" && typeof caches !== "undefined" && typeof caches.open === "function";
@@ -127,13 +174,9 @@ async function pruneCache(cache: Cache, list: CacheLruEntry[]): Promise<void> {
     if (!victim) break;
     totalBytes -= Math.max(0, victim.size);
     changed = true;
-    const blobUrl = blobUrlMap.get(victim.key);
-    if (blobUrl) {
-      try {
-        URL.revokeObjectURL(blobUrl);
-      } catch {
-        // ignore
-      }
+    const blobEntry = blobUrlMap.get(victim.key);
+    if (blobEntry) {
+      revokeBlobEntry(blobEntry);
       blobUrlMap.delete(victim.key);
     }
     try {
@@ -152,7 +195,7 @@ async function pruneCache(cache: Cache, list: CacheLruEntry[]): Promise<void> {
 export function peekCachedVideoUrl(rawUrl: string | null | undefined): string | null {
   const key = videoCacheKey(rawUrl);
   if (!key) return null;
-  return blobUrlMap.get(key) ?? null;
+  return touchBlobPool(key)?.url ?? null;
 }
 
 /** Look up a cached video in memory or persistent Cache API and return a playable `blob:` URL. */
@@ -160,10 +203,10 @@ export async function getCachedVideoUrl(rawUrl: string | null | undefined): Prom
   const key = videoCacheKey(rawUrl);
   if (!key) return null;
 
-  const mem = blobUrlMap.get(key);
+  const mem = touchBlobPool(key);
   if (mem) {
     touchLru(key);
-    return mem;
+    return mem.url;
   }
 
   if (!hasCacheApi()) return null;
@@ -178,8 +221,9 @@ export async function getCachedVideoUrl(rawUrl: string | null | undefined): Prom
       return null;
     }
     const url = URL.createObjectURL(blob);
-    blobUrlMap.set(key, url);
-    touchLru(key, blob.size);
+    rememberBlobUrl(key, url, blob.size);
+    const updatedLru = touchLru(key, blob.size);
+    await pruneCache(cache, updatedLru);
     return url;
   } catch {
     return null;
@@ -194,8 +238,8 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
   const key = videoCacheKey(rawUrl);
   if (!key || !rawUrl) return Promise.resolve(null);
 
-  const mem = blobUrlMap.get(key);
-  if (mem) return Promise.resolve(mem);
+  const mem = touchBlobPool(key);
+  if (mem) return Promise.resolve(mem.url);
 
   const existing = inflightMap.get(key);
   if (existing) return existing;
@@ -213,8 +257,9 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
         const blob = await already.blob();
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
-          blobUrlMap.set(key, url);
-          touchLru(key, blob.size);
+          rememberBlobUrl(key, url, blob.size);
+          const updatedLru = touchLru(key, blob.size);
+          await pruneCache(cache, updatedLru);
           return url;
         }
       }
@@ -260,7 +305,7 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
       await cache.put(key, storedResponse);
 
       const url = URL.createObjectURL(blob);
-      blobUrlMap.set(key, url);
+      rememberBlobUrl(key, url, blob.size);
       const updatedLru = touchLru(key, blob.size);
       await pruneCache(cache, updatedLru);
       return url;
@@ -280,13 +325,9 @@ export async function evictCachedVideo(rawUrl: string | null | undefined): Promi
   const key = videoCacheKey(rawUrl);
   if (!key) return;
 
-  const blobUrl = blobUrlMap.get(key);
-  if (blobUrl) {
-    try {
-      URL.revokeObjectURL(blobUrl);
-    } catch {
-      // ignore
-    }
+  const blobEntry = blobUrlMap.get(key);
+  if (blobEntry) {
+    revokeBlobEntry(blobEntry);
     blobUrlMap.delete(key);
   }
 
@@ -303,12 +344,8 @@ export async function evictCachedVideo(rawUrl: string | null | undefined): Promi
 
 /** Reset in-memory pools (for unit tests). */
 export function _resetVideoCacheForTests(): void {
-  for (const url of blobUrlMap.values()) {
-    try {
-      URL.revokeObjectURL(url);
-    } catch {
-      // ignore
-    }
+  for (const entry of blobUrlMap.values()) {
+    revokeBlobEntry(entry);
   }
   blobUrlMap.clear();
   inflightMap.clear();

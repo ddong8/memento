@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/aurora/Icon";
 
-let hasScheduled3DPreload = false;
+const preloadedPillars = new Set<string>();
 
 interface CognitiveCompassProps {
   currentTab: "memory" | "persona" | "skills";
   variant?: "full" | "compact";
+  avatarGender?: string | null;
   summaryStats?: {
     memoryCount?: number;
     personaVersion?: number | string;
@@ -17,28 +18,27 @@ interface CognitiveCompassProps {
   };
 }
 
-export default function CognitiveCompass({ currentTab, variant = "full", summaryStats }: CognitiveCompassProps) {
-  useEffect(() => {
-    if (hasScheduled3DPreload || typeof window === "undefined") return;
-    hasScheduled3DPreload = true;
-    const warmUp = () => {
-      import("@/components/memory/MemoryGalaxy3D").catch(() => {});
-      import("@/components/skills/SkillMatrix3D").catch(() => {});
-      import("@/components/persona/DigitalTwinAvatar3D")
-        .then((mod) => {
-          mod.preloadAvatarModel?.("male");
-        })
-        .catch(() => {});
-    };
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-    };
-    if (typeof w.requestIdleCallback === "function") {
-      w.requestIdleCallback(warmUp, { timeout: 1500 });
-    } else {
-      setTimeout(warmUp, 400);
-    }
-  }, []);
+export default function CognitiveCompass({ currentTab, variant = "full", avatarGender, summaryStats }: CognitiveCompassProps) {
+  const preloadPillar = useCallback(
+    (tabId: "memory" | "persona" | "skills") => {
+      if (typeof window === "undefined" || tabId === currentTab || preloadedPillars.has(tabId)) return;
+      preloadedPillars.add(tabId);
+      if (tabId === "memory") {
+        import("@/components/memory/MemoryGalaxy3D").catch(() => preloadedPillars.delete(tabId));
+      } else if (tabId === "skills") {
+        import("@/components/skills/SkillMatrix3D").catch(() => preloadedPillars.delete(tabId));
+      } else if (tabId === "persona") {
+        import("@/components/persona/DigitalTwinAvatar3D")
+          .then((mod) => {
+            if (avatarGender === "agent") {
+              mod.preloadAvatarModel?.(avatarGender);
+            }
+          })
+          .catch(() => preloadedPillars.delete(tabId));
+      }
+    },
+    [currentTab, avatarGender],
+  );
   const pillars = [
     {
       id: "memory" as const,
@@ -93,6 +93,8 @@ export default function CognitiveCompass({ currentTab, variant = "full", summary
               <Link
                 key={p.id}
                 href={p.href}
+                onMouseEnter={() => preloadPillar(p.id)}
+                onFocus={() => preloadPillar(p.id)}
                 className={`px-3 py-1 rounded-xl text-xs font-medium transition-all flex items-center gap-1.5 shrink-0 ${
                   isActive
                     ? "bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] shadow-xs font-semibold border border-[var(--aurora-border-strong)]"
@@ -169,6 +171,8 @@ export default function CognitiveCompass({ currentTab, variant = "full", summary
             <Link
               key={p.id}
               href={p.href}
+              onMouseEnter={() => preloadPillar(p.id)}
+              onFocus={() => preloadPillar(p.id)}
               className={`group relative p-3.5 sm:p-4 rounded-xl transition-all border block ${
                 isActive
                   ? "bg-[var(--aurora-surface-solid)] shadow-sm scale-[1.01]"

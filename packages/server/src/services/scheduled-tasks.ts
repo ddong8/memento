@@ -159,16 +159,31 @@ export async function onScheduledTaskFinished(
   const summary = out.length <= 1500 ? out : `…${out.slice(-1500)}`;
   const when = formatLocalMinute(new Date(), st.tzOffsetMin);
   if (summary) {
-    await deps.db.insert(userMemories).values({
-      id: randomUUID(),
-      userId: st.userId,
-      category: "project",
-      key: `定时任务：${st.title}`.slice(0, 120),
-      content: `${when} 在 ${st.device} 运行（${task.status}）：\n${summary}`,
-      source: "scheduled",
-      confidence: 0.8,
-      isFolder: false,
-    });
+    const memKey = `定时任务：${st.title}`.slice(0, 120);
+    const memContent = `${when} 在 ${st.device} 运行（${task.status}）：\n${summary}`;
+    const nowIso = new Date().toISOString();
+    await deps.db
+      .insert(userMemories)
+      .values({
+        id: randomUUID(),
+        userId: st.userId,
+        category: "project",
+        key: memKey,
+        content: memContent,
+        source: "scheduled",
+        confidence: 0.8,
+        isFolder: false,
+      })
+      .onConflictDoUpdate({
+        target: [userMemories.userId, userMemories.category, userMemories.key],
+        set: {
+          content: memContent,
+          source: "scheduled",
+          confidence: 0.8,
+          status: "active",
+          updatedAt: nowIso,
+        },
+      });
   }
   const ok = task.status === "succeeded";
   await notifyUser(deps, st.userId, "task_done", `定时任务${ok ? "完成" : "失败"}：${st.title}`, (summary || task.status).slice(0, 200));

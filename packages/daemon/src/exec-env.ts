@@ -65,10 +65,53 @@ export function parseShellExports(text: string): Record<string, string> {
   return out;
 }
 
+const PATH_MARKER_START = "__MEMENTO_PATH_START__";
+const PATH_MARKER_END = "__MEMENTO_PATH_END__";
+
+/** Extracts the PATH payload enclosed by boundary markers, ignoring any rc startup banners. */
+export function extractMarkedPath(stdout: string): string | undefined {
+  const start = stdout.lastIndexOf(PATH_MARKER_START);
+  if (start < 0) return undefined;
+  const end = stdout.indexOf(PATH_MARKER_END, start + PATH_MARKER_START.length);
+  if (end < 0) return undefined;
+  const value = stdout.slice(start + PATH_MARKER_START.length, end).trim();
+  return value || undefined;
+}
+
+/**
+ * Prepends unique directories from `additions` ahead of `base` while preserving `additions`'s
+ * priority order (highest priority first).
+ */
+export function prependPathDirs(
+  base: string[],
+  additions: string[],
+  opts?: { caseInsensitive?: boolean; filter?: (dir: string) => boolean },
+): string[] {
+  const ci = opts?.caseInsensitive ?? false;
+  const norm = (p: string) => (ci ? p.toLowerCase() : p);
+  const existing = new Set(base.map(norm));
+  const prefix: string[] = [];
+  for (const raw of additions) {
+    const dir = raw.trim();
+    if (!dir) continue;
+    const key = norm(dir);
+    if (existing.has(key)) continue;
+    if (opts?.filter && !opts.filter(dir)) continue;
+    existing.add(key);
+    prefix.push(dir);
+  }
+  return [...prefix, ...base];
+}
+
 function loginShellPath(): Promise<string | undefined> {
   const shell = process.env.SHELL || (existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh");
+  const cmd = `printf '%s%s%s' '${PATH_MARKER_START}' "$PATH" '${PATH_MARKER_END}'`;
   return new Promise((resolve) => {
-    execFile(shell, ["-ilc", 'echo -n "$PATH"'], { timeout: 1500 }, (err, stdout) => resolve(err ? undefined : String(stdout).trim()));
+    execFile(shell, ["-ilc", cmd], { timeout: 1500 }, (err, stdout) => {
+      if (err) return resolve(undefined);
+      const text = String(stdout ?? "");
+      resolve(extractMarkedPath(text));
+    });
   });
 }
 
@@ -304,9 +347,7 @@ export async function executionEnvironment(options?: { refresh?: boolean }): Pro
       }
     }
     Object.assign(env, utf8Locale(env, process.platform));
-    const parts = (env.PATH ?? "").split(":").filter(Boolean);
-    const shellPath = await loginShellPath();
-    for (const p of shellPath?.split(":") ?? []) if (p && !parts.includes(p) && isDir(p)) parts.unshift(p);
+    let parts = (env.PATH ?? "").split(":").filter(Boolean);
     const extra = [
       "/opt/homebrew/bin",
       "/opt/homebrew/sbin",
@@ -338,20 +379,26 @@ export async function executionEnvironment(options?: { refresh?: boolean }): Pro
         // not installed
       }
     }
-    for (const d of extra) if (!parts.includes(d) && isDir(d)) parts.unshift(d);
+    // Preserve priority order: login shell PATH first, then standard tool dirs (e.g. /opt/homebrew/bin), then inherited PATH.
+    const shellPath = await loginShellPath();
+    const preferred = [
+      ...(shellPath ? shellPath.split(":") : []),
+      ...extra,
+    ];
+    parts = prependPathDirs(parts, preferred, { filter: isDir });
     // Last resort for `node` (e.g. the WorkBuddy runner): the runtime WorkBuddy installs for its own CLI.
     const wbNode = workbuddyBundledNode(home);
     if (wbNode && !parts.includes(posix.dirname(wbNode))) parts.push(posix.dirname(wbNode));
     env.PATH = parts.join(":");
   } else if (process.platform === "win32") {
     const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "Path";
-    const parts = (env[key] ?? "").split(";").map((s) => s.trim()).filter(Boolean);
+    let parts = (env[key] ?? "").split(";").map((s) => s.trim()).filter(Boolean);
     const hasPart = (d: string) => parts.some((p) => p.toLowerCase() === d.toLowerCase());
     // GUI-launched Electron apps inherit a stale login-session PATH; merge fresh User/System Registry Path first.
     const regDirs = await queryWindowsRegistryPath(env);
     for (const d of regDirs) if (!hasPart(d) && isDir(d)) parts.push(d);
     const extra = windowsExtraPathDirs(home, env);
-    for (const d of extra) if (!hasPart(d)) parts.unshift(d);
+    parts = prependPathDirs(parts, extra, { caseInsensitive: true });
     // Last resort for `node` (e.g. the WorkBuddy runner): the runtime WorkBuddy installs for its own CLI.
     const wbNode = workbuddyBundledNode(home);
     const wbNodeDir = wbNode ? win32.dirname(wbNode) : undefined;
@@ -458,8 +505,14 @@ export async function prepareCommand(
   // Not left to the shebang: the script may have lost its exec bit, and Windows has none.
   if (lower.endsWith(".py")) return { executable: await python(), args: [exe, ...args] };
   if (!isWindows) return { executable: exe, args };
-  if (lower.endsWith(".mjs") || lower.endsWith(".js")) {
+  if (lower.endsWith(".mjs") || lower.endsWith(".js") || lower.endsWith(".cjs")) {
     return { executable: "node", args: [exe, ...args] };
+  }
+  if (lower.endsWith(".ps1")) {
+    return {
+      executable: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", exe, ...args],
+    };
   }
   if (!lower.endsWith(".cmd") && !lower.endsWith(".bat")) return { executable: exe, args };
 
@@ -469,7 +522,7 @@ export async function prepareCommand(
     if (exists(exe)) {
       const content = (await readText(exe)) ?? "";
       const dir = win32.dirname(exe);
-      const node = /["']?%(?:~)?dp0%?\\([^"\r\n']+\.js)["']?/.exec(content);
+      const node = /["']?%(?:~)?dp0%?[\\/]([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
       if (node) {
         const js = win32.normalize(win32.join(dir, node[1]!.replaceAll("/", "\\")));
         if (exists(js)) {
@@ -479,7 +532,7 @@ export async function prepareCommand(
       }
       const py = /python(?:\.exe)?\s+["']?([^"\r\n']+\.py)["']?/.exec(content);
       if (py && exists(py[1]!)) return { executable: await python(), args: [py[1]!, ...args] };
-      const mjs = /node(?:\.exe)?\s+["']?([^"\r\n']+\.m?js)["']?/.exec(content);
+      const mjs = /node(?:\.exe)?\s+["']?([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
       if (mjs && exists(mjs[1]!)) return { executable: "node", args: [mjs[1]!, ...args] };
     }
   } catch {
@@ -632,29 +685,40 @@ export function killProcessTree(proc: ChildProcess | number | undefined): void {
   if (!pid || pid <= 0) return;
 
   if (process.platform === "win32") {
-    // 1. Fast path: execute taskkill /F /T on process tree
-    execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
-      if (typeof proc === "object" && proc?.kill) {
-        try {
-          proc.kill("SIGKILL");
-        } catch {}
+    // Snapshot descendants BEFORE killing the parent (bounded so cancellation never stalls),
+    // then terminate the tree with taskkill /F /T and never blindly re-kill stale PIDs later.
+    const killNow = (descendants: number[]) => {
+      execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
+        if (typeof proc === "object" && proc?.kill) {
+          try {
+            proc.kill("SIGKILL");
+          } catch {}
+        }
+      });
+      for (const d of descendants) {
+        execFile("taskkill", ["/F", "/T", "/PID", String(d)], { windowsHide: true }, () => {});
       }
-    });
-
-    // 2. Asynchronously discover and explicitly kill all deep child PIDs (guards against detached orphan processes)
+    };
+    let settled = false;
+    const guard = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      killNow([]);
+    }, 300);
+    guard.unref?.();
     getWindowsDescendantPids(pid)
       .then((descendants) => {
-        for (const d of descendants) {
-          execFile("taskkill", ["/F", "/PID", String(d)], { windowsHide: true }, () => {});
-        }
-        // 3. Second-pass verification watchdog after 600ms
-        setTimeout(() => {
-          for (const d of descendants) {
-            execFile("taskkill", ["/F", "/PID", String(d)], { windowsHide: true }, () => {});
-          }
-        }, 600);
+        clearTimeout(guard);
+        if (settled) return;
+        settled = true;
+        killNow(descendants);
       })
-      .catch(() => {});
+      .catch(() => {
+        clearTimeout(guard);
+        if (settled) return;
+        settled = true;
+        killNow([]);
+      });
     return;
   }
 
@@ -682,7 +746,7 @@ export function killProcessTree(proc: ChildProcess | number | undefined): void {
       termParent();
 
       // 2. Schedule hard SIGKILL after 800ms to clean up any stubborn agents (Claude, Codex, Antigravity, build tools)
-      setTimeout(() => {
+      const killTimer = setTimeout(() => {
         try {
           process.kill(-pid, "SIGKILL");
         } catch {}
@@ -700,6 +764,7 @@ export function killProcessTree(proc: ChildProcess | number | undefined): void {
           execFile("pkill", ["-9", "-P", String(pid)], () => {});
         } catch {}
       }, 800);
+      killTimer.unref?.();
     })
     .catch(() => {
       termParent();
@@ -718,12 +783,20 @@ export function killProcessTree(proc: ChildProcess | number | undefined): void {
 }
 
 /** Puts the executable's own directory first on PATH, so `#!/usr/bin/env node` shebangs resolve. */
-export function withExeDirOnPath(env: NodeJS.ProcessEnv, exe: string): NodeJS.ProcessEnv {
-  const isWin = process.platform === "win32";
+export function withExeDirOnPath(
+  env: NodeJS.ProcessEnv,
+  exe: string,
+  opts?: { platform?: NodeJS.Platform; isDir?: (p: string) => boolean },
+): NodeJS.ProcessEnv {
+  const isWin = (opts?.platform ?? process.platform) === "win32";
+  const checkDir = opts?.isDir ?? isDir;
   const dir = (isWin ? win32 : posix).dirname(exe);
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   const sep = isWin ? ";" : ":";
   const parts = (env[key] ?? "").split(sep).filter(Boolean);
-  if (dir && dir !== "." && !parts.includes(dir) && isDir(dir)) env[key] = [dir, ...parts].join(sep);
+  const exists = isWin
+    ? parts.some((p) => p.toLowerCase() === dir.toLowerCase())
+    : parts.includes(dir);
+  if (dir && dir !== "." && !exists && checkDir(dir)) env[key] = [dir, ...parts].join(sep);
   return env;
 }

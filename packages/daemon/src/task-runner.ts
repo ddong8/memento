@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
+import { createInterface, type Interface as ReadlineInterface } from "node:readline";
 
 import {
   AgentEventLog,
@@ -104,8 +104,78 @@ import {
   type Send,
   type TaskChunkMessage,
   type TaskDispatch,
-  type TaskFinished,
 } from "./task-adapters.js";
+
+export const MAX_TASK_OUTPUT_CHARS = 2_500_000;
+const IMAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const IMAGE_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+let lastImageSweepAt = 0;
+
+/**
+ * Appends `chunk` to `current` while enforcing a memory ceiling (`limit` chars).
+ * When exceeded, keeps both the head and the latest tail with a truncation marker so
+ * long-running tasks cannot grow memory unboundedly.
+ */
+export function appendCappedOutput(current: string, chunk: string, limit = MAX_TASK_OUTPUT_CHARS): string {
+  if (!chunk) return current;
+  const combined = current + chunk;
+  if (combined.length <= limit) return combined;
+  const marker = "\n[...输出超过上限，已截断保留头尾...]\n";
+  const budget = Math.max(200, limit - marker.length);
+  // Leave ~10% headroom after compaction so consecutive small chunks don't re-slice on every write.
+  const target = Math.max(200, Math.floor(budget * 0.9));
+  const headLen = Math.floor(target * 0.4);
+  const tailLen = target - headLen;
+  return `${combined.slice(0, headLen)}${marker}${combined.slice(-tailLen)}`;
+}
+
+/** Resolves the writable directory for materialized conversation image attachments. */
+export function resolveImageBaseDir(opts?: { platform?: NodeJS.Platform; tmpRoot?: string; home?: string }): string {
+  const platform = opts?.platform ?? process.platform;
+  if (platform === "win32") {
+    const primary = join(opts?.tmpRoot ?? tmpdir(), "memento_images");
+    try {
+      mkdirSync(primary, { recursive: true });
+      return primary;
+    } catch {
+      const fallback = join(opts?.home ?? homeDir(), ".memento", "tmp_images");
+      mkdirSync(fallback, { recursive: true });
+      return fallback;
+    }
+  }
+  return "/tmp/memento_images";
+}
+
+/** Removes expired image attachment directories older than `maxAgeMs` (never touches `keepDirName`). */
+export function cleanupExpiredImageDirs(
+  baseDir: string,
+  opts?: { maxAgeMs?: number; now?: number; keepDirName?: string },
+): number {
+  const maxAgeMs = opts?.maxAgeMs ?? IMAGE_CACHE_TTL_MS;
+  const now = opts?.now ?? Date.now();
+  const keep = opts?.keepDirName;
+  let removed = 0;
+  let entries: string[];
+  try {
+    entries = readdirSync(baseDir);
+  } catch {
+    return 0;
+  }
+  for (const name of entries) {
+    if (keep && name === keep) continue;
+    const full = join(baseDir, name);
+    try {
+      const st = statSync(full);
+      if (now - st.mtimeMs >= maxAgeMs) {
+        rmSync(full, { recursive: true, force: true });
+        removed++;
+      }
+    } catch {
+      // ignore concurrent removal or unreadable entry
+    }
+  }
+  return removed;
+}
 
 export class TaskRunner {
   private readonly running = new Map<string, ChildProcess>();
@@ -123,6 +193,10 @@ export class TaskRunner {
   private readonly eventLogs = new Map<string, AgentEventLog>();
   /** Per running task: its agent, the session it runs and, for WorkBuddy, the file of the gateway it is on. */
   private readonly taskSessions = new Map<string, { binary: string; sessionId?: string; gatewayFile?: string }>();
+  /** WorkBuddy directory gateways acquired by this runner instance (stopped on dispose). */
+  private readonly ownedGateways = new Set<string>();
+  /** Post-task delayed cleanup timers, unref'd and cleared on dispose. */
+  private readonly cleanupTimers = new Set<NodeJS.Timeout>();
   private readonly cancelledTasks = new Set<string>();
   private readonly taskSeq = new Map<string, number>();
   private readonly taskLogBuffer = new Map<string, TaskChunkMessage[]>();
@@ -212,6 +286,7 @@ export class TaskRunner {
       return null;
     });
     if (!gateway) return { gateway: null, error };
+    if (isWorkbuddyDirGateway(gateway.file)) this.ownedGateways.add(gateway.file);
     const sess = this.taskSessions.get(taskId);
     if (sess) sess.gatewayFile = gateway.file;
     if (sessionId) {
@@ -324,7 +399,7 @@ export class TaskRunner {
     const prev = out?.stdout ?? "";
     const prefix = prev.length === 0 ? "" : prev.endsWith("\n\n") ? "" : prev.endsWith("\n") ? "\n" : "\n\n";
     const echo = `${prefix}[输入] ${text}\n\n`;
-    if (out) out.stdout += echo;
+    if (out) out.stdout = appendCappedOutput(out.stdout, echo);
     this.sendChunk(taskId, "stdout", echo);
   }
 
@@ -341,9 +416,38 @@ export class TaskRunner {
         killProcessTree(pid);
       }
     }
+    const dirGatewaysToStop = new Set<string>(this.ownedGateways);
+    for (const sess of this.taskSessions.values()) {
+      if (sess.gatewayFile && isWorkbuddyDirGateway(sess.gatewayFile)) {
+        dirGatewaysToStop.add(sess.gatewayFile);
+      }
+    }
+    for (const timer of this.cleanupTimers) clearTimeout(timer);
+    this.cleanupTimers.clear();
     this.running.clear();
     this.taskPids.clear();
     this.outputs.clear();
+    this.eventLogs.clear();
+    this.claudeTasks.clear();
+    this.answerers.clear();
+    this.runnerTasks.clear();
+    this.noSteerTasks.clear();
+    for (const sink of this.steerInputs.values()) {
+      try {
+        sink.end();
+      } catch {}
+    }
+    this.steerInputs.clear();
+    this.taskSessions.clear();
+    this.ownedGateways.clear();
+    this.editOnly.clear();
+    this.cancelledTasks.clear();
+    this.taskLogBuffer.clear();
+    this.taskSeq.clear();
+    for (const gwFile of dirGatewaysToStop) {
+      void stopWorkbuddyGateway(gwFile).catch(() => {});
+    }
+    void reapWorkbuddyGateways(undefined, { inUse: new Set() }).catch(() => {});
     void this.hookBridge?.stop();
     this.hookBridge = undefined;
     this.sourceExec?.dispose();
@@ -468,13 +572,13 @@ export class TaskRunner {
         if (e.kind === "text_delta") {
           const text = String(e.text ?? "");
           if (text) {
-            out.stdout += text;
+            out.stdout = appendCappedOutput(out.stdout, text);
             this.sendChunk(taskId, "stdout", text);
           }
         } else if (e.kind === "text") {
           // What the agent says along the way; the final answer replaces it at the end.
           const text = `${String(e.text)}\n\n`;
-          out.stdout += text;
+          out.stdout = appendCappedOutput(out.stdout, text);
           this.sendChunk(taskId, "stdout", text);
         } else {
           this.emitEvent(taskId, e);
@@ -519,14 +623,11 @@ export class TaskRunner {
     };
     const consoleText = spec.consoleEncoding !== undefined;
 
+    let rl: ReadlineInterface | undefined;
     if (!parser) {
       const onStdout = (text: string) => {
         armTimer();
-        if (out.stdout.length < 2_500_000) {
-          out.stdout += text;
-        } else if (!out.stdout.endsWith("[...后续输出过大已转为实时流式传输...]\n")) {
-          out.stdout += "\n[...后续输出过大已转为实时流式传输...]\n";
-        }
+        out.stdout = appendCappedOutput(out.stdout, text);
         this.sendChunk(taskId, "stdout", text);
       };
       if (consoleText) {
@@ -536,20 +637,19 @@ export class TaskRunner {
         proc.stdout.on("data", onStdout);
       }
     } else {
-      createInterface({ input: proc.stdout, crlfDelay: Infinity }).on("line", (line) => {
+      rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
+      rl.on("line", (line) => {
         armTimer();
         const events = parser.feed(line);
         if (events === null) {
           if (!line.trim()) {
             // Preserve paragraph separation while preventing excessive empty lines
             if (out.stdout.endsWith("\n\n")) return;
-            out.stdout += "\n";
+            out.stdout = appendCappedOutput(out.stdout, "\n");
             this.sendChunk(taskId, "stdout", "\n");
             return;
           }
-          if (out.stdout.length < 2_500_000) {
-            out.stdout += `${line}\n`;
-          }
+          out.stdout = appendCappedOutput(out.stdout, `${line}\n`);
           this.sendChunk(taskId, "stdout", `${line}\n`);
           return;
         }
@@ -605,7 +705,7 @@ export class TaskRunner {
           text = rest;
         }
       }
-      out.stderr += text;
+      out.stderr = appendCappedOutput(out.stderr, text);
       // workbuddy_cli.mjs reports the session it actually runs (a failed resume opens a new one) as
       // "session id: <id>" on stderr; the reply itself goes to stdout.
       const sid = cleanSessionId(/^session id:\s*(\S+)/m.exec(text)?.[1]);
@@ -620,20 +720,45 @@ export class TaskRunner {
       proc.stderr.on("data", onStderr);
     }
 
+    const clearRunTimers = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = undefined;
+      }
+      if (agyTranscriptTimer) {
+        clearInterval(agyTranscriptTimer);
+        agyTranscriptTimer = undefined;
+      }
+      if (steerCap) {
+        clearTimeout(steerCap);
+        steerCap = undefined;
+      }
+    };
+
     return new Promise<number>((resolve, reject) => {
       proc.once("error", (e) => {
-        if (timer) clearTimeout(timer);
-        if (stallTimer) clearTimeout(stallTimer);
-        if (agyTranscriptTimer) clearInterval(agyTranscriptTimer);
+        clearRunTimers();
+        closeSteer();
+        rl?.close();
         reject(e);
       });
       proc.once("exit", (code, signal) => {
-        if (timer) clearTimeout(timer);
-        if (stallTimer) clearTimeout(stallTimer);
-        if (agyTranscriptTimer) clearInterval(agyTranscriptTimer);
+        clearRunTimers();
+        closeSteer();
         drainAgyTranscript();
         // Let the last output drain, but don't wait on a pipe some leftover child still holds.
-        void Promise.race([stdoutDone, new Promise((r) => setTimeout(r, 3000))]).then(() => {
+        let drainTimer: NodeJS.Timeout | undefined;
+        const drainGuard = new Promise<void>((r) => {
+          drainTimer = setTimeout(r, 3000);
+          drainTimer.unref?.();
+        });
+        void Promise.race([stdoutDone, drainGuard]).then(() => {
+          if (drainTimer) clearTimeout(drainTimer);
+          rl?.close();
           drainAgyTranscript();
           resolve(timedOut ? TIMED_OUT : (code ?? (signal ? -1 : 1)));
         });
@@ -643,7 +768,7 @@ export class TaskRunner {
 
   private notice(taskId: string, text: string): void {
     const out = this.outputs.get(taskId);
-    if (out) out.stderr += text;
+    if (out) out.stderr = appendCappedOutput(out.stderr, text);
     this.sendChunk(taskId, "stderr", text);
   }
 
@@ -702,6 +827,15 @@ export class TaskRunner {
     /** The code is on another device: the agent works in this device's clone of it. */
     let wsRun: WorkspaceRun | undefined;
     let workDir: string | undefined;
+    let worktree: TaskWorktree | undefined;
+    let worktreeFinished = false;
+    let turnCheckpoint: TurnCheckpoint | null = null;
+    let checkpointFinished = false;
+    let wbLiveSyncTimer: NodeJS.Timeout | undefined;
+    let wbLiveSyncInFlight = false;
+    let runStarted = false;
+
+    try {
     if (wsSpec) {
       this.eventLogs.set(taskId, new AgentEventLog());
       this.emitEvent(taskId, { kind: "workspace", status: "syncing", source: wsSpec.sourceName, path: wsSpec.sourcePath });
@@ -721,7 +855,6 @@ export class TaskRunner {
             events: this.eventLogs.get(taskId)?.events,
           }),
         );
-        this.eventLogs.delete(taskId);
         return;
       }
     } else {
@@ -736,7 +869,6 @@ export class TaskRunner {
     if (refusal) {
       this.log(`Refused task ${taskId}: ${refusal}`);
       this.send(taskFinishedMessage({ taskId, status: "failed", exitCode: 1, error: refusal, errorType: "policy" }));
-      this.eventLogs.delete(taskId);
       return;
     }
 
@@ -765,9 +897,6 @@ export class TaskRunner {
     let consoleEncoding: string | null | undefined;
     /** Windows shell tasks run by cmd.exe: their args go to it as written (see shellInvocation). */
     let shellVerbatim: boolean | undefined;
-    let worktree: TaskWorktree | undefined;
-    let turnCheckpoint: TurnCheckpoint | null = null;
-    let checkpointFinished = false;
     /** Added to the agent's environment (the WorkBuddy gateway, delegation context, etc.). */
     const env0: NodeJS.ProcessEnv = {
       MEMENTO_TASK_ID: taskId,
@@ -785,8 +914,6 @@ export class TaskRunner {
     let acpExe: string | undefined;
     /** Set when a WorkBuddy ≥ 5.8 task runs on memento's managed gateway (used to mirror its session back to Desktop). */
     let workbuddyManagedCwd: string | undefined;
-    let wbLiveSyncTimer: NodeJS.Timeout | undefined;
-    let wbLiveSyncInFlight = false;
 
     const binary = (text("binary") || "claude").toLowerCase();
     let prompt = text("prompt");
@@ -833,19 +960,24 @@ export class TaskRunner {
         text("conversation_id") ||
         prompt.match(/\/tmp\/memento_images\/([a-zA-Z0-9_-]+)\//)?.[1] ||
         taskId;
-      // The prompt names /tmp/memento_images/<conv>/…; on a machine with a /data2 disk the files live
-      // there behind a per-conversation link, and stay on /tmp when /data2 isn't writable.
-      const tmpDir = join("/tmp/memento_images", convId);
+      // On Windows use tmpdir()/memento_images (falling back to ~/.memento/tmp_images) instead of /tmp;
+      // on POSIX keep /tmp/memento_images/<conv>/… (linking into /data2 when present & writable).
+      const imageBaseDir = resolveImageBaseDir();
+      if (Date.now() - lastImageSweepAt >= IMAGE_SWEEP_INTERVAL_MS) {
+        lastImageSweepAt = Date.now();
+        cleanupExpiredImageDirs(imageBaseDir, { keepDirName: convId });
+      }
+      const tmpDir = join(imageBaseDir, convId);
       let imgDir = tmpDir;
-      if (existsSync("/data2")) {
+      if (process.platform !== "win32" && existsSync("/data2")) {
         try {
           const bigDir = join("/data2/memento/images", convId);
           mkdirSync(bigDir, { recursive: true });
-          mkdirSync("/tmp/memento_images", { recursive: true });
+          mkdirSync(imageBaseDir, { recursive: true });
           if (!existsSync(tmpDir)) symlinkSync(bigDir, tmpDir);
           if (realpathSync(tmpDir) === realpathSync(bigDir)) imgDir = bigDir;
         } catch {
-          // stay on /tmp
+          // stay on imageBaseDir
         }
       }
       try {
@@ -872,8 +1004,7 @@ export class TaskRunner {
       } catch (err) {
         this.log(`Failed to materialize local image attachments: ${err instanceof Error ? err.message : String(err)}`);
       }
-      // The prompt names /tmp/memento_images/<conv>/…; on Windows that's C:\tmp\… (the process's drive), so
-      // give the agent the real absolute path it can open
+      // Point /tmp/memento_images/<conv>/… at the actual writable path on Windows (or whenever redirected)
       if (process.platform === "win32") prompt = localImagePaths(prompt, convId, resolve(imgDir));
     }
 
@@ -917,6 +1048,7 @@ export class TaskRunner {
           taskFinishedMessage({ taskId, status: "failed", exitCode: 1, error: `Agent CLI executable not found on device: ${binary}${tip}` }),
         );
         wsRun?.release();
+        wsRun = undefined;
         return;
       }
       exe = resolved;
@@ -1133,12 +1265,12 @@ export class TaskRunner {
     this.send({ type: "task_progress", task_id: taskId, status: "running" });
     const out = { stdout: "", stderr: "" };
     this.outputs.set(taskId, out);
+    runStarted = true;
     if (askedSession && !sessionId) {
       this.log(`Task ${taskId}: session id ${JSON.stringify(askedSession.slice(0, 60))} isn't one, starting a new session`);
       this.notice(taskId, "\n⚡ [自动自愈] 这个对话记下的会话号无效（不是智能体生成的会话号），已改为新开会话执行，之后的追问会接着这个新会话。\n\n");
     }
 
-    try {
       // The Codex, Antigravity and WorkBuddy runners run on this process's own runtime (Electron as Node in the desktop app)
       const env = { ...withExeDirOnPath(await executionEnvironment(), codex?.codex ?? agyRunner ?? wbRunner ?? acpExe ?? exe), ...env0 };
       if (codex || agyRunner || wbRunner) env.ELECTRON_RUN_AS_NODE = "1";
@@ -1367,7 +1499,7 @@ export class TaskRunner {
 
       // Retry 0.42: the Antigravity app's model ran out of quota (each has its own; the default heavy model
       // runs out first, Flash still answers): a new session on the runner's other tiers
-      if (exitCode !== 0 && isAntigravity && !officialAgy && agyQuotaMessage(lastErrors())) {
+      if (exitCode !== 0 && isAntigravity && !officialAgy && !this.cancelledTasks.has(taskId) && agyQuotaMessage(lastErrors())) {
         for (const tier of appQuotaFallbacks(model)) {
           if (this.cancelledTasks.has(taskId)) break;
           const quota = agyQuotaMessage(lastErrors())!;
@@ -1416,10 +1548,10 @@ export class TaskRunner {
       }
 
       // Retry 0: Antigravity's language server moved.
-      if (exitCode !== 0 && isAntigravity && (out.stderr + out.stdout).includes("ANTIGRAVITY_LS_ADDRESS is not set")) {
+      if (exitCode !== 0 && isAntigravity && !this.cancelledTasks.has(taskId) && (out.stderr + out.stdout).includes("ANTIGRAVITY_LS_ADDRESS is not set")) {
         this.notice(taskId, "\n⚡ [环境自愈] 正在重新检测并绑定本地 Antigravity 运行端口...\n\n");
         const ag = await discoverAntigravityEnv(true);
-        if (ag) {
+        if (ag && !this.cancelledTasks.has(taskId)) {
           Object.assign(env, ag);
           exitCode = await run({ args });
         }
@@ -1429,6 +1561,7 @@ export class TaskRunner {
       if (
         exitCode !== 0 &&
         isAntigravity &&
+        !this.cancelledTasks.has(taskId) &&
         /No capacity available|UNAVAILABLE.*503|RESOURCE_EXHAUSTED|code 503/i.test(lastErrors()) &&
         !agyQuotaMessage(lastErrors())
       ) {
@@ -1443,14 +1576,14 @@ export class TaskRunner {
       }
 
       // Retry 0.6: Google's CLI doesn't know the model (memento's tier names, or one it dropped): its default
-      if (exitCode !== 0 && officialAgy && model && /invalid model selection|not recognized as a known model|unknown model id/i.test(errScan())) {
+      if (exitCode !== 0 && officialAgy && model && !this.cancelledTasks.has(taskId) && /invalid model selection|not recognized as a known model|unknown model id/i.test(errScan())) {
         this.notice(taskId, `\n⚡ [模型自适应] agy 不认识模型 ${model}，已改用它的默认模型重试...\n\n`);
         agyModel = "";
         exitCode = await run(agyRun({ sessionId, effort, timeoutSeconds: task.timeoutSeconds, prompt }));
       }
 
       // Retry 1: the ChatGPT app holds the Codex session's writer lock, so fork it instead.
-      if (exitCode !== 0 && binary.includes("codex") && sessionId && payload.fork !== true && errScan().includes("already has an active writer")) {
+      if (exitCode !== 0 && binary.includes("codex") && sessionId && payload.fork !== true && !this.cancelledTasks.has(taskId) && errScan().includes("already has an active writer")) {
         this.notice(taskId, "\n⚡ [自动重试] 该会话当前正被 ChatGPT 客户端占用锁定，已自动无缝切换为 Fork 分支模式重新执行（完整继承上下文记忆）...\n\n");
         parser = new CodexStreamParser();
         exitCode = await run({ args: codexArgs({ ...codex!, workDir, sessionId, fork: true, effort, model, permissionMode, prompt }), parser });
@@ -1458,7 +1591,13 @@ export class TaskRunner {
 
       // Retry 2: the session to resume isn't on this device (common when dispatching across devices): start fresh.
       const sessionNotFoundDetected = isSessionNotFound(errScan());
-      if ((exitCode !== 0 || (!out.stdout.trim() && !parser?.finalText?.trim())) && action !== "shell" && sessionId && sessionNotFoundDetected) {
+      if (
+        !this.cancelledTasks.has(taskId) &&
+        (exitCode !== 0 || (!out.stdout.trim() && !parser?.finalText?.trim())) &&
+        action !== "shell" &&
+        sessionId &&
+        sessionNotFoundDetected
+      ) {
         this.notice(taskId, "\n⚡ [自动自愈] 本地未找到历史会话（跨设备远程调度或会话过期常见），已自动重置为全新会话重新执行...\n\n");
         if (binary.includes("claude")) {
           parser = new ClaudeStreamParser({ approvals: permissionMode !== "full" });
@@ -1482,7 +1621,8 @@ export class TaskRunner {
               parser,
             });
           } else {
-            parser = new ClaudeStreamParser({ approvals: permissionMode !== "full" });
+            // Native CodeBuddy runs with -y and has no stdio approval channel: never open approval cards
+            parser = new ClaudeStreamParser();
             exitCode = await run({
               args: [
                 "--output-format",
@@ -1569,13 +1709,15 @@ export class TaskRunner {
         }
       }
 
-      if (worktree) {
+      if (worktree && !worktreeFinished) {
+        worktreeFinished = true;
         try {
           const done = await worktree.finish(await executionEnvironment());
           this.emitEvent(taskId, done);
           // Its directory is gone, and with it the reason for its gateway.
           const gatewayFile = this.taskSessions.get(taskId)?.gatewayFile;
           if (done.status === "removed" && gatewayFile && isWorkbuddyDirGateway(gatewayFile) && !this.gatewaysInUse(taskId).has(gatewayFile)) {
+            this.ownedGateways.delete(gatewayFile);
             void stopWorkbuddyGateway(gatewayFile).catch(() => {});
           }
         } catch (e) {
@@ -1648,7 +1790,16 @@ export class TaskRunner {
       );
     } catch (e) {
       if (!this.cancelledTasks.has(taskId)) {
-        this.send(taskFinishedMessage({ taskId, status: "failed", exitCode: 1, error: `Execution failed to start: ${e instanceof Error ? e.message : e}` }));
+        const message = e instanceof Error ? e.message : String(e);
+        this.send(
+          taskFinishedMessage({
+            taskId,
+            status: "failed",
+            exitCode: 1,
+            error: runStarted ? `Execution failed to start: ${message}` : message,
+            events: this.eventLogs.get(taskId)?.events,
+          }),
+        );
       }
     } finally {
       this.outputs.delete(taskId);
@@ -1678,6 +1829,19 @@ export class TaskRunner {
           .then((env) => cp.finish(env))
           .catch(() => {});
       }
+      if (worktree && !worktreeFinished) {
+        worktreeFinished = true;
+        const wt = worktree;
+        void executionEnvironment()
+          .then((env) => wt.finish(env))
+          .then((done) => {
+            if (done.status === "removed" && gatewayFile && isWorkbuddyDirGateway(gatewayFile) && !this.gatewaysInUse(taskId).has(gatewayFile)) {
+              this.ownedGateways.delete(gatewayFile);
+              return stopWorkbuddyGateway(gatewayFile).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
       if (wsRun) {
         // Stopped or broke off before the wrap-up: whatever it changed is still kept on the source
         const run = wsRun;
@@ -1689,14 +1853,17 @@ export class TaskRunner {
             .catch(() => run.release());
         } else run.release();
       }
-      if (workDir && !payload.worktree && !wsSpec && action === "agent") {
+      if (runStarted && workDir && !payload.worktree && !wsSpec && action === "agent") {
         void ensureProjectBlueprint(workDir, { log: this.log }).catch(() => {});
       }
-      setTimeout(() => {
+      const cleanupTimer = setTimeout(() => {
+        this.cleanupTimers.delete(cleanupTimer);
         this.cancelledTasks.delete(taskId);
         this.taskLogBuffer.delete(taskId);
         this.taskSeq.delete(taskId);
       }, 30_000);
+      cleanupTimer.unref?.();
+      this.cleanupTimers.add(cleanupTimer);
     }
   }
 }

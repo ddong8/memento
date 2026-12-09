@@ -97,7 +97,7 @@ describe("Antigravity Failover and Transient Retry Logic", () => {
     });
 
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const port = (server.address() as any).port as number;
+    const port = (server.address() as { port: number }).port;
 
     try {
       const caps = await antigravityCapabilities("/usr/local/bin/agy", tempHome, async () => ({

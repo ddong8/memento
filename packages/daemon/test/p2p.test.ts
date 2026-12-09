@@ -124,4 +124,59 @@ describe("answering an offer", () => {
     expect(once).toHaveBeenCalledTimes(1);
     h.dispose();
   });
+
+  it("wakes all concurrent backpressure waiters on drain or channel close without deadlocking", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "p2p-bp-"));
+    const file = join(dir, "chunked.bin");
+    await writeFile(file, randomBytes(128 * 1024));
+    const h = new P2PHost();
+    try {
+      let buffered = 5 * 1024 * 1024; // above HIGH_WATER (4MB)
+      let lowCb: (() => void) | undefined;
+      let closeCb: (() => void) | undefined;
+      let msgCb: ((msg: string | Buffer | ArrayBuffer) => void) | undefined;
+      const sentJson: Record<string, unknown>[] = [];
+      const sentBinIds: number[] = [];
+      const fakeDc = {
+        setBufferedAmountLowThreshold: () => {},
+        onBufferedAmountLow: (cb: () => void) => {
+          lowCb = cb;
+        },
+        onClosed: (cb: () => void) => {
+          closeCb = cb;
+        },
+        bufferedAmount: () => buffered,
+        sendMessage: (m: string) => sentJson.push(JSON.parse(m) as Record<string, unknown>),
+        sendMessageBinary: (b: Buffer) => sentBinIds.push(b.readUInt32BE(0)),
+        onMessage: (cb: (msg: string | Buffer | ArrayBuffer) => void) => {
+          msgCb = cb;
+        },
+      };
+      (h as unknown as { serve: (dc: unknown, session: { lastActive: number }) => void }).serve(fakeDc, { lastActive: Date.now() });
+
+      // Start two concurrent reads while channel is congested above HIGH_WATER
+      msgCb!(JSON.stringify({ id: 10, op: "read", path: file, start: 0, end: 1024 }));
+      msgCb!(JSON.stringify({ id: 11, op: "read", path: file, start: 0, end: 1024 }));
+      await new Promise((r) => setTimeout(r, 40));
+      expect(sentJson).toHaveLength(0);
+
+      // Draining must wake BOTH waiters (not just the second one)
+      buffered = 0;
+      lowCb!();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(sentJson.map((m) => m.id).sort()).toEqual([10, 11]);
+      expect(sentBinIds.sort()).toEqual([10, 11]);
+
+      // Start another blocked read and close the channel: must cleanly exit without throwing or hanging
+      buffered = 5 * 1024 * 1024;
+      msgCb!(JSON.stringify({ id: 12, op: "read", path: file, start: 0, end: 1024 }));
+      await new Promise((r) => setTimeout(r, 30));
+      closeCb!();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(sentJson.some((m) => m.id === 12)).toBe(false);
+    } finally {
+      h.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

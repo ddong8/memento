@@ -16,10 +16,13 @@ import { publishEvent } from "./sse";
 
 const RISKY_PUSHES_PER_TASK = 5;
 const RISKY_KEY = "risky-pushes:";
+const RISKY_TTL_MS = 86_400 * 1000;
+const MAX_RISKY_ENTRIES = 5000;
+const MAX_RECENT_PUSHES = 5000;
 const DEDUP_WINDOW_SECONDS = 120;
 const DEDUP_KEY = "push-dedup:";
 
-const riskyPushCounts = new Map<string, number>();
+const riskyPushCounts = new Map<string, { count: number; expiresAt: number }>();
 const recentPushes = new Map<string, number>();
 const apnsJwtCache = new Map<string, { token: string; exp: number }>();
 
@@ -86,7 +89,13 @@ export async function sendBark(
     };
     if (opts.url) headers.Click = opts.url;
     try {
-      const resp = await fetch(target, { method: "POST", body: Buffer.from(body, "utf8"), headers, signal: AbortSignal.timeout(10_000) });
+      const resp = await fetch(target, {
+        method: "POST",
+        body: Buffer.from(body, "utf8"),
+        headers,
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
       return resp.status === 200 || resp.status === 201;
     } catch {
       return false;
@@ -365,6 +374,7 @@ export async function sendExpoPush(
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify(messages),
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     });
     return resp.status === 200;
@@ -404,6 +414,11 @@ export async function isDuplicatePush(redis: Redis | null, userId: string, title
   if (last !== undefined && now - last < DEDUP_WINDOW_SECONDS) return true;
   const coreLast = recentPushes.get(coreKey);
   if (coreLast !== undefined && now - coreLast < DEDUP_WINDOW_SECONDS) return true;
+  while (recentPushes.size >= MAX_RECENT_PUSHES) {
+    const oldest = recentPushes.keys().next().value;
+    if (oldest === undefined) break;
+    recentPushes.delete(oldest);
+  }
   recentPushes.set(key, now);
   recentPushes.set(coreKey, now);
   return false;
@@ -475,9 +490,20 @@ export async function allowRiskyPush(redis: Redis | null, taskId: string): Promi
       /* fallback */
     }
   }
-  const c = riskyPushCounts.get(taskId) ?? 0;
+  const nowMs = Date.now();
+  const hit = riskyPushCounts.get(taskId);
+  const c = hit && hit.expiresAt > nowMs ? hit.count : 0;
   if (c >= RISKY_PUSHES_PER_TASK) return false;
-  riskyPushCounts.set(taskId, c + 1);
+  if (!riskyPushCounts.has(taskId) && riskyPushCounts.size >= MAX_RISKY_ENTRIES) {
+    for (const [k, v] of riskyPushCounts) if (v.expiresAt <= nowMs) riskyPushCounts.delete(k);
+    while (riskyPushCounts.size >= MAX_RISKY_ENTRIES) {
+      const oldest = riskyPushCounts.keys().next().value;
+      if (oldest === undefined) break;
+      riskyPushCounts.delete(oldest);
+    }
+  }
+  riskyPushCounts.delete(taskId);
+  riskyPushCounts.set(taskId, { count: c + 1, expiresAt: nowMs + RISKY_TTL_MS });
   return true;
 }
 

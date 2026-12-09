@@ -19,7 +19,7 @@ const nextConfig: NextConfig = {
   // The same id for the page itself and /build-id: open windows reload when they differ (src/lib/build-update.ts)
   env: { MEMENTO_BUILD_ID: process.env.GIT_SHA || "" },
   experimental: {
-    optimizePackageImports: ["react-icons", "three", "highlight.js", "lowlight"],
+    optimizePackageImports: ["react-icons", "three", "highlight.js"],
   },
   async headers() {
     // Prevent iOS WKWebView (NSURLCache) and Electron HTTP caches from serving stale HTML
@@ -29,23 +29,36 @@ const nextConfig: NextConfig = {
     return [
       { source: "/", headers: noCache },
       { source: "/ask", headers: noCache },
+      { source: "/auth/:path*", headers: noCache },
+      { source: "/collector", headers: noCache },
       { source: "/conversations/:path*", headers: noCache },
       { source: "/documents/:path*", headers: noCache },
       { source: "/s/:path*", headers: noCache },
+      { source: "/memory", headers: noCache },
       { source: "/memory/:path*", headers: noCache },
+      { source: "/projects", headers: noCache },
       { source: "/projects/:path*", headers: noCache },
+      { source: "/daily", headers: noCache },
       { source: "/daily/:path*", headers: noCache },
       { source: "/inbox", headers: noCache },
       { source: "/profile", headers: noCache },
       { source: "/skills", headers: noCache },
+      { source: "/plans", headers: noCache },
       { source: "/plans/:path*", headers: noCache },
+      { source: "/tasks", headers: noCache },
       { source: "/tasks/:path*", headers: noCache },
       { source: "/search", headers: noCache },
       { source: "/status", headers: noCache },
+      { source: "/devices", headers: noCache },
       { source: "/devices/:path*", headers: noCache },
       { source: "/admin", headers: noCache },
       { source: "/app", headers: noCache },
       { source: "/studio", headers: noCache },
+      { source: "/plugins", headers: noCache },
+      { source: "/privacy", headers: noCache },
+      { source: "/support", headers: noCache },
+      { source: "/tools", headers: noCache },
+      { source: "/tools/:path*", headers: noCache },
     ];
   },
   async redirects() {

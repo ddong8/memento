@@ -1523,6 +1523,13 @@ ALTER TABLE ONLY public.users
 
 
 --
+-- Name: idx_access_logs_created_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_access_logs_created_at ON public.access_logs USING btree (created_at DESC);
+
+
+--
 -- Name: idx_access_logs_document; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1674,6 +1681,13 @@ CREATE INDEX idx_document_search_tsv ON public.document_search USING gin (conten
 --
 
 CREATE INDEX idx_documents_category ON public.documents USING btree (category);
+
+
+--
+-- Name: idx_documents_knowledge_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_documents_knowledge_status ON public.documents USING btree (knowledge_status) WHERE ((knowledge_status)::text = ANY ((ARRAY['failed'::character varying, 'pending'::character varying])::text[]));
 
 
 --

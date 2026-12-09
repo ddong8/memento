@@ -7,7 +7,7 @@
 // Also provides bidirectional account data migration (standalone <-> cloud/enterprise server) with local backup.
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,13 @@ export type EmbeddedSpawner = (
   cwd?: string,
 ) => EmbeddedProcessHandle;
 
+export type EmbeddedRunFile = (
+  bin: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+  timeoutMs?: number,
+) => Promise<{ code: number; out: string }>;
+
 export interface EmbeddedServerConfig {
   /** Directory containing server/main.mjs, web/apps/web/server.js, embedded-pg/native/ */
   bundleDir: string;
@@ -32,6 +39,12 @@ export interface EmbeddedServerConfig {
   requireWeb?: boolean;
   /** Optional custom spawner (e.g., Electron utilityProcess.fork) */
   spawnServer?: EmbeddedSpawner;
+  /** Optional command runner override (for tests) */
+  runFileFn?: EmbeddedRunFile;
+  /** Base backoff delay (ms) before auto-restarting a crashed web/api child (default 1500) */
+  restartBaseDelayMs?: number;
+  /** Max consecutive crash-restart attempts within a 60s window (default 5) */
+  maxRestartAttempts?: number;
 }
 
 export interface EmbeddedProcessHandle {
@@ -69,6 +82,8 @@ export interface MigrationResult {
 
 const PG_CTL_BIN = process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl";
 const INITDB_BIN = process.platform === "win32" ? "initdb.exe" : "initdb";
+export const PG_LOG_MAX_BYTES = 5 * 1024 * 1024;
+export const MAX_BACKUP_KEEP = 5;
 
 /**
  * Build child env for initdb / pg_ctl:
@@ -142,7 +157,99 @@ function runFile(bin: string, args: string[], env: NodeJS.ProcessEnv = process.e
   });
 }
 
-async function pickFreePort(preferred: number): Promise<number> {
+export function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    return (err as { code?: string } | null)?.code === "EPERM";
+  }
+}
+
+/**
+ * Remove a stale postmaster.pid left behind by an unclean power loss / crash, ONLY after verifying
+ * the recorded PID is no longer alive.
+ */
+export function cleanupStalePostmasterPid(
+  pgDataDir: string,
+  pidAliveCheck: (pid: number) => boolean = isPidAlive,
+): boolean {
+  const pidPath = join(pgDataDir, "postmaster.pid");
+  if (!existsSync(pidPath)) return false;
+  try {
+    const firstLine = readFileSync(pidPath, "utf8").split(/\r?\n/)[0]?.trim() ?? "";
+    const pid = Number.parseInt(firstLine, 10);
+    if (Number.isInteger(pid) && pid > 0 && pidAliveCheck(pid)) {
+      return false;
+    }
+    rmSync(pidPath, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rotate pg.log to pg.log.1 when it exceeds maxBytes (default 5 MB). */
+export function rotateLogIfNeeded(logPath: string, maxBytes = PG_LOG_MAX_BYTES): boolean {
+  try {
+    if (!existsSync(logPath)) return false;
+    const st = statSync(logPath);
+    if (st.size <= maxBytes) return false;
+    const backup = `${logPath}.1`;
+    rmSync(backup, { force: true });
+    renameSync(logPath, backup);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Keep only the newest `keep` migration backup ZIP files inside backupDir and delete older ones. */
+export function pruneOldBackups(backupDir: string, keep = MAX_BACKUP_KEEP): string[] {
+  const removed: string[] = [];
+  if (!existsSync(backupDir)) return removed;
+  try {
+    const files = readdirSync(backupDir)
+      .filter((name) => /^migrate-.*\.zip$/i.test(name))
+      .map((name) => {
+        const full = join(backupDir, name);
+        let mtimeMs = 0;
+        try {
+          mtimeMs = statSync(full).mtimeMs;
+        } catch {
+          /* ignore */
+        }
+        return { name, full, mtimeMs };
+      })
+      .sort((a, b) => (b.mtimeMs !== a.mtimeMs ? b.mtimeMs - a.mtimeMs : b.name.localeCompare(a.name)));
+
+    for (const item of files.slice(Math.max(0, keep))) {
+      try {
+        rmSync(item.full, { force: true });
+        removed.push(item.full);
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return removed;
+}
+
+export function isPortFree(port: number): Promise<boolean> {
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const srv = createServer();
+    srv.once("error", () => resolve(false));
+    srv.listen(port, "127.0.0.1", () => {
+      srv.close(() => resolve(true));
+    });
+  });
+}
+
+export async function pickFreePort(preferred: number): Promise<number> {
   const tryPort = (port: number) =>
     new Promise<number | null>((resolve) => {
       const srv = createServer();
@@ -281,20 +388,42 @@ function defaultSpawnServer(entry: string, env: NodeJS.ProcessEnv, onLog: (line:
   };
 }
 
+interface ManagedChildSpec {
+  role: "web" | "api";
+  entry: string;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  onLog: (line: string) => void;
+}
+
 export class EmbeddedServer {
   readonly dataDir: string;
   readonly port: number;
   private readonly requireWeb: boolean;
+  private readonly runCmd: EmbeddedRunFile;
+  private readonly restartBaseDelayMs: number;
+  private readonly maxRestartAttempts: number;
   private proc: EmbeddedProcessHandle | null = null;
   private webProc: EmbeddedProcessHandle | null = null;
   private pgNative: string | null = null;
   private pgDataDir: string;
   private starting: Promise<{ ok: boolean; url?: string; error?: string }> | null = null;
+  private stopping = false;
+  private ready = false;
+  private webRestartTimer: NodeJS.Timeout | null = null;
+  private apiRestartTimer: NodeJS.Timeout | null = null;
+  private webRestartAttempts = 0;
+  private apiRestartAttempts = 0;
+  private webStartedAt = 0;
+  private apiStartedAt = 0;
 
   constructor(private readonly opts: EmbeddedServerConfig) {
     this.dataDir = opts.dataDir ?? join(homedir(), ".memento", "server-data");
     this.port = opts.port ?? 8770;
     this.requireWeb = opts.requireWeb ?? true;
+    this.runCmd = opts.runFileFn ?? runFile;
+    this.restartBaseDelayMs = opts.restartBaseDelayMs ?? 1500;
+    this.maxRestartAttempts = opts.maxRestartAttempts ?? 5;
     this.pgDataDir = join(this.dataDir, "pg");
   }
 
@@ -367,6 +496,73 @@ export class EmbeddedServer {
     return this.starting;
   }
 
+  private clearRestartTimers(): void {
+    if (this.webRestartTimer) {
+      clearTimeout(this.webRestartTimer);
+      this.webRestartTimer = null;
+    }
+    if (this.apiRestartTimer) {
+      clearTimeout(this.apiRestartTimer);
+      this.apiRestartTimer = null;
+    }
+  }
+
+  private spawnManaged(spec: ManagedChildSpec, onUnexpectedStartupExit?: () => void): EmbeddedProcessHandle {
+    const spawner = this.opts.spawnServer ?? defaultSpawnServer;
+    const handle = spawner(spec.entry, spec.env, spec.onLog, spec.cwd);
+    const now = Date.now();
+    if (spec.role === "web") {
+      this.webProc = handle;
+      this.webStartedAt = now;
+    } else {
+      this.proc = handle;
+      this.apiStartedAt = now;
+    }
+
+    handle.onExit((code) => {
+      if (spec.role === "web") {
+        if (this.webProc === handle) this.webProc = null;
+      } else if (this.proc === handle) {
+        this.proc = null;
+      }
+
+      if (this.stopping) return;
+      if (!this.ready) {
+        onUnexpectedStartupExit?.();
+        return;
+      }
+
+      const uptimeMs = Date.now() - (spec.role === "web" ? this.webStartedAt : this.apiStartedAt);
+      if (uptimeMs >= 60_000) {
+        if (spec.role === "web") this.webRestartAttempts = 0;
+        else this.apiRestartAttempts = 0;
+      }
+
+      const attempts = spec.role === "web" ? this.webRestartAttempts : this.apiRestartAttempts;
+      if (attempts >= this.maxRestartAttempts) {
+        spec.onLog(`[supervisor] ${spec.role} 连续异常退出 ${attempts} 次，暂停自动重启`);
+        return;
+      }
+
+      const delay = Math.min(30_000, this.restartBaseDelayMs * 2 ** attempts);
+      if (spec.role === "web") this.webRestartAttempts = attempts + 1;
+      else this.apiRestartAttempts = attempts + 1;
+
+      spec.onLog(`[supervisor] ${spec.role} 异常退出（code=${code ?? "?"}），${delay}ms 后自动重启`);
+      const timer = setTimeout(() => {
+        if (spec.role === "web") this.webRestartTimer = null;
+        else this.apiRestartTimer = null;
+        if (this.stopping || !this.ready) return;
+        this.spawnManaged(spec);
+      }, delay);
+      timer.unref?.();
+      if (spec.role === "web") this.webRestartTimer = timer;
+      else this.apiRestartTimer = timer;
+    });
+
+    return handle;
+  }
+
   private async doStart(progress: (line: string) => void): Promise<{ ok: boolean; url?: string; error?: string }> {
     if (await this.healthy()) {
       return { ok: true, url: this.url() };
@@ -383,16 +579,42 @@ export class EmbeddedServer {
     if (this.requireWeb && !webDir) {
       return { ok: false, error: "当前安装包未包含内置 Web 界面，可切换 Docker 单机模式或连接外部服务器" };
     }
+    this.stopping = false;
+    this.ready = false;
+    this.clearRestartTimers();
+    this.webRestartAttempts = 0;
+    this.apiRestartAttempts = 0;
     this.pgNative = pgNative;
     installBundledPgvector(this.opts.bundleDir, pgNative);
 
     mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
     mkdirSync(join(this.dataDir, "storage"), { recursive: true, mode: 0o700 });
 
+    const pgCtl = join(pgNative, "bin", PG_CTL_BIN);
+    const initdb = join(pgNative, "bin", INITDB_BIN);
+    const pgEnv = buildPgExecEnv(pgNative);
+    const pgLog = join(this.dataDir, "pg.log");
+    const pgPassFile = join(this.dataDir, ".pgpass.tmp");
+
     const existing = existsSync(this.envPath()) ? parseEnv(readFileSync(this.envPath(), "utf8")) : new Map<string, string>();
-    const pgPort = Number(existing.get("MEMENTO_EMBEDDED_PG_PORT")) || (await pickFreePort(54329));
-    const httpPort = Number(existing.get("MEMENTO_PORT")) || (await pickFreePort(this.port));
+    const pgClusterExists = existsSync(join(this.pgDataDir, "PG_VERSION"));
+    const pgAlreadyRunning = pgClusterExists && (await this.runCmd(pgCtl, ["-D", this.pgDataDir, "status"], pgEnv)).code === 0;
+
+    // Resolve reusable ports, automatically switching if a previously saved port is now occupied
+    const savedPgPort = Number(existing.get("MEMENTO_EMBEDDED_PG_PORT")) || 0;
+    let pgPort: number;
+    if (pgAlreadyRunning && savedPgPort > 0) {
+      pgPort = savedPgPort;
+    } else if (savedPgPort > 0 && (await isPortFree(savedPgPort))) {
+      pgPort = savedPgPort;
+    } else {
+      pgPort = await pickFreePort(54329);
+    }
+
+    const savedHttpPort = Number(existing.get("MEMENTO_PORT")) || 0;
+    const httpPort = savedHttpPort > 0 && (await isPortFree(savedHttpPort)) ? savedHttpPort : await pickFreePort(this.port);
     const webPort = webDir ? await pickFreePort(38770) : undefined;
+
     const envText = buildEmbeddedEnv({ port: httpPort, pgPort, webPort, dataDir: this.dataDir, existing });
     writeFileSync(this.envPath(), envText, { mode: 0o600 });
     try {
@@ -403,12 +625,7 @@ export class EmbeddedServer {
     const envMap = parseEnv(envText);
 
     // 1) Initialize embedded PG16 cluster once with UTF8 (default SQL_ASCII breaks Chinese FTS)
-    const pgCtl = join(pgNative, "bin", PG_CTL_BIN);
-    const initdb = join(pgNative, "bin", INITDB_BIN);
-    const pgEnv = buildPgExecEnv(pgNative);
-    const pgLog = join(this.dataDir, "pg.log");
-    const pgPassFile = join(this.dataDir, ".pgpass.tmp");
-    if (!existsSync(join(this.pgDataDir, "PG_VERSION"))) {
+    if (!pgClusterExists) {
       progress("初始化本机内置数据库（PostgreSQL 16 · UTF8）…");
       // Clear any incomplete leftover files from an earlier failed initdb so retry succeeds cleanly
       if (existsSync(this.pgDataDir)) {
@@ -416,24 +633,29 @@ export class EmbeddedServer {
       }
       mkdirSync(this.pgDataDir, { recursive: true, mode: 0o700 });
       writeFileSync(pgPassFile, `${envMap.get("POSTGRES_PASSWORD") || "memento"}\n`, { mode: 0o600 });
-      const initRes = await runFile(
-        initdb,
-        [
-          "-D",
-          this.pgDataDir,
-          "-U",
-          "postgres",
-          "--auth=scram-sha-256",
-          `--pwfile=${pgPassFile}`,
-          "--encoding=UTF8",
-          "--locale=C",
-        ],
-        pgEnv,
-      );
+      let initRes: { code: number; out: string };
       try {
-        writeFileSync(pgPassFile, "");
-      } catch {
-        /* ignore */
+        initRes = await this.runCmd(
+          initdb,
+          [
+            "-D",
+            this.pgDataDir,
+            "-U",
+            "postgres",
+            "--auth=scram-sha-256",
+            `--pwfile=${pgPassFile}`,
+            "--encoding=UTF8",
+            "--locale=C",
+          ],
+          pgEnv,
+        );
+      } finally {
+        try {
+          writeFileSync(pgPassFile, "");
+        } catch {
+          /* ignore */
+        }
+        rmSync(pgPassFile, { force: true });
       }
       if (initRes.code !== 0) {
         return { ok: false, error: `内置数据库初始化失败：\n${initRes.out.slice(-400)}` };
@@ -442,9 +664,10 @@ export class EmbeddedServer {
 
     // 2) Start embedded PostgreSQL via pg_ctl (works on Windows admin accounts too)
     progress("启动内置数据库…");
-    const st = await runFile(pgCtl, ["-D", this.pgDataDir, "status"], pgEnv);
-    if (st.code !== 0) {
-      const up = await runFile(
+    if (!pgAlreadyRunning) {
+      cleanupStalePostmasterPid(this.pgDataDir);
+      rotateLogIfNeeded(pgLog, PG_LOG_MAX_BYTES);
+      const up = await this.runCmd(
         pgCtl,
         [
           "-D",
@@ -463,10 +686,12 @@ export class EmbeddedServer {
       }
     }
 
-    const spawner = this.opts.spawnServer ?? defaultSpawnServer;
+    // 3) Concurrently launch Next.js standalone Web UI and @memento/server to minimize cold boot latency
+    let webExitedEarly = false;
+    let apiExitedEarly = false;
 
-    // 3) Start bundled Next.js standalone Web UI on internal localhost port
-    if (webDir && webPort) {
+    const waitWeb = (async (): Promise<boolean> => {
+      if (!webDir || !webPort) return true;
       progress("启动本机 Web 界面…");
       const webEntry = join(webDir, "apps", "web", "server.js");
       const webEnv: NodeJS.ProcessEnv = {
@@ -475,47 +700,70 @@ export class EmbeddedServer {
         HOSTNAME: "127.0.0.1",
         PORT: String(webPort),
       };
-      this.webProc = spawner(webEntry, webEnv, (line) => progress(`[web] ${line}`), webDir);
-      this.webProc.onExit(() => {
-        this.webProc = null;
-      });
+      this.spawnManaged(
+        {
+          role: "web",
+          entry: webEntry,
+          env: webEnv,
+          cwd: webDir,
+          onLog: (line) => progress(`[web] ${line}`),
+        },
+        () => {
+          webExitedEarly = true;
+        },
+      );
       const webBase = `http://127.0.0.1:${webPort}`;
-      let ready = false;
       for (let i = 0; i < 40; i++) {
-        if (await this.webReady(webBase)) {
-          ready = true;
-          break;
-        }
+        if (webExitedEarly || this.stopping) return false;
+        if (await this.webReady(webBase)) return true;
         await new Promise((r) => setTimeout(r, 250));
       }
-      if (!ready) {
-        await this.stop();
-        return { ok: false, error: "本机 Web 界面启动超时" };
-      }
-    }
-
-    // 4) Spawn bundled @memento/server (runs automatic idempotent DDL migrations + proxies non-API pages to Next.js)
-    progress("启动 Memento 内置服务端…");
-    const procEnv: NodeJS.ProcessEnv = { ...process.env };
-    for (const [k, v] of envMap) procEnv[k] = v;
-    this.proc = spawner(entry, procEnv, progress, join(this.opts.bundleDir, "server"));
-    this.proc.onExit(() => {
-      this.proc = null;
-    });
+      return false;
+    })();
 
     const url = `http://127.0.0.1:${httpPort}`;
-    for (let i = 0; i < 60; i++) {
-      if (await this.healthy(url)) {
-        progress("本机内置服务已就绪");
-        return { ok: true, url };
+    const waitApi = (async (): Promise<boolean> => {
+      progress("启动 Memento 内置服务端…");
+      const procEnv: NodeJS.ProcessEnv = { ...process.env };
+      for (const [k, v] of envMap) procEnv[k] = v;
+      this.spawnManaged(
+        {
+          role: "api",
+          entry,
+          env: procEnv,
+          cwd: join(this.opts.bundleDir, "server"),
+          onLog: progress,
+        },
+        () => {
+          apiExitedEarly = true;
+        },
+      );
+      for (let i = 0; i < 60; i++) {
+        if (apiExitedEarly || this.stopping) return false;
+        if (await this.healthy(url)) return true;
+        await new Promise((r) => setTimeout(r, 500));
       }
-      await new Promise((r) => setTimeout(r, 500));
+      return false;
+    })();
+
+    const [webOk, apiOk] = await Promise.all([waitWeb, waitApi]);
+    if (!webOk || !apiOk) {
+      await this.stop();
+      if (!webOk) {
+        return { ok: false, error: webExitedEarly ? "本机 Web 界面异常退出" : "本机 Web 界面启动超时" };
+      }
+      return { ok: false, error: apiExitedEarly ? "内置服务端异常退出，请检查 ~/.memento/server-data/pg.log" : "内置服务端启动超时，请检查 ~/.memento/server-data/pg.log" };
     }
-    await this.stop();
-    return { ok: false, error: "内置服务端启动超时，请检查 ~/.memento/server-data/pg.log" };
+
+    this.ready = true;
+    progress("本机内置服务已就绪");
+    return { ok: true, url };
   }
 
   async stop(): Promise<{ ok: boolean; error?: string }> {
+    this.stopping = true;
+    this.ready = false;
+    this.clearRestartTimers();
     if (this.proc) {
       this.proc.kill();
       this.proc = null;
@@ -528,7 +776,7 @@ export class EmbeddedServer {
     const pgNative = this.pgNative ?? locateEmbeddedPgNative(this.opts.bundleDir);
     if (pgNative && existsSync(join(this.pgDataDir, "PG_VERSION"))) {
       const pgCtl = join(pgNative, "bin", PG_CTL_BIN);
-      await runFile(pgCtl, ["-D", this.pgDataDir, "-m", "fast", "-w", "stop"], buildPgExecEnv(pgNative)).catch(() => {});
+      await this.runCmd(pgCtl, ["-D", this.pgDataDir, "-m", "fast", "-w", "stop"], buildPgExecEnv(pgNative)).catch(() => {});
     }
     return { ok: true };
   }
@@ -558,12 +806,13 @@ export async function migrateServerData(opts: MigrationOptions): Promise<Migrati
     const zipBuf = Buffer.from(await expRes.arrayBuffer());
     if (!zipBuf.byteLength) return { ok: false, error: "导出的备份包为空" };
 
-    // Always keep a local backup before importing
+    // Always keep a local backup before importing, pruning old backups beyond the newest 5
     const backupDir = opts.backupDir ?? join(homedir(), ".memento", "server-data", "backups");
     mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const backupPath = join(backupDir, `migrate-${stamp}.zip`);
     writeFileSync(backupPath, zipBuf, { mode: 0o600 });
+    pruneOldBackups(backupDir, MAX_BACKUP_KEEP);
     log(`已保存本地备份（${(zipBuf.byteLength / 1024 / 1024).toFixed(2)} MB）：${backupPath}`);
 
     log(`正在向 ${toBase} 导入数据…`);

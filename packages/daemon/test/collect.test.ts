@@ -218,14 +218,14 @@ describe("files that just changed go first", () => {
   it("a big log from the backlog stops between slices for them, and goes on before the rest", async () => {
     // 10-30: a 150 MB log sent again from the start held a Windows collector's live sessions for hours
     let changed = "";
-    let internals: Internals | undefined;
+    const state: { internals?: Internals } = {};
     const { dir, sent, w } = await setup({
       reply: (_d, n) => {
-        if (n === 1) internals!.enqueue(changed, "claude_code", true);
+        if (n === 1) state.internals!.enqueue(changed, "claude_code", true);
         return { ok: true };
       },
     });
-    internals = w;
+    state.internals = w;
     const [big, other] = ["big", "other"].map((n) => join(dir, `${n}.jsonl`));
     changed = join(dir, "live.jsonl");
     const text = Array.from({ length: 12 }, (_, i) => line(`${i} ${"x".repeat(100_000)}`)).join(""); // three slices
@@ -272,15 +272,15 @@ describe("reconcile", () => {
   });
 
   it("leaves a log whose offset moved while it asked, and everything when the server can't tell", async () => {
-    let w2: Internals | undefined;
+    const state: { w2?: Internals } = {};
     let file = "";
     const { dir, watcher, w } = await setup({
       reconcile: (files) => {
-        w2!.offsets.set(file, 99); // an upload went in meanwhile
+        state.w2!.offsets.set(file, 99); // an upload went in meanwhile
         return files.map((f) => ({ tool: f.tool, relativePath: f.relativePath, expectedOffset: 0 }));
       },
     });
-    w2 = w;
+    state.w2 = w;
     file = join(dir, "s.jsonl");
     await writeFile(file, line("一"));
     w.offsets.set(file, 7);
@@ -317,9 +317,11 @@ describe("resyncFiles", () => {
 });
 
 describe("offsets.json", () => {
-  it("is written whole: nothing left half-written, and a .tmp a crash left is read", async () => {
+  it("is written whole: nothing left half-written, .tmp fallback works, and deleted files are pruned on load", async () => {
     const { home, dir, w } = await setup();
     const file = join(dir, "s.jsonl");
+    const ghost = join(dir, "deleted-long-ago.jsonl");
+    await writeFile(file, line("hello"));
     const path = join(home, ".memento", "offsets.json");
     w.offsets.set(file, 42);
     await Promise.all([w.flushOffsets(), w.saveOffsets(true), w.flushOffsets()]);
@@ -328,10 +330,25 @@ describe("offsets.json", () => {
 
     // Cut short by a crash while written in place (before v1.0.95), the whole copy still in .tmp
     await writeFile(path, '{"/x": 1');
-    await writeFile(`${path}.tmp`, JSON.stringify({ [file]: 77 }));
+    await writeFile(`${path}.tmp`, JSON.stringify({ [file]: 77, [ghost]: 999 }));
     w.offsets.clear();
     expect(await w.loadOffsets()).toBe(true);
     expect(w.offsets.get(file)).toBe(77);
+    expect(w.offsets.has(ghost)).toBe(false);
+  });
+
+  it("periodic scan skips unchanged already-synced files instead of re-queuing them every minute", async () => {
+    const { dir, watcher, w } = await setup();
+    const file = join(dir, "steady.jsonl");
+    const content = line("steady");
+    await writeFile(file, content);
+    await watcher.syncFile(file, "claude_code");
+    expect(w.offsets.get(file)).toBe(bytes(content));
+    const scanFn = (watcher as unknown as { scan: (d: string, t: string) => Promise<void> }).scan.bind(watcher);
+    await scanFn(dir, "claude_code");
+    expect(w.queue).toHaveLength(0);
+    expect(w.urgent).toHaveLength(0);
+    await watcher.dispose();
   });
 
   it("missing, says so (the logs then get reconciled before going up again)", async () => {

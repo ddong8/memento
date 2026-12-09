@@ -1,4 +1,4 @@
-import { stripTransientStatusPrefix } from "@/components/viewers/MarkdownViewer";
+import { stripTransientStatusPrefix } from "@/lib/text-utils";
 import { ToolCallItem } from "@/components/ExecutionCard";
 
 /** A tool call as older turns and other agents stored it: binary/command sometimes on the call or a nested call. */

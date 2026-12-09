@@ -157,6 +157,8 @@ export function detectTechStack(root: string): TechStack {
       if (depKeys.has("@tauri-apps/api") || depKeys.has("@tauri-apps/cli")) frameworks.push("Tauri");
       if (depKeys.has("vite")) frameworks.push("Vite");
       if (depKeys.has("tailwindcss")) frameworks.push("TailwindCSS");
+      if (depKeys.has("hono")) frameworks.push("Hono");
+      if (depKeys.has("drizzle-orm")) frameworks.push("Drizzle ORM");
       if (depKeys.has("express")) frameworks.push("Express");
       if (depKeys.has("fastify")) frameworks.push("Fastify");
       if (depKeys.has("socket.io") || depKeys.has("socket.io-client")) frameworks.push("Socket.IO");
@@ -811,21 +813,47 @@ export function scanApiRoutes(root: string): ApiRoute[] {
   }
 
   // 3. Node/TS Express, Fastify, Hono & NestJS Controllers
-  for (const tsFile of uniqPaths([
-    ...iterRepoFiles(root, "**/*.controller.ts", 30),
-    ...iterRepoFiles(root, "**/routes/**/*.[tj]s", 30),
-    ...iterRepoFiles(root, "server/src/**/*.[tj]s", 20),
+  const tsMountedPrefixes = new Map<string, string>();
+  for (const appCand of uniqPaths([
+    ...iterRepoFiles(root, "**/src/app.ts", 20),
+    ...iterRepoFiles(root, "**/src/server.ts", 20),
+    ...iterRepoFiles(root, "**/src/index.ts", 20),
   ])) {
+    const appTxt = readCode(appCand, 120_000);
+    if (!appTxt.includes(".route(")) continue;
+    for (const rm of reFinditer(R`\b(?:app|router|server)\s*\.\s*route\(\s*["\']([^"\']+)["\']\s*,\s*([a-zA-Z0-9_]+)\s*\)`, appTxt)) {
+      const pfx = rm.g(1);
+      const rvar = rm.g(2);
+      if (rvar && pfx && !tsMountedPrefixes.has(rvar)) tsMountedPrefixes.set(rvar, pfx);
+    }
+  }
+
+  for (const tsFile of uniqPaths([
+    ...iterRepoFiles(root, "**/*.controller.ts", 40),
+    ...iterRepoFiles(root, "packages/server/src/routes/**/*.ts", 120),
+    ...iterRepoFiles(root, "**/routes/**/*.[tj]s", 120),
+    ...iterRepoFiles(root, "server/src/**/*.[tj]s", 40),
+  ])) {
+    const fn = pname(tsFile);
+    if (fn.includes(".test.") || fn.includes(".spec.")) continue;
     const content = readCode(tsFile);
     const endpoints: string[] = [];
     const ctrlM = reSearch(R`@Controller\(\s*["\']?([^"\')\s]*)["\']?\s*\)`, content);
-    const prefix = ctrlM && ctrlM.g(1) ? "/" + pyStrip(ctrlM.g(1), "/") : `/${replaceAll(pstem(tsFile), ".controller", "")}`;
+    let prefix = ctrlM && ctrlM.g(1) ? "/" + pyStrip(ctrlM.g(1), "/") : `/${replaceAll(pstem(tsFile), ".controller", "")}`;
     for (const nm of reFinditer(R`@(Get|Post|Put|Delete|Patch)\(\s*["\']?([^"\')\s]*)["\']?\s*\)`, content)) {
       endpoints.push(`\`${nm.g(1).toUpperCase()} ${joinRoute(prefix, nm.g(2))}\``);
     }
-    for (const exm of reFinditer(R`\b(?:app|router|server)\.(get|post|put|delete|patch)\(\s*["\']([^"\']+)["\']`, content)) {
-      endpoints.push(`\`${exm.g(1).toUpperCase()} ${exm.g(2)}\``);
+    let firstMountedPrefix = "";
+    for (const exm of reFinditer(R`\b([a-zA-Z0-9_]*Routes|routes|app|router|server)\.(get|post|put|delete|patch)\(\s*["\']([^"\']*)["\']`, content)) {
+      const objName = exm.g(1);
+      const method = exm.g(2).toUpperCase();
+      const subPath = exm.g(3);
+      const mounted = tsMountedPrefixes.get(objName);
+      if (mounted && !firstMountedPrefix) firstMountedPrefix = mounted;
+      const fullPath = mounted ? joinRoute(mounted, subPath) : subPath ? subPath : prefix;
+      endpoints.push(`\`${method} ${fullPath}\``);
     }
+    if (firstMountedPrefix) prefix = firstMountedPrefix;
     if (endpoints.length) routes.push(route(pstem(tsFile), pname(tsFile), prefix, endpoints));
   }
 
@@ -864,10 +892,14 @@ export function scanApiRoutes(root: string): ApiRoute[] {
     if (endpoints.length) routes.push(route(pstem(rsFile), pname(rsFile), `ipc://${pstem(rsFile)}`, endpoints));
   }
 
-  for (const elFile of [...iterRepoFiles(root, "**/main.ts", 15), ...iterRepoFiles(root, "**/ipc*.ts", 15)]) {
+  for (const elFile of uniqPaths([...iterRepoFiles(root, "**/main.ts", 20), ...iterRepoFiles(root, "**/ipc*.ts", 20)])) {
     const content = readCode(elFile);
     if (!content.includes("ipcMain.handle")) continue;
-    const endpoints = Array.from(reFinditer(R`ipcMain\.handle\(\s*["\']([^"\']+)["\']`, content), (im) => `\`IPC ${im.g(1)}\``);
+    const rawEndpoints = [
+      ...Array.from(reFinditer(R`ipcMain\.handle\(\s*["\']([^"\']+)["\']`, content), (im) => `\`IPC ${im.g(1)}\``),
+      ...Array.from(reFinditer(R`(?<![.\w])handle\(\s*["\']([a-zA-Z0-9_:-]+)["\']\s*,`, content), (im) => `\`IPC ${im.g(1)}\``),
+    ];
+    const endpoints = uniq(rawEndpoints);
     if (endpoints.length) routes.push(route(pstem(elFile), pname(elFile), "ipc://electron", endpoints));
   }
 
@@ -888,7 +920,8 @@ export function scanDataModels(root: string): DataModels {
   const relations: string[] = [];
   const uniqueConstraints: string[] = [];
   const addModel = (name: string) => {
-    if (name && !models.includes(name)) models.push(name);
+    const normalized = pyStrip(name).replace(/^public\./i, "");
+    if (normalized && !models.includes(normalized)) models.push(normalized);
   };
   const addRel = (r: string) => {
     if (r && !relations.includes(r)) relations.push(r);
@@ -1199,12 +1232,18 @@ export function scanServicesAndSchedules(root: string): { services: ServiceInfo[
 
   // 1. Core service / domain modules across any directory layout
   const svcFiles: string[] = [];
-  for (const sdir of [pjoin(root, "server", "server", "services"), pjoin(root, "src", "services"), pjoin(root, "services"), pjoin(root, "app", "services")]) {
+  for (const sdir of [
+    pjoin(root, "packages", "server", "src", "services"),
+    pjoin(root, "server", "server", "services"),
+    pjoin(root, "src", "services"),
+    pjoin(root, "services"),
+    pjoin(root, "app", "services"),
+  ]) {
     if (isDir(sdir)) {
       svcFiles.push(...sortedPaths(pglob(sdir, "*.py")), ...sortedPaths(pglob(sdir, "*.ts")), ...sortedPaths(pglob(sdir, "*.go")));
     }
   }
-  for (const cand of [...iterRepoFiles(root, "**/services/*.[ptg]*", 40), ...iterRepoFiles(root, "**/*service*.[ptg]*", 30)]) {
+  for (const cand of [...iterRepoFiles(root, "**/services/*.[ptg]*", 120), ...iterRepoFiles(root, "**/*service*.[ptg]*", 80)]) {
     if (!pathIn(svcFiles, cand)) svcFiles.push(cand);
   }
 
@@ -1266,7 +1305,7 @@ export function scanServicesAndSchedules(root: string): { services: ServiceInfo[
     }
   }
 
-  return { services: services.slice(0, 35), schedules: schedules.slice(0, 25) };
+  return { services: services.slice(0, 100), schedules: schedules.slice(0, 25) };
 }
 
 // ---------------------------------------------------------------- protocols
@@ -1279,18 +1318,37 @@ export interface McpTool {
 /** MCP tools (TS & Python FastMCP), WebSocket events, gRPC Protobuf services, and GraphQL operations. */
 export function scanMcpAndWsProtocols(root: string): { mcp_tools: McpTool[]; ws_events: string[]; rpc_contracts: string[] } {
   const mcpTools: McpTool[] = [];
+  const seenTools = new Set<string>();
   const wsEvents: string[] = [];
   const rpcContracts: string[] = [];
 
-  for (const mf of iterRepoFiles(root, "**/*.[tp][sy]", 60)) {
+  const protoFiles = uniqPaths([
+    ...iterRepoFiles(root, "packages/mcp/src/**/*.ts", 40),
+    ...iterRepoFiles(root, "**/*mcp*.[tp][sy]", 40),
+    ...iterRepoFiles(root, "**/ws*.[tp][sy]", 40),
+    ...iterRepoFiles(root, "**/*ws*.[tp][sy]", 40),
+    ...iterRepoFiles(root, "**/*.[tp][sy]", 150),
+  ]);
+
+  for (const mf of protoFiles) {
+    const fn = pname(mf);
+    if (fn.includes(".test.") || fn.includes(".spec.")) continue;
     const content = readCode(mf);
     try {
       if (content.includes("registerTool") || content.includes("@mcp.tool")) {
         for (const tm of reFinditer(R`registerTool\(\s*["\']([a-zA-Z0-9_-]+)["\']\s*,\s*\{[\s\S]*?description:\s*\n?\s*["\']([^"\']+)["\']`, content)) {
-          mcpTools.push({ name: tm.g(1), description: pySlice(pyStrip(tm.g(2)), 0, 100) });
+          const name = tm.g(1);
+          if (!seenTools.has(name)) {
+            seenTools.add(name);
+            mcpTools.push({ name, description: pySlice(pyStrip(tm.g(2)), 0, 100) });
+          }
         }
         for (const pm of reFinditer(R`@mcp\.tool\([^)]*\)\s*(?:async\s+)?def\s+([a-zA-Z0-9_]+)\s*\([^)]*\)\s*(?:->[^:]+)?:\s*(?:"""([^"]+)""")?`, content)) {
-          mcpTools.push({ name: pm.g(1), description: pySlice(firstLine(pyStrip(pm.group(2) || "Python MCP tool")), 0, 100) });
+          const name = pm.g(1);
+          if (!seenTools.has(name)) {
+            seenTools.add(name);
+            mcpTools.push({ name, description: pySlice(firstLine(pyStrip(pm.group(2) || "Python MCP tool")), 0, 100) });
+          }
         }
       }
       if (content.includes("WebSocket") || pstem(mf).toLowerCase().includes("ws") || content.includes("socket.on(") || content.includes("@sio.on(")) {
@@ -1342,7 +1400,7 @@ export function scanMcpAndWsProtocols(root: string): { mcp_tools: McpTool[]; ws_
     }
   }
 
-  return { mcp_tools: mcpTools.slice(0, 25), ws_events: wsEvents.slice(0, 25), rpc_contracts: rpcContracts.slice(0, 20) };
+  return { mcp_tools: mcpTools.slice(0, 50), ws_events: wsEvents.slice(0, 25), rpc_contracts: rpcContracts.slice(0, 20) };
 }
 
 // ---------------------------------------------------------------- CI/CD
@@ -1447,10 +1505,11 @@ export function scanHotspotsAndTests(root: string): { hotspots: Hotspot[]; test_
 
   const testSuites: TestSuite[] = [];
   const allTestFiles = [
-    ...iterRepoFiles(root, "**/test_*.py", 150),
-    ...iterRepoFiles(root, "**/*_test.py", 100),
-    ...iterRepoFiles(root, "**/*.test.[tj]s*", 150),
-    ...iterRepoFiles(root, "**/*.spec.[tj]s*", 100),
+    ...iterRepoFiles(root, "**/test_*.py", 200),
+    ...iterRepoFiles(root, "**/*_test.py", 150),
+    ...iterRepoFiles(root, "**/*.test.[tj]s*", 500),
+    ...iterRepoFiles(root, "**/*.test.mts", 150),
+    ...iterRepoFiles(root, "**/*.spec.[tj]s*", 150),
     ...iterRepoFiles(root, "**/*_test.go", 100),
     ...iterRepoFiles(root, "**/*Test.java", 100),
     ...iterRepoFiles(root, "**/*Test.kt", 100),
@@ -1464,7 +1523,7 @@ export function scanHotspotsAndTests(root: string): { hotspots: Hotspot[]; test_
   }
 
   const ranked = Array.from(grouped).sort((a, b) => b[1].length - a[1].length || cmpStr(a[0], b[0]));
-  for (const [relDir, tfiles] of ranked.slice(0, 10)) {
+  for (const [relDir, tfiles] of ranked.slice(0, 15)) {
     const sfiles = sortedStr(uniq(tfiles));
     const runner = sfiles.some((n) => n.endsWith(".py"))
       ? "pytest"
@@ -1472,7 +1531,9 @@ export function scanHotspotsAndTests(root: string): { hotspots: Hotspot[]; test_
         ? "go test"
         : sfiles.some((n) => endsWithAny(n, [".java", ".kt"]))
           ? "JUnit"
-          : "vitest / jest";
+          : sfiles.some((n) => n.endsWith(".mts"))
+            ? "node --test"
+            : "vitest / jest";
     testSuites.push({
       suite: `${relDir} (${runner})`,
       dir: relDir,
@@ -1882,22 +1943,22 @@ function manifestScripts(pdata: PyValue): PyValue {
 export function detectVerificationCommands(root: string): string[] {
   const commands: string[] = [];
 
-  // 1. Specialized detection for Memento Monorepo
-  if (isDir(pjoin(root, "packages", "daemon")) && isDir(pjoin(root, "server", "server"))) {
+  // 1. Specialized detection for Memento TS Monorepo
+  if (isDir(pjoin(root, "packages", "daemon")) && isDir(pjoin(root, "packages", "server"))) {
     commands.push(
-      "# Backend Tests (Python)",
-      "cd server && uv run pytest -W error::RuntimeWarning",
+      "# Server Typecheck, Lint & Tests (Hono + Drizzle)",
+      "npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server",
       "",
-      "# Backend Lint",
-      "uvx ruff check --isolated --select F server/server",
+      "# Frontend Typecheck, Lint & Tests (Next.js)",
+      "npm run typecheck -w web && npm run lint -w web && npm test -w web",
       "",
-      "# Frontend Tests & Typecheck (Next.js)",
-      "cd apps/web && npx tsc --noEmit && npm test",
+      "# Daemon Typecheck, Lint & Tests",
+      "npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon",
       "",
-      "# Daemon Tests",
-      "cd packages/daemon && npm test",
+      "# MCP Server Typecheck, Lint & Tests",
+      "npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp",
       "",
-      "# Desktop Tests & Typecheck (Electron)",
+      "# Desktop Typecheck & Tests (Electron)",
       "npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test",
     );
     return commands;

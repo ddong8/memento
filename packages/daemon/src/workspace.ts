@@ -720,7 +720,7 @@ export async function prepareMirror(
 
 /** Git hooks of the clone: commits and pushes are made on the source (memento-source commit). */
 const REFUSE_HOOK = `#!/bin/sh
-echo "memento：这台设备只改代码，提交和推送在代码所在的设备上做：memento-source commit -m \"说明\"（要推送加 --push）。" >&2
+echo "memento：这台设备只改代码，提交和推送在代码所在的设备上做：memento-source commit -m \\"说明\\"（要推送加 --push）。" >&2
 exit 1
 `;
 

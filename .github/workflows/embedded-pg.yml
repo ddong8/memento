@@ -22,6 +22,7 @@ jobs:
   build:
     name: pgvector · ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -32,11 +33,12 @@ jobs:
           - { platform: linux-arm64, os: ubuntu-24.04-arm }
           - { platform: win32-x64, os: windows-2022 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Build (macOS / Linux)
         if: runner.os != 'Windows'
@@ -66,7 +68,7 @@ jobs:
           npm i --no-audit --no-fund "embedded-postgres@${EMBEDDED_PG}"
           node "$GITHUB_WORKSPACE/packages/server/embedded/verify.mjs" "$GITHUB_WORKSPACE/packages/server/embedded/out/${{ matrix.platform }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: pgvector-${{ matrix.platform }}
           path: packages/server/embedded/out/${{ matrix.platform }}

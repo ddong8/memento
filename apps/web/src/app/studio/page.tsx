@@ -315,26 +315,49 @@ function StudioInner() {
     void bootstrap();
   }, [bootstrap]);
 
-  // 算力处于连接/启动/运行/关机中时自动轮询最新状态
+  // 算力处于连接/启动/运行/关机中时自动轮询最新状态（隐藏标签页暂停 + 在途互斥锁）
+  const computeStatus = compute?.status;
   useEffect(() => {
-    if (!compute || compute.status === "offline" || compute.status === "error") return;
-    const timer = setInterval(async () => {
+    if (!computeStatus || computeStatus === "offline" || computeStatus === "error") return;
+    let cancelled = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      inFlight = true;
       try {
         const res = await studioApi.computeStatus();
-        setCompute(res.compute);
-      } catch {}
-    }, 3500);
-    return () => clearInterval(timer);
-    // Polls while the compute is up; restarts only when its status changes, not on every status object
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compute?.status]);
+        if (!cancelled) setCompute(res.compute);
+      } catch {} finally {
+        inFlight = false;
+      }
+    };
+    const timer = setInterval(() => void poll(), 3500);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [computeStatus]);
 
-  // Poll render task if active
+  // Poll render task if active (keyed only by task id + status so status refreshes never recreate the interval)
+  const renderTaskId = renderTask?.id;
+  const renderTaskStatus = renderTask?.status;
   useEffect(() => {
-    if (!renderTask || !["queued", "running"].includes(renderTask.status)) return;
-    const timer = setInterval(async () => {
+    if (!renderTaskId || !renderTaskStatus || !["queued", "running"].includes(renderTaskStatus)) return;
+    let cancelled = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      inFlight = true;
       try {
-        const res = await studioApi.getTask(renderTask.id);
+        const res = await studioApi.getTask(renderTaskId);
+        if (cancelled) return;
         setRenderTask(res.task);
         if (res.task.status === "succeeded" || res.task.status === "done") {
           setRenderVersionOverride(res.task.id || String(Date.now()));
@@ -343,26 +366,44 @@ function StudioInner() {
         } else if (res.task.status === "failed") {
           notify(false, `渲染失败：${res.task.error || "请查看任务日志"}`);
         }
-      } catch {}
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [renderTask, selectedEpisodeId, loadEpisode, notify]);
+      } catch {} finally {
+        inFlight = false;
+      }
+    };
+    const timer = setInterval(() => void poll(), 3000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [renderTaskId, renderTaskStatus, selectedEpisodeId, loadEpisode, notify]);
 
-  // Poll batch job if running
+  // Poll batch job if running (pauses when tab is hidden + in-flight mutex)
+  const batchRunning = Boolean(batchState?.running);
   useEffect(() => {
-    if (!selectedEpisodeId || !batchState?.running) return;
-    const timer = setInterval(async () => {
+    if (!selectedEpisodeId || !batchRunning) return;
+    let cancelled = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      inFlight = true;
       try {
         const res = await studioApi.batchStatus(selectedEpisodeId);
+        if (cancelled) return;
         setBatchState(res.batch);
         if (!res.batch.running) {
           await loadEpisode(selectedEpisodeId);
           const modeLabel =
-          res.batch.mode === "upscale"
-            ? "全集 SeedVR2 1080P 超分"
-            : res.batch.mode === "animate"
-            ? "全集 MiniMax-H3 原生音画转动态"
-            : "全集批量生图";
+            res.batch.mode === "upscale"
+              ? "全集 SeedVR2 1080P 超分"
+              : res.batch.mode === "animate"
+              ? "全集 MiniMax-H3 原生音画转动态"
+              : "全集批量生图";
           notify(
             res.batch.failed === 0,
             `${modeLabel}已完成：成功 ${res.batch.succeeded}/${res.batch.total}${
@@ -370,10 +411,21 @@ function StudioInner() {
             }`
           );
         }
-      } catch {}
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [selectedEpisodeId, batchState?.running, loadEpisode, notify]);
+      } catch {} finally {
+        inFlight = false;
+      }
+    };
+    const timer = setInterval(() => void poll(), 2500);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [selectedEpisodeId, batchRunning, loadEpisode, notify]);
 
   const handleCreateProject = async () => {
     if (!newProjName.trim()) return;

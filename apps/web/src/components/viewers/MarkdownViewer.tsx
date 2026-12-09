@@ -8,17 +8,21 @@ import { Children, cloneElement, isValidElement, memo, useEffect, useMemo, useRe
 import { MermaidBlock } from "./MermaidBlock";
 import { Icon } from "@/components/aurora/Icon";
 import {
-  detectMediaType,
   VideoPlayer,
   AudioPlayer,
   ImagePreview,
+} from "./MediaPreview";
+import {
+  detectMediaType,
   getFilenameFromUrl,
   isLocalFilePath,
   resolveInternalAppLink,
   resolveMediaUrl,
   resolveRelativeLink,
   safeDecodePath,
-} from "./MediaPreview";
+} from "./media-utils";
+import { stripTransientStatusPrefix } from "@/lib/text-utils";
+export { stripTransientStatusPrefix };
 import { useMediaInspector, useMediaInspectorActions } from "./MediaInspectorContext";
 import { triggerHapticFeedback } from "@/lib/native-notify";
 import { checkForNewBuildNow } from "@/lib/build-update";
@@ -237,41 +241,7 @@ function extractPlainText(children: unknown): string {
   return "";
 }
 
-/**
- * 彻底过滤并剥离回复正文首尾夹带的瞬态执行进度与保活心跳提示（如后台任务启动/终止、模型思考用时等），
- * 当且仅当剥离后存在真正的回答正文时，予以干净纯化；若纯粹为等待中的单条心跳则予以保留。
- */
-export function stripTransientStatusPrefix(text: string): string {
-  if (!text) return "";
-  let content = text;
-
-  if (content.includes("<think>")) {
-    content = content.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").trim();
-  }
-
-  const leadingStatusRegex =
-    /^(?:(?:⚡|⏳|✅|⏹\uFE0F?|❌|🈳)\s*\[(?:后台任务|模型思考|等待用户|工具|任务在后台)[^\]]*\]|\[(?:STATUS_STILL_RUNNING|Checking|Verifying|Deploying|Building|Starting|Testing)[^\]]*\])\s*/u;
-
-  let cleaned = content.trim();
-  while (true) {
-    const m = cleaned.match(leadingStatusRegex);
-    if (m) {
-      cleaned = cleaned.slice(m[0].length).trimStart();
-    } else {
-      break;
-    }
-  }
-
-  if (cleaned.length > 0) {
-    // 同时也剥离尾部因保护中断可能追加的纯心跳/STATUS_STILL_RUNNING
-    cleaned = cleaned.replace(
-      /\s*(?:\[STATUS_STILL_RUNNING:[^\]]*\]|(?:⚡|⏳|✅|⏹\uFE0F?|❌|🈳)\s*\[(?:后台任务|模型思考|等待用户|任务在后台)[^\]]*\])\s*$/u,
-      ""
-    );
-    return cleaned.trim();
-  }
-  return content.trim();
-}
+// stripTransientStatusPrefix extracted to @/lib/text-utils (re-exported above)
 
 function normalizePlainMarkdownProse(text: string): string {
   // 0. 去除代码块/公式外的 Markdown 加粗符号 **（保留代码块与公式内部语法与标点）
@@ -840,16 +810,12 @@ const MarkdownViewer = memo(function MarkdownViewer({
                   href={internalAppPath}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                    const nav = window as unknown as {
-                      __memento_navigate?: (url: string) => void;
-                      __memento_client_push?: (path: string) => void;
-                    };
-                    if (typeof nav.__memento_navigate === "function") {
+                    if (typeof window.__memento_navigate === "function") {
                       e.preventDefault();
-                      nav.__memento_navigate(internalAppPath);
-                    } else if (typeof nav.__memento_client_push === "function") {
+                      window.__memento_navigate(internalAppPath);
+                    } else if (typeof window.__memento_client_push === "function") {
                       e.preventDefault();
-                      nav.__memento_client_push(internalAppPath);
+                      window.__memento_client_push(internalAppPath);
                     }
                   }}
                   className="text-[var(--aurora-accent)] hover:underline underline-offset-2 break-all font-medium transition-colors"

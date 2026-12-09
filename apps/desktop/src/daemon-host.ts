@@ -1,7 +1,8 @@
 import { app, utilityProcess, type UtilityProcess } from "electron";
 import { EventEmitter } from "node:events";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
-import { join, sep } from "node:path";
+import { readFileSync, rmSync, statSync } from "node:fs";
+import { appendFile, mkdir, rename, stat } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 
 import { isProcessAlive, localApiFile, mementoDir, pidFile, readLocalApiInfo, runningCollectorPid, type LocalApiInfo } from "@memento/daemon";
 
@@ -10,6 +11,8 @@ export const daemonLogFile = () => join(mementoDir(), "logs", "desktop-daemon.lo
 const LOG_FILE_MAX = 2 * 1024 * 1024;
 /** A collector writes its loopback-API file right after the pid file; a pid file this old without one is stale. */
 const STALE_PID_AFTER_MS = 60_000;
+const DEFAULT_EXTERNAL_STOP_TIMEOUT_MS = 8_000;
+const DEFAULT_SSE_RECONNECT_BASE_MS = 500;
 
 const sameServer = (a: string | undefined, b: string | undefined) => {
   const norm = (u: string | undefined) => (u ?? "").trim().replace(/\/+$/, "").replace("://localhost", "://127.0.0.1");
@@ -17,6 +20,11 @@ const sameServer = (a: string | undefined, b: string | undefined) => {
 };
 
 export type DaemonMode = "starting" | "running" | "external" | "stopped" | "no-token" | "crashed";
+
+export interface DaemonHostOptions {
+  externalStopTimeoutMs?: number;
+  sseReconnectBaseMs?: number;
+}
 
 /**
  * Runs the daemon in a utility process and talks to it over its loopback API.
@@ -30,8 +38,27 @@ export class DaemonHost extends EventEmitter {
   private events: AbortController | undefined;
   private ensuring = false;
   private startingPromise: Promise<void> | null = null;
+  private restartTimer: NodeJS.Timeout | null = null;
+  private lastExpectedServerUrl: string | undefined;
+  private subscribeGeneration = 0;
+  private subscriptionLoopActive = false;
+  private subscribedTargetPid: number | undefined;
+  private pendingLogLines: string[] = [];
+  private logFlushTimer: NodeJS.Timeout | null = null;
+  private logFlushChain: Promise<void> = Promise.resolve();
+  private ensuredLogDir: string | null = null;
+  private logWritesSinceRotateCheck = 0;
+  private readonly externalStopTimeoutMs: number;
+  private readonly sseReconnectBaseMs: number;
+
   mode: DaemonMode = "stopped";
   private readonly logs: string[] = [];
+
+  constructor(opts: DaemonHostOptions = {}) {
+    super();
+    this.externalStopTimeoutMs = opts.externalStopTimeoutMs ?? DEFAULT_EXTERNAL_STOP_TIMEOUT_MS;
+    this.sseReconnectBaseMs = opts.sseReconnectBaseMs ?? DEFAULT_SSE_RECONNECT_BASE_MS;
+  }
 
   private setMode(mode: DaemonMode): void {
     this.mode = mode;
@@ -48,18 +75,58 @@ export class DaemonHost extends EventEmitter {
     this.logs.push(line);
     if (this.logs.length > 300) this.logs.shift();
     this.emit("log", line);
-    try {
-      const file = daemonLogFile();
-      mkdirSync(join(mementoDir(), "logs"), { recursive: true });
-      try {
-        if (statSync(file).size > LOG_FILE_MAX) renameSync(file, `${file}.1`);
-      } catch {
-        /* no file yet */
-      }
-      appendFileSync(file, `${new Date().toISOString()} ${line}\n`);
-    } catch {
-      /* logging must never break the daemon */
+    this.pendingLogLines.push(`${new Date().toISOString()} ${line}\n`);
+    if (this.pendingLogLines.length > 1000) {
+      this.pendingLogLines.splice(0, this.pendingLogLines.length - 1000);
     }
+    this.scheduleLogFlush();
+  }
+
+  private scheduleLogFlush(): void {
+    if (this.logFlushTimer) return;
+    this.logFlushTimer = setTimeout(() => {
+      this.logFlushTimer = null;
+      void this.flushLogs();
+    }, 25);
+    this.logFlushTimer.unref?.();
+  }
+
+  /** Flush buffered daemon logs asynchronously to disk without blocking the main event loop. */
+  flushLogs(): Promise<void> {
+    if (this.logFlushTimer) {
+      clearTimeout(this.logFlushTimer);
+      this.logFlushTimer = null;
+    }
+    const batch = this.pendingLogLines.splice(0, this.pendingLogLines.length);
+    if (batch.length === 0) return this.logFlushChain;
+    const payload = batch.join("");
+    const file = daemonLogFile();
+    const dir = dirname(file);
+
+    this.logFlushChain = this.logFlushChain
+      .then(async () => {
+        if (this.ensuredLogDir !== dir) {
+          await mkdir(dir, { recursive: true });
+          this.ensuredLogDir = dir;
+        }
+        this.logWritesSinceRotateCheck += batch.length;
+        if (this.logWritesSinceRotateCheck >= 20) {
+          this.logWritesSinceRotateCheck = 0;
+          try {
+            const st = await stat(file);
+            if (st.size > LOG_FILE_MAX) {
+              await rename(file, `${file}.1`);
+            }
+          } catch {
+            /* no file yet */
+          }
+        }
+        await appendFile(file, payload);
+      })
+      .catch(() => {
+        /* logging must never break the daemon */
+      });
+    return this.logFlushChain;
   }
 
   get recentLogs(): readonly string[] {
@@ -86,10 +153,21 @@ export class DaemonHost extends EventEmitter {
     return { MEMENTO_MCP_COMMAND: exe, MEMENTO_MCP_ENTRY: this.unpacked(join(__dirname, "mcp.mjs")) };
   }
 
+  private clearRestartTimer(): void {
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+  }
+
   async start(expectedServerUrl?: string): Promise<void> {
+    if (expectedServerUrl !== undefined) {
+      this.lastExpectedServerUrl = expectedServerUrl;
+    }
+    this.clearRestartTimer();
     if (this.mode === "starting" || this.child) return;
     if (this.startingPromise) return this.startingPromise;
-    this.startingPromise = this.doStart(expectedServerUrl).finally(() => {
+    this.startingPromise = this.doStart(expectedServerUrl ?? this.lastExpectedServerUrl).finally(() => {
       this.startingPromise = null;
     });
     return this.startingPromise;
@@ -98,46 +176,50 @@ export class DaemonHost extends EventEmitter {
   private async doStart(expectedServerUrl?: string): Promise<void> {
     if (this.mode === "starting" || this.child) return;
     this.stopping = false;
-    const other = await runningCollectorPid();
-    if (other) {
-      const info = await readLocalApiInfo();
-      if (info && info.pid === other) {
-        if (expectedServerUrl) {
-          let status = await this.fetchStatus(info);
-          if (!status) {
-            await new Promise((r) => setTimeout(r, 600));
-            status = await this.fetchStatus(info);
+    try {
+      const other = await runningCollectorPid();
+      if (other) {
+        const info = await readLocalApiInfo();
+        if (info && info.pid === other) {
+          if (expectedServerUrl) {
+            let status = await this.fetchStatus(info);
+            if (!status) {
+              await new Promise((r) => setTimeout(r, 600));
+              status = await this.fetchStatus(info);
+            }
+            if (!status) {
+              this.log(`Existing daemon (pid ${other}) local API is unresponsive: replacing it`);
+              await this.stopExternal(other);
+              this.spawn();
+              return;
+            }
+            if (status.serverUrl && !sameServer(status.serverUrl, expectedServerUrl)) {
+              this.log(`Existing daemon (pid ${other}) talks to ${status.serverUrl}, expected ${expectedServerUrl}: replacing it`);
+              await this.stopExternal(other);
+              this.spawn();
+              return;
+            }
           }
-          if (!status) {
-            this.log(`Existing daemon (pid ${other}) local API is unresponsive: replacing it`);
-            await this.stopExternal(other);
-            this.spawn();
-            return;
-          }
-          if (status.serverUrl && !sameServer(status.serverUrl, expectedServerUrl)) {
-            this.log(`Existing daemon (pid ${other}) talks to ${status.serverUrl}, expected ${expectedServerUrl}: replacing it`);
-            await this.stopExternal(other);
-            this.spawn();
-            return;
-          }
+          this.setMode("external");
+          this.log(`Using the daemon already running (pid ${other})`);
+          this.ensureSubscribed(other, undefined);
+          return;
         }
-        this.setMode("external");
-        this.log(`Using the daemon already running (pid ${other})`);
-        void this.subscribe(other);
-        return;
+        // A pid file left by a daemon that was killed (no exit hook ran), whose pid Windows has since handed to
+        // another process: it would keep this device offline for good ("not starting a second one").
+        if (this.stalePidFile(other)) {
+          this.log(`Removing a stale collector.pid (pid ${other} is not a Memento daemon)`);
+          rmSync(pidFile(), { force: true });
+        } else {
+          this.setMode("external");
+          this.log(`Another Memento collector is running (pid ${other}); not starting a second one`);
+          return;
+        }
       }
-      // A pid file left by a daemon that was killed (no exit hook ran), whose pid Windows has since handed to
-      // another process: it would keep this device offline for good ("not starting a second one").
-      if (this.stalePidFile(other)) {
-        this.log(`Removing a stale collector.pid (pid ${other} is not a Memento daemon)`);
-        rmSync(pidFile(), { force: true });
-      } else {
-        this.setMode("external");
-        this.log(`Another Memento collector is running (pid ${other}); not starting a second one`);
-        return;
-      }
+      this.spawn();
+    } finally {
+      await this.flushLogs();
     }
-    this.spawn();
   }
 
   private async fetchStatus(info: LocalApiInfo): Promise<{ serverUrl?: string; running?: boolean } | null> {
@@ -161,7 +243,22 @@ export class DaemonHost extends EventEmitter {
     } catch {
       /* gone already */
     }
-    for (let i = 0; i < 40 && isProcessAlive(pid); i++) await new Promise((r) => setTimeout(r, 200));
+    const deadline = Date.now() + this.externalStopTimeoutMs;
+    while (isProcessAlive(pid) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (isProcessAlive(pid)) {
+      this.log(`External daemon (pid ${pid}) did not exit within ${Math.round(this.externalStopTimeoutMs / 1000)}s: sending SIGKILL`);
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* gone already */
+      }
+      const killDeadline = Date.now() + 2_000;
+      while (isProcessAlive(pid) && Date.now() < killDeadline) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
     try {
       if (readFileSync(pidFile(), "utf8").trim() === String(pid)) rmSync(pidFile(), { force: true });
     } catch {
@@ -173,14 +270,16 @@ export class DaemonHost extends EventEmitter {
 
   /** Stops whichever daemon is running (our utility process or an attached external collector). */
   async stopAll(): Promise<void> {
+    this.clearRestartTimer();
     if (this.child) {
       await this.stop();
       return;
     }
     this.stopping = true;
-    this.events?.abort();
+    this.stopSubscriptionLoop();
     await this.stopExternal();
     this.setMode("stopped");
+    await this.flushLogs();
   }
 
   /** The pid file is older than a minute and no loopback API belongs to that pid. */
@@ -201,6 +300,7 @@ export class DaemonHost extends EventEmitter {
   async ensure(serverUrl: string): Promise<void> {
     if (this.ensuring || this.mode === "crashed") return;
     this.ensuring = true;
+    this.lastExpectedServerUrl = serverUrl;
     try {
       if (this.mode === "stopped" || this.mode === "no-token") {
         this.log(`Signed in but the daemon is ${this.mode}: starting it`);
@@ -224,7 +324,8 @@ export class DaemonHost extends EventEmitter {
       }
       if (this.mode === "starting") {
         this.setMode("running");
-        void this.subscribe(this.child?.pid);
+        // Avoid racing with an active subscribeWithRetry loop for the same child.
+        this.ensureSubscribed(this.child?.pid, this.child);
       }
       if (status.serverUrl && !sameServer(status.serverUrl, serverUrl)) {
         this.log(`The daemon still talks to ${status.serverUrl}, the app is on ${serverUrl}: restarting it`);
@@ -271,12 +372,14 @@ export class DaemonHost extends EventEmitter {
     pipe(child.stderr);
     child.on("spawn", () => {
       // Retry connecting to the child's loopback event stream until its daemon.json is ready
-      // (a single fixed 1.5s attempt silently gave up whenever standalone boot loaded the CPU).
-      void this.subscribeWithRetry(child);
+      // and keep reconnecting if the SSE stream drops transiently.
+      this.ensureSubscribed(child.pid, child);
     });
     child.on("exit", (code) => {
-      this.child = undefined;
-      this.events?.abort();
+      if (this.child === child) {
+        this.child = undefined;
+      }
+      this.stopSubscriptionLoop();
       if (this.stopping) {
         this.setMode("stopped");
         return;
@@ -289,25 +392,92 @@ export class DaemonHost extends EventEmitter {
       this.setMode("crashed");
       const delay = Math.min(60, 2 ** Math.min(this.restarts++, 6));
       this.log(`Daemon exited (code ${code}); restarting in ${delay}s`);
-      setTimeout(() => !this.stopping && void this.start(), delay * 1000);
+      this.clearRestartTimer();
+      this.restartTimer = setTimeout(() => {
+        this.restartTimer = null;
+        if (!this.stopping) {
+          void this.start(this.lastExpectedServerUrl);
+        }
+      }, delay * 1000);
+      this.restartTimer.unref?.();
     });
   }
 
-  /** Waits for the newly spawned daemon to publish its own daemon.json and opens its SSE stream. */
-  private async subscribeWithRetry(child: UtilityProcess): Promise<void> {
-    const expectedPid = child.pid;
-    for (let attempt = 0; attempt < 30; attempt++) {
-      await new Promise((r) => setTimeout(r, attempt === 0 ? 250 : 300));
-      if (this.stopping || this.child !== child) return;
-      const connected = await this.subscribe(expectedPid);
-      if (connected) return;
+  private stopSubscriptionLoop(): void {
+    this.subscribeGeneration += 1;
+    this.subscriptionLoopActive = false;
+    this.subscribedTargetPid = undefined;
+    this.events?.abort();
+    this.events = undefined;
+  }
+
+  /**
+   * Maintain a single active SSE subscription loop for the given child or external daemon PID.
+   * Prevents duplicate subscriptions racing between `spawn` and `ensure()`, and automatically
+   * reconnects with backoff after transient SSE disconnects.
+   */
+  private ensureSubscribed(expectedPid: number | undefined, child: UtilityProcess | undefined): void {
+    if (this.stopping) return;
+    if (this.subscriptionLoopActive && this.subscribedTargetPid === expectedPid) {
+      return;
+    }
+    this.stopSubscriptionLoop();
+    const gen = this.subscribeGeneration;
+    this.subscriptionLoopActive = true;
+    this.subscribedTargetPid = expectedPid;
+    void this.runSubscriptionLoop(gen, expectedPid, child);
+  }
+
+  private async runSubscriptionLoop(gen: number, expectedPid: number | undefined, child: UtilityProcess | undefined): Promise<void> {
+    const isStale = () => {
+      if (this.stopping || gen !== this.subscribeGeneration) return true;
+      if (child && this.child !== child) return true;
+      if (!child && expectedPid && !isProcessAlive(expectedPid)) return true;
+      return false;
+    };
+
+    try {
+      let initialAttempts = 0;
+      let everConnected = false;
+      let reconnectDelay = this.sseReconnectBaseMs;
+
+      while (!isStale()) {
+        if (!everConnected) {
+          const waitMs = initialAttempts === 0 ? 250 : 300;
+          await new Promise((r) => setTimeout(r, waitMs));
+          if (isStale()) return;
+        }
+
+        const opened = await this.subscribeOnce(gen, expectedPid);
+        if (isStale()) return;
+
+        if (opened) {
+          everConnected = true;
+          reconnectDelay = this.sseReconnectBaseMs;
+          // Transient SSE drop: wait briefly and reconnect while daemon is still alive
+          await new Promise((r) => setTimeout(r, reconnectDelay));
+          reconnectDelay = Math.min(reconnectDelay * 2, 10_000);
+        } else if (everConnected) {
+          // Daemon temporarily unreachable after a prior connection: back off and retry
+          await new Promise((r) => setTimeout(r, reconnectDelay));
+          reconnectDelay = Math.min(reconnectDelay * 2, 10_000);
+        } else {
+          initialAttempts += 1;
+          if (initialAttempts >= 30) return;
+        }
+      }
+    } finally {
+      if (gen === this.subscribeGeneration) {
+        this.subscriptionLoopActive = false;
+        this.subscribedTargetPid = undefined;
+      }
     }
   }
 
-  /** Follows the daemon's status and log events; returns true once the stream opened cleanly. */
-  private async subscribe(expectedPid?: number): Promise<boolean> {
+  /** Opens one SSE stream attempt; returns true if the stream opened cleanly before closing/dropping. */
+  private async subscribeOnce(gen: number, expectedPid?: number): Promise<boolean> {
     const info = await readLocalApiInfo();
-    if (!info) return false;
+    if (!info || gen !== this.subscribeGeneration) return false;
     if (expectedPid && info.pid !== expectedPid) return false;
     this.events?.abort();
     const ctrl = new AbortController();
@@ -363,9 +533,13 @@ export class DaemonHost extends EventEmitter {
 
   async stop(): Promise<void> {
     this.stopping = true;
-    this.events?.abort();
+    this.clearRestartTimer();
+    this.stopSubscriptionLoop();
     const child = this.child;
-    if (!child) return;
+    if (!child) {
+      await this.flushLogs();
+      return;
+    }
     const pid = child.pid;
     let killed = false;
     await new Promise<void>((resolve) => {
@@ -397,5 +571,6 @@ export class DaemonHost extends EventEmitter {
       const info = await readLocalApiInfo();
       if (info?.pid === pid) rmSync(localApiFile(), { force: true });
     }
+    await this.flushLogs();
   }
 }

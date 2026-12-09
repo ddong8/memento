@@ -193,13 +193,11 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
       }
     };
 
-    if ("requestIdleCallback" in window) {
-      const handle = (
-        window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }
-      ).requestIdleCallback(prewarmRoutes, { timeout: 2500 });
+    if (typeof window.requestIdleCallback === "function") {
+      const handle = window.requestIdleCallback(prewarmRoutes, { timeout: 2500 });
       return () => {
-        if ("cancelIdleCallback" in window) {
-          (window as unknown as { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(handle);
+        if (typeof window.cancelIdleCallback === "function") {
+          window.cancelIdleCallback(handle);
         }
       };
     } else {

@@ -37,7 +37,6 @@ const LINK_WAIT_MS = 20_000;
 const SUBMIT_WAIT_MS = 45_000;
 const LIFETIME_MS: Record<LoginAgent, number> = { claude: 10 * 60_000, codex: 15 * 60_000, agy: 60_000 };
 
-// eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
 export const plainText = (s: string) => s.replace(ANSI, "").replace(/\r/g, "");
 

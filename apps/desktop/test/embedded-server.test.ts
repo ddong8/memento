@@ -1,10 +1,24 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { buildEmbeddedEnv, buildPgExecEnv, hasPgvectorInstalled, installBundledPgvector, locateEmbeddedPgNative, locateEmbeddedWebDir, migrateServerData } from "../src/embedded-server";
+import {
+  buildEmbeddedEnv,
+  buildPgExecEnv,
+  cleanupStalePostmasterPid,
+  EmbeddedServer,
+  hasPgvectorInstalled,
+  installBundledPgvector,
+  locateEmbeddedPgNative,
+  locateEmbeddedWebDir,
+  migrateServerData,
+  pruneOldBackups,
+  rotateLogIfNeeded,
+  type EmbeddedProcessHandle,
+} from "../src/embedded-server";
 import { parseEnv } from "../src/local-server";
 
 describe("embedded single-installer server helpers", () => {
@@ -158,6 +172,171 @@ describe("embedded single-installer server helpers", () => {
     } finally {
       src.close();
       dst.close();
+    }
+  });
+
+  it("cleans stale postmaster.pid for dead PIDs while leaving live PIDs untouched", () => {
+    const pgDir = mkTmp();
+    const pidFile = join(pgDir, "postmaster.pid");
+    writeFileSync(pidFile, "999999\n/tmp/pg\n1700000000\n54329\n");
+    expect(cleanupStalePostmasterPid(pgDir, () => false)).toBe(true);
+    expect(existsSync(pidFile)).toBe(false);
+
+    writeFileSync(pidFile, `${process.pid}\n/tmp/pg\n1700000000\n54329\n`);
+    expect(cleanupStalePostmasterPid(pgDir, (pid) => pid === process.pid)).toBe(false);
+    expect(existsSync(pidFile)).toBe(true);
+  });
+
+  it("rotates pg.log when exceeding 5MB threshold and prunes backups beyond the newest 5", () => {
+    const dir = mkTmp();
+    const logPath = join(dir, "pg.log");
+    writeFileSync(logPath, Buffer.alloc(1024, "x"));
+    expect(rotateLogIfNeeded(logPath, 2048)).toBe(false);
+    expect(existsSync(`${logPath}.1`)).toBe(false);
+
+    writeFileSync(logPath, Buffer.alloc(4096, "y"));
+    expect(rotateLogIfNeeded(logPath, 2048)).toBe(true);
+    expect(existsSync(logPath)).toBe(false);
+    expect(existsSync(`${logPath}.1`)).toBe(true);
+
+    const backupDir = join(dir, "backups");
+    mkdirSync(backupDir, { recursive: true });
+    for (let i = 1; i <= 7; i++) {
+      const f = join(backupDir, `migrate-2026-12-0${i}T00-00-00.zip`);
+      writeFileSync(f, `zip-${i}`);
+      const t = new Date(1700000000000 + i * 1000);
+      utimesSync(f, t, t);
+    }
+    const removed = pruneOldBackups(backupDir, 5);
+    expect(removed).toHaveLength(2);
+    const remaining = readdirSync(backupDir).sort();
+    expect(remaining).toEqual([
+      "migrate-2026-12-03T00-00-00.zip",
+      "migrate-2026-12-04T00-00-00.zip",
+      "migrate-2026-12-05T00-00-00.zip",
+      "migrate-2026-12-06T00-00-00.zip",
+      "migrate-2026-12-07T00-00-00.zip",
+    ]);
+  });
+
+  it("EmbeddedServer re-picks occupied saved port, deletes .pgpass.tmp, launches web+api concurrently, and auto-restarts crashed web", async () => {
+    const bundle = mkTmp();
+    const dataDir = mkTmp();
+    mkdirSync(join(bundle, "server"), { recursive: true });
+    mkdirSync(join(bundle, "web", "apps", "web"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "bin"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension"), { recursive: true });
+    writeFileSync(join(bundle, "server", "main.mjs"), "");
+    writeFileSync(join(bundle, "web", "apps", "web", "server.js"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "bin", process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension", "vector.control"), "");
+
+    // Occupy the saved HTTP port to force re-picking a free port and writing it back to .env
+    const blocker: Server = createServer((_req, res) => {
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", () => r()));
+    const busyPort = (blocker.address() as AddressInfo).port;
+    writeFileSync(join(dataDir, ".env"), buildEmbeddedEnv({ port: busyPort, pgPort: 54329, dataDir }));
+
+    const spawnedEntries: Array<{ entry: string; port: number; exitCb?: (code: number | null) => void; server: Server }> = [];
+    const activeServers: Server[] = [blocker];
+
+    const runFileFn = async (bin: string, args: string[]) => {
+      if (bin.includes("initdb")) {
+        // Verify .pgpass.tmp exists during initdb and simulate PG_VERSION creation
+        const pwArg = args.find((a) => a.startsWith("--pwfile="));
+        expect(pwArg).toBeTruthy();
+        expect(existsSync(pwArg!.slice("--pwfile=".length))).toBe(true);
+        writeFileSync(join(dataDir, "pg", "PG_VERSION"), "16\n");
+        return { code: 0, out: "ok" };
+      }
+      if (args.includes("status")) return { code: 3, out: "not running" };
+      return { code: 0, out: "ok" };
+    };
+
+    const spawnServer = (entry: string, env: NodeJS.ProcessEnv): EmbeddedProcessHandle => {
+      const isWeb = entry.endsWith("server.js");
+      const port = Number(isWeb ? env.PORT : env.MEMENTO_PORT);
+      const srv = createServer((req, res) => {
+        if (isWeb && req.url === "/auth/login") {
+          res.writeHead(200);
+          res.end("ok");
+          return;
+        }
+        if (!isWeb && req.url === "/health") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ status: "ok" }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      srv.listen(port, "127.0.0.1");
+      activeServers.push(srv);
+
+      const rec: { entry: string; port: number; exitCb?: (code: number | null) => void; server: Server } = {
+        entry,
+        port,
+        server: srv,
+      };
+      spawnedEntries.push(rec);
+      return {
+        kill: () => {
+          srv.close();
+          srv.closeAllConnections?.();
+        },
+        onExit: (cb) => {
+          rec.exitCb = cb;
+        },
+      };
+    };
+
+    const emb = new EmbeddedServer({
+      bundleDir: bundle,
+      dataDir,
+      port: busyPort,
+      spawnServer,
+      runFileFn,
+      restartBaseDelayMs: 40,
+      maxRestartAttempts: 3,
+    });
+
+    try {
+      const res = await emb.start();
+      expect(res.ok).toBe(true);
+      expect(res.url).toBeTruthy();
+      expect(res.url).not.toBe(`http://127.0.0.1:${busyPort}`);
+
+      // Updated port must be persisted back to .env and .pgpass.tmp must be completely removed
+      const updatedEnv = parseEnv(readFileSync(join(dataDir, ".env"), "utf8"));
+      expect(updatedEnv.get("MEMENTO_PUBLIC_URL")).toBe(res.url);
+      expect(existsSync(join(dataDir, ".pgpass.tmp"))).toBe(false);
+
+      // Both web and api launched concurrently
+      expect(spawnedEntries).toHaveLength(2);
+      const webRecord = spawnedEntries.find((s) => s.entry.endsWith("server.js"))!;
+      expect(webRecord).toBeTruthy();
+
+      // Simulate unexpected web crash -> supervisor restarts web automatically with backoff
+      webRecord.server.close();
+      webRecord.exitCb?.(1);
+      await new Promise((r) => setTimeout(r, 120));
+      expect(spawnedEntries.filter((s) => s.entry.endsWith("server.js")).length).toBe(2);
+
+      // Calling stop() suppresses further restarts
+      await emb.stop();
+      const latestWeb = spawnedEntries.filter((s) => s.entry.endsWith("server.js")).at(-1)!;
+      latestWeb.exitCb?.(1);
+      await new Promise((r) => setTimeout(r, 120));
+      expect(spawnedEntries.filter((s) => s.entry.endsWith("server.js")).length).toBe(2);
+    } finally {
+      await emb.stop().catch(() => {});
+      for (const s of activeServers) {
+        s.close();
+        s.closeAllConnections?.();
+      }
     }
   });
 });

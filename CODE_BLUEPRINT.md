@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f417662e` · Updated: `2026-12-08`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `8dce658d` · Updated: `2026-12-08`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -11,35 +11,35 @@
 
 - 简介 (About): 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集 AI 编程对话与记忆，自建后端汇总，内置全能文档与媒体视窗（Office/PPT 16:9 横屏放映、万行表格切片、音视频 GPU 加速），Web + MCP 统一查看、搜索、召回。
 - 类型 (Type): Monorepo (Workspaces)
-- 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Next.js, TailwindCSS, Electron, Model Context Protocol (MCP), Docker, Kubernetes / Fleet
+- 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 1 组 API 路由 / 5 个接口 · 39 个前端页面 · 84 个数据模型 · 35 个服务模块 · 150 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 93 个服务模块 · 282 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
-- 自测命令 (Verify): `npm test` ; `npx tsc --noEmit` ; `npm run lint` ; `npm run build`
-- 最近改动 (Latest): `c12f375d` (2026-12-08): fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 115（✅ 115 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-PANEL-TRUE`, `R-CONFIG-LOCK`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`
+- 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
+- 最近改动 (Latest): `720610ad` (2026-12-08): fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-WORKBUDDY-WIN-LAYOUT`, `S-CLIENT-VERSION`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
 | 1. Project Overview & Tech Stack | L37-L43 |
-| 2. High-Level Architecture Topology | L45-L68 |
-| 3. Subsystem Breakdown & Responsibilities | L70-L82 |
-| 4. Key Entry Points & API Endpoints | L84-L140 |
-| 5. Core Domain Services & Background Schedules | L142-L182 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L184-L188 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L190-L233 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L235-L278 |
-| 8. Development & Verification Commands | L280-L291 |
-| 9. Recent Architectural Evolutions | L293-L300 |
-| 10. Key Environment Variables & Configuration | L302-L314 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L316-L324 |
+| 2. High-Level Architecture Topology | L45-L76 |
+| 3. Subsystem Breakdown & Responsibilities | L78-L90 |
+| 4. Key Entry Points & API Endpoints | L92-L481 |
+| 5. Core Domain Services & Background Schedules | L483-L581 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L583-L620 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L622-L664 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L666-L712 |
+| 8. Development & Verification Commands | L714-L731 |
+| 9. Recent Architectural Evolutions | L733-L740 |
+| 10. Key Environment Variables & Configuration | L742-L754 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L756-L764 |
 
 ## 1. Project Overview & Tech Stack
 
 - **About**: 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集 AI 编程对话与记忆，自建后端汇总，内置全能文档与媒体视窗（Office/PPT 16:9 横屏放映、万行表格切片、音视频 GPU 加速），Web + MCP 统一查看、搜索、召回。
 - **Project Type**: Monorepo (Workspaces)
 - **Core Languages**: TypeScript/JavaScript, Python, Shell / Bash
-- **Key Frameworks**: React, Next.js, TailwindCSS, Electron, Model Context Protocol (MCP), Docker, Kubernetes / Fleet
+- **Key Frameworks**: React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker, Kubernetes / Fleet
 - **Infrastructure & Middleware**: PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
 
 ## 2. High-Level Architecture Topology
@@ -57,6 +57,7 @@ flowchart TD
     end
 
     subgraph CoreBackend["后端中枢与智能计算"]
+        API["@memento/server 主服务 (Hono / REST / SSE / WS / 内置调度)"]
         EMB["向量推理服务 (Embedding Pipeline)"]
     end
 
@@ -65,6 +66,13 @@ flowchart TD
         REDIS[("Redis 缓存 / 分布式锁 / 任务总线")]
     end
 
+    WEB -->|HTTP / SSE / WebSocket| API
+    DESK -->|HTTP / 自动更新通道| API
+    MCP -->|API RPC 查询 / 蓝图与规则注入| API
+    DAEMON -->|长连接心跳 / 采集数据流推入 / 远程任务回传| API
+    API -->|读写会话、实体、向量| PG
+    API -->|缓存会话字典、租约分发| REDIS
+    API -->|文本向量化| EMB
 ```
 
 ## 3. Subsystem Breakdown & Responsibilities
@@ -127,6 +135,338 @@ flowchart TD
 
 ### Registered API Routers & Endpoints
 
+#### `/api/admin` (admin.ts)
+
+- `GET /api/admin/users`
+- `POST /api/admin/users/:user_id/approve`
+- `PUT /api/admin/users/:user_id`
+- `POST /api/admin/users/:user_id/rotate-collector-token`
+- `POST /api/admin/users/:user_id/transfer-ownership`
+- _... (9 more endpoints)_
+
+#### `/ask-conversations` (ask-conversations.ts)
+
+- `GET /conversations`
+- `GET /conversations/recent-active`
+- `POST /conversations/ensure-by-session`
+- `GET /conversations/:conv_id`
+- `PATCH /conversations/:conv_id`
+- _... (5 more endpoints)_
+
+#### `/api/ask` (ask.ts)
+
+- `POST /api/ask/warmup`
+- `GET /api/ask/runs`
+- `GET /api/ask/runs/active`
+- `GET /api/ask/conversations/:conv_id/run`
+- `GET /api/ask/conversations/:conv_id/stream`
+- _... (9 more endpoints)_
+
+#### `/api/auth` (auth.ts)
+
+- `GET /api/auth/registration-mode`
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `POST /api/auth/refresh`
+- `POST /api/auth/token-exchange`
+- _... (13 more endpoints)_
+
+#### `/api/collect/exclusions` (collect-exclusions.ts)
+
+- `GET /api/collect/exclusions`
+- `GET /api/collect/exclusions/preview`
+- `POST /api/collect/exclusions`
+- `POST /api/collect/exclusions/:key/retry`
+- `DELETE /api/collect/exclusions/:key`
+
+#### `/api/conversations` (conversations.ts)
+
+- `GET /api/conversations/:id/stats`
+- `POST /api/conversations/:id/compact`
+- `GET /api/conversations/:doc_id/messages`
+- `GET /api/conversations/:doc_id`
+- `PATCH /api/conversations/:doc_id`
+
+#### `/api/daily` (daily.ts)
+
+- `GET /api/daily`
+- `GET /api/daily/:dateStr`
+- `GET /api/daily/:dateStr/messages`
+- `GET /api/daily/:dateStr/summary`
+- `POST /api/daily/:dateStr/generate-summary`
+
+#### `/api/dashboard` (dashboard.ts)
+
+- `GET /api/dashboard`
+
+#### `/api/data` (data-io.ts)
+
+- `GET /api/data/export`
+- `POST /api/data/import`
+
+#### `/api/devices` (devices.ts)
+
+- `GET /api/devices`
+- `GET /api/devices/commands`
+- `POST /api/devices/commands/:cmd_id/ack`
+- `GET /api/devices/:device_db_id/discovery`
+- `DELETE /api/devices/:device_db_id`
+- _... (10 more endpoints)_
+
+#### `/api/documents` (documents.ts)
+
+- `GET /api/documents/proxy-fetch`
+- `GET /api/documents/:docId`
+- `GET /api/documents/:docId/backlinks`
+
+#### `/api/events` (events.ts)
+
+- `GET /api/events/stream`
+
+#### `/api/git` (git-review.ts)
+
+- `POST /api/git/diff`
+- `POST /api/git/checkpoint/restore`
+- `POST /api/git/deliver`
+- `POST /api/git/suggest-message`
+- `POST /api/git/prs`
+- _... (11 more endpoints)_
+
+#### `/api/health` (health-overview.ts)
+
+- `GET /api/health/overview`
+
+#### `/` (health.ts)
+
+- `GET /`
+- `GET /health`
+- `GET /health/deep`
+
+#### `/api/hierarchy` (hierarchy.ts)
+
+- `GET /api/hierarchy/devices`
+- `GET /api/hierarchy/devices/:deviceId/tools`
+- `GET /api/hierarchy/devices/:deviceId/tools/:toolId/projects`
+- `GET /api/hierarchy/devices/:deviceId/tools/:toolId/files`
+
+#### `/api/ingest` (ingest.ts)
+
+- `POST /api/ingest/file`
+- `POST /api/ingest/files`
+- `POST /api/ingest/reconcile`
+- `POST /api/ingest/discovery`
+- `POST /api/ingest/heartbeat`
+- _... (3 more endpoints)_
+
+#### `/` (install.ts)
+
+- `GET /install.sh`
+- `GET /install.ps1`
+- `GET /install/executor.sh`
+- `GET /install`
+- `GET /install`
+- _... (1 more endpoints)_
+
+#### `/api/learning` (learning.ts)
+
+- `GET /api/learning/corrections`
+- `POST /api/learning/corrections/:topic_id/accept`
+- `POST /api/learning/corrections/:topic_id/dismiss`
+- `POST /api/learning/corrections/batch`
+- `GET /api/learning/check`
+- _... (11 more endpoints)_
+
+#### `/api/life` (life.ts)
+
+- `GET /api/life/rhythm`
+- `POST /api/life/rhythm/sync`
+- `POST /api/life/rhythm`
+- `POST /api/life/rhythm/parse-image`
+- `POST /api/life/rhythm/ocr`
+- _... (4 more endpoints)_
+
+#### `/api/profile/llm` (llm.ts)
+
+- `GET /api/profile/llm`
+- `PUT /api/profile/llm`
+- `GET /api/profile/llm/agent`
+- `PUT /api/profile/llm/agent`
+- `POST /api/profile/llm/test`
+
+#### `/api/media` (media.ts)
+
+- `GET /api/media/image/*`
+- `GET /api/media/video/*`
+
+#### `/api/memory` (memory.ts)
+
+- `GET /api/memory/stats`
+- `GET /api/memory/resonance`
+- `GET /api/memory/graph`
+- `GET /api/memory/entities/:entity_id`
+- `GET /api/memory/search`
+- _... (17 more endpoints)_
+
+#### `/api/missions` (missions.ts)
+
+- `GET /api/missions`
+- `POST /api/missions`
+- `GET /api/missions/:mission_id`
+- `GET /api/missions/:mission_id/approve`
+- `POST /api/missions/:mission_id/approve`
+- _... (1 more endpoints)_
+
+#### `/api/notify` (notify.ts)
+
+- `GET /api/notify/settings`
+- `PUT /api/notify/settings`
+- `POST /api/notify/device-token`
+- `DELETE /api/notify/device-token`
+- `POST /api/notify/live-activity-token`
+- _... (3 more endpoints)_
+
+#### `/api/plans` (plans.ts)
+
+- `POST /api/plans`
+- `GET /api/plans`
+- `GET /api/plans/capabilities`
+- `GET /api/plans/:plan_id`
+- `POST /api/plans/:plan_id/start`
+- _... (5 more endpoints)_
+
+#### `/api/plugins` (plugins.ts)
+
+- `GET /api/plugins`
+- `POST /api/plugins/:pluginId/install`
+- `PATCH /api/plugins/:pluginId/config`
+- `POST /api/plugins/:pluginId/test`
+- `DELETE /api/plugins/:pluginId`
+
+#### `/api/preview` (preview.ts)
+
+- `GET /api/preview/ports`
+- `POST /api/preview/session`
+
+#### `/api/proactive` (proactive.ts)
+
+- `GET /api/proactive/settings`
+- `PUT /api/proactive/settings`
+- `POST /api/proactive/test-morning-brief`
+- `POST /api/proactive/test-evening-reflection`
+
+#### `/api/profile` (profile.ts)
+
+- `PUT /api/profile/blueprint/settings`
+- `PUT /api/profile/pitfalls/settings`
+- `POST /api/profile/blueprint/status`
+- `POST /api/profile/mcp/status`
+- `GET /api/profile/blueprint`
+- _... (14 more endpoints)_
+
+#### `/api/projects` (projects.ts)
+
+- `GET /api/projects`
+- `GET /api/projects/:project_id`
+- `PATCH /api/projects/:project_id`
+- `GET /api/projects/:project_id/timeline`
+- `GET /api/projects/:project_id/conversations`
+- _... (3 more endpoints)_
+
+#### `/api/agent/quotas` (quotas.ts)
+
+- `GET /api/agent/quotas`
+- `POST /api/agent/quotas/refresh`
+
+#### `/api/relay` (relay.ts)
+
+- `GET /api/relay/health`
+
+#### `/api/scheduled-tasks` (scheduled-tasks.ts)
+
+- `GET /api/scheduled-tasks`
+- `POST /api/scheduled-tasks`
+- `PATCH /api/scheduled-tasks/:sid`
+- `DELETE /api/scheduled-tasks/:sid`
+- `POST /api/scheduled-tasks/:sid/run`
+
+#### `/api/scim/v2` (scim.ts)
+
+- `GET /api/scim/v2/ServiceProviderConfig`
+- `GET /api/scim/v2/ResourceTypes`
+- `GET /api/scim/v2/Users`
+- `GET /api/scim/v2/Users/:user_id`
+- `POST /api/scim/v2/Users`
+- _... (3 more endpoints)_
+
+#### `/api/search` (search.ts)
+
+- `GET /api/search`
+
+#### `/api/share` (share.ts)
+
+- `POST /api/share`
+- `GET /api/share`
+- `GET /api/share/recipients`
+- `GET /api/share/inbox`
+- `GET /api/share/public/:token`
+- _... (3 more endpoints)_
+
+#### `/api/skills` (skills.ts)
+
+- `GET /api/skills`
+- `GET /api/skills/injection`
+- `POST /api/skills/injection/status`
+- `POST /api/skills/batch/publish`
+- `POST /api/skills/batch/dismiss`
+- _... (7 more endpoints)_
+
+#### `/api/auth/oidc` (sso.ts)
+
+- `GET /api/auth/oidc/authorize`
+- `GET /api/auth/oidc/callback`
+
+#### `/api/studio` (studio.ts)
+
+- `GET /api/studio/health`
+- `GET /api/studio/compute/status`
+- `GET /api/studio/compute/account`
+- `POST /api/studio/compute/sessions/stop`
+- `POST /api/studio/compute/start`
+- _... (59 more endpoints)_
+
+#### `/api/tasks` (tasks.ts)
+
+- `POST /api/tasks/dispatch/:device_id`
+- `GET /api/tasks`
+- `GET /api/tasks/:task_id`
+- `POST /api/tasks/:task_id/cancel`
+- `POST /api/tasks/:task_id/input`
+
+#### `/api/terminal` (terminal.ts)
+
+- `POST /api/terminal/open`
+- `GET /api/terminal/:term_id/stream`
+- `POST /api/terminal/:term_id/input`
+- `POST /api/terminal/:term_id/resize`
+- `POST /api/terminal/:term_id/close`
+
+#### `/api/todos` (todos.ts)
+
+- `GET /api/todos`
+- `POST /api/todos`
+- `PUT /api/todos/:id`
+
+#### `/api/tools` (tools.ts)
+
+- `GET /api/tools`
+- `GET /api/tools/:toolId`
+- `GET /api/tools/:toolId/files`
+- `GET /api/public/stats`
+
+#### `/api/system/update` (updates.ts)
+
+- `GET /api/system/update/check`
+
 #### `ipc://electron` (main.ts)
 
 - `IPC boot:retry`
@@ -134,10 +474,11 @@ flowchart TD
 - `IPC offline:retry`
 - `IPC offline:use-standalone`
 - `IPC offline:switch-server`
+- _... (29 more endpoints)_
 
-### Core Database Models (`models.py`)
+### Core Database Models
 
-`conversation_messages_removed`, `users`, `machines`, `tools`, `projects`, `daily_summaries`, `invite_codes`, `knowledge_entities`, `share_links`, `ask_conversations`, `user_memories`, `dream_journals`, `user_profiles`, `skills`, `eval_runs`, `learning_evals`, `agent_missions`, `agent_plans`, `user_life_rhythms`, `scheduled_tasks`, `machine_merges`, `documents`, `permissions`, `sync_state`, `knowledge_relations`, `share_views`, `device_tasks`, `correction_topics`, `guard_events`, `document_search`, `conversation_messages`, `document_versions`, `message_audit`, `document_pending_deltas`, `access_logs`, `document_embeddings`, `knowledge_observations`, `correction_events`, `session_reviews`, `todos`, `eval_cases`, `schema_migrations`, `public.access_logs`, `public.agent_missions`, `public.agent_plans`, `public.ask_conversations`, `public.conversation_messages`, `public.conversation_messages_removed`, `public.correction_events`, `public.correction_topics`, `public.daily_summaries`, `public.device_tasks`, `public.document_embeddings`, `public.document_pending_deltas`, `public.document_search`, `public.document_versions`, `public.documents`, `public.dream_journals`, `public.eval_cases`, `public.eval_runs`, `public.guard_events`, `public.invite_codes`, `public.knowledge_entities`, `public.knowledge_observations`, `public.knowledge_relations`, `public.learning_evals`, `public.machine_merges`, `public.machines`, `public.message_audit`, `public.permissions`, `public.projects`, `public.scheduled_tasks`, `public.schema_migrations`, `public.session_reviews`, `public.share_links`, `public.share_views`, `public.skills`, `public.sync_state`, `public.todos`, `public.tools`, `public.user_life_rhythms`, `public.user_memories`, `public.user_profiles`, `public.users`
+`conversation_messages_removed`, `users`, `machines`, `tools`, `projects`, `daily_summaries`, `invite_codes`, `knowledge_entities`, `share_links`, `ask_conversations`, `user_memories`, `dream_journals`, `user_profiles`, `skills`, `eval_runs`, `learning_evals`, `agent_missions`, `agent_plans`, `user_life_rhythms`, `scheduled_tasks`, `machine_merges`, `documents`, `permissions`, `sync_state`, `knowledge_relations`, `share_views`, `device_tasks`, `correction_topics`, `guard_events`, `document_search`, `conversation_messages`, `document_versions`, `message_audit`, `document_pending_deltas`, `access_logs`, `document_embeddings`, `knowledge_observations`, `correction_events`, `session_reviews`, `todos`, `eval_cases`, `schema_migrations`
 
 ## 5. Core Domain Services & Background Schedules
 
@@ -180,18 +521,108 @@ flowchart TD
 | `entity-canon` | [`packages/server/src/services/entity-canon.ts`](packages/server/src/services/entity-canon.ts) | Canonical knowledge-graph entity resolution, dedup & stale marking (server/server/services/entity_canon.py). |
 | `eval-service` | [`packages/server/src/services/eval-service.ts`](packages/server/src/services/eval-service.ts) | Retrieval evaluation against a frozen grounded question set (server/server/services/eval_service.py). |
 | `export` | [`packages/server/src/services/export.ts`](packages/server/src/services/export.ts) | Account-level portable ZIP export, wire-compatible with server/server/services/export_service.py. |
+| `fulltext` | [`packages/server/src/services/fulltext.ts`](packages/server/src/services/fulltext.ts) | Keyword matching over document_search through its GIN index with BM25 IDF term weighting (server/server/servic |
+| `geoip` | [`packages/server/src/services/geoip.ts`](packages/server/src/services/geoip.ts) | Offline GeoIP lookup (server/server/services/geoip.py). |
+| `graph-service` | [`packages/server/src/services/graph-service.ts`](packages/server/src/services/graph-service.ts) | Knowledge graph auto-extraction from conversations & notes (server/server/services/graph_service.py). |
+| `guard-service` | [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) | Completion check (Stop hook) settings, device status & event stats (server/server/services/guard_service.py). |
+| `guidance-service` | [`packages/server/src/services/guidance-service.ts`](packages/server/src/services/guidance-service.ts) | What an AI should know before it acts: user rules, past pitfalls, and learned skills |
+| `health-service` | [`packages/server/src/services/health-service.ts`](packages/server/src/services/health-service.ts) | System health overview for /api/health/overview & health-check alerts (server/server/services/health_service.p |
+| `import` | [`packages/server/src/services/import.ts`](packages/server/src/services/import.ts) | Account-level ZIP import with zip-bomb caps and inline FTS indexing (server/server/services/import_service.py) |
+| `ingest-service` | [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) | File ingestion, title healing, project resolution, full-text indexing & message extraction |
+| `jobs` | [`packages/server/src/services/jobs.ts`](packages/server/src/services/jobs.ts) | Manually triggered long jobs (review now, run retrieval eval) with status in Redis (server/server/services/job |
+| `learning-eval-service` | [`packages/server/src/services/learning-eval-service.ts`](packages/server/src/services/learning-eval-service.ts) | Weekly learning evaluation (server/server/services/learning_eval_service.py). |
+| `life` | [`packages/server/src/services/life.ts`](packages/server/src/services/life.ts) | Daily life rhythm, sleep tracking, screen time & AI lifestyle advice (server/server/services/life_service.py). |
+| `memory-compaction` | [`packages/server/src/services/memory-compaction.ts`](packages/server/src/services/memory-compaction.ts) | Memory compaction: compress old observations (>7 days) into summaries & prune weak relations |
+| `memory-lifecycle` | [`packages/server/src/services/memory-lifecycle.ts`](packages/server/src/services/memory-lifecycle.ts) | Memory lifecycle: dormancy, deduplication & contradiction reconciliation (server/server/services/memory_lifecy |
+| `memory-vectors` | [`packages/server/src/services/memory-vectors.ts`](packages/server/src/services/memory-vectors.ts) | Vector embeddings & cosine nearest-neighbor search for UserMemory (server/server/services/memory_vectors.py). |
+| `message-audit` | [`packages/server/src/services/message-audit.ts`](packages/server/src/services/message-audit.ts) | Checking & repairing conversation_messages against document text (server/server/services/message_audit.py). |
+| `message-store` | [`packages/server/src/services/message-store.ts`](packages/server/src/services/message-store.ts) | Stable-ID message alignment & slice storage (server/server/services/message_store.py). |
+| `mind-resonance-service` | [`packages/server/src/services/mind-resonance-service.ts`](packages/server/src/services/mind-resonance-service.ts) | Mind resonance: user context injected before an agent/ask works on a request |
+| `mission-service` | [`packages/server/src/services/mission-service.ts`](packages/server/src/services/mission-service.ts) | Autonomous Background Missions (server/server/services/mission_service.py). |
+| `notify` | [`packages/server/src/services/notify.ts`](packages/server/src/services/notify.ts) | Phone push notifications: native APNs (HTTP/2 + Live Activity), Expo, Bark & ntfy (server/server/services/noti |
+| `orchestrator-context` | [`packages/server/src/services/orchestrator-context.ts`](packages/server/src/services/orchestrator-context.ts) | Context budgeting, history compression & loop compaction for Ask/Orchestrator |
+| `orchestrator-tools` | [`packages/server/src/services/orchestrator-tools.ts`](packages/server/src/services/orchestrator-tools.ts) | Orchestrator knowledge, memory, blueprint, graph, todo, skill & SSRF-safe web fetch tools |
+| `orchestrator` | [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) | Multi-tool Agent Orchestrator: device dispatch, parallel read-only tools, loop guard & overflow recovery |
+| `permissions` | [`packages/server/src/services/permissions.ts`](packages/server/src/services/permissions.ts) | Permission service — checks user access to documents (server/server/services/permission_service.py). |
+| `plan-service` | [`packages/server/src/services/plan-service.ts`](packages/server/src/services/plan-service.ts) | Collaborative multi-agent plans: split a big goal into parallel sub-tasks across devices & agents |
+| `plugins` | [`packages/server/src/services/plugins.ts`](packages/server/src/services/plugins.ts) | Plugin Marketplace catalog, sealed config storage and runtime resolution (server/server/services/plugin_servic |
+| `profile-draft` | [`packages/server/src/services/profile-draft.ts`](packages/server/src/services/profile-draft.ts) | Resident profile draft synthesis, publishing & user scope listing (server/server/services/profile_service.py). |
+| `profile-read` | [`packages/server/src/services/profile-read.ts`](packages/server/src/services/profile-read.ts) | Resident profile read/format/sanitize helpers (server/server/services/profile_service.py). |
+| `profile-scopes` | [`packages/server/src/services/profile-scopes.ts`](packages/server/src/services/profile-scopes.ts) | Profile block & scope helpers shared by ingest, project-exclusion and profile routes (server/server/services/p |
+| `profile-targets` | [`packages/server/src/services/profile-targets.ts`](packages/server/src/services/profile-targets.ts) | Which AI tools on a device carry the resident profile & skills (server/server/services/profile_targets.py). |
+| `project-exclusion` | [`packages/server/src/services/project-exclusion.ts`](packages/server/src/services/project-exclusion.ts) | Project collection exclusions: preview, add, background purge, restore & ingest drop |
+| `project-maintenance` | [`packages/server/src/services/project-maintenance.ts`](packages/server/src/services/project-maintenance.ts) | Background maintenance helpers for projects: deduplication, consolidation & document reconciliation |
+| `project-placement` | [`packages/server/src/services/project-placement.ts`](packages/server/src/services/project-placement.ts) | Where a project lives: which devices, and the folder on each (server/server/services/project_placement.py). |
+| `public-address` | [`packages/server/src/services/public-address.ts`](packages/server/src/services/public-address.ts) | Whether an address is on the public internet: the document proxy, pushes (notify.sendBark) and the agent's |
+| `pulse-runner` | [`packages/server/src/services/pulse-runner.ts`](packages/server/src/services/pulse-runner.ts) | 24/7 Proactive Pulse Service: advances missions, auto-generates business blueprints, |
+| `pulse` | [`packages/server/src/services/pulse.ts`](packages/server/src/services/pulse.ts) | Proactive agent settings, morning brief & evening reflection helpers (server/server/services/pulse_service.py) |
+| `query-expand` | [`packages/server/src/services/query-expand.ts`](packages/server/src/services/query-expand.ts) | Search query expansion & action synonym terms (guidance_service.terms_for + mind_resonance_service.expand_quer |
+| `relay-tunnel` | [`packages/server/src/services/relay-tunnel.ts`](packages/server/src/services/relay-tunnel.ts) | Stateless blind HTTPS reverse tunnel for standalone desktop <-> mobile access. |
+| `reply-sanitize` | [`packages/server/src/services/reply-sanitize.ts`](packages/server/src/services/reply-sanitize.ts) | Core domain service module |
+| `retrospective-service` | [`packages/server/src/services/retrospective-service.ts`](packages/server/src/services/retrospective-service.ts) | Session retrospective reviews, failed-task pitfalls & per-device recurring pitfalls (server/server/services/re |
+| `risk-policy` | [`packages/server/src/services/risk-policy.ts`](packages/server/src/services/risk-policy.ts) | Risk classification for agent tool calls and shell commands (server/server/services/risk_policy.py). |
+| `scheduled-tasks` | [`packages/server/src/services/scheduled-tasks.ts`](packages/server/src/services/scheduled-tasks.ts) | Scheduled agent tasks: schedule parsing, dispatch, completion hook & leased tick loop (server/server/services/ |
+| `scheduler` | [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) | All 21 scheduled jobs (replacing Celery Beat + Celery Workers in server/server/tasks/celery_app.py). |
+| `secret-box` | [`packages/server/src/services/secret-box.ts`](packages/server/src/services/secret-box.ts) | Encrypt secrets users hand us before they go into the database (server/server/services/secret_box.py). |
+| `session-compactor` | [`packages/server/src/services/session-compactor.ts`](packages/server/src/services/session-compactor.ts) | Hierarchical sliding-window context compaction & session stats (server/server/services/session_compactor.py). |
+| `session-timeline` | [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) | Merge CLI/IDE transcripts (ConversationMessage) into AskConversation.turns |
+| `skills` | [`packages/server/src/services/skills.ts`](packages/server/src/services/skills.ts) | Skills business logic (server/server/services/skill_service.py). |
+| `sse` | [`packages/server/src/services/sse.ts`](packages/server/src/services/sse.ts) | SSE real-time event bus, cross-replica compatible with server/server/services/sse_service.py. |
+| `storage` | [`packages/server/src/services/storage.ts`](packages/server/src/services/storage.ts) | Object storage for media (images & videos): S3/MinIO or local folder (single-installer mode). |
+| `task-alerts` | [`packages/server/src/services/task-alerts.ts`](packages/server/src/services/task-alerts.ts) | Record risky agent operations on their task and push phone notifications (server/server/services/task_alerts.p |
+| `todos` | [`packages/server/src/services/todos.ts`](packages/server/src/services/todos.ts) | Todos (services/todo_service.py): the helpers the API needs, matching Python's output byte for byte. |
+| `tokenize` | [`packages/server/src/services/tokenize.ts`](packages/server/src/services/tokenize.ts) | Chinese-aware tokenization for Postgres full-text search (server/server/services/tokenize.py). |
+| `turn-slim` | [`packages/server/src/services/turn-slim.ts`](packages/server/src/services/turn-slim.ts) | Tool steps of older turns, cut to what the page shows of them. The ask page only ever gets the last few turns' |
+| `user-blueprint-service` | [`packages/server/src/services/user-blueprint-service.ts`](packages/server/src/services/user-blueprint-service.ts) | User Living Blueprint synthesizer (USER_BLUEPRINT.md) (server/server/services/user_blueprint_service.py). |
+| `user-filter` | [`packages/server/src/services/user-filter.ts`](packages/server/src/services/user-filter.ts) | Device lookup & name normalization (server/server/services/user_filter.py). |
+| `visibility` | [`packages/server/src/services/visibility.ts`](packages/server/src/services/visibility.ts) | Whose data a user sees (services/enterprise_policy.py sees_all, services/user_filter.py). |
+| `workspace-relay` | [`packages/server/src/services/workspace-relay.ts`](packages/server/src/services/workspace-relay.ts) | Cross-device workspace relay over device WebSockets (server/server/services/workspace_relay.py). |
+| `ws-manager` | [`packages/server/src/services/ws-manager.ts`](packages/server/src/services/ws-manager.ts) | Device WebSocket connections across api replicas, wire-compatible with server/server/services/ws_manager.py. |
+| `memento-embedding.service` | [`scripts/templates/memento-embedding.service.tmpl`](scripts/templates/memento-embedding.service.tmpl) | Core domain service module |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
+### Registered MCP Server Tools
+
+| Tool Name | Purpose |
+| :--- | :--- |
+| `memory_search` | Search your personal AI memory using semantic + full-text hybrid search. Use this to find past conve |
+| `memory_recall` | Recall recent memories by category, project, and optional date. |
+| `memory_context` | Get project context — meta + the FULL CONTENT of curated docs (identity / memory / plan / learning / |
+| `memory_blueprint` | One-shot project or user blueprint — pass a project name for project meta + living codebase architec |
+| `memory_store` | Store a new observation or fact in your personal memory. Use this to save important decisions, learn |
+| `daily_summary` | Get daily activity summary for a specific date. |
+| `memory_open` | Fetch the full content of a document by its ID. Pair this with memory_search / memory_recall — those |
+| `memory_conversation` | Read the message-by-message contents of a conversation document, to quote, summarize, or pick up whe |
+| `memory_graph` | Explore the knowledge graph around an entity by name: its summary, recent observations, and incoming |
+| `memory_core` | Get the user |
+| `memory_project_map` | Get a global map of all projects tracked in Memento: title, primary tool and document counts. Use fo |
+| `mind_resonance` | 心领神会 (Mind Resonance): Achieve instant mental alignment and heart-to-heart understanding with the us |
+| `memory_check_rule` | Pre-flight check against the user |
+| `memory_pitfall` | Record a pitfall after you hit a failure, found its cause, and fixed it. Memento warns about it next |
+| `memory_skill` | Skills the user approved: procedures that worked in their own environment. With a query (e.g. |
+| `todo_list` | The user |
+| `todo_add` | Record something the user wants done later (\ |
+| `todo_update` | Close or edit a todo. status: done | dropped | open. todo_id: the id (or its first 8 chars) from tod |
+| `device_list` | The user |
+| `device_logs` | A device |
+| `task_start` | Run any coding agent (claude, codex, antigravity, workbuddy, opencode, gemini, cursor, kiro, copilot |
+| `task_status` | A task |
+| `task_wait_all` | Wait for multiple parallel tasks started via task_start. Returns as soon as any task waits for an an |
+| `task_list` | List recent or currently running agent/shell tasks across the user |
+| `task_reply` | Answer the question a running task is waiting on (an approval: 允许 / 本次都允许 / 拒绝, or one of its option |
+| `task_stop` | Stop a running task (and its agent process tree + any delegated child tasks on the user |
+| `plan_create` | Create a managed multi-agent collaborative plan (DAG) on Memento: automatically splits a large goal  |
+| `plan_status` | Check a collaborative plan |
+
 ### WebSocket Control & Data Plane Events
 
-`error`
+`connected`, `pong`, `commands_pending`, `get_agent_capabilities`, `get_agent_quotas`, `task_dispatch`, `task_cancel`, `task_input`, `p2p_offer`, `file_stat_req`, `file_chunk_req`, `ws_relay_reply`, `workspace_export_req`, `workspace_apply_req`, `workspace_exec_req`, `workspace_exec_status`, `workspace_exec_cancel`, `workspace_commit_req`, `workspace_get_req`, `workspace_put_req`, `session_export_req`, `session_rename`, `agent_login_req`, `git_diff_req`, `term_open`
 
 ## 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints
 
 ### Workspace Package Dependency Graph
 
-- `apps/desktop/dist-embedded/web/apps/web` ➔ `packages/core` (`@memento/core`)
 - `apps/desktop` ➔ `packages/daemon` (`@memento/daemon`)
 - `apps/desktop` ➔ `packages/mcp` (`@memento/mcp`)
 - `apps/web` ➔ `packages/core` (`@memento/core`)
@@ -199,11 +630,15 @@ flowchart TD
 ### AST Cross-Layer Call & Import Graph (Entry ➔ Service / Store)
 
 - `src/embedded-server` ➔ `local-server`
+- `src/frontmost-app` ➔ `helpers`
 - `src/local-server` ➔ `embedded-server`
 - `src/main` ➔ `daemon-host`
 - `src/main` ➔ `embedded-server`
+- `src/main` ➔ `frontmost-app`
 - `src/main` ➔ `local-server`
+- `src/main` ➔ `media-and-notify`
 - `src/main` ➔ `mobile-connect`
+- `src/main` ➔ `updater`
 - `src/main` ➔ `helpers`
 - `app/+native-intent` ➔ `lib/deeplink`
 - `app/_layout` ➔ `lib/session`
@@ -211,13 +646,9 @@ flowchart TD
 - `app/index` ➔ `components/GlassSurface`
 - `app/index` ➔ `components/Icon`
 - `app/index` ➔ `components/ui`
+- `app/index` ➔ `lib/api`
 - `app/index` ➔ `lib/deeplink`
 - `app/index` ➔ `lib/notifications`
-- `app/index` ➔ `lib/session`
-- `app/index` ➔ `lib/standalone-route`
-- `app/index` ➔ `lib/theme`
-- `app/login` ➔ `components/PairScanner`
-- `app/login` ➔ `components/ui`
 
 ### CLI Binaries & Automation Entrypoints
 
@@ -246,22 +677,25 @@ flowchart TD
 | GitHub Actions | `Embedded Postgres + pgvector` | [`.github/workflows/embedded-pg.yml`](.github/workflows/embedded-pg.yml) | Jobs: build |
 | GitHub Actions | `Personal images (stable, multi-arch)` | [`.github/workflows/personal-images.yml`](.github/workflows/personal-images.yml) | Jobs: tags, arm64, stable |
 | K8s / GitOps | `gitrepo.yaml` | [`deploy/fleet/gitrepo.yaml`](deploy/fleet/gitrepo.yaml) | Resources: GitRepo |
-| K8s / GitOps | `api-ts.yaml` | [`deploy/k8s/api-ts.yaml`](deploy/k8s/api-ts.yaml) | Resources: Deployment, Service |
+| K8s / GitOps | `api-ts.yaml` | [`deploy/k8s/api-ts.yaml`](deploy/k8s/api-ts.yaml) | Resources: Deployment, Service, PodDisruptionBudget |
 | K8s / GitOps | `fleet-watchdog.yaml` | [`deploy/k8s/fleet-watchdog.yaml`](deploy/k8s/fleet-watchdog.yaml) | Resources: ServiceAccount, ClusterRole, ClusterRoleBinding, Role, RoleBinding |
 | K8s / GitOps | `ingress.yaml` | [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) | Resources: Ingress |
 | K8s / GitOps | `kustomization.yaml` | [`deploy/k8s/kustomization.yaml`](deploy/k8s/kustomization.yaml) | Resources: Kustomization |
 | K8s / GitOps | `migrate-job.yaml` | [`deploy/k8s/migrate-job.yaml`](deploy/k8s/migrate-job.yaml) | Resources: Job |
 | K8s / GitOps | `studio.yaml` | [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) | Resources: PersistentVolumeClaim, Deployment, Service |
-| K8s / GitOps | `web.yaml` | [`deploy/k8s/web.yaml`](deploy/k8s/web.yaml) | Resources: Deployment, Service |
+| K8s / GitOps | `web.yaml` | [`deploy/k8s/web.yaml`](deploy/k8s/web.yaml) | Resources: Deployment, Service, PodDisruptionBudget |
 
 ### Automated Test Suite Matrix
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 86 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 49 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 8 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `helpers.test.ts`, `local-server.test.ts` |
-| apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 5 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `standalone-route.test.ts`, `webview-props.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 89 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 87 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `ai-provider-calls.test.ts`, `ask-dispatch-core.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 77 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 11 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts`, `helpers.test.ts` |
+| apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 8 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts`, `session.test.ts` |
+| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 4 | `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts`, `tools-and-compat.test.ts` |
+| scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 2 | `ask-stream.test.ts`, `task-events.test.ts` |
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
@@ -269,35 +703,41 @@ flowchart TD
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (6 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (6 commits)
 - [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (5 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
 ```bash
-# Unit Tests
-npm test
-# Typecheck
-npx tsc --noEmit
-# Code Lint
-npm run lint
-# Build Package
-npm run build
+# Server Typecheck, Lint & Tests (Hono + Drizzle)
+npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server
+
+# Frontend Typecheck, Lint & Tests (Next.js)
+npm run typecheck -w web && npm run lint -w web && npm test -w web
+
+# Daemon Typecheck, Lint & Tests
+npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon
+
+# MCP Server Typecheck, Lint & Tests
+npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp
+
+# Desktop Typecheck & Tests (Electron)
+npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ```
 
 ## 9. Recent Architectural Evolutions
 
+- `720610ad` (2026-12-08): fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193）
 - `c12f375d` (2026-12-08): fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192）
 - `796c7e1c` (2026-12-08): fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191）
 - `e018fbd8` (2026-12-07): chore(deploy): 更新 filmkit 镜像至 cd06e44bd622（人声区间字幕对齐与标准普通话发声约束）
 - `84852ff1` (2026-12-07): fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态
 - `c8a8a47e` (2026-12-07): fix(web): 顶栏改为容器查询自适应并避让 Windows 系统标题栏按钮
-- `d783ac98` (2026-12-07): chore(deploy): filmkit 镜像升级至 96d8e90b4b7a（集成 Gemini Omni 多图原照锁脸）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -315,13 +755,13 @@ npm run build
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 115（✅ 115 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `c12f375d` fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192） → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-PANEL-TRUE`, `R-CONFIG-LOCK`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-STANDALONE-DISCOVERY-SYNC`, `S-QUOTA`, `S-CLIENT-VERSION`
-- `796c7e1c` fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191） → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
+- `720610ad` fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193） → `F-ASK`, `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-WORKBUDDY-WIN-LAYOUT`, `S-CLIENT-VERSION`
+- `c12f375d` fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192） → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-PANEL-TRUE`, `R-CONFIG-LOCK`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-STANDALONE-DISCOVERY-SYNC`, `R-DAEMON-EVENT-PATH-MCP`, `S-QUOTA`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

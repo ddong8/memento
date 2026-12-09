@@ -205,7 +205,7 @@ export function decodeLiteral(body: string, raw: boolean, bytes: boolean): strin
         const close = body[i] === "{" ? body.indexOf("}", i) : -1;
         const name = close > i + 1 ? body.slice(i + 1, close) : "";
         // No Unicode name database in JS: accept well-formed names, value U+FFFD
-        if (!/^[A-Za-z0-9][A-Za-z0-9 \-]*$/.test(name)) syntaxError("(unicode error) malformed \\N character escape");
+        if (!/^[A-Za-z0-9][A-Za-z0-9 -]*$/.test(name)) syntaxError("(unicode error) malformed \\N character escape");
         out += "�";
         i = close + 1;
         break;

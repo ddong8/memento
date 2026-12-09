@@ -24,7 +24,13 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-const readJson = (f: string) => JSON.parse(readFileSync(f, "utf8")) as Record<string, any>;
+interface McpConfigDoc {
+  numStartups?: number;
+  mcpServers: Record<string, { command?: string; [k: string]: unknown }>;
+  projects: Record<string, { allowedTools?: string[]; mcpServers: Record<string, unknown> }>;
+}
+
+const readJson = (f: string) => JSON.parse(readFileSync(f, "utf8")) as McpConfigDoc;
 const backups = () => (existsSync(join(home, ".memento", "backups", "mcp")) ? readdirSync(join(home, ".memento", "backups", "mcp")) : []);
 const run = (add: string[] = []) => applyMcpRegistration({ launcher, add, home, targets });
 
@@ -57,8 +63,8 @@ it("rewrites the Python-era entry with its stale token, and folds the old local-
   expect(out.mcpServers.github).toEqual(config.mcpServers.github);
   // The user's own setting stays; no token anywhere
   expect(out.mcpServers["memento-memory"]).toEqual({ ...claudeEntry, timeout: 30000 });
-  expect(Object.keys(out.projects["C:/work/a"].mcpServers)).toEqual(["memento-memory", "mine"]);
-  expect(out.projects["C:/work/a"].mcpServers["memento-memory"]).toEqual(claudeEntry);
+  expect(Object.keys(out.projects["C:/work/a"]!.mcpServers)).toEqual(["memento-memory", "mine"]);
+  expect(out.projects["C:/work/a"]!.mcpServers["memento-memory"]).toEqual(claudeEntry);
   expect(out.projects["C:/work/b"]).toEqual({ allowedTools: ["Bash"] });
   expect(JSON.stringify(out)).not.toMatch(/token/);
   expect(backups()).toHaveLength(1);
@@ -112,7 +118,7 @@ it("writes Antigravity's entry where the installed version reads it", async () =
   const t = defaultMcpTargets(home, {});
   expect(t.antigravity).toEqual({ toolHome: join(gemini, "antigravity"), file: current, format: "json" });
   expect(await applyMcpRegistration({ launcher, add: ["antigravity"], home, targets: { antigravity: t.antigravity! } })).toEqual({ antigravity: "added" });
-  expect(readJson(current).mcpServers["memento-memory"].command).toBe(EXE);
+  expect(readJson(current).mcpServers["memento-memory"]?.command).toBe(EXE);
   expect(readFileSync(legacy, "utf8")).toBe('{\n  "mcpServers": {}\n}');
 
   // Only the agy CLI installed
@@ -152,7 +158,7 @@ it("keeps five backups per tool", async () => {
   const kept = backups().filter((f) => f.startsWith("cursor-"));
   expect(kept).toHaveLength(5);
   // The newest five, taken before each rewrite: the last holds what the last run found
-  expect(readJson(join(home, ".memento", "backups", "mcp", kept.sort().at(-1)!)).mcpServers["memento-memory"].command).toBe("old-6");
+  expect(readJson(join(home, ".memento", "backups", "mcp", kept.sort().at(-1)!)).mcpServers["memento-memory"]?.command).toBe("old-6");
 });
 
 const codexOld = [

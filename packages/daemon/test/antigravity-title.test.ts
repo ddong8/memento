@@ -9,7 +9,6 @@ import {
   extractUserTitleFromText,
   healAntigravitySession,
   isJunkAntigravityTitle,
-  updateAntigravitySessionTitle,
 } from "../src/antigravity.js";
 
 describe("Antigravity Title Synchronization and Healing", () => {

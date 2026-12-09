@@ -45,12 +45,13 @@ env:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       targets: ${{ steps.diff.outputs.targets }}
       server: ${{ steps.diff.outputs.server }}
       web: ${{ steps.diff.outputs.web }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -91,6 +92,7 @@ jobs:
     name: wait for CI
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Wait for CI workflow on this commit to pass
         env:
@@ -130,12 +132,13 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.targets != '[]'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         target: ${{ fromJSON(needs.changes.outputs.targets) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - id: vars
         run: echo "sha=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
@@ -154,6 +157,8 @@ jobs:
           context: .
           file: ${{ matrix.target.file }}
           push: true
+          cache-from: type=gha,scope=${{ matrix.target.image }}-amd64
+          cache-to: type=gha,mode=max,scope=${{ matrix.target.image }}-amd64
           build-args: |
             GIT_SHA=${{ steps.vars.outputs.sha }}
           tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.target.image }}:${{ steps.vars.outputs.sha }}
@@ -164,11 +169,12 @@ jobs:
       !cancelled() && needs.build.result == 'success' &&
       (needs.wait-ci.result == 'success' || needs.wait-ci.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       server: ${{ steps.pin.outputs.server }}
       web: ${{ steps.pin.outputs.web }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: docker/login-action@v3
         with:
@@ -261,12 +267,17 @@ jobs:
           SHA_SHORT="${SHA:0:12}"
           server_live() {
             [ "$SERVER" != true ] && return 0
-            live=$(curl -fsS --max-time 6 https://mem.ihasy.com/health | jq -r '.version // ""' || true)
-            [[ "$live" == *"$SHA_SHORT"* ]] && curl -fsS --max-time 6 -D - -o /dev/null https://mem.ihasy.com/health | grep -iq "^x-memento-server: ts .*$SHA_SHORT"
+            for _ in 1 2 3; do
+              live=$(curl -fsS --max-time 6 https://mem.ihasy.com/health | jq -r '.version // ""' || true)
+              [[ "$live" == *"$SHA_SHORT"* ]] || return 1
+              curl -fsS --max-time 6 -D - -o /dev/null https://mem.ihasy.com/health | grep -iq "^x-memento-server: ts .*$SHA_SHORT" || return 1
+            done
           }
           web_live() {
             [ "$WEB" != true ] && return 0
-            curl -fsS --max-time 8 https://mem.ihasy.com/auth/login 2>/dev/null | grep -q "$SHA_SHORT"
+            for _ in 1 2 3; do
+              curl -fsS --max-time 8 https://mem.ihasy.com/auth/login 2>/dev/null | grep -q "$SHA_SHORT" || return 1
+            done
           }
           for i in $(seq 1 150); do
             s=未切换; w=未切换

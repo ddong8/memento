@@ -51,9 +51,17 @@ export async function hit(redis: Redis | null, key: string, window: number): Pro
     }
   }
   const t = now();
-  if (local.size >= LOCAL_MAX_KEYS) for (const [k, e] of local) if (e.end <= t) local.delete(k);
+  if (local.size >= LOCAL_MAX_KEYS) {
+    for (const [k, e] of local) if (e.end <= t) local.delete(k);
+    while (local.size >= LOCAL_MAX_KEYS) {
+      const oldest = local.keys().next().value;
+      if (oldest === undefined) break;
+      local.delete(oldest);
+    }
+  }
   let e = local.get(key);
   if (!e || e.end <= t) e = { n: 0, end: t + window };
+  local.delete(key);
   local.set(key, { n: e.n + 1, end: e.end });
 }
 

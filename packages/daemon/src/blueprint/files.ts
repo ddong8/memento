@@ -22,6 +22,7 @@ export const IGNORED_DIRS = new Set([
   ".mypy_cache",
   ".tox",
   "dist",
+  "dist-embedded",
   "build",
   ".next",
   ".turbo",

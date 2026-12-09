@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261128_005_perf_tuning";
+export const CURRENT_SCHEMA_VERSION = "20261209_006_security_perf_indexes";
 
 function locateSchemaSql(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -115,6 +115,8 @@ const IDEMPOTENT_INDEXES: string[] = [
   "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_oidc_subject ON users (oidc_subject) WHERE oidc_subject IS NOT NULL",
   "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_github_id ON users (github_id) WHERE github_id IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS ix_documents_embedding_due ON documents (embedding_status, embedding_next_at) WHERE embedding_status IN ('pending', 'failed')",
+  "CREATE INDEX IF NOT EXISTS idx_documents_knowledge_status ON documents (knowledge_status) WHERE knowledge_status IN ('failed', 'pending')",
+  "CREATE INDEX IF NOT EXISTS idx_access_logs_created_at ON access_logs (created_at DESC)",
   "CREATE INDEX IF NOT EXISTS idx_documents_machine_synced ON documents (machine_id, synced_at DESC)",
   "CREATE INDEX IF NOT EXISTS idx_document_search_tsv ON document_search USING gin (content_tsv)",
   "CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_summary_user_date_tool ON daily_summaries (user_id, summary_date, tool_id)",
@@ -126,6 +128,7 @@ const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX IF NOT EXISTS idx_conv_msg_timestamp ON conversation_messages (timestamp)",
   "CREATE INDEX IF NOT EXISTS idx_conv_msg_doc_ts ON conversation_messages (document_id, timestamp)",
   "CREATE INDEX IF NOT EXISTS idx_conv_msg_doc_dialogue ON conversation_messages (document_id, line_number) WHERE role IN ('user', 'assistant')",
+  "CREATE INDEX IF NOT EXISTS idx_conv_msg_chat_ts ON conversation_messages (\"timestamp\", document_id) WHERE role IN ('user', 'assistant') AND content NOT LIKE '[Result]%' AND content NOT LIKE '[Tool:%' AND \"timestamp\" IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS idx_conv_msg_role_ts ON conversation_messages (role, timestamp DESC) WHERE role IN ('user', 'assistant')",
   "CREATE INDEX IF NOT EXISTS idx_documents_tool_synced ON documents (tool_id, synced_at DESC)",
   "CREATE INDEX IF NOT EXISTS idx_documents_project_synced ON documents (project_id, synced_at DESC)",
@@ -161,10 +164,26 @@ const LZ4_COLUMNS: [string, string][] = [
   ["conversation_messages", "content"],
 ];
 
-export async function runAllMigrations(sqlClient: postgres.Sql, schemaPath?: string): Promise<string> {
+export async function runAllMigrations(
+  sqlClient: postgres.Sql,
+  schemaPath?: string,
+  opts?: { force?: boolean },
+): Promise<string> {
+  const force = Boolean(opts?.force || process.argv.includes("--force"));
   await sqlClient.begin(async (tx) => {
     const q = tx as unknown as postgres.Sql;
     await q.unsafe(`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK_ID})`);
+
+    // Fast path: if schema_migrations already records CURRENT_SCHEMA_VERSION and --force is not set, skip full DDL scan.
+    if (!force) {
+      const [migReg] = await q<{ t: string | null }[]>`SELECT to_regclass('public.schema_migrations')::text AS t`;
+      if (migReg?.t) {
+        const [applied] = await q<{ version: string }[]>`
+          SELECT version FROM schema_migrations WHERE version = ${CURRENT_SCHEMA_VERSION} LIMIT 1
+        `;
+        if (applied) return;
+      }
+    }
 
     // Extensions first (pgvector + pg_trgm)
     await execSavepoint(q, "sp_ext_vec", "CREATE EXTENSION IF NOT EXISTS vector");

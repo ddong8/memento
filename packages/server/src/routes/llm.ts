@@ -10,6 +10,7 @@ import { users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject } from "../http";
 import { getSystemDefaultLlmInfo } from "../services/ai-provider";
 import { modelEndpointViolation } from "../services/enterprise-policy";
+import { verifyPublicUrl } from "../services/public-address";
 import { revealLlmSettings, sealLlmSettings } from "../services/secret-box";
 
 export const llmRoutes = new Hono<AppEnv>();
@@ -256,6 +257,16 @@ llmRoutes.put("/agent", async (c) => {
   return c.json({ claude_memento_client: mementoClientFlag(data) });
 });
 
+function summarizeUpstreamStatus(status: number): string {
+  if (status >= 300 && status < 400) return "目标服务返回重定向，已拒绝自动跟随";
+  if (status === 401 || status === 403) return "鉴权失败，请检查 API Key 或权限配置";
+  if (status === 404) return "接口路径或模型不存在";
+  if (status === 429) return "请求频率受限或账户额度不足";
+  if (status === 400 || status === 422) return "请求参数或模型名称不被目标服务接受";
+  if (status >= 500) return "上游模型服务暂时不可用";
+  return "上游模型服务返回异常状态";
+}
+
 llmRoutes.post("/test", async (c) => {
   const { settings } = c.var.deps;
   const user = await currentUser(c);
@@ -263,11 +274,14 @@ llmRoutes.post("/test", async (c) => {
   const saved = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
   const sysDef = getSystemDefaultLlmInfo();
 
-  let baseUrl = String(body.base_url ?? "").trim().replace(/\/+$/, "");
+  const reqBaseUrl = String(body.base_url ?? "").trim().replace(/\/+$/, "");
+  const savedBaseUrl = String(saved.base_url ?? "").trim().replace(/\/+$/, "");
+  let baseUrl = reqBaseUrl;
   let apiKey = String(body.api_key ?? "").trim();
   let model = String(body.primary_model || body.model || "").trim();
 
-  if (!baseUrl) baseUrl = String(saved.base_url ?? "").trim().replace(/\/+$/, "") || sysDef.base_url;
+  const usedSystemDefault = !reqBaseUrl && !savedBaseUrl && Boolean(sysDef.base_url);
+  if (!baseUrl) baseUrl = savedBaseUrl || sysDef.base_url;
   if (!model) model = String(saved.primary_model || saved.model || "").trim() || sysDef.model;
   if (!apiKey || apiKey.includes("****")) apiKey = String(saved.api_key ?? "").trim();
   if (!apiKey && baseUrl === sysDef.base_url) apiKey = (process.env.MEMENTO_AI_API_KEY || "").trim();
@@ -277,6 +291,20 @@ llmRoutes.post("/test", async (c) => {
   if (!baseUrl) return c.json({ ok: false, success: false, error: "未指定 API Base URL，请填写端点地址或选择上方服务商预设", latency_ms: 0 });
   if (!model) return c.json({ ok: false, success: false, error: "未指定模型名称，请填写或选择测试的模型", latency_ms: 0 });
 
+  // When MEMENTO_ALLOWED_MODEL_HOSTS is not explicitly configured, block private/loopback/metadata SSRF targets.
+  const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
+  if (!hasAllowlist && !usedSystemDefault) {
+    const checked = await verifyPublicUrl(baseUrl);
+    if (!checked.ok) {
+      return c.json({
+        ok: false,
+        success: false,
+        error: `目标端点被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`,
+        latency_ms: 0,
+      });
+    }
+  }
+
   const start = performance.now();
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -284,6 +312,7 @@ llmRoutes.post("/test", async (c) => {
     const resp = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers,
+      redirect: "manual",
       body: JSON.stringify({
         model,
         messages: [{ role: "user", content: "请只回复五个汉字：'大模型连通'，不要输出任何多余内容。" }],
@@ -294,8 +323,14 @@ llmRoutes.post("/test", async (c) => {
     });
     const latencyMs = Math.floor(performance.now() - start);
     if (resp.status !== 200) {
-      const errText = (await resp.text().catch(() => "")).slice(0, 300);
-      return c.json({ ok: false, success: false, status_code: resp.status, error: `HTTP ${resp.status}: ${errText}`, latency_ms: latencyMs });
+      await resp.body?.cancel().catch(() => {});
+      return c.json({
+        ok: false,
+        success: false,
+        status_code: resp.status,
+        error: `HTTP ${resp.status}: ${summarizeUpstreamStatus(resp.status)}`,
+        latency_ms: latencyMs,
+      });
     }
     const data = (await resp.json()) as { choices?: { message?: { content?: string; reasoning_content?: string } }[] };
     const msg = data.choices?.[0]?.message;
@@ -306,6 +341,6 @@ llmRoutes.post("/test", async (c) => {
     if ((e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError") {
       return c.json({ ok: false, success: false, error: "请求超时（超过 15 秒）。请检查 Base URL 是否可访问或服务商网络状态。", latency_ms: latencyMs });
     }
-    return c.json({ ok: false, success: false, error: `${(e as Error)?.name || "Error"}: ${(e as Error)?.message || e}`, latency_ms: latencyMs });
+    return c.json({ ok: false, success: false, error: `连接目标模型服务失败 (${(e as Error)?.name || "Error"})`, latency_ms: latencyMs });
   }
 });

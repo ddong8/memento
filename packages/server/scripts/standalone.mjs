@@ -129,6 +129,11 @@ async function main() {
   const pgPass = prev.get("POSTGRES_PASSWORD") || randomBytes(24).toString("hex");
   const publicUrl = process.env.MEMENTO_PUBLIC_URL || prev.get("MEMENTO_PUBLIC_URL") || `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
 
+  const defaultCorsRegex =
+    "^https?://(localhost|127\\.0\\.0\\.1|10\\.\\d+\\.\\d+\\.\\d+|172\\.(1[6-9]|2\\d|3[01])\\.\\d+\\.\\d+|192\\.168\\.\\d+\\.\\d+)(:\\d+)?$|^(capacitor|ionic|file)://";
+  const corsRegex =
+    process.env.MEMENTO_CORS_ALLOW_ORIGIN_REGEX || prev.get("MEMENTO_CORS_ALLOW_ORIGIN_REGEX") || defaultCorsRegex;
+
   const envEntries = [
     ["POSTGRES_PASSWORD", pgPass],
     ["MEMENTO_DATABASE_URL", `postgres://postgres:${pgPass}@127.0.0.1:${pgPort}/postgres`],
@@ -140,7 +145,7 @@ async function main() {
     ["MEMENTO_HOST", host],
     ["MEMENTO_PORT", String(port)],
     ["MEMENTO_PUBLIC_URL", publicUrl],
-    ["MEMENTO_CORS_ALLOW_ORIGIN_REGEX", prev.get("MEMENTO_CORS_ALLOW_ORIGIN_REGEX") || ".*"],
+    ["MEMENTO_CORS_ALLOW_ORIGIN_REGEX", corsRegex],
     ["MEMENTO_REGISTRATION_MODE", prev.get("MEMENTO_REGISTRATION_MODE") || "closed"],
     ["MEMENTO_ENABLE_SCHEDULER", "true"],
     ["MEMENTO_REMOTE_EXEC", "1"],
@@ -159,8 +164,13 @@ async function main() {
     mkdirSync(pgDataDir, { recursive: true, mode: 0o700 });
     const passFile = join(dataDir, ".pgpass.tmp");
     writeFileSync(passFile, `${pgPass}\n`, { mode: 0o600 });
-    const res = await runFile(initdb, ["-D", pgDataDir, "-U", "postgres", "--auth=scram-sha-256", `--pwfile=${passFile}`, "--encoding=UTF8", "--locale=C"], pgEnv);
-    try { writeFileSync(passFile, ""); } catch {}
+    let res;
+    try {
+      res = await runFile(initdb, ["-D", pgDataDir, "-U", "postgres", "--auth=scram-sha-256", `--pwfile=${passFile}`, "--encoding=UTF8", "--locale=C"], pgEnv);
+    } finally {
+      try { writeFileSync(passFile, ""); } catch {}
+      try { rmSync(passFile, { force: true }); } catch {}
+    }
     if (res.code !== 0) throw new Error(`initdb 失败:\n${res.out}`);
   }
 
@@ -174,13 +184,29 @@ async function main() {
   let webChild = null;
   let apiChild = null;
   let stopping = false;
+  const waitChildExit = (child, timeoutMs = 6000) =>
+    new Promise((resolve) => {
+      if (!child || child.exitCode !== null || child.signalCode !== null) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch {}
+        resolve();
+      }, timeoutMs);
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+
   const shutdown = async () => {
     if (stopping) return;
     stopping = true;
     console.log("\n[memento] 正在优雅停止服务与内置数据库...");
     try { apiChild?.kill("SIGTERM"); } catch {}
     try { webChild?.kill("SIGTERM"); } catch {}
-    await new Promise((r) => setTimeout(r, 500));
+    await Promise.all([waitChildExit(apiChild, 6000), waitChildExit(webChild, 6000)]);
     await runFile(pgCtl, ["-D", pgDataDir, "-m", "fast", "-w", "stop"], pgEnv).catch(() => {});
     process.exit(0);
   };

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { useI18n } from "@/lib/i18n";
@@ -9,6 +10,18 @@ import { formatExcerpt, formatRelativeTime, type Source } from "@/lib/ask/turns"
 export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: Source[]; onClose: () => void }) {
   const { t, locale } = useI18n();
   const isZh = locale.startsWith("zh");
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
     <div
       style={{
@@ -32,6 +45,9 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
 
       {/* Drawer content */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t.ask.sources}
         style={{
           position: "relative",
           width: "min(460px, 92vw)",

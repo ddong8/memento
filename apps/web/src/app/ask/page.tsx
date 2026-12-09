@@ -37,12 +37,16 @@ const HandoffModal = dynamic(
   () => import("@/components/ask/HandoffModal").then((m) => m.HandoffModal),
   { ssr: false }
 );
+const HistoryDrawer = dynamic(
+  () => import("@/components/ask/HistoryDrawer").then((m) => m.HistoryDrawer),
+  { ssr: false }
+);
 
 
 import type { AgentCapabilities, ConversationHandoffOrigin, ConversationHandoffResponse, SessionResumeCost } from "@/lib/api-client";
 import { GIT_DIFF_OPEN_EVENT, handoffModeLabel, type OpenGitDiffEventDetail } from "@/lib/ask/git-review";
 import { AssistantBubble, UserBubble } from "@/components/ask/bubbles";
-import { HistoryDrawer, resolveConversationAgent } from "@/components/ask/HistoryDrawer";
+import { resolveConversationAgent } from "@/lib/ask/conversation-agent";
 import { SourcesDrawer } from "@/components/ask/SourcesDrawer";
 import { SessionResumeBanner } from "@/components/ask/SessionResumeBanner";
 import AiContextBar from "@/components/ask/AiContextBar";
@@ -62,7 +66,8 @@ import { MultiSelectShareBar } from "@/components/ask/MultiSelectShareBar";
 import { useMobileKeyboardOffset } from "@/hooks/useMobileKeyboardOffset";
 import { useAskNavigation } from "@/hooks/ask/useAskNavigation";
 import { useAskRunWatchdog } from "@/hooks/ask/useAskRunWatchdog";
-import { downloadConversationMarkdown } from "@/lib/ask/export-markdown";
+import { useAskTurnSelection } from "@/hooks/ask/useAskTurnSelection";
+import { useAskVoiceInput } from "@/hooks/ask/useAskVoiceInput";
 import {
   fetchLatestSessionMessages,
   isJunkSessionTitle,
@@ -81,11 +86,7 @@ import { conversationConfigLocked } from "@/lib/ask/config-lock";
 import { cleanProjectPath, homeDeviceOf, isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
 import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
 import {
-  answeredQuestionEntries,
-  deliveredFollowUpEntries,
-  deliveredFollowUps,
   type FollowUp,
-  formatReplyForCopy,
   nextMessage,
   requeue,
   steerableTaskId,
@@ -225,10 +226,12 @@ function AskPageContent() {
   useEffect(() => {
     if (streaming || !syncTurnsMedia) return;
     const run = () => syncTurnsMedia(turns);
-    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-      const id = (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(run, { timeout: 220 });
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(run, { timeout: 220 });
       return () => {
-        (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(id);
+        if (typeof window.cancelIdleCallback === "function") {
+          window.cancelIdleCallback(id);
+        }
       };
     }
     const timer = setTimeout(run, 80);
@@ -455,7 +458,10 @@ function AskPageContent() {
   const codeDeviceRef = useRef<string>(codeDevice);
   codeDeviceRef.current = codeDevice;
   /** Whose folders a project resolves to when the agent runs on dev: the code device, if one is picked. */
-  const folderDev = (dev: string) => (codeDeviceRef.current && isConcreteDevice(dev) ? codeDeviceRef.current : dev);
+  const folderDev = useCallback(
+    (dev: string) => (codeDeviceRef.current && isConcreteDevice(dev) ? codeDeviceRef.current : dev),
+    [],
+  );
   const cwdRef = useRef<string>(cwd);
   cwdRef.current = cwd;
   const autoPinnedRef = useRef<string>("");
@@ -580,13 +586,7 @@ function AskPageContent() {
   const showScrollBottomRef = useRef<boolean>(false);
   const [quotaOpen, setQuotaOpen] = useState<boolean>(false);
   const [quotasData, setQuotasData] = useState<AgentQuotasResponse | null>(() => askCache?.quotasData || getLocalCachedQuotas(initSnap?.selectedDevice || selectedDevice));
-  const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
-  const [shareTargetId, setShareTargetId] = useState<string>("");
-  const [shareTitle, setShareTitle] = useState<string>("");
-  const [shareContent, setShareContent] = useState<string>("");
-  const [shareInitialTab, setShareInitialTab] = useState<"link" | "publish">("link");
-  const [selectTurnsMode, setSelectTurnsMode] = useState<boolean>(false);
-  const [selectedTurnIndices, setSelectedTurnIndices] = useState<number[]>([]);
+  const displayConvTitleRef = useRef<string>("");
 
   const { conversationActiveTool, conversationRecentTools } = useMemo(() => {
     const active = executionMode;
@@ -787,12 +787,6 @@ function AskPageContent() {
     };
   }, [selectedSessionId, sessions, executionMode, sessionCostTick]);
 
-  const openSingleShare = useCallback((convId: string, title?: string) => {
-    setShareTargetId(convId);
-    setShareTitle(title || (isZh ? "对话分享" : "Conversation Share"));
-    setShareModalOpen(true);
-  }, [isZh]);
-
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollSettleTimersRef = useRef<NodeJS.Timeout[]>([]);
@@ -912,6 +906,37 @@ function AskPageContent() {
   const turnsRef = useRef<Turn[]>([]);
   const rafIdRef = useRef<number>(0);
   const turnsDirtyRef = useRef(false);
+
+  const {
+    shareModalOpen,
+    shareTargetId,
+    shareTitle,
+    shareContent,
+    shareInitialTab,
+    closeShareModal,
+    selectTurnsMode,
+    selectedTurnIndices,
+    openSingleShare,
+    shareFromHistory,
+    toggleSelectTurn,
+    toggleSelectAllTurns,
+    cancelSelectTurns,
+    handleToggleSelectTurns: handleToggleSelectTurnsTopBar,
+    handleShareSelectedTurns,
+    handleShareAssistantTurn,
+    handleShareActiveConversation: handleShareTopBar,
+    handleExportMarkdown,
+  } = useAskTurnSelection({
+    turns,
+    totalTurns,
+    turnsRef,
+    conversations,
+    activeConversationIdRef,
+    displayConvTitleRef,
+    executionMode,
+    selectedDevice,
+    isZh,
+  });
 
   // Snapshot the live in-flight assistant turn + frame cursor when detaching so returning to the same run
   // renders immediately and resumes `/stream?after=lastId` without replaying hundreds of frames from 0.
@@ -1542,7 +1567,7 @@ function AskPageContent() {
         clearProjectAndSession(targetSessionId);
       }
     },
-    [inferConfigFromTurns, normalizeDeviceId]
+    [folderDev, inferConfigFromTurns, normalizeDeviceId]
   );
 
   // Load single conversation
@@ -1816,13 +1841,6 @@ function AskPageContent() {
     startNewChatRef.current = startNewChat;
   }, [startNewChat]);
 
-  const handleExportMarkdown = useCallback(() => {
-    if (!turns || turns.length === 0) return;
-    const activeConv = conversations.find((c) => c.id === activeConversationIdRef.current);
-    const title = activeConv?.title || (turns[0]?.content ? turns[0].content.trim().slice(0, 30) : "Memento 执行研报");
-    downloadConversationMarkdown(turns, { title, executionMode, selectedDevice });
-  }, [turns, conversations, executionMode, selectedDevice]);
-
   // Rename conversation
   const renameConversation = useCallback(
     async (id: string, newTitle: string) => {
@@ -1928,13 +1946,6 @@ function AskPageContent() {
   const openFromHistory = useCallback((id: string) => {
     void loadConversation(id, { force: true });
   }, [loadConversation]);
-  const shareFromHistory = useCallback((ids: string[]) => {
-    if (ids.length === 0) return;
-    // The ids picked in the drawer, which holds the selection
-    setShareTargetId(ids.join(","));
-    setShareTitle(isZh ? `批量对话分享 (${ids.length}条)` : `Batch Conversations (${ids.length})`);
-    setShareModalOpen(true);
-  }, [isZh]);
 
   // Fetch online/registered devices fresh on mount so switching servers + first login never hits a stale cache
   useEffect(() => {
@@ -2558,135 +2569,16 @@ function AskPageContent() {
   }, []);
 
   // Voice Input (Speech-to-Text) with real-time recognition & smart mobile fallback
-  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
-  const [speechHint, setSpeechHint] = useState<string | null>(null);
-  const speechHintTimer = useRef<NodeJS.Timeout | null>(null);
-  const recognitionRef = useRef<MementoSpeechRecognition | null>(null);
-
-  const toggleVoiceInput = useCallback(() => {
-    // 1. Instant tactile feedback
-    if (typeof window !== "undefined" && window.__memento_haptic) {
-      try {
-        window.__memento_haptic("medium");
-      } catch {}
-    }
-
-    if (isRecordingVoice) {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {}
-      }
-      setIsRecordingVoice(false);
-      return;
-    }
-
-    const isIOSDevice =
-      typeof navigator !== "undefined" &&
-      (/iPad|iPhone|iPod/.test(navigator.userAgent || "") ||
-        (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1));
-
-    const isMobileShell =
-      typeof window !== "undefined" &&
-      (!!window.ReactNativeWebView ||
-        (typeof navigator !== "undefined" && navigator.userAgent.includes("MementoMobile")));
-
-    // On iOS or within Mobile App, Apple strictly restricts third-party webviews from running
-    // Web Speech API (always throwing service-not-allowed).
-    // Instead of failing with a permission warning, immediately focus the input synchronously
-    // to bring up the iOS keyboard with the Apple Neural Engine dictation microphone.
-    if (isIOSDevice || isMobileShell) {
-      composerRef.current?.focus();
-      setTimeout(() => {
-        bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-      }, 80);
-      const msg = isZh
-        ? "已为您呼出键盘，点击键盘右下角「麦克风」即可开始语音吩咐！"
-        : "Keyboard opened. Tap the mic on your keyboard to dictate.";
-      showInAppToast(isZh ? "语音输入已就绪" : "Voice Input Ready", msg);
-      setSpeechHint(msg);
-      if (speechHintTimer.current) clearTimeout(speechHintTimer.current);
-      speechHintTimer.current = setTimeout(() => setSpeechHint(null), 5000);
-      return;
-    }
-
-    const SpeechRecognition =
-      typeof window !== "undefined"
-        ? window.SpeechRecognition || window.webkitSpeechRecognition
-        : null;
-
-    if (!SpeechRecognition) {
-      composerRef.current?.focus();
-      const msg = isZh
-        ? "当前环境暂不支持浏览器内置语音转录，请直接键入文本"
-        : "Speech recognition not supported in this browser.";
-      showInAppToast(isZh ? "提示" : "Notice", msg);
-      return;
-    }
-
-    try {
-      const recognition = new SpeechRecognition();
-      recognition.lang = isZh ? "zh-CN" : "en-US";
-      recognition.continuous = false;
-      recognition.interimResults = true;
-
-      recognition.onstart = () => {
-        setIsRecordingVoice(true);
-        setSpeechHint(null);
-      };
-
-      recognition.onresult = (event) => {
-        let transcript = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          transcript += event.results[i][0].transcript;
-        }
-        if (transcript) {
-          setInput((prev) => {
-            const trimmed = prev.trim();
-            const nextVal = trimmed ? `${trimmed} ${transcript}` : transcript;
-            if (askCache) {
-              askCache.input = nextVal;
-            }
-            return nextVal;
-          });
-        }
-      };
-
-      recognition.onerror = (e) => {
-        console.warn("Speech recognition error:", e);
-        setIsRecordingVoice(false);
-        const errType = e?.error;
-        if (errType === "not-allowed" || errType === "service-not-allowed") {
-          composerRef.current?.focus();
-          const fallbackMsg = isZh
-            ? "未开启麦克风权限：请在浏览器设置中允许麦克风访问"
-            : "Microphone blocked. Please grant microphone access in browser settings.";
-          showInAppToast(isZh ? "麦克风提示" : "Microphone Notice", fallbackMsg);
-          setSpeechHint(fallbackMsg);
-          if (speechHintTimer.current) clearTimeout(speechHintTimer.current);
-          speechHintTimer.current = setTimeout(() => setSpeechHint(null), 5000);
-        }
-      };
-
-      recognition.onend = () => {
-        setIsRecordingVoice(false);
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch (err) {
-      console.warn("Failed to start speech recognition:", err);
-      setIsRecordingVoice(false);
-      composerRef.current?.focus();
-      const fallbackMsg = isZh
-        ? "已为您呼出键盘，点击键盘右下角「麦克风」即可开始语音吩咐！"
-        : "Keyboard opened. Tap the mic on your keyboard to dictate.";
-      showInAppToast(isZh ? "语音输入已就绪" : "Voice Input Ready", fallbackMsg);
-      setSpeechHint(fallbackMsg);
-      if (speechHintTimer.current) clearTimeout(speechHintTimer.current);
-      speechHintTimer.current = setTimeout(() => setSpeechHint(null), 5000);
-    }
-  }, [isRecordingVoice, isZh, setInput]);
+  const syncVoiceInputCache = useCallback((nextVal: string) => {
+    if (askCache) askCache.input = nextVal;
+  }, []);
+  const { isRecordingVoice, speechHint, clearSpeechHint, toggleVoiceInput } = useAskVoiceInput({
+    isZh,
+    composerRef,
+    bottomRef,
+    setInput,
+    onInputSync: syncVoiceInputCache,
+  });
 
   useEffect(() => {
     if (deviceParam) {
@@ -4353,7 +4245,7 @@ function AskPageContent() {
         if (ticket === sessionsReqRef.current) setLoadingSessions(false);
       }
     },
-    [persistCurrentConfig, devices]
+    [folderDev, persistCurrentConfig, devices]
   );
 
   const loadProjectsForMode = useCallback(
@@ -4439,7 +4331,7 @@ function AskPageContent() {
         }
       }
     },
-    [handleSelectProject, persistCurrentConfig]
+    [folderDev, handleSelectProject, persistCurrentConfig]
   );
   loadProjectsRef.current = loadProjectsForMode;
 
@@ -4674,7 +4566,7 @@ function AskPageContent() {
       setEmptyConvId(activeConversationIdRef.current || null);
       setSessionPreview({ convId: activeConversationIdRef.current || "", sid, turns: loadedTurns });
     },
-    [conversations, normalizeDeviceId, sessions, startNewChat, takeOverCascade, upsertConversationSummary, detachStream, loadConversation, persistCurrentConfig, scrollConversationToBottom, setTurns]
+    [conversations, folderDev, normalizeDeviceId, sessions, startNewChat, takeOverCascade, upsertConversationSummary, detachStream, loadConversation, persistCurrentConfig, scrollConversationToBottom, setTurns]
   );
 
   // A conversation that continues a session but has no turns of its own yet (opened from the URL or the
@@ -4865,7 +4757,6 @@ function AskPageContent() {
     return raw || t.ask.title;
   }, [activeConversation, selectedSessionId, sessions, turns, t.ask.title]);
 
-  const displayConvTitleRef = useRef(displayConvTitle);
   useEffect(() => {
     displayConvTitleRef.current = displayConvTitle;
   }, [displayConvTitle]);
@@ -4982,64 +4873,6 @@ function AskPageContent() {
     }
   }, [activeConvAgent]);
 
-
-  const getTurnAbsIndex = useCallback((localIdx: number) => {
-    const curTurns = turnsRef.current;
-    const t = curTurns[localIdx];
-    if (t && typeof t.index === "number") {
-      return t.index;
-    }
-    const baseOffset = totalTurns > curTurns.length ? totalTurns - curTurns.length : 0;
-    return baseOffset + localIdx;
-  }, [totalTurns]);
-
-  const toggleSelectTurn = useCallback((index: number) => {
-    setSelectedTurnIndices((prev) =>
-      prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]
-    );
-  }, []);
-
-  const handleShareSelectedTurns = useCallback(() => {
-    const convId = activeConversationIdRef.current;
-    if (!convId || selectedTurnIndices.length === 0) return;
-    const sorted = [...selectedTurnIndices].sort((a, b) => a - b);
-    const absIndices = sorted.map(getTurnAbsIndex);
-    const targetId = `${convId}:${absIndices.join(",")}`;
-    const shareTitle = `${displayConvTitleRef.current || "Memento"} · 精选 (${sorted.length} 条消息)`;
-    setShareTargetId(targetId);
-    setShareTitle(shareTitle);
-    setShareModalOpen(true);
-  }, [selectedTurnIndices, getTurnAbsIndex]);
-
-  const handleShareAssistantTurn = useCallback((assistantIndex: number) => {
-    const convId = activeConversationIdRef.current;
-    if (!convId) return;
-    const curTurns = turnsRef.current;
-    const localIndices =
-      assistantIndex > 0 && curTurns[assistantIndex - 1]?.role === "user"
-        ? [assistantIndex - 1, assistantIndex]
-        : [assistantIndex];
-    const turnIndices = localIndices.map(getTurnAbsIndex);
-    const questionTurn =
-      assistantIndex > 0 && curTurns[assistantIndex - 1]?.role === "user"
-        ? curTurns[assistantIndex - 1]
-        : curTurns[assistantIndex];
-    const assistantTurn = curTurns[assistantIndex];
-    const excerpt = questionTurn?.content?.trim().slice(0, 36) || "问答";
-    const shareTitle = `${displayConvTitleRef.current || "Memento"} · 提问：${excerpt}${questionTurn?.content?.trim().length > 36 ? "..." : ""}`;
-    const formattedShareContent = assistantTurn?.content
-      ? formatReplyForCopy(
-          assistantTurn.content,
-          deliveredFollowUpEntries(assistantTurn, deliveredFollowUps(assistantTurn)),
-          answeredQuestionEntries(assistantTurn),
-        )
-      : "";
-    setShareTargetId(`${convId}:${turnIndices.join(",")}`);
-    setShareTitle(shareTitle);
-    setShareContent(formattedShareContent);
-    setShareInitialTab(formattedShareContent.length > 50 ? "publish" : "link");
-    setShareModalOpen(true);
-  }, [getTurnAbsIndex]);
 
   // Reset reverse-progressive window whenever switching to a different conversation
   useEffect(() => {
@@ -5183,15 +5016,75 @@ function AskPageContent() {
     setQuotaOpen(true);
   }, []);
 
-  const handleToggleSelectTurnsTopBar = useCallback(() => {
-    setSelectTurnsMode((prev) => !prev);
-    setSelectedTurnIndices([]);
-  }, []);
+  const toolbeltDeviceState = useMemo(
+    () => ({
+      devices,
+      selectedDevice,
+      codeDevice,
+      isCurrentDevOnline,
+      cwd,
+      showCwd,
+      worktreeMode,
+      folderDev,
+    }),
+    [devices, selectedDevice, codeDevice, isCurrentDevOnline, cwd, showCwd, worktreeMode, folderDev],
+  );
 
-  const handleShareTopBar = useCallback(() => {
-    const cid = activeConversationIdRef.current;
-    if (cid) openSingleShare(cid, displayConvTitleRef.current);
-  }, [openSingleShare]);
+  const toolbeltProjectState = useMemo(
+    () => ({
+      projects,
+      selectedProjectId,
+      selectedProjectIdRef,
+      selectedProjectTitle,
+    }),
+    [projects, selectedProjectId, selectedProjectTitle],
+  );
+
+  const toolbeltSessionState = useMemo(
+    () => ({
+      sessions,
+      selectedSessionId,
+      loadingSessions,
+      sessionsReqRef,
+      conversations,
+      activeConversation,
+    }),
+    [sessions, selectedSessionId, loadingSessions, conversations, activeConversation],
+  );
+
+  const toolbeltModelState = useMemo(
+    () => ({
+      executionMode,
+      capabilities,
+      quotasData,
+      selectedModel,
+      selectedEffort,
+      isCustomModel,
+      isRefreshingCaps,
+      permissionMode,
+    }),
+    [executionMode, capabilities, quotasData, selectedModel, selectedEffort, isCustomModel, isRefreshingCaps, permissionMode],
+  );
+
+  const toolbeltActions = {
+    handleDeviceChange,
+    handleCodeDeviceChange,
+    handleSelectProject,
+    handleSelectSession,
+    reloadCapabilities,
+    persistCurrentConfig,
+    takeOverCascade,
+    setCwd,
+    setShowCwd,
+    setWorktreeMode,
+    setSelectedProjectId,
+    setSelectedSessionId,
+    setSessions,
+    setSelectedModel,
+    setSelectedEffort,
+    setIsCustomModel,
+    setPermissionMode,
+  };
 
   const handleOpenFilePicker = useCallback(() => {
     fileInputRef.current?.click();
@@ -5678,18 +5571,9 @@ function AskPageContent() {
         isZh={isZh}
         selectedCount={selectedTurnIndices.length}
         totalCount={turns.length}
-        onToggleSelectAll={() => {
-          if (selectedTurnIndices.length === turns.length) {
-            setSelectedTurnIndices([]);
-          } else {
-            setSelectedTurnIndices(turns.map((_, idx) => idx));
-          }
-        }}
+        onToggleSelectAll={toggleSelectAllTurns}
         onShareSelected={handleShareSelectedTurns}
-        onCancel={() => {
-          setSelectTurnsMode(false);
-          setSelectedTurnIndices([]);
-        }}
+        onCancel={cancelSelectTurns}
       />
     </div>
   )}
@@ -6011,53 +5895,15 @@ function AskPageContent() {
 
             {/* Device & environment toolbelt */}
             <AskEnvironmentToolbelt
-              activeConversation={activeConversation}
-              capabilities={capabilities}
-              codeDevice={codeDevice}
+              deviceState={toolbeltDeviceState}
+              projectState={toolbeltProjectState}
+              sessionState={toolbeltSessionState}
+              modelState={toolbeltModelState}
+              actions={toolbeltActions}
               configLocked={configLocked}
               configLockedRef={configLockedRef}
-              conversations={conversations}
-              cwd={cwd}
-              devices={devices}
-              executionMode={executionMode}
-              folderDev={folderDev}
-              handleCodeDeviceChange={handleCodeDeviceChange}
-              handleDeviceChange={handleDeviceChange}
-              handleSelectProject={handleSelectProject}
-              handleSelectSession={handleSelectSession}
-              isCurrentDevOnline={isCurrentDevOnline}
-              isCustomModel={isCustomModel}
-              isRefreshingCaps={isRefreshingCaps}
               isZh={isZh}
-              loadingSessions={loadingSessions}
-              permissionMode={permissionMode}
-              persistCurrentConfig={persistCurrentConfig}
-              projects={projects}
-              quotasData={quotasData}
-              reloadCapabilities={reloadCapabilities}
-              selectedDevice={selectedDevice}
-              selectedEffort={selectedEffort}
-              selectedModel={selectedModel}
-              selectedProjectId={selectedProjectId}
-              selectedProjectIdRef={selectedProjectIdRef}
-              selectedProjectTitle={selectedProjectTitle}
-              selectedSessionId={selectedSessionId}
-              sessions={sessions}
-              sessionsReqRef={sessionsReqRef}
-              setCwd={setCwd}
-              setIsCustomModel={setIsCustomModel}
-              setPermissionMode={setPermissionMode}
-              setSelectedEffort={setSelectedEffort}
-              setSelectedModel={setSelectedModel}
-              setSelectedProjectId={setSelectedProjectId}
-              setSelectedSessionId={setSelectedSessionId}
-              setSessions={setSessions}
-              setShowCwd={setShowCwd}
-              setWorktreeMode={setWorktreeMode}
-              showCwd={showCwd}
               t={t}
-              takeOverCascade={takeOverCascade}
-              worktreeMode={worktreeMode}
             />
 
             {/* Active Resume Session Banner & Historical Context Preview */}
@@ -6123,7 +5969,7 @@ function AskPageContent() {
             )}
 
             {/* Speech Hint Floating Pill */}
-            <SpeechHintPill speechHint={speechHint} onDismiss={() => setSpeechHint(null)} />
+            <SpeechHintPill speechHint={speechHint} onDismiss={clearSpeechHint} />
 
             {/* What the run still waits on: background tasks keep it going after the reply is written */}
             <BackgroundTasksBanner streaming={streaming} backgroundTasks={backgroundTasks} isZh={isZh} />
@@ -6219,105 +6065,113 @@ function AskPageContent() {
       />
 
       {/* Conversation Share Modal (Single & Multiple with Multi-Platform Publishing Hub) */}
-      <ShareModal
-        open={shareModalOpen}
-        onClose={() => setShareModalOpen(false)}
-        kind="conversation"
-        targetId={shareTargetId}
-        title={shareTitle}
-        content={shareContent}
-        initialTab={shareInitialTab}
-      />
+      {shareModalOpen && (
+        <ShareModal
+          open={shareModalOpen}
+          onClose={closeShareModal}
+          kind="conversation"
+          targetId={shareTargetId}
+          title={shareTitle}
+          content={shareContent}
+          initialTab={shareInitialTab}
+        />
+      )}
 
       {/* Built-in Line-by-Line Diff Reviewer, Turn Checkpoint Revert & One-Click Commit/Push/PR */}
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} isZh={isZh} />
-      <GitDiffDrawer
-        open={gitDiffOpen}
-        onClose={() => setGitDiffOpen(false)}
-        deviceId={effectiveGitDevice}
-        deviceName={effectiveGitDeviceName}
-        cwd={
-          (typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path === "string"
-            ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path)
-            : "") || effectiveGitCwd
-        }
-        conversationId={activeConversationId}
-        turns={turns as Array<{ role: string; task_id?: string; toolCalls?: Array<{ result?: { task_id?: string } }> }>}
-        worktreePath={
-          typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path === "string"
-            ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path)
-            : null
-        }
-        worktreeBranch={
-          typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_branch === "string"
-            ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_branch)
-            : null
-        }
-        worktreeRepo={
-          typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_repo === "string"
-            ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_repo)
-            : null
-        }
-        initialScope={gitDiffInit}
-        onSendReviewComments={handleSendGitReviewComments}
-        onRewound={(keepTurns) => {
-          setTurns((prev) => prev.slice(0, keepTurns));
-          setSelectedSessionId("");
-          if (activeConversationId) {
-            invalidateApiCache(`/api/ask/conversations/${activeConversationId}`);
-            void loadConversation(activeConversationId, { force: true });
+      {gitDiffOpen && (
+        <GitDiffDrawer
+          open={gitDiffOpen}
+          onClose={() => setGitDiffOpen(false)}
+          deviceId={effectiveGitDevice}
+          deviceName={effectiveGitDeviceName}
+          cwd={
+            (typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path === "string"
+              ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path)
+              : "") || effectiveGitCwd
           }
-          void loadConversations(undefined, { force: true });
-        }}
-        onWorktreeChanged={() => {
-          setWorktreeMode(false);
-          if (activeConversationId) {
-            invalidateApiCache(`/api/ask/conversations/${activeConversationId}`);
-            void loadConversation(activeConversationId, { force: true });
+          conversationId={activeConversationId}
+          turns={turns as Array<{ role: string; task_id?: string; toolCalls?: Array<{ result?: { task_id?: string } }> }>}
+          worktreePath={
+            typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path === "string"
+              ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_path)
+              : null
           }
-          void loadConversations(undefined, { force: true });
-        }}
-        isZh={isZh}
-      />
+          worktreeBranch={
+            typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_branch === "string"
+              ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_branch)
+              : null
+          }
+          worktreeRepo={
+            typeof conversations.find((c) => c.id === activeConversationId)?.config?.worktree_repo === "string"
+              ? String(conversations.find((c) => c.id === activeConversationId)?.config?.worktree_repo)
+              : null
+          }
+          initialScope={gitDiffInit}
+          onSendReviewComments={handleSendGitReviewComments}
+          onRewound={(keepTurns) => {
+            setTurns((prev) => prev.slice(0, keepTurns));
+            setSelectedSessionId("");
+            if (activeConversationId) {
+              invalidateApiCache(`/api/ask/conversations/${activeConversationId}`);
+              void loadConversation(activeConversationId, { force: true });
+            }
+            void loadConversations(undefined, { force: true });
+          }}
+          onWorktreeChanged={() => {
+            setWorktreeMode(false);
+            if (activeConversationId) {
+              invalidateApiCache(`/api/ask/conversations/${activeConversationId}`);
+              void loadConversation(activeConversationId, { force: true });
+            }
+            void loadConversations(undefined, { force: true });
+          }}
+          isZh={isZh}
+        />
+      )}
 
       {/* Explicit Cross-Agent Mid-Thread Handoff Modal */}
-      <HandoffModal
-        open={handoffOpen}
-        onClose={() => setHandoffOpen(false)}
-        conversationId={activeConversationId}
-        conversationTitle={displayConvTitle}
-        currentMode={executionMode}
-        currentDeviceId={selectedDevice}
-        cwd={effectiveGitCwd}
-        devices={devices}
-        onHandoffCreated={(res, autoSend) => void handleHandoffCreated(res, autoSend)}
-        onInThreadSwitch={(opts) => void handleInThreadProviderSwitch(opts)}
-        isZh={isZh}
-      />
+      {handoffOpen && (
+        <HandoffModal
+          open={handoffOpen}
+          onClose={() => setHandoffOpen(false)}
+          conversationId={activeConversationId}
+          conversationTitle={displayConvTitle}
+          currentMode={executionMode}
+          currentDeviceId={selectedDevice}
+          cwd={effectiveGitCwd}
+          devices={devices}
+          onHandoffCreated={(res, autoSend) => void handleHandoffCreated(res, autoSend)}
+          onInThreadSwitch={(opts) => void handleInThreadProviderSwitch(opts)}
+          isZh={isZh}
+        />
+      )}
 
       {/* History Drawer Overlay & Sidebar (Isolated with React.memo to prevent streaming re-render lag) */}
-      <HistoryDrawer
-        open={historyOpen}
-        onClose={closeHistory}
-        conversations={conversations}
-        activeConversationId={activeConversationId}
-        selectedDevice={selectedDevice}
-        devices={devices}
-        projects={projects}
-        onSelectConversation={openFromHistory}
-        onStartNewChat={startNewChat}
-        onDeleteConversation={deleteConversation}
-        onRenameConversation={renameConversation}
-        onTogglePinConversation={togglePinConversation}
-        onOpenSingleShare={openSingleShare}
-        onOpenBatchShare={shareFromHistory}
-        onPrefetchTurns={prefetchConversationTurns}
-        onFilterDeviceChange={handleHistoryFilterDeviceChange}
-        onRefreshConversations={refreshHistoryConversations}
-        isZh={isZh}
-        t={t}
-        runningConversationIds={runningConversationIds}
-      />
+      {historyOpen && (
+        <HistoryDrawer
+          open={historyOpen}
+          onClose={closeHistory}
+          conversations={conversations}
+          activeConversationId={activeConversationId}
+          selectedDevice={selectedDevice}
+          devices={devices}
+          projects={projects}
+          onSelectConversation={openFromHistory}
+          onStartNewChat={startNewChat}
+          onDeleteConversation={deleteConversation}
+          onRenameConversation={renameConversation}
+          onTogglePinConversation={togglePinConversation}
+          onOpenSingleShare={openSingleShare}
+          onOpenBatchShare={shareFromHistory}
+          onPrefetchTurns={prefetchConversationTurns}
+          onFilterDeviceChange={handleHistoryFilterDeviceChange}
+          onRefreshConversations={refreshHistoryConversations}
+          isZh={isZh}
+          t={t}
+          runningConversationIds={runningConversationIds}
+        />
+      )}
 
       {/* Sources Drawer Overlay & Sidebar */}
       {sourcesOpen && <SourcesDrawer sources={selectedSources} onClose={() => setSourcesOpen(false)} />}

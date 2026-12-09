@@ -14,10 +14,26 @@ spec:
     spec:
       # 10s preStop + graceful shutdown + up to 600s for active agent runs to finish or hand over
       terminationGracePeriodSeconds: 660
+      securityContext:
+        fsGroup: 1000
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels: { app: api-ts }
+                topologyKey: kubernetes.io/hostname
       initContainers:
         - name: db-migrate
           image: ghcr.io/ddong8/memento-server:latest
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           command: ["sh", "-c", "if [ -f dist/migrate.mjs ]; then node --enable-source-maps dist/migrate.mjs; fi"]
           envFrom:
             - configMapRef: { name: memento-config }
@@ -29,6 +45,12 @@ spec:
         - name: api-ts
           image: ghcr.io/ddong8/memento-server:latest
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           envFrom:
             - configMapRef: { name: memento-config }
             - secretRef: { name: memento-secret }
@@ -57,11 +79,13 @@ spec:
             httpGet: { path: /health, port: 8000 }
             initialDelaySeconds: 1
             periodSeconds: 5
+            timeoutSeconds: 3
             failureThreshold: 3
           livenessProbe:
             httpGet: { path: /health, port: 8000 }
             initialDelaySeconds: 10
             periodSeconds: 20
+            timeoutSeconds: 3
             failureThreshold: 6
           lifecycle:
             # Let Traefik take the pod out of rotation before it stops
@@ -98,3 +122,12 @@ spec:
   ports:
     - port: 8000
       targetPort: 8000
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-ts
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: api-ts }

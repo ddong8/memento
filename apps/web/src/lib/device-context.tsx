@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from "react";
 import { api } from "./api-client";
 import { subscribeDeviceWakeups } from "./ask/device-polling";
 import { useAuth } from "./auth-context";
@@ -52,15 +52,20 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     };
   }, [token]);
 
-  const handleSelect = (id: string | null) => {
+  const handleSelect = useCallback((id: string | null) => {
     setSelectedDeviceId(id);
     localStorage.setItem("dr_device_id", id || "all");
-  };
+  }, []);
 
   const deviceParam = selectedDeviceId ? `&device_id=${selectedDeviceId}` : "";
 
+  const contextValue = useMemo(
+    () => ({ devices, selectedDeviceId, setSelectedDeviceId: handleSelect, deviceParam }),
+    [devices, selectedDeviceId, handleSelect, deviceParam],
+  );
+
   return (
-    <DeviceContext.Provider value={{ devices, selectedDeviceId, setSelectedDeviceId: handleSelect, deviceParam }}>
+    <DeviceContext.Provider value={contextValue}>
       {children}
     </DeviceContext.Provider>
   );

@@ -659,7 +659,9 @@ export default function DigitalTwinAvatar3D({
     }
 
     // 5. Dynamic Multi-Gender (Male, Female, Silicon Agent) 3D Model Loader with Instant Module Cache
+    let isDisposed = false;
     const loadAvatarModel = (lookKeyNow: string) => {
+      if (isDisposed) return;
       if (currentLoadedGenderRef.current === lookKeyNow && currentModelRef.current) return;
       currentLoadedGenderRef.current = lookKeyNow;
       const settings = avatarSettingsRef.current;
@@ -723,7 +725,7 @@ export default function DigitalTwinAvatar3D({
       const modelUrl = "/models/avatar_agent.glb";
 
       const applyModelToScene = (sourceScene: THREE.Group, animations: THREE.AnimationClip[]) => {
-        if (currentLoadedGenderRef.current !== lookKeyNow) return;
+        if (isDisposed || currentLoadedGenderRef.current !== lookKeyNow) return;
 
         // 使用 SkeletonUtils.clone 快速克隆带骨架网格，保证场景间隔离与极速装配
         const model = SkeletonUtils.clone(sourceScene) as THREE.Group;
@@ -830,6 +832,17 @@ export default function DigitalTwinAvatar3D({
       loader.load(
         modelUrl,
         (gltf) => {
+          if (isDisposed) {
+            gltf.scene.traverse((obj) => {
+              if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
+              const mat = (obj as THREE.Mesh).material;
+              if (mat) {
+                if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+                else mat.dispose();
+              }
+            });
+            return;
+          }
           gltfAvatarCache.set(modelUrl, {
             scene: gltf.scene,
             animations: gltf.animations || [],
@@ -838,6 +851,7 @@ export default function DigitalTwinAvatar3D({
         },
         undefined,
         (err) => {
+          if (isDisposed) return;
           console.warn(`载入 ${modelUrl} 模型失败，降级显示全息数字人体:`, err);
           solidMannequin.visible = true;
         }
@@ -1294,7 +1308,7 @@ export default function DigitalTwinAvatar3D({
       cameraTarget.set(0, cfg.targetY, 0);
       camera.updateProjectionMatrix();
       camera.lookAt(cameraTarget);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
       renderer.setSize(newW, newH);
     };
 
@@ -1302,6 +1316,7 @@ export default function DigitalTwinAvatar3D({
     resizeObserver.observe(container);
 
     return () => {
+      isDisposed = true;
       if (animId) cancelAnimationFrame(animId);
       isLoopRunning = false;
       if (activeMixerRef.current) {
@@ -1320,8 +1335,6 @@ export default function DigitalTwinAvatar3D({
       resizeObserver.disconnect();
       intersectionObserver?.disconnect();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("memento:switch-avatar-gender", handleGenderSwitch);
-      window.removeEventListener("memento:set-cam-view", handleCamViewSwitch);
       container.removeEventListener("pointerdown", markActive);
       container.removeEventListener("mousedown", handlePointerDown);
       window.removeEventListener("mouseup", handlePointerUp);

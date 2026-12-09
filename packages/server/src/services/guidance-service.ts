@@ -226,7 +226,8 @@ export async function guidanceFor(
     const memProj = projectOf(mem.treePath);
     const inProject = Boolean(proj && (memProj === proj || (mem.treePath || "").toLowerCase().includes(proj)));
     if (alwaysOnSet.has(mem.category)) {
-      if (s || mem.source === "manual") rules.push([(s || 0.5) * fb, mem]);
+      // Rules the user wrote or a correction taught (accepted ones) always count, matched or not
+      if (s || mem.source === "manual" || mem.source === "correction") rules.push([(s || 0.5) * fb, mem]);
     } else if (mem.category === "pitfall") {
       if (s || inProject) pitfalls.push([(s + (inProject ? 3 : 0)) * fb, mem]);
     } else if (inProject && s) {

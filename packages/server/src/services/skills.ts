@@ -257,13 +257,32 @@ export async function upsertMinedSkill(
       basePatch.project = project || existing.project;
       event = "refined";
     } else if (changes) {
-      basePatch.pendingUpdate = { description, body, reason: changes, at: nowIso };
+      // The title and project go with the new text: merging only the body left v2 under v1's title and project (#30)
+      basePatch.pendingUpdate = { title: title || null, project, description, body, reason: changes, at: nowIso };
       event = "update_pending";
     }
   }
 
   const [updated] = await db.update(skills).set(basePatch).where(eq(skills.id, existing.id)).returning();
   return { skill: updated ?? existing, event };
+}
+
+/** What merging a published skill's pending update writes: its text, and its title and project when it carries them. */
+export function pendingUpdateFields(sk: Pick<SkillRow, "title" | "description" | "body" | "project" | "pendingUpdate">): {
+  title: string;
+  description: string;
+  body: string;
+  project: string | null;
+} | null {
+  const pending = sk.pendingUpdate as Record<string, unknown> | null;
+  if (!pending || typeof pending !== "object") return null;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+  return {
+    title: str(pending.title) ? oneLine(String(pending.title), TITLE_MAX) : sk.title,
+    description: str(pending.description) ? oneLine(String(pending.description), DESCRIPTION_MAX) : sk.description,
+    body: str(pending.body) ? cleanBody(String(pending.body)).slice(0, BODY_MAX) : sk.body,
+    project: str(pending.project) ? oneLine(String(pending.project), 120) : sk.project,
+  };
 }
 
 export const AUTO_PUBLISH_MIN_SEEN = 5;
@@ -320,16 +339,13 @@ export async function autoPromoteSkills(
       .from(skills)
       .where(and(eq(skills.userId, user.id), eq(skills.status, "published"), eq(skills.editedByUser, false), isNotNull(skills.pendingUpdate)));
     for (const sk of updateCandidates) {
-      const pending = sk.pendingUpdate as Record<string, unknown> | null;
-      if (!pending || typeof pending !== "object") continue;
-      const nextDesc = typeof pending.description === "string" && pending.description.trim() ? oneLine(pending.description, DESCRIPTION_MAX) : sk.description;
-      const nextBody = typeof pending.body === "string" && pending.body.trim() ? cleanBody(pending.body).slice(0, BODY_MAX) : sk.body;
-      if (nextBody.length < AUTO_PUBLISH_MIN_BODY) continue;
+      const next = pendingUpdateFields(sk);
+      if (!next) continue;
+      if (next.body.length < AUTO_PUBLISH_MIN_BODY) continue;
       await db
         .update(skills)
         .set({
-          description: nextDesc,
-          body: nextBody,
+          ...next,
           pendingUpdate: null,
           version: (sk.version || 0) + 1,
           publishedAt: nowIso,
@@ -397,13 +413,11 @@ export async function batchPublishSkills(
       .from(skills)
       .where(and(eq(skills.userId, user.id), eq(skills.status, "published"), isNotNull(skills.pendingUpdate)));
     for (const sk of updRows) {
-      const pending = sk.pendingUpdate as Record<string, unknown> | null;
-      if (!pending || typeof pending !== "object") continue;
-      const nextDesc = typeof pending.description === "string" && pending.description.trim() ? oneLine(pending.description, DESCRIPTION_MAX) : sk.description;
-      const nextBody = typeof pending.body === "string" && pending.body.trim() ? cleanBody(pending.body).slice(0, BODY_MAX) : sk.body;
+      const next = pendingUpdateFields(sk);
+      if (!next) continue;
       await db
         .update(skills)
-        .set({ description: nextDesc, body: nextBody, pendingUpdate: null, version: (sk.version || 0) + 1, publishedAt: nowIso, updatedAt: nowIso })
+        .set({ ...next, pendingUpdate: null, version: (sk.version || 0) + 1, publishedAt: nowIso, updatedAt: nowIso })
         .where(eq(skills.id, sk.id));
       merged.push(sk.slug);
     }

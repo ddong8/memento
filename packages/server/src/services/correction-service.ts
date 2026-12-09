@@ -153,17 +153,22 @@ export function overLimit(content: string): boolean {
   return false;
 }
 
-export function shouldAutoAccept(topic: Pick<CorrectionTopicRow, "statement" | "times" | "category">, text: string): boolean {
+/** A correction becomes a rule on its own only when the user said it again, in another session (6 hours apart at least) */
+export const AUTO_ACCEPT_MIN_TIMES = 2;
+export const AUTO_ACCEPT_MIN_SPAN_MS = 6 * 3600_000;
+
+/**
+ * Whether a pending correction goes into the profile without the user confirming it. Said once, it may well be an
+ * instruction for that one task ("给机器加 reality 支持" stayed in every tool's profile, issue #30): the model's
+ * judgment alone used to be enough with a strong word in it. Now it needs repeating across sessions; until then it
+ * waits in 纠正学习 for the user to accept.
+ */
+export function shouldAutoAccept(topic: Pick<CorrectionTopicRow, "statement" | "times" | "firstAt" | "lastAt">): boolean {
   const stmt = (topic.statement || "").trim();
   if (!stmt || stmt.length < 4) return false;
-  if (topic.times >= 2) return true;
-  const strongSignals = [
-    "必须", "严禁", "始终", "统一用", "不要用", "不得", "别再", "禁止", "一律",
-    "先给结论", "直接给结论", "不用角标", "用中文", "中文回复", "不能", "铁律",
-    "always", "never", "must", "do not",
-  ];
-  const combined = `${stmt} ${text}`.toLowerCase();
-  return strongSignals.some((sig) => combined.includes(sig)) && topic.category in CATEGORY_HEADINGS;
+  if (topic.times < AUTO_ACCEPT_MIN_TIMES) return false;
+  const span = parseTs(topic.lastAt) - parseTs(topic.firstAt);
+  return span >= AUTO_ACCEPT_MIN_SPAN_MS;
 }
 
 interface SaidCorrection {
@@ -208,6 +213,7 @@ export async function acceptTopic(
   topic: CorrectionTopicRow,
   statement?: string | null,
   general = false,
+  opts: { auto?: boolean } = {},
 ): Promise<CorrectionTopicRow> {
   const line = cleanStatement(statement || topic.statement);
   if (!line) throw new Error("statement is empty");
@@ -256,8 +262,9 @@ export async function acceptTopic(
         category,
         key,
         content: line,
-        confidence: 1.0,
-        source: "manual",
+        confidence: opts.auto ? 0.9 : 1.0,
+        // Learned on its own, not confirmed by the user: an automatic memory, which a newer one can supersede
+        source: opts.auto ? "correction" : "manual",
         treePath: `/${category}/${key}`,
         isFolder: false,
         recallCount: 0,
@@ -592,9 +599,9 @@ export async function learnFromCorrections(
         .set({ times: topic.times, firstAt: topic.firstAt, lastAt: topic.lastAt, updatedAt: new Date().toISOString() })
         .where(eq(correctionTopics.id, topic.id));
 
-      if (topic.status === "pending" && shouldAutoAccept(topic, s.text)) {
+      if (topic.status === "pending" && shouldAutoAccept(topic)) {
         try {
-          const accepted = await acceptTopic(db, user, topic);
+          const accepted = await acceptTopic(db, user, topic, null, false, { auto: true });
           Object.assign(topic, accepted);
           autoAccepted.push(topic);
         } catch {

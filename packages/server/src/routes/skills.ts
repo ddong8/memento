@@ -10,12 +10,9 @@ import { machines, skills } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, parseOptionalJsonObject, requiredHeader } from "../http";
 import { profileTargets } from "../services/profile-targets";
 import {
-  BODY_MAX,
   batchPublishSkills,
-  cleanBody,
-  DESCRIPTION_MAX,
   injectionFor,
-  oneLine,
+  pendingUpdateFields,
   skillCounts,
   skillOut,
   buildSkillEditPatch,
@@ -317,13 +314,7 @@ skillRoutes.post("/:skillId/update/apply", async (c) => {
   if (!pending || typeof pending !== "object" || !Object.keys(pending).length) {
     throw new HttpError(400, "没有待确认的更新");
   }
-  const patch: Partial<typeof skills.$inferInsert> = { pendingUpdate: null };
-  if (typeof pending.description === "string" && pending.description) {
-    patch.description = oneLine(pending.description, DESCRIPTION_MAX);
-  }
-  if (typeof pending.body === "string" && pending.body) {
-    patch.body = cleanBody(pending.body).slice(0, BODY_MAX);
-  }
+  const patch: Partial<typeof skills.$inferInsert> = { ...pendingUpdateFields(skill), pendingUpdate: null };
   const publishNow = skill.status === "published";
   if (publishNow) {
     patch.status = "published";

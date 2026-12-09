@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { documents, machines, sessionReviews, tools, userMemories } from "../src/db/pulled/schema";
+import { documents, machines, sessionReviews, tools, userMemories, userProfiles } from "../src/db/pulled/schema";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
 // Ported from server/tests/test_memory_vectors.py: every active memory gets a vector (written without touching
@@ -139,6 +139,35 @@ describe.skipIf(!TEST_DB)("memory vectors (Postgres with pgvector)", () => {
     expect(prompt).not.toContain(AMP_OLD.slice(0, 20)); // not close, another project: not pulled in
     expect(lines).toHaveLength(80);
     expect(amp.id).toBeTruthy();
+  });
+
+  it("a newer fact in another category supersedes the old one, and the old line leaves the published profile (#30)", async () => {
+    const u = await addUser(ctx.db);
+    const now = Date.now();
+    const OLD = "那台 Oracle ARM 机器是 4C24G";
+    const NEW = "Oracle Always Free 额度已缩到 2C12G，那台机器实测也是 2C12G";
+    const rule = await memory(u.id, OLD, { category: "rule", embedding: vec([3, 1], [4, 0.1]), at: new Date(now - 20 * 86400_000) });
+    await ctx.db.update(userMemories).set({ source: "correction" }).where(eq(userMemories.id, rule.id));
+    const fact = await memory(u.id, NEW, { category: "project", at: new Date(now - 3600_000) });
+    const far = await memory(u.id, "无关的规矩：回复用中文", { category: "rule", embedding: vec([9, 1]), at: new Date(now - 10 * 86400_000) });
+    await ctx.db.insert(userProfiles).values({ id: crypto.randomUUID(), userId: u.id, status: "published", version: 1, content: `## 关于我\n\n### 铁律\n- ${OLD}\n- 回复用中文\n`, stats: {} });
+    embed.fn = (texts) => texts.map(() => vec([3, 1]));
+    judge.answer = (p) => {
+      const ref = (c: string) => new RegExp(`^([NE]\\d+) \\[[^\\]]*\\] ${c.slice(0, 12).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "m").exec(p)?.[1];
+      const [n, e] = [ref(NEW), ref(OLD)];
+      return JSON.stringify({ actions: n && e ? [{ type: "conflict", keep: n, drop: [e], reason: "实测已是 2C12G" }] : [] });
+    };
+    const out = await ml.reconcile(ctx.db, ctx.settings, null, u, now - 86400_000);
+    const prompt = judge.prompts.find((p) => p.includes(NEW.slice(0, 12)))!;
+    expect(prompt).toContain(OLD); // a rule, compared with a project fact
+    expect(prompt).not.toContain("无关的规矩");
+    expect(out.superseded).toBe(1);
+    expect([(await row(rule.id)).status, (await row(rule.id)).supersededBy]).toEqual(["superseded", fact.id]);
+    expect(out.profile_updated).toBe(true);
+    const [latest] = await ctx.db.select().from(userProfiles).where(eq(userProfiles.userId, u.id)).orderBy(desc(userProfiles.version)).limit(1);
+    expect(latest!.content).not.toContain("4C24G");
+    expect(latest!.content).toContain("- 回复用中文");
+    expect(far.id).toBeTruthy();
   });
 
   it("a merged duplicate pitfall's hits count for the one kept, once per session", async () => {

@@ -23,6 +23,9 @@ export const ALWAYS_ON = ["rule", "rules", "preference"] as const;
 const ALWAYS_ON_SET = new Set<string>(ALWAYS_ON);
 const NEW_PER_CALL = 30;
 const EXISTING_PER_CALL = 80;
+/** Memories of other categories compared with a new one: the closest few, and only clearly about the same thing */
+const CROSS_CATEGORY_NEIGHBORS = 3;
+const CROSS_CATEGORY_MIN_SIM = 0.85;
 
 function touchedMs(mem: UserMemoryRow): number {
   const raw = mem.updatedAt || mem.createdAt;
@@ -88,11 +91,12 @@ export function groupKey(mem: Pick<UserMemoryRow, "category" | "treePath">): str
   return cat;
 }
 
-const RECONCILE_PROMPT = (items: string) => `下面是同一类长期记忆。N 开头的是最近新增或改过的，E 开头的是早就有的。请找出以下两种情况，每一组至少要涉及一条 N：
+const RECONCILE_PROMPT = (items: string) => `下面是用户的长期记忆：大多是同一类，也有其他类别里和新记忆说法最接近的几条。N 开头的是最近新增或改过的，E 开头的是早就有的。请找出以下两种情况，每一组至少要涉及一条 N：
 
 1. duplicate：两条（或多条）说的是同一件事，只是措辞不同。保留信息最完整的一条。
 2. conflict：新的一条推翻了旧的（偏好变了、规则改了、做法换了、结论被新证据否定）。保留新的那条。
 
+类别不同（例如一条是规矩、一条是项目事实）但说的是同一个对象的同一件事、同一个数值（机器配置、额度、价格、版本、路径）的，同样按上面两种处理。
 只报确定的情况。说的是相关但不同的两件事、或只是互相补充的，不要报。
 
 ${items}
@@ -143,16 +147,28 @@ export function replaceProfileLine(content: string, oldLine: string, newLine: st
   return lines.join("\n");
 }
 
+/**
+ * The published profile (and the draft) after memories were superseded. A line of a dropped memory never stays in the
+ * published profile: replaced by the kept memory when the user wrote or confirmed it, else just taken out (an
+ * automatic summary goes into the draft, for the user to publish), so the tools stop getting the old fact (#30).
+ */
+export function profileAfterSupersede(content: string, pairs: [UserMemoryRow, UserMemoryRow][], forDraft: boolean): string {
+  let out = content;
+  for (const [keep, drop] of pairs) {
+    const replacement = forDraft || keep.source === "manual" ? keep.content : null;
+    out = replaceProfileLine(out, drop.content, replacement);
+  }
+  return out;
+}
+
 async function syncProfile(db: Db, user: Pick<UserRow, "id">, pairs: [UserMemoryRow, UserMemoryRow][]): Promise<boolean> {
-  const approved = pairs.filter(([keep]) => keep.source === "manual");
-  if (!approved.length) return false;
+  if (!pairs.length) return false;
   const published = await getPublishedProfile(db, user);
   const draft = await getDraftProfile(db, user);
   let changed = false;
 
   if (published) {
-    let content = published.content;
-    for (const [keep, drop] of approved) content = replaceProfileLine(content, drop.content, keep.content);
+    const content = profileAfterSupersede(published.content, pairs, false);
     if (content !== published.content) {
       const [maxRow] = await db
         .select({ v: sql<number>`coalesce(max(${userProfiles.version}), 0)` })
@@ -171,8 +187,7 @@ async function syncProfile(db: Db, user: Pick<UserRow, "id">, pairs: [UserMemory
     }
   }
   if (draft) {
-    let content = draft.content;
-    for (const [keep, drop] of approved) content = replaceProfileLine(content, drop.content, keep.content);
+    const content = profileAfterSupersede(draft.content, pairs, true);
     if (content !== draft.content) {
       await db.update(userProfiles).set({ content, updatedAt: new Date().toISOString() }).where(eq(userProfiles.id, draft.id));
     }
@@ -198,7 +213,10 @@ async function closestFirst(
     const emb = Array.isArray(mem.embedding) ? mem.embedding : null;
     if (!emb?.length) continue;
     const nears = await nearestMemories(db, user.id, emb, { categories: relatedCategories(mem), exclude: [...newIds] });
-    for (const near of nears) {
+    // The same fact can sit in another category (a rule learned from a correction vs. a project fact from dreaming:
+    // "4C24G" vs. "2C12G", #30): the closest few of any category are compared too
+    const crossCategory = await nearestMemories(db, user.id, emb, { categories: null, exclude: [...newIds], limit: CROSS_CATEGORY_NEIGHBORS, minSim: CROSS_CATEGORY_MIN_SIM });
+    for (const near of [...nears, ...crossCategory]) {
       if (!seen.has(near.id)) {
         seen.add(near.id);
         picked.push(near);

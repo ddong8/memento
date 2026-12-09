@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0da61a17` · Updated: `2026-12-09`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fe20e672` · Updated: `2026-12-10`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 95 个服务模块 · 294 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `97e77bb9` (2026-12-09): chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 122（✅ 122 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `fe20e672` (2026-12-10): fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 122（✅ 122 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-REMOTE-EXEC-SWITCH`, `R-HANDOVER-ADOPTED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L716-L733 |
 | 9. Recent Architectural Evolutions | L735-L742 |
 | 10. Key Environment Variables & Configuration | L744-L756 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L758-L765 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L758-L766 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -734,12 +734,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `fe20e672` (2026-12-10): fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26）
 - `97e77bb9` (2026-12-09): chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29）
 - `7d8a1bd4` (2026-12-08): fix(蓝图): 技术栈里的 GitOps 工具按清单识别，不再一律写成 Fleet
 - `6c6e2a8d` (2026-12-08): test(复盘): 设备踩坑清除用例每次读之前清掉进程内缓存
 - `9fde3e74` (2026-12-08): fix(复盘): 设备踩坑被之后同一台设备上的会话证明已不成立时，不再注入
 - `878bda11` (2026-12-08): fix(技能注入): 同一技能的旧版副本不再被当成用户改过而永远留着
-- `69f0b765` (2026-12-09): fix(server,daemon): Codex 的 AGENTS.md 指令和发给 WorkBuddy 的上下文不再显示成用户消息（v1.0.197）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -762,6 +762,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `fe20e672` fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26） → `R-REMOTE-EXEC-SWITCH`, `R-HANDOVER-ADOPTED`
 - `97e77bb9` chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---

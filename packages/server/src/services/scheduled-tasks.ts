@@ -119,7 +119,7 @@ export async function startScheduledTask(db: Db, st: ScheduledTaskRow, now: Date
   return task;
 }
 
-export async function runDueScheduledTasks(db: Db, now = new Date()): Promise<number> {
+export async function runDueScheduledTasks(db: Db, now = new Date(), opts: { remoteExec?: boolean } = {}): Promise<number> {
   const due = await db
     .select()
     .from(scheduledTasks)
@@ -128,6 +128,11 @@ export async function runDueScheduledTasks(db: Db, now = new Date()): Promise<nu
   for (const st of due) {
     const next = nextRun(st.schedule, st.tzOffsetMin, now);
     await db.update(scheduledTasks).set({ nextRunAt: next.toISOString() }).where(eq(scheduledTasks.id, st.id));
+    if (opts.remoteExec === false) {
+      // Remote execution is off on this server: the run is skipped and says why, it comes up again on schedule
+      await db.update(scheduledTasks).set({ lastRunAt: now.toISOString(), lastStatus: "skipped" }).where(eq(scheduledTasks.id, st.id));
+      continue;
+    }
     try {
       await startScheduledTask(db, st, now);
       started++;
@@ -203,12 +208,12 @@ export async function ownedScheduledTask(db: Db, user: UserRow, sid: string): Pr
 
 let schedulerTimer: NodeJS.Timeout | null = null;
 
-export function startScheduledTaskRunner(db: Db): void {
+export function startScheduledTaskRunner(db: Db, settings?: { remoteExec: boolean }): void {
   if (schedulerTimer) return;
   const tick = async () => {
     try {
       const mine = await cluster.holdLease("scheduled-tasks", 90);
-      if (mine) await runDueScheduledTasks(db);
+      if (mine) await runDueScheduledTasks(db, new Date(), { remoteExec: settings ? settings.remoteExec : undefined });
     } catch {
       /* ignore tick error */
     }

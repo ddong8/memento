@@ -86,7 +86,7 @@ void (async () => {
     console.warn("[devices] device record merge skipped:", (err as Error).message);
   }
 })();
-startScheduledTaskRunner(db);
+startScheduledTaskRunner(db, settings);
 startDynamicScenarioReloader(db);
 scheduler.start(deps);
 if (settings.enableScheduler) {

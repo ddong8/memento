@@ -12,6 +12,16 @@ export class HttpError extends Error {
   }
 }
 
+export const REMOTE_EXEC_DISABLED = "remote execution disabled (set MEMENTO_REMOTE_EXEC=1 to enable)";
+
+/**
+ * Everything that runs something on a device (tasks, the web terminal, the preview proxy to a device's local port,
+ * scheduled agent runs) is behind MEMENTO_REMOTE_EXEC: a deployment that turns it off has none of them (issue #26).
+ */
+export function assertRemoteExec(settings: { remoteExec: boolean }): void {
+  if (!settings.remoteExec) throw new HttpError(403, REMOTE_EXEC_DISABLED);
+}
+
 export function errorResponse(c: Context, err: unknown) {
   if (err instanceof HttpError) {
     for (const [k, v] of Object.entries(err.headers)) c.header(k, v);

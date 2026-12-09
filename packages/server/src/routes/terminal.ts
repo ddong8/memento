@@ -5,7 +5,7 @@ import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
 import type { AppEnv } from "../context";
-import { HttpError, parseJsonObject } from "../http";
+import { assertRemoteExec, HttpError, parseJsonObject } from "../http";
 import { cluster } from "../services/cluster";
 import { deviceHasFeature } from "../services/device-reports";
 import { wsManager } from "../services/ws-manager";
@@ -100,6 +100,12 @@ function intInRange(v: unknown, fallback: number | null, field: string, min: num
 }
 
 export const terminalRoutes = new Hono<AppEnv>();
+
+// An interactive shell on the device: remote execution like any task, so off with MEMENTO_REMOTE_EXEC
+terminalRoutes.use("*", async (c, next) => {
+  assertRemoteExec(c.var.deps.settings);
+  await next();
+});
 
 terminalRoutes.post("/open", async (c) => {
   const user = await currentUser(c);

@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { currentUser } from "../auth/current-user";
 import type { AppEnv } from "../context";
 import { scheduledTasks } from "../db/pulled/schema";
-import { HttpError, parseJsonObject } from "../http";
+import { assertRemoteExec, HttpError, parseJsonObject } from "../http";
 import { pgToIso } from "../pytime";
 import {
   AGENT_MODES,
@@ -71,6 +71,7 @@ scheduledTaskRoutes.get("", async (c) => {
 
 scheduledTaskRoutes.post("", async (c) => {
   const user = await currentUser(c);
+  assertRemoteExec(c.var.deps.settings);
   const body = await parseJsonObject(c);
   const title = checkStr(body.title, "title", 1, 200).trim();
   const device = checkStr(body.device, "device", 1, 255).trim();
@@ -130,6 +131,8 @@ scheduledTaskRoutes.patch("/:sid", async (c) => {
     patch.tzOffsetMin = tz;
   }
   if (body.enabled !== undefined && body.enabled !== null) patch.enabled = Boolean(body.enabled);
+  // Turning one on (or changing what it runs) needs remote execution; turning it off never does
+  if ((patch.enabled ?? st.enabled) && Object.keys(patch).some((k) => k !== "enabled" || patch.enabled)) assertRemoteExec(c.var.deps.settings);
   if (body.cwd !== undefined) patch.cwd = typeof body.cwd === "string" && body.cwd.trim() ? body.cwd.trim() : null;
   if (body.permission_mode !== undefined && body.permission_mode !== null) {
     patch.permissionMode = normalizePermissionMode(String(body.permission_mode));
@@ -156,6 +159,7 @@ scheduledTaskRoutes.post("/:sid/run", async (c) => {
   const user = await currentUser(c);
   const st = await ownedScheduledTask(c.var.deps.db, user, c.req.param("sid"));
   if (!st) throw new HttpError(404, "Not Found");
+  assertRemoteExec(c.var.deps.settings);
   const task = await startScheduledTask(c.var.deps.db, st, new Date());
   return c.json({ ok: true, task_id: task ? String(task.id) : null, status: task ? task.status : null });
 });

@@ -108,6 +108,7 @@ describe.skipIf(!TEST_DB)("plugins, scheduled tasks, wechat webhook, install scr
   beforeAll(async () => {
     storageDir = await mkdtemp(join(tmpdir(), "memento-misc-test-"));
     ctx = await setupApp({
+      MEMENTO_REMOTE_EXEC: "1",
       MEMENTO_WECHAT_TOKEN: WECHAT_NEW,
       MEMENTO_WECHAT_TOKEN_PREVIOUS: WECHAT_OLD,
     });

@@ -5,7 +5,7 @@ import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
 import type { AppEnv, Deps } from "../context";
-import { HttpError, parseJsonObject, queryRequiredString } from "../http";
+import { assertRemoteExec, HttpError, parseJsonObject, queryRequiredString } from "../http";
 import { cluster } from "../services/cluster";
 import { deviceHasFeature } from "../services/device-reports";
 import { wsManager } from "../services/ws-manager";
@@ -226,6 +226,12 @@ export function rewriteLocation(location: string, port: number, prefix: string):
 }
 
 export const previewRoutes = new Hono<AppEnv>();
+
+// The server relays requests to a port on the device: off with MEMENTO_REMOTE_EXEC, links handed out before included
+previewRoutes.use("*", async (c, next) => {
+  assertRemoteExec(c.var.deps.settings);
+  await next();
+});
 
 previewRoutes.get("/ports", async (c) => {
   const user = await currentUser(c);

@@ -95,7 +95,7 @@ describe.skipIf(!TEST_DB)("proxy-fetch, preview, terminal, git review, PR, and h
   let otherAuth: Record<string, string>;
 
   beforeAll(async () => {
-    ctx = await setupApp();
+    ctx = await setupApp({ MEMENTO_REMOTE_EXEC: "1" });
     owner = await addUser(ctx.db, { role: "viewer" });
     other = await addUser(ctx.db, { role: "viewer" });
     ownerAuth = { authorization: `Bearer ${await createAccessToken(owner.id, owner.role, ctx.settings.secretKey, 60)}` };

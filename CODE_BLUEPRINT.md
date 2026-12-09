@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c5cf1291` · Updated: `2026-12-09`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7a1babe0` · Updated: `2026-12-09`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 94 个服务模块 · 290 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `c5cf1291` (2026-12-09): refactor(web,desktop): 拆分 api-client、MediaPreview、画像页与桌面主进程里的大块代码
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-LOGIN-PERSIST`, `R-MEDIA-VIEW`, `R-PERSONA-ONBOARD`, `F-ASK`, `F-FOLLOWUP`, `F-STOP`, `R-NEWCHAT-WORKS`
+- 最近改动 (Latest): `7a1babe0` (2026-12-09): fix(server): 点停止存成「已停止」、接管时任务不存在立即结束、ping 不再进回放缓冲
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L715-L732 |
 | 9. Recent Architectural Evolutions | L734-L741 |
 | 10. Key Environment Variables & Configuration | L743-L755 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L757-L769 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L757-L770 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -733,12 +733,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `7a1babe0` (2026-12-09): fix(server): 点停止存成「已停止」、接管时任务不存在立即结束、ping 不再进回放缓冲
 - `c5cf1291` (2026-12-09): refactor(web,desktop): 拆分 api-client、MediaPreview、画像页与桌面主进程里的大块代码
 - `84b25dcd` (2026-12-09): refactor(web): 对话页拆出附件、快捷键、流式事件、智能体推断与轮次行，6193 → 5441 行
 - `6c9c999f` (2026-12-09): perf(server): 长对话翻页与保存时只取需要的那几轮，不再整段展开写临时文件
 - `7139d3d9` (2026-12-09): fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤
 - `f47c030a` (2026-12-09): docs: 项目须知与 README 改为纯 TS 服务端现状，修好按 README 自托管时构建失败
-- `9ea2877f` (2026-12-09): fix(deps): 升级 next、MCP SDK、katex 与 expo 补丁版，清掉服务端和网页端的高危依赖漏洞
 
 ## 10. Key Environment Variables & Configuration
 
@@ -761,6 +761,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `7a1babe0` fix(server): 点停止存成「已停止」、接管时任务不存在立即结束、ping 不再进回放缓冲 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `S-RUN-STATE`
 - `c5cf1291` refactor(web,desktop): 拆分 api-client、MediaPreview、画像页与桌面主进程里的大块代码 → `R-ENT-DEVICE-POLICY`, `R-LOGIN-PERSIST`, `R-MEDIA-VIEW`, `R-PERSONA-ONBOARD`
 - `84b25dcd` refactor(web): 对话页拆出附件、快捷键、流式事件、智能体推断与轮次行，6193 → 5441 行 → `F-ASK`, `F-FOLLOWUP`, `F-STOP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-PASTE-IMAGE-ONCE`, `S-MODEL-CHOICE`
 - `6c9c999f` perf(server): 长对话翻页与保存时只取需要的那几轮，不再整段展开写临时文件 → `R-TURN-SLIM`

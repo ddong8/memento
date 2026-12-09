@@ -87,6 +87,8 @@ describe("direct (WebRTC) file transfer", () => {
       // The server's part: carries the offer to the device holding the file, and says where it is there
       signal: async (sdp) => ({ sdp: (await host.answer(sdp, [])).sdp!, path: file }),
       write: async (chunk, at) => chunk.copy(got, at),
+      // Loopback ICE on a busy shared CI runner has taken longer than the 10 s a real pull waits ("no direct path")
+      openTimeoutMs: 30_000,
     });
     expect(size).toBe(data.length);
     expect(got.equals(data)).toBe(true);

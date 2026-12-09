@@ -266,6 +266,8 @@ export async function pullDirect(o: {
   signal: (offerSdp: string) => Promise<{ sdp: string; path?: string }>;
   write: (data: Buffer, offset: number) => Promise<unknown>;
   log?: (message: string) => void;
+  /** How long the data channel may take to open (default PULL_OPEN_MS); tests on a loaded CI runner give more */
+  openTimeoutMs?: number;
 }): Promise<number> {
   const nd = await loadLib(o.log ?? (() => {}));
   if (!nd) throw new DirectPullError("direct transfer is not available on this device", 0);
@@ -325,7 +327,7 @@ export async function pullDirect(o: {
         };
         notifyOpen = () => settle();
         notifyError = (e) => settle(e);
-        openTimer = setTimeout(() => settle(new Error("no direct path to the other device")), PULL_OPEN_MS);
+        openTimer = setTimeout(() => settle(new Error("no direct path to the other device")), o.openTimeoutMs ?? PULL_OPEN_MS);
         openTimer.unref?.();
       });
     };

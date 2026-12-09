@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createAccessToken } from "../src/auth/jwt";
+import { l1ClearForTests } from "../src/cache";
 import {
   documents,
   machines,
@@ -428,9 +429,14 @@ describe.skipIf(!TEST_DB)("blueprints, device pitfalls, slips, and profile targe
       await ctx.db.insert(sessionReviews).values({ documentId: docId, userId: u.id, messageCount: 10, outcome: "done", result, reviewedAt: new Date(Date.now() - daysAgo * 86400_000).toISOString() });
       return docId;
     };
+    // devicePitfalls is cached (an in-process L1 even without Redis): read it fresh after each change
+    const onDevice = async () => {
+      l1ClearForTests();
+      return (await devicePitfalls(ctx.db, null, u))[devId];
+    };
     await session({ pitfalls_seen: [pitId] }, 5);
     await session({ pitfalls_seen: [pitId] }, 4);
-    expect((await devicePitfalls(ctx.db, null, u))[devId]!.map((p) => [p.id, p.hits])).toEqual([[pitId, 2]]);
+    expect((await onDevice())!.map((p) => [p.id, p.hits])).toEqual([[pitId, 2]]);
 
     // The reviewer sees this device's pitfall first and says the session showed it no longer holds
     const docId = await session({}, 3);
@@ -456,10 +462,10 @@ describe.skipIf(!TEST_DB)("blueprints, device pitfalls, slips, and profile targe
       .update(sessionReviews)
       .set({ reviewedAt: new Date(Date.now() - 3 * 86400_000).toISOString() })
       .where(eq(sessionReviews.documentId, docId));
-    expect((await devicePitfalls(ctx.db, null, u))[devId]).toBeUndefined();
+    expect(await onDevice()).toBeUndefined();
 
     // Hit again after that: back, counting only the hits since it was cleared
     await session({ pitfalls_seen: [pitId] }, 1);
-    expect((await devicePitfalls(ctx.db, null, u))[devId]!.map((p) => [p.id, p.hits])).toEqual([[pitId, 1]]);
+    expect((await onDevice())!.map((p) => [p.id, p.hits])).toEqual([[pitId, 1]]);
   });
 });

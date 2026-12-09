@@ -3,8 +3,8 @@
  *
  * Why this exists instead of importing `rehype-katex` directly:
  * In this workspace, `mermaid@12` pulls `katex@0.18.x` into the root `node_modules`, while
- * `rehype-katex@7` and `apps/web` pin `katex@0.16.47`, causing npm to install two separate
- * physical copies of `katex@0.16.47`. Importing `katex/contrib/mhchem` from `apps/web` patched
+ * `rehype-katex@7` and `apps/web` pin different `katex` versions, causing npm to install separate
+ * physical copies of `katex`. Importing `katex/contrib/mhchem` from `apps/web` patched
  * `apps/web/node_modules/katex` while `rehype-katex` called `node_modules/rehype-katex/node_modules/katex`,
  * which both doubled the KaTeX client bundle (+262 KB) and broke `\ce{...}` / `\pu{...}` in production.
  *

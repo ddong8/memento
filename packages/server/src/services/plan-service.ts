@@ -18,6 +18,7 @@ import { notifyUser } from "./notify";
 import { DETACH_DEVICE_TASK } from "./detach";
 import { listUserDevices, runOnDevice } from "./orchestrator";
 import { displayDeviceName } from "./task-alerts";
+import { modelFamily } from "./model-family";
 import { findMachineByIdOrHash } from "./user-filter";
 import { wsManager } from "./ws-manager";
 
@@ -150,19 +151,7 @@ function tail(text: string | null | undefined, limit: number): string {
   return s.length <= limit ? s : `…${s.slice(-limit)}`;
 }
 
-export function modelFamily(agent: string, model: string): string {
-  const m = (model || "").trim().toLowerCase();
-  if (agent === "claude") {
-    for (const f of ["fable", "opus", "sonnet", "haiku"]) if (m.includes(f)) return f;
-    return m;
-  }
-  if (agent === "antigravity") {
-    const parts = m.split("-");
-    if (parts.length > 1 && EFFORTS.has(parts[parts.length - 1]!)) return parts.slice(0, -1).join("-");
-    return m;
-  }
-  return m;
-}
+export { modelFamily };
 
 function untilText(untilMs: number | null): string {
   if (!untilMs) return "额度用完";

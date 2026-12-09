@@ -37,6 +37,7 @@ import type { CompactState, HistoryTurn } from "../services/orchestrator-context
 import { getPublishedProfile } from "../services/profile-read";
 import { normalizePermissionMode } from "../services/scheduled-tasks";
 import { wsManager } from "../services/ws-manager";
+import { modelFamily } from "../services/model-family";
 import { askConversationRoutes, bustConvList, CHECKPOINT_CONFIG_KEY } from "./ask-conversations";
 
 const BUILTIN_DIRECT_AGENT_MODES = new Set([
@@ -237,7 +238,27 @@ export const FALLBACK_AGENT_CAPABILITIES: Record<string, Record<string, unknown>
   },
 };
 
-const LEGACY_AGY_IDS = new Set(["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.1-pro", "claude-sonnet-4-6", "claude-opus-4-6", "gpt-oss-120b"]);
+/**
+ * Antigravity's live quota list is the authority on which models the client offers right now. A model from the
+ * capability list (device report or fallback) is only added on top when it is another thinking level of a live
+ * model: one whose family is gone (an older generation) or the bare family name of leveled live models is stale.
+ * Derived from the live list instead of a hand-kept list of old model names, so it follows model updates by itself.
+ */
+export function isStaleAgyExtra(id: string, liveIds: Iterable<string>): boolean {
+  const families = new Set<string>();
+  const live = new Set<string>();
+  for (const raw of liveIds) {
+    const lid = raw.trim().toLowerCase();
+    if (!lid) continue;
+    live.add(lid);
+    families.add(modelFamily("antigravity", lid));
+  }
+  const mid = id.trim().toLowerCase();
+  const fam = modelFamily("antigravity", mid);
+  if (!families.has(fam)) return true;
+  // "gpt-oss-120b" when the client lists "gpt-oss-120b-medium": the bare name is not a model the client runs
+  return fam === mid && !live.has(mid);
+}
 
 export async function resolveAgentCapabilities(
   deps: Deps,
@@ -283,6 +304,7 @@ export async function resolveAgentCapabilities(
         },
       ];
       const seen = new Set<string>([""]);
+      const liveIds = quotaModels.map((qm) => String(qm.model_id ?? ""));
       for (const qm of quotaModels) {
         const mid = String(qm.model_id ?? "").trim();
         const label = String(qm.label || mid).trim();
@@ -297,7 +319,7 @@ export async function resolveAgentCapabilities(
       }
       for (const ex of normModels) {
         const eid = String(ex.id ?? "").trim();
-        if (!eid || seen.has(eid) || LEGACY_AGY_IDS.has(eid)) continue;
+        if (!eid || seen.has(eid) || isStaleAgyExtra(eid, liveIds)) continue;
         seen.add(eid);
         merged.push(ex);
       }

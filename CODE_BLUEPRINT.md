@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f47c030a` · Updated: `2026-12-09`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7139d3d9` · Updated: `2026-12-09`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 94 个服务模块 · 285 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `f47c030a` (2026-12-09): docs: 项目须知与 README 改为纯 TS 服务端现状，修好按 README 自托管时构建失败
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 119（✅ 118 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10 · ❌ 1 条失效/违规 · 最近提交碰到 `R-PUBLIC-REPO-CLEAN`, `R-LINT-EVERYWHERE`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-OFFLINE-RECOVERY`
+- 最近改动 (Latest): `7139d3d9` (2026-12-09): fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 119（✅ 118 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10 · ❌ 1 条失效/违规 · 最近提交碰到 `R-AI-TARGET-DEVICE`, `R-PUBLIC-REPO-CLEAN`, `R-LINT-EVERYWHERE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L715-L732 |
 | 9. Recent Architectural Evolutions | L734-L741 |
 | 10. Key Environment Variables & Configuration | L743-L755 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L757-L770 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L757-L771 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -733,12 +733,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `7139d3d9` (2026-12-09): fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤
 - `f47c030a` (2026-12-09): docs: 项目须知与 README 改为纯 TS 服务端现状，修好按 README 自托管时构建失败
 - `9ea2877f` (2026-12-09): fix(deps): 升级 next、MCP SDK、katex 与 expo 补丁版，清掉服务端和网页端的高危依赖漏洞
 - `15e1da1f` (2026-12-09): fix(desktop,web): 修复单机与云端双向切服误开浏览器及点开应用死循环（v1.0.195）
 - `a760f536` (2026-12-09): test(mobile): 无预构建原生目录的 CI 环境下跳过 gitignore 产物检查
 - `469efea9` (2026-12-09): refactor: 全项目安全加固、性能与单机体验治理、蓝图修复及全仓零告警门禁（v1.0.194）
-- `720610ad` (2026-12-08): fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -765,6 +765,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `7139d3d9` fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤 → `R-AI-TARGET-DEVICE`
 - `f47c030a` docs: 项目须知与 README 改为纯 TS 服务端现状，修好按 README 自托管时构建失败 → `R-PUBLIC-REPO-CLEAN`
 - `9ea2877f` fix(deps): 升级 next、MCP SDK、katex 与 expo 补丁版，清掉服务端和网页端的高危依赖漏洞 → `R-LINT-EVERYWHERE`
 - `15e1da1f` fix(desktop,web): 修复单机与云端双向切服误开浏览器及点开应用死循环（v1.0.195） → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DAEMON-FOLLOWS-SERVER`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-OFFLINE-RECOVERY`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`

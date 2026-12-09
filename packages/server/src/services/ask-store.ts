@@ -67,16 +67,14 @@ export async function turnCount(db: Db, convId: string): Promise<number> {
 
 export async function tailTurns(db: Db, convId: string, limit: number): Promise<TimelineTurn[]> {
   if (limit <= 0) return [];
+  // Slice inside the jsonpath engine: unnesting the whole array (WITH ORDINALITY) to keep the last few spilled
+  // tens of MB to temp files on large conversations; this decompresses `turns` once and returns only the tail.
   const rows = (await db.execute(sql`
-    SELECT elem FROM (
-      SELECT elem, ord
-      FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) WITH ORDINALITY AS t(elem, ord)
-      WHERE id = ${convId}::uuid
-      ORDER BY ord DESC
-      LIMIT ${limit}
-    ) sub ORDER BY ord ASC
-  `)) as unknown as { elem: TimelineTurn }[];
-  return rows.map((r) => r.elem);
+    SELECT jsonb_path_query_array(coalesce(turns, '[]'::jsonb), '$[last - $n + 1 to last]', jsonb_build_object('n', ${limit}::int)) AS turns
+    FROM ask_conversations
+    WHERE id = ${convId}::uuid
+  `)) as unknown as { turns: TimelineTurn[] | null }[];
+  return rows[0]?.turns ?? [];
 }
 
 export async function sliceTurns(db: Db, convId: string, before: number | null, limit: number): Promise<{ turns: TimelineTurn[]; total: number; hasMore: boolean; nextBefore: number | null }> {
@@ -84,14 +82,14 @@ export async function sliceTurns(db: Db, convId: string, before: number | null, 
   const end = before !== null ? Math.min(Math.max(0, before), total) : total;
   const start = Math.max(0, end - limit);
   if (end <= start) return { turns: [], total, hasMore: false, nextBefore: null };
+  // Turns [start, end) by 0-based index, sliced by the jsonpath engine (see tailTurns)
   const rows = (await db.execute(sql`
-    SELECT elem
-    FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) WITH ORDINALITY AS t(elem, ord)
-    WHERE id = ${convId}::uuid AND ord > ${start} AND ord <= ${end}
-    ORDER BY ord ASC
-  `)) as unknown as { elem: TimelineTurn }[];
+    SELECT jsonb_path_query_array(coalesce(turns, '[]'::jsonb), '$[$s to $e]', jsonb_build_object('s', ${start}::int, 'e', ${end - 1}::int)) AS turns
+    FROM ask_conversations
+    WHERE id = ${convId}::uuid
+  `)) as unknown as { turns: TimelineTurn[] | null }[];
   return {
-    turns: rows.map((r) => r.elem),
+    turns: rows[0]?.turns ?? [],
     total,
     hasMore: start > 0,
     nextBefore: start > 0 ? start : null,
@@ -763,11 +761,13 @@ export async function appendConversationTurns(
           t.elem->>'content' AS content,
           t.elem->>'created_at' AS created_at,
           CASE WHEN (t.elem->>'line_number') ~ '^-?[0-9]+$' THEN (t.elem->>'line_number')::int ELSE NULL END AS line_number
-        FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) AS t(elem)
+        FROM ask_conversations,
+          -- The filter runs inside the jsonpath engine, so only the few session-imported user turns get unnested
+          jsonb_array_elements(jsonb_path_query_array(
+            coalesce(turns, '[]'::jsonb),
+            '$[*] ? (@.role == "user" && exists(@.line_number) && (!exists(@.task_id) || @.task_id == null || @.task_id == ""))'
+          )) AS t(elem)
         WHERE id = ${convId}::uuid
-          AND t.elem->>'role' = 'user'
-          AND (t.elem ? 'line_number')
-          AND coalesce(t.elem->>'task_id', '') = ''
       `)) as unknown as TimelineTurn[];
       const hasSessionCopy =
         sessionUserRows.length > 0 &&
@@ -777,11 +777,12 @@ export async function appendConversationTurns(
         const keepRichFrom = Math.max(0, totalTurns + 2 - RICH_RECENT_TURNS);
         const boundaryStart = Math.max(0, keepRichFrom - 4);
         const boundaryRows = (await tx.execute(sql`
-          SELECT (t.ord - 1)::int AS idx, t.elem
-          FROM ask_conversations, jsonb_array_elements(coalesce(turns, '[]'::jsonb)) WITH ORDINALITY AS t(elem, ord)
+          SELECT (${boundaryStart}::int + t.ord - 1)::int AS idx, t.elem
+          FROM ask_conversations,
+            jsonb_array_elements(
+              jsonb_path_query_array(coalesce(turns, '[]'::jsonb), '$[$s to $e]', jsonb_build_object('s', ${boundaryStart}::int, 'e', ${keepRichFrom - 1}::int))
+            ) WITH ORDINALITY AS t(elem, ord)
           WHERE id = ${convId}::uuid
-            AND t.ord > ${boundaryStart}
-            AND t.ord <= ${keepRichFrom}
             AND jsonb_typeof(t.elem->'toolCalls') = 'array'
             AND jsonb_array_length(t.elem->'toolCalls') > 0
           ORDER BY t.ord ASC

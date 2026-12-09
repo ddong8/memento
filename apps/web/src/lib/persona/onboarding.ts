@@ -27,3 +27,28 @@ export function shouldOfferAvatarOnboarding(s: AvatarOnboardingState): boolean {
 export function shouldBackfillDefaultAvatar(s: AvatarOnboardingState): boolean {
   return !s.initialized && s.dismissed;
 }
+
+/** Whether this account dismissed the avatar onboarding (also the old global flag). */
+export const isAvatarOnboardingDismissed = () => {
+  if (typeof window === "undefined") return false;
+  try {
+    const token = localStorage.getItem("dr_token") || "anon";
+    const userKey = `memento_avatar_dismissed_${token.slice(-12)}`;
+    return (
+      localStorage.getItem(userKey) === "true" ||
+      localStorage.getItem("memento_avatar_onboarding_dismissed") === "true"
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const markAvatarOnboardingDismissed = () => {
+  if (typeof window === "undefined") return;
+  try {
+    const token = localStorage.getItem("dr_token") || "anon";
+    const userKey = `memento_avatar_dismissed_${token.slice(-12)}`;
+    localStorage.setItem(userKey, "true");
+    localStorage.setItem("memento_avatar_onboarding_dismissed", "true");
+  } catch {}
+};

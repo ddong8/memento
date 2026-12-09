@@ -21,7 +21,8 @@ const defaultServerUrl = (): string => managedPolicy().serverUrl || DEFAULT_SERV
 
 import { DaemonHost, type DaemonMode } from "./daemon-host";
 import { migrateServerData, type EmbeddedProcessHandle } from "./embedded-server";
-import { ACTIVE_APP_SAMPLE_MS, ACTIVE_APP_SAMPLE_SEC, disposeFrontmostAppWatcher, getFrontmostAppName } from "./frontmost-app";
+import { disposeFrontmostAppWatcher, getFrontmostAppName } from "./frontmost-app";
+import { AppUsageTracker } from "./app-usage";
 import { LocalServer } from "./local-server";
 import { dispatchPlatformNotificationFallback, fetchTextWithLimits, nodeReadableToWebStream } from "./media-and-notify";
 import { MobileConnectManager, type MobileConnectUpdate } from "./mobile-connect";
@@ -31,7 +32,6 @@ import {
   createNotificationDeduper,
   describeServerConfigSource,
   getMediaMimeType,
-  getTodayKey,
   hasConfiguredServer,
   isBundledStaticPage,
   isSameLocalOrigin,
@@ -991,103 +991,24 @@ async function startNotificationFeedPoller(): Promise<void> {
   void poll();
 }
 
-let appTrackerTimer: NodeJS.Timeout | null = null;
-let appSyncTimer: NodeJS.Timeout | null = null;
-// Store app seconds: { [dateStr: string]: { [appName: string]: number } }
-const appUsageSecondsByDay: Record<string, Record<string, number>> = {};
-
-// What went up last for each day, and when. It went up every minute, the same again while the
-// computer sat idle: 3,153 requests on 2026-10-28. Now it goes when it changed, at most every 5
-// minutes, and in full on sleep and quit.
-const appUsageSent = new Map<string, string>();
-let appUsageSentAt = 0;
-const APP_USAGE_SYNC_GAP_MS = 5 * 60_000;
-
-async function syncAppUsageToServer(force = false): Promise<void> {
-  const today = getTodayKey();
-  // The day that just ended goes up in full before the new one
-  for (const day of Object.keys(appUsageSecondsByDay)) {
-    if (day === today) continue;
-    if (!(await postAppUsage(day, true))) continue;
-    delete appUsageSecondsByDay[day];
-    appUsageSent.delete(day);
-  }
-  await postAppUsage(today, force);
-}
-
-/** Whether the server has the day's usage as it stands. */
-async function postAppUsage(day: string, force: boolean): Promise<boolean> {
-  const dayStats = appUsageSecondsByDay[day];
-  if (!dayStats || Object.keys(dayStats).length === 0) return true;
-
-  const appUsages = Object.entries(dayStats)
-    .filter(([_, sec]) => sec >= 10)
-    .map(([name, sec]) => ({
-      name,
-      minutes: Math.max(1, Math.round(sec / 60)),
-    }))
-    .sort((a, b) => b.minutes - a.minutes);
-
-  if (appUsages.length === 0) return true;
-  const body = JSON.stringify({ log_date: day, app_usages: appUsages });
-  if (appUsageSent.get(day) === body) return true;
-  if (!force && Date.now() - appUsageSentAt < APP_USAGE_SYNC_GAP_MS) return false;
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-
-  const jwt = await webToken();
-  if (jwt) {
-    headers["Authorization"] = `Bearer ${jwt}`;
-  } else if (config?.token) {
-    headers["X-Collector-Token"] = config.token;
-  } else {
-    return false;
-  }
-
-  const base = config?.serverUrl || serverOrigin();
-  try {
-    const res = await fetch(`${base}/api/life/rhythm`, { method: "POST", headers, body, signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return false;
-    appUsageSent.set(day, body);
-    appUsageSentAt = Date.now();
-    return true;
-  } catch {
-    return false; // network errors: the next minute tries again
-  }
-}
+const appUsage = new AppUsageTracker({
+  frontmostApp: () => getFrontmostAppName(),
+  idleSeconds: () => (powerMonitor && typeof powerMonitor.getSystemIdleTime === "function" ? powerMonitor.getSystemIdleTime() : 0),
+  endpoint: async () => {
+    const jwt = await webToken();
+    const headers: Record<string, string> = jwt ? { Authorization: `Bearer ${jwt}` } : config?.token ? { "X-Collector-Token": config.token } : {};
+    if (!Object.keys(headers).length) return null;
+    return { base: config?.serverUrl || serverOrigin(), headers };
+  },
+});
 
 function startActiveAppTracker(): void {
-  if (appTrackerTimer) return;
-
-  const tick = async () => {
-    try {
-      if (powerMonitor && typeof powerMonitor.getSystemIdleTime === "function") {
-        const idleSec = powerMonitor.getSystemIdleTime();
-        if (idleSec >= 120) return;
-      }
-      const appName = await getFrontmostAppName();
-      if (!appName) return;
-
-      const today = getTodayKey();
-      if (!appUsageSecondsByDay[today]) {
-        appUsageSecondsByDay[today] = {};
-      }
-      appUsageSecondsByDay[today][appName] = (appUsageSecondsByDay[today][appName] || 0) + ACTIVE_APP_SAMPLE_SEC;
-    } catch {
-      // ignore
-    }
-  };
-
-  appTrackerTimer = setInterval(() => void tick(), ACTIVE_APP_SAMPLE_MS);
-  appSyncTimer = setInterval(() => void syncAppUsageToServer(), 60000);
-
+  if (appUsage.running) return;
+  appUsage.start();
   try {
-    powerMonitor.on("suspend", () => void syncAppUsageToServer(true));
+    powerMonitor.on("suspend", () => void appUsage.sync(true));
   } catch {}
 }
-
 
 function setupDockMenu(): void {
   if (process.platform === "darwin" && app.dock) {
@@ -2111,15 +2032,8 @@ if (!app.requestSingleInstanceLock()) {
     stopNotificationStream();
     updateController?.dispose();
     disposeFrontmostAppWatcher();
-    if (appTrackerTimer) {
-      clearInterval(appTrackerTimer);
-      appTrackerTimer = null;
-    }
-    if (appSyncTimer) {
-      clearInterval(appSyncTimer);
-      appSyncTimer = null;
-    }
-    void syncAppUsageToServer(true);
+    appUsage.stop();
+    void appUsage.sync(true);
     const needDaemonStop = daemon.mode === "running" || daemon.mode === "starting";
     const needEmbeddedStop = localServer.embedded.isAvailable();
     if (!shuttingDownServices && (needDaemonStop || needEmbeddedStop)) {

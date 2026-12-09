@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -87,33 +87,49 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
 
   it("aligns native Android/iOS configs and Live Activity native layer contracts", () => {
     const appJson = JSON.parse(readFileSync(join(__dirname, "../app.json"), "utf8")) as {
-      expo: { version: string; android?: { permissions?: string[] } };
+      expo: { version: string; android?: { permissions?: string[] }; plugins?: unknown[] };
     };
     expect(appJson.expo.android?.permissions ?? []).not.toContain("android.permission.PACKAGE_USAGE_STATS");
+    expect(JSON.stringify(appJson.expo.plugins ?? [])).toContain('"usesCleartextTraffic":true');
 
-    const manifest = readFileSync(join(__dirname, "../android/app/src/main/AndroidManifest.xml"), "utf8");
-    expect(manifest).not.toContain("PACKAGE_USAGE_STATS");
-    expect(manifest).toContain('android:usesCleartextTraffic="true"');
+    // `android/` and `ios/` are gitignored Expo prebuild outputs (present locally after prebuild, absent on clean CI).
+    const manifestPath = join(__dirname, "../android/app/src/main/AndroidManifest.xml");
+    if (existsSync(manifestPath)) {
+      const manifest = readFileSync(manifestPath, "utf8");
+      expect(manifest).not.toContain("PACKAGE_USAGE_STATS");
+      expect(manifest).toContain('android:usesCleartextTraffic="true"');
+    }
 
-    const infoPlist = readFileSync(join(__dirname, "../ios/Memento/Info.plist"), "utf8");
-    expect(infoPlist).toContain(`<key>CFBundleShortVersionString</key>\n\t<string>${appJson.expo.version}</string>`);
+    const infoPlistPath = join(__dirname, "../ios/Memento/Info.plist");
+    if (existsSync(infoPlistPath)) {
+      const infoPlist = readFileSync(infoPlistPath, "utf8");
+      expect(infoPlist).toContain(`<key>CFBundleShortVersionString</key>\n\t<string>${appJson.expo.version}</string>`);
+    }
 
-    const appDelegate = readFileSync(join(__dirname, "../ios/Memento/AppDelegate.swift"), "utf8");
-    expect(appDelegate).toContain("cachedPushToStartToken");
-    expect(appDelegate).toContain("flushCachedPushToStartTokenIfReady");
-    expect(appDelegate).toContain("memento_live_activity_queue");
-    expect(appDelegate).toContain("lastHandledCmdSeq");
-    expect(appDelegate).toContain("removeObservedActivity");
-    expect(appDelegate).toContain("isSyncingRuns");
-    expect(appDelegate).toContain("(200...299).contains(http.statusCode)");
-    expect(appDelegate).not.toContain('currentStep.contains("完成")');
+    const appDelegatePath = join(__dirname, "../ios/Memento/AppDelegate.swift");
+    if (existsSync(appDelegatePath)) {
+      const appDelegate = readFileSync(appDelegatePath, "utf8");
+      expect(appDelegate).toContain("cachedPushToStartToken");
+      expect(appDelegate).toContain("flushCachedPushToStartTokenIfReady");
+      expect(appDelegate).toContain("memento_live_activity_queue");
+      expect(appDelegate).toContain("lastHandledCmdSeq");
+      expect(appDelegate).toContain("removeObservedActivity");
+      expect(appDelegate).toContain("isSyncingRuns");
+      expect(appDelegate).toContain("(200...299).contains(http.statusCode)");
+      expect(appDelegate).not.toContain('currentStep.contains("完成")');
+    }
 
     const pluginSrc = readFileSync(join(__dirname, "../plugins/withLiveActivity.js"), "utf8");
     expect(pluginSrc).not.toContain("const WIDGET_SWIFT");
     expect(pluginSrc).not.toContain("const WIDGET_PLIST");
     expect(pluginSrc).toContain("targets/MementoLiveActivity/MementoTaskAttributes.swift");
     expect(pluginSrc).toContain("cachedPushToStartToken");
+    expect(pluginSrc).toContain("flushCachedPushToStartTokenIfReady");
+    expect(pluginSrc).toContain("memento_live_activity_queue");
+    expect(pluginSrc).toContain("lastHandledCmdSeq");
+    expect(pluginSrc).toContain("removeObservedActivity");
     expect(pluginSrc).toContain("isSyncingRuns");
+    expect(pluginSrc).toContain("(200...299).contains(http.statusCode)");
     expect(pluginSrc).not.toContain('currentStep.contains("完成")');
   });
 });

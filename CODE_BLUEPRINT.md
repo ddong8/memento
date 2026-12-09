@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `8dce658d` · Updated: `2026-12-08`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `469efea9` · Updated: `2026-12-09`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 93 个服务模块 · 282 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `720610ad` (2026-12-08): fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-WORKBUDDY-WIN-LAYOUT`, `S-CLIENT-VERSION`
+- 最近改动 (Latest): `469efea9` (2026-12-09): refactor: 全项目安全加固、性能与单机体验治理、蓝图修复及全仓零告警门禁（v1.0.194）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 118（✅ 118 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `T-QUOTA`, `T-FOLLOWUP`, `T-BLUEPRINT`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -701,15 +701,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
-- [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (8 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (6 commits)
-- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (7 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
+- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (7 commits)
+- [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (7 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
+- [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (6 commits)
+- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (6 commits)
-- [`packages/server/test/ask-runs-replicas.test.ts`](packages/server/test/ask-runs-replicas.test.ts) (6 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
-- [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -732,12 +732,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `469efea9` (2026-12-09): refactor: 全项目安全加固、性能与单机体验治理、蓝图修复及全仓零告警门禁（v1.0.194）
 - `720610ad` (2026-12-08): fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193）
 - `c12f375d` (2026-12-08): fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192）
 - `796c7e1c` (2026-12-08): fix(desktop): 离线页支持一键切单机模式与切换服务器（v1.0.191）
 - `e018fbd8` (2026-12-07): chore(deploy): 更新 filmkit 镜像至 cd06e44bd622（人声区间字幕对齐与标准普通话发声约束）
 - `84852ff1` (2026-12-07): fix(web): 过程时间轴过滤不可渲染流式事件并锁定展开态
-- `c8a8a47e` (2026-12-07): fix(web): 顶栏改为容器查询自适应并避让 Windows 系统标题栏按钮
 
 ## 10. Key Environment Variables & Configuration
 
@@ -760,8 +760,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `469efea9` refactor: 全项目安全加固、性能与单机体验治理、蓝图修复及全仓零告警门禁（v1.0.194） → `T-CONVERSATION`, `T-QUOTA`, `T-FOLLOWUP`, `T-BLUEPRINT`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `F-CLIENT-UPGRADE`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-WS-BIG-UNTRACKED`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-WS-EXEC-STOP`, `R-QUOTA-AGY-GROUPS`, `R-QUOTA-PANEL-TRUE`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CONFIG-LOCK`, `R-FOLLOWUP-NOT-LOST`, `R-CLAUDE-RESUME-IN-PLACE`, `R-NEWCHAT-WORKS`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-STANDALONE-PHONE-QR`, `R-DOCS-WRITE-LIGHT`, `R-PUBLIC-REPO-CLEAN`, `R-NO-CONFIGMAP-HOTFIX`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-MAC-TRAY`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-STUDIO-INLINE-PLAY`, `R-STUDIO-SMOOTH-PLAY`, `R-STUDIO-PUBLISH-PULL`, `R-PLUGIN-MARKETPLACE`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-THREE-COL-SPACING`, `R-CONV-PIN-INSTANT`, `R-TOPBAR-WIN-CLEARANCE`, `R-SERVER-SECURITY-HARDENING`, `R-DAEMON-EVENT-PATH-MCP`, `R-CLIENT-HARDENING-20261209`, `S-QUOTA`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-FOLLOWUPS`, `S-DEVICE-CONNECTION`, `S-LOGIN-TICKET`, `S-CLIENT-VERSION`
 - `720610ad` fix(daemon): 修复 Windows 适配 WorkBuddy 5.12+ 版本化目录、自定义路径与无 Node 环境调用网关（v1.0.193） → `F-ASK`, `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-WORKBUDDY-WIN-LAYOUT`, `S-CLIENT-VERSION`
-- `c12f375d` fix: 修复全新单机版与 Windows 登录后检出 Agent 工具与项目目录并支持一键选目录（v1.0.192） → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-PANEL-TRUE`, `R-CONFIG-LOCK`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MAC-TRAY`, `R-STANDALONE-DISCOVERY-SYNC`, `R-DAEMON-EVENT-PATH-MCP`, `S-QUOTA`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

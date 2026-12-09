@@ -6,8 +6,8 @@
 With MAXMIND_LICENSE_KEY set it fetches MaxMind GeoLite2-City; otherwise the
 free DB-IP city-lite database (CC BY 4.0, credited in the share dialog),
 falling back to the previous month while the new one isn't published yet.
-DEST defaults to server/data/geoip/GeoLite2-City.mmdb, which docker-compose
-mounts at /data/geoip; the server image gets it at build time (GEOIP_MONTH).
+DEST defaults to data/geoip/GeoLite2-City.mmdb, which docker-compose
+mounts at /data/geoip.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-DEFAULT_DEST = Path(__file__).resolve().parents[1] / "server" / "data" / "geoip" / "GeoLite2-City.mmdb"
+DEFAULT_DEST = Path(__file__).resolve().parents[1] / "data" / "geoip" / "GeoLite2-City.mmdb"
 MMDB_MARKER = b"\xab\xcd\xefMaxMind.com"  # metadata section marker every .mmdb ends with
 
 

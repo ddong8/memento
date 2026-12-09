@@ -1,12 +1,12 @@
 name: memento
 
-# What the api and the celery services read. `.env` also reaches all three
+# What the api service reads. `.env` also reaches it
 # (env_file below), so any MEMENTO_* setting from the README can go there;
 # the entries here win over `.env` because they wire up the in-stack
 # addresses (postgres, redis, minio). Values written as ${VAR:-default}
 # still come from `.env` first.
 x-server-env: &server-env
-  MEMENTO_DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/memento
+  MEMENTO_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/memento
   MEMENTO_REDIS_URL: redis://redis:6379/0
   MEMENTO_S3_ENDPOINT: http://minio:9000
   MEMENTO_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
@@ -24,7 +24,6 @@ x-server-env: &server-env
   # Default points at the in-compose embedding container (`embedding`
   # service, activated via `--profile embedding`). `./install.sh embedding
   # --native` writes `http://host.docker.internal:8002` into .env instead.
-  # The worker needs it too: it re-embeds whatever the api failed to.
   MEMENTO_EMBEDDING_SERVER_URL: ${MEMENTO_EMBEDDING_SERVER_URL:-http://embedding:8002}
 
 # Optional: a missing .env is skipped (needs Docker Compose 2.24+).
@@ -147,19 +146,15 @@ services:
       retries: 5
 
   # FastAPI server
+  # TypeScript server (packages/server): REST / SSE / device WebSocket plus the
+  # in-process scheduler (daily digest, nightly review, embedding retry, ...),
+  # which replaced the old Celery worker + beat containers.
   api:
     build:
       context: .
-      dockerfile: server/Dockerfile
-      args:
-        # Optional pip mirror, e.g. `.env` line
-        #   PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-        # for users on slow PyPI links. Empty = standard pypi.org.
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+      dockerfile: packages/server/Dockerfile
     container_name: memento_api
-    # Auto-restart on OOM / crash. Previously absent, which caused a
-    # production outage when api was OOM-killed (exit 137) and never
-    # came back until manually restarted.
+    # Auto-restart on OOM / crash.
     restart: unless-stopped
     ports:
       - "8001:8000"
@@ -167,18 +162,25 @@ services:
     environment:
       <<: *server-env
       MEMENTO_PORT: "8000"
+      # Single api container: it also runs the scheduled jobs
+      MEMENTO_ENABLE_SCHEDULER: "true"
       MEMENTO_GEOIP_DB: /data/geoip/GeoLite2-City.mmdb
     # Linux Docker (non-Docker-Desktop) doesn't auto-resolve
-    # host.docker.internal — embedding server runs on the host at :8002,
+    # host.docker.internal — a native embedding server runs on the host at :8002,
     # so the container needs an explicit mapping to the bridge gateway.
     # Docker Desktop adds this automatically; this entry is a no-op there.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      # GeoIP database for share-link visitor location. Host dir is created
-      # on-demand by scripts/fetch_geoip.py; mount is optional — service
-      # gracefully degrades to "country/city unknown" if missing.
-      - ./server/data/geoip:/data/geoip:ro
+      # GeoIP database for share-link visitor location (scripts/fetch_geoip.py
+      # writes it). Optional: without it the location shows as unknown.
+      - ./data/geoip:/data/geoip:ro
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 10s
+      start_period: 30s
+      retries: 5
     depends_on:
       postgres:
         condition: service_healthy
@@ -186,45 +188,6 @@ services:
         condition: service_healthy
       minio:
         condition: service_started
-
-  # Celery worker (async tasks: AI summaries)
-  celery-worker:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
-      args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
-    restart: unless-stopped
-    command: celery -A server.tasks.celery_app worker --loglevel=info
-    env_file: *env-file
-    environment:
-      <<: *server-env
-    # Same as api: a native embedding server is reached via the host.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_started
-
-  # Celery beat (scheduled tasks: daily digest)
-  celery-beat:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
-      args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
-    restart: unless-stopped
-    command: celery -A server.tasks.celery_app beat --loglevel=info
-    env_file: *env-file
-    environment:
-      <<: *server-env
-    depends_on:
-      redis:
-        condition: service_healthy
 
   # Next.js frontend
   web:

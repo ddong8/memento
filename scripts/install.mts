@@ -89,11 +89,11 @@ async function cmdEmbedding(flags: Set<string>): Promise<number> {
   if (flags.has("native")) {
     heading("Embedding (native host install — GPU mode)");
     await step("Install embedding (venv + torch + sentence-transformers + model)", () => embeddingHost.install());
-    // The compose default is the in-stack `embedding` service; the api and worker reach a host process
+    // The compose default is the in-stack `embedding` service; the api reaches a host process
     // via host.docker.internal
     await setEnvValue("MEMENTO_EMBEDDING_SERVER_URL", "http://host.docker.internal:8002");
     if (docker.serviceRunning("api")) {
-      await step("Recreate api + celery so they use the native embedding server", () => docker.recreate("api", "celery-worker", "celery-beat"));
+      await step("Recreate api so it uses the native embedding server", () => docker.recreate("api"));
     } else {
       info("MEMENTO_EMBEDDING_SERVER_URL is set in .env; the api picks it up when it starts.");
     }
@@ -180,6 +180,7 @@ async function cmdUninstall(flags: Set<string>): Promise<number> {
   docker.composeDown(purge);
   if (deep) {
     info("Removing Docker images…");
+    // The last two are images built by installs from before the TypeScript server (Celery containers)
     for (const img of ["memento-api", "memento-web", "memento-celery-worker", "memento-celery-beat"]) {
       run("docker", ["rmi", "-f", img], { capture: true });
     }

@@ -7,7 +7,8 @@
 跨设备、跨工具自动采集 AI 编程对话与记忆，自建后端汇总，内置全能文档与媒体视窗（Office/PPT 16:9 横屏放映、万行表格切片、音视频 GPU 加速），Web + MCP 统一查看、搜索、召回。
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Python ≥3.12](https://img.shields.io/badge/python-≥3.12-blue.svg)](#技术栈)
+[![Node.js ≥22](https://img.shields.io/badge/node.js-≥22-green.svg)](#技术栈)
+[![TypeScript](https://img.shields.io/badge/typescript-5-blue.svg)](#技术栈)
 [![Next.js 16](https://img.shields.io/badge/next.js-16-black.svg)](#技术栈)
 
 [快速开始](#-快速开始) · [架构](#️-架构) · [支持的工具](#-支持的-ai-工具) · [自部署](#-自托管部署) · [MCP 接入](#-mcp-记忆服务)
@@ -71,10 +72,8 @@ graph TB
 
         subgraph DK["Docker Compose"]
             direction LR
-            API["FastAPI :8000"]
+            API["TS 服务端 :8000<br/>Hono + 内置定时任务"]
             WEB["Next.js Web :3000"]
-            CW["Celery Worker"]
-            CB["Celery Beat"]
             PG[("PostgreSQL 16<br/>+ pgvector")]
             RD[("Redis 7")]
             S3[("MinIO<br/>S3 兼容")]
@@ -88,9 +87,6 @@ graph TB
         API <--> RD
         API <--> S3
         API -.调用.-> EMB
-        CW <--> PG
-        CW <--> RD
-        CB --> CW
     end
 
     subgraph CLT["🤖 AI 工具 MCP 客户端"]
@@ -157,7 +153,7 @@ sequenceDiagram
     P-->>M: 返回相关 chunk
 ```
 
-> 新改动的文档等它安静下来再算向量;失败时 `embedding_status` 写为 `failed`,Celery beat **每分钟**扫一次 `pending/failed`,失败的按退避重试,不会因为单次抖动丢向量。
+> 新改动的文档等它安静下来再算向量;失败时 `embedding_status` 写为 `failed`,服务端内置定时任务 **每分钟**扫一次 `pending/failed`,失败的按退避重试,不会因为单次抖动丢向量。
 
 ## 🧰 支持的 AI 工具
 
@@ -405,7 +401,7 @@ LLM 自动从同步进来的对话和文档里抽:
 |------|------|
 | 采集守护进程 | Node.js ≥20, TypeScript, ws(随桌面端分发,也可单独运行) |
 | MCP 记忆 | TypeScript, @modelcontextprotocol/sdk(stdio,调用服务端接口) |
-| 服务端 | Python ≥3.12, FastAPI ≥0.115, SQLAlchemy 2.0 async, asyncpg, Celery |
+| 服务端 | Node.js ≥22, TypeScript, Hono, Drizzle ORM + postgres.js, ioredis, croner(内置定时任务) |
 | 数据库 | PostgreSQL 16 (+ pgvector + pg_trgm), Redis 7, MinIO (S3 兼容) |
 | 前端 | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | 桌面端 | Electron + electron-updater(内置守护进程与 MCP 服务) |
@@ -413,11 +409,11 @@ LLM 自动从同步进来的对话和文档里抽:
 | AI 摘要 / 图谱 | Anthropic Claude API + OpenAI 兼容端点(Kimi / DashScope...) |
 | Embedding | BAAI/bge-m3:OpenAI 兼容接口(如硅基流动),或自建 BGE-M3 服务(Docker 容器;`--native` 跑宿主 venv,Linux 可用 CUDA) |
 | GeoIP | MaxMind GeoLite2 / db-ip city-lite(离线 mmdb) |
-| 部署 | Docker Compose(7 服务) |
+| 部署 | Docker Compose(postgres / redis / minio / api / web,可选 embedding);线上 k3s + Fleet(GitOps);桌面端可内置单机服务端 |
 
 ## ⚙️ 后台任务
 
-Celery beat 调度的定时任务(时间按 `Asia/Shanghai`):
+服务端进程内调度的定时任务(`packages/server/src/services/scheduler.ts`,croner,时间按 `Asia/Shanghai`;多副本时每个任务经 Redis 租约只在一个副本上跑;需 `MEMENTO_ENABLE_SCHEDULER=true`,docker-compose 已打开):
 
 | 任务 | 触发 | 作用 |
 |---|---|---|
@@ -425,6 +421,9 @@ Celery beat 调度的定时任务(时间按 `Asia/Shanghai`):
 | `review-sessions` | 每天 02:20 | 复盘已结束的会话:总结技能、踩坑、待办 |
 | `nightly-dreaming` | 每天 03:00 | 夜间记忆整理,写长期核心记忆 MEMORY.md、发现新场景 |
 | `memory-lifecycle` | 每天 04:10 | 合并重复记忆、标记被推翻的、60 天没用的转为沉睡 |
+| `memory-compaction` | 每天 04:15 | 超过 `MEMENTO_COMPACTION_AGE_DAYS` 天的图谱观察合并成 summary |
+| `memory-vectors` | 每 10 分钟 | 给缺向量的记忆补向量 |
+| `audit-retention` | 每天 04:20 | 清理超过保留期的审计日志 |
 | `tsvector-backfill` | 每天 04:25 | 给还没有全文索引的文档补上(写入 `document_search`) |
 | `embedding-retry` | 每分钟 | 给改动后安静下来的文档算向量,失败的按退避重试 |
 | `merge-staged-deltas` | 每分钟 | 把大对话暂存的增量合并进正文 |
@@ -436,9 +435,9 @@ Celery beat 调度的定时任务(时间按 `Asia/Shanghai`):
 | `health-check` | 每 30 分钟 | AI 调用失败多或余额低时推送提醒 |
 | `remind-todos` | 每天 09:05 | 推送今天到期和逾期的待办 |
 | `weekly-db-backup` | 每周日 03:30 | 全表导出压缩后存到 MinIO,保留 8 周 |
-| `evaluate-retrieval` / `evaluate-learning` | 每周一 04:40 / 04:50 | 检索评测、纠正学习评测 |
+| `evaluate-retrieval` / `evaluate-learning` | 每天 04:40 / 每周一 04:50 | 检索评测、纠正学习评测 |
 
-API 进程里另有三个循环:主动执事每分钟巡检一次、图谱观察压缩每天一次(超过 `MEMENTO_COMPACTION_AGE_DAYS` 天的观察合并成 summary),这两个多副本时只有一个副本在跑;每个副本每 10 分钟重新加载夜间学到的场景(进程内缓存,各副本各自刷新)。
+另有:主动执事每分钟巡检一次、用户自建的定时任务每分钟检查一次(多副本时只有一个副本在跑);每个副本每 10 分钟重新加载夜间学到的场景(进程内缓存,各副本各自刷新)。
 
 ## 📁 目录结构
 
@@ -447,26 +446,24 @@ memento/
 ├── packages/
 │   ├── core/                 # @memento/core:接口类型、提问流、任务事件(各端共用)
 │   ├── daemon/               # @memento/daemon:本机采集 + 派活执行 + 画像/技能写入
-│   └── mcp/                  # @memento/mcp:MCP 记忆服务(随桌面端分发)
+│   ├── mcp/                  # @memento/mcp:MCP 记忆服务(随桌面端分发)
+│   └── server/               # @memento/server:TS 服务端(Hono 接口 + SSE/WebSocket + 内置定时任务)
+│       ├── src/routes/       # 45 组接口
+│       ├── src/services/     # 采集入库 / 向量 / 图谱 / 派活 / 主动执事 / 夜间复盘 / 跨副本协调 …
+│       ├── src/db/           # Drizzle 表定义(42 张表)+ 迁移
+│       └── db/schema.sql     # 空库建表快照
 ├── apps/
 │   ├── desktop/              # Electron 桌面端(Memento)
 │   ├── mobile/               # Expo 手机端外壳(内嵌网页版)
 │   └── web/                  # Next.js 16 前端
-│       ├── src/app/          # 35 个页面
+│       ├── src/app/          # 页面
 │       └── src/components/   # Aurora 设计系统
-├── server/                   # 后端 FastAPI
-│   └── server/
-│       ├── main.py           # 入口 + schema 迁移 + validate_production
-│       ├── config.py         # MEMENTO_ 前缀 settings + fail-fast
-│       ├── middleware/       # JWT + collector token (constant-time)
-│       ├── api/              # REST + SSE
-│       ├── db/               # 39 张表
-│       ├── services/         # ingest / embedding / graph / 派活 / 主动执事 / 夜间复盘 …
-│       └── tasks/            # Celery worker + beat
 ├── embedding/                # BGE-M3 宿主服务
 ├── scripts/                  # 安装器(install.mts + install/)、发版元数据等工具脚本(TypeScript)
 ├── deploy/bootstrap/         # curl 一键安装(install.sh / .ps1 / index.html)
-├── docs/                     # project-architecture.md / typescript-migration.md
+├── deploy/k8s/               # 线上 k3s 清单(Fleet 拉取部署)
+├── deploy/enterprise/        # 企业私有化 docker compose
+├── docs/                     # 架构、迁移记录等文档
 └── docker-compose.yml
 ```
 
@@ -491,9 +488,9 @@ memento/
 </details>
 
 <details>
-<summary><b>服务端(api / celery)</b></summary>
+<summary><b>服务端(api)</b></summary>
 
-用 Docker Compose 部署时都写在仓库根目录的 `.env` 里:api 和两个 celery 容器整份读取它(`docker-compose.yml` 的 `env_file`),重跑 `./install.sh` 也会保留。数据库、Redis、MinIO 地址由 compose 按容器名接好,在 `.env` 里写了也不生效;值里有 `$` 时用单引号括起来。
+用 Docker Compose 部署时都写在仓库根目录的 `.env` 里:api 容器整份读取它(`docker-compose.yml` 的 `env_file`),重跑 `./install.sh` 也会保留。数据库、Redis、MinIO 地址由 compose 按容器名接好,在 `.env` 里写了也不生效;值里有 `$` 时用单引号括起来。
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|

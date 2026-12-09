@@ -25,13 +25,13 @@ export async function install(): Promise<void> {
   info("Starting embedding container…");
   run("docker", compose("up", "-d", "embedding"), { check: true, cwd: REPO_ROOT });
 
-  // The api / celery containers keep the MEMENTO_EMBEDDING_SERVER_URL they started with, possibly the
+  // The api container keeps the MEMENTO_EMBEDDING_SERVER_URL they started with, possibly the
   // old host.docker.internal:8002 default that nothing answers on Linux Docker. Recreate them so they
   // pick up http://embedding:8002 and the new network alias; a value left in .env by an earlier
   // `--native` install would still win over the compose default, so write this path's address.
   await setEnvValue("MEMENTO_EMBEDDING_SERVER_URL", "http://embedding:8002");
-  info("Recreating api + celery containers so they discover the embedding service…");
-  run("docker", ["compose", "up", "-d", "--no-deps", "--force-recreate", "api", "celery-worker", "celery-beat"], {
+  info("Recreating the api container so it discovers the embedding service…");
+  run("docker", ["compose", "up", "-d", "--no-deps", "--force-recreate", "api"], {
     check: true,
     cwd: REPO_ROOT,
   });

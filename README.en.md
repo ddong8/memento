@@ -7,7 +7,8 @@
 Auto-collect AI coding conversations and memory across devices and tools, aggregate on your own backend, and view / search / recall through a unified Web UI + MCP — featuring built-in universal doc & media inspector (Office/PPT 16:9 presentation, high-perf CSV slicing, and GPU accelerated playback).
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Python ≥3.12](https://img.shields.io/badge/python-≥3.12-blue.svg)](#-tech-stack)
+[![Node.js ≥22](https://img.shields.io/badge/node.js-≥22-green.svg)](#-tech-stack)
+[![TypeScript](https://img.shields.io/badge/typescript-5-blue.svg)](#-tech-stack)
 [![Next.js 16](https://img.shields.io/badge/next.js-16-black.svg)](#-tech-stack)
 
 [Quick Start](#-quick-start) · [Architecture](#️-architecture) · [Supported Tools](#-supported-ai-tools) · [Self-host](#-quick-start) · [MCP](#-mcp-memory-service)
@@ -71,10 +72,8 @@ graph TB
 
         subgraph DK["Docker Compose"]
             direction LR
-            API["FastAPI :8000"]
+            API["TS server :8000<br/>Hono + built-in scheduler"]
             WEB["Next.js Web :3000"]
-            CW["Celery Worker"]
-            CB["Celery Beat"]
             PG[("PostgreSQL 16<br/>+ pgvector")]
             RD[("Redis 7")]
             S3[("MinIO<br/>S3 compatible")]
@@ -88,9 +87,6 @@ graph TB
         API <--> RD
         API <--> S3
         API -.calls.-> EMB
-        CW <--> PG
-        CW <--> RD
-        CB --> CW
     end
 
     subgraph CLT["🤖 AI tools MCP clients"]
@@ -157,7 +153,7 @@ sequenceDiagram
     P-->>M: return relevant chunks
 ```
 
-> A changed document is embedded once it has gone quiet; when embedding fails, `embedding_status` is set to `failed`. Celery beat scans `pending/failed` rows **every minute** and retries failures with backoff — no vectors are lost to transient hiccups.
+> A changed document is embedded once it has gone quiet; when embedding fails, `embedding_status` is set to `failed`. The built-in scheduler scans `pending/failed` rows **every minute** and retries failures with backoff — no vectors are lost to transient hiccups.
 
 ## 🧰 Supported AI tools
 
@@ -405,7 +401,7 @@ Project timelines and daily digests can be shared publicly with one click:
 |------|------------|
 | Collector daemon | Node.js ≥20, TypeScript, ws (ships with the desktop app, can run standalone) |
 | MCP memory | TypeScript, @modelcontextprotocol/sdk (stdio, calls the server API) |
-| Server | Python ≥3.12, FastAPI ≥0.115, SQLAlchemy 2.0 async, asyncpg, Celery |
+| Server | Node.js ≥22, TypeScript, Hono, Drizzle ORM + postgres.js, ioredis, croner (built-in scheduler) |
 | Database | PostgreSQL 16 (+ pgvector + pg_trgm), Redis 7, MinIO (S3-compatible) |
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | Desktop | Electron + electron-updater (bundles the daemon and the MCP server) |
@@ -417,7 +413,7 @@ Project timelines and daily digests can be shared publicly with one click:
 
 ## ⚙️ Background tasks
 
-Scheduled by Celery beat (times in `Asia/Shanghai`):
+Scheduled inside the server process (`packages/server/src/services/scheduler.ts`, croner, times in `Asia/Shanghai`; with several replicas each job runs on one replica via a Redis lease; needs `MEMENTO_ENABLE_SCHEDULER=true`, which docker-compose sets):
 
 | Task | Trigger | Purpose |
 |---|---|---|
@@ -425,6 +421,9 @@ Scheduled by Celery beat (times in `Asia/Shanghai`):
 | `review-sessions` | every day at 02:20 | Review finished sessions: distill skills, pitfalls, todos |
 | `nightly-dreaming` | every day at 03:00 | Nightly memory consolidation: writes the long-term core memory MEMORY.md, discovers new scenarios |
 | `memory-lifecycle` | every day at 04:10 | Merge duplicate memories, mark overturned ones, move memories unused for 60 days into dormancy |
+| `memory-compaction` | every day at 04:15 | Merge graph observations older than `MEMENTO_COMPACTION_AGE_DAYS` days into a summary |
+| `memory-vectors` | every 10 minutes | Embed memories that have no vector yet |
+| `audit-retention` | every day at 04:20 | Drop audit log rows past the retention period |
 | `tsvector-backfill` | every day at 04:25 | Add the full-text index for documents that lack it (written to `document_search`) |
 | `embedding-retry` | every minute | Embed documents that have gone quiet after a change; retry failures with backoff |
 | `merge-staged-deltas` | every minute | Merge staged increments of large conversations into the body |
@@ -436,9 +435,9 @@ Scheduled by Celery beat (times in `Asia/Shanghai`):
 | `health-check` | every 30 minutes | Push an alert when AI calls fail a lot or the balance is low |
 | `remind-todos` | every day at 09:05 | Push todos due today and overdue |
 | `weekly-db-backup` | Sundays at 03:30 | Export every table, compress and store in MinIO, keep 8 weeks |
-| `evaluate-retrieval` / `evaluate-learning` | Mondays at 04:40 / 04:50 | Retrieval evaluation, correction-learning evaluation |
+| `evaluate-retrieval` / `evaluate-learning` | every day at 04:40 / Mondays at 04:50 | Retrieval evaluation, correction-learning evaluation |
 
-The API process runs three more loops: the proactive butler checks every minute and graph observation compaction runs daily (observations older than `MEMENTO_COMPACTION_AGE_DAYS` days are merged into a summary) — with several replicas only one replica runs these two; every replica reloads the scenarios learned overnight every 10 minutes (an in-process cache each replica refreshes on its own).
+Also: the proactive butler checks every minute and user-defined scheduled tasks are checked every minute (with several replicas only one replica runs these); every replica reloads the scenarios learned overnight every 10 minutes (an in-process cache each replica refreshes on its own).
 
 ## 📁 Directory layout
 
@@ -447,26 +446,24 @@ memento/
 ├── packages/
 │   ├── core/                 # @memento/core: API types, ask stream, task events (shared)
 │   ├── daemon/               # @memento/daemon: collection, dispatched tasks, profile/skills
-│   └── mcp/                  # @memento/mcp: MCP memory server (ships with the desktop app)
+│   ├── mcp/                  # @memento/mcp: MCP memory server (ships with the desktop app)
+│   └── server/               # @memento/server: TypeScript server (Hono API + SSE/WebSocket + built-in scheduler)
+│       ├── src/routes/       # 45 route groups
+│       ├── src/services/     # ingest / embedding / graph / dispatch / proactive butler / nightly review / cross-replica coordination …
+│       ├── src/db/           # Drizzle table definitions (42 tables) + migrations
+│       └── db/schema.sql     # schema snapshot for empty databases
 ├── apps/
 │   ├── desktop/              # Electron desktop app (Memento)
 │   ├── mobile/               # Expo mobile shell (wraps the web app)
 │   └── web/                  # Next.js 16 frontend
-│       ├── src/app/          # 35 pages
+│       ├── src/app/          # pages
 │       └── src/components/   # Aurora design system
-├── server/                   # Backend FastAPI
-│   └── server/
-│       ├── main.py           # entry + schema migrations + validate_production
-│       ├── config.py         # MEMENTO_-prefixed settings + fail-fast
-│       ├── middleware/       # JWT + collector token (constant-time)
-│       ├── api/              # REST + SSE
-│       ├── db/               # 39 tables
-│       ├── services/         # ingest / embedding / graph / dispatch / proactive butler / nightly review …
-│       └── tasks/            # Celery worker + beat
 ├── embedding/                # BGE-M3 host service
 ├── scripts/                  # installer (install.mts + install/), release metadata and other tools (TypeScript)
 ├── deploy/bootstrap/         # curl one-shot installer (install.sh / .ps1 / index.html)
-├── docs/                     # project-architecture.md / typescript-migration.md
+├── deploy/k8s/               # production k3s manifests (pulled by Fleet)
+├── deploy/enterprise/        # enterprise self-hosting docker compose
+├── docs/                     # architecture, migration notes
 └── docker-compose.yml
 ```
 
@@ -491,9 +488,9 @@ You rarely need these: signing in to the desktop app or `cli.js login` writes `~
 </details>
 
 <details>
-<summary><b>Server (api / celery)</b></summary>
+<summary><b>Server (api)</b></summary>
 
-With Docker Compose, put them all in `.env` at the repo root: the api and both celery containers read the whole file (`env_file` in `docker-compose.yml`), and re-running `./install.sh` keeps them. The database, Redis and MinIO addresses are wired by compose to the container names, so setting them in `.env` has no effect; wrap values containing `$` in single quotes.
+With Docker Compose, put them all in `.env` at the repo root: the api container reads the whole file (`env_file` in `docker-compose.yml`), and re-running `./install.sh` keeps them. The database, Redis and MinIO addresses are wired by compose to the container names, so setting them in `.env` has no effect; wrap values containing `$` in single quotes.
 
 | Variable | Default | Description |
 |----------|---------|-------------|

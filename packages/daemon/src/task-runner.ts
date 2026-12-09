@@ -105,6 +105,7 @@ import {
   type TaskChunkMessage,
   type TaskDispatch,
 } from "./task-adapters.js";
+import { wrapMementoContext } from "./memento-context.js";
 
 export const MAX_TASK_OUTPUT_CHARS = 2_500_000;
 const IMAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1154,7 +1155,7 @@ export class TaskRunner {
         exe = process.execPath;
         env0.ELECTRON_RUN_AS_NODE = "1";
         env0.MEMENTO_ACP_AGENT_ID = acp.id;
-        args = acpRunnerArgs({ runner, agent: acp, agentExe, workDir, sessionId, model, permissionMode, prompt: sysAppend ? `${sysAppend}\n\n${prompt}` : prompt });
+        args = acpRunnerArgs({ runner, agent: acp, agentExe, workDir, sessionId, model, permissionMode, prompt: sysAppend ? wrapMementoContext(sysAppend, prompt) : prompt });
         parser = new UniversalStreamParser({ sessionFromStdout: false });
         this.runnerTasks.add(taskId);
       } else if (binary.includes("codex")) {

@@ -19,6 +19,9 @@ import { dropExcluded, updateSyncState } from "./project-exclusion";
 import { publishEventThrottled } from "./sse";
 import { scheduleForDocument } from "./session-timeline";
 import { MAX_INPUT_CHARS, tokenizeForIndex } from "./tokenize";
+import { stripMementoContext } from "./injected-context";
+
+export { isAgentInjectedMessage, stripMementoContext } from "./injected-context";
 
 export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   claude_code: "Claude Code",
@@ -108,7 +111,7 @@ export function safeDecodePbtxtString(s: string): string {
 }
 
 export function stripInjectedContext(content: string): string {
-  let res = content;
+  let res = stripMementoContext(content);
   for (const pat of INJECTED_CONTEXT_RES) {
     const next = res.replace(pat, "");
     if (next !== res) {

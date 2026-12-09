@@ -10,6 +10,7 @@ import { withoutNul, type Db } from "../db/client";
 import { askConversations, conversationMessages, documents, machines } from "../db/pulled/schema";
 import { pgToIso, pgMs } from "../pytime";
 import { isJunkOrUuidTitle, stripInjectedContext } from "./ingest-service";
+import { isAgentInjectedMessage, stripMementoContext } from "./injected-context";
 import { stripHallucinatedSystemMessages } from "./reply-sanitize";
 import { cleanText, isCompactSummaryText } from "./session-compactor";
 import { slimOlderTurnsForStorage } from "./turn-slim";
@@ -70,7 +71,8 @@ const BINARY_OF_TOOL: Record<string, string> = {
 // 5: older turns' tool steps stored cut down like the page shows them (turn-slim.ts).
 // 6: only true copies fold (same text at the same moment, or a run and its session copy).
 // 7: a half reply copied from the session while its run went on, left beside the run's reply, is dropped.
-const TIMELINE_FMT_VERSION = 7;
+// 8: an agent's injected instructions (Codex AGENTS.md) out, and Memento's context ahead of a question stripped (2026-12-09).
+const TIMELINE_FMT_VERSION = 8;
 
 const TOOL_DETAIL_KEYS = [
   "command",
@@ -365,6 +367,8 @@ export function foldExchange(msgs: RawMessageRow[], origin = "agent"): TimelineT
         continue;
       }
       flushAssistant();
+      // Codex's AGENTS.md / environment block, stored as a user message before 1.0.197: not the user's bubble
+      if (isAgentInjectedMessage(raw)) continue;
       const cleaned = stripInjectedContext(raw).trim();
       if (!cleaned) continue;
       // Claude Code's compaction summary: thousands of words nobody typed, shown as the user's bubble (2026-12-03)
@@ -565,16 +569,38 @@ export function mergeSession(existingTurns: TimelineTurn[], incomingTurns: Timel
  * today's (the user, 2026-12-03: "会话的历史消息显示不正常"). Each user turn and the replies after it move as one
  * group, ordered by the user turn's time; a group without a time stays after the one before it.
  */
-export function normalizeTimeline(turns: TimelineTurn[]): { turns: TimelineTurn[]; changed: boolean } {
+export function normalizeTimeline(input: TimelineTurn[]): { turns: TimelineTurn[]; changed: boolean } {
+  let turns = input;
   // A reply copied from the session while memento's run of it was going, left beside the run's own reply (the same
   // session line on both after the next sync): the run's reply is the one kept (2026-12-04)
   const runLines = new Set(turns.filter((t) => t.role === "assistant" && t.task_id && typeof t.line_number === "number").map((t) => t.line_number));
+  // A session's injected instructions taken for the user's message, or Memento's context left ahead of the question
+  // ("为什么 codex、workbuddy 回答时会把 AGENTS.md instructions 带出来", 2026-12-09)
+  let cleanedCount = 0;
+  const cleanedTurns: TimelineTurn[] = [];
+  for (const t of turns) {
+    if (t.role === "user" && typeof t.content === "string") {
+      if (isAgentInjectedMessage(t.content)) {
+        cleanedCount++;
+        continue;
+      }
+      const stripped = stripMementoContext(t.content);
+      if (stripped !== t.content) {
+        cleanedCount++;
+        if (!stripped.trim()) continue;
+        cleanedTurns.push({ ...t, content: stripped.trim() });
+        continue;
+      }
+    }
+    cleanedTurns.push(t);
+  }
+  turns = cleanedTurns;
   const kept = turns.filter(
     (t) =>
       !(t.role === "user" && isCompactSummaryText(String(t.content ?? ""))) &&
       !(t.role === "assistant" && !t.task_id && typeof t.line_number === "number" && runLines.has(t.line_number)),
   );
-  let changed = kept.length !== turns.length;
+  let changed = cleanedCount > 0 || kept.length !== turns.length;
   const groups: { ms: number; idx: number; turns: TimelineTurn[] }[] = [];
   let lastMs = -Infinity;
   for (const t of kept) {
@@ -600,7 +626,7 @@ export function normalizeTimeline(turns: TimelineTurn[]): { turns: TimelineTurn[
     }
     deduped.push(g);
   }
-  return { turns: changed ? deduped.flatMap((g) => g.turns) : turns, changed };
+  return { turns: changed ? deduped.flatMap((g) => g.turns) : input, changed };
 }
 
 const STOPPED_REPLY_RE = /^\s*⏹/;

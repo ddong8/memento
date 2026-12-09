@@ -30,8 +30,10 @@ import {
   isJunkOrUuidTitle,
   isJunkProject,
   safeDecodePbtxtString,
+  stripInjectedContext,
   titleFromUserMessages,
 } from "../services/ingest-service";
+import { isAgentInjectedMessage } from "../services/injected-context";
 import { keysOf, matchAnyExclusion as matchAny } from "../services/project-exclusion";
 import { consolidateProjectsIfNeeded, reconcileProjectDocuments } from "../services/project-maintenance";
 import {
@@ -960,7 +962,13 @@ export async function getProjectConversationsData(
       timestamp: string | Date | null;
       metadata: unknown;
     }) => {
-      const content = r.content || "";
+      let content = r.content || "";
+      if (r.role === "user") {
+        // An agent's injected instructions aren't the user's message; Memento's context ahead of a question is cut off
+        if (isAgentInjectedMessage(content)) return;
+        content = stripInjectedContext(content).trim();
+        if (!content) return;
+      }
       const list = msgsByDoc.get(r.documentId) ?? [];
       const meta = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<string, unknown>;
       list.push({

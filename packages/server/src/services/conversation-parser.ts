@@ -2,6 +2,7 @@
 // (server/server/services/conversation_parser.py).
 import { createHash } from "node:crypto";
 
+import { isAgentInjectedMessage, stripMementoContext } from "./injected-context";
 import { stripHallucinatedSystemMessages } from "./reply-sanitize";
 
 export interface NormalizedMessage {
@@ -388,6 +389,8 @@ export function parseConversationObject(obj: Record<string, unknown>, toolId: st
       const rawContent = "content" in obj ? obj.content : (nested.content ?? "");
       let text = stripSystemTags(extractCodexContent(rawContent));
       if (text) text = text.replaceAll("<user_query>", "").replaceAll("</user_query>", "").trim();
+      // The context Memento sent ahead of the question (WorkBuddy has no system prompt): not the user's words
+      if (text && role === "user") text = stripMementoContext(text).trim();
       if (!text) return null;
       if (role === "user" || role === "assistant") return makeMsg({ role, content: text, timestamp, rawType: msgType });
       return null;
@@ -444,6 +447,7 @@ export function parseConversationObject(obj: Record<string, unknown>, toolId: st
         }
         if (itype === "user_message") {
           const text = String(rec.text ?? rec.message ?? rec.content ?? "").trim();
+          if (isAgentInjectedMessage(text)) return null;
           if (text) return makeMsg({ role: "user", content: text, timestamp, rawType: "user_message" });
           return null;
         }
@@ -507,7 +511,7 @@ export function parseConversationObject(obj: Record<string, unknown>, toolId: st
         const content = extractCodexContent(payload.content ?? []);
         if (!content.trim()) return null;
         const trimmedStart = content.trimStart();
-        if (trimmedStart.startsWith("<environment_context>") || trimmedStart.startsWith("<turn_aborted>") || trimmedStart.startsWith("<recommended_plugins>")) return null;
+        if (isAgentInjectedMessage(trimmedStart)) return null;
         return makeMsg({ role: "user", content: content.trim(), timestamp, rawType: "message" });
       }
       if (pType === "custom_tool_call" || pType === "function_call" || pType === "web_search_call") {

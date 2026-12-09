@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { homeDir, mementoDir } from "./config.js";
 import { executionEnvironment, findExecutable } from "./exec-env.js";
 import { sqliteRows, sqliteRun } from "./sqlite.js";
+import { stripMementoContext } from "./memento-context.js";
 
 export type AntigravityAppDataDir = "antigravity" | "antigravity-cli";
 
@@ -188,6 +189,7 @@ export function extractUserTitleFromText(text: string): string | undefined {
   cleaned = cleaned.replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "");
   cleaned = cleaned.replace(/<CONTEXT_SUMMARY>[\s\S]*?<\/CONTEXT_SUMMARY>/gi, "");
   cleaned = cleaned.replace(/<system>[\s\S]*?<\/system>/gi, "");
+  cleaned = stripMementoContext(cleaned);
   const reqMatch = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(cleaned);
   if (reqMatch?.[1]) {
     cleaned = reqMatch[1];

@@ -584,7 +584,10 @@ async function main() {
   const cwdNote = sameDir(gw.cwd, cwd)
     ? ""
     : `【工作目录】本任务的工作目录是 ${cwd}。读写文件请用这个目录下的绝对路径，执行命令前先 cd 到这个目录。`;
-  const finalPrompt = [args.sysAppend, cwdNote, prompt].filter(Boolean).join("\n\n");
+  // WorkBuddy has no system prompt: Memento's context goes ahead of the question in the same message, tagged so the
+  // session synced back shows the question alone (the server strips <memento_context>, injected-context.ts)
+  const context = [args.sysAppend, cwdNote].filter(Boolean).join("\n\n");
+  const finalPrompt = context ? `<memento_context>\n${context}\n</memento_context>\n\n${prompt}` : prompt;
   const promptBlocks = [...extractImageBlocks(finalPrompt), { type: "text", text: finalPrompt }];
 
   const promptId = reqId++;

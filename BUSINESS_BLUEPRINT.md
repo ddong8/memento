@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 120（✅ 120 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L910 |
-| 4. 状态归属 | L912-L962 |
-| 自动核对 (Auto Check) | L965-L1126 |
+| 3. 业务规则 | L130-L917 |
+| 4. 状态归属 | L919-L969 |
+| 自动核对 (Auto Check) | L972-L1134 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -490,6 +490,13 @@
 - 测试: `packages/server/test/session-history.test.ts#doesn't turn Claude Code's compaction summary into a user message`, `packages/server/test/session-history.test.ts#drops stored summaries and puts a late older exchange back in time order, replies staying with their question`, `packages/server/test/session-history.test.ts#a path already in storage is read back and sent as data (never the bare path)`, `packages/server/test/session-history.test.ts#keeps one question with the real reply when a stopped run and the session's copy both landed`
 - 要求: `prepareAgentImages(settings, db, user.id, opts.convId, deviceId, opts.images)` @ `packages/server/src/services/ask-stream.ts`
 
+### R-INJECTED-NOT-USER 智能体自己注入的指令和 Memento 发给它的上下文，不当成用户说的话
+- 来源: 用户 2026-12-09「为什么 codex、workbuddy 等 agent 回答时，会把红框里的内容带出来？」（回复下面多出一个写着 AGENTS.md instructions 的用户气泡）
+- 说明: Codex 会把它加载的 AGENTS.md（Memento 写的画像就在里面）和环境信息作为用户消息写进会话，整条不进对话、不当标题；WorkBuddy 和 ACP 智能体没有系统提示，Memento 的上下文（心领神会、设备环境、回复约束、蓝图指引、工作目录）和提问拼在同一条消息里，1.0.197 起包在 `<memento_context>` 里，入库和同步时去掉，只留提问；更早的会话按这几个块的开头和「心领神会行动要求：」结尾剥到最后一个上下文段。时间线格式升到 8，已有对话下次同步时自动清理。
+- 代码: `packages/server/src/services/injected-context.ts#isAgentInjectedMessage`, `packages/server/src/services/injected-context.ts#stripMementoContext`, `packages/server/src/services/conversation-parser.ts`, `packages/server/src/services/session-timeline.ts#normalizeTimeline`, `packages/server/src/services/session-timeline.ts#foldExchange`, `packages/server/src/routes/projects.ts`, `packages/daemon/src/memento-context.ts#wrapMementoContext`, `packages/daemon/assets/workbuddy_cli.mjs`
+- 测试: `packages/server/test/injected-context.test.ts#drops them when parsing a Codex session`, `packages/server/test/injected-context.test.ts#keeps only the question after every kind of context block (sessions before the tag)`, `packages/server/test/injected-context.test.ts#conversations that already have them are cleaned on the next sync`, `packages/daemon/test/memento-context.test.ts#is wrapped so the question can be told apart, and stripped back`
+- 要求: `<memento_context>` @ `packages/daemon/assets/workbuddy_cli.mjs`; `isAgentInjectedMessage(raw)` @ `packages/server/src/services/session-timeline.ts`
+
 ### R-DAEMON-FOLLOWS-SERVER 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器
 - 来源: 用户 2026-12-03「从单机版切回服务器版，本机显示设备离线」；用户 2026-12-05「从云服务器版切换到单机版，单机版的检测不到本机设备已经在线，需要按command + R刷新几遍才能检测到」
 - 说明: 单机模式和服务器之间切换时，旧守护进程（含 external 附着进程）必须先停掉；强杀后清掉属于它的 pid 文件与 daemon.json；超过一分钟、又没有对应本机接口的 pid 文件视为残留并删除；启动守护进程时若检测到已有进程连着旧服务器立即替换，订阅本机事件流带重试并校验 pid（不再因启动重负载超过 1.5 秒永久卡在 starting）；登录成功后经 IPC（auth:signed-in）即时拉起守护进程并兼容 localhost/127.0.0.1 同源判定；守护进程发完首条心跳后立即并行建立任务 WebSocket（不再被 discoverAll 阻塞）；应用每 20 秒检查一次，已登录但守护进程没在跑就启动，连的服务器和应用不一致就重启（切换中、退出中不动）。守护进程日志和切换记录写到 ~/.memento/logs/desktop-daemon.log（2MB 轮换），设备掉线时可远程查。
@@ -966,7 +973,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 120（✅ 120 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1047,6 +1054,7 @@
 | `R-EXEC-KEY-PER-SERVER` | 设备密钥按服务器分开保存，切换服务器后任务连接立即可用 | 4/4 | 2/2 | — | ✅ |
 | `R-STOPPED-RUN-KEEPS-REPLY` | 被停止的运行保留智能体已经给出的回复 | 3/3 | 2/2 | — | ✅ |
 | `R-SESSION-HISTORY` | 会话同步进对话的历史和用户实际经历一致，用户发的截图智能体一定能看到 | 5/5 | 4/4 | 1/1 | ✅ |
+| `R-INJECTED-NOT-USER` | 智能体自己注入的指令和 Memento 发给它的上下文，不当成用户说的话 | 8/8 | 4/4 | 2/2 | ✅ |
 | `R-DAEMON-FOLLOWS-SERVER` | 登录状态下本机守护进程必须在跑，且连的是应用当前的服务器 | 4/4 | 6/6 | 2/2 | ✅ |
 | `R-DEVICE-LIVE-STATUS` | 设备在线与额度状态跟着实际变化，刚登录或切换云端后本机上线不用刷新页面 | 12/12 | 6/6 | 4/4 | ✅ |
 | `R-AUTO-DEVICE` | 对话选「自动」时由服务端挑一台能接活的设备，不能把 auto 当设备名 | 4/4 | 2/2 | 1/1 | ✅ |

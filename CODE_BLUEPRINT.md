@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `20adf505` · Updated: `2026-12-09`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7d8a1bd4` · Updated: `2026-12-08`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 95 个服务模块 · 292 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `33629630` (2026-12-09): chore: p2p 拉取测试放宽建连超时，版本号升到 1.0.196
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 120（✅ 120 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-REPLY-RULES-LAST`
+- 最近改动 (Latest): `7d8a1bd4` (2026-12-08): fix(蓝图): 技术栈里的 GitOps 工具按清单识别，不再一律写成 Fleet
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 120（✅ 120 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-SESSION-TIMELINE`, `R-TITLE-CONSISTENT`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-RUN-NOT-COPIED-MIDWAY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L716-L733 |
 | 9. Recent Architectural Evolutions | L735-L742 |
 | 10. Key Environment Variables & Configuration | L744-L756 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L758-L770 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L758-L765 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -705,11 +705,11 @@ flowchart TD
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (12 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (8 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (8 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (7 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
+- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (6 commits)
-- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (6 commits)
 - [`apps/web/src/components/viewers/MarkdownViewer.tsx`](apps/web/src/components/viewers/MarkdownViewer.tsx) (5 commits)
 - [`packages/daemon/src/capabilities.ts`](packages/daemon/src/capabilities.ts) (5 commits)
 
@@ -734,12 +734,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `7d8a1bd4` (2026-12-08): fix(蓝图): 技术栈里的 GitOps 工具按清单识别，不再一律写成 Fleet
+- `6c6e2a8d` (2026-12-08): test(复盘): 设备踩坑清除用例每次读之前清掉进程内缓存
+- `9fde3e74` (2026-12-08): fix(复盘): 设备踩坑被之后同一台设备上的会话证明已不成立时，不再注入
+- `878bda11` (2026-12-08): fix(技能注入): 同一技能的旧版副本不再被当成用户改过而永远留着
+- `69f0b765` (2026-12-09): fix(server,daemon): Codex 的 AGENTS.md 指令和发给 WorkBuddy 的上下文不再显示成用户消息（v1.0.197）
 - `33629630` (2026-12-09): chore: p2p 拉取测试放宽建连超时，版本号升到 1.0.196
-- `7a1babe0` (2026-12-09): fix(server): 点停止存成「已停止」、接管时任务不存在立即结束、ping 不再进回放缓冲
-- `c5cf1291` (2026-12-09): refactor(web,desktop): 拆分 api-client、MediaPreview、画像页与桌面主进程里的大块代码
-- `84b25dcd` (2026-12-09): refactor(web): 对话页拆出附件、快捷键、流式事件、智能体推断与轮次行，6193 → 5441 行
-- `6c9c999f` (2026-12-09): perf(server): 长对话翻页与保存时只取需要的那几轮，不再整段展开写临时文件
-- `7139d3d9` (2026-12-09): fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤
 
 ## 10. Key Environment Variables & Configuration
 
@@ -762,12 +762,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `33629630` chore: p2p 拉取测试放宽建连超时，版本号升到 1.0.196 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `7a1babe0` fix(server): 点停止存成「已停止」、接管时任务不存在立即结束、ping 不再进回放缓冲 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `S-RUN-STATE`
-- `c5cf1291` refactor(web,desktop): 拆分 api-client、MediaPreview、画像页与桌面主进程里的大块代码 → `R-ENT-DEVICE-POLICY`, `R-LOGIN-PERSIST`, `R-MEDIA-VIEW`, `R-PERSONA-ONBOARD`
-- `84b25dcd` refactor(web): 对话页拆出附件、快捷键、流式事件、智能体推断与轮次行，6193 → 5441 行 → `F-ASK`, `F-FOLLOWUP`, `F-STOP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-PASTE-IMAGE-ONCE`, `S-MODEL-CHOICE`
-- `6c9c999f` perf(server): 长对话翻页与保存时只取需要的那几轮，不再整段展开写临时文件 → `R-TURN-SLIM`
-- `7139d3d9` fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤 → `R-AI-TARGET-DEVICE`
+- `69f0b765` fix(server,daemon): Codex 的 AGENTS.md 指令和发给 WorkBuddy 的上下文不再显示成用户消息（v1.0.197） → `R-ENT-DEVICE-POLICY`, `R-SESSION-TIMELINE`, `R-TITLE-CONSISTENT`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-RUN-NOT-COPIED-MIDWAY`, `R-ALL-TYPESCRIPT`, `R-WORKBUDDY-WIN-LAYOUT`, `S-CONV-TITLE`
 
 ---
-_Auto-maintained by `scripts/project_blueprint.mjs` (v20261126) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._
+_Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

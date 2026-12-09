@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7139d3d9` · Updated: `2026-12-09`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `6c9c999f` · Updated: `2026-12-09`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 94 个服务模块 · 285 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 94 个服务模块 · 290 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `7139d3d9` (2026-12-09): fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 119（✅ 118 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10 · ❌ 1 条失效/违规 · 最近提交碰到 `R-AI-TARGET-DEVICE`, `R-PUBLIC-REPO-CLEAN`, `R-LINT-EVERYWHERE`
+- 最近改动 (Latest): `6c9c999f` (2026-12-09): perf(server): 长对话翻页与保存时只取需要的那几轮，不再整段展开写临时文件
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-TURN-SLIM`, `R-AI-TARGET-DEVICE`, `R-PUBLIC-REPO-CLEAN`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L715-L732 |
 | 9. Recent Architectural Evolutions | L734-L741 |
 | 10. Key Environment Variables & Configuration | L743-L755 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L757-L771 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L757-L768 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -630,12 +630,15 @@ flowchart TD
 
 ### AST Cross-Layer Call & Import Graph (Entry ➔ Service / Store)
 
+- `src/app-usage` ➔ `frontmost-app`
+- `src/app-usage` ➔ `helpers`
 - `src/embedded-server` ➔ `local-server`
 - `src/frontmost-app` ➔ `helpers`
 - `src/local-server` ➔ `embedded-server`
 - `src/main` ➔ `daemon-host`
 - `src/main` ➔ `embedded-server`
 - `src/main` ➔ `frontmost-app`
+- `src/main` ➔ `app-usage`
 - `src/main` ➔ `local-server`
 - `src/main` ➔ `media-and-notify`
 - `src/main` ➔ `mobile-connect`
@@ -647,9 +650,6 @@ flowchart TD
 - `app/index` ➔ `components/GlassSurface`
 - `app/index` ➔ `components/Icon`
 - `app/index` ➔ `components/ui`
-- `app/index` ➔ `lib/api`
-- `app/index` ➔ `lib/deeplink`
-- `app/index` ➔ `lib/notifications`
 
 ### CLI Binaries & Automation Entrypoints
 
@@ -690,10 +690,10 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 90 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 89 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 93 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 90 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 77 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 11 | `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts`, `helpers.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 12 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 8 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts`, `session.test.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 4 | `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts`, `tools-and-compat.test.ts` |
 | scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
@@ -706,8 +706,8 @@ flowchart TD
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (7 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (7 commits)
+- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (6 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (6 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (6 commits)
 - [`apps/web/src/components/viewers/MarkdownViewer.tsx`](apps/web/src/components/viewers/MarkdownViewer.tsx) (5 commits)
 - [`packages/daemon/src/capabilities.ts`](packages/daemon/src/capabilities.ts) (5 commits)
@@ -733,12 +733,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `6c9c999f` (2026-12-09): perf(server): 长对话翻页与保存时只取需要的那几轮，不再整段展开写临时文件
 - `7139d3d9` (2026-12-09): fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤
 - `f47c030a` (2026-12-09): docs: 项目须知与 README 改为纯 TS 服务端现状，修好按 README 自托管时构建失败
 - `9ea2877f` (2026-12-09): fix(deps): 升级 next、MCP SDK、katex 与 expo 补丁版，清掉服务端和网页端的高危依赖漏洞
 - `15e1da1f` (2026-12-09): fix(desktop,web): 修复单机与云端双向切服误开浏览器及点开应用死循环（v1.0.195）
 - `a760f536` (2026-12-09): test(mobile): 无预构建原生目录的 CI 环境下跳过 gitignore 产物检查
-- `469efea9` (2026-12-09): refactor: 全项目安全加固、性能与单机体验治理、蓝图修复及全仓零告警门禁（v1.0.194）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -756,15 +756,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 119（✅ 118 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10
-- 结论：❌ 1 条位置失效或违反规则
-
-### 需要处理
-
-- ❌ `R-PASTE-IMAGE-ONCE` 粘贴图片不重复（L733）：缺少要求的写法 `!existingUrls.has(img.dataUrl)`（在 apps/web/src/app/ask/page.tsx）
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `6c9c999f` perf(server): 长对话翻页与保存时只取需要的那几轮，不再整段展开写临时文件 → `R-TURN-SLIM`
 - `7139d3d9` fix(server): Antigravity 模型清单不再靠写死的旧模型名单过滤 → `R-AI-TARGET-DEVICE`
 - `f47c030a` docs: 项目须知与 README 改为纯 TS 服务端现状，修好按 README 自托管时构建失败 → `R-PUBLIC-REPO-CLEAN`
 - `9ea2877f` fix(deps): 升级 next、MCP SDK、katex 与 expo 补丁版，清掉服务端和网页端的高危依赖漏洞 → `R-LINT-EVERYWHERE`

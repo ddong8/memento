@@ -1,5 +1,7 @@
 import type { AskConversationSummary } from "@/lib/api-client";
 
+import type { LooseToolCall, Turn } from "./turns";
+
 export interface ConversationAgentInfo {
   id: "claude_code" | "antigravity" | "codex" | "workbuddy" | "cursor" | "gemini" | "opencode" | "kiro" | "copilot" | "shell" | "ai";
   name: string;
@@ -130,4 +132,115 @@ export function safeParseConversationTime(val?: string | null): number {
   const d = new Date(str);
   const t = d.getTime();
   return Number.isNaN(t) ? 0 : t;
+}
+
+/**
+ * The agent and model a conversation's own turns ran with, newest first: the latest turn that recorded its mode
+ * decides ("ai" included: an AI answer's calls name the agent it dispatched, which is not the conversation's tool);
+ * older turns without one are read from their device calls' binary.
+ */
+export function inferAgentFromTurns(turns: readonly Turn[]): { mode: string; model: string } {
+  let turnInferredMode = "";
+  let turnInferredModel = "";
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    const tMode = String(t?.execution_mode || t?.executionMode || "").toLowerCase().trim();
+    if (!turnInferredModel && t?.model) {
+      turnInferredModel = String(t.model);
+    }
+    // The latest answer that recorded its mode decides, "ai" included: an AI answer's calls name the agent
+    // it dispatched (binary "claude"), which is not the conversation's tool
+    if (!turnInferredMode && tMode) {
+      turnInferredMode = tMode;
+      break;
+    }
+    const tcs = t?.toolCalls || t?.tool_calls;
+    if (!turnInferredMode && Array.isArray(tcs)) {
+      for (let j = tcs.length - 1; j >= 0; j--) {
+        const tc: LooseToolCall | undefined = tcs[j];
+        const bin = String(
+          tc?.args?.binary || tc?.binary || tc?.call?.binary || (tc?.result as { binary?: string } | undefined)?.binary || tc?.name || ""
+        ).toLowerCase();
+        if (bin.includes("agy") || bin.includes("antigravity")) {
+          turnInferredMode = "antigravity";
+          break;
+        }
+        if (bin.includes("workbuddy") || bin.includes("codebuddy")) {
+          turnInferredMode = "workbuddy";
+          break;
+        }
+        if (bin.includes("claude")) {
+          turnInferredMode = "claude";
+          break;
+        }
+        if (bin.includes("codex")) {
+          turnInferredMode = "codex";
+          break;
+        }
+        if (bin === "cursor" || bin.includes("cursor-agent")) {
+          turnInferredMode = "cursor";
+          break;
+        }
+        if (bin === "gemini" || bin.includes("gemini-cli")) {
+          turnInferredMode = "gemini";
+          break;
+        }
+        if (bin === "opencode" || bin.includes("opencode")) {
+          turnInferredMode = "opencode";
+          break;
+        }
+        if (bin === "kiro" || bin.includes("kiro")) {
+          turnInferredMode = "kiro";
+          break;
+        }
+        if (bin === "copilot" || bin.includes("copilot")) {
+          turnInferredMode = "copilot";
+          break;
+        }
+      }
+    }
+    if (turnInferredMode) break;
+  }
+
+  return { mode: turnInferredMode, model: turnInferredModel };
+}
+
+/**
+ * The mode the conversation shows: the picked agent, unless it is AI 编排; then what its turns ran with, then the
+ * saved config's.
+ */
+export function effectiveConversationMode(
+  executionMode: string | undefined,
+  turnMode: string,
+  config: Record<string, unknown> | null | undefined,
+): string {
+  const savedMode = String(config?.execution_mode || config?.executionMode || "").toLowerCase().trim();
+  if (executionMode && executionMode !== "ai") return executionMode;
+  return (
+    (turnMode && turnMode !== "ai" ? turnMode : "") ||
+    (turnMode === "ai" ? "ai" : "") ||
+    (savedMode && savedMode !== "ai" ? savedMode : executionMode || savedMode)
+  );
+}
+
+/** The accent color of an agent's brand (chips, the composer's ring). */
+export function agentBrandColor(agent: Pick<ConversationAgentInfo, "brandId" | "id">): string {
+  switch (agent.brandId) {
+    case "claude_code":
+      return "#D97757";
+    case "antigravity":
+      return "#3186FF";
+    case "codex":
+      return "#10A37F";
+    case "workbuddy":
+      return "#0EC7A8";
+    case "cursor":
+      return "#7C8CFF";
+    default:
+      if (agent.id === "gemini") return "#4285F4";
+      if (agent.id === "opencode") return "#F59E0B";
+      if (agent.id === "kiro") return "#9B5DE5";
+      if (agent.id === "copilot") return "#22C55E";
+      return agent.id === "shell" ? "#38BDF8" : "var(--aurora-accent)";
+  }
 }

@@ -12,10 +12,9 @@ import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
-import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
+import { showInAppToast } from "@/lib/native-notify";
 import { MediaInspectorProvider, useMediaInspectorActions } from "@/components/viewers/MediaInspectorContext";
 import { ToolCallItem } from "@/components/ExecutionCard";
-import { mergeTaskEvent, type TaskEvent } from "@memento/core";
 
 const MediaInspectorPanel = dynamic(
   () => import("@/components/viewers/MediaInspectorPanel").then((m) => m.MediaInspectorPanel),
@@ -44,9 +43,9 @@ const HistoryDrawer = dynamic(
 
 
 import type { AgentCapabilities, ConversationHandoffOrigin, ConversationHandoffResponse, SessionResumeCost } from "@/lib/api-client";
-import { GIT_DIFF_OPEN_EVENT, handoffModeLabel, type OpenGitDiffEventDetail } from "@/lib/ask/git-review";
-import { AssistantBubble, UserBubble } from "@/components/ask/bubbles";
-import { resolveConversationAgent } from "@/lib/ask/conversation-agent";
+import { GIT_DIFF_OPEN_EVENT, gitReviewTarget, handoffModeLabel, type OpenGitDiffEventDetail } from "@/lib/ask/git-review";
+import { AskTurnRow } from "@/components/ask/AskTurnRow";
+import { agentBrandColor, effectiveConversationMode, inferAgentFromTurns, resolveConversationAgent } from "@/lib/ask/conversation-agent";
 import { SourcesDrawer } from "@/components/ask/SourcesDrawer";
 import { SessionResumeBanner } from "@/components/ask/SessionResumeBanner";
 import AiContextBar from "@/components/ask/AiContextBar";
@@ -64,10 +63,12 @@ import {
 } from "@/components/ask/AskInputBanners";
 import { MultiSelectShareBar } from "@/components/ask/MultiSelectShareBar";
 import { useMobileKeyboardOffset } from "@/hooks/useMobileKeyboardOffset";
+import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useAskNavigation } from "@/hooks/ask/useAskNavigation";
 import { useAskRunWatchdog } from "@/hooks/ask/useAskRunWatchdog";
 import { useAskTurnSelection } from "@/hooks/ask/useAskTurnSelection";
 import { useAskVoiceInput } from "@/hooks/ask/useAskVoiceInput";
+import { useAskAttachments, useDesktopSnapshots } from "@/hooks/ask/useAskAttachments";
 import {
   fetchLatestSessionMessages,
   isJunkSessionTitle,
@@ -83,6 +84,9 @@ import { onLiveEvent } from "@/lib/live-events";
 import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
+import { inferConfigFromTurns } from "@/lib/ask/infer-turn-config";
+import { resolveAskShortcut } from "@/lib/ask/shortcuts";
+import { parseRunFrame, splitRunFrames, withTaskChunk, withTaskEvent, withTaskProgress, withToolCall, withToolResult } from "@/lib/ask/run-events";
 import { cleanProjectPath, homeDeviceOf, isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
 import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
 import {
@@ -91,7 +95,7 @@ import {
   requeue,
   steerableTaskId,
 } from "@/lib/ask/followups";
-import { AiContextStats, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, compressImageToDataUrl, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
+import { AiContextStats, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
 import {
   formatLiveActivityProgressStep,
   formatLiveActivityTaskEvent,
@@ -111,6 +115,7 @@ import {
 // The session picker shows the latest few messages as a preview and loads the full conversation on pick
 const SESSION_PICKER_LIST = { messagesPerSession: 5, artifacts: false };
 const NO_TURNS: Turn[] = [];
+const NO_OP = () => {};
 /** Conversations deleted in this page's lifetime: no list fetched later brings them back (see loadConversations). */
 const deletedConversationIds = new Set<string>();
 /** Guards optimistic pin/rename edits against in-flight list fetches started before PATCH settled. */
@@ -296,155 +301,22 @@ function AskPageContent() {
     if (typeof window !== "undefined" && window.innerWidth < 768) return true;
     return false;
   });
-  const [attachedImages, setAttachedImages] = useState<
-    Array<{ id: string; name: string; dataUrl: string; size: number }>
-  >([]);
-  const attachedImagesRef = useRef(attachedImages);
-  attachedImagesRef.current = attachedImages;
-  const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
+  const {
+    attachedImages,
+    setAttachedImages,
+    attachedImagesRef,
+    isDraggingOver,
+    setIsDraggingOver,
+    fileInputRef,
+    addFilesAsImages,
+    handleFileChange,
+    removeAttachedImage,
+    handlePaste,
+  } = useAskAttachments(askShown);
   const viewportBottomOffset = useMobileKeyboardOffset();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const lastPasteTimeRef = useRef<number>(0);
-  const recentPastedFingerprintsRef = useRef<Map<string, number>>(new Map());
   const warmedAskRef = useRef<boolean>(false);
   const lastScrollTopRef = useRef<number>(0);
 
-  const addFilesAsImages = useCallback(async (files: FileList | File[] | null, isPaste = false) => {
-    if (!files || files.length === 0) return;
-    const now = Date.now();
-    const newImgs: Array<{ id: string; name: string; dataUrl: string; size: number }> = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file.type.startsWith("image/")) continue;
-      if (isPaste) {
-        const fp = `${file.name || "image.png"}_${file.size}_${file.lastModified || 0}`;
-        const lastSeen = recentPastedFingerprintsRef.current.get(fp) || 0;
-        if (now - lastSeen < 1500) continue;
-        recentPastedFingerprintsRef.current.set(fp, now);
-      }
-      try {
-        const dataUrl = await compressImageToDataUrl(file);
-        newImgs.push({ id: crypto.randomUUID(), name: file.name || "image.png", dataUrl, size: file.size });
-      } catch (err) {
-        console.error("Failed to compress image:", err);
-      }
-    }
-    if (newImgs.length > 0) {
-      setAttachedImages((prev) => {
-        const existingUrls = new Set(prev.map((img) => img.dataUrl));
-        const toAdd = newImgs.filter((img) => !existingUrls.has(img.dataUrl));
-        return [...prev, ...toAdd];
-      });
-    }
-  }, []);
-
-  const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    await addFilesAsImages(e.target.files, false);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }, [addFilesAsImages]);
-
-  const removeAttachedImage = useCallback((id: string) => {
-    setAttachedImages((prev) => prev.filter((img) => img.id !== id));
-  }, []);
-
-  const handlePaste = useCallback(async (e: React.ClipboardEvent | ClipboardEvent) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-
-    // 提取所有图片 items
-    const rawImageFiles: File[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.type.startsWith("image/")) {
-        const file = item.getAsFile();
-        if (file) rawImageFiles.push(file);
-      }
-    }
-    if (rawImageFiles.length === 0) return;
-
-    // 防抖：600ms 内忽略原生与合成事件的重复交叉触发
-    const now = Date.now();
-    if (now - lastPasteTimeRef.current < 600) {
-      e.preventDefault();
-      return;
-    }
-    lastPasteTimeRef.current = now;
-    e.preventDefault();
-
-    // 剪贴板常对单次截图同时生成多种格式（如 image/png 与 image/jpeg/bmp/tiff）或同尺寸多项
-    // 若单次粘贴包含多个图片项，去重尺寸完全相同或默认同名项，优先保留首个无损 PNG 避免重复产生两张图片
-    const filteredFiles: File[] = [];
-    const seenSizes = new Set<number>();
-    for (const f of rawImageFiles) {
-      if (seenSizes.has(f.size)) continue;
-      seenSizes.add(f.size);
-      filteredFiles.push(f);
-    }
-    const imageFiles = filteredFiles.length > 1 && rawImageFiles.some(f => f.name === "image.png")
-      ? [filteredFiles.find(f => f.type === "image/png") || filteredFiles[0]]
-      : filteredFiles;
-
-    const newImgs: Array<{ id: string; name: string; dataUrl: string; size: number }> = [];
-    const seenDataUrls = new Set<string>();
-    for (const file of imageFiles) {
-      const fp = `${file.name || "image.png"}_${file.size}_${file.lastModified || 0}`;
-      const lastSeen = recentPastedFingerprintsRef.current.get(fp) || 0;
-      if (now - lastSeen < 1500) continue;
-      recentPastedFingerprintsRef.current.set(fp, now);
-      try {
-        const dataUrl = await compressImageToDataUrl(file);
-        if (seenDataUrls.has(dataUrl)) continue;
-        seenDataUrls.add(dataUrl);
-        newImgs.push({
-          id: crypto.randomUUID(),
-          name: file.name || "pasted_image.png",
-          dataUrl,
-          size: file.size,
-        });
-      } catch (err) {
-        console.error("Failed to process pasted image:", err);
-      }
-    }
-
-    if (newImgs.length > 0) {
-      setAttachedImages((prev) => {
-        const existingUrls = new Set(prev.map((img) => img.dataUrl));
-        const toAdd = newImgs.filter((img) => !existingUrls.has(img.dataUrl));
-        return [...prev, ...toAdd];
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    const onWindowPaste = (e: ClipboardEvent) => {
-      // 若焦点在输入框/文本域内，已有 GhostInput 自身的 onPaste 处理，避免冒泡至 window 二次触发
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      if (e.defaultPrevented || !askShown()) return;
-
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      let hasImage = false;
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith("image/")) {
-          hasImage = true;
-          break;
-        }
-      }
-      if (hasImage) {
-        handlePaste(e);
-      }
-    };
-    window.addEventListener("paste", onWindowPaste);
-    return () => window.removeEventListener("paste", onWindowPaste);
-  }, [handlePaste]);
 
   const projectsRef = useRef<ProjectSummary[]>([]);
   projectsRef.current = projects;
@@ -558,29 +430,7 @@ function AskPageContent() {
   const [historyOpen, setHistoryOpen] = useState<boolean>(false);
 
   // Global offline / online network state monitoring
-  const [isOffline, setIsOffline] = useState<boolean>(false);
-  const [offlineRecovered, setOfflineRecovered] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const handleOffline = () => {
-      setIsOffline(true);
-      setOfflineRecovered(false);
-      triggerHapticFeedback(20);
-    };
-    const handleOnline = () => {
-      setIsOffline(false);
-      setOfflineRecovered(true);
-      triggerHapticFeedback(12);
-      setTimeout(() => setOfflineRecovered(false), 2500);
-    };
-    window.addEventListener("offline", handleOffline);
-    window.addEventListener("online", handleOnline);
-    return () => {
-      window.removeEventListener("offline", handleOffline);
-      window.removeEventListener("online", handleOnline);
-    };
-  }, []);
+  const { offline: isOffline, recovered: offlineRecovered } = useNetworkStatus();
 
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
   const showScrollBottomRef = useRef<boolean>(false);
@@ -1177,141 +1027,6 @@ function AskPageContent() {
     []
   );
 
-  // Defensive extraction helper to infer executionMode, model, effort, project, session, cwd, device from turns
-  const inferConfigFromTurns = useCallback((turnsList: Turn[]) => {
-    const res: {
-      executionMode?: ExecutionMode;
-      deviceId?: string;
-      cwd?: string;
-      projectId?: string;
-      sessionId?: string;
-      model?: string;
-      effort?: string;
-    } = {};
-
-    for (let i = turnsList.length - 1; i >= 0; i--) {
-      const turn = turnsList[i];
-      const calls: LooseToolCall[] = turn.toolCalls || turn.tool_calls || [];
-      for (let j = calls.length - 1; j >= 0; j--) {
-        const call = calls[j];
-        if (!call) continue;
-
-        let args: Record<string, unknown> = {};
-        if (typeof call.args === "object" && call.args !== null) {
-          args = call.args;
-        } else if (typeof call.args === "string") {
-          try { args = JSON.parse(call.args); } catch {}
-        }
-
-        let resObj: Record<string, unknown> = {};
-        if (typeof call.result === "object" && call.result !== null) {
-          resObj = call.result as Record<string, unknown>;
-        } else if (typeof call.result === "string") {
-          try { resObj = JSON.parse(call.result); } catch {}
-        }
-
-        const callObj: NonNullable<LooseToolCall["call"]> = call.call && typeof call.call === "object" ? call.call : {};
-
-        const binary = (
-          (args.binary as string) ||
-          call.binary ||
-          (callObj.binary as string) ||
-          (resObj.binary as string) ||
-          ""
-        ).toLowerCase().trim();
-
-        const action = (
-          (resObj.action as string) ||
-          (args.action as string) ||
-          (call.name === "run_on_device" ? "shell" : call.name) ||
-          ""
-        ).toLowerCase().trim();
-
-        const name = (call.name || callObj.name || "").toLowerCase().trim();
-        const cmd = (
-          (args.command as string) ||
-          (args.prompt as string) ||
-          (callObj.command as string) ||
-          call.command ||
-          ""
-        ).toLowerCase().trim();
-
-        let detectedMode: ExecutionMode | undefined;
-        if (binary.includes("claude") || name === "claude" || cmd.includes("[claude")) {
-          detectedMode = "claude";
-        } else if (binary.includes("codex") || name === "codex" || cmd.includes("[codex")) {
-          detectedMode = "codex";
-        } else if (binary.includes("agy") || binary.includes("antigravity") || name === "antigravity" || cmd.includes("[antigravity") || cmd.includes("[agy")) {
-          detectedMode = "antigravity";
-        } else if (binary.includes("workbuddy") || binary.includes("codebuddy") || name === "workbuddy" || cmd.includes("[workbuddy")) {
-          detectedMode = "workbuddy";
-        } else if (binary === "cursor" || binary.includes("cursor-agent") || name === "cursor" || cmd.includes("[cursor")) {
-          detectedMode = "cursor";
-        } else if (binary === "gemini" || binary.includes("gemini-cli") || name === "gemini" || cmd.includes("[gemini")) {
-          detectedMode = "gemini";
-        } else if (binary === "opencode" || binary.includes("opencode") || name === "opencode" || cmd.includes("[opencode")) {
-          detectedMode = "opencode";
-        } else if (binary === "kiro" || binary.includes("kiro") || name === "kiro" || cmd.includes("[kiro")) {
-          detectedMode = "kiro";
-        } else if (binary === "copilot" || binary.includes("copilot") || name === "copilot" || cmd.includes("[copilot")) {
-          detectedMode = "copilot";
-        } else if (action === "shell" || ["bash", "sh", "zsh"].includes(binary) || cmd.includes("[shell")) {
-          detectedMode = "shell";
-        }
-
-        if (detectedMode && !res.executionMode) {
-          res.executionMode = detectedMode;
-        }
-
-        const pid = (args.project_id as string) || (callObj.project_id as string) || (resObj.project_id as string);
-        if (pid && !res.projectId) {
-          res.projectId = String(pid);
-        }
-
-        const sid = (resObj.session_id as string) || (args.session_id as string) || (callObj.session_id as string);
-        if (sid && !res.sessionId) {
-          res.sessionId = String(sid);
-        }
-
-        const mod = (args.model as string) || (callObj.model as string);
-        if (mod && !res.model) {
-          res.model = String(mod);
-        }
-
-        const eff = (args.effort as string) || (callObj.effort as string);
-        if (eff && !res.effort) {
-          res.effort = String(eff);
-        }
-
-        const tcCwd = (args.cwd as string) || (callObj.cwd as string);
-        if (tcCwd && !res.cwd) {
-          res.cwd = String(tcCwd);
-        }
-
-        const devCandidates = [
-          resObj.device_id as string,
-          resObj.device_name as string,
-          call.device_name,
-          args.device_id as string,
-          callObj.device_name as string,
-        ];
-        for (const cand of devCandidates) {
-          const trimmed = typeof cand === "string" ? cand.trim() : "";
-          if (trimmed && !["auto", "ask_only", "all"].includes(trimmed.toLowerCase())) {
-            if (!res.deviceId) {
-              res.deviceId = trimmed;
-            }
-            break;
-          }
-        }
-
-        if (res.executionMode && res.sessionId && res.projectId && res.deviceId) {
-          return res;
-        }
-      }
-    }
-    return res;
-  }, []);
 
   // Shows a cached conversation's whole cascade at once, with the lists cached for its device, so no
   // device, project or session of the conversation shown before stays on screen while fresh ones load
@@ -1567,7 +1282,7 @@ function AskPageContent() {
         clearProjectAndSession(targetSessionId);
       }
     },
-    [folderDev, inferConfigFromTurns, normalizeDeviceId]
+    [folderDev, normalizeDeviceId]
   );
 
   // Load single conversation
@@ -2019,7 +1734,7 @@ function AskPageContent() {
         }
       }
     }
-  }, [devices, turns, selectedDevice, normalizeDeviceId, inferConfigFromTurns, persistCurrentConfig]);
+  }, [devices, turns, selectedDevice, normalizeDeviceId, persistCurrentConfig]);
 
   // Check URL params (?id=... or ?q=...)
   const qParam = searchParams.get("q");
@@ -2820,77 +2535,27 @@ function AskPageContent() {
       // Detached (another conversation or a new chat opened): a chunk already read is not this screen's
       if (ctrl.signal.aborted) return;
       lastStreamActivityRef.current = Date.now();
-      const lines = frame.split("\n");
-      const idLine = lines.find((l) => l.startsWith("id: "));
-      if (idLine) {
-        const parsedId = Number(idLine.slice(4));
-        if (parsedId > 0) {
-          cursor.lastId = parsedId;
-          const cid = cursor.convId || activeConversationIdRef.current;
-          if (cid) {
-            const prevCur = activeRunCursorRef.current;
-            activeRunCursorRef.current = {
-              convId: cid,
-              lastId: parsedId,
-              startedAtSec:
-                prevCur?.convId === cid
-                  ? prevCur.startedAtSec
-                  : askCache?.activeRun?.startedAt
-                    ? normalizeEpochMs(askCache.activeRun.startedAt) / 1000
-                    : Date.now() / 1000,
-              question: prevCur?.convId === cid ? prevCur.question : lastSentQuestionRef.current || "",
-            };
-          }
+      const { id: parsedId, evt: parsedEvt } = parseRunFrame(frame);
+      if (parsedId !== null) {
+        cursor.lastId = parsedId;
+        const cid = cursor.convId || activeConversationIdRef.current;
+        if (cid) {
+          const prevCur = activeRunCursorRef.current;
+          activeRunCursorRef.current = {
+            convId: cid,
+            lastId: parsedId,
+            startedAtSec:
+              prevCur?.convId === cid
+                ? prevCur.startedAtSec
+                : askCache?.activeRun?.startedAt
+                  ? normalizeEpochMs(askCache.activeRun.startedAt) / 1000
+                  : Date.now() / 1000,
+            question: prevCur?.convId === cid ? prevCur.question : lastSentQuestionRef.current || "",
+          };
         }
       }
-      const line = lines.find((l) => l.startsWith("data: "));
-      if (!line) return;
-      let evt: {
-        type: string;
-        id?: string;
-        conversation_id?: string;
-        execution_mode?: string;
-        tool_call_id?: string;
-        text?: string;
-        sources?: Source[];
-        message?: string;
-        name?: string;
-        args?: Record<string, unknown>;
-        task_id?: string;
-        device_id?: string;
-        device_name?: string;
-        action?: string;
-        status?: string;
-        stream?: "stdout" | "stderr";
-        result?: ToolCallItem["result"];
-        call?: ToolCallItem;
-        event?: TaskEvent;
-        user_created_at?: string;
-        assistant_created_at?: string;
-        duration_ms?: number;
-        cached?: boolean;
-        estimated_tokens?: number;
-        raw_tokens?: number;
-        budget_tokens?: number;
-        total_turns?: number;
-        active_turns?: number;
-        compacted_turns?: number;
-        has_checkpoint?: boolean;
-        checkpoint_summary?: string;
-        compact_recommended?: boolean;
-        in_loop?: boolean;
-        scope?: string;
-        mode?: string;
-        before_tokens?: number;
-        after_tokens?: number;
-        saved_tokens?: number;
-        summary?: string;
-      };
-      try {
-        evt = JSON.parse(line.slice(6));
-      } catch {
-        return;
-      }
+      if (!parsedEvt) return;
+      const evt = parsedEvt;
 
       if (evt.type === "run_started" && evt.conversation_id) {
         cursor.convId = evt.conversation_id;
@@ -3003,19 +2668,7 @@ function AskPageContent() {
           currentStep: stepDesc,
           toolName: tName,
         });
-        patchLast((x) => {
-          const calls = [...(x.toolCalls || [])];
-          const callId = evt.id || evt.tool_call_id || callObj.id || `call_${Date.now()}`;
-          if (!calls.some((c) => c.id === callId)) {
-            calls.push({
-              id: callId,
-              name: evt.name || callObj.name || "",
-              args: evt.args || callObj.args || {},
-              device_name: evt.device_name || callObj.device_name,
-            });
-          }
-          return { ...x, toolCalls: calls };
-        });
+        patchLast((x) => withToolCall(x, evt));
       } else if (evt.type === "task_progress") {
         if (evt.status) {
           const isRawRunning = String(evt.status).trim().toLowerCase() === "running";
@@ -3035,186 +2688,11 @@ function AskPageContent() {
             setSelectedDevice(normProgDev);
           }
         }
-        patchLast((x) => {
-          const calls = [...(x.toolCalls || [])];
-          let idx = -1;
-          if (evt.task_id) {
-            idx = calls.findIndex((c) => c.result?.task_id === evt.task_id);
-          }
-          if (idx === -1 && evt.tool_call_id) {
-            idx = calls.findIndex((c) => c.id === evt.tool_call_id);
-          }
-          if (idx === -1 && evt.device_name) {
-            idx = calls.findIndex(
-              (c) =>
-                (c.device_name === evt.device_name || c.args?.device_id === evt.device_id) &&
-                (!c.result || !c.result.status || c.result.status === "queued" || c.result.status === "running")
-            );
-          }
-          if (idx === -1) {
-            idx = calls
-              .map((c, i) =>
-                c.name === "run_on_device" &&
-                (!c.result || (c.result.status !== "succeeded" && c.result.status !== "failed" && c.result.status !== "timeout"))
-                  ? i
-                  : -1
-              )
-              .filter((i) => i >= 0)
-              .pop() ?? -1;
-          }
-          if (idx >= 0) {
-            calls[idx] = {
-              ...calls[idx],
-              device_name: evt.device_name || calls[idx].device_name,
-              result: {
-                ...(calls[idx].result || {}),
-                task_id: evt.task_id,
-                device_id: evt.device_id,
-                device_name: evt.device_name || calls[idx].device_name,
-                action: evt.action || (calls[idx].args?.action as string),
-                status: evt.status,
-              },
-            };
-          }
-          return { ...x, toolCalls: calls };
-        });
+        patchLast((x) => withTaskProgress(x, evt));
       } else if (evt.type === "task_chunk" || evt.type === "tool_stream") {
-        patchLast((x) => {
-          const calls = [...(x.toolCalls || [])];
-          let idx = -1;
-          if (evt.task_id) {
-            idx = calls.findIndex((c) => c.result?.task_id === evt.task_id);
-          }
-          if (idx === -1 && evt.tool_call_id) {
-            idx = calls.findIndex((c) => c.id === evt.tool_call_id);
-          }
-          if (idx === -1 && evt.device_name) {
-            idx = calls.findIndex(
-              (c) =>
-                (c.device_name === evt.device_name || c.args?.device_id === evt.device_id) &&
-                (!c.result || (c.result.status !== "succeeded" && c.result.status !== "failed" && c.result.status !== "timeout"))
-            );
-          }
-          if (idx === -1) {
-            idx = calls
-              .map((c, i) =>
-                c.name === "run_on_device" &&
-                (!c.result || (c.result.status !== "succeeded" && c.result.status !== "failed" && c.result.status !== "timeout"))
-                  ? i
-                  : -1
-              )
-              .filter((i) => i >= 0)
-              .pop() ?? -1;
-          }
-          if (idx >= 0) {
-            const target = calls[idx];
-            const prevRes = target.result || {};
-            const chunkText = evt.text || "";
-            const MAX_STREAM_CHARS = 250_000;
-            if (evt.stream === "stderr") {
-              const combined = (prevRes.stderr || "") + chunkText;
-              calls[idx] = {
-                ...target,
-                result: {
-                  ...prevRes,
-                  task_id: evt.task_id || prevRes.task_id,
-                  status: "running",
-                  stderr: combined.length > MAX_STREAM_CHARS ? combined.slice(-MAX_STREAM_CHARS) : combined,
-                },
-              };
-            } else {
-              const combined = (prevRes.stdout || "") + chunkText;
-              calls[idx] = {
-                ...target,
-                result: {
-                  ...prevRes,
-                  task_id: evt.task_id || prevRes.task_id,
-                  status: "running",
-                  stdout: combined.length > MAX_STREAM_CHARS ? combined.slice(-MAX_STREAM_CHARS) : combined,
-                },
-              };
-            }
-          }
-          return { ...x, toolCalls: calls };
-        });
+        patchLast((x) => withTaskChunk(x, evt));
       } else if (evt.type === "tool_result") {
-        patchLast((x) => {
-          const calls = [...(x.toolCalls || [])];
-          let idx = -1;
-          const resTaskId = evt.result?.task_id;
-          if (resTaskId) {
-            idx = calls.findIndex((c) => c.result?.task_id === resTaskId);
-          }
-          if (idx === -1 && evt.tool_call_id) {
-            idx = calls.findIndex((c) => c.id === evt.tool_call_id);
-          }
-          const res = evt.result;
-          if (idx === -1 && res?.device_name) {
-            idx = calls.findIndex(
-              (c) =>
-                (c.device_name === res.device_name || c.args?.device_id === res.device_id) &&
-                (!c.result || !c.result.status || c.result.status === "queued" || c.result.status === "running")
-            );
-          }
-          if (idx === -1) {
-            idx = calls
-              .map((c, i) =>
-                !c.result || (c.result.status !== "succeeded" && c.result.status !== "failed" && c.result.status !== "timeout")
-                  ? i
-                  : -1
-              )
-              .filter((i) => i >= 0)
-              .pop() ?? -1;
-          }
-          if (idx !== undefined && idx >= 0) {
-            // The final result carries the whole event log; keep the live one if it doesn't.
-            const events = evt.result?.events ?? calls[idx].result?.events;
-            const liveStdout = calls[idx].result?.stdout;
-            let finalStdout = evt.result?.stdout;
-            if (liveStdout && liveStdout.trim()) {
-              if (!finalStdout || !finalStdout.trim()) {
-                finalStdout = liveStdout;
-              } else if (liveStdout.length > finalStdout.length && !finalStdout.includes(liveStdout.trim())) {
-                if (!liveStdout.includes(finalStdout.trim())) {
-                  finalStdout = `${liveStdout}\n\n${finalStdout}`;
-                } else {
-                  finalStdout = liveStdout;
-                }
-              }
-            }
-            calls[idx] = {
-              ...calls[idx],
-              result: evt.result && {
-                ...evt.result,
-                ...(finalStdout !== undefined ? { stdout: finalStdout } : {}),
-                ...(events ? { events } : {}),
-              },
-            };
-          } else if (calls.length > 0) {
-            const lastIdx = calls.length - 1;
-            const liveStdout = calls[lastIdx].result?.stdout;
-            let finalStdout = evt.result?.stdout;
-            if (liveStdout && liveStdout.trim()) {
-              if (!finalStdout || !finalStdout.trim()) {
-                finalStdout = liveStdout;
-              } else if (liveStdout.length > finalStdout.length && !finalStdout.includes(liveStdout.trim())) {
-                if (!liveStdout.includes(finalStdout.trim())) {
-                  finalStdout = `${liveStdout}\n\n${finalStdout}`;
-                } else {
-                  finalStdout = liveStdout;
-                }
-              }
-            }
-            calls[lastIdx] = {
-              ...calls[lastIdx],
-              result: evt.result && {
-                ...evt.result,
-                ...(finalStdout !== undefined ? { stdout: finalStdout } : {}),
-              },
-            };
-          }
-          return { ...x, toolCalls: calls };
-        });
+        patchLast((x) => withToolResult(x, evt));
 
         // 智能瘦身或新会话生成时，无缝同步最新的底层 session_id 与实际执行设备，并复位瘦身模式
         const evtResult = evt.result as { session_id?: string; device_id?: string; device_name?: string; session_reset?: boolean } | undefined;
@@ -3260,23 +2738,8 @@ function AskPageContent() {
             });
           }
         }
-        patchLast((x) => {
-          const calls = [...(x.toolCalls || [])];
-          let idx = evt.task_id ? calls.findIndex((c) => c.result?.task_id === evt.task_id) : -1;
-          if (idx === -1 && evt.tool_call_id) idx = calls.findIndex((c) => c.id === evt.tool_call_id);
-          if (idx >= 0) {
-            const prev = calls[idx].result || {};
-            calls[idx] = {
-              ...calls[idx],
-              result: { ...prev, task_id: prev.task_id || evt.task_id, events: mergeTaskEvent(prev.events ?? [], event) },
-            };
-          }
-          let nextThinking = x.thinking;
-          if (event.kind === "thinking" && event.text && !(x.thinking || "").endsWith(event.text)) {
-            nextThinking = (x.thinking || "") + (x.thinking && !x.thinking.endsWith("\n") && !event.text.startsWith("\n") ? "\n" : "") + event.text;
-          }
-          return { ...x, toolCalls: calls, thinking: nextThinking };
-        });
+        const taskEvt = { ...evt, event };
+        patchLast((x) => withTaskEvent(x, taskEvt));
       } else if (evt.type === "thinking" && evt.text) {
         if (laLastStatus !== "thinking") {
           laLastStatus = "thinking";
@@ -3402,8 +2865,9 @@ function AskPageContent() {
         });
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() ?? "";
+        const split = splitRunFrames(buffer);
+        const frames = split.frames;
+        buffer = split.rest;
         frames.forEach(handleFrame);
         if (sawDone) {
           try {
@@ -3937,7 +3401,7 @@ function AskPageContent() {
       if (streamingRef.current) sendFollowUp(textToSend, imgs);
       else sendWithText(textToSend, { images: imgs });
     },
-    [sendWithText, sendFollowUp]
+    [sendWithText, sendFollowUp, attachedImagesRef, setAttachedImages]
   );
 
   // The reply ended: what's still queued goes out as one next message, the way Claude Code sends what was
@@ -4045,98 +3509,60 @@ function AskPageContent() {
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (!askShown()) return;
-      const hasModifier = e.metaKey || e.ctrlKey;
-      const key = e.key.toLowerCase();
-
-      // Cmd/Ctrl + Shift + O: 一键新建对话
-      if (hasModifier && e.shiftKey && key === "o") {
-        e.preventDefault();
-        startNewChat();
-        return;
-      }
-
-      // Cmd/Ctrl + Shift + E: 一键导出 Markdown 研报
-      if (hasModifier && e.shiftKey && key === "e") {
-        e.preventDefault();
-        handleExportMarkdown();
-        return;
-      }
-
-      // Cmd/Ctrl + Shift + H / S: 切换历史抽屉
-      if (hasModifier && e.shiftKey && (key === "h" || key === "s")) {
-        e.preventDefault();
-        setHistoryOpen((prev) => !prev);
-        return;
-      }
-
-      // Cmd/Ctrl + J: 打开终端；Cmd/Ctrl + Shift + G: 打开代码改动（逐行 Diff / 提交 / PR）
-      if (hasModifier && !e.shiftKey && key === "j") {
-        e.preventDefault();
-        setGitDiffInit({ tab: "terminal" });
-        setGitDiffOpen(true);
-        return;
-      }
-      if (hasModifier && e.shiftKey && key === "g") {
-        e.preventDefault();
-        setGitDiffInit(null);
-        setGitDiffOpen(true);
-        return;
-      }
-
-      // Cmd/Ctrl + Shift + A: 切换权限模式（Claude Code）
-      if (hasModifier && e.shiftKey && key === "a" && supportsPermissionModes(executionModeRef.current)) {
-        e.preventDefault();
-        setPermissionMode((prev) => {
-          const ids = PERMISSION_MODE_OPTIONS.map((o) => o.id);
-          const next = ids[(ids.indexOf(prev) + 1) % ids.length]!;
-          rememberPermissionMode(next);
-          persistCurrentConfig({ permission_mode: next });
-          showInAppToast(isZh ? "权限模式" : "Permission mode", permissionModeLabel(next, isZh));
-          return next;
-        });
-        return;
-      }
-
-      // Cmd/Ctrl + .: 停止运行（和 Esc 一样）
-      if (hasModifier && key === "." && streaming && abortRef.current) {
-        e.preventDefault();
-        stopRun();
-        return;
-      }
-
-      // Cmd/Ctrl + /: 快捷键一览
-      if (hasModifier && key === "/") {
-        e.preventDefault();
-        setShortcutsOpen((v) => !v);
-        return;
-      }
-
-      // Cmd/Ctrl + K: 聚焦输入框或历史搜索框
-      if (hasModifier && key === "k") {
-        e.preventDefault();
-        if (historyOpen) {
+      const action = resolveAskShortcut(e, {
+        historyOpen,
+        canStop: streaming && Boolean(abortRef.current),
+        permissionModes: supportsPermissionModes(executionModeRef.current),
+      });
+      if (!action) return;
+      e.preventDefault();
+      switch (action) {
+        case "new-chat":
+          startNewChat();
+          break;
+        case "export-markdown":
+          handleExportMarkdown();
+          break;
+        case "toggle-history":
+          setHistoryOpen((prev) => !prev);
+          break;
+        case "close-history":
+          setHistoryOpen(false);
+          break;
+        case "open-terminal":
+          setGitDiffInit({ tab: "terminal" });
+          setGitDiffOpen(true);
+          break;
+        case "open-git":
+          setGitDiffInit(null);
+          setGitDiffOpen(true);
+          break;
+        case "cycle-permission-mode":
+          setPermissionMode((prev) => {
+            const ids = PERMISSION_MODE_OPTIONS.map((o) => o.id);
+            const next = ids[(ids.indexOf(prev) + 1) % ids.length]!;
+            rememberPermissionMode(next);
+            persistCurrentConfig({ permission_mode: next });
+            showInAppToast(isZh ? "权限模式" : "Permission mode", permissionModeLabel(next, isZh));
+            return next;
+          });
+          break;
+        case "stop-run":
+          stopRun();
+          break;
+        case "toggle-shortcuts":
+          setShortcutsOpen((v) => !v);
+          break;
+        case "focus-search": {
           const searchInput =
             document.querySelector<HTMLInputElement>('input[placeholder*="搜索"]') ||
             document.querySelector<HTMLInputElement>('input[placeholder*="Search"]');
           searchInput?.focus();
-        } else {
+          break;
+        }
+        case "focus-input":
           composerRef.current?.focus();
-        }
-        return;
-      }
-
-      // Escape: 关闭侧边栏或中止流式生成
-      if (e.key === "Escape") {
-        if (historyOpen) {
-          e.preventDefault();
-          setHistoryOpen(false);
-          return;
-        }
-        if (streaming && abortRef.current) {
-          e.preventDefault();
-          stopRun();
-          return;
-        }
+          break;
       }
     };
 
@@ -4603,24 +4029,22 @@ function AskPageContent() {
   const renderedPreview = useMemo(
     () =>
       previewTurns.map((turn, i) => (
-        <div key={`preview-${turn.role}-${turn.created_at || ""}-${i}`} style={{ contentVisibility: "auto", containIntrinsicSize: "0 140px" }}>
-          {turn.role === "user" ? (
-            <UserBubble index={i} content={turn.content} images={turn.images} createdAt={turn.created_at} />
-          ) : (
-            <AssistantBubble
-              index={i}
-              turn={turn}
-              isLast={false}
-              streaming={false}
-              isReconnecting={false}
-              prevUserCreatedAt={i > 0 && previewTurns[i - 1]?.role === "user" ? previewTurns[i - 1].created_at : undefined}
-              prevUserContent={i > 0 && previewTurns[i - 1]?.role === "user" ? previewTurns[i - 1].content : undefined}
-              onSourcesClick={handleSourcesClick}
-              onSmartCompactAndRetry={handleSmartCompactAndRetry}
-              t={t}
-            />
-          )}
-        </div>
+        <AskTurnRow
+          key={`preview-${turn.role}-${turn.created_at || ""}-${i}`}
+          turn={turn}
+          index={i}
+          prevUser={turn.role === "assistant" && i > 0 && previewTurns[i - 1]?.role === "user" ? previewTurns[i - 1] : undefined}
+          isLast={false}
+          isNearEnd={false}
+          streaming={false}
+          isReconnecting={false}
+          selectMode={false}
+          selected={false}
+          onToggleSelect={NO_OP}
+          onSourcesClick={handleSourcesClick}
+          onSmartCompactAndRetry={handleSmartCompactAndRetry}
+          t={t}
+        />
       )),
     [previewTurns, handleSourcesClick, handleSmartCompactAndRetry, t]
   );
@@ -4762,83 +4186,9 @@ function AskPageContent() {
   }, [displayConvTitle]);
 
   const activeConvAgent = useMemo(() => {
-    let turnInferredMode = "";
-    let turnInferredModel = "";
-    for (let i = turns.length - 1; i >= 0; i--) {
-      const t = turns[i];
-      const tMode = String(t?.execution_mode || t?.executionMode || "").toLowerCase().trim();
-      if (!turnInferredModel && t?.model) {
-        turnInferredModel = String(t.model);
-      }
-      // The latest answer that recorded its mode decides, "ai" included: an AI answer's calls name the agent
-      // it dispatched (binary "claude"), which is not the conversation's tool
-      if (!turnInferredMode && tMode) {
-        turnInferredMode = tMode;
-        break;
-      }
-      const tcs = t?.toolCalls || t?.tool_calls;
-      if (!turnInferredMode && Array.isArray(tcs)) {
-        for (let j = tcs.length - 1; j >= 0; j--) {
-          const tc: LooseToolCall | undefined = tcs[j];
-          const bin = String(
-            tc?.args?.binary || tc?.binary || tc?.call?.binary || (tc?.result as { binary?: string } | undefined)?.binary || tc?.name || ""
-          ).toLowerCase();
-          if (bin.includes("agy") || bin.includes("antigravity")) {
-            turnInferredMode = "antigravity";
-            break;
-          }
-          if (bin.includes("workbuddy") || bin.includes("codebuddy")) {
-            turnInferredMode = "workbuddy";
-            break;
-          }
-          if (bin.includes("claude")) {
-            turnInferredMode = "claude";
-            break;
-          }
-          if (bin.includes("codex")) {
-            turnInferredMode = "codex";
-            break;
-          }
-          if (bin === "cursor" || bin.includes("cursor-agent")) {
-            turnInferredMode = "cursor";
-            break;
-          }
-          if (bin === "gemini" || bin.includes("gemini-cli")) {
-            turnInferredMode = "gemini";
-            break;
-          }
-          if (bin === "opencode" || bin.includes("opencode")) {
-            turnInferredMode = "opencode";
-            break;
-          }
-          if (bin === "kiro" || bin.includes("kiro")) {
-            turnInferredMode = "kiro";
-            break;
-          }
-          if (bin === "copilot" || bin.includes("copilot")) {
-            turnInferredMode = "copilot";
-            break;
-          }
-        }
-      }
-      if (turnInferredMode) break;
-    }
-
-    const savedMode = String(
-      activeConversation?.config?.execution_mode ||
-      activeConversation?.config?.executionMode ||
-      ""
-    ).toLowerCase().trim();
-
-    const effectiveMode =
-      executionMode && executionMode !== "ai"
-        ? executionMode
-        : (turnInferredMode && turnInferredMode !== "ai" ? turnInferredMode : "") ||
-          (turnInferredMode === "ai" ? "ai" : "") ||
-          (savedMode && savedMode !== "ai" ? savedMode : executionMode || savedMode);
-
-    const effectiveModel =
-      selectedModel || turnInferredModel || activeConversation?.config?.model || "";
+    const fromTurns = inferAgentFromTurns(turns);
+    const effectiveMode = effectiveConversationMode(executionMode, fromTurns.mode, activeConversation?.config);
+    const effectiveModel = selectedModel || fromTurns.model || activeConversation?.config?.model || "";
 
     return resolveConversationAgent({
       ...(activeConversation || { id: activeConversationId || "temp", title: displayConvTitle }),
@@ -4852,26 +4202,7 @@ function AskPageContent() {
     } as AskConversationSummary);
   }, [activeConversation, activeConversationId, displayConvTitle, executionMode, selectedModel, turns]);
 
-  const activeConvAgentColor = useMemo(() => {
-    switch (activeConvAgent.brandId) {
-      case "claude_code":
-        return "#D97757";
-      case "antigravity":
-        return "#3186FF";
-      case "codex":
-        return "#10A37F";
-      case "workbuddy":
-        return "#0EC7A8";
-      case "cursor":
-        return "#7C8CFF";
-      default:
-        if (activeConvAgent.id === "gemini") return "#4285F4";
-        if (activeConvAgent.id === "opencode") return "#F59E0B";
-        if (activeConvAgent.id === "kiro") return "#9B5DE5";
-        if (activeConvAgent.id === "copilot") return "#22C55E";
-        return activeConvAgent.id === "shell" ? "#38BDF8" : "var(--aurora-accent)";
-    }
-  }, [activeConvAgent]);
+  const activeConvAgentColor = useMemo(() => agentBrandColor(activeConvAgent), [activeConvAgent]);
 
 
   // Reset reverse-progressive window whenever switching to a different conversation
@@ -4922,70 +4253,31 @@ function AskPageContent() {
 
   const renderedTurns = useMemo(() => {
     const slice = visibleTurnStart > 0 ? turns.slice(visibleTurnStart) : turns;
+    const convKeyPrefix = activeConversationId || "new";
     return slice.map((turn, offset) => {
       const i = visibleTurnStart + offset;
-      const prevUserCreatedAt =
-        turn.role === "assistant" && i > 0 && turns[i - 1]?.role === "user"
-          ? turns[i - 1].created_at
-          : undefined;
-      const prevUserContent =
-        turn.role === "assistant" && i > 0 && turns[i - 1]?.role === "user" ? turns[i - 1].content : undefined;
-
-      const isSelected = selectedTurnIndices.includes(i);
-      const convKeyPrefix = activeConversationId || "new";
+      const prevUser = turn.role === "assistant" && i > 0 && turns[i - 1]?.role === "user" ? turns[i - 1] : undefined;
       const stableKey = `${convKeyPrefix}-${turn.id || (turn.created_at ? `${turn.role}-${turn.created_at}-${i}` : `turn-${i}`)}`;
-      const isNearEnd = i >= turns.length - 3;
-
+      const isLast = i === turns.length - 1;
       return (
-        <div
+        <AskTurnRow
           key={stableKey}
-          className={selectTurnsMode ? "flex items-start gap-2.5 my-1.5 transition-all group/turn-row" : ""}
-          style={!isNearEnd ? { contentVisibility: "auto", containIntrinsicSize: "0 140px" } : undefined}
-        >
-          {selectTurnsMode && (
-            <div
-              onClick={() => toggleSelectTurn(i)}
-              className="pt-2 sm:pt-3 shrink-0 cursor-pointer select-none flex items-center justify-center"
-              title={isSelected ? "取消选择" : "选择此条消息"}
-            >
-              <div
-                className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
-                  isSelected
-                    ? "bg-[var(--aurora-primary-grad)] border-[var(--aurora-primary-grad)] text-white shadow-sm"
-                    : "border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] text-transparent"
-                }`}
-              >
-                <Icon name="check" size={13} style={{ strokeWidth: 3 }} />
-              </div>
-            </div>
-          )}
-          <div className="flex-1 min-w-0">
-            {turn.role === "user" ? (
-              <UserBubble
-                index={i}
-                content={turn.content}
-                images={turn.images}
-                createdAt={turn.created_at}
-                origin={turn.origin}
-              />
-            ) : (
-              <AssistantBubble
-                index={i}
-                turn={turn}
-                isLast={i === turns.length - 1}
-                streaming={i === turns.length - 1 ? streaming : false}
-                isReconnecting={i === turns.length - 1 ? isReconnecting : false}
-                prevUserCreatedAt={prevUserCreatedAt}
-                prevUserContent={prevUserContent}
-                onSourcesClick={handleSourcesClick}
-                onSmartCompactAndRetry={handleSmartCompactAndRetry}
-                onRetry={i === turns.length - 1 ? handleRetryLastTurn : undefined}
-                onShareTurn={handleShareAssistantTurn}
-                t={t}
-              />
-            )}
-          </div>
-        </div>
+          turn={turn}
+          index={i}
+          prevUser={prevUser}
+          isLast={isLast}
+          isNearEnd={i >= turns.length - 3}
+          streaming={streaming}
+          isReconnecting={isReconnecting}
+          selectMode={selectTurnsMode}
+          selected={selectedTurnIndices.includes(i)}
+          onToggleSelect={toggleSelectTurn}
+          onSourcesClick={handleSourcesClick}
+          onSmartCompactAndRetry={handleSmartCompactAndRetry}
+          onRetry={handleRetryLastTurn}
+          onShareTurn={handleShareAssistantTurn}
+          t={t}
+        />
       );
     });
   }, [
@@ -5088,7 +4380,7 @@ function AskPageContent() {
 
   const handleOpenFilePicker = useCallback(() => {
     fileInputRef.current?.click();
-  }, []);
+  }, [fileInputRef]);
 
   const handleFocusMobileCollapse = useCallback(() => {
     setIsConfigCollapsed(true);
@@ -5160,28 +4452,11 @@ function AskPageContent() {
   const [gitDiffInit, setGitDiffInit] = useState<OpenGitDiffEventDetail | null>(null);
   const [handoffOpen, setHandoffOpen] = useState(false);
 
-  const effectiveGitDevice = useMemo(() => {
-    if (isConcreteDevice(codeDevice)) return codeDevice;
-    if (isConcreteDevice(selectedDevice)) return selectedDevice;
-    const convDev = activeConversation?.device_id || (activeConversation?.config?.device_id as string | undefined) || "";
-    return isConcreteDevice(convDev) ? convDev : "";
-  }, [codeDevice, selectedDevice, activeConversation]);
-
-  const effectiveGitCwd = useMemo(() => {
-    return (
-      cwd ||
-      activeConversation?.cwd ||
-      (activeConversation?.config?.cwd as string | undefined) ||
-      ""
-    ).trim();
-  }, [cwd, activeConversation]);
-
-  const effectiveGitDeviceName = useMemo(() => {
-    if (!effectiveGitDevice) return "";
-    return devices.find((d) => d.device_id === effectiveGitDevice)?.name || effectiveGitDevice;
-  }, [devices, effectiveGitDevice]);
-
-  const canReviewGit = Boolean(effectiveGitDevice && effectiveGitCwd);
+  const gitTarget = useMemo(
+    () => gitReviewTarget({ codeDevice, selectedDevice, cwd, conversation: activeConversation, devices }),
+    [codeDevice, selectedDevice, cwd, activeConversation, devices],
+  );
+  const { deviceId: effectiveGitDevice, deviceName: effectiveGitDeviceName, cwd: effectiveGitCwd, canReview: canReviewGit } = gitTarget;
 
   const handoffOrigin = useMemo<ConversationHandoffOrigin | null>(() => {
     const raw = activeConversation?.config?.handoff_from as ConversationHandoffOrigin | undefined;
@@ -5264,35 +4539,8 @@ function AskPageContent() {
     [persistCurrentConfig, isZh],
   );
 
-  // Desktop SnapShots: receive captured desktop window image & title from Electron global shortcut / tray.
-  useEffect(() => {
-    const onSnap = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ title?: string; dataUrl?: string }>).detail;
-      if (!detail?.dataUrl) return;
-      const title = detail.title || (isZh ? "桌面窗口截图" : "Desktop Snapshot");
-      setAttachedImages((prev) => {
-        if (prev.length >= 6) return prev;
-        return [
-          ...prev,
-          {
-            id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            name: `${title.slice(0, 32)}.png`,
-            dataUrl: detail.dataUrl!,
-            size: Math.round((detail.dataUrl!.length * 3) / 4),
-          },
-        ];
-      });
-      const existing = composerRef.current?.getValue?.() || "";
-      const tag = isZh ? `[桌面窗口截图: ${title}] ` : `[Desktop Snapshot: ${title}] `;
-      if (!existing.includes(tag)) {
-        composerRef.current?.setValue(existing ? `${tag}\n${existing}` : tag);
-      }
-      composerRef.current?.focus();
-      showInAppToast(isZh ? "已抓取桌面窗口到对话" : "Desktop snapshot attached", title);
-    };
-    window.addEventListener("memento:attach-snapshot", onSnap);
-    return () => window.removeEventListener("memento:attach-snapshot", onSnap);
-  }, [isZh]);
+  // Desktop snapshots from the Electron global shortcut / tray land in the composer
+  useDesktopSnapshots({ setAttachedImages, composerRef, isZh });
 
   const handleHandoffCreated = useCallback(
     async (res: ConversationHandoffResponse, autoSend: boolean) => {

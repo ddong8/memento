@@ -2,17 +2,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ASK_SHORTCUTS, keyLabel } from "../src/components/ask/ShortcutsDialog";
+import { resolveAskShortcut } from "../src/lib/ask/shortcuts";
 
 describe("keyboard shortcuts on the AI 执事 page", () => {
   it("lists every shortcut the page handles, with the platform's modifier", () => {
+    // each listed combination does something on the page (lib/ask/shortcuts.ts), for Cmd and Ctrl alike
+    const able = { historyOpen: false, canStop: true, permissionModes: true };
+    for (const s of ASK_SHORTCUTS) {
+      const key = s.keys.filter((k) => k !== "Mod" && k !== "Shift").pop()!;
+      for (const mac of [true, false]) {
+        const action = resolveAskShortcut({ key, metaKey: mac, ctrlKey: !mac, shiftKey: s.keys.includes("Shift") }, able);
+        expect(action, s.keys.join("+")).not.toBeNull();
+      }
+    }
+    // and the page wires the actions up
     const ask = fs.readFileSync(path.join(__dirname, "../src/app/ask/page.tsx"), "utf8");
-    // each listed combination is handled in the page's keydown handler
-    expect(ask).toContain('hasModifier && !e.shiftKey && key === "j"');
-    expect(ask).toContain('hasModifier && e.shiftKey && key === "g"');
-    expect(ask).toContain('hasModifier && e.shiftKey && key === "a" && supportsPermissionModes(executionModeRef.current)');
-    expect(ask).toContain('hasModifier && key === "." && streaming');
-    expect(ask).toContain('hasModifier && key === "/"');
+    expect(ask).toContain("resolveAskShortcut(e, {");
     expect(ask).toContain('setGitDiffInit({ tab: "terminal" })');
+    expect(ask).toContain("permissionModes: supportsPermissionModes(executionModeRef.current)");
     expect(ASK_SHORTCUTS.length).toBeGreaterThanOrEqual(9);
     expect(keyLabel("Mod", true)).toBe("⌘");
     expect(keyLabel("Mod", false)).toBe("Ctrl");

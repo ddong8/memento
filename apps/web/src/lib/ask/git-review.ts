@@ -3,7 +3,38 @@
  * and explicit Cross-Agent Handoff inside /ask.
  */
 
+import { isConcreteDevice } from "./devices";
+
 export const GIT_DIFF_OPEN_EVENT = "memento_open_git_diff";
+
+/** Where the code-changes drawer (diff, terminal, PR) works: the code device, else the agent's, else the conversation's. */
+export interface GitReviewTarget {
+  deviceId: string;
+  deviceName: string;
+  cwd: string;
+  canReview: boolean;
+}
+
+export function gitReviewTarget(input: {
+  codeDevice: string;
+  selectedDevice: string;
+  cwd: string;
+  conversation?: { device_id?: string | null; cwd?: string | null; config?: Record<string, unknown> | null } | null;
+  devices: { device_id: string; name?: string | null }[];
+}): GitReviewTarget {
+  const conv = input.conversation;
+  const convDev = conv?.device_id || (conv?.config?.device_id as string | undefined) || "";
+  const deviceId = isConcreteDevice(input.codeDevice)
+    ? input.codeDevice
+    : isConcreteDevice(input.selectedDevice)
+      ? input.selectedDevice
+      : isConcreteDevice(convDev)
+        ? convDev
+        : "";
+  const cwd = (input.cwd || conv?.cwd || (conv?.config?.cwd as string | undefined) || "").trim();
+  const deviceName = deviceId ? input.devices.find((d) => d.device_id === deviceId)?.name || deviceId : "";
+  return { deviceId, deviceName, cwd, canReview: Boolean(deviceId && cwd) };
+}
 
 export interface OpenGitDiffEventDetail {
   repoRoot?: string;

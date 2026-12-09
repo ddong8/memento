@@ -3,8 +3,8 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 119（✅ 118 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10
-- 核对：❌ 1 条需要处理（详见末尾「自动核对」）
+- 汇总：规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
@@ -732,14 +732,14 @@
 
 ### R-PASTE-IMAGE-ONCE 粘贴图片不重复
 - 来源: CLAUDE.md（memento）「粘贴图片不重复」
-- 说明: 输入框自己的粘贴处理和窗口级粘贴只走一个；同一张图（同 dataUrl）只附一次。
-- 代码: `apps/web/src/app/ask/page.tsx#handlePaste`
-- 要求: `!existingUrls.has(img.dataUrl)` @ `apps/web/src/app/ask/page.tsx`
+- 说明: 输入框自己的粘贴处理和窗口级粘贴只走一个；同一张图（同 dataUrl）只附一次。12-09 随对话页拆分移到 useAskAttachments。
+- 代码: `apps/web/src/hooks/ask/useAskAttachments.ts#handlePaste`, `apps/web/src/hooks/ask/useAskAttachments.ts#useAskAttachments`
+- 要求: `!existingUrls.has(img.dataUrl)` @ `apps/web/src/hooks/ask/useAskAttachments.ts`
 
 ### R-MEDIA-VIEW 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物
 - 来源: CLAUDE.md（memento）「图片可点击放大；视频可预览、可全屏、播放后缓存；工作台能查看图片和 ppt/excel/word/md 等产物」
 - 说明: 视频整片缓冲完或看完后才存进本地缓存，开播时不另起整片下载（11-24 查实它和播放抢公网入口约 3.25 Mbps 的带宽，演播台必卡）。
-- 代码: `apps/web/src/components/viewers/ImageViewerModal.tsx#ImageViewerModal`, `apps/web/src/components/viewers/MediaPreview.tsx`, `apps/web/src/lib/video-cache.ts#cacheVideoInBackground`, `apps/web/src/components/viewers/OfficePreview.tsx`, `apps/web/src/lib/office-preview.ts`, `apps/web/src/components/viewers/MediaInspectorPanel.tsx`
+- 代码: `apps/web/src/components/viewers/ImageViewerModal.tsx#ImageViewerModal`, `apps/web/src/components/viewers/MediaPreview.tsx`, `apps/web/src/components/viewers/VideoPlayer.tsx#VideoPlayer`, `apps/web/src/lib/video-cache.ts#cacheVideoInBackground`, `apps/web/src/components/viewers/OfficePreview.tsx`, `apps/web/src/lib/office-preview.ts`, `apps/web/src/components/viewers/MediaInspectorPanel.tsx`
 - 测试: `apps/web/test/video-player-fullscreen.test.tsx#clicking center '点击放大全屏播放' badge triggers fullscreen toggle and playback`, `apps/web/test/video-cache.test.tsx#caches once after the first playback (not at play start)`, `apps/web/test/office-preview.test.ts#places shapes on the slide`, `apps/web/test/office-preview.test.ts#reads sheets with shared strings`, `apps/web/test/markdown-viewer.test.ts`, `apps/web/test/workbench-links.test.ts`
 
 ### R-LATEX-MATH 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码
@@ -966,7 +966,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 119（✅ 118 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 119（✅ 119 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1084,8 +1084,8 @@
 | `R-MENU-KEEPALIVE` | 记住上次菜单状态，切换菜单不重新加载 | 2/2 | 2/2 | — | ✅ |
 | `R-MAC-TRAY` | Mac 客户端支持最小化到托盘，关窗口不退出 | 1/1 | — | 2/2 | ✅ |
 | `R-THINKING-FULL` | 思考过程始终铺满显示，回答正文字号统一 | 3/3 | 2/2 | 2/2 | ✅ |
-| `R-PASTE-IMAGE-ONCE` | 粘贴图片不重复 | 1/1 | — | 0/1 | ❌ |
-| `R-MEDIA-VIEW` | 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物 | 6/6 | 6/6 | — | ✅ |
+| `R-PASTE-IMAGE-ONCE` | 粘贴图片不重复 | 2/2 | — | 1/1 | ✅ |
+| `R-MEDIA-VIEW` | 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物 | 7/7 | 6/6 | — | ✅ |
 | `R-LATEX-MATH` | 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码 | 6/6 | 5/5 | 3/3 | ✅ |
 | `R-LLM-IN-PROFILE` | 大模型配置放在个人设置里 | 2/2 | — | 1/1 | ✅ |
 | `R-PERSONA-ONBOARD` | 个人画像首次进入引导设性别和卡通形象，可上传照片生成，默认全屏 3D 动画，3D 形象按所选卡通形象生成，手机端完整显示 | 6/6 | 4/4 | 6/6 | ✅ |
@@ -1123,5 +1123,5 @@
 
 ### 需要处理
 
-- ❌ `R-PASTE-IMAGE-ONCE` 粘贴图片不重复（L733）：缺少要求的写法 `!existingUrls.has(img.dataUrl)`（在 apps/web/src/app/ask/page.tsx）
+- 没有。
 <!-- memento:business-check:end -->

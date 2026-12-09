@@ -1,0 +1,92 @@
+"use client";
+
+import { memo } from "react";
+
+import { Icon } from "@/components/aurora/Icon";
+import { AssistantBubble, UserBubble, type AssistantBubbleProps } from "@/components/ask/bubbles";
+import type { Turn } from "@/lib/ask/turns";
+
+export interface AskTurnRowProps {
+  turn: Turn;
+  /** Index in the conversation's turns */
+  index: number;
+  /** The question this reply answers (the turn before it, when that is the user's) */
+  prevUser?: Turn;
+  isLast: boolean;
+  /** Among the last three: drawn always; earlier rows let the browser skip off-screen layout */
+  isNearEnd: boolean;
+  streaming: boolean;
+  isReconnecting: boolean;
+  selectMode: boolean;
+  selected: boolean;
+  onToggleSelect: (index: number) => void;
+  onSourcesClick: AssistantBubbleProps["onSourcesClick"];
+  onSmartCompactAndRetry: AssistantBubbleProps["onSmartCompactAndRetry"];
+  onRetry?: () => void;
+  onShareTurn?: (index: number) => void;
+  t: AssistantBubbleProps["t"];
+}
+
+/** One turn of the conversation: the user's bubble or the reply, with its checkbox while picking turns to share. */
+export const AskTurnRow = memo(function AskTurnRow({
+  turn,
+  index,
+  prevUser,
+  isLast,
+  isNearEnd,
+  streaming,
+  isReconnecting,
+  selectMode,
+  selected,
+  onToggleSelect,
+  onSourcesClick,
+  onSmartCompactAndRetry,
+  onRetry,
+  onShareTurn,
+  t,
+}: AskTurnRowProps) {
+  return (
+    <div
+      className={selectMode ? "flex items-start gap-2.5 my-1.5 transition-all group/turn-row" : ""}
+      style={!isNearEnd ? { contentVisibility: "auto", containIntrinsicSize: "0 140px" } : undefined}
+    >
+      {selectMode && (
+        <div
+          onClick={() => onToggleSelect(index)}
+          className="pt-2 sm:pt-3 shrink-0 cursor-pointer select-none flex items-center justify-center"
+          title={selected ? "取消选择" : "选择此条消息"}
+        >
+          <div
+            className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
+              selected
+                ? "bg-[var(--aurora-primary-grad)] border-[var(--aurora-primary-grad)] text-white shadow-sm"
+                : "border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] text-transparent"
+            }`}
+          >
+            <Icon name="check" size={13} style={{ strokeWidth: 3 }} />
+          </div>
+        </div>
+      )}
+      <div className="flex-1 min-w-0">
+        {turn.role === "user" ? (
+          <UserBubble index={index} content={turn.content} images={turn.images} createdAt={turn.created_at} origin={turn.origin} />
+        ) : (
+          <AssistantBubble
+            index={index}
+            turn={turn}
+            isLast={isLast}
+            streaming={isLast ? streaming : false}
+            isReconnecting={isLast ? isReconnecting : false}
+            prevUserCreatedAt={prevUser?.created_at}
+            prevUserContent={prevUser?.content}
+            onSourcesClick={onSourcesClick}
+            onSmartCompactAndRetry={onSmartCompactAndRetry}
+            onRetry={isLast ? onRetry : undefined}
+            onShareTurn={onShareTurn}
+            t={t}
+          />
+        )}
+      </div>
+    </div>
+  );
+});

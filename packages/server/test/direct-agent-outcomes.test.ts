@@ -151,4 +151,32 @@ describe.skipIf(!TEST_DB)("direct agent runs that end badly (a device over a rea
       expect((conv!.turns as { content: string }[]).some((t) => t.content.includes("全部通过"))).toBe(true);
     }, { timeout: 10_000, interval: 200 });
   }, 30_000);
+  it("stopped by the user is saved as stopped, not done, and the device is told to cancel", async () => {
+    reply = () => null;
+    held.length = 0;
+    cancels.length = 0;
+    const res = await fetch(`http://${base}/api/ask`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
+      body: JSON.stringify({ question: "跑一个很久的任务", execution_mode: "claude", device_id: "out-dev" }),
+    });
+    const reader = res.body!.getReader();
+    let head = "";
+    while (!held.length || !/"type":"conversation_id"/.test(head)) head += new TextDecoder().decode((await reader.read()).value ?? new Uint8Array());
+    const convId = /"type":"conversation_id","id":"([0-9a-f-]+)"/.exec(head)![1]!;
+    const task = held[0]!;
+
+    const stop = await fetch(`http://${base}/api/ask/conversations/${convId}/cancel`, { method: "POST", headers: { authorization: `Bearer ${jwt}` } });
+    expect(stop.status).toBeLessThan(300);
+    // drain the stream to its end
+    for (;;) if ((await reader.read()).done) break;
+    await vi.waitFor(() => expect(cancels).toContain(task.id), { timeout: 10_000, interval: 100 });
+    await vi.waitFor(async () => {
+      const [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
+      const last = (conv!.turns as { role: string; content: string; toolCalls?: { result?: { status?: string; task_id?: string } }[] }[]).at(-1)!;
+      expect(last.content).toBe("⏹ 已停止");
+      expect(last.toolCalls?.[0]?.result).toMatchObject({ status: "cancelled", task_id: task.id });
+      expect(JSON.stringify(last)).not.toContain("任务执行完成");
+    }, { timeout: 10_000, interval: 200 });
+  }, 30_000);
 });

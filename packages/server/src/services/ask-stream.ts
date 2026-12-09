@@ -664,7 +664,25 @@ export async function* directAgentStream(
         return;
       }
     } else {
+      // Taking a run over (a release): follow the task the old replica dispatched. Subscribed first, so nothing it
+      // sends from now on is missed; a task that ended during the handover is read from its row by the idle poll.
       streamQ = await wsManager.subscribeTask(taskId);
+      const [row] = await db.select({ userId: deviceTasks.userId }).from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
+      if (!row || String(row.userId ?? "") !== String(user.id)) {
+        // Gone (or not this user's): waiting for it would hold the run until its timeout, two hours for an agent
+        await wsManager.unsubscribeTask(taskId);
+        streamQ = null;
+        streamError = "要继续跟进的设备任务不存在";
+        summaryTextFinal = `❌ ${streamError}`;
+        yield `data: ${JSON.stringify({
+          type: "tool_result",
+          task_id: taskId,
+          tool_call_id: callId,
+          result: { task_id: taskId, device_id: deviceId, device_name: deviceName, action, status: "failed", error: streamError },
+        })}\n\n`;
+        yield `data: ${JSON.stringify({ type: "delta", text: summaryTextFinal })}\n\n`;
+        return;
+      }
     }
 
     yield `data: ${JSON.stringify({
@@ -723,6 +741,17 @@ export async function* directAgentStream(
           return;
         }
         const ev = await streamQ.get(pendingChunk ? CHUNK_COALESCE_MS : 3000);
+        // Stopped while waiting: the stop marks the task cancelled in its row too, which the idle poll below would
+        // read as the task's own end and save as "任务执行完成（Cancelled by user）"; the stop wins
+        if (signal?.aborted) {
+          if (isDetached(signal)) {
+            detached = true;
+            return;
+          }
+          cancelled = true;
+          await wsManager.sendCancel(deviceId, taskId);
+          return;
+        }
         if (!ev) {
           const flushed = flushChunk();
           if (flushed) yield flushed;

@@ -42,6 +42,14 @@ const LOST_MESSAGE = "运行这次回答的服务实例已退出，回答中断�
  * The Python server did this (ask_runs.STALL_SECONDS); without it a hung run stayed "running" for good, its stop
  * button and Dynamic Island with it (2026-12-04). */
 export let STALL_SECONDS = 900;
+/** A keep-alive frame of a run's stream: an SSE comment or a {"type":"ping"} event. */
+export function isPingFrame(frame: string): boolean {
+  if (frame.startsWith(":")) return true;
+  if (!frame.includes('"ping"')) return false;
+  const ev = parseSseData(frame);
+  return Boolean(ev && ev.type === "ping");
+}
+
 export const STALLED = "这次回答超过 15 分钟没有任何进展，已停止";
 /** For tests */
 export function setStallSeconds(v: number): void {
@@ -533,6 +541,12 @@ export class AskRun {
         for await (const frame of factory(this.deps, user, this.abortController.signal)) {
           if (this.finalized) break;
           if (this.abortController.signal.aborted && this.status === "handed_over") break;
+          // A ping only says the run is alive (the stall check): not kept for replay nor mirrored to Redis, where a
+          // run waiting hours on a device wrote one every 15 s; readers get their own heartbeat while it is quiet
+          if (isPingFrame(frame)) {
+            this.lastActiveAt = nowSec();
+            continue;
+          }
           this.pushFrame(frame);
         }
         if (this.status === "running") {

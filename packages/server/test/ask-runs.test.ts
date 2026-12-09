@@ -117,6 +117,70 @@ describe.skipIf(!TEST_DB)("ask runs (against Postgres for the user row)", () => 
     expect(again.done).toBe(true);
   });
 
+  it("a stop before the run's first step still ends it, and the conversation takes a new question", async () => {
+    const factory: RunStreamFactory = async function* (_d, _u, signal) {
+      yield frame({ type: "tool_call" });
+      while (!signal.aborted) await sleep(10);
+    };
+    const c = conv();
+    const run = await reg.start(deps, c, user, "q", factory, { requestId: crypto.randomUUID() });
+    expect((await reg.cancel(c, user.id)).cancelled).toBe(true); // no await between start and stop
+    await run.waitDone(2000);
+    expect(run.done).toBe(true);
+    expect(run.summary().cancelled).toBe(true);
+    const again = await reg.start(deps, c, user, "again", async function* () { yield frame({ type: "done" }); });
+    await again.waitDone(2000);
+    expect(again.done).toBe(true);
+  });
+
+  it("pings reach live readers but are not kept for replay", async () => {
+    const run = await reg.start(deps, conv(), user, "q", async function* () {
+      yield ": ping\n\n";
+      yield frame({ type: "ping" });
+      yield frame({ type: "done" });
+    });
+    await run.waitDone(2000);
+    expect(types(run.frames)).not.toContain("ping");
+    expect(types(run.frames).at(-1)).toBe("done");
+  });
+
+  it("a run's summary carries its agent, model, device and title, and follows its steps to the end", async () => {
+    const step = gate();
+    const release = gate();
+    const run = await reg.start(
+      deps,
+      conv(),
+      user,
+      "Check git status",
+      async function* () {
+        yield frame({ type: "thinking", text: "let me think" });
+        yield frame({ type: "tool_call", name: "run_command", args: { command: "git status" } });
+        step.open();
+        await release.p;
+        yield frame({ type: "delta", text: "all done" });
+        yield frame({ type: "done" });
+      },
+      { executionMode: "claude", model: "claude-sonnet-5-5", deviceName: "work-laptop", title: "Git Status Conversation" },
+    );
+    await step.p;
+    await sleep(20);
+    const mid = run.summary();
+    expect(mid).toMatchObject({ execution_mode: "claude", model: "claude-sonnet-5-5", device_name: "work-laptop", title: "Git Status Conversation", done: false, step_type: "tool" });
+    expect(mid.current_step).toContain("run_command");
+    release.open();
+    await run.waitDone(2000);
+    expect(run.summary()).toMatchObject({ done: true, current_step: "任务完成", step_type: "done" });
+  });
+
+  it("a finished run still shows among the user's recent runs, but not among the active ones", async () => {
+    const c = conv();
+    const run = await reg.start(deps, c, user, "q", async function* () { yield frame({ type: "done" }); });
+    await run.waitDone(2000);
+    expect((await reg.listForUser(user.id, true)).some((r) => r.conversation_id === c)).toBe(false);
+    const recent = (await reg.listForUser(user.id, false)).find((r) => r.conversation_id === c);
+    expect(recent?.done).toBe(true);
+  });
+
   it("pings keep a quiet run alive; one silent past the stall limit is ended, said so, and the conversation is free", async () => {
     setStallSeconds(0.3);
     let stopPinging = false;

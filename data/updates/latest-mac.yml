@@ -1,11 +1,11 @@
-version: 1.0.196
+version: 1.0.197
 files:
-  - url: Memento-1.0.196-mac-arm64.zip
-    sha512: y5zzaKIhgnHbiZJTqX9Hl7hw2dWqnLhWT1+6i+/giw4k2TFoF3ekq0rwxFWQPnL4GQMQoIuA3qEQuw0cWp5FjA==
-    size: 219536132
-  - url: Memento-1.0.196-mac-arm64.dmg
-    sha512: ViwgA/uW2BrRNgss81uyn1r0paOR0jTVS5zFzRwWES5rl1pGklOm27L0o+J8SJbKCf0GsHfxYTv3dR8Y+HXEFA==
-    size: 217747288
-path: Memento-1.0.196-mac-arm64.zip
-sha512: y5zzaKIhgnHbiZJTqX9Hl7hw2dWqnLhWT1+6i+/giw4k2TFoF3ekq0rwxFWQPnL4GQMQoIuA3qEQuw0cWp5FjA==
-releaseDate: '2026-12-09T07:30:27.666Z'
+  - url: Memento-1.0.197-mac-arm64.zip
+    sha512: ZXiJdfY+dGJbamfdLdid0cmfCfdLHmW5r54Y2ac1v+OXEiB+NlVLhkYM9Cc7CwWs0tNCWhN98ncABsKLTDfbwg==
+    size: 219539201
+  - url: Memento-1.0.197-mac-arm64.dmg
+    sha512: Ny48OwHkDpOLO6wG+e1u7pIu8sX0YOngLu3tmxTuAVoxPIBOQIkf/EU0NpolQjaLZfmc2eg+iA26S7Aws/FifQ==
+    size: 217762477
+path: Memento-1.0.197-mac-arm64.zip
+sha512: ZXiJdfY+dGJbamfdLdid0cmfCfdLHmW5r54Y2ac1v+OXEiB+NlVLhkYM9Cc7CwWs0tNCWhN98ncABsKLTDfbwg==
+releaseDate: '2026-12-09T09:02:59.056Z'

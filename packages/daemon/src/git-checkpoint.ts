@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, readFile, rm, stat } from "node:fs/promises";
+import { copyFile, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, normalize, resolve, sep } from "node:path";
 
@@ -174,7 +174,16 @@ async function captureSnapshotRef(
   try {
     const realIndex = join(gitDir, "index");
     if (existsSync(realIndex)) {
+      const realStat = await stat(realIndex).catch(() => null);
       await copyFile(realIndex, tmpIndex).catch(() => {});
+      // Copying .git/index bumps tmpIndex's mtime to "now", which defeats Git's racy-git check
+      // when a tracked file is edited to the exact same byte length within the same timestamp tick
+      // as the previous index write. Rewind tmpIndex's mtime slightly before realIndex so Git
+      // hashes recently-touched entries while still skipping older untouched files.
+      if (realStat) {
+        const safeSec = Math.max(0, Math.floor(realStat.mtimeMs / 1000) - 1);
+        await utimes(tmpIndex, safeSec, safeSec).catch(() => {});
+      }
     }
     const idxEnv: NodeJS.ProcessEnv = {
       ...(env ?? process.env),

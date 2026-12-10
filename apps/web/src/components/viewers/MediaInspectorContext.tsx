@@ -30,7 +30,7 @@ export interface MediaInspectorActions {
   nextMedia: () => void;
   prevMedia: () => void;
   registerMedia: (item: { url: string; title?: string; type?: MediaType; localPath?: string | null; id?: string; content?: string | null }) => void;
-  syncTurnsMedia: (turns: Array<{ content?: string | null; role?: string | null; toolCalls?: unknown[]; thinking?: string | null }>) => void;
+  syncTurnsMedia: (turns: Array<{ content?: string | null; role?: string | null; toolCalls?: unknown[]; thinking?: string | null; attachments?: Array<{ id?: string; name?: string; url?: string; kind?: string }> }>) => void;
   refreshActiveMedia: () => void;
 }
 
@@ -183,7 +183,16 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
         setIsOpen(true);
         return [...prev]; // 产生新引用并触发重新渲染
       }
-      const type = detectMediaType(url);
+      const typeFromUrl = detectMediaType(url);
+      const typeFromTitle = typeFromUrl !== "unknown" ? typeFromUrl : detectMediaType(title);
+      // Uploaded user text/code attachments (/api/media/file/...) open in the plain-text viewer even when their
+      // extension (.json/.ts/.py) is intentionally excluded from automatic task-step workbench scanning.
+      const type: MediaType =
+        typeFromTitle !== "unknown"
+          ? typeFromTitle
+          : url.includes("/api/media/file/")
+            ? "document"
+            : "unknown";
       const newItem: MediaItem = {
         id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         url,
@@ -250,7 +259,7 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
     });
   }, []);
 
-  const syncTurnsMedia = useCallback((turns: Array<{ content?: string | null; role?: string | null; toolCalls?: unknown[]; thinking?: string | null }>) => {
+  const syncTurnsMedia = useCallback((turns: Array<{ content?: string | null; role?: string | null; toolCalls?: unknown[]; thinking?: string | null; attachments?: Array<{ id?: string; name?: string; url?: string; kind?: string }> }>) => {
     const discovered: MediaItem[] = [];
     const seen = new Set<string>();
 
@@ -295,6 +304,35 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
     };
 
     for (const turn of turns) {
+      if (Array.isArray(turn.attachments)) {
+        for (const att of turn.attachments) {
+          if (!att?.url) continue;
+          const key = safeDecodePath(att.url);
+          if (seen.has(key)) continue;
+          const detected = detectMediaType(att.name || att.url);
+          const mappedType: MediaType =
+            detected !== "unknown"
+              ? detected
+              : att.kind === "audio"
+                ? "audio"
+                : att.kind === "video"
+                  ? "video"
+                  : att.kind === "image"
+                    ? "image"
+                    : att.kind === "document" || att.kind === "text"
+                      ? "document"
+                      : "unknown";
+          if (mappedType === "unknown") continue;
+          seen.add(key);
+          discovered.push({
+            id: `media-att-${att.id || key}`,
+            url: att.url,
+            title: att.name || safeDecodePath(getFilenameFromUrl(att.url)),
+            type: mappedType,
+            localPath: null,
+          });
+        }
+      }
       scanDeep(turn.content);
       scanDeep(turn.thinking);
       if (turn.toolCalls) {

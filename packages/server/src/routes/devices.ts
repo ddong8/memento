@@ -32,6 +32,7 @@ import {
 import { HttpError, parseJsonObject, pathUuid, queryOptionalInt, queryRequiredString, requiredHeader } from "../http";
 import { pgToIso } from "../pytime";
 import { loadChatImage, storageKey as chatImageStorageKey } from "../services/chat-images";
+import { chatAttachmentRefKey, loadChatAttachment } from "../services/chat-attachments";
 import { cluster, PREFIX } from "../services/cluster";
 import { ackCommand as redisAckCmd, pendingCommands as redisPendingCmds, pushCommand as redisPushCmd, type DeviceCommand } from "../services/device-commands";
 import {
@@ -356,7 +357,14 @@ const MAX_DISK_CACHE_BYTES = Number(process.env.MEMENTO_MEDIA_CACHE_MAX_BYTES ||
 const MAX_CONCURRENT_PREFETCH = 2;
 const prefetchReserved = new Map<string, number>();
 
-const SERVER_FILE_ROOTS = ["/data2/memento/images", "/tmp/memento_images", join(tmpdir(), "memento_images")];
+const SERVER_FILE_ROOTS = [
+  "/data2/memento/images",
+  "/tmp/memento_images",
+  join(tmpdir(), "memento_images"),
+  "/data2/memento/attachments",
+  "/tmp/memento_attachments",
+  join(tmpdir(), "memento_attachments"),
+];
 
 function rememberKnownCache(userScope: string, devScope: string, cleanPath: string, totalSize: number, cachedPath: string): void {
   const key = `${userScope}\0${devScope}\0${cleanPath}`;
@@ -1013,7 +1021,8 @@ deviceRoutes.get("/:device_id/files/locate", async (c) => {
   if (
     (await serverFile(cleanPath)) ||
     lookupKnownCache(userScope, devScope, cleanPath) !== null ||
-    (chatImageStorageKey(user.id, cleanPath) && (await loadChatImage(c.var.deps.settings, user.id, cleanPath)))
+    (chatImageStorageKey(user.id, cleanPath) && (await loadChatImage(c.var.deps.settings, user.id, cleanPath))) ||
+    (chatAttachmentRefKey(user.id, cleanPath) && (await loadChatAttachment(c.var.deps.settings, user.id, cleanPath)))
   ) {
     return c.json({ local: true });
   }
@@ -1135,6 +1144,42 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
         "Content-Length": String(data.length),
         "Cache-Control": "private, max-age=86400",
         "Accept-Ranges": "none",
+      },
+    });
+  }
+
+  const keptAtt = await loadChatAttachment(settings, user.id, rawCleanPath);
+  if (keptAtt) {
+    const data = keptAtt.data;
+    const rangeHdr = c.req.header("range");
+    const baseHeaders: Record<string, string> = {
+      "Content-Type": keptAtt.contentType,
+      "Cache-Control": "private, max-age=86400",
+      "Accept-Ranges": "bytes",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox",
+    };
+    const rangeMatch = rangeHdr && /^bytes=(\d*)-(\d*)$/i.exec(rangeHdr.trim());
+    if (rangeMatch && data.length > 0) {
+      const start = rangeMatch[1] ? Number(rangeMatch[1]) : Math.max(0, data.length - Number(rangeMatch[2] || 0));
+      const end = rangeMatch[2] ? Math.min(data.length - 1, Number(rangeMatch[2])) : data.length - 1;
+      if (start >= 0 && start <= end && start < data.length) {
+        const slice = data.subarray(start, end + 1);
+        return new Response(c.req.method === "HEAD" ? null : new Uint8Array(slice), {
+          status: 206,
+          headers: {
+            ...baseHeaders,
+            "Content-Range": `bytes ${start}-${end}/${data.length}`,
+            "Content-Length": String(slice.length),
+          },
+        });
+      }
+    }
+    return new Response(c.req.method === "HEAD" ? null : new Uint8Array(data), {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        "Content-Length": String(data.length),
       },
     });
   }

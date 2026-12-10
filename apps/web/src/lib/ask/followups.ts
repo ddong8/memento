@@ -1,4 +1,4 @@
-import { stripHallucinatedSystemMessages, type Turn } from "./turns";
+import { stripHallucinatedSystemMessages, type ChatAttachment, type Turn } from "./turns";
 
 /**
  * A message the user sent while a reply was still running. "sent": the running agent took it and reads it
@@ -12,6 +12,8 @@ export interface FollowUp {
   at: number;
   /** Pasted with it: never steered (the agents take text mid-run), so it waits for the next message. */
   images?: string[];
+  /** Uploaded files attached to it: queued for the next message once this reply ends. */
+  attachments?: ChatAttachment[];
   status: "sending" | "sent" | "queued";
   /**
    * The server keeps it (POST …/followups, or the device reported it late / unsupported): it comes back
@@ -52,7 +54,10 @@ export function steerableTaskId(turns: readonly Turn[]): string | null {
  * The next message once the reply ended: what this page still holds itself (queued, not kept by the
  * server) and what the server kept, in the order typed, one block each; the same text only once.
  */
-export function nextMessage(local: readonly FollowUp[], held: readonly HeldFollowUp[]): { text: string; images: string[] } {
+export function nextMessage(
+  local: readonly FollowUp[],
+  held: readonly HeldFollowUp[],
+): { text: string; images: string[]; attachments?: ChatAttachment[] } {
   const own = local.filter((f) => f.status === "queued" && !f.held);
   const items = [
     ...own.map((f) => ({ text: f.text.trim(), at: f.at })),
@@ -65,7 +70,12 @@ export function nextMessage(local: readonly FollowUp[], held: readonly HeldFollo
     seen.add(text);
     texts.push(text);
   }
-  return { text: texts.join("\n\n"), images: own.flatMap((f) => f.images ?? []) };
+  const attachments = own.flatMap((f) => f.attachments ?? []);
+  return {
+    text: texts.join("\n\n"),
+    images: own.flatMap((f) => f.images ?? []),
+    ...(attachments.length > 0 ? { attachments } : {}),
+  };
 }
 
 /**

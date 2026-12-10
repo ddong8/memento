@@ -20,6 +20,7 @@ function cloneTurn(turn: Turn): Turn {
   return {
     ...turn,
     ...(turn.images ? { images: [...turn.images] } : {}),
+    ...(turn.attachments ? { attachments: turn.attachments.map((a) => ({ ...a })) } : {}),
     ...(turn.sources ? { sources: [...turn.sources] } : {}),
     ...(turn.toolCalls
       ? {

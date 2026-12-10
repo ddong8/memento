@@ -25,6 +25,7 @@ import { pgToIso, pyDateFromIso } from "../pytime";
 import { lookupGeoIp } from "../services/geoip";
 import { canViewDocument } from "../services/permissions";
 import { signMediaUrl, signVideoLinksInText } from "../services/storage";
+import { signTurnAttachments } from "../services/chat-attachments";
 import { machineFilter, userMachineIds } from "../services/visibility";
 import { getDailyData } from "./daily";
 import { getProjectConversationsData } from "./projects";
@@ -448,6 +449,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
             role: t.role || "user",
             content: signVideoLinksInText(String(t.content ?? ""), settings.secretKey),
             images: (Array.isArray(t.images) ? t.images : []).map((i) => signMediaUrl(String(i), settings.secretKey)),
+            ...(Array.isArray(t.attachments) && t.attachments.length ? { attachments: signTurnAttachments(t.attachments, settings.secretKey) } : {}),
             thinking: t.thinking ?? null,
             toolCalls: Array.isArray(t.toolCalls) ? t.toolCalls : [],
             sources: Array.isArray(t.sources) ? t.sources : [],

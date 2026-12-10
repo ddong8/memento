@@ -69,7 +69,14 @@ export const AskTurnRow = memo(function AskTurnRow({
       )}
       <div className="flex-1 min-w-0">
         {turn.role === "user" ? (
-          <UserBubble index={index} content={turn.content} images={turn.images} createdAt={turn.created_at} origin={turn.origin} />
+          <UserBubble
+            index={index}
+            content={turn.content}
+            images={turn.images}
+            attachments={turn.attachments}
+            createdAt={turn.created_at}
+            origin={turn.origin}
+          />
         ) : (
           <AssistantBubble
             index={index}

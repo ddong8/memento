@@ -56,6 +56,20 @@ function OfficeInline({ url, ext, fullscreen = false, onOpenNative }: { url: str
   );
 }
 
+const PLAIN_TEXT_EXTS = new Set([
+  "txt", "log", "json", "jsonl", "yaml", "yml", "xml", "toml", "ini", "conf", "env",
+  "sql", "css", "scss", "html", "htm", "js", "mjs", "cjs", "jsx", "ts", "mts", "tsx",
+  "py", "rb", "go", "rs", "java", "kt", "swift", "c", "cpp", "h", "hpp", "cs", "php", "sh", "bash", "zsh", "ps1",
+]);
+
+function isPlainTextPreviewExt(ext: string): boolean {
+  return PLAIN_TEXT_EXTS.has(ext);
+}
+
+function isTextFetchExt(ext: string): boolean {
+  return ext === "csv" || ext === "tsv" || isPlainTextPreviewExt(ext);
+}
+
 export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const resolved = resolveMediaUrl(item.url);
   const displayTitle = item.title || resolved.filename || "办公文档";
@@ -67,8 +81,8 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const officeOnline = /^https?:\/\//.test(item.url) && !isOwnUrl(item.url);
 
   const [textData, setTextData] = useState<string | null>(null);
-  const [, setLoading] = useState<boolean>(["csv", "tsv", "txt", "log"].includes(ext));
-  const [, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(isTextFetchExt(ext));
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState<string>("");
   const [copied, setCopied] = useState<boolean>(false);
   const [viewEngine, setViewEngine] = useState<"embed" | "office" | "meta">("embed");
@@ -101,7 +115,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   }, [isDocFullscreen]);
 
   useEffect(() => {
-    if (!["csv", "tsv", "txt", "log"].includes(ext)) return;
+    if (!isTextFetchExt(ext)) return;
     let active = true;
     setLoading(true);
     setError(null);
@@ -368,7 +382,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
 
           <div className="flex items-center gap-1.5 shrink-0">
             {/* View Engine Toggle inside Fullscreen */}
-            {!["csv", "tsv", "txt", "log"].includes(ext) && (
+            {!isTextFetchExt(ext) && (
               <div className="flex items-center gap-0.5 bg-white/10 p-0.5 rounded-lg text-[11px]">
                 <button
                   type="button"
@@ -727,27 +741,56 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
     );
   }
 
-  // 3. TXT / LOG 文本视窗
-  if (["txt", "log"].includes(ext) && textData) {
+  // 3. 纯文本 / 日志 / 代码视窗（避免加载中或空文件跌入旧版二进制 Office 提示）
+  if (isPlainTextPreviewExt(ext)) {
     return (
       <div className="w-full flex flex-col gap-3">
         <div className="flex items-center justify-between px-3.5 py-2.5 bg-[var(--aurora-chip)]/60 rounded-xl border border-[var(--aurora-border)] text-xs">
-          <div className="flex items-center gap-2">
-            <Icon name="book" size={15} />
-            <span className="font-semibold text-[var(--aurora-fg1)]">日志与纯文本</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <Icon name="code" size={15} />
+            <span className="font-semibold text-[var(--aurora-fg1)] truncate">{displayTitle}</span>
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] uppercase shrink-0">
+              {ext}
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={handleCopyPath}
-            className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium"
-          >
-            <FiCopy className="w-3 h-3" />
-            <span>复制内容</span>
-          </button>
+          {textData !== null && (
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(textData).then(() => {
+                  showInAppToast("已复制", "文本内容已复制到剪贴板");
+                }).catch(() => {});
+              }}
+              className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer"
+              style={{ border: "none", background: "transparent" }}
+            >
+              <FiCopy className="w-3 h-3" />
+              <span>复制内容</span>
+            </button>
+          )}
         </div>
-        <pre className="w-full max-h-[500px] overflow-auto p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] font-mono text-xs leading-relaxed select-text whitespace-pre-wrap">
-          {textData}
-        </pre>
+        {loading ? (
+          <div className="w-full p-6 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] text-xs text-center">
+            正在加载文件内容…
+          </div>
+        ) : error ? (
+          <div className="w-full p-5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] text-xs flex flex-col items-center gap-2">
+            <span className="text-[var(--aurora-fg1)] font-medium">无法预览文本内容：{error}</span>
+            {resolved.downloadUrl && (
+              <a
+                href={resolved.downloadUrl}
+                download={displayTitle}
+                className="px-3 py-1.5 rounded-lg bg-[var(--aurora-accent)] text-white text-[11px] font-medium"
+              >
+                下载原件
+              </a>
+            )}
+          </div>
+        ) : (
+          <pre className="w-full max-h-[540px] overflow-auto p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] font-mono text-xs leading-relaxed select-text whitespace-pre-wrap break-words">
+            {textData || "（空文件）"}
+          </pre>
+        )}
       </div>
     );
   }

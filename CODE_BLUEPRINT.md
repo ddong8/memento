@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fe20e672` · Updated: `2026-12-10`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7e082e4a` · Updated: `2026-12-09`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,26 +13,26 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 402 个接口 · 39 个前端页面 · 42 个数据模型 · 95 个服务模块 · 294 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 404 个接口 · 39 个前端页面 · 42 个数据模型 · 96 个服务模块 · 297 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `fe20e672` (2026-12-10): fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 122（✅ 122 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-REMOTE-EXEC-SWITCH`, `R-HANDOVER-ADOPTED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `4f132284` (2026-12-10): fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-MEMORY-NO-STALE-FACT`, `R-SELF-EVOLVE`, `R-REMOTE-EXEC-SWITCH`, `R-HANDOVER-ADOPTED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
 | 1. Project Overview & Tech Stack | L37-L43 |
 | 2. High-Level Architecture Topology | L45-L76 |
 | 3. Subsystem Breakdown & Responsibilities | L78-L90 |
-| 4. Key Entry Points & API Endpoints | L92-L481 |
-| 5. Core Domain Services & Background Schedules | L483-L583 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L585-L622 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L624-L666 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L668-L714 |
-| 8. Development & Verification Commands | L716-L733 |
-| 9. Recent Architectural Evolutions | L735-L742 |
-| 10. Key Environment Variables & Configuration | L744-L756 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L758-L766 |
+| 4. Key Entry Points & API Endpoints | L92-L483 |
+| 5. Core Domain Services & Background Schedules | L485-L586 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L588-L625 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L627-L669 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L671-L717 |
+| 8. Development & Verification Commands | L719-L736 |
+| 9. Recent Architectural Evolutions | L738-L745 |
+| 10. Key Environment Variables & Configuration | L747-L759 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L761-L770 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -297,6 +297,8 @@ flowchart TD
 
 - `GET /api/media/image/*`
 - `GET /api/media/video/*`
+- `POST /api/media/upload`
+- `GET /api/media/file/*`
 
 #### `/api/memory` (memory.ts)
 
@@ -499,6 +501,7 @@ flowchart TD
 | `ask-stream` | [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) | Direct agent SSE streaming (with 20ms chunk coalescing, session reconciliation & handover resume) |
 | `blueprint-pick` | [`packages/server/src/services/blueprint-pick.ts`](packages/server/src/services/blueprint-pick.ts) | Which of several devices' copies of a project's code blueprint describes the newest code |
 | `business-blueprint` | [`packages/server/src/services/business-blueprint.ts`](packages/server/src/services/business-blueprint.ts) | BUSINESS_BLUEPRINT.md parser, rule coverage, resolution & generation dispatch (server/server/services/business |
+| `chat-attachments` | [`packages/server/src/services/chat-attachments.ts`](packages/server/src/services/chat-attachments.ts) | General chat attachments (audio, video, documents, text/code, archives, images) stored under |
 | `chat-images` | [`packages/server/src/services/chat-images.ts`](packages/server/src/services/chat-images.ts) | Chat images persisted in object storage under /tmp/memento_images/<conv>/<name> (server/server/services/chat_i |
 | `claude-session` | [`packages/server/src/services/claude-session.ts`](packages/server/src/services/claude-session.ts) | Claude Code session context & resume-cost metadata (server/server/services/claude_session.py). |
 | `cluster` | [`packages/server/src/services/cluster.ts`](packages/server/src/services/cluster.ts) | Cross-replica coordination over Redis, wire-compatible with server/server/services/cluster.py. |
@@ -691,9 +694,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 93 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-config-summary-bar.test.tsx`, `ask-environment-toolbelt.test.tsx` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 93 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 78 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 94 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 94 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 79 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 12 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 8 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts`, `session.test.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 4 | `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts`, `tools-and-compat.test.ts` |
@@ -734,12 +737,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `4f132284` (2026-12-10): fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30）
 - `fe20e672` (2026-12-10): fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26）
 - `97e77bb9` (2026-12-09): chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29）
 - `7d8a1bd4` (2026-12-08): fix(蓝图): 技术栈里的 GitOps 工具按清单识别，不再一律写成 Fleet
 - `6c6e2a8d` (2026-12-08): test(复盘): 设备踩坑清除用例每次读之前清掉进程内缓存
 - `9fde3e74` (2026-12-08): fix(复盘): 设备踩坑被之后同一台设备上的会话证明已不成立时，不再注入
-- `878bda11` (2026-12-08): fix(技能注入): 同一技能的旧版副本不再被当成用户改过而永远留着
 
 ## 10. Key Environment Variables & Configuration
 
@@ -757,11 +760,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 122（✅ 122 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `4f132284` fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30） → `R-MEMORY-NO-STALE-FACT`, `R-SELF-EVOLVE`
 - `fe20e672` fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26） → `R-REMOTE-EXEC-SWITCH`, `R-HANDOVER-ADOPTED`
 - `97e77bb9` chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 

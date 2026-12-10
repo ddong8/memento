@@ -514,11 +514,13 @@ export interface GuardOverview {
   }[];
 }
 
+import type { ChatAttachment } from "@/lib/ask/turns";
+
 /** GET /api/ask/conversations/{id}/run: `ok` false when the server couldn't be asked (no network yet,
  * its trouble), `run` null when it holds none (404). */
 export interface AskRunStatus {
   ok: boolean;
-  run: (AskRunSummary & { images?: string[] }) | null;
+  run: (AskRunSummary & { images?: string[]; attachments?: ChatAttachment[] }) | null;
 }
 
 export interface QuotaModelItem {
@@ -783,7 +785,7 @@ export interface AskConversationDetail {
     compact_recommended?: boolean;
   };
   config?: ConversationConfig;
-  active_run?: (AskRunSummary & { images?: string[] }) | null;
+  active_run?: (AskRunSummary & { images?: string[]; attachments?: ChatAttachment[] }) | null;
   created_at: string | null;
   updated_at: string | null;
   _etag?: string;
@@ -793,6 +795,7 @@ export interface AskRunSummary {
   conversation_id: string;
   title: string;
   question: string;
+  attachments?: ChatAttachment[];
   execution_mode?: string | null;
   model?: string | null;
   device_name?: string | null;

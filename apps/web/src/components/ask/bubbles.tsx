@@ -11,16 +11,27 @@ import {
 } from "@/lib/ask/followups";
 import { memo,useEffect,useMemo,useRef,useState } from "react";
 import { useI18n } from "@/lib/i18n";
-import { Icon } from "@/components/aurora/Icon";
+import { Icon, type IconName } from "@/components/aurora/Icon";
 import { Glass } from "@/components/aurora/primitives";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { ExecutionTabs } from "@/components/ExecutionCard";
-import { Source,Turn,formatTurnDuration,formatTurnTimestamp,originLabel,parseTurnContent } from "@/lib/ask/turns";
+import {
+  type ChatAttachment,
+  type ChatAttachmentKind,
+  Source,
+  Turn,
+  formatAttachmentSize,
+  formatTurnDuration,
+  formatTurnTimestamp,
+  originLabel,
+  parseTurnContent,
+} from "@/lib/ask/turns";
 import { ImageViewerModal } from "@/components/viewers/ImageViewerModal";
 import { FiZoomIn } from "react-icons/fi";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
-import { api } from "@/lib/api-client";
-import { useMediaInspectorOpen } from "@/components/viewers/MediaInspectorContext";
+import { api, getApiBase } from "@/lib/api-client";
+import { useMediaInspector, useMediaInspectorOpen } from "@/components/viewers/MediaInspectorContext";
+import { detectMediaType } from "@/components/viewers/media-utils";
 
 /** Isolated live elapsed timer so ticking while thinking never re-renders the Markdown body. */
 function ThinkingDurationMeta({ isLive, charCount }: { isLive?: boolean; charCount: number }) {
@@ -174,9 +185,46 @@ export interface UserBubbleProps {
   index: number;
   content: string;
   images?: string[];
+  attachments?: ChatAttachment[];
   createdAt?: string;
   /** Asked in the tool's own app, not in Memento (Turn.origin) */
   origin?: string;
+}
+
+function userAttachmentStyle(kind: ChatAttachmentKind): { icon: IconName; label: string; fg: string; bg: string } {
+  switch (kind) {
+    case "audio":
+      return { icon: "music", label: "音频", fg: "#059669", bg: "rgba(5, 150, 105, 0.14)" };
+    case "video":
+      return { icon: "film", label: "视频", fg: "#0284C7", bg: "rgba(2, 132, 199, 0.14)" };
+    case "document":
+      return { icon: "file_text", label: "文档", fg: "#DC2626", bg: "rgba(220, 38, 38, 0.12)" };
+    case "text":
+      return { icon: "code", label: "文本", fg: "#4F46E5", bg: "rgba(79, 70, 229, 0.13)" };
+    case "archive":
+      return { icon: "box", label: "压缩包", fg: "#D97706", bg: "rgba(217, 119, 6, 0.13)" };
+    case "image":
+      return { icon: "image", label: "图片", fg: "#7C3AED", bg: "rgba(124, 58, 237, 0.13)" };
+    default:
+      return { icon: "paperclip", label: "附件", fg: "var(--aurora-accent)", bg: "var(--aurora-accent-soft)" };
+  }
+}
+
+function resolveAttachmentHref(rawUrl: string): string {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/api/")) {
+    const base = getApiBase().replace(/\/+$/, "");
+    return base ? `${base}${trimmed}` : trimmed;
+  }
+  return trimmed;
+}
+
+function downloadAttachmentHref(att: ChatAttachment): string {
+  const base = resolveAttachmentHref(att.url);
+  if (!base) return "";
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}download=1&name=${encodeURIComponent(att.name || "attachment")}`;
 }
 
 /** Said in the tool's own app: it reached this conversation from the session, not from Memento */
@@ -199,7 +247,8 @@ export function cleanUserMessage(raw: string): string {
   return raw
     .replace(/^【用户上传了图片[\s\S]*?提示:[^\n]*\n*/g, "")
     .replace(/【用户上传了图片[\s\S]*?】/g, "")
-    .replace(/^【用户附加文件:[\s\S]*?```[\s\S]*?```\n*/g, "")
+    .replace(/^【用户上传了附件[\s\S]*?提示:[^\n]*(?:\n注意:[^\n]*(?:\n```[\s\S]*?```)?)?\n*/g, "")
+    .replace(/^【用户附加文件(?:\s*#\d+)?:[\s\S]*?(?:```[\s\S]*?```|说明:[^\n]*)\n*/g, "")
     .replace(/(?:^|\n)[ \t]*(?:(?:user|model)[ \t]*\n)?[ \t]*(?:(?:user|model)[ \t]+)?The following is a <SYSTEM_MESSAGE> not actually sent by the user\.[^\n]*\n*/g, "\n")
     .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/g, "")
     .trim();
@@ -216,18 +265,26 @@ function areUserPropsEqual(prev: UserBubbleProps, next: UserBubbleProps) {
   for (let i = 0; i < prevImgs.length; i++) {
     if (prevImgs[i] !== nextImgs[i]) return false;
   }
+  const prevAtts = prev.attachments || [];
+  const nextAtts = next.attachments || [];
+  if (prevAtts.length !== nextAtts.length) return false;
+  for (let i = 0; i < prevAtts.length; i++) {
+    if (prevAtts[i].id !== nextAtts[i].id || prevAtts[i].url !== nextAtts[i].url) return false;
+  }
   return true;
 }
 
 export const UserBubble = memo(function UserBubble({
   content,
   images,
+  attachments,
   createdAt,
   origin,
 }: UserBubbleProps) {
   const displayContent = useMemo(() => cleanUserMessage(content), [content]);
   const [copied, setCopied] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const inspector = useMediaInspector();
   const timeInfo = formatTurnTimestamp(createdAt) || (displayContent ? { short: "刚刚", full: "提问时间已记录" } : null);
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -315,6 +372,149 @@ export const UserBubble = memo(function UserBubble({
                 onClose={() => setLightboxIndex(null)}
               />
             )}
+          </div>
+        )}
+        {attachments && attachments.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              marginBottom: displayContent ? 4 : 0,
+              maxWidth: "100%",
+            }}
+          >
+            {attachments.map((att, idx) => {
+              const vis = userAttachmentStyle(att.kind);
+              const sizeStr = formatAttachmentSize(att.size);
+              const href = resolveAttachmentHref(att.url);
+              const dlHref = downloadAttachmentHref(att);
+              const ext = (att.name || "").split(".").pop()?.toUpperCase() || "";
+              const mediaType = detectMediaType(att.name || att.url);
+              const canInspect = Boolean(inspector && (mediaType !== "unknown" || att.kind === "audio" || att.kind === "video" || att.kind === "document" || att.kind === "text"));
+
+              return (
+                <div
+                  key={att.id || `${att.url}_${idx}`}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                    padding: "7px 10px",
+                    borderRadius: 10,
+                    background: "var(--aurora-surface-solid)",
+                    border: "1px solid var(--aurora-border)",
+                    maxWidth: "100%",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                    <div
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 8,
+                        background: vis.bg,
+                        color: vis.fg,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Icon name={vis.icon} size={15} />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (canInspect && inspector) {
+                          inspector.openMediaByUrl(att.url, att.name);
+                        } else if (dlHref) {
+                          window.open(dlHref, "_blank", "noopener,noreferrer");
+                        }
+                      }}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        textAlign: "left",
+                        border: "none",
+                        background: "transparent",
+                        padding: 0,
+                        cursor: "pointer",
+                      }}
+                      title={canInspect ? `点击在工作台预览 ${att.name}` : `点击下载 ${att.name}`}
+                    >
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          color: "var(--aurora-fg1)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          lineHeight: 1.35,
+                        }}
+                      >
+                        {att.name}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "var(--aurora-fg3)",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          lineHeight: 1.3,
+                        }}
+                      >
+                        <span>{vis.label}{ext && ext.length <= 6 ? ` · ${ext}` : ""}</span>
+                        {sizeStr && <span>· {sizeStr}</span>}
+                      </div>
+                    </button>
+                    {canInspect && inspector && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          inspector.openMediaByUrl(att.url, att.name);
+                        }}
+                        title="在工作台预览"
+                        className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+                        style={{ border: "none", background: "transparent" }}
+                      >
+                        <Icon name="eye" size={14} />
+                      </button>
+                    )}
+                    {dlHref && (
+                      <a
+                        href={dlHref}
+                        download={att.name}
+                        onClick={(e) => e.stopPropagation()}
+                        title="下载原件"
+                        className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0"
+                      >
+                        <Icon name="download" size={14} />
+                      </a>
+                    )}
+                  </div>
+                  {att.kind === "audio" && href && (
+                    <audio
+                      controls
+                      preload="metadata"
+                      src={href}
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        width: "100%",
+                        maxWidth: "100%",
+                        height: 32,
+                        display: "block",
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
         {displayContent && (

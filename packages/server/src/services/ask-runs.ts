@@ -17,6 +17,7 @@ import { DETACH_DEVICE_TASK } from "./detach";
 import { notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
 import { publishEvent } from "./sse";
 import { signMediaUrl } from "./storage";
+import { signTurnAttachments, type ChatAttachment } from "./chat-attachments";
 import { wsManager } from "./ws-manager";
 
 export class RunConflict extends Error {
@@ -81,6 +82,7 @@ export interface RunSummary {
   title: string;
   question: string;
   images: string[];
+  attachments?: ChatAttachment[];
   execution_mode: string | null;
   model: string | null;
   device_name: string | null;
@@ -156,6 +158,7 @@ export class AskRun {
   readonly model: string | null;
   readonly deviceName: string | null;
   readonly images: string[];
+  readonly attachments: ChatAttachment[];
   readonly startedAt: number;
   finishedAt: number | null = null;
   lastActiveAt: number;
@@ -195,6 +198,7 @@ export class AskRun {
       model?: string | null;
       deviceName?: string | null;
       images?: string[];
+      attachments?: ChatAttachment[];
       startedAt?: number;
       stepCount?: number;
       currentStep?: string;
@@ -214,6 +218,7 @@ export class AskRun {
     this.model = opts.model ?? null;
     this.deviceName = opts.deviceName ?? null;
     this.images = opts.images ?? [];
+    this.attachments = opts.attachments ?? [];
     this.startedAt = typeof opts.startedAt === "number" && Number.isFinite(opts.startedAt) && opts.startedAt > 0 ? opts.startedAt : nowSec();
     this.lastActiveAt = nowSec();
     if (typeof opts.stepCount === "number" && opts.stepCount > 0) this.stepCount = opts.stepCount;
@@ -254,6 +259,7 @@ export class AskRun {
       // Signed: the page shows them with <img>, which can't send the login header — a run opened while it went on
       // (the phone, a reconnect) showed the pasted image broken (storage_service.sign_media_url, 2026-12-04)
       images: this.images.map((i) => signMediaUrl(i, this.deps.settings.secretKey)),
+      ...(this.attachments.length ? { attachments: signTurnAttachments(this.attachments, this.deps.settings.secretKey) } : {}),
       execution_mode: this.executionMode,
       model: this.model,
       device_name: this.deviceName,
@@ -969,6 +975,7 @@ export class AskRunRegistry {
       deviceName?: string | null;
       title?: string | null;
       images?: string[];
+      attachments?: ChatAttachment[];
       resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
     } = {},
   ): Promise<AskRun> {
@@ -1003,6 +1010,7 @@ export class AskRunRegistry {
       model: opts.model,
       deviceName: opts.deviceName,
       images: opts.images,
+      attachments: opts.attachments,
       resume: opts.resume,
     });
     // One run per conversation across replicas: the claim is taken atomically, the check above isn't
@@ -1255,6 +1263,7 @@ export class AskRunRegistry {
           model: run.model,
           device_name: run.deviceName,
           images: run.images,
+          ...(run.attachments.length ? { attachments: run.attachments } : {}),
           started_at: run.startedAt,
           step_count: run.currentStepCount,
           current_step: run.currentStep,
@@ -1325,6 +1334,7 @@ export class AskRunRegistry {
         model?: string | null;
         device_name?: string | null;
         images?: string[];
+        attachments?: ChatAttachment[];
         started_at?: number;
         step_count?: number;
         current_step?: string;
@@ -1373,6 +1383,7 @@ export class AskRunRegistry {
         model: h.model ?? prevSummary?.model,
         deviceName: h.device_name ?? prevSummary?.device_name,
         images: h.images,
+        attachments: h.attachments,
         startedAt: h.started_at ?? prevSummary?.started_at,
         stepCount: h.step_count ?? prevSummary?.step_count,
         currentStep: h.current_step ?? prevSummary?.current_step,

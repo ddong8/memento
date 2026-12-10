@@ -31,6 +31,9 @@ export function buildConversationMarkdown(turns: readonly Turn[], opts: ExportMa
       if (t.images && t.images.length > 0) {
         lines.push(`\n*(包含 ${t.images.length} 张图片附件)*`);
       }
+      if (t.attachments && t.attachments.length > 0) {
+        lines.push(`\n*(包含 ${t.attachments.length} 个文件附件：${t.attachments.map((a) => a.name).join("、")})*`);
+      }
       lines.push("");
     } else {
       const modelLabel = t.model

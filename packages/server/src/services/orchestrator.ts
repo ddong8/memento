@@ -952,6 +952,7 @@ export async function* runAgentLoop(
     history?: HistoryTurn[];
     compactState?: CompactState | null;
     images?: string[];
+    attachmentContext?: string | null;
     model?: string | null;
     project?: string | null;
     conversationId?: string | null;
@@ -994,7 +995,9 @@ export async function* runAgentLoop(
   }
   const deviceSection = opts.enableDeviceTools === false ? "" : deviceContextSection({ chosen, previous: contCtx, cwd: opts.cwd ?? null });
   if (deviceSection) sysParts.push(deviceSection);
-  const questionText = opts.enableDeviceTools === false ? opts.question : followUpPrompt(opts.question, isCont, isAction, contCtx);
+  const rawQuestionText = opts.enableDeviceTools === false ? opts.question : followUpPrompt(opts.question, isCont, isAction, contCtx);
+  const attCtx = opts.attachmentContext?.trim() || "";
+  const questionText = attCtx ? `${attCtx}\n\n${rawQuestionText}` : rawQuestionText;
 
   const prep = await prepareAiHistory(settings, redis, opts.history ?? [], {
     user,

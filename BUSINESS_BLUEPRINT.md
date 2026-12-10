@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 122（✅ 122 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L930 |
-| 4. 状态归属 | L932-L982 |
-| 自动核对 (Auto Check) | L985-L1149 |
+| 3. 业务规则 | L130-L937 |
+| 4. 状态归属 | L939-L989 |
+| 自动核对 (Auto Check) | L992-L1157 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -756,6 +756,13 @@
 - 代码: `apps/web/src/hooks/ask/useAskAttachments.ts#handlePaste`, `apps/web/src/hooks/ask/useAskAttachments.ts#useAskAttachments`
 - 要求: `!existingUrls.has(img.dataUrl)` @ `apps/web/src/hooks/ask/useAskAttachments.ts`
 
+### R-ASK-ANY-ATTACHMENT 提问输入框支持全类型附件（图片、声音/音频、视频、文档、代码、压缩包等）
+- 来源: 用户 2026-12-10「这里只能上传图片，其它类型的附件应该也支持吧，声音、文档等等其它类型」
+- 说明: AI 执事提问输入框支持点击选择、拖拽与粘贴任意常见文件（图片、音频、视频、PDF/Word/PPT/Excel 文档、文本与代码、压缩包等，单文件最大 50MB、单条最多 10 个），不再受 `accept="image/*"` 限制。图片沿用压缩与防重粘贴；非图片文件先校验非空/大小与魔数类型后经 `POST /api/media/upload` 存入用户隔离对象存储 `files/u/<userId>/...`，经 `GET /api/media/file/*` 按签名或鉴权提供 HTTP Range 206 音视频流式播放、HTML/SVG 沙箱防 XSS 与中文名下载；本地智能体模式通过 `prepareAgentAttachments` 与守护进程（`chat_attachments` 能力）自动落盘到设备 `/tmp/memento_attachments/<conv>/`（Windows 自动改写本机路径）并保留 `.ref` 工作台回退；AI 编排与 RAG 模式自动提取文本/代码与 OOXML（docx/pptx/xlsx）正文；用户气泡内嵌音频播放条并支持点击在工作台预览或下载原件，删对话时同步回收存储对象。
+- 代码: `packages/server/src/services/chat-attachments.ts#storeUploadedAttachment`, `packages/server/src/services/chat-attachments.ts#prepareAgentAttachments`, `packages/server/src/services/chat-attachments.ts#extractAttachmentContextForAi`, `packages/server/src/routes/media.ts`, `packages/daemon/src/task-runner.ts#resolveAttachmentBaseDir`, `packages/daemon/src/capabilities.ts#probeCapabilities`, `apps/web/src/hooks/ask/useAskAttachments.ts#useAskAttachments`, `apps/web/src/components/ask/AskComposer.tsx`, `apps/web/src/components/ask/bubbles.tsx#UserBubble`
+- 测试: `packages/server/test/chat-attachments.test.ts#supports multipart upload, HTTP 206 Range audio streaming, download headers & XSS sandboxing`, `packages/server/test/chat-attachments.test.ts#prepares agent attachments with .ref workbench fallback and extracts OOXML + text for AI mode`, `packages/daemon/test/chat-attachments.test.ts#downloads payload.attachments via fetchServerFile, writes safely to disk, and guards against path traversal`, `apps/web/test/ask-attachments.test.tsx#renders inline audio player and document cards inside UserBubble with Chinese download link`
+- 要求: `prepareAgentAttachments(` @ `packages/server/src/services/ask-stream.ts`; `chat_attachments` @ `packages/daemon/src/capabilities.ts`; `mediaRoutes.post("/upload"` @ `packages/server/src/routes/media.ts`
+
 ### R-MEDIA-VIEW 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物
 - 来源: CLAUDE.md（memento）「图片可点击放大；视频可预览、可全屏、播放后缓存；工作台能查看图片和 ppt/excel/word/md 等产物」
 - 说明: 视频整片缓冲完或看完后才存进本地缓存，开播时不另起整片下载（11-24 查实它和播放抢公网入口约 3.25 Mbps 的带宽，演播台必卡）。
@@ -986,7 +993,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 122（✅ 122 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1108,6 +1115,7 @@
 | `R-MAC-TRAY` | Mac 客户端支持最小化到托盘，关窗口不退出 | 1/1 | — | 2/2 | ✅ |
 | `R-THINKING-FULL` | 思考过程始终铺满显示，回答正文字号统一 | 3/3 | 2/2 | 2/2 | ✅ |
 | `R-PASTE-IMAGE-ONCE` | 粘贴图片不重复 | 2/2 | — | 1/1 | ✅ |
+| `R-ASK-ANY-ATTACHMENT` | 提问输入框支持全类型附件（图片、声音/音频、视频、文档、代码、压缩包等） | 9/9 | 4/4 | 3/3 | ✅ |
 | `R-MEDIA-VIEW` | 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物 | 7/7 | 6/6 | — | ✅ |
 | `R-LATEX-MATH` | 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码 | 6/6 | 5/5 | 3/3 | ✅ |
 | `R-LLM-IN-PROFILE` | 大模型配置放在个人设置里 | 2/2 | — | 1/1 | ✅ |

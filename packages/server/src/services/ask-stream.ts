@@ -23,6 +23,7 @@ import {
   storeImages,
 } from "./ask-store";
 import { prepareAgentImages } from "./chat-images";
+import { prepareAgentAttachments, type ChatAttachment } from "./chat-attachments";
 import { stripHallucinatedSystemMessages } from "./reply-sanitize";
 import { isDetached } from "./detach";
 import { deliverTask } from "./device-dispatch";
@@ -142,6 +143,16 @@ function stripImagesAndSystemPrompt(args: Record<string, unknown>): Record<strin
     if (k === "system_prompt_append") continue;
     if (k === "images") {
       if (Array.isArray(v)) out[k] = v.map((_, i) => `<image attachment ${i + 1}>`);
+      continue;
+    }
+    if (k === "attachments") {
+      if (Array.isArray(v)) {
+        out[k] = v.map((item) => {
+          if (!item || typeof item !== "object") return item;
+          const a = item as Record<string, unknown>;
+          return { id: a.id, name: a.name, disk_name: a.disk_name, mime: a.mime, size: a.size, kind: a.kind };
+        });
+      }
       continue;
     }
     out[k] = v;
@@ -285,6 +296,7 @@ export async function* directAgentStream(
     portableContext?: string | null;
     switchedFromMode?: string | null;
     images?: string[] | null;
+    attachments?: ChatAttachment[] | null;
     compactedFrom?: string | null;
     liveRules?: string[] | null;
     action?: "agent" | "shell";
@@ -317,6 +329,7 @@ export async function* directAgentStream(
   let summaryTextFinal = "";
   let assistantCreatedAtFinal = new Date().toISOString();
   let durationMsFinal = 0;
+  let persistedAttachments: ChatAttachment[] | null = opts.attachments?.length ? opts.attachments : null;
   let activeWorktree: { path?: string; branch?: string; repo?: string } | null =
     opts.worktreePath || opts.worktreeBranch
       ? { ...(opts.worktreePath ? { path: opts.worktreePath } : {}), ...(opts.worktreeBranch ? { branch: opts.worktreeBranch } : {}) }
@@ -539,6 +552,7 @@ export async function* directAgentStream(
       thinking: persistedThinking,
       toolCalls: [savedCall],
       images: opts.images ?? null,
+      attachments: persistedAttachments,
       userCreatedAt,
       startedAt: userCreatedAt,
       durationMs: durationMsFinal,
@@ -614,16 +628,25 @@ export async function* directAgentStream(
       if (opts.images?.length) {
         agentImages = await prepareAgentImages(settings, db, user.id, opts.convId, deviceId, opts.images).catch(() => null);
       }
+      let agentAttachments: Awaited<ReturnType<typeof prepareAgentAttachments>> | null = null;
+      if (opts.attachments?.length) {
+        agentAttachments = await prepareAgentAttachments(settings, user, opts.convId, [deviceName, deviceId], opts.attachments).catch(() => null);
+        if (agentAttachments?.updated.length) {
+          persistedAttachments = agentAttachments.updated;
+        }
+      }
       // Device environment fingerprint for a brand-new agent session (not resumed)
       const envBlock = action === "agent" && !sessionId ? deviceEnvBlock(machine, user, settings) : "";
       // The user's reply rules last: what the agent reads most recently on every run
       const replyRules = action === "agent" ? replyRulesBlock(await getPublishedProfileContent(db, redis, user).catch(() => null)) : "";
       const combinedSysAppend = [opts.portableContext?.trim(), resonanceAppend.trim(), envBlock, replyRules].filter(Boolean).join("\n\n");
+      const attachmentPrefix = [agentImages?.note, agentAttachments?.note].filter(Boolean).join("\n\n");
       const payload: Record<string, unknown> = {
         ...runArgs,
         timeout_seconds: timeoutSec,
         ...(agentImages?.data.length ? { images: agentImages.data, image_names: agentImages.names } : {}),
-        ...(agentImages?.note && action === "agent" ? { prompt: `${agentImages.note}\n\n${String(runArgs.prompt ?? "")}` } : {}),
+        ...(agentAttachments?.dispatch.length ? { attachments: agentAttachments.dispatch } : {}),
+        ...(attachmentPrefix && action === "agent" ? { prompt: `${attachmentPrefix}\n\n${String(runArgs.prompt ?? "")}` } : {}),
         ...(combinedSysAppend ? { system_prompt_append: combinedSysAppend } : {}),
       };
       const [task] = await db
@@ -920,6 +943,7 @@ export async function runResponse(
     deviceName?: string | null;
     title?: string | null;
     images?: string[] | null;
+    attachments?: ChatAttachment[] | null;
     resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
     signal?: AbortSignal;
     storeImagesTimeoutMs?: number;
@@ -950,6 +974,7 @@ export async function runResponse(
       deviceName: opts.deviceName,
       title: opts.title,
       images,
+      attachments: opts.attachments ?? undefined,
       resume: opts.resume,
     });
   } catch (e) {

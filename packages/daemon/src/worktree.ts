@@ -544,8 +544,13 @@ export class TaskWorktree {
       }
     } catch {}
 
-    // 3. Clean stale temporary agent image folders (/data2/memento/images & /tmp/memento_images)
-    const imgDirs = ["/data2/memento/images", "/tmp/memento_images"];
+    // 3. Clean stale temporary agent image & attachment folders (/data2/memento/{images,attachments} & /tmp/memento_{images,attachments})
+    const imgDirs = [
+      "/data2/memento/images",
+      "/tmp/memento_images",
+      "/data2/memento/attachments",
+      "/tmp/memento_attachments",
+    ];
     for (const idir of imgDirs) {
       try {
         const entries = await readdir(idir, { withFileTypes: true });

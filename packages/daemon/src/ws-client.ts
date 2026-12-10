@@ -12,7 +12,7 @@ import { deliverGitChanges, getGitDiff, restoreGitCheckpoint } from "./git-check
 import { TaskWorktree } from "./worktree.js";
 import { P2PHost } from "./p2p.js";
 import { probeAllQuotas } from "./quotas.js";
-import type { ServerRoute } from "./server-route.js";
+import { hostFetch, type ServerRoute } from "./server-route.js";
 import { exportClaudeSession, exportCodexSession, exportWorkbuddySession, renameLocalSession } from "./session-sync.js";
 import { cancelSourceExec, commitOnSource, execOnSource, execStatus, noteExecState, readOnSource, sourceCommandsActive, writeOnSource } from "./source-exec.js";
 import { computeBackoffWithJitter, parseTaskDispatch, TaskRunner } from "./task-runner.js";
@@ -69,7 +69,40 @@ export class WsTaskClient {
   ) {
     this.runner = new TaskRunner((m) => this.sendJson(m), log);
     this.runner.relay = this.relay;
+    this.runner.fetchServerFile = (urlPath) => this.fetchServerFile(urlPath);
     this.p2p = new P2PHost(log);
+  }
+
+  /** Download a server-hosted file (such as a signed `/api/media/file/...` chat attachment) over LAN when available, falling back to public URL. */
+  private async fetchServerFile(urlPath: string): Promise<Buffer> {
+    const clean = String(urlPath || "").trim();
+    if (!clean.startsWith("/api/")) throw new Error(`Refusing non-API server file path: ${clean}`);
+    const maxBytes = 55 * 1024 * 1024;
+    const headers: Record<string, string> = {};
+    if (this.config.token) headers["x-collector-token"] = this.config.token;
+    const tryTarget = async (base: string, host?: string): Promise<Response> => {
+      const fullUrl = `${base.replace(/\/+$/, "")}${clean}`;
+      if (host) return hostFetch(fullUrl, { method: "GET", headers, timeoutMs: 60_000 }, host);
+      return fetch(fullUrl, { method: "GET", headers, signal: AbortSignal.timeout(60_000) });
+    };
+    const target = this.route?.target() ?? { base: this.config.serverUrl };
+    let res: Response;
+    try {
+      res = await tryTarget(target.base, target.host);
+    } catch (err) {
+      if (target.host) {
+        this.route?.drop(err instanceof Error ? err.message : String(err));
+        res = await tryTarget(this.config.serverUrl);
+      } else {
+        throw err;
+      }
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const lenHdr = Number(res.headers.get("content-length") || 0);
+    if (Number.isFinite(lenHdr) && lenHdr > maxBytes) throw new Error("Attachment exceeds size limit");
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error("Attachment exceeds size limit");
+    return buf;
   }
 
   /** Asks the server something over this connection; never queued for a later connection. */

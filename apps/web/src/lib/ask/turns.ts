@@ -50,10 +50,54 @@ export interface TurnCompactionNotice {
   summary?: string;
 }
 
+export type ChatAttachmentKind = "image" | "audio" | "video" | "document" | "text" | "archive" | "file";
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: ChatAttachmentKind;
+  url: string;
+  local_path?: string;
+}
+
+export function formatAttachmentSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+const ATT_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"]);
+const ATT_AUDIO_EXTS = new Set(["mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac", "wma", "amr", "aiff", "aif"]);
+const ATT_VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v", "mkv", "avi", "ogv", "flv"]);
+const ATT_DOC_EXTS = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "odt", "ods", "odp", "key", "pages", "numbers", "epub"]);
+const ATT_ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar"]);
+const ATT_TEXT_EXTS = new Set([
+  "txt", "log", "md", "markdown", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "ini", "conf", "env",
+  "xml", "html", "htm", "css", "scss", "sql", "srt", "vtt",
+  "js", "mjs", "cjs", "jsx", "ts", "mts", "tsx", "py", "rb", "go", "rs", "java", "kt", "swift", "c", "cpp", "h", "hpp", "cs", "php", "sh", "bash", "zsh", "ps1",
+]);
+
+export function inferAttachmentKind(filename: string, mime?: string): ChatAttachmentKind {
+  const ext = (filename || "").split(".").pop()?.toLowerCase() || "";
+  const m = (mime || "").split(";")[0].trim().toLowerCase();
+  if (m.startsWith("image/") && m !== "image/svg+xml") return "image";
+  if (ATT_IMAGE_EXTS.has(ext)) return "image";
+  if (m.startsWith("audio/") || ATT_AUDIO_EXTS.has(ext)) return "audio";
+  if (m.startsWith("video/") || ATT_VIDEO_EXTS.has(ext)) return "video";
+  if (ATT_DOC_EXTS.has(ext) || m === "application/pdf" || m.includes("officedocument") || m.includes("msword") || m.includes("ms-excel") || m.includes("ms-powerpoint")) return "document";
+  if (ATT_ARCHIVE_EXTS.has(ext) || m === "application/zip" || m === "application/gzip" || m.includes("compressed")) return "archive";
+  if (ATT_TEXT_EXTS.has(ext) || m.startsWith("text/") || m === "application/json" || m === "application/xml") return "text";
+  return "file";
+}
+
 export interface Turn {
   role: "user" | "assistant";
   content: string;
   images?: string[];
+  attachments?: ChatAttachment[];
   thinking?: string;
   sources?: Source[];
   toolCalls?: ToolCallItem[];

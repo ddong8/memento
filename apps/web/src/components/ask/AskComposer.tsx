@@ -49,6 +49,8 @@ export interface AskComposerProps {
   isReconnecting: boolean;
   isRecordingVoice: boolean;
   attachedImageCount: number;
+  attachedFileCount?: number;
+  isUploadingAttachments?: boolean;
   placeholderText: string;
   compactPlaceholderText?: string;
   sendLabel: string;
@@ -122,6 +124,8 @@ export const AskComposer = memo(
       isReconnecting,
       isRecordingVoice,
       attachedImageCount,
+      attachedFileCount = 0,
+      isUploadingAttachments = false,
       placeholderText,
       compactPlaceholderText,
       sendLabel,
@@ -246,14 +250,17 @@ export const AskComposer = memo(
       [input, debouncedInput, devices, selectedDevice, isZh]
     );
 
+    const totalAttachments = attachedImageCount + attachedFileCount;
+
     const handleSend = useCallback(() => {
+      if (isUploadingAttachments) return;
       const trimmed = inputRef.current.trim();
-      if (!trimmed && attachedImageCount === 0) return;
+      if (!trimmed && totalAttachments === 0) return;
       promptHistoryIdxRef.current = -1;
       promptDraftRef.current = "";
       applyValue("");
       onSendText(trimmed);
-    }, [attachedImageCount, applyValue, onSendText]);
+    }, [isUploadingAttachments, totalAttachments, applyValue, onSendText]);
 
     const handleChange = useCallback(
       (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -318,7 +325,7 @@ export const AskComposer = memo(
       [handleSend, applyValue, turnsRef]
     );
 
-    const canSend = input.trim().length > 0 || attachedImageCount > 0;
+    const canSend = !isUploadingAttachments && (input.trim().length > 0 || totalAttachments > 0);
 
     return (
       <>
@@ -333,15 +340,21 @@ export const AskComposer = memo(
           <button
             type="button"
             onClick={onOpenFilePicker}
-            title={isZh ? "上传图片或截图 (支持直接粘贴 Ctrl+V / Cmd+V)" : "Upload image (supports Ctrl+V / Cmd+V)"}
+            aria-label={isZh ? "上传附件（图片、音频、视频、文档等）" : "Attach files (images, audio, video, documents)"}
+            title={
+              isZh
+                ? "上传附件：图片、音频、视频、文档、代码等（支持拖拽与 Ctrl+V / Cmd+V 粘贴）"
+                : "Attach files: images, audio, video, documents, code (supports drag & drop and paste)"
+            }
             style={{
+              position: "relative",
               borderRadius: 11,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              background: attachedImageCount > 0 ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-              border: `1px solid ${attachedImageCount > 0 ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
-              color: attachedImageCount > 0 ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+              background: totalAttachments > 0 ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
+              border: `1px solid ${totalAttachments > 0 ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
+              color: totalAttachments > 0 ? "var(--aurora-accent)" : "var(--aurora-fg3)",
               cursor: "pointer",
               transition: "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
               flexShrink: 0,
@@ -349,7 +362,30 @@ export const AskComposer = memo(
             }}
             className="w-9 h-9 sm:w-10 sm:h-10 hover:text-[var(--aurora-fg1)] hover:border-[var(--aurora-border-strong)] active:scale-95 !rounded-xl"
           >
-            <Icon name="image" size={16} />
+            <Icon name="paperclip" size={16} />
+            {totalAttachments > 0 && (
+              <span
+                style={{
+                  position: "absolute",
+                  top: -4,
+                  right: -4,
+                  minWidth: 16,
+                  height: 16,
+                  padding: "0 4px",
+                  borderRadius: 999,
+                  background: "var(--aurora-accent)",
+                  color: "#fff",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  lineHeight: "16px",
+                  textAlign: "center",
+                  fontVariantNumeric: "tabular-nums",
+                  pointerEvents: "none",
+                }}
+              >
+                {totalAttachments}
+              </span>
+            )}
           </button>
 
           <label
@@ -504,11 +540,13 @@ export const AskComposer = memo(
             <Btn
               onClick={handleSend}
               disabled={!canSend}
-              icon={executionMode === "shell" ? "terminal" : executionMode !== "ai" ? "rocket" : selectedDevice === "ask_only" ? "search" : "rocket"}
+              icon={isUploadingAttachments ? "refresh" : executionMode === "shell" ? "terminal" : executionMode !== "ai" ? "rocket" : selectedDevice === "ask_only" ? "search" : "rocket"}
               className="!h-[36px] sm:!h-[42px] !px-2.5 sm:!px-4 !gap-1 sm:!gap-1.5 !rounded-xl"
               style={{ flexShrink: 0 }}
             >
-              <span className="font-semibold text-xs sm:text-sm">{sendLabel}</span>
+              <span className="font-semibold text-xs sm:text-sm">
+                {isUploadingAttachments ? (isZh ? "上传中…" : "Uploading…") : sendLabel}
+              </span>
             </Btn>
           )}
         </div>

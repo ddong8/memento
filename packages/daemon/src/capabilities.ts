@@ -777,6 +777,8 @@ export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Rec
       ...(loadPty() ? ["terminal"] : []),
       // Local web servers previewed through the server relay
       "preview",
+      // Downloads and materializes general chat attachments (audio, docs, video, code, archives)
+      "chat_attachments",
     ],
     probed_at: new Date().toISOString(),
   };

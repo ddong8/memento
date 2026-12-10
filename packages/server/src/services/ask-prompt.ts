@@ -276,12 +276,20 @@ export function formatContext(
   return blocks.join("\n\n---\n\n");
 }
 
-function formatHistoryTurns(history: { role?: string; content?: string; images?: unknown }[], maxTurns = 10): Record<string, unknown>[] {
+function formatHistoryTurns(history: { role?: string; content?: string; images?: unknown; attachments?: unknown }[], maxTurns = 10): Record<string, unknown>[] {
   const recent = history.slice(-maxTurns);
   const out: Record<string, unknown>[] = [];
   for (const h of recent) {
     const role = h.role === "assistant" ? "assistant" : "user";
-    const text = String(h.content || "").trim();
+    let text = String(h.content || "").trim();
+    if (Array.isArray(h.attachments) && h.attachments.length) {
+      const names = h.attachments
+        .map((a) => (a && typeof a === "object" && typeof (a as Record<string, unknown>).name === "string" ? (a as Record<string, unknown>).name : ""))
+        .filter(Boolean);
+      if (names.length) {
+        text = text ? `${text}\n[附带文件: ${names.join("、")}]` : `[附带文件: ${names.join("、")}]`;
+      }
+    }
     if (!text) continue;
     out.push({ role, content: text.slice(0, 4000) });
   }
@@ -302,8 +310,9 @@ export async function buildMessages(
       synced_at?: string | null;
       snippet?: string | null;
     }[];
-    history?: { role?: string; content?: string; images?: unknown }[];
+    history?: { role?: string; content?: string; images?: unknown; attachments?: unknown }[];
     images?: string[];
+    attachmentContext?: string | null;
     project?: string | null;
     liveRules?: string[] | null;
     systemExtra?: string | null;
@@ -346,9 +355,11 @@ export async function buildMessages(
   }
 
   const ctx = opts.contextItems?.length ? formatContext(opts.contextItems) : "";
-  const userText = ctx
+  const attCtx = opts.attachmentContext?.trim() || "";
+  const baseUserText = ctx
     ? `以下是从用户历史记录中检索到的参考上下文：\n\n${ctx}\n\n---\n\n用户问题：${opts.question}`
     : opts.question;
+  const userText = attCtx ? `${attCtx}\n\n${baseUserText}` : baseUserText;
 
   if (opts.images?.length) {
     const contentParts: Record<string, unknown>[] = [{ type: "text", text: userText }];

@@ -95,7 +95,7 @@ import {
   requeue,
   steerableTaskId,
 } from "@/lib/ask/followups";
-import { AiContextStats, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
+import { AiContextStats, type ChatAttachment, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
 import {
   formatLiveActivityProgressStep,
   formatLiveActivityTaskEvent,
@@ -305,12 +305,18 @@ function AskPageContent() {
     attachedImages,
     setAttachedImages,
     attachedImagesRef,
+    attachedFiles,
+    setAttachedFiles,
+    attachedFilesRef,
+    isUploadingAttachments,
     isDraggingOver,
     setIsDraggingOver,
     fileInputRef,
-    addFilesAsImages,
+    addFiles,
     handleFileChange,
     removeAttachedImage,
+    removeAttachedFile,
+    retryAttachedFile,
     handlePaste,
   } = useAskAttachments(askShown);
   const viewportBottomOffset = useMobileKeyboardOffset();
@@ -960,7 +966,15 @@ function AskPageContent() {
 
   // Declared further down; loadConversation reaches it through this ref.
   const attachRunRef = useRef<
-    ((convId: string, question: string, baseTurns: Turn[], runImages?: string[], runStartedAt?: number | null, runEvents?: number | null) => Promise<void>) | null
+    ((
+      convId: string,
+      question: string,
+      baseTurns: Turn[],
+      runImages?: string[],
+      runStartedAt?: number | null,
+      runEvents?: number | null,
+      runAttachments?: ChatAttachment[],
+    ) => Promise<void>) | null
   >(null);
 
   const pendingConfigPatchRef = useRef<{ convId: string; patch: Record<string, unknown> } | null>(null);
@@ -1386,7 +1400,15 @@ function AskPageContent() {
 
       // Instantly attach live stream if task is still running on server
       if (runInfo && !runInfo.done && !runInfo.cancelled) {
-        attachRunRef.current?.(data.id, runInfo.question || "", loadedTurns, runInfo.images, runInfo.started_at, runInfo.events);
+        attachRunRef.current?.(
+          data.id,
+          runInfo.question || "",
+          loadedTurns,
+          runInfo.images,
+          runInfo.started_at,
+          runInfo.events,
+          runInfo.attachments,
+        );
       } else {
         clearRunningTurnSnapshot(data.id);
         streamingRef.current = false;
@@ -1934,6 +1956,7 @@ function AskPageContent() {
           undefined,
           activeRunToAttach.started_at,
           activeRunToAttach.events,
+          activeRunToAttach.attachments,
         );
         pendingScrollToBottomRef.current = true;
         scrollConversationToBottom(true);
@@ -3070,7 +3093,15 @@ function AskPageContent() {
   ]);
 
   // Show a run that is still going (opened from history, or after a reload).
-  const attachRun = useCallback(async (convId: string, question: string, baseTurns: Turn[], runImages?: string[], runStartedAt?: number | null, runEvents?: number | null) => {
+  const attachRun = useCallback(async (
+    convId: string,
+    question: string,
+    baseTurns: Turn[],
+    runImages?: string[],
+    runStartedAt?: number | null,
+    runEvents?: number | null,
+    runAttachments?: ChatAttachment[],
+  ) => {
     abortRef.current?.abort();
     userCancelledRef.current = false;
     const ctrl = new AbortController();
@@ -3088,6 +3119,7 @@ function AskPageContent() {
         : Date.now();
     const runStartedIso = new Date(resolvedStartedAtMs).toISOString();
     const effectiveImgs = (runImages && runImages.length > 0) ? runImages : undefined;
+    const effectiveAtts = (runAttachments && runAttachments.length > 0) ? runAttachments : undefined;
 
     // Zero-replay instant resume: if we recently detached from this exact live run, render the cached
     // in-flight turn immediately and open `/stream?after=lastId` for only the new delta frames.
@@ -3102,6 +3134,7 @@ function AskPageContent() {
       const snapUser: Turn = {
         ...cachedSnap.userTurn,
         images: cachedSnap.userTurn.images || effectiveImgs,
+        attachments: cachedSnap.userTurn.attachments || effectiveAtts,
         created_at: normalizeIsoTimestamp(cachedSnap.userTurn.created_at) || runStartedIso,
       };
       const snapAsst: Turn = {
@@ -3121,18 +3154,23 @@ function AskPageContent() {
       const normAsstStarted = normalizeIsoTimestamp(last.started_at) || normUserCreated;
       turnsToUse = [
         ...turnsToUse.slice(0, -2),
-        { ...secondLast, images: secondLast.images || effectiveImgs, created_at: normUserCreated },
+        { ...secondLast, images: secondLast.images || effectiveImgs, attachments: secondLast.attachments || effectiveAtts, created_at: normUserCreated },
         { role: "assistant", content: "", toolCalls: [], started_at: normAsstStarted },
       ];
     } else if (last?.role === "user" && last.content === question) {
       // Ends with user question, append assistant placeholder
       const normUserCreated = normalizeIsoTimestamp(last.created_at) || runStartedIso;
-      turnsToUse[turnsToUse.length - 1] = { ...last, images: last.images || effectiveImgs, created_at: normUserCreated };
+      turnsToUse[turnsToUse.length - 1] = {
+        ...last,
+        images: last.images || effectiveImgs,
+        attachments: last.attachments || effectiveAtts,
+        created_at: normUserCreated,
+      };
       turnsToUse.push({ role: "assistant", content: "", toolCalls: [], started_at: normUserCreated });
     } else {
       // Normal case: append both user and assistant
       turnsToUse.push(
-        { role: "user", content: question, images: effectiveImgs, created_at: runStartedIso },
+        { role: "user", content: question, images: effectiveImgs, attachments: effectiveAtts, created_at: runStartedIso },
         { role: "assistant", content: "", toolCalls: [], started_at: runStartedIso }
       );
     }
@@ -3206,12 +3244,25 @@ function AskPageContent() {
 
   const sendWithText = useCallback(async (
     textToSend: string,
-    options?: { forceCompact?: boolean; overrideSessionId?: string; images?: string[] }
+    options?: { forceCompact?: boolean; overrideSessionId?: string; images?: string[]; attachments?: ChatAttachment[] }
   ) => {
     const rawQuestion = textToSend.trim();
     const sendImages = options?.images || [];
-    if ((!rawQuestion && sendImages.length === 0) || streamingRef.current) return;
-    const question = rawQuestion || (sendImages.length > 0 ? (locale === "zh-CN" ? "请分析这张图片" : "Please analyze this image") : "");
+    const sendAttachments = options?.attachments || [];
+    if ((!rawQuestion && sendImages.length === 0 && sendAttachments.length === 0) || streamingRef.current) return;
+    const question =
+      rawQuestion ||
+      (sendAttachments.length > 0
+        ? locale === "zh-CN"
+          ? sendAttachments.length === 1
+            ? `请分析附件：${sendAttachments[0].name}`
+            : `请分析这 ${sendAttachments.length} 个附件`
+          : sendAttachments.length === 1
+            ? `Please analyze attachment: ${sendAttachments[0].name}`
+            : `Please analyze these ${sendAttachments.length} attachments`
+        : sendImages.length > 0
+          ? (locale === "zh-CN" ? "请分析这张图片" : "Please analyze this image")
+          : "");
     lastSentQuestionRef.current = question;
     userCancelledRef.current = false;
     isNewChatModeRef.current = false;
@@ -3225,6 +3276,7 @@ function AskPageContent() {
         role: x.role,
         content: x.content,
         images: x.images,
+        attachments: x.attachments,
         created_at: x.created_at,
         started_at: x.started_at,
         duration_ms: x.duration_ms,
@@ -3248,7 +3300,13 @@ function AskPageContent() {
       setIsConfigCollapsed(true);
     }
     const nowIso = new Date().toISOString();
-    const userTurn: Turn = { role: "user", content: question, images: sendImages.length > 0 ? sendImages : undefined, created_at: nowIso };
+    const userTurn: Turn = {
+      role: "user",
+      content: question,
+      images: sendImages.length > 0 ? sendImages : undefined,
+      attachments: sendAttachments.length > 0 ? sendAttachments : undefined,
+      created_at: nowIso,
+    };
     const activeTurn: Turn = { role: "assistant", content: "", toolCalls: [], started_at: nowIso, model: selectedModel || undefined, execution_mode: executionMode };
     const staticList: Turn[] = [
       ...turns.filter((x) => !x.error),
@@ -3310,6 +3368,7 @@ function AskPageContent() {
         body: JSON.stringify({
           question,
           images: sendImages.length > 0 ? sendImages : undefined,
+          attachments: sendAttachments.length > 0 ? sendAttachments : undefined,
           // Lets the server attach a retried send to the run it already started.
           request_id: crypto.randomUUID(),
           conversation_id: activeConversationId || undefined,
@@ -3360,16 +3419,17 @@ function AskPageContent() {
 
   // A follow-up while the reply runs: into the running agent when it reads input mid-run (it sees it at its
   // next step), else queued and sent as the next message when this reply ends. Any number, one after another.
-  const sendFollowUp = useCallback((text: string, images: string[]) => {
+  const sendFollowUp = useCallback((text: string, images: string[], attachments: ChatAttachment[] = []) => {
     const at = Date.now();
     const id = `fu-${at}-${Math.random().toString(36).slice(2, 8)}`;
     const convId = activeConversationIdRef.current;
     followUpConvRef.current = convId;
-    const taskId = images.length === 0 ? steerableTaskId(turnsRef.current) : null;
+    const hasMedia = images.length > 0 || attachments.length > 0;
+    const taskId = !hasMedia ? steerableTaskId(turnsRef.current) : null;
     if (!taskId) {
-      // Nothing running takes it: the server keeps text for the next message (images stay on this page)
-      updateFollowUps((items) => [...items, { id, text, at, images, status: "queued" }]);
-      if (convId && text.trim() && images.length === 0) {
+      // Nothing running takes it: the server keeps text for the next message (images & files stay on this page)
+      updateFollowUps((items) => [...items, { id, text, at, images, attachments, status: "queued" }]);
+      if (convId && text.trim() && !hasMedia) {
         api
           .queueAskFollowUp(convId, text)
           .then((r) => r?.queued && updateFollowUps((items) => items.map((f) => (f.id === id ? { ...f, held: true } : f))))
@@ -3395,13 +3455,27 @@ function AskPageContent() {
   const handleSendFromComposer = useCallback(
     (textToSend: string) => {
       const currentImgs = attachedImagesRef.current;
-      if (!textToSend && currentImgs.length === 0) return;
+      const currentFiles = attachedFilesRef.current;
+      if (currentFiles.some((f) => f.status === "uploading")) {
+        showInAppToast(isZh ? "附件仍在上传" : "Attachments still uploading", isZh ? "请等待上传完成后再发送" : "Please wait for upload to finish");
+        return;
+      }
+      const failedFiles = currentFiles.filter((f) => f.status === "error");
+      if (failedFiles.length > 0) {
+        showInAppToast(isZh ? "存在上传失败的附件" : "Some attachments failed", isZh ? "请重试或移除失败的附件后再发送" : "Retry or remove failed files before sending");
+        return;
+      }
+      const readyAttachments = currentFiles
+        .filter((f): f is typeof f & { attachment: ChatAttachment } => f.status === "ready" && Boolean(f.attachment))
+        .map((f) => f.attachment);
+      if (!textToSend && currentImgs.length === 0 && readyAttachments.length === 0) return;
       const imgs = currentImgs.map((img) => img.dataUrl);
       if (currentImgs.length > 0) setAttachedImages([]);
-      if (streamingRef.current) sendFollowUp(textToSend, imgs);
-      else sendWithText(textToSend, { images: imgs });
+      if (currentFiles.length > 0) setAttachedFiles([]);
+      if (streamingRef.current) sendFollowUp(textToSend, imgs, readyAttachments);
+      else sendWithText(textToSend, { images: imgs, attachments: readyAttachments });
     },
-    [sendWithText, sendFollowUp, attachedImagesRef, setAttachedImages]
+    [sendWithText, sendFollowUp, attachedImagesRef, attachedFilesRef, setAttachedImages, setAttachedFiles, isZh]
   );
 
   // The reply ended: what's still queued goes out as one next message, the way Claude Code sends what was
@@ -3433,8 +3507,8 @@ function AskPageContent() {
         const local = followUpsRef.current;
         updateFollowUps(() => []);
         const held = await api.getAskFollowUps(convId, true).then((r) => r.items ?? [], () => []);
-        const { text, images } = nextMessage(local, held);
-        if (!text && !images.length) return;
+        const { text, images, attachments = [] } = nextMessage(local, held);
+        if (!text && !images.length && !attachments.length) return;
         if (userCancelledRef.current || convId !== activeConversationIdRef.current) {
           setInput((cur) => {
             const next = [text, cur].filter(Boolean).join("\n\n");
@@ -3443,7 +3517,7 @@ function AskPageContent() {
           });
           return;
         }
-        sendWithTextRef.current(text, { images });
+        sendWithTextRef.current(text, { images, attachments });
       } finally {
         flushingFollowUpsRef.current = false;
       }
@@ -3461,7 +3535,7 @@ function AskPageContent() {
       }
       return prev;
     });
-    sendWithText(lastUserTurn.content, { images: lastUserTurn.images });
+    sendWithText(lastUserTurn.content, { images: lastUserTurn.images, attachments: lastUserTurn.attachments });
   }, [turns, sendWithText, setTurns]);
 
   const handleSmartCompactAndRetry = useCallback(
@@ -3940,6 +4014,7 @@ function AskPageContent() {
             activeRun.images,
             activeRun.started_at,
             activeRun.events,
+            activeRun.attachments,
           );
           return true;
         }
@@ -4879,7 +4954,7 @@ function AskPageContent() {
             e.stopPropagation();
             setIsDraggingOver(false);
             if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-              void addFilesAsImages(e.dataTransfer.files);
+              void addFiles(e.dataTransfer.files);
             }
           }}
         >
@@ -4903,8 +4978,8 @@ function AskPageContent() {
                 fontSize: 13.5,
               }}
             >
-              <Icon name="image" size={18} />
-              <span>{isZh ? "释放鼠标以附加图片至提问" : "Drop image to attach to prompt"}</span>
+              <Icon name="paperclip" size={18} />
+              <span>{isZh ? "释放鼠标以附加文件（图片、音频、视频、文档等）" : "Drop files to attach (images, audio, video, documents…)"}</span>
             </div>
           )}
             {/* Settings and the session context above the input: capped and scrolled inside, so they don't
@@ -5236,8 +5311,15 @@ function AskPageContent() {
               />
             )}
 
-            {/* Attached images preview list */}
-            <AttachedImagesPreview attachedImages={attachedImages} isZh={isZh} onRemove={removeAttachedImage} />
+            {/* Attached images & general files preview list */}
+            <AttachedImagesPreview
+              attachedImages={attachedImages}
+              attachedFiles={attachedFiles}
+              isZh={isZh}
+              onRemove={removeAttachedImage}
+              onRemoveFile={removeAttachedFile}
+              onRetryFile={retryAttachedFile}
+            />
 
             {/* Active Waiting Question Sticky Banner */}
             <WaitingQuestionBanner activeWaitingQuestion={activeWaitingQuestion} isZh={isZh} bottomRef={bottomRef} />
@@ -5260,7 +5342,6 @@ function AskPageContent() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
               multiple
               style={{ display: "none" }}
               onChange={handleFileChange}
@@ -5289,6 +5370,8 @@ function AskPageContent() {
               isReconnecting={isReconnecting}
               isRecordingVoice={isRecordingVoice}
               attachedImageCount={attachedImages.length}
+              attachedFileCount={attachedFiles.length}
+              isUploadingAttachments={isUploadingAttachments}
               placeholderText={placeholderText}
               compactPlaceholderText={compactPlaceholderText}
               sendLabel={t.ask.send}

@@ -147,6 +147,25 @@ export function resolveImageBaseDir(opts?: { platform?: NodeJS.Platform; tmpRoot
   return "/tmp/memento_images";
 }
 
+/** Resolves the writable directory for materialized conversation general attachments. */
+export function resolveAttachmentBaseDir(opts?: { platform?: NodeJS.Platform; tmpRoot?: string; home?: string }): string {
+  const platform = opts?.platform ?? process.platform;
+  if (platform === "win32") {
+    const primary = join(opts?.tmpRoot ?? tmpdir(), "memento_attachments");
+    try {
+      mkdirSync(primary, { recursive: true });
+      return primary;
+    } catch {
+      const fallback = join(opts?.home ?? homeDir(), ".memento", "tmp_attachments");
+      mkdirSync(fallback, { recursive: true });
+      return fallback;
+    }
+  }
+  return "/tmp/memento_attachments";
+}
+
+let lastAttachmentSweepAt = 0;
+
 /** Removes expired image attachment directories older than `maxAgeMs` (never touches `keepDirName`). */
 export function cleanupExpiredImageDirs(
   baseDir: string,
@@ -211,6 +230,8 @@ export class TaskRunner {
   private readonly idleCompactor = new IdleCompactor((m) => this.log(m), { findSession: (id) => findClaudeSession(id) });
   /** Requests to the server over this device's connection: fetching code that lives on another device. */
   relay: Relay | undefined;
+  /** Downloads a server-hosted file (e.g. signed `/api/media/file/...` chat attachment) over the configured server route. */
+  fetchServerFile: ((urlPath: string) => Promise<Buffer>) | undefined;
 
   constructor(
     private readonly send: Send,
@@ -1007,6 +1028,71 @@ export class TaskRunner {
       }
       // Point /tmp/memento_images/<conv>/… at the actual writable path on Windows (or whenever redirected)
       if (process.platform === "win32") prompt = localImagePaths(prompt, convId, resolve(imgDir));
+    }
+
+    // Materialize uploaded general attachments (audio, docs, video, code, archives) on the local device
+    if (Array.isArray(payload.attachments) && payload.attachments.length > 0) {
+      const convId =
+        text("conversation_id") ||
+        prompt.match(/\/tmp\/memento_attachments\/([a-zA-Z0-9_-]+)\//)?.[1] ||
+        taskId;
+      const attBaseDir = resolveAttachmentBaseDir();
+      if (Date.now() - lastAttachmentSweepAt >= IMAGE_SWEEP_INTERVAL_MS) {
+        lastAttachmentSweepAt = Date.now();
+        cleanupExpiredImageDirs(attBaseDir, { keepDirName: convId });
+      }
+      const tmpAttDir = join(attBaseDir, convId);
+      let attDir = tmpAttDir;
+      if (process.platform !== "win32" && existsSync("/data2")) {
+        try {
+          const bigDir = join("/data2/memento/attachments", convId);
+          mkdirSync(bigDir, { recursive: true });
+          mkdirSync(attBaseDir, { recursive: true });
+          if (!existsSync(tmpAttDir)) symlinkSync(bigDir, tmpAttDir);
+          if (realpathSync(tmpAttDir) === realpathSync(bigDir)) attDir = bigDir;
+        } catch {
+          // stay on attBaseDir
+        }
+      }
+      const failedNames: string[] = [];
+      try {
+        mkdirSync(attDir, { recursive: true });
+        const rawList = payload.attachments.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"));
+        const concurrency = 3;
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < rawList.length) {
+            const idx = cursor++;
+            const item = rawList[idx]!;
+            const given = String(item.disk_name ?? "");
+            const safeDisk = /^att_[A-Za-z0-9_.-]{1,96}$/i.test(given) && !given.includes("..") ? given : `att_${idx + 1}.bin`;
+            const destPath = join(attDir, safeDisk);
+            try {
+              let bytes: Buffer | null = null;
+              if (typeof item.data_base64 === "string" && item.data_base64) {
+                bytes = Buffer.from(item.data_base64, "base64");
+              } else if (typeof item.url === "string" && item.url && this.fetchServerFile) {
+                bytes = await this.fetchServerFile(item.url);
+              }
+              if (bytes && bytes.length > 0) {
+                writeFileSync(destPath, bytes);
+              } else {
+                failedNames.push(String(item.name || safeDisk));
+              }
+            } catch (err) {
+              this.log(`Failed to download attachment ${safeDisk}: ${err instanceof Error ? err.message : String(err)}`);
+              failedNames.push(String(item.name || safeDisk));
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, rawList.length) }, () => worker()));
+      } catch (err) {
+        this.log(`Failed to materialize local file attachments: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (failedNames.length > 0) {
+        prompt = `${prompt}\n\n[注意] 以下附件未能下载到本地设备：${failedNames.join("、")}。请告知用户检查网络连接后重试。`;
+      }
+      if (process.platform === "win32") prompt = localAttachmentPaths(prompt, convId, resolve(attDir));
     }
 
     if (action === "shell") {
@@ -1872,6 +1958,13 @@ export class TaskRunner {
 /** The prompt's /tmp/memento_images/<conv>/ paths pointed at where the images really are on this device. */
 export function localImagePaths(prompt: string, convId: string, realDir: string): string {
   const from = `/tmp/memento_images/${convId}/`;
+  const to = `${realDir.replace(/\\/g, "/").replace(/\/+$/, "")}/`;
+  return from === to ? prompt : prompt.split(from).join(to);
+}
+
+/** The prompt's /tmp/memento_attachments/<conv>/ paths pointed at where the attachments really are on this device. */
+export function localAttachmentPaths(prompt: string, convId: string, realDir: string): string {
+  const from = `/tmp/memento_attachments/${convId}/`;
   const to = `${realDir.replace(/\\/g, "/").replace(/\/+$/, "")}/`;
   return from === to ? prompt : prompt.split(from).join(to);
 }

@@ -19,7 +19,7 @@ export type MediaType =
   | "unknown";
 
 const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi", "flv"]);
-const AUDIO_EXTS = new Set(["mp3", "wav", "m4a", "aac", "ogg", "flac", "opus", "wma"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "m4a", "aac", "ogg", "oga", "flac", "opus", "wma", "amr", "aiff", "aif"]);
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
 const MARKDOWN_EXTS = new Set(["md", "markdown"]);
 const SUBTITLE_EXTS = new Set(["srt", "vtt"]);

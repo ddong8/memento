@@ -172,6 +172,20 @@ export type AskStreamEvent =
   | { type: "error"; message: string }
   | { type: "ping" };
 
+export type ChatAttachmentKind = "image" | "audio" | "video" | "document" | "text" | "archive" | "file";
+
+/** A non-image (or general) file attached to an Ask turn and stored in server object storage. */
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: ChatAttachmentKind;
+  url: string;
+  /** Optional local path on the executing device once materialized (e.g. /tmp/memento_attachments/<conv>/<name>). */
+  local_path?: string;
+}
+
 /** What POST /api/ask takes. */
 export interface AskRequest {
   question: string;
@@ -191,7 +205,7 @@ export interface AskRequest {
   compact_mode?: boolean;
   timeout_seconds?: number;
   images?: string[];
-  attachments?: Record<string, unknown>[];
+  attachments?: ChatAttachment[];
   /** Run the agent in its own git worktree and branch. */
   worktree?: boolean;
   /** The device the code is on, when it isn't the one running the agent ("" clears it). */

@@ -103,9 +103,30 @@ export function serializeTask(t: DeviceTaskRow, opts: { truncateOutput?: boolean
     payload = listPayload(payload);
   }
   // An agent task carries its images as data (the device writes them out); callers only need to know they're there
-  if (payload && typeof payload === "object" && !Array.isArray(payload) && Array.isArray((payload as Record<string, unknown>).images)) {
-    const imgs = (payload as Record<string, unknown>).images as unknown[];
-    payload = { ...(payload as Record<string, unknown>), images: imgs.map((v, i) => (typeof v === "string" && v.startsWith("data:") ? `<image ${i + 1}>` : v)) };
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    const rec = payload as Record<string, unknown>;
+    let next: Record<string, unknown> | null = null;
+    if (Array.isArray(rec.images)) {
+      next = { ...(next ?? rec), images: rec.images.map((v, i) => (typeof v === "string" && v.startsWith("data:") ? `<image ${i + 1}>` : v)) };
+    }
+    if (Array.isArray(rec.attachments)) {
+      next = {
+        ...(next ?? rec),
+        attachments: rec.attachments.map((item) => {
+          if (!item || typeof item !== "object") return item;
+          const a = item as Record<string, unknown>;
+          return {
+            ...(a.id ? { id: a.id } : {}),
+            ...(a.name ? { name: a.name } : {}),
+            ...(a.disk_name ? { disk_name: a.disk_name } : {}),
+            ...(a.mime ? { mime: a.mime } : {}),
+            ...(typeof a.size === "number" ? { size: a.size } : {}),
+            ...(a.kind ? { kind: a.kind } : {}),
+          };
+        }),
+      };
+    }
+    if (next) payload = next;
   }
   const eventsArr = Array.isArray(t.events) ? t.events : [];
   const limitHit = usageLimitMessage({ action: t.action, status: t.status, error: t.error, stderr: t.stderr });

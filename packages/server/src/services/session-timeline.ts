@@ -43,6 +43,7 @@ export interface TimelineTurn {
   steps?: Record<string, unknown>[];
   sources?: Record<string, unknown>[];
   images?: string[];
+  attachments?: Record<string, unknown>[];
   duration_ms?: number | null;
   task_id?: string | null;
   agent_session_id?: string | null;

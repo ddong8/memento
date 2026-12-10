@@ -3,8 +3,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { AskComposerHandle } from "@/components/ask/AskComposer";
-import { compressImageToDataUrl } from "@/lib/ask/turns";
+import { api } from "@/lib/api-client";
+import {
+  compressImageToDataUrl,
+  inferAttachmentKind,
+  type ChatAttachment,
+  type ChatAttachmentKind,
+} from "@/lib/ask/turns";
 import { showInAppToast } from "@/lib/native-notify";
+
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024; // 50 MiB
+export const MAX_FILE_ATTACHMENTS = 10;
 
 /** An image attached to the next message: compressed to a data URL in the browser. */
 export interface AttachedImage {
@@ -14,128 +23,290 @@ export interface AttachedImage {
   size: number;
 }
 
+/** A non-image file attached to the next message: uploaded to object storage before sending. */
+export interface AttachedFile {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  kind: ChatAttachmentKind;
+  status: "uploading" | "ready" | "error";
+  error?: string;
+  attachment?: ChatAttachment;
+  file?: File;
+}
+
+function isRasterImageFile(file: File): boolean {
+  const type = (file.type || "").toLowerCase();
+  if (type.startsWith("image/") && type !== "image/svg+xml") return true;
+  const ext = (file.name || "").split(".").pop()?.toLowerCase() || "";
+  return ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"].includes(ext);
+}
+
 /**
- * Images attached to the composer: from the file picker, drag and drop, or a paste (in the input or anywhere on
- * the page while it is shown). One screenshot often reaches the clipboard in several formats and through both the
- * input's and the window's paste event; those copies are dropped so it is attached once.
+ * Images and general file attachments for the composer: from the file picker, drag and drop, or a paste (in the
+ * input or anywhere on the page while it is shown). One screenshot often reaches the clipboard in several formats
+ * and through both the input's and the window's paste event; those copies are dropped so it is attached once.
  */
 export function useAskAttachments(isShown: () => boolean) {
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
-  // The latest list for send handlers, updated before any event can read it
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  // The latest lists for send handlers, updated before any event can read them
   const attachedImagesRef = useRef(attachedImages);
   useLayoutEffect(() => {
     attachedImagesRef.current = attachedImages;
   }, [attachedImages]);
+  const attachedFilesRef = useRef(attachedFiles);
+  useLayoutEffect(() => {
+    attachedFilesRef.current = attachedFiles;
+  }, [attachedFiles]);
+
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastPasteTimeRef = useRef<number>(0);
   const recentPastedFingerprintsRef = useRef<Map<string, number>>(new Map());
+  const mountedRef = useRef<boolean>(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const addFilesAsImages = useCallback(async (files: FileList | File[] | null, isPaste = false) => {
-    if (!files || files.length === 0) return;
-    const now = Date.now();
-    const newImgs: AttachedImage[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file.type.startsWith("image/")) continue;
-      if (isPaste) {
-        const fp = `${file.name || "image.png"}_${file.size}_${file.lastModified || 0}`;
-        const lastSeen = recentPastedFingerprintsRef.current.get(fp) || 0;
-        if (now - lastSeen < 1500) continue;
-        recentPastedFingerprintsRef.current.set(fp, now);
-      }
-      try {
-        const dataUrl = await compressImageToDataUrl(file);
-        newImgs.push({ id: crypto.randomUUID(), name: file.name || "image.png", dataUrl, size: file.size });
-      } catch (err) {
-        console.error("Failed to compress image:", err);
-      }
-    }
-    if (newImgs.length > 0) {
-      setAttachedImages((prev) => {
-        const existingUrls = new Set(prev.map((img) => img.dataUrl));
-        const toAdd = newImgs.filter((img) => !existingUrls.has(img.dataUrl));
-        return [...prev, ...toAdd];
-      });
+  const uploadSingleFile = useCallback(async (id: string, file: File) => {
+    try {
+      const uploaded = await api.uploadAttachment(file);
+      if (!mountedRef.current) return;
+      setAttachedFiles((prev) =>
+        prev.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                name: uploaded.name || item.name,
+                mime: uploaded.mime || item.mime,
+                size: uploaded.size || item.size,
+                kind: uploaded.kind || item.kind,
+                status: "ready",
+                error: undefined,
+                attachment: uploaded,
+                file: undefined,
+              }
+            : item,
+        ),
+      );
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const msg = err instanceof Error ? err.message : "上传失败";
+      setAttachedFiles((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, status: "error", error: msg, file } : item)),
+      );
+      showInAppToast("附件上传失败", `${file.name || "文件"}: ${msg}`);
     }
   }, []);
 
-  const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    await addFilesAsImages(e.target.files, false);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }, [addFilesAsImages]);
+  const addFiles = useCallback(
+    async (files: FileList | File[] | null, isPaste = false) => {
+      if (!files || files.length === 0) return;
+      const now = Date.now();
+      const newImgs: AttachedImage[] = [];
+      const toUpload: Array<{ id: string; file: File; entry: AttachedFile }> = [];
+      const existingFileCount = attachedFilesRef.current.length;
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (!file) continue;
+
+        if (isRasterImageFile(file)) {
+          if (isPaste) {
+            const fp = `${file.name || "image.png"}_${file.size}_${file.lastModified || 0}`;
+            const lastSeen = recentPastedFingerprintsRef.current.get(fp) || 0;
+            if (now - lastSeen < 1500) continue;
+            recentPastedFingerprintsRef.current.set(fp, now);
+          }
+          try {
+            const dataUrl = await compressImageToDataUrl(file);
+            newImgs.push({ id: crypto.randomUUID(), name: file.name || "image.png", dataUrl, size: file.size });
+          } catch (err) {
+            console.error("Failed to compress image:", err);
+          }
+          continue;
+        }
+
+        // General non-image attachment (audio, video, PDF, Office docs, text/code, archives, etc.)
+        if (file.size <= 0) {
+          showInAppToast("无法附加空文件", file.name || "未命名文件");
+          continue;
+        }
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          showInAppToast("附件超过大小限制", `${file.name || "文件"} 超过 50 MB 上限`);
+          continue;
+        }
+        if (existingFileCount + toUpload.length >= MAX_FILE_ATTACHMENTS) {
+          showInAppToast("附件数量已达上限", `单次提问最多附加 ${MAX_FILE_ATTACHMENTS} 个文件`);
+          break;
+        }
+        const fp = `${file.name || "file"}_${file.size}_${file.lastModified || 0}`;
+        if (isPaste) {
+          const lastSeen = recentPastedFingerprintsRef.current.get(fp) || 0;
+          if (now - lastSeen < 1500) continue;
+          recentPastedFingerprintsRef.current.set(fp, now);
+        }
+        const duplicate = attachedFilesRef.current.some(
+          (f) => f.name === (file.name || "attachment") && f.size === file.size && f.status !== "error",
+        );
+        if (duplicate) continue;
+
+        const id = crypto.randomUUID();
+        const kind = inferAttachmentKind(file.name || "", file.type || "");
+        toUpload.push({
+          id,
+          file,
+          entry: {
+            id,
+            name: file.name || "attachment",
+            size: file.size,
+            mime: file.type || "application/octet-stream",
+            kind,
+            status: "uploading",
+            file,
+          },
+        });
+      }
+
+      if (newImgs.length > 0) {
+        setAttachedImages((prev) => {
+          const existingUrls = new Set(prev.map((img) => img.dataUrl));
+          const toAdd = newImgs.filter((img) => !existingUrls.has(img.dataUrl));
+          return [...prev, ...toAdd];
+        });
+      }
+
+      if (toUpload.length > 0) {
+        setAttachedFiles((prev) => [...prev, ...toUpload.map((x) => x.entry)]);
+        // Upload up to 3 files concurrently
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(3, toUpload.length) }, async () => {
+          while (cursor < toUpload.length) {
+            const job = toUpload[cursor++]!;
+            await uploadSingleFile(job.id, job.file);
+          }
+        });
+        await Promise.all(workers);
+      }
+    },
+    [uploadSingleFile],
+  );
+
+  const handleFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      await addFiles(e.target.files, false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    },
+    [addFiles],
+  );
 
   const removeAttachedImage = useCallback((id: string) => {
     setAttachedImages((prev) => prev.filter((img) => img.id !== id));
   }, []);
 
-  const handlePaste = useCallback(async (e: React.ClipboardEvent | ClipboardEvent) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-
-    // 提取所有图片 items
-    const rawImageFiles: File[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.type.startsWith("image/")) {
-        const file = item.getAsFile();
-        if (file) rawImageFiles.push(file);
-      }
-    }
-    if (rawImageFiles.length === 0) return;
-
-    // 防抖：600ms 内忽略原生与合成事件的重复交叉触发
-    const now = Date.now();
-    if (now - lastPasteTimeRef.current < 600) {
-      e.preventDefault();
-      return;
-    }
-    lastPasteTimeRef.current = now;
-    e.preventDefault();
-
-    // 剪贴板常对单次截图同时生成多种格式（如 image/png 与 image/jpeg/bmp/tiff）或同尺寸多项
-    // 若单次粘贴包含多个图片项，去重尺寸完全相同或默认同名项，优先保留首个无损 PNG 避免重复产生两张图片
-    const filteredFiles: File[] = [];
-    const seenSizes = new Set<number>();
-    for (const f of rawImageFiles) {
-      if (seenSizes.has(f.size)) continue;
-      seenSizes.add(f.size);
-      filteredFiles.push(f);
-    }
-    const imageFiles = filteredFiles.length > 1 && rawImageFiles.some(f => f.name === "image.png")
-      ? [filteredFiles.find(f => f.type === "image/png") || filteredFiles[0]]
-      : filteredFiles;
-
-    const newImgs: AttachedImage[] = [];
-    const seenDataUrls = new Set<string>();
-    for (const file of imageFiles) {
-      const fp = `${file.name || "image.png"}_${file.size}_${file.lastModified || 0}`;
-      const lastSeen = recentPastedFingerprintsRef.current.get(fp) || 0;
-      if (now - lastSeen < 1500) continue;
-      recentPastedFingerprintsRef.current.set(fp, now);
-      try {
-        const dataUrl = await compressImageToDataUrl(file);
-        if (seenDataUrls.has(dataUrl)) continue;
-        seenDataUrls.add(dataUrl);
-        newImgs.push({
-          id: crypto.randomUUID(),
-          name: file.name || "pasted_image.png",
-          dataUrl,
-          size: file.size,
-        });
-      } catch (err) {
-        console.error("Failed to process pasted image:", err);
-      }
-    }
-
-    if (newImgs.length > 0) {
-      setAttachedImages((prev) => {
-        const existingUrls = new Set(prev.map((img) => img.dataUrl));
-        const toAdd = newImgs.filter((img) => !existingUrls.has(img.dataUrl));
-        return [...prev, ...toAdd];
-      });
-    }
+  const removeAttachedFile = useCallback((id: string) => {
+    setAttachedFiles((prev) => prev.filter((f) => f.id !== id));
   }, []);
+
+  const retryAttachedFile = useCallback(
+    (id: string) => {
+      const target = attachedFilesRef.current.find((f) => f.id === id);
+      if (!target?.file) return;
+      setAttachedFiles((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, status: "uploading", error: undefined } : item)),
+      );
+      void uploadSingleFile(id, target.file);
+    },
+    [uploadSingleFile],
+  );
+
+  const handlePaste = useCallback(
+    async (e: React.ClipboardEvent | ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      // 提取剪贴板中的所有图片与其他文件 items
+      const rawImageFiles: File[] = [];
+      const otherFiles: File[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind !== "file") continue;
+        const file = item.getAsFile();
+        if (!file) continue;
+        if (item.type.startsWith("image/") && item.type !== "image/svg+xml") {
+          rawImageFiles.push(file);
+        } else {
+          otherFiles.push(file);
+        }
+      }
+      if (rawImageFiles.length === 0 && otherFiles.length === 0) return;
+
+      // 防抖：600ms 内忽略原生与合成事件的重复交叉触发
+      const now = Date.now();
+      if (now - lastPasteTimeRef.current < 600) {
+        e.preventDefault();
+        return;
+      }
+      lastPasteTimeRef.current = now;
+      e.preventDefault();
+
+      if (rawImageFiles.length > 0) {
+        // 剪贴板常对单次截图同时生成多种格式（如 image/png 与 image/jpeg/bmp/tiff）或同尺寸多项
+        // 若单次粘贴包含多个图片项，去重尺寸完全相同或默认同名项，优先保留首个无损 PNG 避免重复产生两张图片
+        const filteredFiles: File[] = [];
+        const seenSizes = new Set<number>();
+        for (const f of rawImageFiles) {
+          if (seenSizes.has(f.size)) continue;
+          seenSizes.add(f.size);
+          filteredFiles.push(f);
+        }
+        const imageFiles =
+          filteredFiles.length > 1 && rawImageFiles.some((f) => f.name === "image.png")
+            ? [filteredFiles.find((f) => f.type === "image/png") || filteredFiles[0]]
+            : filteredFiles;
+
+        const newImgs: AttachedImage[] = [];
+        const seenDataUrls = new Set<string>();
+        for (const file of imageFiles) {
+          const fp = `${file.name || "image.png"}_${file.size}_${file.lastModified || 0}`;
+          const lastSeen = recentPastedFingerprintsRef.current.get(fp) || 0;
+          if (now - lastSeen < 1500) continue;
+          recentPastedFingerprintsRef.current.set(fp, now);
+          try {
+            const dataUrl = await compressImageToDataUrl(file);
+            if (seenDataUrls.has(dataUrl)) continue;
+            seenDataUrls.add(dataUrl);
+            newImgs.push({
+              id: crypto.randomUUID(),
+              name: file.name || "pasted_image.png",
+              dataUrl,
+              size: file.size,
+            });
+          } catch (err) {
+            console.error("Failed to process pasted image:", err);
+          }
+        }
+
+        if (newImgs.length > 0) {
+          setAttachedImages((prev) => {
+            const existingUrls = new Set(prev.map((img) => img.dataUrl));
+            const toAdd = newImgs.filter((img) => !existingUrls.has(img.dataUrl));
+            return [...prev, ...toAdd];
+          });
+        }
+      }
+
+      if (otherFiles.length > 0) {
+        await addFiles(otherFiles, true);
+      }
+    },
+    [addFiles],
+  );
 
   useEffect(() => {
     const onWindowPaste = (e: ClipboardEvent) => {
@@ -153,31 +324,40 @@ export function useAskAttachments(isShown: () => boolean) {
 
       const items = e.clipboardData?.items;
       if (!items) return;
-      let hasImage = false;
+      let hasFile = false;
       for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith("image/")) {
-          hasImage = true;
+        if (items[i].kind === "file") {
+          hasFile = true;
           break;
         }
       }
-      if (hasImage) {
-        handlePaste(e);
+      if (hasFile) {
+        void handlePaste(e);
       }
     };
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
   }, [handlePaste, isShown]);
 
+  const isUploadingAttachments = attachedFiles.some((f) => f.status === "uploading");
+
   return {
     attachedImages,
     setAttachedImages,
     attachedImagesRef,
+    attachedFiles,
+    setAttachedFiles,
+    attachedFilesRef,
+    isUploadingAttachments,
     isDraggingOver,
     setIsDraggingOver,
     fileInputRef,
-    addFilesAsImages,
+    addFiles,
+    addFilesAsImages: addFiles,
     handleFileChange,
     removeAttachedImage,
+    removeAttachedFile,
+    retryAttachedFile,
     handlePaste,
   };
 }

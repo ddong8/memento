@@ -39,6 +39,7 @@ import { normalizePermissionMode } from "../services/scheduled-tasks";
 import { wsManager } from "../services/ws-manager";
 import { modelFamily } from "../services/model-family";
 import { askConversationRoutes, bustConvList, CHECKPOINT_CONFIG_KEY } from "./ask-conversations";
+import { extractAttachmentContextForAi, normalizeTurnAttachments } from "../services/chat-attachments";
 
 const BUILTIN_DIRECT_AGENT_MODES = new Set([
   "claude",
@@ -458,7 +459,18 @@ askRoutes.post("/", async (c) => {
   const deps = c.get("deps");
   const user = await currentUser(c);
   const body = await parseJsonObject(c);
-  const question = String(body.question ?? "").trim();
+  const images = Array.isArray(body.images) ? body.images.filter((x): x is string => typeof x === "string") : [];
+  const attachments = normalizeTurnAttachments(body.attachments, user.id);
+  const rawQuestion = String(body.question ?? "").trim();
+  const question =
+    rawQuestion ||
+    (attachments.length > 0
+      ? attachments.length === 1
+        ? `请分析附件：${attachments[0]!.name}`
+        : `请分析这 ${attachments.length} 个附件`
+      : images.length > 0
+        ? "请分析这张图片"
+        : "");
   if (!question) throw new HttpError(400, "question is required");
 
   const requestId = typeof body.request_id === "string" && body.request_id.trim() ? body.request_id.trim() : null;
@@ -469,7 +481,6 @@ askRoutes.post("/", async (c) => {
   const sessionId = typeof body.session_id === "string" ? body.session_id.trim() || null : null;
   const permissionMode = normalizePermissionMode(typeof body.permission_mode === "string" ? body.permission_mode : "full");
   const projectId = typeof body.project_id === "string" ? body.project_id.trim() || null : null;
-  const images = Array.isArray(body.images) ? body.images.filter((x): x is string => typeof x === "string") : [];
 
   const reqConfig: Record<string, unknown> = {
     execution_mode: executionMode,
@@ -669,6 +680,7 @@ askRoutes.post("/", async (c) => {
           switchedFromMode: switchedProvider ? prevExecutionMode : null,
           timeoutSeconds,
           images,
+          attachments,
           liveRules,
           checkpoint: { user_created_at: userCreatedAt },
         },
@@ -685,6 +697,7 @@ askRoutes.post("/", async (c) => {
       deviceName: resolved.deviceName || targetDevice,
       title: convTitle,
       images,
+      attachments,
       resume: {
         kind: "direct_agent",
         kwargs: {
@@ -727,11 +740,15 @@ askRoutes.post("/", async (c) => {
       let durationMs = 0;
 
       try {
+        const attachmentContext = attachments.length
+          ? await extractAttachmentContextForAi(runDeps.settings, runUser.id, attachments).catch(() => "")
+          : "";
         const gen = runAgentLoop(runDeps, runUser, {
           question,
           history: turns,
           compactState: (effCfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined) ?? null,
           images,
+          attachmentContext,
           model,
           project: projectId,
           conversationId: convId,
@@ -779,6 +796,7 @@ askRoutes.post("/", async (c) => {
             steps: steps.length ? steps : null,
             sources: sources.length ? sources : null,
             images,
+            attachments: attachments.length ? attachments : null,
             userCreatedAt,
             startedAt: userCreatedAt,
             durationMs,
@@ -799,6 +817,7 @@ askRoutes.post("/", async (c) => {
       deviceName: null,
       title: convTitle,
       images,
+      attachments,
       signal: c.req.raw.signal,
     });
   }
@@ -813,11 +832,15 @@ askRoutes.post("/", async (c) => {
     const docs = contKind === "continue" ? [] : await retrieveDocuments(runDeps.db, runDeps.settings, runDeps.redis(), runUser, question, typeof body.tool_id === "string" ? body.tool_id : null, typeof body.days === "number" ? body.days : null);
     if (docs.length) yield `data: ${JSON.stringify({ type: "sources", sources: docs })}\n\n`;
 
+    const attachmentContext = attachments.length
+      ? await extractAttachmentContextForAi(runDeps.settings, runUser.id, attachments).catch(() => "")
+      : "";
     const { messages } = await buildMessages(runDeps.db, runDeps.redis(), runUser, {
       question,
       contextItems: docs.map((d) => ({ tool_id: d.tool_id, title: d.title, relative_path: d.relative_path, synced_at: d.synced_at, snippet: d.excerpt })),
       history: turns,
       images,
+      attachmentContext,
       project: projectId,
       liveRules,
     });
@@ -858,6 +881,7 @@ askRoutes.post("/", async (c) => {
           thinking: thinkingBuf || null,
           sources: docs as unknown as Record<string, unknown>[],
           images,
+          attachments: attachments.length ? attachments : null,
           userCreatedAt,
           durationMs,
         });
@@ -875,6 +899,7 @@ askRoutes.post("/", async (c) => {
     deviceName: null,
     title: convTitle,
     images,
+    attachments,
     signal: c.req.raw.signal,
   });
 });

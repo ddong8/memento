@@ -12,6 +12,7 @@ import { safeEqual } from "../utils/common";
 
 export const MEDIA_IMAGE_PREFIX = "/api/media/image/";
 export const MEDIA_VIDEO_PREFIX = "/api/media/video/";
+export const MEDIA_FILE_PREFIX = "/api/media/file/";
 export const MEDIA_URL_PERIOD = 7 * 86400;
 
 export function mediaUrlEpoch(now?: number): number {
@@ -36,6 +37,16 @@ export function videoMediaKey(pathKey: string): string {
   }
   const normalized = parts.join("/");
   return normalized.startsWith("videos/") ? normalized : `videos/${normalized}`;
+}
+
+export function fileMediaKey(pathKey: string): string {
+  const clean = pathKey.replace(/^\/+/, "");
+  const parts = clean.split("/").filter(Boolean);
+  if (!parts.length || parts.some((p) => p === "." || p === ".." || p.includes("\x00") || p.includes("\\"))) {
+    throw new Error("Invalid file media key");
+  }
+  const normalized = parts.join("/");
+  return normalized.startsWith("files/") ? normalized : `files/${normalized}`;
 }
 
 function mediaSig(secretKey: string, key: string, exp: number): string {
@@ -114,6 +125,31 @@ export function videoSignatureOk(
   let normalized: string;
   try {
     normalized = videoMediaKey(key);
+  } catch {
+    return false;
+  }
+  return safeEqual(mediaSig(secretKey, normalized, exp), sig);
+}
+
+export function signFileUrl<T>(url: T, secretKey: string, now?: number): T {
+  if (typeof url !== "string" || !url.startsWith(MEDIA_FILE_PREFIX)) return url;
+  const path = url.split("?", 1)[0]!;
+  const exp = (mediaUrlEpoch(now) + 2) * MEDIA_URL_PERIOD;
+  const key = fileMediaKey(path.slice(MEDIA_FILE_PREFIX.length));
+  return `${path}?exp=${exp}&sig=${mediaSig(secretKey, key, exp)}` as T;
+}
+
+export function fileSignatureOk(
+  secretKey: string,
+  key: string,
+  exp: number | null | undefined,
+  sig: string | null | undefined,
+  now?: number,
+): boolean {
+  if (!exp || !sig || exp < (now ?? Date.now() / 1000)) return false;
+  let normalized: string;
+  try {
+    normalized = fileMediaKey(key);
   } catch {
     return false;
   }
@@ -203,19 +239,78 @@ async function localVideoRoot(settings: Settings): Promise<string> {
   }
 }
 
-function guessMimeFromExt(key: string, fallback: string): string {
+const EXT_MIME_MAP: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".m4v": "video/x-m4v",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".ogv": "video/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/opus",
+  ".flac": "audio/flac",
+  ".wma": "audio/x-ms-wma",
+  ".amr": "audio/amr",
+  ".pdf": "application/pdf",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".rtf": "application/rtf",
+  ".odt": "application/vnd.oasis.opendocument.text",
+  ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+  ".odp": "application/vnd.oasis.opendocument.presentation",
+  ".txt": "text/plain; charset=utf-8",
+  ".log": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".markdown": "text/markdown; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".tsv": "text/tab-separated-values; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".yaml": "application/yaml; charset=utf-8",
+  ".yml": "application/yaml; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".ts": "text/typescript; charset=utf-8",
+  ".tsx": "text/typescript; charset=utf-8",
+  ".jsx": "text/javascript; charset=utf-8",
+  ".py": "text/x-python; charset=utf-8",
+  ".sh": "text/x-shellscript; charset=utf-8",
+  ".sql": "application/sql; charset=utf-8",
+  ".srt": "text/plain; charset=utf-8",
+  ".vtt": "text/vtt; charset=utf-8",
+  ".zip": "application/zip",
+  ".tar": "application/x-tar",
+  ".gz": "application/gzip",
+  ".tgz": "application/gzip",
+  ".7z": "application/x-7z-compressed",
+  ".rar": "application/vnd.rar",
+};
+
+export function guessMimeFromExt(key: string, fallback: string): string {
   const ext = extname(key).toLowerCase();
-  if (ext === ".png") return "image/png";
-  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
-  if (ext === ".webp") return "image/webp";
-  if (ext === ".gif") return "image/gif";
-  if (ext === ".bmp") return "image/bmp";
-  if (ext === ".avif") return "image/avif";
-  if (ext === ".webm") return "video/webm";
-  if (ext === ".mov") return "video/quicktime";
-  if (ext === ".m4v") return "video/x-m4v";
-  if (ext === ".mp4") return "video/mp4";
-  return fallback;
+  return EXT_MIME_MAP[ext] ?? fallback;
 }
 
 async function streamToBuffer(body: unknown): Promise<Buffer> {
@@ -331,9 +426,11 @@ export async function deleteObject(settings: Settings, key: string): Promise<boo
 }
 
 const IMAGE_LINK_RE = /\/api\/media\/image\/[A-Za-z0-9_.\-/]+(?:\?[^\s)"'>]*)?/g;
+const FILE_LINK_RE = /\/api\/media\/file\/[A-Za-z0-9_.\-/]+(?:\?[^\s)"'>]*)?/g;
 const CHAT_IMG_PATH_RE = /(?:\/tmp\/memento_images|\/data2\/memento\/images)\/([A-Za-z0-9_-]{1,80})\/(image_[A-Za-z0-9_]{1,40}\.(?:png|jpe?g|webp|gif|bmp|avif))/gi;
+const CHAT_ATT_PATH_RE = /(?:\/tmp\/memento_attachments|\/data2\/memento\/attachments)\/([A-Za-z0-9_-]{1,80})\/(att_[A-Za-z0-9_.-]{1,96})/gi;
 
-/** Extract storage keys owned by a conversation's turns (user-scoped videos & chat-images). */
+/** Extract storage keys owned by a conversation's turns (user-scoped videos, files, chat-images & attachment refs). */
 export function extractConversationMediaKeys(turns: unknown, userId?: string | null): string[] {
   if (!Array.isArray(turns)) return [];
   const keys = new Set<string>();
@@ -363,9 +460,25 @@ export function extractConversationMediaKeys(turns: unknown, userId?: string | n
         }
       }
     }
+    if (text.includes(MEDIA_FILE_PREFIX)) {
+      for (const m of text.matchAll(FILE_LINK_RE)) {
+        const path = m[0].split("?", 1)[0]!;
+        try {
+          const k = fileMediaKey(path.slice(MEDIA_FILE_PREFIX.length));
+          if (safeUid && k.startsWith(`files/u/${safeUid}/`)) keys.add(k);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
     if (userId && (text.includes("/tmp/memento_images/") || text.includes("/data2/memento/images/"))) {
       for (const m of text.matchAll(CHAT_IMG_PATH_RE)) {
         keys.add(`chat-images/${userId}/${m[1]}/${m[2]!.toLowerCase()}`);
+      }
+    }
+    if (userId && (text.includes("/tmp/memento_attachments/") || text.includes("/data2/memento/attachments/"))) {
+      for (const m of text.matchAll(CHAT_ATT_PATH_RE)) {
+        keys.add(`chat-attachments/${userId}/${m[1]}/${m[2]!.toLowerCase()}.ref`);
       }
     }
   };
@@ -376,6 +489,15 @@ export function extractConversationMediaKeys(turns: unknown, userId?: string | n
     if (Array.isArray(rec.images)) {
       for (const img of rec.images) {
         if (typeof img === "string") scanText(img);
+      }
+    }
+    if (Array.isArray(rec.attachments)) {
+      for (const att of rec.attachments) {
+        if (att && typeof att === "object") {
+          const a = att as Record<string, unknown>;
+          if (typeof a.url === "string") scanText(a.url);
+          if (typeof a.local_path === "string") scanText(a.local_path);
+        }
       }
     }
   }
@@ -490,6 +612,61 @@ export async function readVideoRange(settings: Settings, key: string, start: num
     } finally {
       await fh.close();
     }
+  } catch {
+    return null;
+  }
+}
+
+export async function headFileObject(settings: Settings, key: string): Promise<[number | null, string]> {
+  const normalized = fileMediaKey(key);
+  if (settings.storageDir) {
+    const localPath = safeResolveUnder(settings.storageDir, normalized);
+    if (!localPath) return [null, ""];
+    try {
+      const st = await stat(localPath);
+      if (!st.isFile()) return [null, ""];
+      const ctype = await readFile(`${localPath}.ctype`, "utf8").catch(() => guessMimeFromExt(localPath, "application/octet-stream"));
+      return [st.size, ctype.trim() || guessMimeFromExt(localPath, "application/octet-stream")];
+    } catch {
+      return [null, ""];
+    }
+  }
+  const client = getS3Client(settings);
+  if (!client) return [null, ""];
+  try {
+    const resp = await client.send(new HeadObjectCommand({ Bucket: settings.s3Bucket, Key: normalized }));
+    const size = Number(resp.ContentLength ?? 0);
+    if (size >= 0) return [size, resp.ContentType || guessMimeFromExt(normalized, "application/octet-stream")];
+  } catch {
+    /* not found */
+  }
+  return [null, ""];
+}
+
+export async function readFileRange(settings: Settings, key: string, start: number, end: number): Promise<Buffer | null> {
+  const normalized = fileMediaKey(key);
+  if (settings.storageDir) {
+    const localPath = safeResolveUnder(settings.storageDir, normalized);
+    if (!localPath) return null;
+    try {
+      const fh = await open(localPath, "r");
+      try {
+        const len = end - start + 1;
+        const buf = Buffer.alloc(len);
+        const { bytesRead } = await fh.read(buf, 0, len, start);
+        return buf.subarray(0, bytesRead);
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+  const client = getS3Client(settings);
+  if (!client) return null;
+  try {
+    const resp = await client.send(new GetObjectCommand({ Bucket: settings.s3Bucket, Key: normalized, Range: `bytes=${start}-${end}` }));
+    return await streamToBuffer(resp.Body);
   } catch {
     return null;
   }

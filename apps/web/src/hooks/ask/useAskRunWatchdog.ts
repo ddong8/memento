@@ -3,7 +3,7 @@ import { api, forgetRunStatus, invalidateApiCache } from "@/lib/api-client";
 import type { CachedAskState } from "@/lib/ask/cache";
 import type { LiveActivityAction } from "@/lib/ask/live-activity";
 import { clearRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
-import { mergeFinishedTurns, turnsChanged, type Turn } from "@/lib/ask/turns";
+import { mergeFinishedTurns, turnsChanged, type ChatAttachment, type Turn } from "@/lib/ask/turns";
 import { isLiveConnected, onLiveEvent } from "@/lib/live-events";
 
 export interface LiveActivityPatch {
@@ -46,6 +46,7 @@ export interface UseAskRunWatchdogParams {
       runImages?: string[],
       runStartedAt?: number | null,
       runEvents?: number | null,
+      runAttachments?: ChatAttachment[],
     ) => Promise<void>) | null
   >;
   postNativeLiveActivityRef: MutableRefObject<((action: LiveActivityAction, patch: LiveActivityPatch) => void) | null>;
@@ -150,14 +151,26 @@ export function useAskRunWatchdog({
                 setTotalTurns(data.total_turns ?? nextTurns.length);
               }
               if (attachRunRef.current) {
-                void attachRunRef.current(
-                  convId,
-                  activeRun.question || "",
-                  nextTurns,
-                  activeRun.images,
-                  activeRun.started_at,
-                  activeRun.events,
-                );
+                if (activeRun.attachments?.length) {
+                  void attachRunRef.current(
+                    convId,
+                    activeRun.question || "",
+                    nextTurns,
+                    activeRun.images,
+                    activeRun.started_at,
+                    activeRun.events,
+                    activeRun.attachments,
+                  );
+                } else {
+                  void attachRunRef.current(
+                    convId,
+                    activeRun.question || "",
+                    nextTurns,
+                    activeRun.images,
+                    activeRun.started_at,
+                    activeRun.events,
+                  );
+                }
                 pendingScrollToBottomRef.current = true;
                 scrollConversationToBottom(true);
               } else {
@@ -204,7 +217,11 @@ export function useAskRunWatchdog({
             void loadConversationRef.current?.(convId, { force: true, preserveScroll: false });
             return;
           }
-          void attachRunRef.current?.(convId, run.question || "", turnsRef.current, run.images, run.started_at, run.events);
+          if (run.attachments?.length) {
+            void attachRunRef.current?.(convId, run.question || "", turnsRef.current, run.images, run.started_at, run.events, run.attachments);
+          } else {
+            void attachRunRef.current?.(convId, run.question || "", turnsRef.current, run.images, run.started_at, run.events);
+          }
           pendingScrollToBottomRef.current = true;
           scrollConversationToBottom(true);
           return;

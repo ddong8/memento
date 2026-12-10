@@ -69,6 +69,7 @@ import type {
   GitDeliverResponse,
   ConversationHandoffResponse,
 } from "./api-types";
+import type { ChatAttachment } from "./ask/turns";
 
 // The API's request / response types live in api-types.ts; callers keep importing them from here
 export type * from "./api-types";
@@ -1129,6 +1130,28 @@ export const api = {
     }
     const q = params.toString() ? `?${params.toString()}` : "";
     return apiFetch<AgentQuotasResponse>(`/api/agent/quotas/refresh${q}`, { method: "POST" });
+  },
+
+  uploadAttachment: async (file: File): Promise<ChatAttachment> => {
+    const form = new FormData();
+    form.append("file", file, file.name || "attachment.bin");
+    const res = await authFetch(`${getApiBase()}/api/media/upload`, {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const errBody = (await res.json()) as { detail?: unknown };
+        detail = typeof errBody.detail === "string" ? errBody.detail : "";
+      } catch {
+        /* ignore non-JSON */
+      }
+      throw new Error(detail || `上传失败 (HTTP ${res.status})`);
+    }
+    const data = (await res.json()) as { attachment?: ChatAttachment };
+    if (!data.attachment?.url) throw new Error("服务器未返回有效的附件地址");
+    return data.attachment;
   },
 };
 

@@ -16,6 +16,7 @@ import { resolveMerged, type MachineRow } from "./device-merge";
 import { isJunkOrUuidTitle } from "./ingest-service";
 import { dropCopiesOfRun, stepsToToolCalls, type TimelineTurn } from "./session-timeline";
 import { MEDIA_IMAGE_PREFIX, signMediaUrl, signVideoLinksInText, storeImageB64 } from "./storage";
+import { signTurnAttachments, type ChatAttachment } from "./chat-attachments";
 import { findMachineByIdOrHash, normalizeDeviceName } from "./user-filter";
 import { userMachineIds } from "./visibility";
 import { markUsageLimit } from "./agent-limits";
@@ -242,6 +243,24 @@ export function sanitizeToolCallEntry(tc: Record<string, unknown>): Record<strin
         delete args.images;
       }
     }
+    if ("attachments" in args) {
+      if (Array.isArray(args.attachments)) {
+        args.attachments = args.attachments.map((item) => {
+          if (!item || typeof item !== "object") return item;
+          const a = item as Record<string, unknown>;
+          return {
+            ...(a.id ? { id: a.id } : {}),
+            ...(a.name ? { name: a.name } : {}),
+            ...(a.disk_name ? { disk_name: a.disk_name } : {}),
+            ...(a.mime ? { mime: a.mime } : {}),
+            ...(typeof a.size === "number" ? { size: a.size } : {}),
+            ...(a.kind ? { kind: a.kind } : {}),
+          };
+        });
+      } else {
+        delete args.attachments;
+      }
+    }
     copy.args = args;
   }
   return copy;
@@ -342,6 +361,9 @@ export function sanitizeTurnsForResponse(turns: unknown, secretKey?: string, opt
         .filter((img): img is string => typeof img === "string" && (isOlder ? !img.startsWith("data:") : keepInline(img)))
         .slice(0, 12);
       out.images = secretKey ? imgs.map((img) => signMediaUrl(img, secretKey)) : imgs;
+    }
+    if (Array.isArray(out.attachments) && out.attachments.length) {
+      out.attachments = signTurnAttachments(out.attachments, secretKey) as unknown as Record<string, unknown>[];
     }
     if (secretKey && typeof out.content === "string") {
       out.content = signVideoLinksInText(out.content, secretKey);
@@ -635,6 +657,7 @@ export async function appendConversationTurns(
     steps?: Record<string, unknown>[] | null;
     sources?: Record<string, unknown>[] | null;
     images?: string[] | null;
+    attachments?: ChatAttachment[] | null;
     userCreatedAt?: string | null;
     startedAt?: string | null;
     assistantCreatedAt?: string | null;
@@ -674,12 +697,20 @@ export async function appendConversationTurns(
         }).map((tc) => compactToolCallForStorage(tc))
       : [];
 
+  const storedAttachments = Array.isArray(opts.attachments) && opts.attachments.length
+    ? opts.attachments.map((att) => ({
+        ...att,
+        url: typeof att.url === "string" ? att.url.split("?", 1)[0]! : att.url,
+      }))
+    : undefined;
+
   const userAt = opts.userCreatedAt || nowIso;
   const userTurn: TimelineTurn = {
     role: "user",
     content: opts.question,
     created_at: userAt,
     ...(storedImgs?.length ? { images: storedImgs } : {}),
+    ...(storedAttachments?.length ? { attachments: storedAttachments as unknown as Record<string, unknown>[] } : {}),
   };
   const buildAssistTurn = (calls: Record<string, unknown>[]): TimelineTurn => ({
     role: "assistant",

@@ -1,14 +1,19 @@
-// /api/media: S3 or local-backed images and HTTP 206 video streaming (server/server/api/media.py).
-import { Hono } from "hono";
+// /api/media: S3 or local-backed images, HTTP 206 video streaming, and general file attachments (server/server/api/media.py).
+import { Hono, type Context } from "hono";
 
 import { currentUser } from "../auth/current-user";
 import type { AppEnv } from "../context";
 import { HttpError, queryOptionalInt } from "../http";
+import { MAX_ATTACHMENT_BYTES, sanitizeDisplayName, storeUploadedAttachment } from "../services/chat-attachments";
 import {
+  fileMediaKey,
+  fileSignatureOk,
   getBytes,
+  headFileObject,
   headVideoObject,
   mediaKey,
   mediaSignatureOk,
+  readFileRange,
   readVideoRange,
   videoMediaKey,
   videoSignatureOk,
@@ -32,6 +37,40 @@ const SAFE_VIDEO_TYPES = new Set([
   "video/webm",
   "video/quicktime",
   "video/x-m4v",
+]);
+
+const SAFE_INLINE_FILE_TYPES = new Set([
+  ...SAFE_RASTER_IMAGE_TYPES,
+  ...SAFE_VIDEO_TYPES,
+  "video/x-matroska",
+  "video/ogg",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/mp4",
+  "audio/aac",
+  "audio/ogg",
+  "audio/opus",
+  "audio/flac",
+  "audio/webm",
+  "audio/amr",
+  "application/pdf",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "text/tab-separated-values",
+  "text/vtt",
+  "application/json",
+]);
+
+const ACTIVE_SCRIPT_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "image/svg+xml",
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+  "text/xml",
+  "application/xml",
 ]);
 
 const VIDEO_CHUNK_SIZE = 1024 * 1024; // 1 MiB
@@ -214,3 +253,164 @@ mediaRoutes.get("/video/*", async (c) => {
     },
   });
 });
+
+mediaRoutes.post("/upload", async (c) => {
+  const { settings } = c.var.deps;
+  const user = await currentUser(c);
+  const contentLen = Number(c.req.header("content-length") || 0);
+  if (Number.isFinite(contentLen) && contentLen > MAX_ATTACHMENT_BYTES + 2 * 1024 * 1024) {
+    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB）`);
+  }
+  let form: FormData;
+  try {
+    form = await c.req.formData();
+  } catch {
+    throw new HttpError(400, "请使用 multipart/form-data 上传附件文件");
+  }
+  const entry = form.get("file");
+  if (!entry || typeof entry === "string") {
+    throw new HttpError(400, "缺少附件文件字段 file");
+  }
+  const file = entry as File;
+  if (file.size <= 0) {
+    throw new HttpError(400, "附件内容不能为空");
+  }
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB）`);
+  }
+  const buf = Buffer.from(await file.arrayBuffer());
+  const attachment = await storeUploadedAttachment(settings, user.id, {
+    name: file.name || "attachment.bin",
+    mime: file.type || null,
+    data: buf,
+  });
+  return c.json({ attachment }, 201);
+});
+
+async function handleServeFile(c: Context<AppEnv>, headOnly: boolean): Promise<Response> {
+  const { settings } = c.var.deps;
+  const key = wildcardKey(c.req.path, "/api/media/file/");
+  const exp = queryOptionalInt(c, "exp");
+  const sig = c.req.query("sig") ?? null;
+  const rangeHeader = c.req.header("range");
+  const wantDownload = c.req.query("download") === "1" || c.req.query("download") === "true";
+  const rawDownloadName = c.req.query("name") ?? "";
+
+  let normalizedKey: string;
+  try {
+    normalizedKey = fileMediaKey(key);
+  } catch {
+    throw new HttpError(400, "Invalid file key");
+  }
+
+  if (!fileSignatureOk(settings.secretKey, key, exp, sig)) {
+    const auth = c.req.header("authorization");
+    if (!auth) throw new HttpError(403, "File link expired or not signed");
+    const user = await currentUser(c);
+    const parts = normalizedKey.split("/");
+    if (parts.length >= 4 && parts[1] === "u" && parts[2] !== user.id && !seesAll(user, settings)) {
+      throw new HttpError(403, "File access denied");
+    }
+  }
+
+  const [totalSize, rawContentType] = await headFileObject(settings, normalizedKey);
+  if (totalSize === null || totalSize <= 0) throw new HttpError(404, "File not found");
+
+  const baseType = (rawContentType || "application/octet-stream").split(";", 1)[0]!.trim().toLowerCase();
+  const safeName = sanitizeDisplayName(rawDownloadName || normalizedKey.split("/").pop() || "attachment.bin");
+  const asciiFallback = safeName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_") || "attachment.bin";
+  const encodedName = encodeURIComponent(safeName);
+
+  let resolvedType = rawContentType || "application/octet-stream";
+  const baseHeaders: Record<string, string> = {
+    "accept-ranges": "bytes",
+    "cache-control": "private, max-age=604800, immutable",
+    "x-content-type-options": "nosniff",
+  };
+  if (ACTIVE_SCRIPT_TYPES.has(baseType)) {
+    // Prevent stored XSS from uploaded HTML/SVG/JS files while keeping text readable for previewers.
+    baseHeaders["content-security-policy"] = "sandbox";
+    resolvedType = wantDownload ? "application/octet-stream" : "text/plain; charset=utf-8";
+  } else if (!SAFE_INLINE_FILE_TYPES.has(baseType)) {
+    baseHeaders["content-security-policy"] = "sandbox";
+  }
+  baseHeaders["content-type"] = resolvedType;
+  if (wantDownload) {
+    baseHeaders["content-disposition"] = `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`;
+  } else {
+    baseHeaders["content-disposition"] = `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`;
+  }
+
+  const parsed = parseByteRange(rangeHeader, totalSize);
+  if (rangeHeader && parsed === null) {
+    return new Response(null, {
+      status: 416,
+      headers: { ...baseHeaders, "content-range": `bytes */${totalSize}` },
+    });
+  }
+
+  if (headOnly) {
+    return new Response(null, {
+      status: 200,
+      headers: { ...baseHeaders, "content-length": String(totalSize) },
+    });
+  }
+
+  const streamRange = (start: number, end: number) => {
+    let pos = start;
+    let cancelled = false;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (cancelled || pos > end) {
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+          return;
+        }
+        try {
+          const chunkEnd = Math.min(end, pos + VIDEO_CHUNK_SIZE - 1);
+          const chunk = await readFileRange(settings, normalizedKey, pos, chunkEnd);
+          if (cancelled) return;
+          if (!chunk || !chunk.length) {
+            controller.close();
+            return;
+          }
+          pos += chunk.length;
+          controller.enqueue(new Uint8Array(chunk));
+          if (pos > end) controller.close();
+        } catch (err) {
+          if (!cancelled) controller.error(err);
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+  };
+
+  if (parsed !== null) {
+    const [start, end] = parsed;
+    const length = end - start + 1;
+    return new Response(streamRange(start, end), {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        "content-range": `bytes ${start}-${end}/${totalSize}`,
+        "content-length": String(length),
+      },
+    });
+  }
+
+  return new Response(streamRange(0, totalSize - 1), {
+    status: 200,
+    headers: {
+      ...baseHeaders,
+      "content-length": String(totalSize),
+    },
+  });
+}
+
+mediaRoutes.get("/file/*", (c) => handleServeFile(c, false));
+mediaRoutes.on("HEAD", "/file/*", (c) => handleServeFile(c, true));

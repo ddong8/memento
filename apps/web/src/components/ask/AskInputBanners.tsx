@@ -1,14 +1,44 @@
 "use client";
 
 import { memo, type RefObject } from "react";
-import { Icon } from "@/components/aurora/Icon";
+import { Icon, type IconName } from "@/components/aurora/Icon";
 import type { FollowUp } from "@/lib/ask/followups";
+import { formatAttachmentSize, type ChatAttachmentKind } from "@/lib/ask/turns";
 
 export interface AttachedImageItem {
   id: string;
   name: string;
   dataUrl: string;
   size: number;
+}
+
+export interface AttachedFileItem {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  kind: ChatAttachmentKind;
+  status: "uploading" | "ready" | "error";
+  error?: string;
+}
+
+function attachmentVisual(kind: ChatAttachmentKind): { icon: IconName; fg: string; bg: string } {
+  switch (kind) {
+    case "audio":
+      return { icon: "music", fg: "#059669", bg: "rgba(5, 150, 105, 0.12)" };
+    case "video":
+      return { icon: "film", fg: "#0284C7", bg: "rgba(2, 132, 199, 0.12)" };
+    case "document":
+      return { icon: "file_text", fg: "#DC2626", bg: "rgba(220, 38, 38, 0.11)" };
+    case "text":
+      return { icon: "code", fg: "#4F46E5", bg: "rgba(79, 70, 229, 0.12)" };
+    case "archive":
+      return { icon: "box", fg: "#D97706", bg: "rgba(217, 119, 6, 0.12)" };
+    case "image":
+      return { icon: "image", fg: "#7C3AED", bg: "rgba(124, 58, 237, 0.12)" };
+    default:
+      return { icon: "paperclip", fg: "var(--aurora-accent)", bg: "var(--aurora-accent-soft)" };
+  }
 }
 
 export interface BackgroundTaskItem {
@@ -213,7 +243,20 @@ export const QueuedFollowUpsTray = memo(function QueuedFollowUpsTray({
                 overflowWrap: "anywhere",
               }}
             >
-              {f.text || (isZh ? `${f.images?.length ?? 0} 张图片` : `${f.images?.length ?? 0} image(s)`)}
+              {f.text ||
+                (isZh
+                  ? [
+                      f.images?.length ? `${f.images.length} 张图片` : "",
+                      f.attachments?.length ? `${f.attachments.length} 个文件` : "",
+                    ]
+                      .filter(Boolean)
+                      .join("、") || "附件"
+                  : [
+                      f.images?.length ? `${f.images.length} image(s)` : "",
+                      f.attachments?.length ? `${f.attachments.length} file(s)` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(", ") || "attachment")}
             </span>
             <span
               style={{
@@ -252,14 +295,36 @@ export const QueuedFollowUpsTray = memo(function QueuedFollowUpsTray({
 
 export const AttachedImagesPreview = memo(function AttachedImagesPreview({
   attachedImages,
+  attachedFiles = [],
   isZh,
   onRemove,
+  onRemoveFile,
+  onRetryFile,
 }: {
   attachedImages: readonly AttachedImageItem[];
+  attachedFiles?: readonly AttachedFileItem[];
   isZh: boolean;
   onRemove: (id: string) => void;
+  onRemoveFile?: (id: string) => void;
+  onRetryFile?: (id: string) => void;
 }) {
-  if (attachedImages.length === 0) return null;
+  if (attachedImages.length === 0 && attachedFiles.length === 0) return null;
+  const uploadingCount = attachedFiles.filter((f) => f.status === "uploading").length;
+  const summaryParts: string[] = [];
+  if (attachedImages.length > 0) {
+    summaryParts.push(isZh ? `${attachedImages.length} 张图片` : `${attachedImages.length} image(s)`);
+  }
+  if (attachedFiles.length > 0) {
+    summaryParts.push(isZh ? `${attachedFiles.length} 个文件` : `${attachedFiles.length} file(s)`);
+  }
+  const summaryText = uploadingCount > 0
+    ? isZh
+      ? `正在上传 ${uploadingCount} 个文件…`
+      : `Uploading ${uploadingCount} file(s)…`
+    : isZh
+      ? `已附加 ${summaryParts.join("、")}`
+      : `${summaryParts.join(", ")} attached`;
+
   return (
     <div
       style={{
@@ -268,6 +333,7 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
         flexWrap: "wrap",
         padding: "4px 2px 10px 2px",
         alignItems: "center",
+        maxWidth: "100%",
       }}
     >
       {attachedImages.map((img) => (
@@ -278,8 +344,8 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
             borderRadius: 10,
             overflow: "hidden",
             border: "1px solid var(--aurora-border)",
-            background: "rgba(0,0,0,0.25)",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.2)",
+            background: "var(--aurora-chip)",
+            boxShadow: "0 2px 8px rgba(0,0,0,0.12)",
           }}
         >
           <img
@@ -317,9 +383,123 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
           </button>
         </div>
       ))}
-      <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>
-        {isZh ? `已附加 ${attachedImages.length} 张图片` : `${attachedImages.length} image(s) attached`}
-      </span>
+      {attachedFiles.map((file) => {
+        const vis = attachmentVisual(file.kind);
+        const isErr = file.status === "error";
+        const isUp = file.status === "uploading";
+        const sizeText = formatAttachmentSize(file.size);
+        return (
+          <div
+            key={file.id}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              maxWidth: "min(260px, 100%)",
+              minWidth: 0,
+              padding: "6px 8px",
+              borderRadius: 10,
+              border: `1px solid ${isErr ? "rgba(239, 68, 68, 0.5)" : "var(--aurora-border)"}`,
+              background: isErr ? "rgba(239, 68, 68, 0.08)" : "var(--aurora-surface-solid)",
+              boxSizing: "border-box",
+            }}
+            title={isErr && file.error ? `${file.name} — ${file.error}` : `${file.name}${sizeText ? ` (${sizeText})` : ""}`}
+          >
+            <div
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                background: isErr ? "rgba(239, 68, 68, 0.14)" : vis.bg,
+                color: isErr ? "#EF4444" : vis.fg,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <Icon name={isUp ? "refresh" : vis.icon} size={15} className={isUp ? "animate-spin" : undefined} />
+            </div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "var(--aurora-fg1)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  lineHeight: 1.3,
+                }}
+              >
+                {file.name}
+              </div>
+              <div
+                style={{
+                  fontSize: 10.5,
+                  color: isErr ? "#EF4444" : "var(--aurora-fg3)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  lineHeight: 1.3,
+                }}
+              >
+                {isUp
+                  ? isZh
+                    ? "上传中…"
+                    : "Uploading…"
+                  : isErr
+                    ? file.error || (isZh ? "上传失败" : "Upload failed")
+                    : sizeText || file.kind.toUpperCase()}
+              </div>
+            </div>
+            {isErr && onRetryFile && (
+              <button
+                type="button"
+                onClick={() => onRetryFile(file.id)}
+                title={isZh ? "重试上传" : "Retry upload"}
+                style={{
+                  padding: "2px 6px",
+                  borderRadius: 6,
+                  border: "1px solid rgba(239, 68, 68, 0.45)",
+                  background: "transparent",
+                  color: "#EF4444",
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                {isZh ? "重试" : "Retry"}
+              </button>
+            )}
+            {onRemoveFile && (
+              <button
+                type="button"
+                onClick={() => onRemoveFile(file.id)}
+                title={isZh ? "移除附件" : "Remove attachment"}
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: 6,
+                  border: "none",
+                  background: "transparent",
+                  color: "var(--aurora-fg3)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+                className="hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)]"
+              >
+                <Icon name="close" size={12} />
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>{summaryText}</span>
     </div>
   );
 });

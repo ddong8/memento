@@ -114,6 +114,9 @@ function skipStreamMiddleware(path: string): boolean {
   return (
     path === "/api/events/stream" ||
     path === "/api/ask" ||
+    path === "/api/media/upload" ||
+    path.startsWith("/api/media/file/") ||
+    path.startsWith("/api/media/video/") ||
     path.endsWith("/stream") ||
     path.includes("/files/stream") ||
     path.startsWith("/api/preview/t/") ||

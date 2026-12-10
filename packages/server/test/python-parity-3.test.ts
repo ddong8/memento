@@ -69,6 +69,7 @@ const load = (file: string) => {
 // for a limit until 2099 turned into 26325 once the half day rounded the other way: CI failed at 12:06 UTC on 12-04)
 const RECORDED_AT: Record<string, string> = {
   "plan_service.model_roster": "2026-12-04T00:00:00Z",
+  "storage_service.media_url_epoch": "2026-12-04T00:00:00Z",
 };
 
 describe("the rest of the Python server's functions answer the same in TS", () => {

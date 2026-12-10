@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SearchHit, getApiBase, authFetch, openServerSwitchModal, invalidateApiCache } from "@/lib/api-client";
+import { getLastAskHref } from "@/lib/ask/last-conversation";
 import { useI18n } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
 import { useTheme } from "@/lib/theme-context";
@@ -183,7 +184,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         icon: "terminal",
         badge: "/ask",
         keywords: ["ask", "brain", "agent", "claude", "antigravity", "codex", "大脑", "执事", "对话"],
-        run: () => go("/ask"),
+        run: () => go(getLastAskHref()),
       },
       {
         id: "jump_daily",

@@ -3,6 +3,7 @@
 import { ShortcutsDialog } from "@/components/ask/ShortcutsDialog";
 import { acpModesFor, isCliAgentMode } from "@/lib/ask/agent-modes";
 import { clearRunningTurnSnapshot, matchRunningTurnSnapshot, saveRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
+import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { PERMISSION_MODE_OPTIONS, defaultPermissionMode, normalizePermissionMode, permissionModeLabel, rememberPermissionMode, supportsPermissionModes, type PermissionMode } from "@/lib/ask/permission-mode";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -1313,6 +1314,10 @@ function AskPageContent() {
     const gen = beginRestore();
     lastRestoredIdRef.current = id;
     openedConvIdRef.current = id;
+    // Update URL and last-opened conversation immediately (before cache hit or network await)
+    // so leaving /ask mid-load or hitting turns cache never leaves Sidebar / localStorage stale.
+    replaceAskUrl(hiddenUrlRef, `/ask?id=${id}`);
+    setLastAskConversationId(id);
     try {
       // 若指定了 force，或者在流式运行中切换到了不同会话：立即断开前端对当前旧会话的流式监听，释放前端主线程
       if (options?.force || (streamingRef.current && isSwitchingDifferentConv)) {
@@ -1377,9 +1382,7 @@ function AskPageContent() {
       activeConversationIdRef.current = data.id;
       setActiveConversationId(data.id);
       replaceAskUrl(hiddenUrlRef, `/ask?id=${data.id}`);
-      try {
-        localStorage.setItem("memento_last_ask_conv_id", data.id);
-      } catch {}
+      setLastAskConversationId(data.id);
 
       const loadedTurns = data.turns || [];
       setEmptyConvId(loadedTurns.length === 0 ? data.id : null);
@@ -1564,9 +1567,7 @@ function AskPageContent() {
       } catch {}
     }
     replaceAskUrl(hiddenUrlRef, "/ask");
-    try {
-      localStorage.removeItem("memento_last_ask_conv_id");
-    } catch {}
+    setLastAskConversationId(null);
     clearLocalConvSnapshot();
     setHasMoreTurns(false);
     setTotalTurns(0);
@@ -1834,7 +1835,7 @@ function AskPageContent() {
       let resolvedTargetId = idParam;
       if (!resolvedTargetId && !qParam) {
         if (typeof window !== "undefined") {
-          resolvedTargetId = localStorage.getItem("memento_last_ask_conv_id") || askCache?.activeConversationId || null;
+          resolvedTargetId = readLastAskConversationId() || askCache?.activeConversationId || null;
         }
         if (!resolvedTargetId) {
           try {
@@ -1927,9 +1928,7 @@ function AskPageContent() {
         if (!idParam) {
           replaceAskUrl(hiddenUrlRef, `/ask?id=${targetConvId}`);
         }
-        try {
-          localStorage.setItem("memento_last_ask_conv_id", targetConvId);
-        } catch {}
+        setLastAskConversationId(targetConvId);
 
         let baseTurns = (activeConversationIdRef.current === targetConvId && turns.length > 0)
           ? turns
@@ -2000,6 +1999,8 @@ function AskPageContent() {
         !initialRestoredFromSnapshotRef.current &&
         !turns.some((t) => !t.created_at)
       ) {
+        openedConvIdRef.current = resolvedTargetId;
+        setLastAskConversationId(resolvedTargetId);
         return;
       }
 
@@ -2014,6 +2015,8 @@ function AskPageContent() {
         !turns.some((t) => !t.created_at)
       ) {
         lastRestoredIdRef.current = resolvedTargetId;
+        openedConvIdRef.current = resolvedTargetId;
+        setLastAskConversationId(resolvedTargetId);
         const targetScroll = askCache.scrollTop;
         if (typeof targetScroll === "number" && targetScroll > 0 && chatScrollRef.current) {
           chatScrollRef.current.scrollTop = targetScroll;
@@ -2608,11 +2611,8 @@ function AskPageContent() {
           activeConversationIdRef.current = evt.id;
           setActiveConversationId(evt.id);
           replaceAskUrl(hiddenUrlRef, `/ask?id=${evt.id}`);
-          try {
-            localStorage.setItem("memento_last_ask_conv_id", evt.id);
-          } catch {}
+          setLastAskConversationId(evt.id);
           if (typeof window !== "undefined") {
-            window.dispatchEvent(new CustomEvent("memento_active_chat_change", { detail: { id: evt.id } }));
             window.dispatchEvent(new CustomEvent("memento_ask_start", { detail: { conversation_id: evt.id } }));
           }
         }
@@ -3930,9 +3930,7 @@ function AskPageContent() {
         lastRestoredIdRef.current = id;
         setActiveConversationId(id);
         replaceAskUrl(hiddenUrlRef, `/ask?id=${id}`);
-        try {
-          localStorage.setItem("memento_last_ask_conv_id", id);
-        } catch {}
+        setLastAskConversationId(id);
       };
       setSelectedSessionId(sid);
       if (!sid) {

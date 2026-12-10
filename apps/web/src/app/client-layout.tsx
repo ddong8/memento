@@ -17,6 +17,7 @@ import ActiveRunsMonitor from "@/components/agent/ActiveRunsMonitor";
 import { reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
 import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
 import { isTrustedMessageOrigin, resolveSafeInternalUrl } from "@/lib/navigation-security";
+import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
 const ServerSwitchModal = dynamic(() => import("@/components/server/ServerSwitchModal"), { ssr: false });
@@ -196,8 +197,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
 
     const openAskChat = (convId: string, options?: { force?: boolean }) => {
       if (!convId) return;
+      setLastAskConversationId(convId);
       try {
-        localStorage.setItem("memento_last_ask_conv_id", convId);
         localStorage.setItem("memento_pending_jump_conv_id", convId);
       } catch {}
       const targetUrl = `/ask?id=${encodeURIComponent(convId)}&scroll=bottom`;
@@ -225,7 +226,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       try {
         const parsed = new URL(safePath, window.location.origin);
         if (parsed.pathname === "/ask" || parsed.pathname.startsWith("/ask/")) {
-          const id = parsed.searchParams.get("id") || localStorage.getItem("memento_last_ask_conv_id");
+          const id = parsed.searchParams.get("id") || readLastAskConversationId();
           if (id) {
             openAskChat(id);
             return;

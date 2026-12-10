@@ -1,5 +1,6 @@
 import { useEffect, type MutableRefObject } from "react";
 import type { CachedAskState } from "@/lib/ask/cache";
+import { setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { resolveSafeInternalUrl } from "@/lib/navigation-security";
 
 export interface UseAskNavigationParams {
@@ -87,9 +88,7 @@ export function useAskNavigation({
 
     const askOpenChat = (id: string, options?: { force?: boolean }) => {
       if (!id) return;
-      try {
-        localStorage.setItem("memento_last_ask_conv_id", id);
-      } catch {}
+      setLastAskConversationId(id);
       // 0ms Zero-Latency: If already active
       if (activeConversationIdRef.current === id) {
         if (!window.location.pathname.startsWith("/ask")) {
@@ -122,9 +121,7 @@ export function useAskNavigation({
           const parsed = new URL(safePath, window.location.origin);
           const id = parsed.searchParams.get("id");
           if (id) {
-            try {
-              localStorage.setItem("memento_last_ask_conv_id", id);
-            } catch {}
+            setLastAskConversationId(id);
             // 0ms Zero-Latency: If already on this conversation (e.g. tapping Dynamic Island)
             if (activeConversationIdRef.current === id) {
               if (!window.location.pathname.startsWith("/ask")) {

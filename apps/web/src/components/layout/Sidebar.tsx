@@ -2,10 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch, api } from "@/lib/api-client";
 import { subscribeDeviceWakeups } from "@/lib/ask/device-polling";
+import {
+  getLastAskHref,
+  getServerAskHrefSnapshot,
+  subscribeLastAskHref,
+} from "@/lib/ask/last-conversation";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { UserMenu } from "@/components/UserMenu";
@@ -211,8 +216,9 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   };
 
   const handleItemHover = (targetHref: string) => {
+    const resolvedHref = targetHref === "/ask" || targetHref.startsWith("/ask?") ? getLastAskHref() : targetHref;
     try {
-      router.prefetch(targetHref);
+      router.prefetch(resolvedHref);
     } catch {}
 
     // Pre-warm data caches for specific modules on mouse hover
@@ -258,33 +264,31 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     }
   };
 
-  const [askHref, setAskHref] = useState<string>(() => {
-    if (typeof window === "undefined") return "/ask";
-    try {
-      const lastId = localStorage.getItem("memento_last_ask_conv_id");
-      return lastId ? `/ask?id=${encodeURIComponent(lastId)}` : "/ask";
-    } catch {
-      return "/ask";
-    }
-  });
-
-  useEffect(() => {
-    const updateHref = () => {
-      try {
-        const lastId = localStorage.getItem("memento_last_ask_conv_id");
-        const nextHref = lastId ? `/ask?id=${encodeURIComponent(lastId)}` : "/ask";
-        setAskHref((prev) => (prev !== nextHref ? nextHref : prev));
-      } catch {}
-    };
-    window.addEventListener("storage", updateHref);
-    window.addEventListener("memento_switch_chat", updateHref);
-    return () => {
-      window.removeEventListener("storage", updateHref);
-      window.removeEventListener("memento_switch_chat", updateHref);
-    };
-  }, []);
+  const askHref = useSyncExternalStore(
+    subscribeLastAskHref,
+    getLastAskHref,
+    getServerAskHrefSnapshot,
+  );
 
   const isAskActive = effectivePath === "/ask" || (effectivePath.startsWith("/ask/") && !effectivePath.startsWith("/ask/tools"));
+
+  const handleAskLinkClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    // Already on AI 执事: never let Next Link navigate to a stale ?id= or reload
+    if (isAskActive) {
+      e.preventDefault();
+      if (typeof window !== "undefined" && window.innerWidth < 1024) onClose();
+      return;
+    }
+    // Always resolve the live conversation ID at click time so switching back
+    // from 演播台 or any other menu returns to the exact previous conversation.
+    const liveHref = getLastAskHref();
+    handleItemClick(liveHref);
+    if (liveHref !== askHref) {
+      e.preventDefault();
+      router.push(liveHref);
+    }
+  };
   const isOverviewActive = effectivePath === "/app";
   const isPersonaActive = effectivePath.startsWith("/memory/persona");
   const isMemoryActive = (effectivePath === "/memory" || effectivePath.startsWith("/memory/")) && !isPersonaActive;
@@ -334,7 +338,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           <Link
             href={askHref}
             prefetch={true}
-            onClick={() => handleItemClick(askHref)}
+            onClick={handleAskLinkClick}
             className={`flex items-center gap-2.5 min-w-0 app-region-no-drag ${
               collapsed ? "w-full justify-center" : "flex-1"
             }`}
@@ -449,7 +453,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             icon="sparkles"
             active={isAskActive}
             collapsed={collapsed}
-            onNavigate={handleItemClick}
+            onLinkClick={handleAskLinkClick}
             onHover={handleItemHover}
           />
           <NavRow
@@ -729,6 +733,7 @@ const NavRow = memo(function NavRow({
   badge,
   collapsed = false,
   onClick,
+  onLinkClick,
   onNavigate,
   onHover,
 }: {
@@ -739,11 +744,16 @@ const NavRow = memo(function NavRow({
   badge?: string;
   collapsed?: boolean;
   onClick?: () => void;
+  onLinkClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
   onNavigate?: (href: string) => void;
   onHover?: (href: string) => void;
 }) {
   const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (onLinkClick) {
+      onLinkClick(e);
+      return;
+    }
     if (onNavigate) {
       onNavigate(href);
     }

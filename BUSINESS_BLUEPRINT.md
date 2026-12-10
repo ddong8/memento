@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L937 |
-| 4. 状态归属 | L939-L989 |
-| 自动核对 (Auto Check) | L992-L1157 |
+| 3. 业务规则 | L130-L939 |
+| 4. 状态归属 | L941-L991 |
+| 自动核对 (Auto Check) | L994-L1159 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -733,10 +733,12 @@
 - 代码: `apps/web/src/lib/auth-context.tsx#AuthProvider`, `apps/web/src/lib/api-client.ts#getApiBase`, `apps/desktop/src/main.ts#webToken`
 - 要求: `/api/auth/refresh` @ `apps/web/src/lib/api-client.ts`
 
-### R-MENU-KEEPALIVE 记住上次菜单状态，切换菜单不重新加载
-- 来源: CLAUDE.md（memento）「记住上次菜单状态，切换不重新加载」
-- 代码: `apps/web/src/components/layout/RouteKeepAlive.tsx`, `apps/web/src/app/client-layout.tsx`
-- 测试: `apps/web/test/route-keepalive.test.tsx#keep a hidden page on the route it was left at, and tell it when it's back`, `apps/web/test/route-keepalive.test.tsx#pause hidden pages other than the ask page, keeping their state`
+### R-MENU-KEEPALIVE 记住上次菜单状态，切换菜单不重新加载，切回 AI 执事始终回到离开前的会话
+- 来源: CLAUDE.md（memento）「记住上次菜单状态，切换不重新加载」；用户 2026-12-10「怎么从演播台切回AI执事，会退不到之前的会话啊，老是回到了其它的会话」
+- 说明: 顶层菜单（含 `/ask`、`/studio`）走 `RouteKeepAlive` 保活；当前 AI 执事会话 ID 经 `setLastAskConversationId` 统一写入并派发 `memento_active_chat_change`（加载历史会话时在缓存命中与网络请求前立刻更新，新建/删除会话时清零），侧边栏通过 `useSyncExternalStore` 实时跟踪并在点击「AI 执事」或品牌图标时按实时 `getLastAskHref()` 回跳，不落到启动时残留的旧会话；演播台发布成片到对话时不静默篡改 `memento_last_ask_conv_id`，仅在用户显式点击「立即前往对话观看」时跳转。
+- 代码: `apps/web/src/components/layout/RouteKeepAlive.tsx`, `apps/web/src/app/client-layout.tsx`, `apps/web/src/lib/ask/last-conversation.ts#setLastAskConversationId`, `apps/web/src/components/layout/Sidebar.tsx#Sidebar`, `apps/web/src/app/studio/page.tsx#StudioPage`
+- 测试: `apps/web/test/route-keepalive.test.tsx#keep a hidden page on the route it was left at, and tell it when it's back`, `apps/web/test/route-keepalive.test.tsx#pause hidden pages other than the ask page, keeping their state`, `apps/web/test/sidebar-ask-return.test.tsx#tracks active conversation switches and new chats in Sidebar links without snapping back to initial boot conversation`, `apps/web/test/sidebar-ask-return.test.tsx#resolves live localStorage conversation ID at click time even if storage changed silently before clicking AI 执事 from /studio`
+- 要求: `useSyncExternalStore(` @ `apps/web/src/components/layout/Sidebar.tsx`; `setLastAskConversationId(id)` @ `apps/web/src/app/ask/page.tsx`
 
 ### R-MAC-TRAY Mac 客户端支持最小化到托盘，关窗口不退出
 - 来源: CLAUDE.md（memento）「Mac 支持最小化到托盘」
@@ -1111,7 +1113,7 @@
 | `R-PLAN-THEN-FINISH` | 规划周全后一次性全部完成，追求好用，界面高级精致 | — | — | — | ✅ 约定 |
 | `R-UI-COMMERCIAL` | 界面像成熟商业产品：统一外壳、平实文案、不用 emoji 当图标 | 5/5 | 5/5 | 9/9 | ✅ |
 | `R-LOGIN-PERSIST` | 客户端登录永久记住 | 3/3 | — | 1/1 | ✅ |
-| `R-MENU-KEEPALIVE` | 记住上次菜单状态，切换菜单不重新加载 | 2/2 | 2/2 | — | ✅ |
+| `R-MENU-KEEPALIVE` | 记住上次菜单状态，切换菜单不重新加载，切回 AI 执事始终回到离开前的会话 | 5/5 | 4/4 | 2/2 | ✅ |
 | `R-MAC-TRAY` | Mac 客户端支持最小化到托盘，关窗口不退出 | 1/1 | — | 2/2 | ✅ |
 | `R-THINKING-FULL` | 思考过程始终铺满显示，回答正文字号统一 | 3/3 | 2/2 | 2/2 | ✅ |
 | `R-PASTE-IMAGE-ONCE` | 粘贴图片不重复 | 2/2 | — | 1/1 | ✅ |

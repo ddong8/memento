@@ -2,6 +2,7 @@ import type { AgentSessionItem } from "./sessions";
 import { api,AskConversationSummary,ProjectSummary,type AskConversationDetail,type AgentQuotasResponse } from "@/lib/api-client";
 import type { AgentCapabilities } from "@/lib/api-client";
 import { isConcreteDevice } from "@/lib/ask/devices";
+import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { ExecutionMode,Turn } from "@/lib/ask/turns";
 import { LruMap } from "@/lib/lru-map";
 import type { ToolCallItem } from "@/components/ExecutionCard";
@@ -516,9 +517,9 @@ export function forgetConversation(id: string) {
     const list = JSON.parse(localStorage.getItem(CONVERSATIONS_CACHE_KEY) || "[]");
     if (Array.isArray(list)) localStorage.setItem(CONVERSATIONS_CACHE_KEY, JSON.stringify(list.filter((c: { id?: string }) => c?.id !== id)));
   } catch {}
-  try {
-    if (localStorage.getItem("memento_last_ask_conv_id") === id) localStorage.removeItem("memento_last_ask_conv_id");
-  } catch {}
+  if (readLastAskConversationId() === id) {
+    setLastAskConversationId(null);
+  }
   if (getLocalConvSnapshot()?.id === id) clearLocalConvSnapshot();
 }
 

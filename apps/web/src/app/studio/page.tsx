@@ -1,9 +1,11 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, AskConversationSummary } from "@/lib/api-client";
+import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
+import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { usePlugins } from "@/lib/plugins-context";
 import {
   studioApi,
@@ -203,6 +205,7 @@ function StudioInner() {
 
   // Publish to chat state
   const [targetConvId, setTargetConvId] = useState<string>("");
+  const targetConvManuallyPickedRef = useRef(false);
   const [publishNote, setPublishNote] = useState<string>("");
   const [publishedConvId, setPublishedConvId] = useState<string>("");
   const [publishedVideoUrl, setPublishedVideoUrl] = useState<string>("");
@@ -257,8 +260,8 @@ function StudioInner() {
       setHealth(h);
       setCompute(h.compute || null);
       setConversations(Array.isArray(convs) ? convs : []);
-      if (typeof window !== "undefined") {
-        const lastConv = localStorage.getItem("memento_last_ask_conv_id") || "";
+      if (typeof window !== "undefined" && !targetConvManuallyPickedRef.current) {
+        const lastConv = readLastAskConversationId() || "";
         if (lastConv && convs.some((c) => c.id === lastConv)) {
           setTargetConvId(lastConv);
         }
@@ -314,6 +317,24 @@ function StudioInner() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Studio is kept alive by RouteKeepAlive: when returning from AI 执事, refresh conversation list
+  // and follow the latest active conversation as publish target unless the user manually picked one.
+  useRouteShown(() => {
+    void api
+      .listAskConversations(undefined, 30)
+      .then((convs) => {
+        if (!Array.isArray(convs)) return;
+        setConversations(convs);
+        if (!targetConvManuallyPickedRef.current) {
+          const lastConv = readLastAskConversationId() || "";
+          if (lastConv && convs.some((c) => c.id === lastConv)) {
+            setTargetConvId(lastConv);
+          }
+        }
+      })
+      .catch(() => {});
+  });
 
   // 算力处于连接/启动/运行/关机中时自动轮询最新状态（隐藏标签页暂停 + 在途互斥锁）
   const computeStatus = compute?.status;
@@ -665,10 +686,6 @@ function StudioInner() {
       });
       setPublishedConvId(res.conversation_id);
       setPublishedVideoUrl(res.video_url);
-      if (typeof window !== "undefined") {
-        localStorage.setItem("memento_last_ask_conv_id", res.conversation_id);
-        window.dispatchEvent(new Event("memento_switch_chat"));
-      }
       notify(true, `成片已归档并发送到对话「${res.conversation_title}」，点击下方按钮即可在对话内直接播放`);
     } catch (e) {
       notify(false, `发布到对话失败：${(e as Error).message}`);
@@ -1685,7 +1702,10 @@ function StudioInner() {
                   </label>
                   <select
                     value={targetConvId}
-                    onChange={(e) => setTargetConvId(e.target.value)}
+                    onChange={(e) => {
+                      targetConvManuallyPickedRef.current = true;
+                      setTargetConvId(e.target.value);
+                    }}
                     style={fieldStyle}
                   >
                     <option value="">新建专属对话（自动命名为：演播台成片 · {detail.project.name}）</option>
@@ -1730,7 +1750,14 @@ function StudioInner() {
                     <Btn
                       icon="message"
                       variant="ghost"
-                      onClick={() => router.push(`/ask?id=${encodeURIComponent(publishedConvId)}`)}
+                      onClick={() => {
+                        setLastAskConversationId(publishedConvId);
+                        if (typeof window.__memento_open_chat === "function") {
+                          window.__memento_open_chat(publishedConvId);
+                        } else {
+                          router.push(`/ask?id=${encodeURIComponent(publishedConvId)}`);
+                        }
+                      }}
                     >
                       立即前往对话观看
                     </Btn>

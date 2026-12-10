@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7e082e4a` · Updated: `2026-12-09`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `bd4080e3` · Updated: `2026-12-10`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 404 个接口 · 39 个前端页面 · 42 个数据模型 · 96 个服务模块 · 297 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 404 个接口 · 39 个前端页面 · 42 个数据模型 · 96 个服务模块 · 298 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4f132284` (2026-12-10): fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-MEMORY-NO-STALE-FACT`, `R-SELF-EVOLVE`, `R-REMOTE-EXEC-SWITCH`, `R-HANDOVER-ADOPTED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `ff311b93` (2026-12-10): feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `T-FOLLOWUP`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -694,7 +694,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 94 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 95 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 94 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 79 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 12 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts` |
@@ -705,16 +705,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (12 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (13 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (8 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (8 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (9 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (9 commits)
+- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (7 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
+- [`packages/daemon/src/capabilities.ts`](packages/daemon/src/capabilities.ts) (6 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (6 commits)
-- [`apps/web/src/components/viewers/MarkdownViewer.tsx`](apps/web/src/components/viewers/MarkdownViewer.tsx) (5 commits)
-- [`packages/daemon/src/capabilities.ts`](packages/daemon/src/capabilities.ts) (5 commits)
+- [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -737,12 +737,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `ff311b93` (2026-12-10): feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199）
 - `4f132284` (2026-12-10): fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30）
 - `fe20e672` (2026-12-10): fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26）
 - `97e77bb9` (2026-12-09): chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29）
 - `7d8a1bd4` (2026-12-08): fix(蓝图): 技术栈里的 GitOps 工具按清单识别，不再一律写成 Fleet
 - `6c6e2a8d` (2026-12-08): test(复盘): 设备踩坑清除用例每次读之前清掉进程内缓存
-- `9fde3e74` (2026-12-08): fix(复盘): 设备踩坑被之后同一台设备上的会话证明已不成立时，不再注入
 
 ## 10. Key Environment Variables & Configuration
 
@@ -765,9 +765,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `ff311b93` feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199） → `T-CONVERSATION`, `T-FOLLOWUP`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CLAUDE-RESUME-IN-PLACE`, `R-APP-NAME`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-ORPHAN-TASK-TAKEOVER`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-ASK-ONLY-NO-DEVICE`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-STUDIO-INLINE-PLAY`, `R-ALL-AGENTS-BIDIRECTIONAL`, `S-RUN-STATE`, `S-MODEL-CHOICE`, `S-FOLLOWUPS`
 - `4f132284` fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30） → `R-MEMORY-NO-STALE-FACT`, `R-SELF-EVOLVE`
 - `fe20e672` fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26） → `R-REMOTE-EXEC-SWITCH`, `R-HANDOVER-ADOPTED`
-- `97e77bb9` chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

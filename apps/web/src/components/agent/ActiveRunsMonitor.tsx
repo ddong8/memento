@@ -8,6 +8,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { useAuth } from "@/lib/auth-context";
 import { sendLocalNotification } from "@/lib/native-notify";
 import { onLiveEvent, onLiveStatus, useLiveConnected } from "@/lib/live-events";
+import { ACTIVE_CHAT_CHANGE_EVENT, readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 
 export default function ActiveRunsMonitor() {
   const { token } = useAuth();
@@ -16,7 +17,7 @@ export default function ActiveRunsMonitor() {
   const searchParams = useSearchParams();
   const [activeChatId, setActiveChatId] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
-    return new URLSearchParams(window.location.search).get("id") || localStorage.getItem("memento_last_ask_conv_id");
+    return new URLSearchParams(window.location.search).get("id") || readLastAskConversationId();
   });
 
   // 精准同步当前正在观察的会话ID，监听 URL、路由与页面内动态切换事件
@@ -24,7 +25,7 @@ export default function ActiveRunsMonitor() {
     const syncCurrentId = (newId?: string | null) => {
       if (typeof window === "undefined") return;
       const urlId = new URLSearchParams(window.location.search).get("id");
-      const storedId = localStorage.getItem("memento_last_ask_conv_id");
+      const storedId = readLastAskConversationId();
       setActiveChatId(newId || urlId || storedId || null);
     };
 
@@ -34,10 +35,10 @@ export default function ActiveRunsMonitor() {
     const handlePopState = () => syncCurrentId();
 
     window.addEventListener("popstate", handlePopState);
-    window.addEventListener("memento_active_chat_change", handleActiveChat);
+    window.addEventListener(ACTIVE_CHAT_CHANGE_EVENT, handleActiveChat);
     return () => {
       window.removeEventListener("popstate", handlePopState);
-      window.removeEventListener("memento_active_chat_change", handleActiveChat);
+      window.removeEventListener(ACTIVE_CHAT_CHANGE_EVENT, handleActiveChat);
     };
   }, [pathname, searchParams]);
 
@@ -529,8 +530,8 @@ export default function ActiveRunsMonitor() {
 
   const jumpToChat = (convId: string) => {
     if (typeof window !== "undefined") {
+      setLastAskConversationId(convId);
       try {
-        localStorage.setItem("memento_last_ask_conv_id", convId);
         localStorage.setItem("memento_pending_jump_conv_id", convId);
       } catch {}
       if (typeof window.__memento_open_chat === "function") {

@@ -1,4 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { rename, rm } from "node:fs/promises";
 import http from "node:http";
 
 /** The server's LAN addresses, as the heartbeat hands them out. */
@@ -143,6 +145,98 @@ export function hostFetch(
     req.on("timeout", () => req.destroy(new Error("LAN request timed out")));
     req.on("error", reject);
     if (init.body !== undefined) req.write(init.body);
+    req.end();
+  });
+}
+
+/**
+ * Streams a plain-HTTP LAN response directly to `destPath` (via atomic `.tmp` + rename) with
+ * constant memory usage, byte-limit enforcement, and activity-reset idle timeout.
+ */
+export function streamHostDownload(
+  url: string,
+  init: { headers?: Record<string, string>; idleTimeoutMs?: number; maxBytes: number },
+  host: string,
+  destPath: string,
+): Promise<number> {
+  const u = new URL(url);
+  const idleTimeoutMs = init.idleTimeoutMs ?? 60_000;
+  const tmpPath = `${destPath}.tmp.${randomBytes(4).toString("hex")}`;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let ws: ReturnType<typeof createWriteStream> | null = null;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      try {
+        ws?.destroy();
+      } catch {
+        /* ignore */
+      }
+      void rm(tmpPath, { force: true }).catch(() => {});
+      reject(err);
+    };
+
+    const req = http.request(
+      {
+        hostname: u.hostname.replace(/^\[|\]$/g, ""),
+        port: u.port || 80,
+        path: `${u.pathname}${u.search}`,
+        method: "GET",
+        headers: { ...init.headers, host },
+        timeout: idleTimeoutMs,
+      },
+      (res) => {
+        const status = res.statusCode ?? 502;
+        if (status < 200 || status >= 300) {
+          res.resume();
+          fail(new Error(`HTTP ${status}`));
+          return;
+        }
+        const lenHdr = Number(res.headers["content-length"] || 0);
+        if (Number.isFinite(lenHdr) && lenHdr > init.maxBytes) {
+          res.destroy();
+          fail(new Error("Attachment exceeds size limit"));
+          return;
+        }
+        ws = createWriteStream(tmpPath);
+        let written = 0;
+        res.on("data", (chunk: Buffer) => {
+          written += chunk.length;
+          if (written > init.maxBytes) {
+            res.destroy();
+            fail(new Error("Attachment exceeds size limit"));
+            return;
+          }
+          if (!ws!.write(chunk)) {
+            res.pause();
+            ws!.once("drain", () => res.resume());
+          }
+        });
+        res.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
+        ws.on("error", (err) => {
+          res.destroy();
+          fail(err instanceof Error ? err : new Error(String(err)));
+        });
+        res.on("end", () => {
+          if (settled) return;
+          ws!.end(() => {
+            if (settled) return;
+            rename(tmpPath, destPath)
+              .then(() => {
+                if (settled) return;
+                settled = true;
+                resolve(written);
+              })
+              .catch((err) => fail(err instanceof Error ? err : new Error(String(err))));
+          });
+        });
+      },
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error("LAN download timed out"));
+    });
+    req.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
     req.end();
   });
 }

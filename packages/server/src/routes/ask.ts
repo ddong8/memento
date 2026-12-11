@@ -39,7 +39,7 @@ import { normalizePermissionMode } from "../services/scheduled-tasks";
 import { wsManager } from "../services/ws-manager";
 import { modelFamily } from "../services/model-family";
 import { askConversationRoutes, bustConvList, CHECKPOINT_CONFIG_KEY } from "./ask-conversations";
-import { extractAttachmentContextForAi, normalizeTurnAttachments } from "../services/chat-attachments";
+import { extractAttachmentContextForAi, normalizeTurnAttachments, resolveMaxAttachmentBytes } from "../services/chat-attachments";
 
 const BUILTIN_DIRECT_AGENT_MODES = new Set([
   "claude",
@@ -460,7 +460,7 @@ askRoutes.post("/", async (c) => {
   const user = await currentUser(c);
   const body = await parseJsonObject(c);
   const images = Array.isArray(body.images) ? body.images.filter((x): x is string => typeof x === "string") : [];
-  const attachments = normalizeTurnAttachments(body.attachments, user.id);
+  const attachments = normalizeTurnAttachments(body.attachments, user.id, resolveMaxAttachmentBytes(deps.settings));
   const rawQuestion = String(body.question ?? "").trim();
   const question =
     rawQuestion ||

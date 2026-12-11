@@ -1,10 +1,11 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AskComposer } from "../src/components/ask/AskComposer";
 import { AttachedImagesPreview } from "../src/components/ask/AskInputBanners";
 import { cleanUserMessage, UserBubble } from "../src/components/ask/bubbles";
+import { api, DEFAULT_MEDIA_UPLOAD_CONFIG } from "../src/lib/api-client";
 import { formatAttachmentSize, inferAttachmentKind, type ChatAttachment } from "../src/lib/ask/turns";
 import { detectMediaType } from "../src/components/viewers/media-utils";
 
@@ -125,5 +126,132 @@ describe("general chat attachments UI & helpers", () => {
     expect(html).toContain("download=1");
     expect(html).toContain(encodeURIComponent("客户访谈.m4a"));
     expect(html).toContain("请总结录音和文档的重点");
+  });
+
+  it("renders live upload progress percentage and progress bar for large uploading attachments", () => {
+    const html = renderToString(
+      createElement(AttachedImagesPreview, {
+        attachedImages: [],
+        attachedFiles: [
+          {
+            id: "f-big",
+            name: "项目演示.mp4",
+            size: 180 * 1024 * 1024,
+            mime: "video/mp4",
+            kind: "video",
+            status: "uploading",
+            progress: 64,
+          },
+        ],
+        isZh: true,
+        onRemove: () => {},
+        onRemoveFile: () => {},
+      }),
+    );
+    expect(html).toContain("项目演示.mp4");
+    expect(html).toContain("上传中 64%");
+    expect(html).toContain("width:64%");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("chunks attachments above direct upload threshold via init/part/complete and aborts cleanly on failure", async () => {
+    expect(DEFAULT_MEDIA_UPLOAD_CONFIG.max_attachment_mb).toBe(500);
+    expect(DEFAULT_MEDIA_UPLOAD_CONFIG.chunk_size_bytes).toBe(8 * 1024 * 1024);
+
+    const calls: Array<{ url: string; method: string }> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method || "GET").toUpperCase();
+      calls.push({ url, method });
+      if (url.endsWith("/api/media/upload/init")) {
+        return new Response(JSON.stringify({ upload_id: "sess1234567890abcdef", part_size: 4, total_parts: 3 }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/api/media/upload/sess1234567890abcdef/part/")) {
+        return new Response(JSON.stringify({ part_number: 1, size: 4, etag: "etag" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/media/upload/sess1234567890abcdef/complete")) {
+        return new Response(
+          JSON.stringify({
+            attachment: {
+              id: "attbig",
+              name: "big.mp4",
+              mime: "video/mp4",
+              size: 10,
+              kind: "video",
+              url: "/api/media/file/files/u/u1/ab/attbig.mp4?exp=999&sig=ok",
+            },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const progressHistory: number[] = [];
+    const fakeFile = new File([new Uint8Array(10)], "big.mp4", { type: "video/mp4" });
+    const uploaded = await api.uploadAttachment(fakeFile, {
+      config: {
+        max_attachment_bytes: 500 * 1024 * 1024,
+        max_attachment_mb: 500,
+        max_attachments_per_message: 10,
+        chunk_size_bytes: 4,
+        direct_upload_threshold_bytes: 5,
+      },
+      onProgress: (p) => progressHistory.push(p),
+    });
+    expect(uploaded.id).toBe("attbig");
+    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/api/media/upload/init"))).toBe(true);
+    expect(calls.filter((c) => c.method === "PUT" && c.url.includes("/part/"))).toHaveLength(3);
+    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/complete"))).toBe(true);
+    expect(progressHistory[progressHistory.length - 1]).toBe(100);
+
+    // Abort path: when part 2 returns 400, client issues DELETE cleanup
+    calls.length = 0;
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method || "GET").toUpperCase();
+      calls.push({ url, method });
+      if (url.endsWith("/api/media/upload/init")) {
+        return new Response(JSON.stringify({ upload_id: "sessabort1234567890", part_size: 4, total_parts: 2 }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/part/2")) {
+        return new Response(JSON.stringify({ detail: "分片校验失败" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/part/1")) {
+        return new Response(JSON.stringify({ part_number: 1, size: 4, etag: "e1" }), { status: 200 });
+      }
+      if (method === "DELETE") {
+        return new Response(JSON.stringify({ aborted: true }), { status: 200 });
+      }
+      return new Response("err", { status: 500 });
+    });
+
+    await expect(
+      api.uploadAttachment(new File([new Uint8Array(8)], "fail.mp4", { type: "video/mp4" }), {
+        config: {
+          max_attachment_bytes: 500 * 1024 * 1024,
+          max_attachment_mb: 500,
+          max_attachments_per_message: 10,
+          chunk_size_bytes: 4,
+          direct_upload_threshold_bytes: 5,
+        },
+      }),
+    ).rejects.toThrow("分片校验失败");
+    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/api/media/upload/sessabort1234567890"))).toBe(true);
   });
 });

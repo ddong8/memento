@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { AskComposerHandle } from "@/components/ask/AskComposer";
-import { api } from "@/lib/api-client";
+import { api, DEFAULT_MEDIA_UPLOAD_CONFIG, type MediaUploadConfig } from "@/lib/api-client";
 import {
   compressImageToDataUrl,
   inferAttachmentKind,
@@ -12,8 +12,8 @@ import {
 } from "@/lib/ask/turns";
 import { showInAppToast } from "@/lib/native-notify";
 
-export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024; // 50 MiB
-export const MAX_FILE_ATTACHMENTS = 10;
+export const MAX_ATTACHMENT_BYTES = DEFAULT_MEDIA_UPLOAD_CONFIG.max_attachment_bytes; // 500 MiB default
+export const MAX_FILE_ATTACHMENTS = DEFAULT_MEDIA_UPLOAD_CONFIG.max_attachments_per_message;
 
 /** An image attached to the next message: compressed to a data URL in the browser. */
 export interface AttachedImage {
@@ -31,6 +31,7 @@ export interface AttachedFile {
   mime: string;
   kind: ChatAttachmentKind;
   status: "uploading" | "ready" | "error";
+  progress?: number;
   error?: string;
   attachment?: ChatAttachment;
   file?: File;
@@ -65,18 +66,43 @@ export function useAskAttachments(isShown: () => boolean) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastPasteTimeRef = useRef<number>(0);
   const recentPastedFingerprintsRef = useRef<Map<string, number>>(new Map());
+  const uploadAbortsRef = useRef<Map<string, AbortController>>(new Map());
+  const mediaConfigRef = useRef<MediaUploadConfig>(DEFAULT_MEDIA_UPLOAD_CONFIG);
   const mountedRef = useRef<boolean>(true);
   useEffect(() => {
     mountedRef.current = true;
+    const aborts = uploadAbortsRef.current;
+    void api
+      .getMediaConfig()
+      .then((cfg) => {
+        if (mountedRef.current && cfg) {
+          mediaConfigRef.current = cfg;
+        }
+      })
+      .catch(() => {});
     return () => {
       mountedRef.current = false;
+      for (const ctrl of aborts.values()) ctrl.abort();
+      aborts.clear();
     };
   }, []);
 
   const uploadSingleFile = useCallback(async (id: string, file: File) => {
+    const controller = new AbortController();
+    uploadAbortsRef.current.get(id)?.abort();
+    uploadAbortsRef.current.set(id, controller);
     try {
-      const uploaded = await api.uploadAttachment(file);
-      if (!mountedRef.current) return;
+      const uploaded = await api.uploadAttachment(file, {
+        config: mediaConfigRef.current,
+        signal: controller.signal,
+        onProgress: (pct) => {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          setAttachedFiles((prev) =>
+            prev.map((item) => (item.id === id && item.status === "uploading" ? { ...item, progress: pct } : item)),
+          );
+        },
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
       setAttachedFiles((prev) =>
         prev.map((item) =>
           item.id === id
@@ -87,6 +113,7 @@ export function useAskAttachments(isShown: () => boolean) {
                 size: uploaded.size || item.size,
                 kind: uploaded.kind || item.kind,
                 status: "ready",
+                progress: 100,
                 error: undefined,
                 attachment: uploaded,
                 file: undefined,
@@ -95,12 +122,18 @@ export function useAskAttachments(isShown: () => boolean) {
         ),
       );
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || controller.signal.aborted || (err as { name?: string })?.name === "AbortError") {
+        return;
+      }
       const msg = err instanceof Error ? err.message : "上传失败";
       setAttachedFiles((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, status: "error", error: msg, file } : item)),
+        prev.map((item) => (item.id === id ? { ...item, status: "error", progress: undefined, error: msg, file } : item)),
       );
       showInAppToast("附件上传失败", `${file.name || "文件"}: ${msg}`);
+    } finally {
+      if (uploadAbortsRef.current.get(id) === controller) {
+        uploadAbortsRef.current.delete(id);
+      }
     }
   }, []);
 
@@ -133,16 +166,17 @@ export function useAskAttachments(isShown: () => boolean) {
         }
 
         // General non-image attachment (audio, video, PDF, Office docs, text/code, archives, etc.)
+        const cfg = mediaConfigRef.current;
         if (file.size <= 0) {
           showInAppToast("无法附加空文件", file.name || "未命名文件");
           continue;
         }
-        if (file.size > MAX_ATTACHMENT_BYTES) {
-          showInAppToast("附件超过大小限制", `${file.name || "文件"} 超过 50 MB 上限`);
+        if (file.size > cfg.max_attachment_bytes) {
+          showInAppToast("附件超过大小限制", `${file.name || "文件"} 超过 ${cfg.max_attachment_mb} MB 上限`);
           continue;
         }
-        if (existingFileCount + toUpload.length >= MAX_FILE_ATTACHMENTS) {
-          showInAppToast("附件数量已达上限", `单次提问最多附加 ${MAX_FILE_ATTACHMENTS} 个文件`);
+        if (existingFileCount + toUpload.length >= cfg.max_attachments_per_message) {
+          showInAppToast("附件数量已达上限", `单次提问最多附加 ${cfg.max_attachments_per_message} 个文件`);
           break;
         }
         const fp = `${file.name || "file"}_${file.size}_${file.lastModified || 0}`;
@@ -210,6 +244,8 @@ export function useAskAttachments(isShown: () => boolean) {
   }, []);
 
   const removeAttachedFile = useCallback((id: string) => {
+    uploadAbortsRef.current.get(id)?.abort();
+    uploadAbortsRef.current.delete(id);
     setAttachedFiles((prev) => prev.filter((f) => f.id !== id));
   }, []);
 
@@ -218,7 +254,7 @@ export function useAskAttachments(isShown: () => boolean) {
       const target = attachedFilesRef.current.find((f) => f.id === id);
       if (!target?.file) return;
       setAttachedFiles((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, status: "uploading", error: undefined } : item)),
+        prev.map((item) => (item.id === id ? { ...item, status: "uploading", progress: 0, error: undefined } : item)),
       );
       void uploadSingleFile(id, target.file);
     },

@@ -147,7 +147,7 @@ server {
         proxy_set_header X-Forwarded-Proto \$scheme;
     }
 
-    client_max_body_size 50M;
+    client_max_body_size 1G;
 }
 NGINX
 

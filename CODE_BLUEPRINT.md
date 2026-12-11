@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `76d31273` · Updated: `2026-12-10`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4b80a019` · Updated: `2026-12-10`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 404 个接口 · 39 个前端页面 · 42 个数据模型 · 96 个服务模块 · 298 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 42 个数据模型 · 96 个服务模块 · 298 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `76d31273` (2026-12-10): fix(web): 修复从演播台等菜单切回 AI 执事时误跳旧会话的问题
+- 最近改动 (Latest): `79f8c7a7` (2026-12-10): fix(daemon): 修复临时索引复制破坏 racy-git 检测导致等长同秒修改漏检的问题
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-RESUME`, `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-MENU-KEEPALIVE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -24,15 +24,15 @@
 | 1. Project Overview & Tech Stack | L37-L43 |
 | 2. High-Level Architecture Topology | L45-L76 |
 | 3. Subsystem Breakdown & Responsibilities | L78-L90 |
-| 4. Key Entry Points & API Endpoints | L92-L483 |
-| 5. Core Domain Services & Background Schedules | L485-L586 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L588-L625 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L627-L669 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L671-L717 |
-| 8. Development & Verification Commands | L719-L736 |
-| 9. Recent Architectural Evolutions | L738-L745 |
-| 10. Key Environment Variables & Configuration | L747-L759 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L761-L770 |
+| 4. Key Entry Points & API Endpoints | L92-L485 |
+| 5. Core Domain Services & Background Schedules | L487-L588 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L590-L627 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L629-L671 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L673-L719 |
+| 8. Development & Verification Commands | L721-L738 |
+| 9. Recent Architectural Evolutions | L740-L747 |
+| 10. Key Environment Variables & Configuration | L749-L761 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L763-L771 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -297,8 +297,10 @@ flowchart TD
 
 - `GET /api/media/image/*`
 - `GET /api/media/video/*`
+- `GET /api/media/config`
 - `POST /api/media/upload`
-- `GET /api/media/file/*`
+- `POST /api/media/upload/init`
+- _... (4 more endpoints)_
 
 #### `/api/memory` (memory.ts)
 
@@ -737,12 +739,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `79f8c7a7` (2026-12-10): fix(daemon): 修复临时索引复制破坏 racy-git 检测导致等长同秒修改漏检的问题
 - `76d31273` (2026-12-10): fix(web): 修复从演播台等菜单切回 AI 执事时误跳旧会话的问题
 - `ff311b93` (2026-12-10): feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199）
 - `4f132284` (2026-12-10): fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30）
 - `fe20e672` (2026-12-10): fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26）
 - `97e77bb9` (2026-12-09): chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29）
-- `7d8a1bd4` (2026-12-08): fix(蓝图): 技术栈里的 GitOps 工具按清单识别，不再一律写成 Fleet
 
 ## 10. Key Environment Variables & Configuration
 
@@ -767,7 +769,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 - `76d31273` fix(web): 修复从演播台等菜单切回 AI 执事时误跳旧会话的问题 → `F-ASK`, `F-RESUME`, `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-MENU-KEEPALIVE`, `S-RUN-STATE`
 - `ff311b93` feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199） → `T-CONVERSATION`, `T-FOLLOWUP`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CLAUDE-RESUME-IN-PLACE`, `R-APP-NAME`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-ORPHAN-TASK-TAKEOVER`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-ASK-ONLY-NO-DEVICE`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-STUDIO-INLINE-PLAY`, `R-ALL-AGENTS-BIDIRECTIONAL`, `S-RUN-STATE`, `S-MODEL-CHOICE`, `S-FOLLOWUPS`
-- `4f132284` fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30） → `R-MEMORY-NO-STALE-FACT`, `R-SELF-EVOLVE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

@@ -3,8 +3,20 @@ import { Hono, type Context } from "hono";
 
 import { currentUser } from "../auth/current-user";
 import type { AppEnv } from "../context";
-import { HttpError, queryOptionalInt } from "../http";
-import { MAX_ATTACHMENT_BYTES, sanitizeDisplayName, storeUploadedAttachment } from "../services/chat-attachments";
+import { HttpError, parseJsonObject, queryOptionalInt } from "../http";
+import {
+  abortChunkedAttachmentUpload,
+  completeChunkedAttachmentUpload,
+  DIRECT_UPLOAD_THRESHOLD_BYTES,
+  initChunkedAttachmentUpload,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_UPLOAD_PART_BYTES,
+  resolveMaxAttachmentBytes,
+  sanitizeDisplayName,
+  storeUploadedAttachment,
+  UPLOAD_CHUNK_BYTES,
+  uploadAttachmentPart,
+} from "../services/chat-attachments";
 import {
   fileMediaKey,
   fileSignatureOk,
@@ -254,12 +266,26 @@ mediaRoutes.get("/video/*", async (c) => {
   });
 });
 
+mediaRoutes.get("/config", async (c) => {
+  await currentUser(c);
+  const { settings } = c.var.deps;
+  const maxBytes = resolveMaxAttachmentBytes(settings);
+  return c.json({
+    max_attachment_bytes: maxBytes,
+    max_attachment_mb: Math.round(maxBytes / (1024 * 1024)),
+    max_attachments_per_message: MAX_ATTACHMENTS_PER_MESSAGE,
+    chunk_size_bytes: UPLOAD_CHUNK_BYTES,
+    direct_upload_threshold_bytes: DIRECT_UPLOAD_THRESHOLD_BYTES,
+  });
+});
+
 mediaRoutes.post("/upload", async (c) => {
   const { settings } = c.var.deps;
   const user = await currentUser(c);
+  const maxBytes = resolveMaxAttachmentBytes(settings);
   const contentLen = Number(c.req.header("content-length") || 0);
-  if (Number.isFinite(contentLen) && contentLen > MAX_ATTACHMENT_BYTES + 2 * 1024 * 1024) {
-    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB）`);
+  if (Number.isFinite(contentLen) && contentLen > maxBytes + 2 * 1024 * 1024) {
+    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(maxBytes / (1024 * 1024))} MB）`);
   }
   let form: FormData;
   try {
@@ -275,8 +301,8 @@ mediaRoutes.post("/upload", async (c) => {
   if (file.size <= 0) {
     throw new HttpError(400, "附件内容不能为空");
   }
-  if (file.size > MAX_ATTACHMENT_BYTES) {
-    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB）`);
+  if (file.size > maxBytes) {
+    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(maxBytes / (1024 * 1024))} MB）`);
   }
   const buf = Buffer.from(await file.arrayBuffer());
   const attachment = await storeUploadedAttachment(settings, user.id, {
@@ -285,6 +311,59 @@ mediaRoutes.post("/upload", async (c) => {
     data: buf,
   });
   return c.json({ attachment }, 201);
+});
+
+mediaRoutes.post("/upload/init", async (c) => {
+  const { settings, redis } = c.var.deps;
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const name = typeof body.name === "string" && body.name.trim() ? body.name : "attachment.bin";
+  const mime = typeof body.mime === "string" ? body.mime : null;
+  const size = typeof body.size === "number" ? body.size : Number(body.size);
+  const headBase64 = typeof body.head_base64 === "string" ? body.head_base64 : null;
+  const partSize = typeof body.part_size === "number" ? body.part_size : null;
+  const result = await initChunkedAttachmentUpload(settings, redis(), user.id, {
+    name,
+    mime,
+    size,
+    headBase64,
+    partSize,
+  });
+  return c.json(result, 201);
+});
+
+mediaRoutes.put("/upload/:uploadId/part/:partNumber", async (c) => {
+  const { settings, redis } = c.var.deps;
+  const user = await currentUser(c);
+  const uploadId = c.req.param("uploadId");
+  const partNumber = Number(c.req.param("partNumber"));
+  const contentLen = Number(c.req.header("content-length") || 0);
+  if (Number.isFinite(contentLen) && contentLen > MAX_UPLOAD_PART_BYTES + 1024 * 1024) {
+    throw new HttpError(413, "单个分片大小超过上限");
+  }
+  const raw = await c.req.arrayBuffer();
+  const data = Buffer.from(raw);
+  if (data.length > MAX_UPLOAD_PART_BYTES) {
+    throw new HttpError(413, "单个分片大小超过上限");
+  }
+  const receipt = await uploadAttachmentPart(settings, redis(), user.id, uploadId, partNumber, data);
+  return c.json(receipt, 200);
+});
+
+mediaRoutes.post("/upload/:uploadId/complete", async (c) => {
+  const { settings, redis } = c.var.deps;
+  const user = await currentUser(c);
+  const uploadId = c.req.param("uploadId");
+  const attachment = await completeChunkedAttachmentUpload(settings, redis(), user.id, uploadId);
+  return c.json({ attachment }, 201);
+});
+
+mediaRoutes.delete("/upload/:uploadId", async (c) => {
+  const { settings, redis } = c.var.deps;
+  const user = await currentUser(c);
+  const uploadId = c.req.param("uploadId");
+  const result = await abortChunkedAttachmentUpload(settings, redis(), user.id, uploadId);
+  return c.json(result, 200);
 });
 
 async function handleServeFile(c: Context<AppEnv>, headOnly: boolean): Promise<Response> {

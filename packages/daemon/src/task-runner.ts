@@ -232,6 +232,8 @@ export class TaskRunner {
   relay: Relay | undefined;
   /** Downloads a server-hosted file (e.g. signed `/api/media/file/...` chat attachment) over the configured server route. */
   fetchServerFile: ((urlPath: string) => Promise<Buffer>) | undefined;
+  /** Streams a server-hosted file straight to `destPath` on disk (preferred for large attachments up to 500 MB+). */
+  downloadServerFile: ((urlPath: string, destPath: string) => Promise<number>) | undefined;
 
   constructor(
     private readonly send: Send,
@@ -1068,14 +1070,17 @@ export class TaskRunner {
             const safeDisk = /^att_[A-Za-z0-9_.-]{1,96}$/i.test(given) && !given.includes("..") ? given : `att_${idx + 1}.bin`;
             const destPath = join(attDir, safeDisk);
             try {
-              let bytes: Buffer | null = null;
               if (typeof item.data_base64 === "string" && item.data_base64) {
-                bytes = Buffer.from(item.data_base64, "base64");
+                const bytes = Buffer.from(item.data_base64, "base64");
+                if (bytes.length > 0) writeFileSync(destPath, bytes);
+                else failedNames.push(String(item.name || safeDisk));
+              } else if (typeof item.url === "string" && item.url && this.downloadServerFile) {
+                const written = await this.downloadServerFile(item.url, destPath);
+                if (written <= 0) failedNames.push(String(item.name || safeDisk));
               } else if (typeof item.url === "string" && item.url && this.fetchServerFile) {
-                bytes = await this.fetchServerFile(item.url);
-              }
-              if (bytes && bytes.length > 0) {
-                writeFileSync(destPath, bytes);
+                const bytes = await this.fetchServerFile(item.url);
+                if (bytes && bytes.length > 0) writeFileSync(destPath, bytes);
+                else failedNames.push(String(item.name || safeDisk));
               } else {
                 failedNames.push(String(item.name || safeDisk));
               }

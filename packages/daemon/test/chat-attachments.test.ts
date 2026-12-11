@@ -1,10 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { probeCapabilities } from "../src/capabilities.js";
+import { streamHostDownload } from "../src/server-route.js";
 import { localAttachmentPaths, resolveAttachmentBaseDir, TaskRunner } from "../src/task-runner.js";
 
 describe("daemon chat attachments materialization", () => {
@@ -103,5 +105,88 @@ describe("daemon chat attachments materialization", () => {
     expect(existsSync(join(expectedDir, "att_2.bin"))).toBe(true);
     expect(existsSync(join(expectedDir, "evil.txt"))).toBe(false);
     expect(existsSync(join(expectedDir, "att_abc_3.pdf"))).toBe(false);
+  });
+
+  it("streams attachments straight to disk via downloadServerFile and streamHostDownload with size limit guard", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "memento-att-stream-"));
+    dirsToClean.push(tmpDir);
+
+    const payload = Buffer.alloc(256 * 1024);
+    for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/api/media/file/big.bin") {
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(payload.length) });
+        res.write(payload.subarray(0, 100_000));
+        setTimeout(() => res.end(payload.subarray(100_000)), 10);
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const destOk = join(tmpDir, "ok.bin");
+      const written = await streamHostDownload(
+        `${baseUrl}/api/media/file/big.bin`,
+        { maxBytes: 512 * 1024, idleTimeoutMs: 5_000 },
+        "mem.ihasy.com",
+        destOk,
+      );
+      expect(written).toBe(payload.length);
+      expect(readFileSync(destOk)).toEqual(payload);
+
+      // Exceeding maxBytes rejects and leaves no destination file behind
+      const destTooBig = join(tmpDir, "too-big.bin");
+      await expect(
+        streamHostDownload(
+          `${baseUrl}/api/media/file/big.bin`,
+          { maxBytes: 64 * 1024, idleTimeoutMs: 5_000 },
+          "mem.ihasy.com",
+          destTooBig,
+        ),
+      ).rejects.toThrow(/size limit/i);
+      expect(existsSync(destTooBig)).toBe(false);
+
+      // TaskRunner prefers streaming downloadServerFile when provided
+      const convId = `test-stream-${Date.now()}`;
+      const expectedDir = join(resolveAttachmentBaseDir(), convId);
+      dirsToClean.push(expectedDir);
+      const runner = new TaskRunner(() => {});
+      let streamedCalls = 0;
+      runner.downloadServerFile = async (url, destPath) => {
+        streamedCalls += 1;
+        expect(url).toContain("big.bin");
+        writeFileSync(destPath, "streamed-ok");
+        return 11;
+      };
+      await runner.execute({
+        id: `task-stream-${Date.now()}`,
+        action: "shell",
+        timeoutSeconds: 30,
+        payload: {
+          command: "echo ok",
+          conversation_id: convId,
+          attachments: [
+            {
+              id: "s1",
+              name: "video.mp4",
+              disk_name: "att_s1_1.mp4",
+              mime: "video/mp4",
+              size: payload.length,
+              kind: "video",
+              url: "/api/media/file/big.bin",
+            },
+          ],
+        },
+      });
+      expect(streamedCalls).toBe(1);
+      expect(readFileSync(join(expectedDir, "att_s1_1.mp4"), "utf8")).toBe("streamed-ok");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

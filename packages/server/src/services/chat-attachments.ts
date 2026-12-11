@@ -2,21 +2,31 @@
 // files/u/<userId>/... in object storage (S3/MinIO or local storageDir), materialized on devices
 // under /tmp/memento_attachments/<conv>/<diskName>, and readable in AI/RAG modes.
 import { createHash, randomUUID } from "node:crypto";
-import { extname } from "node:path";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { extname, resolve } from "node:path";
 
 import { unzipSync } from "fflate";
+import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import { HttpError } from "../http";
 import { deviceHasFeature } from "./device-reports";
 import {
+  abortMultipartUpload,
+  cleanupStaleLocalMultipartDirs,
+  completeMultipartUpload,
   fileMediaKey,
   getBytes,
   guessMimeFromExt,
+  headFileObject,
   MEDIA_FILE_PREFIX,
+  readFileRange,
   signFileUrl,
+  startMultipartUpload,
   uploadBytes,
+  uploadMultipartPart,
+  type MultipartBackend,
 } from "./storage";
 
 export type ChatAttachmentKind = "image" | "audio" | "video" | "document" | "text" | "archive" | "file";
@@ -41,8 +51,22 @@ export interface AgentAttachmentDispatch {
   url: string;
 }
 
-export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024; // 50 MiB (aligned with proxy client_max_body_size 50M)
+export const DEFAULT_MAX_ATTACHMENT_MB = 500;
+export const MAX_ATTACHMENT_BYTES = DEFAULT_MAX_ATTACHMENT_MB * 1024 * 1024; // 500 MiB default
+export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MiB (>= 5 MiB S3/MinIO minimum part size)
+export const MIN_UPLOAD_PART_BYTES = 5 * 1024 * 1024; // S3/MinIO minimum part size (except last part)
+export const MAX_UPLOAD_PART_BYTES = 16 * 1024 * 1024; // Cap per-chunk memory & proxy payload
+export const DIRECT_UPLOAD_THRESHOLD_BYTES = 16 * 1024 * 1024; // <= 16 MiB uses single-shot POST
+export const UPLOAD_SESSION_TTL_SECONDS = 7200; // 2 hours
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
+
+export function resolveMaxAttachmentBytes(settings?: Pick<Settings, "maxAttachmentMb"> | null): number {
+  const mb = settings?.maxAttachmentMb;
+  if (typeof mb === "number" && Number.isFinite(mb) && mb >= 1) {
+    return Math.min(2048, Math.floor(mb)) * 1024 * 1024;
+  }
+  return MAX_ATTACHMENT_BYTES;
+}
 const MAX_AI_SINGLE_FILE_CHARS = 24_000;
 const MAX_AI_TOTAL_CHARS = 48_000;
 const MAX_OFFICE_RAW_BYTES = 15 * 1024 * 1024;
@@ -222,8 +246,9 @@ export async function storeUploadedAttachment(
   if (!opts.data || opts.data.length === 0) {
     throw new HttpError(400, "附件内容不能为空");
   }
-  if (opts.data.length > MAX_ATTACHMENT_BYTES) {
-    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB）`);
+  const maxBytes = resolveMaxAttachmentBytes(settings);
+  if (opts.data.length > maxBytes) {
+    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(maxBytes / (1024 * 1024))} MB）`);
   }
   const displayName = sanitizeDisplayName(opts.name);
   const { mime, kind, ext } = classifyAttachment(displayName, opts.mime, opts.data);
@@ -247,8 +272,406 @@ export async function storeUploadedAttachment(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Multi-replica safe chunked / multipart attachment upload
+// ---------------------------------------------------------------------------
+
+interface MultipartUploadSession {
+  sessionId: string;
+  userId: string;
+  key: string;
+  backend: MultipartBackend;
+  uploadId: string;
+  id: string;
+  name: string;
+  mime: string;
+  kind: ChatAttachmentKind;
+  ext: string;
+  totalSize: number;
+  partSize: number;
+  totalParts: number;
+  createdAt: number;
+}
+
+interface PartReceipt {
+  etag: string;
+  size: number;
+}
+
+const SAFE_SESSION_ID_RE = /^[a-f0-9]{16,64}$/i;
+const memoryUploadSessions = new Map<string, { session: MultipartUploadSession; parts: Map<number, PartReceipt> }>();
+let lastMultipartSweepAt = 0;
+
+function redisSessionKey(sessionId: string): string {
+  return `memento:att_upload:${sessionId}`;
+}
+
+function redisPartsKey(sessionId: string): string {
+  return `memento:att_upload:${sessionId}:parts`;
+}
+
+function localSessionDir(settings: Settings): string | null {
+  if (!settings.storageDir) return null;
+  return resolve(settings.storageDir, ".multipart", "sessions");
+}
+
+function assertValidSessionId(sessionId: string): void {
+  if (!SAFE_SESSION_ID_RE.test(sessionId)) {
+    throw new HttpError(400, "无效的上传会话编号");
+  }
+}
+
+async function saveUploadSession(
+  settings: Settings,
+  redis: Redis | null,
+  session: MultipartUploadSession,
+): Promise<void> {
+  if (redis) {
+    await redis.set(redisSessionKey(session.sessionId), JSON.stringify(session), "EX", UPLOAD_SESSION_TTL_SECONDS);
+    return;
+  }
+  const dir = localSessionDir(settings);
+  if (dir) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(resolve(dir, `${session.sessionId}.json`), JSON.stringify(session), "utf8");
+    return;
+  }
+  const cutoff = Date.now() - UPLOAD_SESSION_TTL_SECONDS * 1000;
+  for (const [k, v] of memoryUploadSessions.entries()) {
+    if (v.session.createdAt < cutoff) memoryUploadSessions.delete(k);
+  }
+  memoryUploadSessions.set(session.sessionId, { session, parts: new Map() });
+}
+
+async function loadUploadSession(
+  settings: Settings,
+  redis: Redis | null,
+  sessionId: string,
+): Promise<MultipartUploadSession | null> {
+  assertValidSessionId(sessionId);
+  if (redis) {
+    const raw = await redis.get(redisSessionKey(sessionId));
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as MultipartUploadSession;
+    } catch {
+      return null;
+    }
+  }
+  const dir = localSessionDir(settings);
+  if (dir) {
+    try {
+      const raw = await readFile(resolve(dir, `${sessionId}.json`), "utf8");
+      const parsed = JSON.parse(raw) as MultipartUploadSession;
+      if (Date.now() - parsed.createdAt > UPLOAD_SESSION_TTL_SECONDS * 1000) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+  const entry = memoryUploadSessions.get(sessionId);
+  if (!entry) return null;
+  if (Date.now() - entry.session.createdAt > UPLOAD_SESSION_TTL_SECONDS * 1000) {
+    memoryUploadSessions.delete(sessionId);
+    return null;
+  }
+  return entry.session;
+}
+
+async function recordUploadPartReceipt(
+  settings: Settings,
+  redis: Redis | null,
+  sessionId: string,
+  partNumber: number,
+  receipt: PartReceipt,
+): Promise<void> {
+  if (redis) {
+    await redis.hset(redisPartsKey(sessionId), String(partNumber), JSON.stringify(receipt));
+    await redis.expire(redisPartsKey(sessionId), UPLOAD_SESSION_TTL_SECONDS);
+    await redis.expire(redisSessionKey(sessionId), UPLOAD_SESSION_TTL_SECONDS);
+    return;
+  }
+  const dir = localSessionDir(settings);
+  if (dir) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(resolve(dir, `${sessionId}.part-${partNumber}.json`), JSON.stringify(receipt), "utf8");
+    return;
+  }
+  memoryUploadSessions.get(sessionId)?.parts.set(partNumber, receipt);
+}
+
+async function loadUploadPartReceipts(
+  settings: Settings,
+  redis: Redis | null,
+  sessionId: string,
+): Promise<Map<number, PartReceipt>> {
+  const out = new Map<number, PartReceipt>();
+  if (redis) {
+    const all = await redis.hgetall(redisPartsKey(sessionId));
+    for (const [k, v] of Object.entries(all)) {
+      const num = Number(k);
+      if (!Number.isInteger(num) || num < 1) continue;
+      try {
+        const parsed = JSON.parse(v) as PartReceipt;
+        if (parsed && typeof parsed.etag === "string" && typeof parsed.size === "number") {
+          out.set(num, parsed);
+        }
+      } catch {
+        /* ignore malformed receipt */
+      }
+    }
+    return out;
+  }
+  const dir = localSessionDir(settings);
+  if (dir) {
+    try {
+      const prefix = `${sessionId}.part-`;
+      const entries = await readdir(dir);
+      for (const name of entries) {
+        if (!name.startsWith(prefix) || !name.endsWith(".json")) continue;
+        const num = Number(name.slice(prefix.length, -".json".length));
+        if (!Number.isInteger(num) || num < 1) continue;
+        try {
+          const parsed = JSON.parse(await readFile(resolve(dir, name), "utf8")) as PartReceipt;
+          if (parsed && typeof parsed.etag === "string" && typeof parsed.size === "number") {
+            out.set(num, parsed);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return out;
+  }
+  const entry = memoryUploadSessions.get(sessionId);
+  if (entry) {
+    for (const [k, v] of entry.parts.entries()) out.set(k, v);
+  }
+  return out;
+}
+
+async function deleteUploadSessionMeta(
+  settings: Settings,
+  redis: Redis | null,
+  sessionId: string,
+): Promise<void> {
+  if (redis) {
+    await redis.del(redisSessionKey(sessionId), redisPartsKey(sessionId)).catch(() => {});
+    return;
+  }
+  const dir = localSessionDir(settings);
+  if (dir) {
+    await rm(resolve(dir, `${sessionId}.json`), { force: true }).catch(() => {});
+    try {
+      const prefix = `${sessionId}.part-`;
+      const entries = await readdir(dir);
+      await Promise.all(
+        entries
+          .filter((name) => name.startsWith(prefix) && name.endsWith(".json"))
+          .map((name) => rm(resolve(dir, name), { force: true }).catch(() => {})),
+      );
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  memoryUploadSessions.delete(sessionId);
+}
+
+export async function initChunkedAttachmentUpload(
+  settings: Settings,
+  redis: Redis | null,
+  userId: string,
+  opts: {
+    name: string;
+    mime?: string | null;
+    size: number;
+    headBase64?: string | null;
+    partSize?: number | null;
+  },
+): Promise<{
+  upload_id: string;
+  part_size: number;
+  total_parts: number;
+  expires_in: number;
+}> {
+  if (settings.storageDir && Date.now() - lastMultipartSweepAt > 30 * 60_000) {
+    lastMultipartSweepAt = Date.now();
+    void cleanupStaleLocalMultipartDirs(settings).catch(() => {});
+  }
+  const size = Math.floor(Number(opts.size));
+  if (!Number.isFinite(size) || size <= 0) {
+    throw new HttpError(400, "附件大小必须大于 0");
+  }
+  const maxBytes = resolveMaxAttachmentBytes(settings);
+  if (size > maxBytes) {
+    throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(maxBytes / (1024 * 1024))} MB）`);
+  }
+  const requestedPart = typeof opts.partSize === "number" && Number.isFinite(opts.partSize) ? Math.floor(opts.partSize) : UPLOAD_CHUNK_BYTES;
+  // Clamp part size into [5 MiB, 16 MiB] (unless local mode uses a smaller test override only when total fits)
+  const partSize = Math.max(MIN_UPLOAD_PART_BYTES, Math.min(MAX_UPLOAD_PART_BYTES, requestedPart));
+  const totalParts = Math.ceil(size / partSize);
+  if (totalParts > 10_000) {
+    throw new HttpError(400, "附件分片数量超过上限");
+  }
+  let headBytes: Buffer | undefined;
+  if (typeof opts.headBase64 === "string" && opts.headBase64.trim()) {
+    try {
+      headBytes = Buffer.from(opts.headBase64.trim(), "base64").subarray(0, 128);
+    } catch {
+      headBytes = undefined;
+    }
+  }
+  const displayName = sanitizeDisplayName(opts.name);
+  const { mime, kind, ext } = classifyAttachment(displayName, opts.mime, headBytes);
+  const safeUid = String(userId || "anon").replace(/[^A-Za-z0-9_-]/g, "") || "anon";
+  const id = randomUUID().replaceAll("-", "").slice(0, 16);
+  const tag = randomUUID().replaceAll("-", "").slice(0, 8);
+  const key = `files/u/${safeUid}/${id.slice(0, 2)}/${id}_${tag}.${ext}`;
+
+  const started = await startMultipartUpload(settings, key, mime);
+  if (!started) {
+    throw new HttpError(503, "附件分片存储服务暂不可用，请稍后重试");
+  }
+  const sessionId = randomUUID().replaceAll("-", "");
+  const session: MultipartUploadSession = {
+    sessionId,
+    userId,
+    key,
+    backend: started.backend,
+    uploadId: started.uploadId,
+    id,
+    name: displayName,
+    mime,
+    kind,
+    ext,
+    totalSize: size,
+    partSize,
+    totalParts,
+    createdAt: Date.now(),
+  };
+  await saveUploadSession(settings, redis, session);
+  return {
+    upload_id: sessionId,
+    part_size: partSize,
+    total_parts: totalParts,
+    expires_in: UPLOAD_SESSION_TTL_SECONDS,
+  };
+}
+
+export async function uploadAttachmentPart(
+  settings: Settings,
+  redis: Redis | null,
+  userId: string,
+  sessionId: string,
+  partNumber: number,
+  data: Buffer,
+): Promise<{ part_number: number; size: number; etag: string }> {
+  const session = await loadUploadSession(settings, redis, sessionId);
+  if (!session) {
+    throw new HttpError(404, "上传会话不存在或已过期，请重新上传");
+  }
+  if (session.userId !== userId) {
+    throw new HttpError(403, "无权操作该上传会话");
+  }
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > session.totalParts) {
+    throw new HttpError(400, `分片序号越界（应为 1..${session.totalParts}）`);
+  }
+  const expectedSize =
+    partNumber < session.totalParts
+      ? session.partSize
+      : session.totalSize - session.partSize * (session.totalParts - 1);
+  if (!data || data.length !== expectedSize) {
+    throw new HttpError(400, `分片 #${partNumber} 大小不匹配（期望 ${expectedSize} 字节，实际 ${data?.length ?? 0} 字节）`);
+  }
+  const uploaded = await uploadMultipartPart(settings, session.backend, session.key, session.uploadId, partNumber, data);
+  if (!uploaded) {
+    throw new HttpError(503, `分片 #${partNumber} 写入存储失败，请重试`);
+  }
+  await recordUploadPartReceipt(settings, redis, sessionId, partNumber, uploaded);
+  return {
+    part_number: partNumber,
+    size: uploaded.size,
+    etag: uploaded.etag,
+  };
+}
+
+export async function completeChunkedAttachmentUpload(
+  settings: Settings,
+  redis: Redis | null,
+  userId: string,
+  sessionId: string,
+): Promise<ChatAttachment> {
+  const session = await loadUploadSession(settings, redis, sessionId);
+  if (!session) {
+    throw new HttpError(404, "上传会话不存在或已过期，请重新上传");
+  }
+  if (session.userId !== userId) {
+    throw new HttpError(403, "无权操作该上传会话");
+  }
+  const receipts = await loadUploadPartReceipts(settings, redis, sessionId);
+  const missing: number[] = [];
+  const parts: Array<{ partNumber: number; etag: string }> = [];
+  let sumBytes = 0;
+  for (let i = 1; i <= session.totalParts; i++) {
+    const rec = receipts.get(i);
+    if (!rec) {
+      missing.push(i);
+    } else {
+      sumBytes += rec.size;
+      parts.push({ partNumber: i, etag: rec.etag });
+    }
+  }
+  if (missing.length > 0) {
+    throw new HttpError(400, `仍有未完成的分片：${missing.slice(0, 10).join(", ")}`);
+  }
+  if (sumBytes !== session.totalSize) {
+    throw new HttpError(400, `分片总大小校验失败（期望 ${session.totalSize} 字节，实际 ${sumBytes} 字节）`);
+  }
+  const ok = await completeMultipartUpload(
+    settings,
+    session.backend,
+    session.key,
+    session.uploadId,
+    session.mime,
+    parts,
+  );
+  if (!ok) {
+    throw new HttpError(503, "合并附件分片失败，请重试");
+  }
+  await deleteUploadSessionMeta(settings, redis, sessionId);
+  const rawUrl = `${MEDIA_FILE_PREFIX}${session.key}`;
+  const signedUrl = settings.secretKey ? signFileUrl(rawUrl, settings.secretKey) : rawUrl;
+  return {
+    id: session.id,
+    name: session.name,
+    mime: session.mime,
+    size: session.totalSize,
+    kind: session.kind,
+    url: signedUrl,
+  };
+}
+
+export async function abortChunkedAttachmentUpload(
+  settings: Settings,
+  redis: Redis | null,
+  userId: string,
+  sessionId: string,
+): Promise<{ aborted: boolean }> {
+  const session = await loadUploadSession(settings, redis, sessionId);
+  if (!session) return { aborted: false };
+  if (session.userId !== userId) {
+    throw new HttpError(403, "无权操作该上传会话");
+  }
+  await abortMultipartUpload(settings, session.backend, session.key, session.uploadId);
+  await deleteUploadSessionMeta(settings, redis, sessionId);
+  return { aborted: true };
+}
+
 /** Strip query signatures and validate ownership of client-supplied attachments before persisting or running. */
-export function normalizeTurnAttachments(raw: unknown, userId: string): ChatAttachment[] {
+export function normalizeTurnAttachments(raw: unknown, userId: string, maxBytes = MAX_ATTACHMENT_BYTES): ChatAttachment[] {
   if (!Array.isArray(raw) || raw.length === 0) return [];
   const safeUid = String(userId || "").replace(/[^A-Za-z0-9_-]/g, "");
   const out: ChatAttachment[] = [];
@@ -274,7 +697,7 @@ export function normalizeTurnAttachments(raw: unknown, userId: string): ChatAtta
     const classified = classifyAttachment(name, typeof rec.mime === "string" ? rec.mime : undefined);
     const rawKind = typeof rec.kind === "string" ? (rec.kind as ChatAttachmentKind) : classified.kind;
     const kind: ChatAttachmentKind = ALLOWED_KINDS.has(rawKind) ? rawKind : classified.kind;
-    const sizeNum = typeof rec.size === "number" && Number.isFinite(rec.size) && rec.size >= 0 ? Math.min(Math.floor(rec.size), MAX_ATTACHMENT_BYTES) : 0;
+    const sizeNum = typeof rec.size === "number" && Number.isFinite(rec.size) && rec.size >= 0 ? Math.min(Math.floor(rec.size), maxBytes) : 0;
     const id = typeof rec.id === "string" && /^[A-Za-z0-9_-]{4,64}$/.test(rec.id) ? rec.id : randomUUID().replaceAll("-", "").slice(0, 16);
     const localPath = typeof rec.local_path === "string" && ATT_PATH_RE.test(rec.local_path) ? rec.local_path : undefined;
     out.push({
@@ -586,18 +1009,38 @@ async function extractSingleAttachmentText(
   const safeUid = String(userId || "").replace(/[^A-Za-z0-9_-]/g, "");
   const parts = key.split("/");
   if (parts.length >= 4 && parts[1] === "u" && safeUid && parts[2] !== safeUid) return null;
-  const [data] = await getBytes(settings, key);
-  if (!data || !data.length) return null;
+
   const ext = safeExtOf(att.name);
+  // Never fetch large binary media/archives into server RAM just to skip them
+  if (att.kind === "audio" || att.kind === "video" || att.kind === "image" || att.kind === "archive" || ext === "pdf") {
+    return null;
+  }
+
   if (ext === "docx" || ext === "pptx" || ext === "xlsx") {
+    if (att.size > MAX_OFFICE_RAW_BYTES) return null;
+    const [headSize] = await headFileObject(settings, key);
+    if (headSize === null || headSize <= 0 || headSize > MAX_OFFICE_RAW_BYTES) return null;
+    const [data] = await getBytes(settings, key);
+    if (!data || !data.length) return null;
     const txt = extractOfficeText(ext, data);
     if (!txt) return null;
     return txt.length > maxChars ? `${txt.slice(0, maxChars)}\n…[内容已截断，原文件共 ${formatByteSize(data.length)}]` : txt;
   }
-  if (att.kind === "text" || TEXT_EXTS.has(ext) || looksLikeUtf8Text(data)) {
-    const txt = data.subarray(0, Math.min(data.length, maxChars * 4)).toString("utf8").replace(/\x00/g, "");
+
+  // Read only the leading byte budget via Range GET so even a 500 MB log/CSV file never OOMs the server
+  const byteBudget = Math.max(4096, maxChars * 4);
+  const [totalSize] = await headFileObject(settings, key);
+  if (totalSize === null || totalSize <= 0) return null;
+  const endByte = Math.min(totalSize - 1, byteBudget - 1);
+  const sample = await readFileRange(settings, key, 0, endByte);
+  if (!sample || !sample.length) return null;
+  if (att.kind === "text" || TEXT_EXTS.has(ext) || looksLikeUtf8Text(sample)) {
+    const txt = sample.toString("utf8").replace(/\x00/g, "");
     if (!txt.trim()) return null;
-    return txt.length > maxChars ? `${txt.slice(0, maxChars)}\n…[内容已截断，原文件共 ${formatByteSize(data.length)}]` : txt;
+    const wasClipped = totalSize > sample.length || txt.length > maxChars;
+    return wasClipped
+      ? `${txt.slice(0, maxChars)}\n…[内容已截断，原文件共 ${formatByteSize(totalSize)}]`
+      : txt;
   }
   return null;
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { open, stat } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { open, rename, rm, stat } from "node:fs/promises";
 
 import WebSocket from "ws";
 
@@ -12,7 +13,7 @@ import { deliverGitChanges, getGitDiff, restoreGitCheckpoint } from "./git-check
 import { TaskWorktree } from "./worktree.js";
 import { P2PHost } from "./p2p.js";
 import { probeAllQuotas } from "./quotas.js";
-import { hostFetch, type ServerRoute } from "./server-route.js";
+import { hostFetch, streamHostDownload, type ServerRoute } from "./server-route.js";
 import { exportClaudeSession, exportCodexSession, exportWorkbuddySession, renameLocalSession } from "./session-sync.js";
 import { cancelSourceExec, commitOnSource, execOnSource, execStatus, noteExecState, readOnSource, sourceCommandsActive, writeOnSource } from "./source-exec.js";
 import { computeBackoffWithJitter, parseTaskDispatch, TaskRunner } from "./task-runner.js";
@@ -70,20 +71,100 @@ export class WsTaskClient {
     this.runner = new TaskRunner((m) => this.sendJson(m), log);
     this.runner.relay = this.relay;
     this.runner.fetchServerFile = (urlPath) => this.fetchServerFile(urlPath);
+    this.runner.downloadServerFile = (urlPath, destPath) => this.downloadServerFile(urlPath, destPath);
     this.p2p = new P2PHost(log);
   }
 
-  /** Download a server-hosted file (such as a signed `/api/media/file/...` chat attachment) over LAN when available, falling back to public URL. */
+  private maxAttachmentBytes(): number {
+    const rawMb = Number(process.env.MEMENTO_MAX_ATTACHMENT_MB || 500);
+    const mb = Number.isFinite(rawMb) && rawMb >= 50 ? Math.min(2048, Math.floor(rawMb)) : 500;
+    // Allow 10% headroom above configured limit
+    return Math.ceil(mb * 1.1) * 1024 * 1024;
+  }
+
+  /** Stream a server-hosted file (such as a signed `/api/media/file/...` chat attachment) straight to disk with constant memory. */
+  private async downloadServerFile(urlPath: string, destPath: string): Promise<number> {
+    const clean = String(urlPath || "").trim();
+    if (!clean.startsWith("/api/")) throw new Error(`Refusing non-API server file path: ${clean}`);
+    const maxBytes = this.maxAttachmentBytes();
+    const idleTimeoutMs = 60_000;
+    const headers: Record<string, string> = {};
+    if (this.config.token) headers["x-collector-token"] = this.config.token;
+    const target = this.route?.target() ?? { base: this.config.serverUrl };
+
+    if (target.host) {
+      try {
+        const lanUrl = `${target.base.replace(/\/+$/, "")}${clean}`;
+        return await streamHostDownload(lanUrl, { headers, idleTimeoutMs, maxBytes }, target.host, destPath);
+      } catch (err) {
+        this.route?.drop(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    const publicUrl = `${this.config.serverUrl.replace(/\/+$/, "")}${clean}`;
+    const controller = new AbortController();
+    let idleTimer = setTimeout(() => controller.abort(new Error("Download timed out")), idleTimeoutMs);
+    const resetIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controller.abort(new Error("Download timed out")), idleTimeoutMs);
+    };
+    const tmpPath = `${destPath}.tmp.${randomUUID().slice(0, 8)}`;
+    try {
+      const res = await fetch(publicUrl, { method: "GET", headers, signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const lenHdr = Number(res.headers.get("content-length") || 0);
+      if (Number.isFinite(lenHdr) && lenHdr > maxBytes) throw new Error("Attachment exceeds size limit");
+      if (!res.body) throw new Error("Empty attachment body");
+
+      const ws = createWriteStream(tmpPath);
+      const wsError = new Promise<never>((_, rej) => ws.once("error", rej));
+      const reader = res.body.getReader();
+      let written = 0;
+      try {
+        for (;;) {
+          const { done, value } = await Promise.race([reader.read(), wsError]);
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          resetIdle();
+          written += value.byteLength;
+          if (written > maxBytes) {
+            throw new Error("Attachment exceeds size limit");
+          }
+          if (!ws.write(value)) {
+            await Promise.race([new Promise<void>((resolve) => ws.once("drain", resolve)), wsError]);
+          }
+        }
+        await Promise.race([new Promise<void>((resolve) => ws.end(resolve)), wsError]);
+      } catch (err) {
+        try {
+          await reader.cancel();
+        } catch {
+          /* ignore */
+        }
+        ws.destroy();
+        throw err;
+      }
+      await rename(tmpPath, destPath);
+      return written;
+    } catch (err) {
+      await rm(tmpPath, { force: true }).catch(() => {});
+      throw err;
+    } finally {
+      clearTimeout(idleTimer);
+    }
+  }
+
+  /** Download a server-hosted file into memory (kept for legacy callers/tests). */
   private async fetchServerFile(urlPath: string): Promise<Buffer> {
     const clean = String(urlPath || "").trim();
     if (!clean.startsWith("/api/")) throw new Error(`Refusing non-API server file path: ${clean}`);
-    const maxBytes = 55 * 1024 * 1024;
+    const maxBytes = this.maxAttachmentBytes();
     const headers: Record<string, string> = {};
     if (this.config.token) headers["x-collector-token"] = this.config.token;
     const tryTarget = async (base: string, host?: string): Promise<Response> => {
       const fullUrl = `${base.replace(/\/+$/, "")}${clean}`;
-      if (host) return hostFetch(fullUrl, { method: "GET", headers, timeoutMs: 60_000 }, host);
-      return fetch(fullUrl, { method: "GET", headers, signal: AbortSignal.timeout(60_000) });
+      if (host) return hostFetch(fullUrl, { method: "GET", headers, timeoutMs: 120_000 }, host);
+      return fetch(fullUrl, { method: "GET", headers, signal: AbortSignal.timeout(120_000) });
     };
     const target = this.route?.target() ?? { base: this.config.serverUrl };
     let res: Response;

@@ -1,11 +1,24 @@
 // Object storage for media (images & videos): S3/MinIO or local folder (single-installer mode).
 // Wire-compatible with server/server/services/storage_service.py signatures and URL formats.
-import { createHash, createHmac } from "node:crypto";
-import { mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, resolve } from "node:path";
 
-import { CreateBucketCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateBucketCommand,
+  CreateMultipartUploadCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+  UploadPartCommand,
+} from "@aws-sdk/client-s3";
 
 import type { Settings } from "../config";
 import { safeEqual } from "../utils/common";
@@ -670,4 +683,212 @@ export async function readFileRange(settings: Settings, key: string, start: numb
   } catch {
     return null;
   }
+}
+
+export type MultipartBackend = "s3" | "local";
+
+const SAFE_LOCAL_UPLOAD_ID_RE = /^[A-Za-z0-9_-]{8,96}$/;
+
+function localMultipartDir(settings: Settings, uploadId: string): string | null {
+  if (!settings.storageDir || !SAFE_LOCAL_UPLOAD_ID_RE.test(uploadId)) return null;
+  return safeResolveUnder(settings.storageDir, `.multipart/${uploadId}`);
+}
+
+/**
+ * Starts a multipart upload backed by S3/MinIO (multi-replica safe) or local storageDir
+ * (standalone single-installer mode).
+ */
+export async function startMultipartUpload(
+  settings: Settings,
+  key: string,
+  contentType = "application/octet-stream",
+): Promise<{ backend: MultipartBackend; uploadId: string } | null> {
+  if (settings.storageDir) {
+    const uploadId = randomUUID().replaceAll("-", "");
+    const dir = localMultipartDir(settings, uploadId);
+    if (!dir) return null;
+    try {
+      await mkdir(dir, { recursive: true });
+      return { backend: "local", uploadId };
+    } catch {
+      return null;
+    }
+  }
+  const client = getS3Client(settings);
+  if (!client) return null;
+  await ensureBucket(settings, client);
+  try {
+    const resp = await client.send(
+      new CreateMultipartUploadCommand({ Bucket: settings.s3Bucket, Key: key, ContentType: contentType }),
+    );
+    if (!resp.UploadId) return null;
+    return { backend: "s3", uploadId: resp.UploadId };
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadMultipartPart(
+  settings: Settings,
+  backend: MultipartBackend,
+  key: string,
+  uploadId: string,
+  partNumber: number,
+  data: Buffer,
+): Promise<{ etag: string; size: number } | null> {
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000 || !data.length) return null;
+  if (backend === "local") {
+    const dir = localMultipartDir(settings, uploadId);
+    if (!dir) return null;
+    const partName = `part-${String(partNumber).padStart(5, "0")}`;
+    const partPath = safeResolveUnder(dir, partName);
+    if (!partPath) return null;
+    try {
+      await mkdir(dir, { recursive: true });
+      await writeFile(partPath, data);
+      const etag = createHash("md5").update(data).digest("hex");
+      return { etag, size: data.length };
+    } catch {
+      return null;
+    }
+  }
+  const client = getS3Client(settings);
+  if (!client) return null;
+  try {
+    const resp = await client.send(
+      new UploadPartCommand({
+        Bucket: settings.s3Bucket,
+        Key: key,
+        UploadId: uploadId,
+        PartNumber: partNumber,
+        Body: data,
+      }),
+    );
+    const etag = resp.ETag || createHash("md5").update(data).digest("hex");
+    return { etag, size: data.length };
+  } catch {
+    return null;
+  }
+}
+
+export async function completeMultipartUpload(
+  settings: Settings,
+  backend: MultipartBackend,
+  key: string,
+  uploadId: string,
+  contentType: string,
+  parts: Array<{ partNumber: number; etag: string }>,
+): Promise<boolean> {
+  if (!parts.length) return false;
+  const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+  if (backend === "local") {
+    if (!settings.storageDir) return false;
+    const dir = localMultipartDir(settings, uploadId);
+    const dest = safeResolveUnder(settings.storageDir, key);
+    if (!dir || !dest) return false;
+    const tmpDest = `${dest}.assembling.${randomUUID().slice(0, 8)}`;
+    try {
+      await mkdir(dirname(dest), { recursive: true });
+      const ws = createWriteStream(tmpDest);
+      const wsFinished = new Promise<void>((res, rej) => {
+        ws.on("finish", res);
+        ws.on("error", rej);
+      });
+      try {
+        for (const p of sorted) {
+          const partPath = safeResolveUnder(dir, `part-${String(p.partNumber).padStart(5, "0")}`);
+          if (!partPath) throw new Error("Invalid part path");
+          const rs = createReadStream(partPath);
+          for await (const chunk of rs) {
+            if (!ws.write(chunk)) {
+              await new Promise<void>((res, rej) => {
+                const onDrain = () => {
+                  ws.off("error", onError);
+                  res();
+                };
+                const onError = (err: Error) => {
+                  ws.off("drain", onDrain);
+                  rej(err);
+                };
+                ws.once("drain", onDrain);
+                ws.once("error", onError);
+              });
+            }
+          }
+        }
+        ws.end();
+        await wsFinished;
+      } catch (err) {
+        ws.destroy();
+        await rm(tmpDest, { force: true }).catch(() => {});
+        throw err;
+      }
+      await rename(tmpDest, dest);
+      await writeFile(`${dest}.ctype`, contentType, "utf8").catch(() => {});
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      return true;
+    } catch {
+      await rm(tmpDest, { force: true }).catch(() => {});
+      return false;
+    }
+  }
+  const client = getS3Client(settings);
+  if (!client) return false;
+  try {
+    await client.send(
+      new CompleteMultipartUploadCommand({
+        Bucket: settings.s3Bucket,
+        Key: key,
+        UploadId: uploadId,
+        MultipartUpload: {
+          Parts: sorted.map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })),
+        },
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function abortMultipartUpload(
+  settings: Settings,
+  backend: MultipartBackend,
+  key: string,
+  uploadId: string,
+): Promise<void> {
+  if (backend === "local") {
+    const dir = localMultipartDir(settings, uploadId);
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    return;
+  }
+  const client = getS3Client(settings);
+  if (!client) return;
+  await client
+    .send(new AbortMultipartUploadCommand({ Bucket: settings.s3Bucket, Key: key, UploadId: uploadId }))
+    .catch(() => {});
+}
+
+/** Best-effort sweep of abandoned local multipart temp folders older than `maxAgeMs`. */
+export async function cleanupStaleLocalMultipartDirs(settings: Settings, maxAgeMs = 4 * 3600_000): Promise<number> {
+  if (!settings.storageDir) return 0;
+  const root = safeResolveUnder(settings.storageDir, ".multipart");
+  if (!root) return 0;
+  let removed = 0;
+  try {
+    const entries = await readdir(root, { withFileTypes: true });
+    const cutoff = Date.now() - maxAgeMs;
+    for (const ent of entries) {
+      const full = safeResolveUnder(root, ent.name);
+      if (!full) continue;
+      const st = await stat(full).catch(() => null);
+      if (st && st.mtimeMs < cutoff) {
+        await rm(full, { recursive: true, force: true }).catch(() => {});
+        removed += 1;
+      }
+    }
+  } catch {
+    /* ignore missing .multipart */
+  }
+  return removed;
 }

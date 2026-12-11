@@ -38,6 +38,8 @@ export function loadSettings(env: Env = process.env) {
     s3SecretKey: s("s3_secret_key", "minioadmin"),
     s3Bucket: s("s3_bucket", "memento"),
     storageDir: s("storage_dir"),
+    /** Maximum single chat attachment upload size in MiB (default 500 MiB, configurable without rebuild). */
+    maxAttachmentMb: Math.max(1, Math.min(2048, parseIntStrict(s("max_attachment_mb"), 500, "MAX_ATTACHMENT_MB"))),
     // Auth
     secretKey: s("secret_key", "change-me-in-production"),
     algorithm: s("algorithm", "HS256"),

@@ -19,6 +19,7 @@ export interface AttachedFileItem {
   mime: string;
   kind: ChatAttachmentKind;
   status: "uploading" | "ready" | "error";
+  progress?: number;
   error?: string;
 }
 
@@ -387,11 +388,14 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
         const vis = attachmentVisual(file.kind);
         const isErr = file.status === "error";
         const isUp = file.status === "uploading";
+        const pct = typeof file.progress === "number" && Number.isFinite(file.progress) ? Math.max(0, Math.min(100, Math.round(file.progress))) : null;
         const sizeText = formatAttachmentSize(file.size);
         return (
           <div
             key={file.id}
             style={{
+              position: "relative",
+              overflow: "hidden",
               display: "flex",
               alignItems: "center",
               gap: 8,
@@ -405,6 +409,21 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
             }}
             title={isErr && file.error ? `${file.name} — ${file.error}` : `${file.name}${sizeText ? ` (${sizeText})` : ""}`}
           >
+            {isUp && pct !== null && pct > 0 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  bottom: 0,
+                  height: 2,
+                  width: `${pct}%`,
+                  background: "var(--aurora-accent)",
+                  transition: "width 180ms ease-out",
+                  pointerEvents: "none",
+                }}
+              />
+            )}
             <div
               style={{
                 width: 30,
@@ -445,9 +464,13 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
                 }}
               >
                 {isUp
-                  ? isZh
-                    ? "上传中…"
-                    : "Uploading…"
+                  ? pct !== null && pct > 0
+                    ? isZh
+                      ? `上传中 ${pct}%`
+                      : `Uploading ${pct}%`
+                    : isZh
+                      ? "上传中…"
+                      : "Uploading…"
                   : isErr
                     ? file.error || (isZh ? "上传失败" : "Upload failed")
                     : sizeText || file.kind.toUpperCase()}

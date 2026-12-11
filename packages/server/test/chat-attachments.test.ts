@@ -40,6 +40,7 @@ function makeTestMediaApp(storageDir: string, usersById: Record<string, UserRow>
     s3SecretKey: "",
     studioLocalVideoDir: storageDir,
     singleUserMode: false,
+    maxAttachmentMb: 500,
   } as unknown as Settings;
 
   // Minimal fake DB supporting `select().from(users).where(...).limit(1)` for currentUser(c).
@@ -75,7 +76,7 @@ function makeTestMediaApp(storageDir: string, usersById: Record<string, UserRow>
         }),
       }),
     };
-    c.set("deps", { settings, db: perReqDb } as unknown as Deps);
+    c.set("deps", { settings, db: perReqDb, redis: () => null } as unknown as Deps);
     await next();
   });
   app.route("/api/media", mediaRoutes);
@@ -188,6 +189,137 @@ describe("chat attachments classification, storage & security", () => {
       body: emptyForm,
     });
     expect(emptyRes.status).toBe(400);
+  });
+
+  it("supports /api/media/config, chunked multipart upload (init/part/complete), cross-user isolation & abort cleanup", async () => {
+    const token1 = await createAccessToken(u1.id, "member", SECRET, 60);
+    const token2 = await createAccessToken(u2.id, "member", SECRET, 60);
+
+    // 1. Live config reports default 500 MB limit & 8 MB chunk size
+    const cfgRes = await app.request("/api/media/config", {
+      headers: { authorization: `Bearer ${token1}` },
+    });
+    expect(cfgRes.status).toBe(200);
+    const cfg = (await cfgRes.json()) as {
+      max_attachment_mb: number;
+      max_attachment_bytes: number;
+      chunk_size_bytes: number;
+      direct_upload_threshold_bytes: number;
+    };
+    expect(cfg.max_attachment_mb).toBe(500);
+    expect(cfg.max_attachment_bytes).toBe(500 * 1024 * 1024);
+    expect(cfg.chunk_size_bytes).toBe(8 * 1024 * 1024);
+    expect(cfg.direct_upload_threshold_bytes).toBe(16 * 1024 * 1024);
+
+    // 2. Rejects files exceeding configured 500 MB cap with 413
+    const hugeRes = await app.request("/api/media/upload/init", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token1}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "too-big.mp4", mime: "video/mp4", size: 501 * 1024 * 1024 }),
+    });
+    expect(hugeRes.status).toBe(413);
+
+    // 3. Full 2-part out-of-order chunked upload (5 MiB + 1234 B) with MP4 magic bytes
+    const part1Size = 5 * 1024 * 1024;
+    const part2Size = 1234;
+    const totalSize = part1Size + part2Size;
+    const part1 = Buffer.alloc(part1Size, 0x41);
+    // Inject MP4 ftyp box magic bytes at the start of part 1
+    Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]).copy(part1, 0);
+    const part2 = Buffer.alloc(part2Size, 0x5a);
+    const headB64 = part1.subarray(0, 64).toString("base64");
+
+    const initRes = await app.request("/api/media/upload/init", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token1}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "演示录屏.mp4",
+        mime: "application/octet-stream",
+        size: totalSize,
+        head_base64: headB64,
+        part_size: part1Size,
+      }),
+    });
+    expect(initRes.status).toBe(201);
+    const initJson = (await initRes.json()) as { upload_id: string; part_size: number; total_parts: number };
+    expect(initJson.total_parts).toBe(2);
+    expect(initJson.part_size).toBe(part1Size);
+
+    // Cross-user part upload is rejected (403)
+    const crossPart = await app.request(`/api/media/upload/${initJson.upload_id}/part/1`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token2}` },
+      body: part1,
+    });
+    expect(crossPart.status).toBe(403);
+
+    // Mismatched part size is rejected (400)
+    const badSizePart = await app.request(`/api/media/upload/${initJson.upload_id}/part/1`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token1}` },
+      body: Buffer.from("too-short"),
+    });
+    expect(badSizePart.status).toBe(400);
+
+    // Upload part 2 first (simulating parallel out-of-order upload)
+    const p2Res = await app.request(`/api/media/upload/${initJson.upload_id}/part/2`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token1}` },
+      body: part2,
+    });
+    expect(p2Res.status).toBe(200);
+
+    // Completing before part 1 arrives fails with 400
+    const earlyComplete = await app.request(`/api/media/upload/${initJson.upload_id}/complete`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token1}` },
+    });
+    expect(earlyComplete.status).toBe(400);
+
+    // Upload part 1 and complete
+    const p1Res = await app.request(`/api/media/upload/${initJson.upload_id}/part/1`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token1}` },
+      body: part1,
+    });
+    expect(p1Res.status).toBe(200);
+
+    const doneRes = await app.request(`/api/media/upload/${initJson.upload_id}/complete`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token1}` },
+    });
+    expect(doneRes.status).toBe(201);
+    const doneJson = (await doneRes.json()) as { attachment: { name: string; mime: string; kind: string; size: number; url: string } };
+    expect(doneJson.attachment.name).toBe("演示录屏.mp4");
+    expect(doneJson.attachment.kind).toBe("video");
+    expect(doneJson.attachment.mime).toBe("video/mp4");
+    expect(doneJson.attachment.size).toBe(totalSize);
+
+    // Verify assembled file head & tail via HTTP 206 Range
+    const tailRange = await app.request(doneJson.attachment.url, {
+      headers: { range: `bytes=${part1Size - 4}-${part1Size + 3}` },
+    });
+    expect(tailRange.status).toBe(206);
+    expect(Buffer.from(await tailRange.arrayBuffer())).toEqual(Buffer.from([0x41, 0x41, 0x41, 0x41, 0x5a, 0x5a, 0x5a, 0x5a]));
+
+    // 4. Abort cleans up session so subsequent part upload returns 404
+    const abortInit = await app.request("/api/media/upload/init", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token1}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "cancel.bin", size: 1024 }),
+    });
+    const { upload_id: abortId } = (await abortInit.json()) as { upload_id: string };
+    const delRes = await app.request(`/api/media/upload/${abortId}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token1}` },
+    });
+    expect(delRes.status).toBe(200);
+    const afterAbort = await app.request(`/api/media/upload/${abortId}/part/1`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token1}` },
+      body: Buffer.alloc(1024, 1),
+    });
+    expect(afterAbort.status).toBe(404);
   });
 
   it("enforces user ownership in normalizeTurnAttachments and strips/re-signs URLs", async () => {

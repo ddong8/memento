@@ -106,7 +106,13 @@ export async function hybridRank(
   tool: string | null,
   days: number | null,
   k = TOP_K,
-): Promise<{ docs: DocCandidate[]; kwOrder: string[]; semOrder: string[]; semSnippets: Record<string, string> }> {
+): Promise<{
+  docs: DocCandidate[];
+  kwOrder: string[];
+  semOrder: string[];
+  semSnippets: Record<string, string>;
+  semSimilarities: Record<string, number>;
+}> {
   const cleanQ = q.trim();
   const qHash = createHash("sha256").update(cleanQ.toLowerCase(), "utf8").digest("hex").slice(0, 16);
   const cacheKey = `hybrid_rank:v2:${user.id}:${tool || "all"}:${days || "all"}:${k}:${qHash}`;
@@ -117,6 +123,9 @@ export async function hybridRank(
       const kwOrder = Array.isArray(cached.kw_order) ? (cached.kw_order as string[]) : [];
       const semOrder = Array.isArray(cached.sem_order) ? (cached.sem_order as string[]) : [];
       const semSnippets = (cached.sem_snippets && typeof cached.sem_snippets === "object" ? cached.sem_snippets : {}) as Record<string, string>;
+      const semSimilarities = (
+        cached.sem_similarities && typeof cached.sem_similarities === "object" ? cached.sem_similarities : {}
+      ) as Record<string, number>;
       if (docIds.length) {
         const rows = await db
           .select({
@@ -134,7 +143,7 @@ export async function hybridRank(
           .where(inArray(documents.id, docIds));
         const byId = new Map(rows.map((r) => [r.id, r]));
         const sorted = docIds.map((id) => byId.get(id)).filter((x): x is DocCandidate => Boolean(x));
-        if (sorted.length === docIds.length) return { docs: sorted.slice(0, k), kwOrder, semOrder, semSnippets };
+        if (sorted.length === docIds.length) return { docs: sorted.slice(0, k), kwOrder, semOrder, semSnippets, semSimilarities };
       }
     } catch {
       /* recompute */
@@ -223,10 +232,70 @@ export async function hybridRank(
       kw_order: kwIds,
       sem_order: semRes.order,
       sem_snippets: semRes.snippets,
+      sem_similarities: semRes.similarities,
     },
     60,
   );
-  return { docs: docs.slice(0, k), kwOrder: kwIds, semOrder: semRes.order, semSnippets: semRes.snippets };
+  return {
+    docs: docs.slice(0, k),
+    kwOrder: kwIds,
+    semOrder: semRes.order,
+    semSnippets: semRes.snippets,
+    semSimilarities: semRes.similarities,
+  };
+}
+
+const SNIPPET_CHARS = 400;
+const SNIPPET_LEAD = 100;
+
+/** `SNIPPET_CHARS` of `text` around the longest of `terms` it contains; null when it contains none. */
+export function excerptAround(text: string, terms: string[]): string | null {
+  const low = text.toLowerCase();
+  for (const term of [...terms].sort((a, b) => b.length - a.length)) {
+    const at = low.indexOf(term.toLowerCase());
+    if (at >= 0) return text.slice(Math.max(0, at - SNIPPET_LEAD)).slice(0, SNIPPET_CHARS);
+  }
+  return null;
+}
+
+/**
+ * What to show of documents the keyword channel found: the passage holding the words, where the semantic snippet
+ * (if there is one) holds none of them. The chunks are the readable text of a conversation (the document itself is
+ * raw JSONL), so they come first; words only in tool output are in the document alone.
+ */
+export async function keywordSnippets(
+  db: Db,
+  docs: DocCandidate[],
+  kwOrder: string[],
+  semSnippets: Record<string, string>,
+  q: string,
+): Promise<Record<string, string>> {
+  const terms = queryTerms(q);
+  const out: Record<string, string> = {};
+  if (!terms.length) return out;
+  const found = new Set(kwOrder);
+  const todo = docs.filter((d) => found.has(d.id) && excerptAround(semSnippets[d.id] ?? "", terms) === null);
+  if (!todo.length) return out;
+
+  const hits = sql.join(
+    terms.map((t) => sql`(CASE WHEN strpos(lower(chunk_text), ${t}) > 0 THEN ${t.length}::int ELSE 0 END)`),
+    sql` + `,
+  );
+  const rows = (await db.execute(sql`
+    SELECT DISTINCT ON (document_id) document_id, chunk_text FROM (
+      SELECT document_id, chunk_index, chunk_text, ${hits} AS hits
+      FROM document_embeddings
+      WHERE document_id IN (${sql.join(todo.map((d) => sql`${d.id}::uuid`), sql`, `)})
+    ) c
+    WHERE hits > 0
+    ORDER BY document_id, hits DESC, chunk_index
+  `)) as unknown as { document_id: string; chunk_text: string }[];
+  const chunks = new Map(rows.map((r) => [String(r.document_id), r.chunk_text]));
+  for (const d of todo) {
+    const snippet = excerptAround(chunks.get(d.id) ?? "", terms) ?? excerptAround(d.content ?? "", terms);
+    if (snippet) out[d.id] = snippet;
+  }
+  return out;
 }
 
 export function cleanConversationExcerpt(text: string, toolId?: string | null): string {

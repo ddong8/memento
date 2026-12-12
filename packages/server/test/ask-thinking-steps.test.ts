@@ -12,6 +12,7 @@ import {
   buildToolCallFromDeviceTask,
   extractThinkingFromEvents,
   getOrCreateConversation,
+  loadConversationTurns,
   sanitizeTurnsForResponse,
 } from "../src/services/ask-store";
 import { directAgentStream } from "../src/services/ask-stream";
@@ -240,7 +241,8 @@ describe.skipIf(!TEST_DB)("Direct agent live SSE + DB persistence", () => {
 
     // Check DB persistence matches ExecutionCard / ThinkingBlock frontend contract
     const [row] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, conv.id)).limit(1);
-    const savedTurns = (row?.turns as Array<Record<string, unknown>>) ?? [];
+    expect(row?.turnsStorage).toBe("table");
+    const savedTurns = (await loadConversationTurns(ctx.db, conv.id, row?.turnsStorage)) as Array<Record<string, unknown>>;
     expect(savedTurns).toHaveLength(2);
     const asst = savedTurns[1]!;
     expect(asst.thinking).toBe("先分析日志。");

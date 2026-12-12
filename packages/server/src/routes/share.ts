@@ -24,6 +24,7 @@ import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso, pyDateFromIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
 import { lookupGeoIp } from "../services/geoip";
+import { ASK_CONV_META_COLUMNS, loadConversationTurns } from "../services/ask-store";
 import { canViewDocument } from "../services/permissions";
 import { signMediaUrl, signVideoLinksInText } from "../services/storage";
 import { signTurnAttachments } from "../services/chat-attachments";
@@ -414,7 +415,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
     if (!parsedTargets.length) throw new HttpError(404, "no conversations in share");
     const convIds = parsedTargets.map(([cid]) => cid);
     const askRows = await db
-      .select()
+      .select(ASK_CONV_META_COLUMNS)
       .from(askConversations)
       .where(and(inArray(askConversations.id, convIds), eq(askConversations.userId, owner.id)));
     const askMap = new Map(askRows.map((x) => [x.id, x]));
@@ -441,7 +442,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
     for (const [cid, turnIndices] of parsedTargets) {
       const askConv = askMap.get(cid);
       if (askConv) {
-        const rawTurns = Array.isArray(askConv.turns) ? (askConv.turns as Record<string, unknown>[]) : [];
+        const rawTurns = await loadConversationTurns(db, askConv.id, askConv.turnsStorage);
         let effective = turnIndices;
         if (turnIndices && rawTurns.length > 100 && link.title && link.title.includes("提问：")) {
           const targetPrompt = link.title.split("提问：", 2)[1]!.trim().replace(/\.\.\.$/, "").slice(0, 24);

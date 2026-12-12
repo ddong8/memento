@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L939 |
-| 4. 状态归属 | L941-L991 |
-| 自动核对 (Auto Check) | L994-L1159 |
+| 3. 业务规则 | L130-L953 |
+| 4. 状态归属 | L955-L1005 |
+| 自动核对 (Auto Check) | L1008-L1175 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -931,6 +931,20 @@
 - 测试: `apps/desktop/test/helpers.test.ts#blocks all renderer HTTP(S) navigations (even same-origin 401 redirects) during an active server switch`, `apps/desktop/test/helpers.test.ts#recovers the window instead of opening external tabs when a stale origin redirects to /auth/login`, `apps/desktop/test/standalone-default.test.ts#detaches the old page before mutating serverUrl/clearing storage on switch so stale 401s cannot loop openExternal`, `apps/web/test/server-switch-401-guard.test.ts#does not clear token or redirect to /auth/login on 401 while a desktop server switch is in progress`
 - 要求: `classifyWillNavigate(` @ `apps/desktop/src/main.ts`; `detachWindowForSwitch(` @ `apps/desktop/src/main.ts`; `setServerSwitchingInProgress(` @ `apps/web/src/components/server/ServerSwitchModal.tsx`; `setServerSwitchingInProgress(` @ `apps/web/src/components/server/LocalServerCard.tsx`
 
+### R-ASK-TURNS-TABLE 对话轮次拆出独立表 ask_conversation_turns，零停机迁移并实现 O(1) 分页与追加
+- 来源: 用户 2026-12-13「这个项目还有什么需要优化的吗」→「全部优化吧」（实测单条对话 turns JSONB 已达 23 MB / 18,452 轮）
+- 说明: 新增 `ask_conversation_turns (conversation_id, turn_index, role, payload, created_at)` 独立表（复合主键 + `ON DELETE CASCADE`）并在 `ask_conversations` 增加 `turns_storage`（`jsonb`/`table`）标记与部分索引 `idx_ask_conv_turns_storage_legacy`。迁移时不清空旧 `turns` 列以保证 2 副本零停机滚动升级；新建/导入对话直写新表，旧对话在写入时按 `SELECT ... FOR UPDATE` 事务懒迁移（500 行分批插入、保持 `updated_at` 不变）并由每 5 分钟运行的 `ask-turns-backfill` 后台分批迁完；读取、分页、追加、回退、孤儿恢复、导出导入与存储引用 GC 均优先走新表主键范围扫描，消除巨型 TOAST 解压与整列重写。
+- 代码: `packages/server/src/db/migrate.ts#CURRENT_SCHEMA_VERSION`, `packages/server/src/db/pulled/schema.ts#askConversationTurns`, `packages/server/src/services/ask-store.ts#ensureTurnsInTableTx`, `packages/server/src/services/ask-store.ts#tailTurns`, `packages/server/src/services/ask-store.ts#backfillAskConversationTurns`, `packages/server/src/services/ask-store.ts#truncateConversationTurnsTx`
+- 测试: `packages/server/test/ask-turns-table.test.ts#reads from ask_conversation_turns when turns_storage='table' (zero TOAST) and falls back cleanly when 'jsonb'`, `packages/server/test/ask-turns-table.test.ts#appendConversationTurns lazily migrates legacy JSONB, appends only 2 new rows, slims only newly-crossed boundary rows, and deduplicates tail session copies`, `packages/server/test/ask-turns-table.test.ts#truncateConversationTurnsTx (rewind) deletes only turn_index >= keepCount and returns truncated turns for media GC`, `packages/server/test/ask-turns-table.test.ts#backfillAskConversationTurns migrates in bounded batches and short-circuits with zero transactions once remaining=0`
+- 要求: `ask_conversation_turns` @ `packages/server/src/db/migrate.ts`; `ask-turns-backfill` @ `packages/server/src/services/scheduler.ts`
+
+### R-FULLSTACK-HARDENING-20261213 全栈鉴权隔离、工作台流式防 OOM、存储孤儿 GC 与多端核心交互加固
+- 来源: 用户 2026-12-13「这个项目还有什么需要优化的吗」→「全部优化吧」
+- 说明: 1) 服务端：`/api/devices/commands` 与 `/ack` 强制 `verifyCollectorToken` 与设备归属校验；`GET /api/ask/conversations/:id` 回退查 `documents` 强制租户可见性校验；`PATCH /api/projects/:id` 增加权限校验并清除个人用户名硬编码；设备 WS 绑定同用户精确匹配并补齐 25s/65s 心跳驱逐；`wechat/poll` 改为原子消费票据；工作台 `/files/locate` 与 `/files/stream` 改走 `headChatAttachment` + `readFileRange` 206 流式读取杜绝 500 MB 附件 OOM；账号导出改用异步流式 `zipEntriesAsync`；`ask-runs` 跨副本经 Redis `K_REQ` 幂等复用运行；新增每日 `storage-orphan-gc`（清理 24h 未引用附件、2h 未完成 S3/本地分片与零引用粘贴图片）及高成本接口限流。2) Web 前端：`ActiveWaitingQuestionBanner` 直接订阅流式 Store 使流式期间 `ask_question` 提醒即时弹出；`MarkdownViewer` / `AgentQuotaPopover` / `MediaInspectorPanel` / `Studio` / `Persona` 真正按需懒加载；后台流式改用 200ms 节流；`MediaInspectorContext` 消除 updater 副作用；`VideoPlayer` 清理 AudioContext/定时器/字幕 Blob URL 并对 `timeupdate` 节流至 250ms。3) 守护进程与 MCP：Antigravity ACP 仅在显式 bypass 权限模式才传 `--dangerously-skip-permissions`；`watcher` 剪枝免 `stat`、SQLite 按签名跳过、严格 JSON 解析 `type:"summary"`、补齐 Codex `state_*.sqlite` 签名、缓存标题快照与 WorkBuddy 会话集；ACP Runner 补 EPIPE 防护/超时/Windows 参数转义；WorkBuddy 并发探测前 5 新文件并在 Windows 用 `taskkill /F /T`；MCP 消除单请求重复读盘。4) 桌面端、移动端与 CI：桌面端流式落盘迁移与 `to-local` 令牌换票、按 origin 保活多服档案并重启通知 SSE、纯云端退出跳过内嵌停库；移动端灵动岛单调递增序号与冷启动清旧队列、回前台自动续期并 401 保留单机配对档案、Android 收窄局域网明文与声明 `weixin` 查询；CI 前置 web `typecheck`/`lint` 并新增 `ts-windows-unit` Windows 单测矩阵。
+- 代码: `packages/server/src/services/chat-attachments.ts#headChatAttachment`, `packages/server/src/services/export.ts#zipEntriesAsync`, `packages/server/src/services/storage.ts#cleanupOrphanUploadedFiles`, `apps/web/src/components/ask/AskInputBanners.tsx#ActiveWaitingQuestionBanner`, `packages/daemon/src/agy-acp-runner/helpers.ts#buildAgyAcpFlags`, `packages/daemon/src/watcher.ts#extractSliceTitle`, `apps/desktop/src/server-profiles.ts#ServerProfileStore`, `apps/desktop/src/notification-controller.ts#DesktopNotificationController`, `apps/mobile/src/lib/webview-bridge.ts#nextMonotonicLiveActivitySeq`
+- 测试: `packages/server/test/server-hardening-perf.test.ts#requires valid x-collector-token and device ownership on /api/devices/commands and /ack`, `packages/server/test/server-hardening-perf.test.ts#streams workbench attachments via headChatAttachment + Range 206 without loading full file into RAM`, `apps/web/test/web-perf-and-streaming-fixes.test.tsx#ActiveWaitingQuestionBanner appears immediately on live kind=question event without re-rendering parent and hides when answered`, `packages/daemon/test/daemon-perf-and-reliability.test.ts#extracts only genuine type:'summary' lines (decoding escapes & unicode) and ignores tool output containing 'summary'`, `apps/desktop/test/server-switch-and-lifecycle.test.ts#persists per-server collector tokens and routes cleanly across standalone <-> cloud switches`
+- 要求: `headChatAttachment(` @ `packages/server/src/routes/devices.ts`; `storage-orphan-gc` @ `packages/server/src/services/scheduler.ts`; `ActiveWaitingQuestionBanner` @ `apps/web/src/app/ask/page.tsx`; `buildAgyAcpFlags(` @ `packages/daemon/src/agy-acp-runner/main.ts`; `ts-windows-unit` @ `.github/workflows/ci.yml`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -995,7 +1009,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1142,6 +1156,8 @@
 | `R-DAEMON-EVENT-PATH-MCP` | 守护进程思考流合并保弹窗、PATH 序不倒置、MCP 切服热跟随与未登录不崩溃 | 5/5 | 3/3 | 2/2 | ✅ |
 | `R-CLIENT-HARDENING-20261209` | 桌面单机版、移动端与 Web 消息桥安全、缓存有界及全仓 0 告警 Lint 门禁 | 6/6 | 4/4 | 4/4 | ✅ |
 | `R-SERVER-SWITCH-NO-BROWSER-LOOP` | 桌面端单机/云端双向切服必须先卸载旧页且严禁因旧页 401 误开外部浏览器死循环 | 5/5 | 4/4 | 4/4 | ✅ |
+| `R-ASK-TURNS-TABLE` | 对话轮次拆出独立表 ask_conversation_turns，零停机迁移并实现 O(1) 分页与追加 | 6/6 | 4/4 | 2/2 | ✅ |
+| `R-FULLSTACK-HARDENING-20261213` | 全栈鉴权隔离、工作台流式防 OOM、存储孤儿 GC 与多端核心交互加固 | 9/9 | 5/5 | 5/5 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

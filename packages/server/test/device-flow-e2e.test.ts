@@ -2,13 +2,12 @@ import type { AddressInfo } from "node:net";
 import type { Server as HttpServer } from "node:http";
 
 import { serve } from "@hono/node-server";
-import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 
 import { createAccessToken } from "../src/auth/jwt";
-import { askConversations } from "../src/db/pulled/schema";
 import { attachDeviceWebSocket } from "../src/routes/tasks";
+import { loadConversationTurns } from "../src/services/ask-store";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
 // The path a 单机模式 server takes end to end, as the user hit it on 2026-12-03: a device signs in (heartbeat →
@@ -78,8 +77,7 @@ describe.skipIf(!TEST_DB)("device sign-in → task socket → auto device → re
     // 4) The reply is in the conversation
     const convId = /"type":"conversation_id","id":"([0-9a-f-]+)"/.exec(stream)?.[1];
     expect(convId).toBeTruthy();
-    const [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId!));
-    const turns = conv!.turns as { role: string; content: string }[];
+    const turns = (await loadConversationTurns(ctx.db, convId!)) as { role: string; content: string }[];
     expect(turns.at(-1)!.role).toBe("assistant");
     expect(JSON.stringify(turns.at(-1))).toContain("ran: echo 单机");
   }, 30_000);

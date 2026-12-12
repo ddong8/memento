@@ -9,7 +9,7 @@ import { WebSocket } from "ws";
 import { createAccessToken } from "../src/auth/jwt";
 import { askConversations, deviceTasks } from "../src/db/pulled/schema";
 import { attachDeviceWebSocket, registerTaskFinishedHook } from "../src/routes/tasks";
-import { recoverFinishedTaskHook } from "../src/services/ask-store";
+import { loadConversationTurns, recoverFinishedTaskHook } from "../src/services/ask-store";
 import { askRuns } from "../src/services/ask-runs";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
@@ -71,7 +71,8 @@ describe.skipIf(!TEST_DB)("direct agent runs that end badly (a device over a rea
     const text = await res.text();
     const id = convId ?? /"type":"conversation_id","id":"([0-9a-f-]+)"/.exec(text)![1]!;
     const [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, id));
-    return { text, conv: conv!, cfg: conv!.config as Record<string, unknown>, last: (conv!.turns as { role: string; content: string }[]).at(-1)! };
+    const turns = (await loadConversationTurns(ctx.db, id, conv!.turnsStorage)) as { role: string; content: string }[];
+    return { text, conv: conv!, turns, cfg: conv!.config as Record<string, unknown>, last: turns.at(-1)! };
   };
 
   it("out of quota says so and keeps the session", async () => {
@@ -114,7 +115,7 @@ describe.skipIf(!TEST_DB)("direct agent runs that end badly (a device over a rea
     expect(dispatched[0]!.session_id).toBe(S_ORPHAN);
     expect(r.text).toContain("「把构建跑完」（7 分钟前开始）");
     expect(r.text).toContain("在它的会话里接着执行");
-    const contents = (r.conv.turns as { role: string; content: string }[]).map((t) => t.content);
+    const contents = r.turns.map((t) => t.content);
     expect(contents).toContain("把构建跑完");
     expect(contents.at(-2)).toBe("构建怎么样了");
   }, 30_000);
@@ -141,14 +142,14 @@ describe.skipIf(!TEST_DB)("direct agent runs that end badly (a device over a rea
     expect(cancels).toEqual([]); // used to be ["<task>"]: every release killed the user's Claude Code (exit 130)
     const [row] = await ctx.db.select().from(deviceTasks).where(eq(deviceTasks.id, task.id));
     expect(row!.status).not.toBe("cancelled");
-    let [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
-    expect((conv!.turns as { content: string }[]).map((t) => t.content)).not.toContain("⏹ 已停止");
+    const beforeTurns = (await loadConversationTurns(ctx.db, convId)) as { content: string }[];
+    expect(beforeTurns.map((t) => t.content)).not.toContain("⏹ 已停止");
 
     // The device finishes later; nobody follows the task any more, the recovery puts the reply in the conversation
     ws.send(JSON.stringify({ type: "task_finished", task_id: task.id, status: "succeeded", exit_code: 0, stdout: "全部通过" }));
     await vi.waitFor(async () => {
-      [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
-      expect((conv!.turns as { content: string }[]).some((t) => t.content.includes("全部通过"))).toBe(true);
+      const afterTurns = (await loadConversationTurns(ctx.db, convId)) as { content: string }[];
+      expect(afterTurns.some((t) => t.content.includes("全部通过"))).toBe(true);
     }, { timeout: 10_000, interval: 200 });
   }, 30_000);
   it("stopped by the user is saved as stopped, not done, and the device is told to cancel", async () => {
@@ -172,8 +173,8 @@ describe.skipIf(!TEST_DB)("direct agent runs that end badly (a device over a rea
     for (;;) if ((await reader.read()).done) break;
     await vi.waitFor(() => expect(cancels).toContain(task.id), { timeout: 10_000, interval: 100 });
     await vi.waitFor(async () => {
-      const [conv] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
-      const last = (conv!.turns as { role: string; content: string; toolCalls?: { result?: { status?: string; task_id?: string } }[] }[]).at(-1)!;
+      const turns = (await loadConversationTurns(ctx.db, convId)) as { role: string; content: string; toolCalls?: { result?: { status?: string; task_id?: string } }[] }[];
+      const last = turns.at(-1)!;
       expect(last.content).toBe("⏹ 已停止");
       expect(last.toolCalls?.[0]?.result).toMatchObject({ status: "cancelled", task_id: task.id });
       expect(JSON.stringify(last)).not.toContain("任务执行完成");

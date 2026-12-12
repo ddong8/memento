@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `aae18d98` · Updated: `2026-12-12`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7ad803a2` · Updated: `2026-12-13`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 42 个数据模型 · 96 个服务模块 · 302 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 303 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `0eb23579` (2026-12-12): fix(media,ask,deploy): 修复公网附件上传慢与 60s 报 499 问题
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-OBSERVABILITY`, `R-HANDOVER-ADOPTED`, `R-GZIP-UPLOAD`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`
+- 最近改动 (Latest): `7ad803a2` (2026-12-13): perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L720-L737 |
 | 9. Recent Architectural Evolutions | L739-L746 |
 | 10. Key Environment Variables & Configuration | L748-L760 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L770 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L771 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -482,7 +482,7 @@ flowchart TD
 
 ### Core Database Models
 
-`conversation_messages_removed`, `users`, `machines`, `tools`, `projects`, `daily_summaries`, `invite_codes`, `knowledge_entities`, `share_links`, `ask_conversations`, `user_memories`, `dream_journals`, `user_profiles`, `skills`, `eval_runs`, `learning_evals`, `agent_missions`, `agent_plans`, `user_life_rhythms`, `scheduled_tasks`, `machine_merges`, `documents`, `permissions`, `sync_state`, `knowledge_relations`, `share_views`, `device_tasks`, `correction_topics`, `guard_events`, `document_search`, `conversation_messages`, `document_versions`, `message_audit`, `document_pending_deltas`, `access_logs`, `document_embeddings`, `knowledge_observations`, `correction_events`, `session_reviews`, `todos`, `eval_cases`, `schema_migrations`
+`conversation_messages_removed`, `users`, `machines`, `tools`, `projects`, `daily_summaries`, `invite_codes`, `knowledge_entities`, `share_links`, `ask_conversations`, `ask_conversation_turns`, `user_memories`, `dream_journals`, `user_profiles`, `skills`, `eval_runs`, `learning_evals`, `agent_missions`, `agent_plans`, `user_life_rhythms`, `scheduled_tasks`, `machine_merges`, `documents`, `permissions`, `sync_state`, `knowledge_relations`, `share_views`, `device_tasks`, `correction_topics`, `guard_events`, `document_search`, `conversation_messages`, `document_versions`, `message_audit`, `document_pending_deltas`, `access_logs`, `document_embeddings`, `knowledge_observations`, `correction_events`, `session_reviews`, `todos`, `eval_cases`, `schema_migrations`
 
 ## 5. Core Domain Services & Background Schedules
 
@@ -696,7 +696,7 @@ flowchart TD
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
 | apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 96 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 95 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 96 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 80 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 13 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 8 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts`, `session.test.ts` |
@@ -706,16 +706,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (14 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (15 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (11 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (10 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
+- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (9 commits)
+- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (8 commits)
+- [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (7 commits)
 - [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (7 commits)
-- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (7 commits)
+- [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (7 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
-- [`packages/daemon/src/capabilities.ts`](packages/daemon/src/capabilities.ts) (6 commits)
-- [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -738,12 +738,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `7ad803a2` (2026-12-13): perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化
 - `0eb23579` (2026-12-12): fix(media,ask,deploy): 修复公网附件上传慢与 60s 报 499 问题
 - `f8ee2af1` (2026-12-11): feat(media,ask,daemon): 附件上限提升至 500MB（可配置）并支持大文件分片流式上传与落盘（v1.0.200）
 - `79f8c7a7` (2026-12-10): fix(daemon): 修复临时索引复制破坏 racy-git 检测导致等长同秒修改漏检的问题
 - `76d31273` (2026-12-10): fix(web): 修复从演播台等菜单切回 AI 执事时误跳旧会话的问题
 - `ff311b93` (2026-12-10): feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199）
-- `4f132284` (2026-12-10): fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -761,11 +761,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `7ad803a2` perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化 → `T-CONVERSATION`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-RUN-OUTLIVES-PAGE`, `R-QUOTA-PER-MODEL`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CONFIG-LOCK`, `R-REPLICA-STATE`, `R-CLAUDE-RESUME-IN-PLACE`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-NOT-COPIED-MIDWAY`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-STANDALONE-PHONE-QR`, `R-DOCS-WRITE-LIGHT`, `R-LOGIN-PERSIST`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-PERSONA-ONBOARD`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-OFFLINE-RECOVERY`, `R-DAEMON-EVENT-PATH-MCP`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `S-RUN-STATE`
 - `0eb23579` fix(media,ask,deploy): 修复公网附件上传慢与 60s 报 499 问题 → `R-OBSERVABILITY`, `R-HANDOVER-ADOPTED`, `R-GZIP-UPLOAD`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`
 - `f8ee2af1` feat(media,ask,daemon): 附件上限提升至 500MB（可配置）并支持大文件分片流式上传与落盘（v1.0.200） → `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-AI-TARGET-DEVICE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-INLINE-PLAY`
 

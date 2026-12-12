@@ -27,6 +27,7 @@ import {
 } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
+import { loadAllUserConversationTurns } from "../services/ask-store";
 import { cleanupConversationMedia } from "../services/storage";
 import { seesAll } from "../services/visibility";
 
@@ -201,10 +202,9 @@ adminRoutes.delete("/users/:user_id", async (c) => {
     : (await db.select({ id: projects.id }).from(projects)).map((r) => r.id);
   if (orphanProjects.length) await db.delete(projects).where(inArray(projects.id, orphanProjects));
 
-  const deletedConvs = await db
-    .delete(askConversations)
-    .where(eq(askConversations.userId, uid))
-    .returning({ turns: askConversations.turns });
+  // Collect turns from both `ask_conversation_turns` and legacy `ask_conversations.turns` BEFORE cascading delete.
+  const userConvTurns = await loadAllUserConversationTurns(db, uid);
+  await db.delete(askConversations).where(eq(askConversations.userId, uid));
 
   await db.update(accessLogs).set({ userId: null }).where(eq(accessLogs.userId, uid));
   await db.update(inviteCodes).set({ createdBy: null }).where(eq(inviteCodes.createdBy, uid));
@@ -215,8 +215,8 @@ adminRoutes.delete("/users/:user_id", async (c) => {
   });
   await db.delete(users).where(eq(users.id, uid));
 
-  if (deletedConvs.length) {
-    void Promise.allSettled(deletedConvs.map((row) => cleanupConversationMedia(settings, row.turns, uid, { db }))).catch(() => {});
+  if (userConvTurns.length) {
+    void Promise.allSettled(userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch(() => {});
   }
 
   return c.json({

@@ -30,6 +30,7 @@ import {
   userProfiles,
   users,
 } from "../db/pulled/schema";
+import { replaceConversationTurnsTx, TURNS_STORAGE_TABLE } from "./ask-store";
 import { tokenizeForIndex } from "./tokenize";
 
 const MAX_ENTRY_BYTES = Number(process.env.MEMENTO_IMPORT_MAX_ENTRY_BYTES || 512 * 1024 * 1024);
@@ -723,15 +724,17 @@ export async function runImport(db: Db, user: UserRow, zipBytes: Uint8Array): Pr
     if (entries["ask_conversations.jsonl"]) {
       let n = 0;
       for (const r of load("ask_conversations.jsonl")) {
+        const convId = randomUUID();
         const title = typeof r.title === "string" ? r.title : "导入对话";
-        const turns = Array.isArray(r.turns) ? r.turns : [];
+        const turns = Array.isArray(r.turns) ? (r.turns as Record<string, unknown>[]) : [];
         await dbTx.insert(askConversations).values(
           withoutNul({
-            id: randomUUID(),
+            id: convId,
             userId: user.id,
             title,
-            turns,
-            messageCount: typeof r.message_count === "number" ? r.message_count : turns.length,
+            turns: [],
+            turnsStorage: TURNS_STORAGE_TABLE,
+            messageCount: turns.length,
             deviceId: typeof r.device_id === "string" ? r.device_id : null,
             cwd: typeof r.cwd === "string" ? r.cwd : null,
             config: r.config && typeof r.config === "object" ? (r.config as Record<string, unknown>) : {},
@@ -739,6 +742,9 @@ export async function runImport(db: Db, user: UserRow, zipBytes: Uint8Array): Pr
             updatedAt: parseIsoOrNull(r.updated_at) ?? new Date().toISOString(),
           }),
         );
+        if (turns.length) {
+          await replaceConversationTurnsTx(dbTx, convId, turns);
+        }
         n++;
       }
       counts.ask_conversations = n;

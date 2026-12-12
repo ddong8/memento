@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261212_007_perf_security_indexes";
+export const CURRENT_SCHEMA_VERSION = "20261213_008_ask_conversation_turns";
 
 function locateSchemaSql(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -54,7 +54,18 @@ async function execSavepoint(tx: postgres.Sql, spName: string, stmt: string): Pr
   }
 }
 
-const IDEMPOTENT_ALTERS: string[] = [
+export const IDEMPOTENT_TABLES: string[] = [
+  `CREATE TABLE IF NOT EXISTS ask_conversation_turns (
+    conversation_id UUID NOT NULL REFERENCES ask_conversations(id) ON DELETE CASCADE,
+    turn_index INTEGER NOT NULL,
+    role VARCHAR(32) NOT NULL DEFAULT '',
+    payload JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (conversation_id, turn_index)
+  )`,
+];
+
+export const IDEMPOTENT_ALTERS: string[] = [
   "ALTER TABLE machines ADD COLUMN IF NOT EXISTS merged_into UUID REFERENCES machines(id)",
   "ALTER TABLE machines ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id)",
   "ALTER TABLE machines ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE",
@@ -83,6 +94,8 @@ const IDEMPOTENT_ALTERS: string[] = [
   "ALTER TABLE device_tasks ADD COLUMN IF NOT EXISTS session_id VARCHAR(128)",
   "ALTER TABLE ask_conversations ADD COLUMN IF NOT EXISTS config JSONB NOT NULL DEFAULT '{}'",
   "ALTER TABLE ask_conversations ADD COLUMN IF NOT EXISTS message_count INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE ask_conversations ALTER COLUMN turns SET DEFAULT '[]'::jsonb",
+  "ALTER TABLE ask_conversations ADD COLUMN IF NOT EXISTS turns_storage VARCHAR(16) NOT NULL DEFAULT 'jsonb'",
   "ALTER TABLE documents ADD COLUMN IF NOT EXISTS embedding_status VARCHAR(20) NOT NULL DEFAULT 'pending'",
   "ALTER TABLE documents ADD COLUMN IF NOT EXISTS embedding_attempts INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE documents ADD COLUMN IF NOT EXISTS embedded_at TIMESTAMPTZ",
@@ -109,9 +122,10 @@ const IDEMPOTENT_ALTERS: string[] = [
   "ALTER TABLE document_embeddings SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE documents SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE ask_conversations SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
+  "ALTER TABLE ask_conversation_turns SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
 ];
 
-const IDEMPOTENT_INDEXES: string[] = [
+export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX IF NOT EXISTS ix_users_wechat_openid ON users (wechat_openid)",
   "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_oidc_subject ON users (oidc_subject) WHERE oidc_subject IS NOT NULL",
   "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_github_id ON users (github_id) WHERE github_id IS NOT NULL",
@@ -154,6 +168,7 @@ const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX IF NOT EXISTS idx_ask_conv_agent_session ON ask_conversations (((config->>'agent_session_id'))) WHERE (config->>'agent_session_id') IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS idx_ask_conv_doc_id ON ask_conversations (((config->>'document_id'))) WHERE (config->>'document_id') IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS idx_ask_conv_user_device ON ask_conversations (user_id, device_id, updated_at DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_ask_conv_turns_storage_legacy ON ask_conversations (updated_at DESC) WHERE turns_storage <> 'table'",
   "CREATE INDEX IF NOT EXISTS idx_knowledge_obs_content_trgm ON knowledge_observations USING gin (content gin_trgm_ops)",
   "CREATE INDEX IF NOT EXISTS idx_device_tasks_status_created ON device_tasks (status, created_at) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
   "CREATE INDEX IF NOT EXISTS idx_device_tasks_conv_id ON device_tasks (((payload->>'conversation_id'))) WHERE (payload->>'conversation_id') IS NOT NULL",
@@ -169,6 +184,7 @@ const LZ4_COLUMNS: [string, string][] = [
   ["document_search", "content_tsv"],
   ["documents", "rendered_html"],
   ["ask_conversations", "turns"],
+  ["ask_conversation_turns", "payload"],
   ["conversation_messages", "content"],
 ];
 
@@ -197,12 +213,17 @@ export async function runAllMigrations(
     await execSavepoint(q, "sp_ext_vec", "CREATE EXTENSION IF NOT EXISTS vector");
     await execSavepoint(q, "sp_ext_trgm", "CREATE EXTENSION IF NOT EXISTS pg_trgm");
 
-    // Detect fresh/empty database and bootstrap full 42-table schema from schema.sql
+    // Detect fresh/empty database and bootstrap full schema from schema.sql
     const [reg] = await q<{ t: string | null }[]>`SELECT to_regclass('public.users')::text AS t`;
     if (!reg?.t) {
       const sqlFile = schemaPath || locateSchemaSql();
       const cleaned = cleanSchemaDump(readFileSync(sqlFile, "utf8"));
       await q.unsafe(cleaned);
+    }
+
+    // Idempotent table additions on existing databases (zero-downtime: never empties legacy columns)
+    for (let i = 0; i < IDEMPOTENT_TABLES.length; i++) {
+      await execSavepoint(q, `sp_tbl_${i}`, IDEMPOTENT_TABLES[i]!);
     }
 
     // Idempotent column upgrades on existing databases
@@ -272,6 +293,7 @@ export async function runAllMigrations(
 export async function checkSchemaReady(sqlClient: postgres.Sql): Promise<boolean> {
   await sqlClient`SELECT 1 FROM machines LIMIT 1`;
   await sqlClient`SELECT 1 FROM users LIMIT 1`;
+  await sqlClient`SELECT 1 FROM ask_conversation_turns LIMIT 1`;
   await sqlClient`SELECT 1 FROM schema_migrations LIMIT 1`;
   return true;
 }

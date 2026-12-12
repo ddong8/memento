@@ -580,7 +580,17 @@ export async function cleanupConversationMedia(
         const fullPattern = `%${MEDIA_IMAGE_PREFIX}${imgKey}%`;
         const shortPattern = `%${MEDIA_IMAGE_PREFIX}${shortKey}%`;
         const refConds: SQL[] = [
-          or(sql`${askConversations.turns}::text LIKE ${fullPattern}`, sql`${askConversations.turns}::text LIKE ${shortPattern}`)!,
+          or(
+            sql`EXISTS (
+              SELECT 1 FROM ask_conversation_turns t
+              WHERE t.conversation_id = ${askConversations.id}
+                AND (t.payload::text LIKE ${fullPattern} OR t.payload::text LIKE ${shortPattern})
+            )`,
+            and(
+              ne(askConversations.turnsStorage, "table"),
+              or(sql`${askConversations.turns}::text LIKE ${fullPattern}`, sql`${askConversations.turns}::text LIKE ${shortPattern}`),
+            ),
+          )!,
         ];
         if (excludeId) refConds.push(ne(askConversations.id, excludeId));
         const [stillUsed] = await db
@@ -1106,7 +1116,16 @@ export async function cleanupOrphanUploadedFiles(
       const rawUid = parts.length >= 4 && parts[0] === "files" && parts[1] === "u" ? parts[2] : null;
       const ownerUid = normalizeUuid(rawUid);
       const pattern = `%${MEDIA_FILE_PREFIX}${key}%`;
-      const conds: SQL[] = [sql`${askConversations.turns}::text LIKE ${pattern}`];
+      const conds: SQL[] = [
+        or(
+          sql`EXISTS (
+            SELECT 1 FROM ask_conversation_turns t
+            WHERE t.conversation_id = ${askConversations.id}
+              AND t.payload::text LIKE ${pattern}
+          )`,
+          and(ne(askConversations.turnsStorage, "table"), sql`${askConversations.turns}::text LIKE ${pattern}`),
+        )!,
+      ];
       if (ownerUid) conds.unshift(eq(askConversations.userId, ownerUid));
       const [ref] = await db
         .select({ id: askConversations.id })

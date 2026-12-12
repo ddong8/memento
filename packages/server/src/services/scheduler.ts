@@ -25,6 +25,7 @@ import {
 } from "../db/pulled/schema";
 import { generateDailySummaryFromDigests } from "./ai-summary";
 import * as aiHealth from "./ai-health";
+import { backfillAskConversationTurns } from "./ask-store";
 import { cluster } from "./cluster";
 import { mergeDue } from "./content-staging";
 import { decayStalePendingTopics, learnFromCorrections, summarizeNewTopics } from "./correction-service";
@@ -373,6 +374,11 @@ export async function runStorageOrphanGc(deps: SchedulerDeps): Promise<Record<st
     orphan_files_scanned: orphanFiles.scanned,
     orphan_files_deleted: orphanFiles.deleted,
   };
+}
+
+// 23) ask-turns-backfill (*/5 * * * *) — gradually migrates legacy JSONB turns into `ask_conversation_turns`
+export async function runAskTurnsBackfill(deps: SchedulerDeps): Promise<{ migrated: number; remaining: number }> {
+  return backfillAskConversationTurns(deps.db, { batchSize: 25 });
 }
 
 // 10) health-check (5,35 * * * *)
@@ -775,6 +781,7 @@ export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "evaluate-retrieval", cron: "40 4 * * *", leaseSeconds: 1700, run: runEvaluateRetrieval },
   { name: "evaluate-learning", cron: "50 4 * * 1", leaseSeconds: 1700, run: runEvaluateLearning },
   { name: "storage-orphan-gc", cron: "45 3 * * *", leaseSeconds: 900, run: runStorageOrphanGc },
+  { name: "ask-turns-backfill", cron: "*/5 * * * *", leaseSeconds: 240, run: runAskTurnsBackfill },
 ];
 
 export class Scheduler {

@@ -1,4 +1,4 @@
-import { halfvec, pgTable, index, bigint, uuid, integer, varchar, text, jsonb, timestamp, uniqueIndex, unique, foreignKey, boolean, date, vector, doublePrecision, serial, bigserial, inet } from "drizzle-orm/pg-core"
+import { halfvec, pgTable, index, bigint, uuid, integer, varchar, text, jsonb, timestamp, uniqueIndex, unique, foreignKey, primaryKey, boolean, date, vector, doublePrecision, serial, bigserial, inet } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
 import { tsvector } from "../types"
 
@@ -206,7 +206,8 @@ export const askConversations = pgTable("ask_conversations", {
 	id: uuid().primaryKey().notNull(),
 	userId: uuid("user_id"),
 	title: varchar({ length: 500 }).notNull(),
-	turns: jsonb().notNull(),
+	turns: jsonb().default([]).notNull(),
+	turnsStorage: varchar("turns_storage", { length: 16 }).default('jsonb').notNull(),
 	messageCount: integer("message_count").default(0).notNull(),
 	deviceId: varchar("device_id", { length: 255 }),
 	cwd: varchar({ length: 500 }),
@@ -220,6 +221,21 @@ export const askConversations = pgTable("ask_conversations", {
 			columns: [table.userId],
 			foreignColumns: [users.id],
 			name: "ask_conversations_user_id_fkey"
+		}).onDelete("cascade"),
+]);
+
+export const askConversationTurns = pgTable("ask_conversation_turns", {
+	conversationId: uuid("conversation_id").notNull(),
+	turnIndex: integer("turn_index").notNull(),
+	role: varchar({ length: 32 }).default('').notNull(),
+	payload: jsonb().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	primaryKey({ columns: [table.conversationId, table.turnIndex], name: "ask_conversation_turns_pkey" }),
+	foreignKey({
+			columns: [table.conversationId],
+			foreignColumns: [askConversations.id],
+			name: "ask_conversation_turns_conversation_id_fkey"
 		}).onDelete("cascade"),
 ]);
 

@@ -402,7 +402,7 @@ describe.skipIf(!TEST_DB)("a run's start, steps and end reach the user's open pa
   it("appendConversationTurns uses in-DB JSONB fast path for long compacted conversations and falls back for session-copy dedup", async () => {
     const { eq } = await import("drizzle-orm");
     const { askConversations } = await import("../src/db/pulled/schema");
-    const { appendConversationTurns } = await import("../src/services/ask-store");
+    const { appendConversationTurns, loadConversationTurns, replaceConversationTurnsTx } = await import("../src/services/ask-store");
 
     const owner = await addUser(ctx.db, { role: "owner" });
     const convId = crypto.randomUUID();
@@ -450,7 +450,12 @@ describe.skipIf(!TEST_DB)("a run's start, steps and end reach the user's open pa
     expect(res1.messageCount).toBe(44);
 
     const [afterFast] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId)).limit(1);
-    const turns1 = afterFast!.turns as Array<{ content: string; toolCalls?: Array<{ result?: Record<string, unknown> }> }>;
+    expect(afterFast!.turnsStorage).toBe("table");
+    expect(afterFast!.turns).toEqual([]);
+    const turns1 = (await loadConversationTurns(ctx.db, convId, afterFast!.turnsStorage)) as Array<{
+      content: string;
+      toolCalls?: Array<{ result?: Record<string, unknown> }>;
+    }>;
     expect(turns1).toHaveLength(44);
     expect(turns1[42]!.content).toBe("new question 42");
     expect(turns1[43]!.content).toBe("new answer 43");
@@ -465,17 +470,16 @@ describe.skipIf(!TEST_DB)("a run's start, steps and end reach the user's open pa
     expect((richResult!.events as unknown[]).length).toBe(2);
 
     // Fallback check: insert a session-imported copy (line_number set, no task_id) matching the next run's question.
-    // appendConversationTurns must detect it in SQL, fall back to full dedup, and drop the duplicate copy.
+    // appendConversationTurns must detect it in tail rows and drop the duplicate copy cleanly.
     const dupAt = new Date().toISOString();
     const withSessionCopy = [
       ...turns1,
       { role: "user", content: "dedup question", created_at: dupAt, line_number: 99 },
       { role: "assistant", content: "stale session copy", created_at: dupAt, line_number: 100 },
     ];
-    await ctx.db
-      .update(askConversations)
-      .set({ turns: withSessionCopy, messageCount: withSessionCopy.length })
-      .where(eq(askConversations.id, convId));
+    await ctx.db.transaction(async (tx) => {
+      await replaceConversationTurnsTx(tx, convId, withSessionCopy);
+    });
 
     const res2 = await appendConversationTurns(ctx.db, convId, {
       question: "dedup question",
@@ -484,8 +488,7 @@ describe.skipIf(!TEST_DB)("a run's start, steps and end reach the user's open pa
       executionMode: "claude",
     });
     expect(res2.messageCount).toBe(46); // 44 + 2 (session copy of 2 turns dropped, replaced by authoritative 2 turns)
-    const [afterDedup] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId)).limit(1);
-    const turns2 = afterDedup!.turns as Array<{ role: string; content: string }>;
+    const turns2 = (await loadConversationTurns(ctx.db, convId)) as Array<{ role: string; content: string }>;
     expect(turns2.filter((t) => t.role === "user" && t.content === "dedup question")).toHaveLength(1);
     expect(turns2.at(-1)!.content).toBe("authoritative run answer");
   });

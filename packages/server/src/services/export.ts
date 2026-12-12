@@ -30,6 +30,7 @@ import {
   users,
 } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
+import { ASK_CONV_META_COLUMNS, loadTurnsMapForConversations } from "./ask-store";
 import { withPending } from "./content-staging";
 
 export const FORMAT_VERSION = "1.0";
@@ -352,7 +353,7 @@ export async function buildExport(
       db.select().from(userProfiles).where(eq(userProfiles.userId, user.id)),
       db.select().from(skills).where(eq(skills.userId, user.id)),
       db.select().from(todos).where(eq(todos.userId, user.id)),
-      db.select().from(askConversations).where(eq(askConversations.userId, user.id)),
+      db.select(ASK_CONV_META_COLUMNS).from(askConversations).where(eq(askConversations.userId, user.id)),
       db.select().from(correctionTopics).where(eq(correctionTopics.userId, user.id)),
       db.select().from(dreamJournals).where(eq(dreamJournals.userId, user.id)),
       db.select().from(scheduledTasks).where(eq(scheduledTasks.userId, user.id)),
@@ -421,18 +422,22 @@ export async function buildExport(
         created_at: pgToIso(t.createdAt),
       })),
     );
+    const askTurnsMap = await loadTurnsMapForConversations(db, askRows);
     addJsonl(
       "ask_conversations.jsonl",
-      askRows.map((a) => ({
-        title: a.title,
-        turns: a.turns,
-        message_count: a.messageCount,
-        device_id: a.deviceId,
-        cwd: a.cwd,
-        config: a.config,
-        created_at: pgToIso(a.createdAt),
-        updated_at: pgToIso(a.updatedAt),
-      })),
+      askRows.map((a) => {
+        const turns = askTurnsMap.get(a.id) ?? [];
+        return {
+          title: a.title,
+          turns,
+          message_count: a.messageCount || turns.length,
+          device_id: a.deviceId,
+          cwd: a.cwd,
+          config: a.config,
+          created_at: pgToIso(a.createdAt),
+          updated_at: pgToIso(a.updatedAt),
+        };
+      }),
     );
     addJsonl(
       "correction_topics.jsonl",

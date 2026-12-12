@@ -9,6 +9,7 @@ import { cacheDeletePrefix } from "../cache";
 import { withoutNul, type Db } from "../db/client";
 import { askConversations, conversationMessages, documents, machines } from "../db/pulled/schema";
 import { pgToIso, pgMs } from "../pytime";
+import { loadConversationTurns, replaceConversationTurnsTx } from "./ask-store";
 import { isJunkOrUuidTitle, stripInjectedContext } from "./ingest-service";
 import { isAgentInjectedMessage, stripMementoContext } from "./injected-context";
 import { stripHallucinatedSystemMessages } from "./reply-sanitize";
@@ -766,7 +767,7 @@ export async function syncConversation(
         title: askConversations.title,
         userId: askConversations.userId,
         config: askConversations.config,
-        turns: askConversations.turns,
+        turnsStorage: askConversations.turnsStorage,
       })
       .from(askConversations)
       .where(eq(askConversations.id, convId))
@@ -789,7 +790,7 @@ export async function syncConversation(
       return { changed: false, titleUpdated: false, title: null as string | null, userId: locked.userId };
     }
 
-    const currentTurns = Array.isArray(locked.turns) ? (locked.turns as TimelineTurn[]) : [];
+    const currentTurns = (await loadConversationTurns(tx, convId, locked.turnsStorage)) as TimelineTurn[];
     let merged = currentTurns;
     let changed = false;
     if (incoming.length) {
@@ -811,11 +812,6 @@ export async function syncConversation(
     let titleUpdated = false;
     let nextTitle: string | null = null;
 
-    if (changed) {
-      patch.turns = withoutNul(merged);
-      patch.messageCount = merged.length;
-      patch.updatedAt = new Date().toISOString();
-    }
     if (latestNeedsJunkTitleHeal || latestNativeTitleChanged) {
       nextTitle = docTitleClean.slice(0, 500);
       patch.title = nextTitle;
@@ -823,7 +819,12 @@ export async function syncConversation(
       titleUpdated = true;
     }
 
-    await tx.update(askConversations).set(patch).where(eq(askConversations.id, convId));
+    if (changed) {
+      patch.updatedAt = new Date().toISOString();
+      await replaceConversationTurnsTx(tx, convId, merged, patch);
+    } else {
+      await tx.update(askConversations).set(patch).where(eq(askConversations.id, convId));
+    }
     return { changed, titleUpdated, title: nextTitle, userId: locked.userId };
   });
 

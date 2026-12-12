@@ -563,7 +563,7 @@ askRoutes.post("/", async (c) => {
 
   let sampledTail: Record<string, unknown>[] | null = null;
   if (needsLegacySample || needsConfigSample) {
-    sampledTail = (await tailTurns(deps.db, convId, 6)) as unknown as Record<string, unknown>[];
+    sampledTail = (await tailTurns(deps.db, convId, 6, conv.turnsStorage)) as unknown as Record<string, unknown>[];
   }
   if (!prevExecutionMode && prevConvFound) {
     let lastTurnMode: string | null = null;
@@ -588,7 +588,7 @@ askRoutes.post("/", async (c) => {
     : null;
   const getTurns = async (): Promise<HistoryTurn[]> => {
     if (loadedTurns !== null) return loadedTurns;
-    loadedTurns = (await tailTurns(deps.db, convId, AI_TAIL_TURNS_LIMIT)) as unknown as HistoryTurn[];
+    loadedTurns = (await tailTurns(deps.db, convId, AI_TAIL_TURNS_LIMIT, conv.turnsStorage)) as unknown as HistoryTurn[];
     return loadedTurns;
   };
   const hasPriorTurns = async (): Promise<boolean> => {
@@ -596,7 +596,7 @@ askRoutes.post("/", async (c) => {
     if (loadedTurns !== null) return loadedTurns.length > 0;
     if (sampledTail !== null) return sampledTail.length > 0;
     if (!prevConvFound) return false;
-    return (await turnCount(deps.db, convId)) > 0;
+    return (await turnCount(deps.db, convId, conv.turnsStorage)) > 0;
   };
 
   // Extract live correction directives from user prompt

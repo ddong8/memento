@@ -109,7 +109,8 @@ conn.execute("INSERT INTO conversation_summaries VALUES ('sess-123', 'Starting T
 conn.commit()
 conn.close()
 `;
-      execFileSync(pyBin, ["-c", initScript, dbPath]);
+      const pyEnv = { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
+      execFileSync(pyBin, ["-c", initScript, dbPath], { env: pyEnv });
 
       const sessionId = "sess-123";
       const lines = [
@@ -138,7 +139,7 @@ cursor = conn.execute("SELECT title FROM conversation_summaries WHERE conversati
 print(cursor.fetchone()[0])
 conn.close()
 `;
-      const output = execFileSync(pyBin, ["-c", checkScript, dbPath], { encoding: "utf8" }).trim();
+      const output = execFileSync(pyBin, ["-c", checkScript, dbPath], { encoding: "utf8", env: pyEnv }).trim();
       expect(output).toBe("全部实施吧");
     } finally {
       rmSync(testHome, { recursive: true, force: true });

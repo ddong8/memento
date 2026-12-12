@@ -34,7 +34,7 @@ function run(opts: { permission: string; session?: string; model?: string; answe
         "--arg",
         FAKE,
         "-C",
-        "/tmp",
+        tmpdir(),
         "--permission",
         opts.permission,
         "--label",

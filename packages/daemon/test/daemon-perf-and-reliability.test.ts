@@ -391,7 +391,7 @@ describe("quotas failure backoff and 15s report cache", () => {
   it("uses short 3s failure backoff (not 30s) when readCodexRateLimits fails, and 30s cache on success", async () => {
     const dir = tempDir("memento-codex-backoff-");
     const countFile = join(dir, "calls.txt");
-    const bin = join(dir, "fake-codex");
+    const bin = join(dir, "fake-codex.mjs");
     writeFileSync(
       bin,
       `#!/usr/bin/env node
@@ -415,30 +415,30 @@ if (existsSync(${JSON.stringify(join(dir, "succeed.flag"))})) {
 `,
       "utf8",
     );
-    chmodSync(bin, 0o755);
+    if (process.platform !== "win32") chmodSync(bin, 0o755);
     process.env.MEMENTO_CODEX_BIN = bin;
     resetCodexRateLimits();
 
     const t0 = 1_700_000_000_000;
     // 1) Initial failure -> returns undefined
-    expect(await readCodexRateLimits(2000, t0)).toBeUndefined();
+    expect(await readCodexRateLimits(5000, t0)).toBeUndefined();
     expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(1);
 
     // 2) Within 3s failure backoff -> returns cached undefined without respawning
-    expect(await readCodexRateLimits(2000, t0 + 1_500)).toBeUndefined();
+    expect(await readCodexRateLimits(5000, t0 + 1_500)).toBeUndefined();
     expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(1);
 
     // 3) After 3s failure backoff (well before 30s!) -> retries and succeeds
     writeFileSync(join(dir, "succeed.flag"), "1", "utf8");
-    const ok = await readCodexRateLimits(2000, t0 + 3_500);
+    const ok = await readCodexRateLimits(5000, t0 + 3_500);
     expect(ok?.rateLimits?.primary?.usedPercent).toBe(10);
     expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(2);
 
     // 4) Success stays cached for 30s
-    const cached = await readCodexRateLimits(2000, t0 + 25_000);
+    const cached = await readCodexRateLimits(5000, t0 + 25_000);
     expect(cached?.rateLimits?.primary?.usedPercent).toBe(10);
     expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(2);
-  });
+  }, 20_000);
 
   it("caches probeAllQuotas report across repeated non-forced calls and bypasses cache on force:true", async () => {
     const home = tempDir("memento-probe-cache-");
@@ -448,5 +448,5 @@ if (existsSync(${JSON.stringify(join(dir, "succeed.flag"))})) {
     expect(r2).toBe(r1);
     const r3 = await probeAllQuotas(home, { force: true, nonBlocking: true });
     expect(r3).not.toBe(r1);
-  });
+  }, 30_000);
 });

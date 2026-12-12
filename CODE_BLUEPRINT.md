@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7ad803a2` · Updated: `2026-12-13`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e77adb55` · Updated: `2026-12-13`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 303 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `7ad803a2` (2026-12-13): perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`
+- 最近改动 (Latest): `e77adb55` (2026-12-13): feat(server,db): 对话轮次拆出独立表 ask_conversation_turns 零停机迁移并发布 v1.0.201
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STATE-ACROSS-REPLICAS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L720-L737 |
 | 9. Recent Architectural Evolutions | L739-L746 |
 | 10. Key Environment Variables & Configuration | L748-L760 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L771 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L772 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -710,12 +710,12 @@ flowchart TD
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (11 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (10 commits)
+- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (9 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (9 commits)
-- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (8 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (7 commits)
 - [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (7 commits)
 - [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (7 commits)
-- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
+- [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -738,12 +738,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `e77adb55` (2026-12-13): feat(server,db): 对话轮次拆出独立表 ask_conversation_turns 零停机迁移并发布 v1.0.201
 - `7ad803a2` (2026-12-13): perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化
 - `0eb23579` (2026-12-12): fix(media,ask,deploy): 修复公网附件上传慢与 60s 报 499 问题
 - `f8ee2af1` (2026-12-11): feat(media,ask,daemon): 附件上限提升至 500MB（可配置）并支持大文件分片流式上传与落盘（v1.0.200）
 - `79f8c7a7` (2026-12-10): fix(daemon): 修复临时索引复制破坏 racy-git 检测导致等长同秒修改漏检的问题
 - `76d31273` (2026-12-10): fix(web): 修复从演播台等菜单切回 AI 执事时误跳旧会话的问题
-- `ff311b93` (2026-12-10): feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -766,6 +766,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `e77adb55` feat(server,db): 对话轮次拆出独立表 ask_conversation_turns 零停机迁移并发布 v1.0.201 → `T-CONVERSATION`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `S-CONV-LIST`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
 - `7ad803a2` perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化 → `T-CONVERSATION`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-RUN-OUTLIVES-PAGE`, `R-QUOTA-PER-MODEL`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CONFIG-LOCK`, `R-REPLICA-STATE`, `R-CLAUDE-RESUME-IN-PLACE`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-NOT-COPIED-MIDWAY`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-STANDALONE-PHONE-QR`, `R-DOCS-WRITE-LIGHT`, `R-LOGIN-PERSIST`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-PERSONA-ONBOARD`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-OFFLINE-RECOVERY`, `R-DAEMON-EVENT-PATH-MCP`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `S-RUN-STATE`
 - `0eb23579` fix(media,ask,deploy): 修复公网附件上传慢与 60s 报 499 问题 → `R-OBSERVABILITY`, `R-HANDOVER-ADOPTED`, `R-GZIP-UPLOAD`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`
 - `f8ee2af1` feat(media,ask,daemon): 附件上限提升至 500MB（可配置）并支持大文件分片流式上传与落盘（v1.0.200） → `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-AI-TARGET-DEVICE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-INLINE-PLAY`

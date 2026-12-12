@@ -13,7 +13,7 @@ import {
 } from "../src/git-checkpoint.js";
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "user.email=test@memento.local", "-c", "user.name=MementoTest", ...args], {
+  execFileSync("git", ["-c", "core.autocrlf=false", "-c", "user.email=test@memento.local", "-c", "user.name=MementoTest", ...args], {
     cwd,
     encoding: "utf8",
   });
@@ -28,6 +28,7 @@ beforeEach(() => {
   writeFileSync(join(repo, "src", "app.ts"), "export const v = 1;\nexport const keep = true;\n");
   writeFileSync(join(repo, "README.md"), "# Demo\n");
   git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "core.autocrlf", "false");
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "chore: init");
 });

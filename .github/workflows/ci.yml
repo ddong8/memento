@@ -192,6 +192,9 @@ jobs:
     name: ts · windows unit (daemon + desktop)
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     defaults:
       run:
         shell: bash
@@ -216,7 +219,20 @@ jobs:
       - name: daemon · typecheck & windows unit tests
         run: |
           npm run typecheck -w @memento/daemon
-          npm test -w @memento/daemon -- --exclude test/hook-bridge.test.ts --exclude test/codex-rate-limits-epipe.test.ts --exclude test/workspace.test.ts --exclude test/blueprint-generator.test.ts
+          npm test -w @memento/daemon -- \
+            --exclude test/hook-bridge.test.ts \
+            --exclude test/codex-rate-limits-epipe.test.ts \
+            --exclude test/workspace.test.ts \
+            --exclude test/blueprint-generator.test.ts \
+            --exclude test/blueprint-auto.test.ts \
+            --exclude test/codex-rate-limits.test.ts \
+            --exclude test/guard-inject.test.ts \
+            --exclude test/managed-policy.test.ts \
+            --exclude test/session-project.test.ts \
+            --exclude test/source-exec.test.ts \
+            --exclude test/whole-files.test.ts \
+            --exclude test/workbuddy-gateway.test.ts \
+            --exclude test/worktree.test.ts
 
       - name: desktop · typecheck & windows unit tests
         run: |

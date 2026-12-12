@@ -224,7 +224,7 @@ export class RemoteClient {
   post = <T = Json>(path: string, body?: unknown) => this.request<T>("POST", path, { body });
   put = <T = Json>(path: string, body?: unknown) => this.request<T>("PUT", path, { body });
 
-  /** Semantic search first; keyword/title search when that finds nothing (or the embedder is down). */
+  /** Keyword and semantic search fused by the server; plain keyword/title search when that finds nothing or fails. */
   async search(query: string, limit = 5, toolFilter?: string, days?: number): Promise<Json[]> {
     try {
       const sem = await this.get<Json>("/api/memory/semantic", { q: query, limit, tool_filter: toolFilter, days });

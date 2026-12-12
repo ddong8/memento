@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -11,12 +11,13 @@ describe("TaskWorktree & Cache Garbage Collection", () => {
     await mkdir(cacheDir, { recursive: true });
 
     try {
-      // Create a dummy cache file
+      // Create a stale cache file with an explicit past mtime (immune to Windows NTFS clock granularity)
       const oldFile = join(cacheDir, "old-video-preview.mp4");
       await writeFile(oldFile, "dummy media content");
+      const past = new Date(Date.now() - 60_000);
+      await utimes(oldFile, past, past);
 
-      // With maxAgeMs = -1 (all files considered expired)
-      const cleaned = await TaskWorktree.cleanupStale({ home: testDir, maxAgeMs: -1 });
+      const cleaned = await TaskWorktree.cleanupStale({ home: testDir, maxAgeMs: 1_000 });
       expect(cleaned).toBeGreaterThanOrEqual(1);
     } finally {
       await rm(testDir, { recursive: true, force: true }).catch(() => {});

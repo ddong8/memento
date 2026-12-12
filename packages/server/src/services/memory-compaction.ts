@@ -19,11 +19,11 @@ async function callCompactionLlm(
   redis: Redis | null,
   prompt: string,
   user?: UserRow | null,
-): Promise<{ summary?: string; compacted_observations?: string[] } | null> {
+): Promise<{ summary?: unknown; compacted_observations?: unknown } | null> {
   if (!getAiProviders(settings, { user: user ?? null }).length) return null;
   try {
     const raw = await callPlainChat(settings, redis, [{ role: "user", content: `${prompt}\n\nRespond with JSON only.` }], {
-      maxTokens: 1000,
+      maxTokens: 1500,
       user: user ?? null,
     });
     if (!raw) return null;
@@ -37,12 +37,35 @@ async function callCompactionLlm(
     const start = text.indexOf("{");
     const end = text.lastIndexOf("}") + 1;
     if (start >= 0 && end > start) {
-      return JSON.parse(text.slice(start, end)) as { summary?: string; compacted_observations?: string[] };
+      return JSON.parse(text.slice(start, end)) as { summary?: unknown; compacted_observations?: unknown };
     }
   } catch {
     /* ignore */
   }
   return null;
+}
+
+type Observation = Pick<typeof knowledgeObservations.$inferSelect, "content" | "observedAt" | "sourceDocumentId">;
+
+/**
+ * The model's merged observations, each dated by the newest of the old ones it came from (`old` is oldest first), or
+ * by the newest of all when the model doesn't say. Never by today: that made a fact from months ago the entity's
+ * latest, which is what gets injected. The source document is kept only when all of them share it: extracting a
+ * document again deletes the observations it is the source of, and must not take other documents' facts with it.
+ */
+export function mergedObservations(raw: unknown, old: Observation[]): Observation[] {
+  const out: Observation[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const o = (item && typeof item === "object" ? item : { content: item }) as { content?: unknown; sources?: unknown };
+    const content = typeof o.content === "string" ? o.content.trim() : "";
+    if (!content) continue;
+    const numbers = new Set((Array.isArray(o.sources) ? o.sources : []).map(Number));
+    const named = old.filter((_, i) => numbers.has(i + 1));
+    const from = named.length ? named : old;
+    const docs = new Set(from.map((f) => f.sourceDocumentId));
+    out.push({ content, observedAt: from.at(-1)!.observedAt, sourceDocumentId: docs.size === 1 ? from[0]!.sourceDocumentId : null });
+  }
+  return out;
 }
 
 export async function compactEntity(
@@ -61,46 +84,34 @@ export async function compactEntity(
 
   if (oldObs.length < MIN_OBSERVATIONS_TO_COMPACT) return 0;
 
-  const obsText = oldObs.map((o) => `- [${o.observedAt ? String(o.observedAt).slice(0, 10) : "?"}] ${o.content}`).join("\n");
+  const obsText = oldObs.map((o, i) => `${i + 1}. [${o.observedAt ? String(o.observedAt).slice(0, 10) : "?"}] ${o.content}`).join("\n");
   const prompt =
     `你是一个知识库管理员。以下是关于实体「${entity.name}」(${entity.entityType}) 的多条历史观察记录。\n` +
     "请将它们合并压缩为 1-3 条精炼的摘要，保留关键事实，去掉重复和过时信息。\n" +
     "如果有矛盾信息，保留最新的。用中文回复。\n\n" +
     `当前实体摘要：${entity.summary || "(无)"}\n\n` +
     `历史观察记录：\n${obsText}\n\n` +
-    '返回 JSON：\n{"summary": "更新后的实体摘要", "compacted_observations": ["压缩后的观察1", "压缩后的观察2"]}\n';
+    '返回 JSON：\n{"summary": "更新后的实体摘要", "compacted_observations": [{"content": "压缩后的观察1", "sources": [1, 3]}, {"content": "压缩后的观察2", "sources": [2]}]}\n' +
+    "sources 是这条摘要所依据的历史观察的编号。\n";
 
   const result = await callCompactionLlm(settings, redis, prompt, owner);
-  if (!result) return 0;
+  const merged = mergedObservations(result?.compacted_observations, oldObs);
+  // Nothing to put in their place: keep the old ones, the next run tries again
+  if (!result || !merged.length) return 0;
 
-  const nowIso = new Date().toISOString();
   const newSummary = typeof result.summary === "string" ? result.summary.trim() : "";
-  if (newSummary) {
-    await db
-      .update(knowledgeEntities)
-      .set(withoutNul({ summary: newSummary, updatedAt: nowIso }))
-      .where(eq(knowledgeEntities.id, entity.id));
-  }
-
   const oldIds = oldObs.map((o) => o.id);
-  await db.delete(knowledgeObservations).where(inArray(knowledgeObservations.id, oldIds));
-
-  const compacted = Array.isArray(result.compacted_observations) ? result.compacted_observations : [];
-  let inserted = 0;
-  for (const c of compacted) {
-    const clean = typeof c === "string" ? c.trim() : "";
-    if (!clean) continue;
-    await db.insert(knowledgeObservations).values(
-      withoutNul({
-        id: randomUUID(),
-        entityId: entity.id,
-        content: clean,
-        observedAt: nowIso,
-      }),
-    );
-    inserted++;
-  }
-  return oldIds.length - inserted;
+  await db.transaction(async (tx) => {
+    if (newSummary) {
+      await tx
+        .update(knowledgeEntities)
+        .set(withoutNul({ summary: newSummary, updatedAt: new Date().toISOString() }))
+        .where(eq(knowledgeEntities.id, entity.id));
+    }
+    await tx.delete(knowledgeObservations).where(inArray(knowledgeObservations.id, oldIds));
+    await tx.insert(knowledgeObservations).values(merged.map((m) => withoutNul({ id: randomUUID(), entityId: entity.id, ...m })));
+  });
+  return oldIds.length - merged.length;
 }
 
 export async function compactStaleRelations(db: Db): Promise<number> {

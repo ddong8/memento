@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 
 import {
@@ -168,6 +168,16 @@ it.skipIf(process.platform === "win32")(
     const dispatch = (id: string) =>
       socket!.send(JSON.stringify({ type: "task_dispatch", task: { id, action: "agent", timeout_seconds: 60, payload: { binary: "claude-opus-memento", prompt: "改一下", cwd: tmp } } }));
 
+    /** The Claude models out of quota, in each quota report so far. */
+    const quotaReports = () =>
+      seen
+        .map((s) => JSON.parse(s) as { type?: string; quotas?: { tools?: { claude_code?: { limited_models?: { family: string }[] } } } })
+        .filter((m) => m.type === "agent_quotas")
+        .map((m) => (m.quotas?.tools?.claude_code?.limited_models ?? []).map((l) => l.family));
+    const WAIT = { timeout: 20_000, interval: 50 };
+    // The report sent on connecting comes first: finished later, it would carry the limit too and hide a missing one
+    await vi.waitFor(() => expect(quotaReports().length).toBeGreaterThan(0), WAIT);
+
     const first = "feedbeef-0000-4000-8000-000000000011";
     let done = finished(first);
     dispatch(first);
@@ -177,7 +187,8 @@ it.skipIf(process.platform === "win32")(
     expect(runs[0]).not.toContain("--model");
     expect(runs[1]).toContain("--model sonnet");
     expect(seen.join("\n")).toContain("模型切换");
-    expect(seen.some((s) => s.includes('"agent_quotas"'))).toBe(true);
+    // The server is told on its own time, maybe after the task finished
+    await vi.waitFor(() => expect(quotaReports().some((r) => r.includes("opus"))).toBe(true), WAIT);
 
     // Opus is still out: the next task starts on Sonnet right away
     const second = "feedbeef-0000-4000-8000-000000000012";

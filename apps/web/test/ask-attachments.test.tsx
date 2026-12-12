@@ -159,7 +159,8 @@ describe("general chat attachments UI & helpers", () => {
 
   it("chunks attachments above direct upload threshold via init/part/complete and aborts cleanly on failure", async () => {
     expect(DEFAULT_MEDIA_UPLOAD_CONFIG.max_attachment_mb).toBe(500);
-    expect(DEFAULT_MEDIA_UPLOAD_CONFIG.chunk_size_bytes).toBe(8 * 1024 * 1024);
+    expect(DEFAULT_MEDIA_UPLOAD_CONFIG.chunk_size_bytes).toBe(5 * 1024 * 1024);
+    expect(DEFAULT_MEDIA_UPLOAD_CONFIG.direct_upload_threshold_bytes).toBe(5 * 1024 * 1024);
 
     const calls: Array<{ url: string; method: string }> = [];
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -214,6 +215,60 @@ describe("general chat attachments UI & helpers", () => {
     expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/complete"))).toBe(true);
     expect(progressHistory[progressHistory.length - 1]).toBe(100);
 
+    // Retry path: transient HTTP 499 on part 2 recovers cleanly without aborting session
+    calls.length = 0;
+    let part2Attempts = 0;
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method || "GET").toUpperCase();
+      calls.push({ url, method });
+      if (url.endsWith("/api/media/upload/init")) {
+        return new Response(JSON.stringify({ upload_id: "sessretry499abcdef01", part_size: 4, total_parts: 2 }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/part/1")) {
+        return new Response(JSON.stringify({ part_number: 1, size: 4, etag: "e1" }), { status: 200 });
+      }
+      if (url.includes("/part/2")) {
+        part2Attempts += 1;
+        if (part2Attempts === 1) {
+          return new Response("Client Closed Request", { status: 499 });
+        }
+        return new Response(JSON.stringify({ part_number: 2, size: 4, etag: "e2" }), { status: 200 });
+      }
+      if (url.endsWith("/complete")) {
+        return new Response(
+          JSON.stringify({
+            attachment: {
+              id: "attretry",
+              name: "retry.wav",
+              mime: "audio/wav",
+              size: 8,
+              kind: "audio",
+              url: "/api/media/file/files/u/u1/ab/attretry.wav?exp=999&sig=ok",
+            },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const retried = await api.uploadAttachment(new File([new Uint8Array(8)], "retry.wav", { type: "audio/wav" }), {
+      config: {
+        max_attachment_bytes: 500 * 1024 * 1024,
+        max_attachment_mb: 500,
+        max_attachments_per_message: 10,
+        chunk_size_bytes: 4,
+        direct_upload_threshold_bytes: 5,
+      },
+    });
+    expect(retried.id).toBe("attretry");
+    expect(part2Attempts).toBe(2);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+
     // Abort path: when part 2 returns 400, client issues DELETE cleanup
     calls.length = 0;
     fetchSpy.mockImplementation(async (input, init) => {
@@ -252,6 +307,7 @@ describe("general chat attachments UI & helpers", () => {
         },
       }),
     ).rejects.toThrow("分片校验失败");
+    expect(calls.filter((c) => c.method === "PUT" && c.url.includes("/part/2"))).toHaveLength(1);
     expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/api/media/upload/sessabort1234567890"))).toBe(true);
   });
 });

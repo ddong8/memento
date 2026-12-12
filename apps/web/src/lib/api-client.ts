@@ -14,7 +14,7 @@ export {
   authFetch,
   type ServerHistoryItem,
 } from "./server-endpoint";
-import { _getToken, authFetch, getApiBase, isServerSwitchingInProgress } from "./server-endpoint";
+import { _getToken, authFetch, getApiBase, isOwnUrl, isServerSwitchingInProgress } from "./server-endpoint";
 import { LruMap } from "./lru-map";
 import type {
   ToolSummary,
@@ -335,18 +335,132 @@ export const DEFAULT_MEDIA_UPLOAD_CONFIG: MediaUploadConfig = {
   max_attachment_bytes: 500 * 1024 * 1024,
   max_attachment_mb: 500,
   max_attachments_per_message: 10,
-  chunk_size_bytes: 8 * 1024 * 1024,
-  direct_upload_threshold_bytes: 16 * 1024 * 1024,
+  chunk_size_bytes: 5 * 1024 * 1024,
+  direct_upload_threshold_bytes: 5 * 1024 * 1024,
 };
 
-async function readUploadError(res: Response): Promise<string> {
+/** Only ramp chunk concurrency above 1 when measured throughput reaches 1.5 MiB/s (avoids saturating 3 Mbps WAN tunnels). */
+const FAST_UPLOAD_THROUGHPUT_BPS = 1.5 * 1024 * 1024;
+
+function isRetryableUploadStatus(status: number): boolean {
+  return status >= 500 || status === 499 || status === 429 || status === 408;
+}
+
+function parseUploadErrorText(status: number, text: string): string {
   try {
-    const errBody = (await res.json()) as { detail?: unknown };
+    const errBody = JSON.parse(text) as { detail?: unknown };
     if (typeof errBody.detail === "string" && errBody.detail.trim()) return errBody.detail;
   } catch {
     /* ignore non-JSON */
   }
-  return `上传失败 (HTTP ${res.status})`;
+  return `上传失败 (HTTP ${status})`;
+}
+
+async function readUploadError(res: Response): Promise<string> {
+  const text = await res.text().catch(() => "");
+  return parseUploadErrorText(res.status, text);
+}
+
+interface UploadRequestResult {
+  ok: boolean;
+  status: number;
+  text: string;
+}
+
+/**
+ * Send an upload payload with real-time byte progress via XMLHttpRequest in browsers/Electron,
+ * falling back cleanly to authFetch in Node/SSR environments where XMLHttpRequest is absent.
+ */
+async function sendUploadRequest(
+  url: string,
+  opts: {
+    method: "POST" | "PUT";
+    body: FormData | Blob;
+    headers?: Record<string, string>;
+    expectedBytes: number;
+    onUploadProgress?: (loadedBytes: number) => void;
+    signal?: AbortSignal;
+  },
+): Promise<UploadRequestResult> {
+  if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  if (typeof XMLHttpRequest === "undefined") {
+    const res = await authFetch(url, {
+      method: opts.method,
+      headers: opts.headers,
+      body: opts.body,
+      signal: opts.signal,
+    });
+    const text = await res.text().catch(() => "");
+    if (res.ok) opts.onUploadProgress?.(opts.expectedBytes);
+    return { ok: res.ok, status: res.status, text };
+  }
+
+  const own = isOwnUrl(url);
+  const token = own ? _getToken() : null;
+  return new Promise<UploadRequestResult>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+    const cleanup = () => {
+      opts.signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        xhr.abort();
+      } catch {
+        /* ignore */
+      }
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+
+    xhr.open(opts.method, url, true);
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    if (opts.headers) {
+      for (const [k, v] of Object.entries(opts.headers)) {
+        xhr.setRequestHeader(k, v);
+      }
+    }
+    xhr.upload.onprogress = (ev) => {
+      if (settled) return;
+      if (ev.loaded > 0) {
+        opts.onUploadProgress?.(Math.min(opts.expectedBytes, ev.loaded));
+      }
+    };
+    xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const status = xhr.status || 0;
+      if (status === 401 && own && typeof window !== "undefined" && !isServerSwitchingInProgress()) {
+        const onAuthPage = window.location.pathname.startsWith("/auth/");
+        localStorage.removeItem("dr_token");
+        if (!onAuthPage) window.location.href = "/auth/login";
+      }
+      resolve({ ok: status >= 200 && status < 300, status, text: xhr.responseText || "" });
+    };
+    xhr.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("网络连接中断，请重试"));
+    };
+    xhr.ontimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("上传超时，请重试"));
+    };
+    xhr.onabort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    xhr.send(opts.body);
+  });
 }
 
 async function readFileHeadBase64(file: File, maxBytes = 64): Promise<string> {
@@ -380,18 +494,53 @@ async function uploadAttachmentDirect(
   file: File,
   options?: { onProgress?: (pct: number) => void; signal?: AbortSignal },
 ): Promise<ChatAttachment> {
-  const form = new FormData();
-  form.append("file", file, file.name || "attachment.bin");
-  const res = await authFetch(`${getApiBase()}/api/media/upload`, {
-    method: "POST",
-    body: form,
-    signal: options?.signal,
-  });
-  if (!res.ok) throw new Error(await readUploadError(res));
-  const data = (await res.json()) as { attachment?: ChatAttachment };
-  if (!data.attachment?.url) throw new Error("服务器未返回有效的附件地址");
-  options?.onProgress?.(100);
-  return data.attachment;
+  const signal = options?.signal;
+  const maxAttempts = 3;
+  let lastPct = 0;
+  const reportPct = (pct: number) => {
+    const clamped = Math.min(99, Math.max(1, pct));
+    if (clamped > lastPct) {
+      lastPct = clamped;
+      options?.onProgress?.(clamped);
+    }
+  };
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const form = new FormData();
+    form.append("file", file, file.name || "attachment.bin");
+    let res: UploadRequestResult;
+    try {
+      res = await sendUploadRequest(`${getApiBase()}/api/media/upload`, {
+        method: "POST",
+        body: form,
+        expectedBytes: Math.max(1, file.size),
+        signal,
+        onUploadProgress: (loaded) => {
+          if (file.size > 0) reportPct(Math.round((loaded / file.size) * 99));
+        },
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError" || signal?.aborted) throw err;
+      if (attempt < maxAttempts) {
+        await sleepWithAbort(500 * attempt, signal);
+        continue;
+      }
+      throw err;
+    }
+    if (res.ok) {
+      const data = JSON.parse(res.text) as { attachment?: ChatAttachment };
+      if (!data.attachment?.url) throw new Error("服务器未返回有效的附件地址");
+      options?.onProgress?.(100);
+      return data.attachment;
+    }
+    const msg = parseUploadErrorText(res.status, res.text);
+    if (attempt < maxAttempts && isRetryableUploadStatus(res.status)) {
+      await sleepWithAbort(500 * attempt, signal);
+      continue;
+    }
+    throw new Error(msg);
+  }
+  throw new Error("上传失败，请重试");
 }
 
 async function uploadAttachmentChunked(
@@ -432,64 +581,93 @@ async function uploadAttachmentChunked(
     throw new Error("分片上传初始化返回数据异常");
   }
 
-  let uploadedBytes = 0;
-  let nextPart = 1;
+  let completedBytes = 0;
+  const inFlightBytes = new Map<number, number>();
+  let lastReportedPct = 0;
+  const emitProgress = () => {
+    let inflight = 0;
+    for (const v of inFlightBytes.values()) inflight += v;
+    const pct = Math.min(99, Math.max(1, Math.round(((completedBytes + inflight) / file.size) * 100)));
+    if (pct > lastReportedPct) {
+      lastReportedPct = pct;
+      options?.onProgress?.(pct);
+    }
+  };
+
   let fatalError: unknown = null;
 
-  const uploadOnePart = async (partNumber: number): Promise<void> => {
+  const uploadOnePart = async (partNumber: number): Promise<number> => {
     const start = (partNumber - 1) * partSize;
     const end = Math.min(file.size, start + partSize);
+    const partLen = end - start;
     const chunk = file.slice(start, end);
-    const maxAttempts = 3;
+    const maxAttempts = 4;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      inFlightBytes.set(partNumber, 0);
+      const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+      let res: UploadRequestResult;
       try {
-        const res = await authFetch(`${base}/api/media/upload/${encodeURIComponent(uploadId)}/part/${partNumber}`, {
+        res = await sendUploadRequest(`${base}/api/media/upload/${encodeURIComponent(uploadId)}/part/${partNumber}`, {
           method: "PUT",
           headers: { "Content-Type": "application/octet-stream" },
           body: chunk,
+          expectedBytes: partLen,
           signal,
+          onUploadProgress: (loaded) => {
+            inFlightBytes.set(partNumber, Math.min(partLen, loaded));
+            emitProgress();
+          },
         });
-        if (res.ok) {
-          uploadedBytes += end - start;
-          const pct = Math.min(99, Math.max(1, Math.round((uploadedBytes / file.size) * 100)));
-          options?.onProgress?.(pct);
-          return;
-        }
-        const msg = await readUploadError(res);
-        // Only retry transient 5xx / 429 / 408
-        if (attempt < maxAttempts && (res.status >= 500 || res.status === 429 || res.status === 408)) {
-          await sleepWithAbort(400 * attempt, signal);
-          continue;
-        }
-        throw new Error(msg);
       } catch (err) {
+        inFlightBytes.delete(partNumber);
         if ((err as { name?: string })?.name === "AbortError" || signal?.aborted) throw err;
         if (attempt < maxAttempts) {
-          await sleepWithAbort(400 * attempt, signal);
+          await sleepWithAbort(500 * attempt, signal);
           continue;
         }
         throw err;
       }
+      if (res.ok) {
+        inFlightBytes.delete(partNumber);
+        completedBytes += partLen;
+        emitProgress();
+        const elapsedMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
+        return partLen / Math.max(0.05, elapsedMs / 1000);
+      }
+      inFlightBytes.delete(partNumber);
+      const msg = parseUploadErrorText(res.status, res.text);
+      if (attempt < maxAttempts && isRetryableUploadStatus(res.status)) {
+        await sleepWithAbort(500 * attempt, signal);
+        continue;
+      }
+      throw new Error(msg);
     }
+    throw new Error(`分片 #${partNumber} 上传失败`);
   };
 
   try {
-    const concurrency = Math.min(3, totalParts);
-    const workers = Array.from({ length: concurrency }, async () => {
-      while (!fatalError) {
-        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-        const part = nextPart++;
-        if (part > totalParts) break;
-        try {
-          await uploadOnePart(part);
-        } catch (err) {
-          fatalError = err;
-          throw err;
+    // Probe real link throughput on Part 1 first: stay serial (1 stream) on slow WAN/frp links
+    // so chunks never fight for bandwidth and hit proxy timeouts, and ramp to 3 streams on fast LANs.
+    const firstThroughput = await uploadOnePart(1);
+    if (totalParts > 1) {
+      let nextPart = 2;
+      const concurrency = firstThroughput >= FAST_UPLOAD_THROUGHPUT_BPS ? Math.min(3, totalParts - 1) : 1;
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (!fatalError) {
+          if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+          const part = nextPart++;
+          if (part > totalParts) break;
+          try {
+            await uploadOnePart(part);
+          } catch (err) {
+            fatalError = err;
+            throw err;
+          }
         }
-      }
-    });
-    await Promise.all(workers);
+      });
+      await Promise.all(workers);
+    }
 
     const completeRes = await authFetch(`${base}/api/media/upload/${encodeURIComponent(uploadId)}/complete`, {
       method: "POST",

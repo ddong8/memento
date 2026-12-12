@@ -53,10 +53,10 @@ export interface AgentAttachmentDispatch {
 
 export const DEFAULT_MAX_ATTACHMENT_MB = 500;
 export const MAX_ATTACHMENT_BYTES = DEFAULT_MAX_ATTACHMENT_MB * 1024 * 1024; // 500 MiB default
-export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MiB (>= 5 MiB S3/MinIO minimum part size)
+export const UPLOAD_CHUNK_BYTES = 5 * 1024 * 1024; // 5 MiB (exact S3/MinIO minimum part size; fast & resilient on 3 Mbps WAN tunnels)
 export const MIN_UPLOAD_PART_BYTES = 5 * 1024 * 1024; // S3/MinIO minimum part size (except last part)
 export const MAX_UPLOAD_PART_BYTES = 16 * 1024 * 1024; // Cap per-chunk memory & proxy payload
-export const DIRECT_UPLOAD_THRESHOLD_BYTES = 16 * 1024 * 1024; // <= 16 MiB uses single-shot POST
+export const DIRECT_UPLOAD_THRESHOLD_BYTES = 5 * 1024 * 1024; // <= 5 MiB uses single-shot POST; > 5 MiB uses chunked resumable upload
 export const UPLOAD_SESSION_TTL_SECONDS = 7200; // 2 hours
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 

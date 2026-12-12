@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4b80a019` · Updated: `2026-12-10`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `6d5454c0` · Updated: `2026-12-11`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 42 个数据模型 · 96 个服务模块 · 298 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `79f8c7a7` (2026-12-10): fix(daemon): 修复临时索引复制破坏 racy-git 检测导致等长同秒修改漏检的问题
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-RESUME`, `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-MENU-KEEPALIVE`
+- 最近改动 (Latest): `f8ee2af1` (2026-12-11): feat(media,ask,daemon): 附件上限提升至 500MB（可配置）并支持大文件分片流式上传与落盘（v1.0.200）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 123（✅ 123 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-AI-TARGET-DEVICE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -708,15 +708,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (14 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (10 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (10 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (9 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (9 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
+- [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (7 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (7 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
 - [`packages/daemon/src/capabilities.ts`](packages/daemon/src/capabilities.ts) (6 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (6 commits)
-- [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -739,12 +739,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `f8ee2af1` (2026-12-11): feat(media,ask,daemon): 附件上限提升至 500MB（可配置）并支持大文件分片流式上传与落盘（v1.0.200）
 - `79f8c7a7` (2026-12-10): fix(daemon): 修复临时索引复制破坏 racy-git 检测导致等长同秒修改漏检的问题
 - `76d31273` (2026-12-10): fix(web): 修复从演播台等菜单切回 AI 执事时误跳旧会话的问题
 - `ff311b93` (2026-12-10): feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199）
 - `4f132284` (2026-12-10): fix(server): 长期记忆跨类别比对、画像不再发布被取代的旧事实、一次性指令不自动成规矩、技能合并带上标题（#30）
 - `fe20e672` (2026-12-10): fix(server): 网页终端、预览、定时任务也受远程执行总开关约束（#26）
-- `97e77bb9` (2026-12-09): chore: 版本号升到 1.0.198，发布技能旧副本接管与蓝图 GitOps 识别（#27、#29）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -767,8 +767,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `f8ee2af1` feat(media,ask,daemon): 附件上限提升至 500MB（可配置）并支持大文件分片流式上传与落盘（v1.0.200） → `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-AI-TARGET-DEVICE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-INLINE-PLAY`
 - `76d31273` fix(web): 修复从演播台等菜单切回 AI 执事时误跳旧会话的问题 → `F-ASK`, `F-RESUME`, `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-MENU-KEEPALIVE`, `S-RUN-STATE`
-- `ff311b93` feat(ask,media,daemon): 支持音频、文档、视频、代码等全类型附件上传与预览（v1.0.199） → `T-CONVERSATION`, `T-FOLLOWUP`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CLAUDE-RESUME-IN-PLACE`, `R-APP-NAME`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-ORPHAN-TASK-TAKEOVER`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-ASK-ONLY-NO-DEVICE`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-STUDIO-INLINE-PLAY`, `R-ALL-AGENTS-BIDIRECTIONAL`, `S-RUN-STATE`, `S-MODEL-CHOICE`, `S-FOLLOWUPS`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

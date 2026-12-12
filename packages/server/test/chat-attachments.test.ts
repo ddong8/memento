@@ -195,7 +195,7 @@ describe("chat attachments classification, storage & security", () => {
     const token1 = await createAccessToken(u1.id, "member", SECRET, 60);
     const token2 = await createAccessToken(u2.id, "member", SECRET, 60);
 
-    // 1. Live config reports default 500 MB limit & 8 MB chunk size
+    // 1. Live config reports default 500 MB limit & 5 MB chunk/direct threshold
     const cfgRes = await app.request("/api/media/config", {
       headers: { authorization: `Bearer ${token1}` },
     });
@@ -208,8 +208,8 @@ describe("chat attachments classification, storage & security", () => {
     };
     expect(cfg.max_attachment_mb).toBe(500);
     expect(cfg.max_attachment_bytes).toBe(500 * 1024 * 1024);
-    expect(cfg.chunk_size_bytes).toBe(8 * 1024 * 1024);
-    expect(cfg.direct_upload_threshold_bytes).toBe(16 * 1024 * 1024);
+    expect(cfg.chunk_size_bytes).toBe(5 * 1024 * 1024);
+    expect(cfg.direct_upload_threshold_bytes).toBe(5 * 1024 * 1024);
 
     // 2. Rejects files exceeding configured 500 MB cap with 413
     const hugeRes = await app.request("/api/media/upload/init", {

@@ -117,6 +117,23 @@ server {
         proxy_read_timeout 86400;
     }
 
+    # 附件上传专用：关闭请求体落盘缓冲（实时流式透传，消除双跳延迟），并放宽收发超时避免慢网报 499/504
+    location ^~ /api/media/upload {
+        proxy_pass http://${BACKEND_IP}:${API_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Connection '';
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        client_body_timeout 600s;
+    }
+
     # FastAPI backend
     location /api/ {
         proxy_pass http://${BACKEND_IP}:${API_PORT}/api/;
@@ -132,6 +149,8 @@ server {
         proxy_cache off;
         chunked_transfer_encoding off;
         proxy_read_timeout 86400;
+        proxy_send_timeout 600s;
+        client_body_timeout 600s;
     }
 
     location /health      { proxy_pass http://${BACKEND_IP}:${API_PORT}/health; }

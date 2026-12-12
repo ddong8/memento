@@ -97,8 +97,13 @@ if (settings.enableScheduler) {
 const server = serve({ fetch: app.fetch, hostname: settings.host, port: settings.port }, (info) => {
   console.log(`memento server (ts) ${settings.buildSha} listening on ${info.address}:${info.port}`);
 });
-const wss = attachDeviceWebSocket(server as HttpServer, deps);
-const relayWss = attachRelayWebSocket(server as HttpServer);
+// Allow large attachment uploads over slow WAN/frp links and keep alive longer than upstream nginx (65s)
+const httpServer = server as HttpServer;
+httpServer.requestTimeout = 600_000;
+httpServer.keepAliveTimeout = 65_000;
+httpServer.headersTimeout = 66_000;
+const wss = attachDeviceWebSocket(httpServer, deps);
+const relayWss = attachRelayWebSocket(httpServer);
 
 let stopping = false;
 async function shutdown(signal: string) {

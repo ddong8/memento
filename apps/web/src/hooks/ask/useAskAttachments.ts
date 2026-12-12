@@ -217,15 +217,32 @@ export function useAskAttachments(isShown: () => boolean) {
 
       if (toUpload.length > 0) {
         setAttachedFiles((prev) => [...prev, ...toUpload.map((x) => x.entry)]);
-        // Upload up to 3 files concurrently
-        let cursor = 0;
-        const workers = Array.from({ length: Math.min(3, toUpload.length) }, async () => {
-          while (cursor < toUpload.length) {
-            const job = toUpload[cursor++]!;
-            await uploadSingleFile(job.id, job.file);
-          }
-        });
-        await Promise.all(workers);
+        const threshold = mediaConfigRef.current.direct_upload_threshold_bytes;
+        const smallJobs = toUpload.filter((job) => job.file.size <= threshold);
+        const largeJobs = toUpload.filter((job) => job.file.size > threshold);
+        const tasks: Array<Promise<void>> = [];
+        // Upload small files with low concurrency (up to 2)
+        if (smallJobs.length > 0) {
+          let cursor = 0;
+          const smallWorkers = Array.from({ length: Math.min(2, smallJobs.length) }, async () => {
+            while (cursor < smallJobs.length) {
+              const job = smallJobs[cursor++]!;
+              await uploadSingleFile(job.id, job.file);
+            }
+          });
+          tasks.push(Promise.all(smallWorkers).then(() => {}));
+        }
+        // Serialize large chunked files (1 file at a time) so batch uploads never starve slow WAN/frp tunnels
+        if (largeJobs.length > 0) {
+          tasks.push(
+            (async () => {
+              for (const job of largeJobs) {
+                await uploadSingleFile(job.id, job.file);
+              }
+            })(),
+          );
+        }
+        await Promise.all(tasks);
       }
     },
     [uploadSingleFile],

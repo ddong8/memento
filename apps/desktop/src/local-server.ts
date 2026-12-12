@@ -8,7 +8,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 
 import { EmbeddedServer, type EmbeddedSpawner } from "./embedded-server";
 
@@ -95,7 +95,8 @@ export function dockerPath(docker: string, platform: NodeJS.Platform = process.p
 
 /** Where the compose plugin may be (an isolated DOCKER_CONFIG would otherwise lose ~/.docker/cli-plugins). */
 export function pluginDirs(platform: NodeJS.Platform = process.platform, home = homedir(), dockerConfig = process.env.DOCKER_CONFIG): string[] {
-  const own = [join(dockerConfig || join(home, ".docker"), "cli-plugins"), join(home, ".docker", "cli-plugins")];
+  const pathJoin = platform === "win32" ? win32.join : posix.join;
+  const own = [pathJoin(dockerConfig || pathJoin(home, ".docker"), "cli-plugins"), pathJoin(home, ".docker", "cli-plugins")];
   const system =
     platform === "win32"
       ? ["C:\\Program Files\\Docker\\cli-plugins", "C:\\Program Files\\Docker\\Docker\\resources\\cli-plugins"]

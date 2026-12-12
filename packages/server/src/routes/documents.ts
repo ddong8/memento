@@ -12,6 +12,7 @@ import { requestIp, type AppEnv } from "../context";
 import { accessLogs, documents, knowledgeEntities, knowledgeObservations } from "../db/pulled/schema";
 import { HttpError, pathUuid, queryInt, queryRequiredString } from "../http";
 import { pgToIso } from "../pytime";
+import * as rateLimit from "../rate-limit";
 import { withPending } from "../services/content-staging";
 import { canViewDocument } from "../services/permissions";
 import { hostForCheck, isPublicIp } from "../services/public-address";
@@ -110,8 +111,15 @@ function fetchPinned(parsed: URL, ip: string, port: number, hostHeader: string):
   });
 }
 
+const PROXY_FETCH_LIMIT_MAX = 30;
+const PROXY_FETCH_LIMIT_WINDOW = 60;
+
 documentRoutes.get("/proxy-fetch", async (c) => {
-  await currentUser(c);
+  const user = await currentUser(c);
+  const redis = c.var.deps.redis();
+  const rlKey = `proxy_fetch:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, PROXY_FETCH_LIMIT_MAX);
+  await rateLimit.hit(redis, rlKey, PROXY_FETCH_LIMIT_WINDOW);
   const rawUrl = queryRequiredString(c, "url");
   let current = rawUrl.trim();
 

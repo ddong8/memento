@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { fetchWithTimeout } from "../src/lib/api";
 import {
+  FOREGROUND_TOKEN_REFRESH_INTERVAL_MS,
   MAX_SECURE_SNAPSHOT_BYTES,
   refreshStoredToken,
   serializeBoundedSnapshot,
+  shouldRefreshTokenOnResume,
 } from "../src/lib/session-helpers";
 
 describe("mobile session helpers (timeout, refresh, bounded SecureStore snapshots)", () => {
@@ -79,5 +81,14 @@ describe("mobile session helpers (timeout, refresh, bounded SecureStore snapshot
 
     // Oversized arbitrary object is rejected instead of blowing up SecureStore
     expect(serializeBoundedSnapshot({ huge: "a".repeat(3000) })).toBeNull();
+  });
+
+  it("shouldRefreshTokenOnResume throttles rapid foreground switches and triggers refresh after 30 minutes", () => {
+    const base = 1_700_000_000_000;
+    expect(shouldRefreshTokenOnResume(0, base)).toBe(true);
+    expect(shouldRefreshTokenOnResume(base, base + 5 * 60_000)).toBe(false);
+    expect(shouldRefreshTokenOnResume(base, base + FOREGROUND_TOKEN_REFRESH_INTERVAL_MS - 1)).toBe(false);
+    expect(shouldRefreshTokenOnResume(base, base + FOREGROUND_TOKEN_REFRESH_INTERVAL_MS)).toBe(true);
+    expect(shouldRefreshTokenOnResume(base, base + 24 * 60 * 60_000)).toBe(true);
   });
 });

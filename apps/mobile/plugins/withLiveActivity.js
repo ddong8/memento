@@ -23,6 +23,7 @@ function loadAttributesSwift() {
 const MANAGER_SWIFT = `@available(iOS 16.2, *)
 @objc public class MementoLiveActivityManager: NSObject {
   @objc public static let shared = MementoLiveActivityManager()
+  private static let staleCommandAgeMs: Double = 90_000.0
   private let stateLock = NSLock()
   private var lastHandledCmdSeq: Int64 = 0
   private var lastHandledCmdTs: Double = 0
@@ -37,6 +38,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
 
   public override init() {
     super.init()
+    purgeStalePersistedCommands()
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(onDefaultsChanged),
@@ -204,7 +206,24 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     return nil
   }
 
+  private func isStaleCommand(_ json: [String: Any], nowMs: Double = Date().timeIntervalSince1970 * 1000.0) -> Bool {
+    let ts = (json["ts"] as? Double) ?? 0
+    return ts > 0 && (nowMs - ts) > Self.staleCommandAgeMs
+  }
+
+  private func purgeStalePersistedCommands() {
+    // Purge persisted Live Activity commands from prior launches (or older than 90s)
+    // BEFORE registering UserDefaults.didChangeNotification so startup credential writes
+    // (memento_server / memento_token) never replay stale states or poison lastHandledCmdSeq.
+    let defaults = UserDefaults.standard
+    defaults.removeObject(forKey: "memento_live_activity_queue")
+    defaults.removeObject(forKey: "memento_live_activity_cmd")
+  }
+
   private func acceptAndRecordCommand(_ json: [String: Any]) -> Bool {
+    if isStaleCommand(json) {
+      return false
+    }
     let seq = extractCmdSeq(json)
     let ts = (json["ts"] as? Double) ?? 0
     stateLock.lock()

@@ -34,7 +34,14 @@ export function VideoPlayer({
   className = "",
   subtitles,
 }: VideoPlayerProps) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const latestVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const setVideoElementRef = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (el) {
+      latestVideoElRef.current = el;
+    }
+  }, []);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -102,6 +109,11 @@ export function VideoPlayer({
   const flashTimerRef = useRef<NodeJS.Timeout | null>(null);
   const resumeTimerRef = useRef<NodeJS.Timeout | null>(null);
   const gestureHideTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const hideControlsTimer = useRef<NodeJS.Timeout | null>(null);
+  const captureTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const qualityTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const copiedTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastTimeUpdateRef = useRef<number>(0);
   const lastSavePosTimeRef = useRef<number>(0);
   const retryCountRef = useRef<number>(0);
   const [retryCount, setRetryCount] = useState<number>(0);
@@ -142,6 +154,7 @@ export function VideoPlayer({
 
   // Auto-discover companion subtitle file (e.g. 岁末余晖_字幕.srt or *.vtt)
   useEffect(() => {
+    const controller = new AbortController();
     let canceled = false;
     let createdUrl: string | null = null;
 
@@ -164,23 +177,28 @@ export function VideoPlayer({
       }
 
       for (const cand of candidates) {
-        if (canceled) break;
+        if (canceled || controller.signal.aborted) break;
         try {
           const resolvedSub = resolveMediaUrl(cand);
           if (!resolvedSub.playUrl) continue;
-          const res = await fetch(resolvedSub.playUrl, { method: "GET" });
+          const res = await fetch(resolvedSub.playUrl, { method: "GET", signal: controller.signal });
+          if (canceled || controller.signal.aborted) break;
           if (res.ok) {
             const rawText = await res.text();
+            if (canceled || controller.signal.aborted) break;
             if (rawText && (rawText.includes("-->") || rawText.includes("WEBVTT"))) {
               const vttContent = srtToVtt(rawText);
               const blob = new Blob([vttContent], { type: "text/vtt;charset=utf-8" });
-              createdUrl = URL.createObjectURL(blob);
-              if (!canceled) {
-                setVttBlobUrl(createdUrl);
-                setSubtitleCues(parseVttCues(vttContent));
-                setHasSubtitles(true);
-                setSubtitlesVisible(true);
+              const url = URL.createObjectURL(blob);
+              if (canceled || controller.signal.aborted) {
+                URL.revokeObjectURL(url);
+                return;
               }
+              createdUrl = url;
+              setVttBlobUrl(createdUrl);
+              setSubtitleCues(parseVttCues(vttContent));
+              setHasSubtitles(true);
+              setSubtitlesVisible(true);
               return;
             }
           }
@@ -189,7 +207,7 @@ export function VideoPlayer({
         }
       }
 
-      if (!canceled) {
+      if (!canceled && !controller.signal.aborted) {
         setHasSubtitles(false);
         setSubtitleCues([]);
         setVttBlobUrl(null);
@@ -200,8 +218,10 @@ export function VideoPlayer({
 
     return () => {
       canceled = true;
+      controller.abort();
       if (createdUrl) {
         URL.revokeObjectURL(createdUrl);
+        createdUrl = null;
       }
     };
   }, [src, subtitles]);
@@ -497,10 +517,16 @@ export function VideoPlayer({
     return subtitleCues.filter((c) => c.text.toLowerCase().includes(q));
   }, [subtitleCues, transcriptSearch]);
 
-  // Release GPU hardware video decoder resources on unmount
+  // Reset timeupdate throttle when video source changes
   useEffect(() => {
-    const v = videoRef.current;
+    lastTimeUpdateRef.current = 0;
+  }, [src]);
+
+  // Release GPU hardware video decoder, AudioContext, and all pending timers on unmount
+  useEffect(() => {
     return () => {
+      const v = videoRef.current ?? latestVideoElRef.current;
+      latestVideoElRef.current = null;
       if (v) {
         try {
           v.pause();
@@ -508,6 +534,33 @@ export function VideoPlayer({
           v.load();
         } catch {
           // ignore
+        }
+      }
+      if (audioCtxRef.current) {
+        try {
+          void Promise.resolve(audioCtxRef.current.close()).catch(() => {});
+        } catch {
+          // ignore
+        }
+        audioCtxRef.current = null;
+        gainNodeRef.current = null;
+      }
+      const timers = [
+        flashTimerRef,
+        resumeTimerRef,
+        gestureHideTimerRef,
+        retryTimerRef,
+        longPressTimerRef,
+        seekFeedbackTimerRef,
+        hideControlsTimer,
+        captureTimerRef,
+        qualityTimerRef,
+        copiedTimerRef,
+      ];
+      for (const timerRef of timers) {
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
         }
       }
     };
@@ -577,8 +630,6 @@ export function VideoPlayer({
     playbackRate: longPressSpeed || playbackRate,
   });
 
-  const hideControlsTimer = useRef<NodeJS.Timeout | null>(null);
-
   // Auto-hide controls during playback
   const triggerControlsActivity = useCallback(() => {
     setShowControls(true);
@@ -606,12 +657,6 @@ export function VideoPlayer({
     });
     triggerControlsActivity();
   }, [triggerControlsActivity, triggerFlashAction]);
-
-  useEffect(() => {
-    return () => {
-      if (hideControlsTimer.current) clearTimeout(hideControlsTimer.current);
-    };
-  }, []);
 
   const handleVideoError = useCallback(() => {
     const v = videoRef.current;
@@ -763,7 +808,8 @@ export function VideoPlayer({
         URL.revokeObjectURL(a.href);
 
         triggerFlashAction("已截取原画帧", "📸");
-        setTimeout(() => setIsCapturing(false), 300);
+        if (captureTimerRef.current) clearTimeout(captureTimerRef.current);
+        captureTimerRef.current = setTimeout(() => setIsCapturing(false), 300);
       }, "image/png");
     } catch (e) {
       setIsCapturing(false);
@@ -883,7 +929,8 @@ export function VideoPlayer({
     setQuality(newQ);
     setShowQualityMenu(false);
     triggerControlsActivity();
-    setTimeout(() => {
+    if (qualityTimerRef.current) clearTimeout(qualityTimerRef.current);
+    qualityTimerRef.current = setTimeout(() => {
       if (videoRef.current) {
         videoRef.current.currentTime = cur;
         if (playing) videoRef.current.play().catch(() => {});
@@ -1126,7 +1173,8 @@ export function VideoPlayer({
       await navigator.clipboard.writeText(localPath || src);
       setCopied(true);
       showInAppToast("已复制", localPath ? "本地路径已复制到剪贴板" : "视频链接已复制到剪贴板");
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       // ignore
     }
@@ -1178,7 +1226,8 @@ export function VideoPlayer({
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       showInAppToast("已复制分享链接", displayTitle);
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       // ignore
     }
@@ -1371,9 +1420,9 @@ export function VideoPlayer({
           __html: `
             :fullscreen, :-webkit-full-screen, :-moz-full-screen, :-ms-fullscreen {
               width: 100vw !important;
-              height: 100vh !important;
+              height: 100dvh !important;
               max-width: 100vw !important;
-              max-height: 100vh !important;
+              max-height: 100dvh !important;
               margin: 0 !important;
               padding: 0 !important;
               border: 0 !important;
@@ -1587,7 +1636,7 @@ export function VideoPlayer({
         onTouchCancel={handleTouchCancel}
       >
         <video
-          ref={videoRef}
+          ref={setVideoElementRef}
           src={videoSrc}
           poster={effectivePoster}
           autoPlay={autoPlay}
@@ -1598,6 +1647,10 @@ export function VideoPlayer({
           onPause={() => setIsPlaying(false)}
           onEnded={() => {
             setIsPlaying(false);
+            if (videoRef.current) {
+              lastTimeUpdateRef.current = Date.now();
+              setCurrentTime(videoRef.current.duration || videoRef.current.currentTime);
+            }
             cacheAfterPlayback();
             const posKey = `memento_vpos_${encodeURIComponent(safeDecodePath(src))}`;
             try {
@@ -1605,14 +1658,26 @@ export function VideoPlayer({
             } catch {}
             setResumeNotice(null);
           }}
+          onSeeked={() => {
+            const v = videoRef.current;
+            if (!v) return;
+            lastTimeUpdateRef.current = Date.now();
+            setCurrentTime(v.currentTime);
+          }}
           onTimeUpdate={() => {
             const v = videoRef.current;
             if (!v) return;
             if (abLoop.a !== null && abLoop.b !== null && v.currentTime >= abLoop.b) {
               v.currentTime = abLoop.a;
+              lastTimeUpdateRef.current = Date.now();
+              setCurrentTime(v.currentTime);
+              return;
             }
-            setCurrentTime(v.currentTime);
             const now = Date.now();
+            if (now - lastTimeUpdateRef.current >= 250 || v.ended || v.paused) {
+              lastTimeUpdateRef.current = now;
+              setCurrentTime(v.currentTime);
+            }
             if (now - lastSavePosTimeRef.current > 2000) {
               lastSavePosTimeRef.current = now;
               const cur = v.currentTime;

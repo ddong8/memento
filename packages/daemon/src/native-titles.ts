@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { isJunkAntigravityTitle } from "./antigravity.js";
@@ -51,11 +51,95 @@ function cleanNativeTitle(raw: unknown, sessionId?: string): string | undefined 
   return t.slice(0, 120);
 }
 
-/** Reads Codex native thread titles from `state_*.sqlite` and `~/.codex/session_index.jsonl` (latest entry wins). */
-export function readCodexNativeTitles(home = homeDir()): Map<string, string> {
+const NATIVE_TITLES_CACHE_TTL_MS = 5_000;
+const MAX_CACHED_HOMES = 16;
+
+interface CachedTitlesEntry {
+  at: number;
+  signature: string;
+  titles: Map<string, string>;
+}
+
+const codexTitlesCache = new Map<string, CachedTitlesEntry>();
+const workbuddyTitlesCache = new Map<string, CachedTitlesEntry>();
+
+/** Clears cached native title snapshots (for tests). */
+export function clearNativeTitlesCache(): void {
+  codexTitlesCache.clear();
+  workbuddyTitlesCache.clear();
+}
+
+function rememberCache(cache: Map<string, CachedTitlesEntry>, home: string, entry: CachedTitlesEntry): void {
+  if (!cache.has(home) && cache.size >= MAX_CACHED_HOMES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(home, entry);
+}
+
+function statPart(p: string): string {
+  try {
+    const st = statSync(p);
+    return `${p}:${st.mtimeMs}:${st.size}`;
+  } catch {
+    return "";
+  }
+}
+
+function codexTitlesSignature(home: string): string {
+  const codexRoot = join(home, ".codex");
+  const parts: string[] = [];
+  const rootPart = statPart(codexRoot);
+  if (!rootPart) return "";
+  parts.push(rootPart);
+  const idx = statPart(join(codexRoot, "session_index.jsonl"));
+  if (idx) parts.push(idx);
+  try {
+    const files = readdirSync(codexRoot)
+      .filter((f) => /^state_\d+\.sqlite(?:-wal)?$/.test(f))
+      .sort();
+    for (const f of files) {
+      const sp = statPart(join(codexRoot, f));
+      if (sp) parts.push(sp);
+    }
+  } catch {
+    // ignore
+  }
+  return parts.join("|");
+}
+
+function workbuddyTitlesSignature(home: string): string {
+  const candidates = [
+    join(home, ".workbuddy", "workbuddy.db"),
+    join(home, ".workbuddy", "workbuddy.db-wal"),
+    join(workbuddyCliDir(home), "projects"),
+    join(home, ".codebuddy", "projects"),
+    join(home, ".workbuddy", "projects"),
+  ];
+  const parts: string[] = [];
+  for (const p of candidates) {
+    const sp = statPart(p);
+    if (sp) parts.push(sp);
+  }
+  return parts.join("|");
+}
+
+function loadCodexNativeTitles(home: string, opts?: { force?: boolean }): Map<string, string> {
+  const now = Date.now();
+  const signature = codexTitlesSignature(home);
+  if (!opts?.force) {
+    const cached = codexTitlesCache.get(home);
+    if (cached && now - cached.at < NATIVE_TITLES_CACHE_TTL_MS && cached.signature === signature) {
+      return cached.titles;
+    }
+  }
+
   const out = new Map<string, string>();
   const codexRoot = join(home, ".codex");
-  if (!existsSync(codexRoot)) return out;
+  if (!existsSync(codexRoot)) {
+    rememberCache(codexTitlesCache, home, { at: now, signature, titles: out });
+    return out;
+  }
 
   try {
     const dbFiles = readdirSync(codexRoot)
@@ -109,17 +193,31 @@ export function readCodexNativeTitles(home = homeDir()): Map<string, string> {
     }
   }
 
+  rememberCache(codexTitlesCache, home, { at: now, signature, titles: out });
   return out;
+}
+
+/** Reads Codex native thread titles from `state_*.sqlite` and `~/.codex/session_index.jsonl` (latest entry wins). */
+export function readCodexNativeTitles(home = homeDir(), opts?: { force?: boolean }): Map<string, string> {
+  return new Map(loadCodexNativeTitles(home, opts));
 }
 
 /** Reads a single Codex session's native title if present. */
 export function readCodexNativeTitle(sessionId: string, home = homeDir()): string | undefined {
   if (!sessionId) return undefined;
-  return readCodexNativeTitles(home).get(sessionId);
+  return loadCodexNativeTitles(home).get(sessionId);
 }
 
-/** Reads WorkBuddy native session titles from `~/.workbuddy/workbuddy.db` (`custom_title` > `title`) and `.meta.json`. */
-export function readWorkbuddyNativeTitles(home = homeDir()): Map<string, string> {
+function loadWorkbuddyNativeTitles(home: string, opts?: { force?: boolean }): Map<string, string> {
+  const now = Date.now();
+  const signature = workbuddyTitlesSignature(home);
+  if (!opts?.force) {
+    const cached = workbuddyTitlesCache.get(home);
+    if (cached && now - cached.at < NATIVE_TITLES_CACHE_TTL_MS && cached.signature === signature) {
+      return cached.titles;
+    }
+  }
+
   const out = new Map<string, string>();
 
   // 1) `.meta.json` fallback across managed CLI / Desktop / CodeBuddy roots
@@ -184,13 +282,19 @@ export function readWorkbuddyNativeTitles(home = homeDir()): Map<string, string>
     }
   }
 
+  rememberCache(workbuddyTitlesCache, home, { at: now, signature, titles: out });
   return out;
+}
+
+/** Reads WorkBuddy native session titles from `~/.workbuddy/workbuddy.db` (`custom_title` > `title`) and `.meta.json`. */
+export function readWorkbuddyNativeTitles(home = homeDir(), opts?: { force?: boolean }): Map<string, string> {
+  return new Map(loadWorkbuddyNativeTitles(home, opts));
 }
 
 /** Reads a single WorkBuddy session's native title if present. */
 export function readWorkbuddyNativeTitle(sessionId: string, home = homeDir()): string | undefined {
   if (!sessionId) return undefined;
-  return readWorkbuddyNativeTitles(home).get(sessionId);
+  return loadWorkbuddyNativeTitles(home).get(sessionId);
 }
 
 /** Reads Antigravity native session titles from `conversation_summaries.db` (Desktop overrides CLI). */
@@ -219,12 +323,12 @@ export function readAntigravityNativeTitles(home = homeDir()): Map<string, strin
 }
 
 /** Collects all known native session titles across Codex, WorkBuddy, and Antigravity metadata stores. */
-export function readAllNativeTitles(home = homeDir()): NativeSessionTitle[] {
+export function readAllNativeTitles(home = homeDir(), opts?: { force?: boolean }): NativeSessionTitle[] {
   const out: NativeSessionTitle[] = [];
-  for (const [session_id, title] of readCodexNativeTitles(home)) {
+  for (const [session_id, title] of loadCodexNativeTitles(home, opts)) {
     out.push({ tool: "codex", session_id, title });
   }
-  for (const [session_id, title] of readWorkbuddyNativeTitles(home)) {
+  for (const [session_id, title] of loadWorkbuddyNativeTitles(home, opts)) {
     out.push({ tool: "workbuddy", session_id, title });
   }
   for (const [session_id, title] of readAntigravityNativeTitles(home)) {

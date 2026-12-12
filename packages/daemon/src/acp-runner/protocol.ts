@@ -243,3 +243,33 @@ export function resolveAcpRequestedModel(requested: string, available: readonly 
   const ci = available.find((m) => m.id.toLowerCase() === low || m.name.toLowerCase() === low);
   return ci ? ci.id : req;
 }
+
+/** Quotes a single argument for Windows `cmd.exe` when spawning a `.cmd`/`.bat` shim via `shell: true`. */
+export function quoteWindowsCmdArg(arg: string): string {
+  if (!arg) return '""';
+  if (!/[\s"&|<>^()%!]/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Builds spawn parameters for an ACP agent executable:
+ * - On Windows `.cmd`/`.bat` shims: `shell: true` with a single quoted command line (avoids DEP0190 & broken spaces).
+ * - On Windows `.exe` binaries and all POSIX platforms: `shell: false` with direct argv array.
+ */
+export function buildAcpSpawnSpec(
+  cmd: string,
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[]; shell: boolean } {
+  const viaShell = platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
+  if (viaShell) {
+    const quotedCmd = `"${cmd.replace(/"/g, '\\"')}"`;
+    const quotedArgs = args.map(quoteWindowsCmdArg);
+    return {
+      command: quotedArgs.length ? `${quotedCmd} ${quotedArgs.join(" ")}` : quotedCmd,
+      args: [],
+      shell: true,
+    };
+  }
+  return { command: cmd, args: [...args], shell: false };
+}

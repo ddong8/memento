@@ -180,9 +180,45 @@ jobs:
       - name: web · routes not shadowed by API paths in the proxies
         run: node scripts/check-web-routes.mjs
 
-      - name: web · typecheck & build & lint & test
+      - name: web · typecheck, lint, test & build
         run: |
-          npm run build -w web
+          npx -w web next typegen
           npm run typecheck -w web
           npm run lint -w web
           npm run test -w web
+          npm run build -w web
+
+  ts-windows-unit:
+    name: ts · windows unit (daemon + desktop)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci --workspace @memento/daemon --workspace @memento/mcp --workspace @memento/desktop --include-workspace-root
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+      - name: build workspace dependencies
+        run: |
+          npm run build -w @memento/daemon
+          npm run build -w @memento/mcp
+
+      - name: daemon · typecheck & windows unit tests
+        run: |
+          npm run typecheck -w @memento/daemon
+          npm test -w @memento/daemon -- --exclude test/hook-bridge.test.ts --exclude test/codex-rate-limits-epipe.test.ts --exclude test/workspace.test.ts --exclude test/blueprint-generator.test.ts
+
+      - name: desktop · typecheck & windows unit tests
+        run: |
+          npm run typecheck -w @memento/desktop
+          npm test -w @memento/desktop

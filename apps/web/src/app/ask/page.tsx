@@ -5,7 +5,7 @@ import { acpModesFor, isCliAgentMode } from "@/lib/ask/agent-modes";
 import { clearRunningTurnSnapshot, matchRunningTurnSnapshot, saveRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
 import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { PERMISSION_MODE_OPTIONS, defaultPermissionMode, normalizePermissionMode, permissionModeLabel, rememberPermissionMode, supportsPermissionModes, type PermissionMode } from "@/lib/ask/permission-mode";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getApiBase, authFetch, api, forgetRunStatus, DeviceSummary, AskConversationSummary, ProjectSummary, seedApiEtagCache, invalidateApiCache, type AgentQuotasResponse, type AskConversationDetail, type AskRunSummary } from "@/lib/api-client";
@@ -14,13 +14,22 @@ import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { showInAppToast } from "@/lib/native-notify";
-import { MediaInspectorProvider, useMediaInspectorActions } from "@/components/viewers/MediaInspectorContext";
+import { MediaInspectorProvider, useMediaInspector, useMediaInspectorActions } from "@/components/viewers/MediaInspectorContext";
 import { ToolCallItem } from "@/components/ExecutionCard";
 
 const MediaInspectorPanel = dynamic(
   () => import("@/components/viewers/MediaInspectorPanel").then((m) => m.MediaInspectorPanel),
   { ssr: false }
 );
+
+/** Only mounts the dynamic MediaInspectorPanel chunk once opened or when the conversation has media. */
+const ConditionalMediaInspectorPanel = memo(function ConditionalMediaInspectorPanel() {
+  const inspector = useMediaInspector();
+  if (!inspector || (!inspector.isOpen && inspector.mediaList.length === 0)) {
+    return null;
+  }
+  return <MediaInspectorPanel />;
+});
 const AgentQuotaPopover = dynamic(
   () => import("@/components/quota/AgentQuotaPopover").then((m) => m.AgentQuotaPopover),
   { ssr: false }
@@ -53,14 +62,14 @@ import AiContextBar from "@/components/ask/AiContextBar";
 import { OfflineCapsule } from "@/components/ask/StatusCapsules";
 import { AskTopBar } from "@/components/ask/AskTopBar";
 import { AskEmptyState } from "@/components/ask/AskEmptyState";
-import { ActiveStreamingTurnBubble, ActiveStreamingTurnStore } from "@/components/ask/ActiveStreamingTurnBubble";
+import { ActiveStreamingTurnBubble, ActiveStreamingTurnStore, findWaitingQuestionInTurns } from "@/components/ask/ActiveStreamingTurnBubble";
 import { AskComposer, type AskComposerHandle } from "@/components/ask/AskComposer";
 import {
+  ActiveWaitingQuestionBanner,
   AttachedImagesPreview,
   BackgroundTasksBanner,
   QueuedFollowUpsTray,
   SpeechHintPill,
-  WaitingQuestionBanner,
 } from "@/components/ask/AskInputBanners";
 import { MultiSelectShareBar } from "@/components/ask/MultiSelectShareBar";
 import { useMobileKeyboardOffset } from "@/hooks/useMobileKeyboardOffset";
@@ -759,10 +768,23 @@ function AskPageContent() {
     }
   });
 
-  // RAF-batched streaming: accumulate updates, flush once per frame
+  // RAF-batched streaming: accumulate updates, flush once per frame (or throttled 200ms while tab is hidden)
   const turnsRef = useRef<Turn[]>([]);
   const rafIdRef = useRef<number>(0);
+  const hiddenFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const turnsDirtyRef = useRef(false);
+
+  const cancelScheduledTurnFlush = useCallback(() => {
+    if (rafIdRef.current) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = 0;
+    }
+    if (hiddenFlushTimerRef.current) {
+      clearTimeout(hiddenFlushTimerRef.current);
+      hiddenFlushTimerRef.current = null;
+    }
+    turnsDirtyRef.current = false;
+  }, []);
 
   const {
     shareModalOpen,
@@ -830,11 +852,7 @@ function AskPageContent() {
     activeRunCursorRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
-    if (rafIdRef.current) {
-      window.cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = 0;
-    }
-    turnsDirtyRef.current = false;
+    cancelScheduledTurnFlush();
     streamingRef.current = false;
     streamingTurnStoreRef.current.set(null);
     setStreaming(false);
@@ -843,7 +861,7 @@ function AskPageContent() {
       askCache.streaming = false;
       askCache.activeRun = null;
     }
-  }, [captureRunningTurnSnapshot]);
+  }, [captureRunningTurnSnapshot, cancelScheduledTurnFlush]);
 
   const [, setHistoryFilterDevice] = useState<boolean>(false);
 
@@ -2432,19 +2450,42 @@ function AskPageContent() {
       arr.push(activeTurn);
     }
 
+    if (immediate) {
+      cancelScheduledTurnFlush();
+      streamingTurnStoreRef.current.set(activeTurn);
+      return;
+    }
+
     const isHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-    if (immediate || isHidden) {
+    if (isHidden) {
       if (rafIdRef.current) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = 0;
       }
-      turnsDirtyRef.current = false;
-      streamingTurnStoreRef.current.set(activeTurn);
+      if (!hiddenFlushTimerRef.current) {
+        turnsDirtyRef.current = true;
+        hiddenFlushTimerRef.current = setTimeout(() => {
+          hiddenFlushTimerRef.current = null;
+          turnsDirtyRef.current = false;
+          const currentLast = turnsRef.current[turnsRef.current.length - 1];
+          if (currentLast?.role === "assistant") {
+            streamingTurnStoreRef.current.set(currentLast);
+          }
+        }, 200);
+      }
       return;
     }
+
+    if (hiddenFlushTimerRef.current) {
+      clearTimeout(hiddenFlushTimerRef.current);
+      hiddenFlushTimerRef.current = null;
+      turnsDirtyRef.current = false;
+    }
+
     if (!turnsDirtyRef.current) {
       turnsDirtyRef.current = true;
       rafIdRef.current = window.requestAnimationFrame(() => {
+        rafIdRef.current = 0;
         turnsDirtyRef.current = false;
         const currentLast = turnsRef.current[turnsRef.current.length - 1];
         if (currentLast?.role === "assistant") {
@@ -2452,7 +2493,28 @@ function AskPageContent() {
         }
       });
     }
-  }, []);
+  }, [cancelScheduledTurnFlush]);
+
+  // Flush any deferred hidden-tab streaming updates immediately when the tab becomes visible again, and clean up timers on unmount
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const handleVisibilityFlush = () => {
+      if (document.visibilityState === "visible" && (hiddenFlushTimerRef.current || turnsDirtyRef.current)) {
+        cancelScheduledTurnFlush();
+        if (streamingRef.current) {
+          const currentLast = turnsRef.current[turnsRef.current.length - 1];
+          if (currentLast?.role === "assistant") {
+            streamingTurnStoreRef.current.set(currentLast);
+          }
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityFlush);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityFlush);
+      cancelScheduledTurnFlush();
+    };
+  }, [cancelScheduledTurnFlush]);
 
   const conversationsRef = useRef<AskConversationSummary[]>(conversations);
   conversationsRef.current = conversations;
@@ -2742,7 +2804,16 @@ function AskPageContent() {
       } else if (evt.type === "task_event" && evt.event) {
         const event = evt.event;
         if (event.kind === "background" && Array.isArray(event.tasks)) {
-          setBackgroundTasks(event.tasks as Array<{ id: string; description?: string }>);
+          const nextTasks = event.tasks as Array<{ id: string; description?: string }>;
+          setBackgroundTasks((prev) => {
+            if (
+              prev.length === nextTasks.length &&
+              prev.every((t, idx) => t.id === nextTasks[idx]?.id && t.description === nextTasks[idx]?.description)
+            ) {
+              return prev;
+            }
+            return nextTasks;
+          });
         }
         if (event.kind === "steer" && (event.status === "late" || event.status === "unsupported") && event.text) {
           const text = String(event.text);
@@ -2762,7 +2833,7 @@ function AskPageContent() {
           }
         }
         const taskEvt = { ...evt, event };
-        patchLast((x) => withTaskEvent(x, taskEvt));
+        patchLast((x) => withTaskEvent(x, taskEvt), event.kind === "question");
       } else if (evt.type === "thinking" && evt.text) {
         if (laLastStatus !== "thinking") {
           laLastStatus = "thinking";
@@ -3008,8 +3079,7 @@ function AskPageContent() {
   const finishStream = useCallback((ctrl: AbortController) => {
     setIsReconnecting(false);
     if (abortRef.current !== ctrl) return; // superseded by a newer stream
-    if (rafIdRef.current) window.cancelAnimationFrame(rafIdRef.current);
-    turnsDirtyRef.current = false;
+    cancelScheduledTurnFlush();
 
     // If the component is unmounting while a task is still active and user did NOT explicitly cancel,
     // preserve activeRun in askCache so switching back can seamlessly reattach.
@@ -3078,6 +3148,7 @@ function AskPageContent() {
       });
     }
   }, [
+    cancelScheduledTurnFlush,
     setTurns,
     loadConversations,
     scrollConversationToBottom,
@@ -3889,6 +3960,15 @@ function AskPageContent() {
     loadProjectsForMode(executionModeRef.current, selectedDeviceRef.current);
   };
 
+  const handleDeviceChangeRef = useRef(handleDeviceChange);
+  const handleCodeDeviceChangeRef = useRef(handleCodeDeviceChange);
+  useLayoutEffect(() => {
+    handleDeviceChangeRef.current = handleDeviceChange;
+    handleCodeDeviceChangeRef.current = handleCodeDeviceChange;
+  });
+  const stableHandleDeviceChange = useCallback((newDev: string) => handleDeviceChangeRef.current(newDev), []);
+  const stableHandleCodeDeviceChange = useCallback((next: string) => handleCodeDeviceChangeRef.current(next), []);
+
   const handleSelectMode = (mode: ExecutionMode) => {
     if (configLockedRef.current) return;
     takeOverCascade();
@@ -4200,30 +4280,8 @@ function AskPageContent() {
     compactPlaceholderText = isZh ? "向 AI 执事提问..." : "Ask Memento...";
   }
 
-  // Active question waiting for user input across recent turns
-  const activeWaitingQuestion = useMemo(() => {
-    for (let i = turns.length - 1; i >= 0; i--) {
-      const turn = turns[i];
-      if (turn.toolCalls) {
-        for (const tc of turn.toolCalls) {
-          const events = tc.result?.events;
-          if (events && Array.isArray(events)) {
-            const q = events.find(
-              (e) => e.kind === "question" && (e.status === "waiting" || !e.status) && !e.answer
-            );
-            if (q) {
-              return {
-                question: q,
-                taskId: tc.result?.task_id || tc.id,
-                device: tc.result?.device_name || tc.device_name || "",
-              };
-            }
-          }
-        }
-      }
-    }
-    return null;
-  }, [turns]);
+  // Active question waiting for user input across static turns (merged with live streaming store inside ActiveWaitingQuestionBanner)
+  const staticWaitingQuestion = useMemo(() => findWaitingQuestionInTurns(turns), [turns]);
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId),
@@ -4431,25 +4489,36 @@ function AskPageContent() {
     [executionMode, capabilities, quotasData, selectedModel, selectedEffort, isCustomModel, isRefreshingCaps, permissionMode],
   );
 
-  const toolbeltActions = {
-    handleDeviceChange,
-    handleCodeDeviceChange,
-    handleSelectProject,
-    handleSelectSession,
-    reloadCapabilities,
-    persistCurrentConfig,
-    takeOverCascade,
-    setCwd,
-    setShowCwd,
-    setWorktreeMode,
-    setSelectedProjectId,
-    setSelectedSessionId,
-    setSessions,
-    setSelectedModel,
-    setSelectedEffort,
-    setIsCustomModel,
-    setPermissionMode,
-  };
+  const toolbeltActions = useMemo(
+    () => ({
+      handleDeviceChange: stableHandleDeviceChange,
+      handleCodeDeviceChange: stableHandleCodeDeviceChange,
+      handleSelectProject,
+      handleSelectSession,
+      reloadCapabilities,
+      persistCurrentConfig,
+      takeOverCascade,
+      setCwd,
+      setShowCwd,
+      setWorktreeMode,
+      setSelectedProjectId,
+      setSelectedSessionId,
+      setSessions,
+      setSelectedModel,
+      setSelectedEffort,
+      setIsCustomModel,
+      setPermissionMode,
+    }),
+    [
+      stableHandleDeviceChange,
+      stableHandleCodeDeviceChange,
+      handleSelectProject,
+      handleSelectSession,
+      reloadCapabilities,
+      persistCurrentConfig,
+      takeOverCascade,
+    ],
+  );
 
   const handleOpenFilePicker = useCallback(() => {
     fileInputRef.current?.click();
@@ -5319,8 +5388,13 @@ function AskPageContent() {
               onRetryFile={retryAttachedFile}
             />
 
-            {/* Active Waiting Question Sticky Banner */}
-            <WaitingQuestionBanner activeWaitingQuestion={activeWaitingQuestion} isZh={isZh} bottomRef={bottomRef} />
+            {/* Active Waiting Question Sticky Banner (subscribes to live streaming store + static turns) */}
+            <ActiveWaitingQuestionBanner
+              store={streamingTurnStoreRef.current}
+              staticWaitingQuestion={staticWaitingQuestion}
+              isZh={isZh}
+              bottomRef={bottomRef}
+            />
 
             {/* AI 编排 live context budget & manual compaction bar */}
             {executionMode === "ai" && (
@@ -5357,7 +5431,7 @@ function AskPageContent() {
               onToggleVoice={toggleVoiceInput}
               onFocusMobileCollapse={handleFocusMobileCollapse}
               onWarmupAsk={handleWarmupAsk}
-              onDeviceSwitch={handleDeviceChange}
+              onDeviceSwitch={stableHandleDeviceChange}
               turnsRef={turnsRef}
               bottomRef={bottomRef}
               devices={devices}
@@ -5382,16 +5456,18 @@ function AskPageContent() {
     </div>
 
       {/* AI Subscription Quotas Popover */}
-      <AgentQuotaPopover
-        isOpen={quotaOpen}
-        onClose={() => setQuotaOpen(false)}
-        deviceId={selectedDevice}
-        initialData={quotasData}
-        onDataChange={setQuotasData}
-        activeTool={conversationActiveTool}
-        recentTools={conversationRecentTools}
-        activeModelId={currentModelQuota?.perModel ? currentModelQuota.modelId : quotaModelId}
-      />
+      {quotaOpen && (
+        <AgentQuotaPopover
+          isOpen={quotaOpen}
+          onClose={() => setQuotaOpen(false)}
+          deviceId={selectedDevice}
+          initialData={quotasData}
+          onDataChange={setQuotasData}
+          activeTool={conversationActiveTool}
+          recentTools={conversationRecentTools}
+          activeModelId={currentModelQuota?.perModel ? currentModelQuota.modelId : quotaModelId}
+        />
+      )}
 
       {/* Conversation Share Modal (Single & Multiple with Multi-Platform Publishing Hub) */}
       {shareModalOpen && (
@@ -5506,7 +5582,7 @@ function AskPageContent() {
       {sourcesOpen && <SourcesDrawer sources={selectedSources} onClose={() => setSourcesOpen(false)} />}
 
       {/* 栏 3: 右侧媒体独立视窗 (桌面端并列第三栏，移动端滑出全屏抽屉) */}
-      <MediaInspectorPanel />
+      <ConditionalMediaInspectorPanel />
     </div>
   );
 }

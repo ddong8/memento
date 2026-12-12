@@ -148,6 +148,16 @@ export class LocalServer {
     }
   }
 
+  collectorToken(): string | null {
+    if (this.embedded.isAvailable()) return this.embedded.collectorToken();
+    try {
+      const token = parseEnv(readFileSync(this.envFile(), "utf8")).get("MEMENTO_COLLECTOR_TOKEN")?.trim();
+      return token || null;
+    } catch {
+      return null;
+    }
+  }
+
   private run(args: string[], timeoutMs = 20_000): Promise<{ code: number; out: string }> {
     const docker = this.docker ?? "docker";
     return new Promise((done) => {

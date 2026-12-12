@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, AskConversationSummary } from "@/lib/api-client";
@@ -27,9 +28,19 @@ import {
 } from "@/lib/studio-api";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
-import { StudioComputePanel } from "@/components/studio/StudioComputePanel";
-import { StudioPublishPanel } from "@/components/studio/StudioPublishPanel";
-import { VideoPlayer } from "@/components/viewers/MediaPreview";
+
+const StudioComputePanel = dynamic(
+  () => import("@/components/studio/StudioComputePanel").then((m) => m.StudioComputePanel),
+  { ssr: false },
+);
+const StudioPublishPanel = dynamic(
+  () => import("@/components/studio/StudioPublishPanel").then((m) => m.StudioPublishPanel),
+  { ssr: false },
+);
+const VideoPlayer = dynamic(
+  () => import("@/components/viewers/VideoPlayer").then((m) => m.VideoPlayer),
+  { ssr: false },
+);
 
 type StudioTab = "storyboard" | "cast_audio" | "screening" | "publish" | "compute";
 

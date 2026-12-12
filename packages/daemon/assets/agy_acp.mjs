@@ -724,6 +724,29 @@ var JsonlTailer = class {
     return rows;
   }
 };
+var AGY_BYPASS_PERMISSION_MODES = /* @__PURE__ */ new Set([
+  "full",
+  "bypass",
+  "bypasspermissions",
+  "dangerously_skip",
+  "dangerously-skip",
+  "dangerously-skip-permissions",
+  "yolo"
+]);
+function shouldSkipAgyPermissions(permission) {
+  const norm = (permission ?? "").trim().toLowerCase();
+  if (!norm) return false;
+  return AGY_BYPASS_PERMISSION_MODES.has(norm);
+}
+function buildAgyAcpFlags(opts = {}) {
+  const safeAppDataDir2 = opts.appDataDir && /^[\w.-]+$/.test(opts.appDataDir) ? opts.appDataDir : "antigravity-cli";
+  return [
+    "acp",
+    "--stdio",
+    ...shouldSkipAgyPermissions(opts.permission) ? ["--dangerously-skip-permissions"] : [],
+    ...safeAppDataDir2 !== "antigravity-cli" ? ["--app-data-dir", safeAppDataDir2] : []
+  ];
+}
 
 // packages/daemon/src/agy-acp-runner/main.ts
 var argv = process.argv.slice(2);
@@ -749,7 +772,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--effort") args.effort = argv[++i] ?? "";
   else if (a === "--timeout") args.timeout = Number(argv[++i] ?? 0) || 0;
   else if (a === "--system-append") args.systemAppend = argv[++i] ?? "";
-  else if (a === "--permission") args.permission = argv[++i] ?? "full";
+  else if (a === "--permission") args.permission = (argv[++i] ?? "").trim();
   else if (a === "--") {
     args.prompt = argv.slice(i + 1).join(" ");
     break;
@@ -782,12 +805,7 @@ var FALLBACK_WAKEUP_QUIET_MS = Number(process.env.MEMENTO_AGY_WAKEUP_FALLBACK_MS
 var KEEPALIVE_INTERVAL_MS = Number(process.env.MEMENTO_AGY_KEEPALIVE_MS) || 3e4;
 var TIMER_WAKE_GRACE_MS = 12e4;
 var viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.agy);
-var acpFlags = [
-  "acp",
-  "--stdio",
-  "--dangerously-skip-permissions",
-  ...safeAppDataDir !== "antigravity-cli" ? ["--app-data-dir", safeAppDataDir] : []
-];
+var acpFlags = buildAgyAcpFlags({ permission: args.permission, appDataDir: safeAppDataDir });
 var server = viaShell ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || void 0, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true }) : spawn(args.agy, acpFlags, { cwd: args.cwd || void 0, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 server.stdin.on("error", () => {
 });
@@ -1552,7 +1570,8 @@ function onServerRequest(msg) {
     const options = opts.map((o) => ({ optionId: str2(o.optionId), name: str2(o.name), kind: str2(o.kind) }));
     const tc = isObj2(p.toolCall) ? p.toolCall : {};
     const kind = str2(tc.kind) || "other";
-    const auto = permAllowedKinds.has(kind) ? autoPermissionOption(options, kind, "full") : autoPermissionOption(options, kind, args.permission);
+    const effectivePerm = shouldSkipAgyPermissions(args.permission) ? "full" : args.permission === "supervised" || args.permission === "auto_edits" || args.permission === "auto" ? args.permission : "auto";
+    const auto = permAllowedKinds.has(kind) ? autoPermissionOption(options, kind, "full") : autoPermissionOption(options, kind, effectivePerm);
     if (auto || !options.length) {
       const allow = opts.find((o) => str2(o.kind).startsWith("allow")) ?? opts[0];
       respond(msg.id, { outcome: { outcome: "selected", optionId: auto ?? (str2(allow?.optionId) || "allow") } });

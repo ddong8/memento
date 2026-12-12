@@ -316,7 +316,11 @@ export async function sendApnsLiveActivity(
 
 async function pruneDeadTokens(db: Db, userId: string, dead: Set<string>) {
   try {
-    const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const [u] = await db
+      .select({ id: users.id, notifySettings: users.notifySettings })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
     if (!u || !u.notifySettings || typeof u.notifySettings !== "object") return;
     const prefs = { ...(u.notifySettings as Record<string, unknown>) };
     let changed = false;
@@ -435,7 +439,11 @@ export async function notifyUser(
   if (!userId) return false;
   const redis = deps.redis();
   if (await isDuplicatePush(redis, userId, title, body)) return true;
-  const [user] = await deps.db.select().from(users).where(eq(users.id, userId)).limit(1);
+  const [user] = await deps.db
+    .select({ id: users.id, notifySettings: users.notifySettings })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
   const prefs = (user?.notifySettings && typeof user.notifySettings === "object" ? user.notifySettings : {}) as Record<string, unknown>;
   const toggleMap: Record<string, string> = {
     risky: "notify_risky",
@@ -532,7 +540,11 @@ export async function pushLiveActivityEvent(
   if (!userId || !conversationId) return false;
   try {
     const loadUser = async () => {
-      const [u] = await deps.db.select().from(users).where(eq(users.id, userId)).limit(1);
+      const [u] = await deps.db
+        .select({ id: users.id, notifySettings: users.notifySettings })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
       return u ?? null;
     };
     let user = await loadUser();

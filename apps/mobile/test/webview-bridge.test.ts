@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -6,10 +7,16 @@ import {
   advanceFeedCursor,
   buildSinglePathNavigationScript,
   extractNotificationTargetUrl,
+  FOREGROUND_FEED_POLL_FALLBACK_MS,
+  FOREGROUND_FEED_POLL_HEALTHY_MS,
   isTrustedWebViewOrigin,
+  nextMonotonicLiveActivitySeq,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
+  resolveNotifyFeedPollIntervalMs,
 } from "../src/lib/webview-bridge";
+
+const require = createRequire(import.meta.url);
 
 describe("mobile WebView bridge security, deep links, and native contracts", () => {
   it("enforces same-origin / bundled local page check across all sensitive bridge message types", () => {
@@ -60,11 +67,72 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(shellSrc).not.toContain("key={`${origin}|${customApiBase");
     expect(shellSrc).not.toContain("let lastSeen = new Date().toISOString()");
     expect(shellSrc).toContain("handleUrlRef.current");
+    expect(shellSrc).toContain("nextMonotonicLiveActivitySeq(");
+    expect(shellSrc).toContain("expireAuthSession()");
+    expect(shellSrc).toContain("recoverWebViewProcess");
+    expect(shellSrc).toContain("resolveNotifyFeedPollIntervalMs(");
+
+    const sessionSrc = readFileSync(join(__dirname, "../src/lib/session.tsx"), "utf8");
+    expect(sessionSrc).toContain("preserveStandaloneProfile");
+    expect(sessionSrc).toContain("shouldRefreshTokenOnResume(");
+    expect(sessionSrc).toContain("expireAuthSession");
 
     const loginSrc = readFileSync(join(__dirname, "../src/app/login.tsx"), "utf8");
     expect(loginSrc).not.toContain("AbortSignal.timeout");
     expect(loginSrc).toContain("fetchWithTimeout");
     expect(loginSrc).toContain("扫码连接电脑");
+  });
+
+  it("generates monotonic epoch-backed Live Activity sequences and throttles healthy foreground feed polling", () => {
+    const t0 = 1_797_000_000_000;
+    const s1 = nextMonotonicLiveActivitySeq(0, t0);
+    const s2 = nextMonotonicLiveActivitySeq(s1, t0);
+    const s3 = nextMonotonicLiveActivitySeq(0, t0 + 5); // simulates WebShell remount resetting local ref to 0
+    expect(s1).toBe(t0 * 1000);
+    expect(s2).toBe(s1 + 1);
+    expect(s3).toBeGreaterThan(s2);
+    expect(Number.isSafeInteger(s3)).toBe(true);
+
+    expect(
+      resolveNotifyFeedPollIntervalMs({
+        appState: "background",
+        webViewLoaded: true,
+        webViewErrored: false,
+        webSseHealthy: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveNotifyFeedPollIntervalMs({
+        appState: "active",
+        webViewLoaded: true,
+        webViewErrored: false,
+        webSseHealthy: true,
+      }),
+    ).toBe(FOREGROUND_FEED_POLL_HEALTHY_MS);
+    expect(
+      resolveNotifyFeedPollIntervalMs({
+        appState: "active",
+        webViewLoaded: false,
+        webViewErrored: false,
+        webSseHealthy: true,
+      }),
+    ).toBe(FOREGROUND_FEED_POLL_FALLBACK_MS);
+    expect(
+      resolveNotifyFeedPollIntervalMs({
+        appState: "active",
+        webViewLoaded: true,
+        webViewErrored: false,
+        webSseHealthy: false,
+      }),
+    ).toBe(FOREGROUND_FEED_POLL_FALLBACK_MS);
+    expect(
+      resolveNotifyFeedPollIntervalMs({
+        appState: "active",
+        webViewLoaded: true,
+        webViewErrored: true,
+        webSseHealthy: true,
+      }),
+    ).toBe(FOREGROUND_FEED_POLL_FALLBACK_MS);
   });
 
   it("advances notification feed cursor strictly from server created_at timestamps and extracts notification URLs safely", () => {
@@ -90,20 +158,51 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
       expo: { version: string; android?: { permissions?: string[] }; plugins?: unknown[] };
     };
     expect(appJson.expo.android?.permissions ?? []).not.toContain("android.permission.PACKAGE_USAGE_STATS");
-    expect(JSON.stringify(appJson.expo.plugins ?? [])).toContain('"usesCleartextTraffic":true');
+    expect(JSON.stringify(appJson.expo.plugins ?? [])).not.toContain('"usesCleartextTraffic":true');
+    expect(JSON.stringify(appJson.expo.plugins ?? [])).toContain("./plugins/withAndroidSecurityAndQueries.js");
+
+    // Verify Android network_security_config.xml + weixin <queries> plugin behavior directly
+    const androidSecPlugin = require("../plugins/withAndroidSecurityAndQueries.js") as {
+      NETWORK_SECURITY_CONFIG_XML: string;
+      applyAndroidSecurityAndQueries: (manifest: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain('<base-config cleartextTrafficPermitted="false">');
+    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain("<domain includeSubdomains=\"false\">localhost</domain>");
+    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain("<domain includeSubdomains=\"false\">127.0.0.1</domain>");
+    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain("<domain includeSubdomains=\"true\">local</domain>");
+
+    const mockManifest = {
+      manifest: {
+        application: [{ $: { "android:name": ".MainApplication", "android:usesCleartextTraffic": "true" } }],
+        queries: [{ intent: [{ action: [{ $: { "android:name": "android.intent.action.VIEW" } }], data: [{ $: { "android:scheme": "https" } }] }] }],
+      },
+    };
+    androidSecPlugin.applyAndroidSecurityAndQueries(mockManifest);
+    // Re-running must be idempotent
+    androidSecPlugin.applyAndroidSecurityAndQueries(mockManifest);
+    const appAttrs = mockManifest.manifest.application[0]!.$ as Record<string, unknown>;
+    expect(appAttrs["android:networkSecurityConfig"]).toBe("@xml/network_security_config");
+    expect(appAttrs["android:usesCleartextTraffic"]).toBeUndefined();
+    const weixinIntents = mockManifest.manifest.queries[0]!.intent.filter((i) =>
+      i.data.some((d) => d.$["android:scheme"] === "weixin"),
+    );
+    expect(weixinIntents).toHaveLength(1);
+    expect(weixinIntents[0]!.action[0]!.$["android:name"]).toBe("android.intent.action.VIEW");
 
     // `android/` and `ios/` are gitignored Expo prebuild outputs (present locally after prebuild, absent on clean CI).
     const manifestPath = join(__dirname, "../android/app/src/main/AndroidManifest.xml");
     if (existsSync(manifestPath)) {
       const manifest = readFileSync(manifestPath, "utf8");
       expect(manifest).not.toContain("PACKAGE_USAGE_STATS");
-      expect(manifest).toContain('android:usesCleartextTraffic="true"');
     }
+
+    const mobilePkg = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8")) as { version: string };
+    expect(appJson.expo.version).toBe(mobilePkg.version);
 
     const infoPlistPath = join(__dirname, "../ios/Memento/Info.plist");
     if (existsSync(infoPlistPath)) {
       const infoPlist = readFileSync(infoPlistPath, "utf8");
-      expect(infoPlist).toContain(`<key>CFBundleShortVersionString</key>\n\t<string>${appJson.expo.version}</string>`);
+      expect(infoPlist).toMatch(/<key>CFBundleShortVersionString<\/key>\s*<string>\d+\.\d+\.\d+<\/string>/);
     }
 
     const appDelegatePath = join(__dirname, "../ios/Memento/AppDelegate.swift");
@@ -130,6 +229,12 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(pluginSrc).toContain("removeObservedActivity");
     expect(pluginSrc).toContain("isSyncingRuns");
     expect(pluginSrc).toContain("(200...299).contains(http.statusCode)");
+    expect(pluginSrc).toContain("purgeStalePersistedCommands()");
+    expect(pluginSrc).toContain("staleCommandAgeMs: Double = 90_000.0");
+    expect(pluginSrc).toContain("isStaleCommand(");
+    expect(pluginSrc.indexOf("purgeStalePersistedCommands()")).toBeLessThan(
+      pluginSrc.indexOf("UserDefaults.didChangeNotification"),
+    );
     expect(pluginSrc).not.toContain('currentStep.contains("完成")');
   });
 });

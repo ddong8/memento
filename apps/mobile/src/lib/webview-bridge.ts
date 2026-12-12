@@ -18,6 +18,7 @@ export interface WebViewBridgeMessage {
   dark?: boolean;
   glass?: boolean;
   enabled?: boolean;
+  connected?: boolean;
   path?: string;
   style?: string;
   title?: string;
@@ -51,7 +52,40 @@ export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
   "theme",
   "glass",
   "snapshot",
+  "sse_status",
 ]);
+
+/**
+ * Generate a strictly monotonic epoch-backed sequence number for iOS Live Activity commands.
+ * Using `Date.now() * 1000` guarantees that WebShell remounts, JS reloads, or server switches
+ * never reset `seq` below Swift's `lastHandledCmdSeq`, while `Math.max(lastSeq + 1, ...)`
+ * preserves strict ordering for bursts within the same millisecond (safe integer until year 2255).
+ */
+export function nextMonotonicLiveActivitySeq(lastSeq: number, nowMs = Date.now()): number {
+  const epochSeq = Math.floor(nowMs) * 1000;
+  return Math.max(Math.floor(lastSeq) + 1, epochSeq);
+}
+
+export const FOREGROUND_FEED_POLL_HEALTHY_MS = 60_000;
+export const FOREGROUND_FEED_POLL_FALLBACK_MS = 15_000;
+
+/**
+ * Compute the native `/api/notify/feed` polling interval.
+ * Back off from 15s to 60s when the foreground WebView is loaded and its SSE stream is healthy;
+ * stop polling entirely while backgrounded.
+ */
+export function resolveNotifyFeedPollIntervalMs(opts: {
+  appState: string;
+  webViewLoaded: boolean;
+  webViewErrored: boolean;
+  webSseHealthy?: boolean;
+}): number | null {
+  if (opts.appState !== "active") return null;
+  if (opts.webViewLoaded && !opts.webViewErrored && opts.webSseHealthy !== false) {
+    return FOREGROUND_FEED_POLL_HEALTHY_MS;
+  }
+  return FOREGROUND_FEED_POLL_FALLBACK_MS;
+}
 
 /**
  * Validate that a WebView postMessage event came from the currently configured server origin

@@ -684,7 +684,9 @@ describe.skipIf(!TEST_DB)("ask precheck, routes, cascade, resume/compact, and en
     });
     expect(resOffline2.status).toBe(200);
 
-    const cmdsRes = await ctx.app.request("/api/devices/commands", { headers: { "x-device-id": "tok-mini" } });
+    const cmdsRes = await ctx.app.request("/api/devices/commands", {
+      headers: { "x-device-id": "tok-mini", "x-collector-token": user.collectorToken! },
+    });
     expect(cmdsRes.status).toBe(200);
     const cmds = (await cmdsRes.json()) as Array<{ action: string; payload?: Record<string, unknown> }>;
     const renames = cmds.filter((c) => c.action === "session_rename" && c.payload?.session_id === sid);

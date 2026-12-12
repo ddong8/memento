@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -11,8 +11,10 @@ import {
   ACP_AGENTS,
   acpAgent,
   autoPermissionOption,
+  buildAcpSpawnSpec,
   chosenPermissionOption,
   extractAcpModels,
+  quoteWindowsCmdArg,
   resolveAcpRequestedModel,
   updateToEvents,
 } from "../src/acp-runner/protocol.js";
@@ -157,4 +159,84 @@ describe("ACP protocol pieces", () => {
     expect(argsWithModel).toContain("--model");
     expect(argsWithModel[argsWithModel.indexOf("--model") + 1]).toBe("claude-4");
   });
+
+  it("uses shell:true with quoted cmd/args only for Windows .cmd/.bat shims and shell:false for .exe & POSIX", () => {
+    expect(quoteWindowsCmdArg("acp")).toBe("acp");
+    expect(quoteWindowsCmdArg("--model=gpt 5")).toBe('"--model=gpt 5"');
+    expect(quoteWindowsCmdArg("")).toBe('""');
+
+    const winCmd = buildAcpSpawnSpec("C:\\Program Files\\nodejs\\opencode.cmd", ["acp", "--dir", "C:\\My Projects\\app"], "win32");
+    expect(winCmd).toEqual({
+      command: '"C:\\Program Files\\nodejs\\opencode.cmd" acp --dir "C:\\My Projects\\app"',
+      args: [],
+      shell: true,
+    });
+
+    const winBat = buildAcpSpawnSpec("C:\\Tools\\agent.BAT", ["--acp"], "win32");
+    expect(winBat).toEqual({
+      command: '"C:\\Tools\\agent.BAT" --acp',
+      args: [],
+      shell: true,
+    });
+
+    const winExe = buildAcpSpawnSpec("C:\\Program Files\\Kiro\\kiro-cli.exe", ["acp"], "win32");
+    expect(winExe).toEqual({
+      command: "C:\\Program Files\\Kiro\\kiro-cli.exe",
+      args: ["acp"],
+      shell: false,
+    });
+
+    const posixCmd = buildAcpSpawnSpec("/usr/local/bin/opencode.cmd", ["acp"], "darwin");
+    expect(posixCmd).toEqual({
+      command: "/usr/local/bin/opencode.cmd",
+      args: ["acp"],
+      shell: false,
+    });
+  });
+
+  it("times out cleanly when an ACP child hangs during initialize and handles early exit without uncaught EPIPE", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "memento-acp-timeout-"));
+    try {
+      const hungScript = join(tmp, "hung.mjs");
+      writeFileSync(hungScript, "setInterval(() => {}, 10000);\n", "utf8");
+      const { code: timeoutCode, events: timeoutEvents } = await new Promise<{ code: number | null; events: Record<string, unknown>[] }>((resolve) => {
+        const p = spawn(process.execPath, [RUNNER, "--cmd", process.execPath, "--arg", hungScript, "-C", tmp, "--label", "HungAgent", "--", "hi"], {
+          stdio: ["pipe", "pipe", "pipe"],
+          env: { ...process.env, MEMENTO_ACP_RPC_TIMEOUT_MS: "250" },
+        });
+        const events: Record<string, unknown>[] = [];
+        createInterface({ input: p.stdout }).on("line", (line) => {
+          try {
+            events.push((JSON.parse(line) as { event: Record<string, unknown> }).event);
+          } catch {
+            // ignore
+          }
+        });
+        p.on("exit", (code) => resolve({ code, events }));
+      });
+      expect(timeoutCode).not.toBe(0);
+      expect(timeoutEvents.some((e) => e.kind === "error" && String(e.message).includes("超时"))).toBe(true);
+
+      const exitImmediately = join(tmp, "exit0.mjs");
+      writeFileSync(exitImmediately, "process.exit(1);\n", "utf8");
+      const { code: exitCode, events: exitEvents } = await new Promise<{ code: number | null; events: Record<string, unknown>[] }>((resolve) => {
+        const p = spawn(process.execPath, [RUNNER, "--cmd", process.execPath, "--arg", exitImmediately, "-C", tmp, "--label", "EarlyExit", "--", "hi"], {
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        const events: Record<string, unknown>[] = [];
+        createInterface({ input: p.stdout }).on("line", (line) => {
+          try {
+            events.push((JSON.parse(line) as { event: Record<string, unknown> }).event);
+          } catch {
+            // ignore
+          }
+        });
+        p.on("exit", (code) => resolve({ code, events }));
+      });
+      expect(exitCode).not.toBe(0);
+      expect(exitEvents.some((e) => e.kind === "error")).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

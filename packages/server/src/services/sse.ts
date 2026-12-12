@@ -113,13 +113,53 @@ export function publishEvent(eventType: string, data: Record<string, unknown>, u
   cluster.publish(CHANNEL, { user_id: userId, event });
 }
 
+const THROTTLED_MAX_ENTRIES = 2000;
+const THROTTLED_STALE_SEC = 300;
 const throttled = new Map<string, { sent: number; pending: Record<string, unknown> | null; timer: NodeJS.Timeout | null }>();
+
+function pruneThrottled(nowSec: number): void {
+  for (const [k, v] of throttled) {
+    if (!v.timer && nowSec - v.sent > THROTTLED_STALE_SEC) {
+      throttled.delete(k);
+    }
+  }
+  while (throttled.size >= THROTTLED_MAX_ENTRIES) {
+    let evicted = false;
+    for (const [k, v] of throttled) {
+      if (!v.timer) {
+        throttled.delete(k);
+        evicted = true;
+        break;
+      }
+    }
+    if (!evicted) {
+      const oldest = throttled.keys().next().value;
+      if (oldest === undefined) break;
+      const cur = throttled.get(oldest);
+      if (cur?.timer) clearTimeout(cur.timer);
+      throttled.delete(oldest);
+    }
+  }
+}
+
+export function _throttledSizeForTests(): number {
+  return throttled.size;
+}
+
+export function _resetThrottledForTests(): void {
+  for (const v of throttled.values()) {
+    if (v.timer) clearTimeout(v.timer);
+  }
+  throttled.clear();
+}
 
 export function publishEventThrottled(eventType: string, data: Record<string, unknown>, userId: string | null = null, intervalSec = 5): void {
   const key = `${eventType}:${userId ?? ""}`;
   const now = performance.now() / 1000;
+  if (throttled.size >= 100) pruneThrottled(now);
   const st = throttled.get(key);
   if (!st || (!st.timer && now - st.sent >= intervalSec)) {
+    throttled.delete(key);
     throttled.set(key, { sent: now, pending: null, timer: null });
     publishEvent(eventType, data, userId);
     return;
@@ -177,6 +217,7 @@ export function subscribeStream(userId: string, since: number | null, signal?: A
   const cleanup = () => {
     if (closed) return;
     closed = true;
+    signal?.removeEventListener("abort", cleanup);
     subscribers.delete(sub);
     if (keepaliveTimer) {
       clearInterval(keepaliveTimer);

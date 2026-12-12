@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261209_006_security_perf_indexes";
+export const CURRENT_SCHEMA_VERSION = "20261212_007_perf_security_indexes";
 
 function locateSchemaSql(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -108,6 +108,7 @@ const IDEMPOTENT_ALTERS: string[] = [
   "ALTER TABLE conversation_messages SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE document_embeddings SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE documents SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
+  "ALTER TABLE ask_conversations SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
 ];
 
 const IDEMPOTENT_INDEXES: string[] = [
@@ -149,9 +150,16 @@ const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX IF NOT EXISTS idx_observation_entity_observed ON knowledge_observations (entity_id, observed_at DESC)",
   "CREATE INDEX IF NOT EXISTS idx_observation_entity_source ON knowledge_observations (entity_id, source_document_id)",
   "CREATE INDEX IF NOT EXISTS idx_ask_conv_session_id ON ask_conversations (((config->>'session_id'))) WHERE (config->>'session_id') IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS idx_ask_conv_origin_session ON ask_conversations (((config->>'origin_session_id'))) WHERE (config->>'origin_session_id') IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS idx_ask_conv_agent_session ON ask_conversations (((config->>'agent_session_id'))) WHERE (config->>'agent_session_id') IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS idx_ask_conv_doc_id ON ask_conversations (((config->>'document_id'))) WHERE (config->>'document_id') IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS idx_ask_conv_user_device ON ask_conversations (user_id, device_id, updated_at DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_knowledge_obs_content_trgm ON knowledge_observations USING gin (content gin_trgm_ops)",
   "CREATE INDEX IF NOT EXISTS idx_device_tasks_status_created ON device_tasks (status, created_at) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
   "CREATE INDEX IF NOT EXISTS idx_device_tasks_conv_id ON device_tasks (((payload->>'conversation_id'))) WHERE (payload->>'conversation_id') IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS idx_device_tasks_parent_task ON device_tasks (((payload->>'parent_task_id'))) WHERE (payload->>'parent_task_id') IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS idx_device_tasks_root_task ON device_tasks (((payload->>'root_task_id'))) WHERE (payload->>'root_task_id') IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS idx_access_logs_action ON access_logs (action, created_at DESC)",
   "CREATE INDEX IF NOT EXISTS idx_doc_embedding_hnsw_half ON document_embeddings USING hnsw (CAST(embedding AS HALFVEC(1024)) halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)",
   "CREATE INDEX IF NOT EXISTS idx_user_memories_embedding_hnsw ON user_memories USING hnsw (embedding vector_cosine_ops)",
 ];

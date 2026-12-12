@@ -63,6 +63,7 @@ describe.skipIf(!TEST_DB)("ask runs (against Postgres for the user row)", () => 
     g.open();
     await run.waitDone(2000);
     expect([run.done, saved]).toEqual([true, true]);
+    if (!("frames" in run)) throw new Error("expected local AskRun");
     expect(types(run.frames)).toEqual(["conversation_id", "delta", "done"]);
     expect(run.summary()).toMatchObject({ done: true, current_step: "任务完成", step_type: "done" });
   });

@@ -1288,7 +1288,9 @@ export function codexQuotaFromLimits(r: CodexRateLimits): { percent: number | nu
   return { percent: account?.percent ?? null, reset: account?.reset ?? null, models };
 }
 
-let codexLimitsCache: { at: number; value: CodexRateLimits | undefined } | undefined;
+const CODEX_LIMITS_SUCCESS_TTL_MS = 30_000;
+const CODEX_LIMITS_FAILURE_BACKOFF_MS = 3_000;
+let codexLimitsCache: { at: number; ok: boolean; value: CodexRateLimits | undefined } | undefined;
 let codexLimitsInFlight: Promise<CodexRateLimits | undefined> | undefined;
 
 /** For tests: reads Codex again next time. */
@@ -1299,11 +1301,15 @@ export function resetCodexRateLimits(): void {
 
 /**
  * Codex's rate limits right now, as its own app-server reads them from the account (JSON-RPC over stdio:
- * initialize, then account/rateLimits/read). Kept 30 seconds; coalesces concurrent calls so only one
- * app-server spawns at a time; undefined when Codex isn't there or doesn't answer.
+ * initialize, then account/rateLimits/read). Successful reads are cached for 30s; failed/timed-out reads
+ * use a short 3s failure backoff; coalesces concurrent calls so only one app-server spawns at a time.
  */
-export async function readCodexRateLimits(timeoutMs = 10_000, now = Date.now()): Promise<CodexRateLimits | undefined> {
-  if (codexLimitsCache && now - codexLimitsCache.at < 30_000) return codexLimitsCache.value;
+export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Promise<CodexRateLimits | undefined> {
+  const checkAt = now ?? Date.now();
+  if (codexLimitsCache) {
+    const ttl = codexLimitsCache.ok ? CODEX_LIMITS_SUCCESS_TTL_MS : CODEX_LIMITS_FAILURE_BACKOFF_MS;
+    if (checkAt - codexLimitsCache.at < ttl) return codexLimitsCache.value;
+  }
   if (codexLimitsInFlight) return codexLimitsInFlight;
   const runPromise = (async (): Promise<CodexRateLimits | undefined> => {
     // Tests don't start the real Codex
@@ -1373,7 +1379,8 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now = Date.now()):
       send({ jsonrpc: "2.0", method: "initialized" });
       send({ jsonrpc: "2.0", id: 2, method: "account/rateLimits/read" });
     });
-    codexLimitsCache = { at: now, value };
+    const stampedAt = now ?? Date.now();
+    codexLimitsCache = { at: stampedAt, ok: value !== undefined, value };
     return value;
   })().finally(() => {
     if (codexLimitsInFlight === runPromise) codexLimitsInFlight = undefined;
@@ -1641,8 +1648,14 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
   }
 }
 
+const QUOTAS_REPORT_CACHE_TTL_MS = 15_000;
 let cachedQuotasReport: { report: DeviceQuotasReport; expiresAt: number; home: string } | null = null;
 const probeAllInFlight = new Map<string, Promise<DeviceQuotasReport>>();
+
+/** Clears cached aggregated quota report (for tests). */
+export function resetQuotasReportCache(): void {
+  cachedQuotasReport = null;
+}
 
 /** Aggregates quotas for all AI tools on this device with fast-path in-memory caching & in-flight deduplication. */
 export async function probeAllQuotas(
@@ -1698,7 +1711,7 @@ export async function probeAllQuotas(
       },
     };
 
-    cachedQuotasReport = { report, expiresAt: Date.now() + 5000, home };
+    cachedQuotasReport = { report, expiresAt: Date.now() + QUOTAS_REPORT_CACHE_TTL_MS, home };
     return report;
   })().finally(() => {
     if (probeAllInFlight.get(key) === task) probeAllInFlight.delete(key);

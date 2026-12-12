@@ -39,8 +39,10 @@ import {
   buildSinglePathNavigationScript,
   extractNotificationTargetUrl,
   isTrustedWebViewOrigin,
+  nextMonotonicLiveActivitySeq,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
+  resolveNotifyFeedPollIntervalMs,
   type OfflineSnapshotItem,
   type ServerFeedItem,
   type WebViewBridgeMessage,
@@ -277,6 +279,8 @@ const FULL_TAB_RADIUS = FULL_TAB_HEIGHT / 2;
 type ShouldStartLoadRequest = Parameters<NonNullable<WebViewProps["onShouldStartLoadWithRequest"]>>[0];
 
 const USER_AGENT_SUFFIX = `MementoMobile/${Constants.expoConfig?.version ?? "0"}`;
+/** Module-level monotonic sequence watermark so WebShell remounts never regress below Swift's lastHandledCmdSeq. */
+let lastLiveActivitySeq = 0;
 
 function matchTabForPath(path: string): TabId | null {
   const direct = TABS.find((tab) => path === tab.path || path.startsWith(tab.path + "/"));
@@ -298,13 +302,31 @@ function isLoginPage(url: string, origin: string): boolean {
 export default function WebShell() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const { ready, server, apiBase, customApiBase, routeMode, standaloneProfile, token, signOut, switchServer, reprobeRoute } = useSession();
+  const {
+    ready,
+    server,
+    apiBase,
+    customApiBase,
+    routeMode,
+    standaloneProfile,
+    token,
+    expireAuthSession,
+    switchServer,
+    reprobeRoute,
+    refreshSessionToken,
+  } = useSession();
   const web = useRef<WebView>(null);
   const blurTargetRef = useRef<View | null>(null);
   const canGoBack = useRef(false);
   const pendingUrlRef = useRef<string | null>(null);
-  const liveActivitySeqRef = useRef(0);
+  const liveActivitySeqRef = useRef(lastLiveActivitySeq);
   const liveActivityQueueRef = useRef<Array<Record<string, unknown>>>([]);
+  const initialLoadedRef = useRef(false);
+  const webViewErroredRef = useRef(false);
+  const webSseHealthyRef = useRef(true);
+  const pendingProcessRecoveryRef = useRef(false);
+  const recoveringWebViewRef = useRef(false);
+  const rescheduleFeedPollRef = useRef<(() => void) | null>(null);
   const [page, setPage] = useState<{
     bg: string;
     pageBg?: string;
@@ -349,16 +371,23 @@ export default function WebShell() {
   }, []);
 
   const origin = useMemo(() => server.match(/^https?:\/\/[^/]+/i)?.[0] ?? server, [server]);
+  const originRef = useRef(origin);
+  originRef.current = origin;
   const activeApiBase = useMemo(() => (apiBase || origin).replace(/\/+$/, ""), [apiBase, origin]);
   const customApiBaseRef = useRef<string | null>(customApiBase);
   customApiBaseRef.current = customApiBase;
+  const tokenRef = useRef<string | null>(token);
+  tokenRef.current = token;
+  const hasToken = Boolean(token);
   // Sign the page in with the app's token (plus optional same-origin relay API base), then land directly on /ask.
-  // Keep `customApiBase` out of WebView remount dependencies so channel/API-base updates never destroy an active chat.
+  // Keep `customApiBase` and in-place refreshed `token` values out of WebView remount dependencies so
+  // channel updates and 24h foreground token refreshes never destroy an active chat or draft.
   const start = useMemo(() => {
-    if (!token) return null;
+    const currentToken = tokenRef.current;
+    if (!hasToken || !currentToken) return null;
     const apiParam = encodeURIComponent(customApiBaseRef.current ?? "clear");
-    return `${origin}/auth/handoff#token=${encodeURIComponent(token)}&api=${apiParam}&next=%2Fask`;
-  }, [origin, token]);
+    return `${origin}/auth/handoff#token=${encodeURIComponent(currentToken)}&api=${apiParam}&next=%2Fask`;
+  }, [origin, hasToken]);
   const customApiBootstrapScript = useMemo(() => {
     if (customApiBase) {
       return `(function(){try{localStorage.setItem("memento_custom_server",${JSON.stringify(customApiBase)});}catch(e){}})();`;
@@ -368,6 +397,9 @@ export default function WebShell() {
 
   // Reset loaded state whenever the WebView truly remounts for a different origin
   useEffect(() => {
+    initialLoadedRef.current = false;
+    webViewErroredRef.current = false;
+    webSseHealthyRef.current = true;
     setInitialLoaded(false);
   }, [origin]);
 
@@ -378,6 +410,46 @@ export default function WebShell() {
       `${customApiBootstrapScript}window.dispatchEvent(new CustomEvent("memento_api_base_changed",{detail:${JSON.stringify(customApiBase)}}));true;`,
     );
   }, [initialLoaded, customApiBase, customApiBootstrapScript]);
+
+  // Smoothly propagate refreshed JWT tokens into an already-mounted WebView without reloading the page or losing drafts
+  useEffect(() => {
+    if (!initialLoaded || !token || !web.current) return;
+    web.current.injectJavaScript(
+      `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(token)});}catch(e){}})();true;`,
+    );
+  }, [initialLoaded, token]);
+
+  const recoverWebViewProcess = useCallback(() => {
+    initialLoadedRef.current = false;
+    webViewErroredRef.current = true;
+    setInitialLoaded(false);
+    // Defer process recovery if the OS killed WebView while app is backgrounded; resume immediately on foreground.
+    if (AppState.currentState !== "active") {
+      pendingProcessRecoveryRef.current = true;
+      return;
+    }
+    if (recoveringWebViewRef.current) return;
+    recoveringWebViewRef.current = true;
+    pendingProcessRecoveryRef.current = false;
+    const beforeOrigin = originRef.current;
+    void (async () => {
+      try {
+        const resolved = standaloneProfile ? await reprobeRoute() : null;
+        // If reprobing moved us onto a different reachable origin (e.g. dead LAN -> HTTPS relay),
+        // React's `key={origin}` remounts WebView directly on the new live origin—do not reload the dead one.
+        const nextOrigin = resolved?.webOrigin
+          ? (resolved.webOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? resolved.webOrigin)
+          : beforeOrigin;
+        if (nextOrigin === beforeOrigin) {
+          web.current?.reload();
+        }
+      } finally {
+        recoveringWebViewRef.current = false;
+      }
+    })();
+  }, [standaloneProfile, reprobeRoute]);
+  const recoverWebViewProcessRef = useRef(recoverWebViewProcess);
+  recoverWebViewProcessRef.current = recoverWebViewProcess;
 
   useEffect(() => {
     if (Platform.OS !== "android") return;
@@ -470,10 +542,10 @@ export default function WebShell() {
   const onNavigation = useCallback(
     (nav: WebViewNavigation) => {
       canGoBack.current = nav.canGoBack;
-      // The page signed out or its token expired: sign in again natively.
-      if (isLoginPage(nav.url, origin)) void signOut();
+      // The page's token expired or signed out: clear ONLY auth token and preserve standalone pairing profile.
+      if (isLoginPage(nav.url, origin)) void expireAuthSession();
     },
-    [origin, signOut],
+    [origin, expireAuthSession],
   );
 
   const onShouldStart = useCallback(
@@ -482,7 +554,7 @@ export default function WebShell() {
       const { url } = req;
       if (sameOrigin(url, origin)) {
         if (isLoginPage(url, origin)) {
-          void signOut();
+          void expireAuthSession();
           return false;
         }
         return true;
@@ -491,7 +563,7 @@ export default function WebShell() {
       void Linking.openURL(url).catch(() => undefined);
       return false;
     },
-    [origin, signOut],
+    [origin, expireAuthSession],
   );
 
   const onOpenWindow = useCallback(
@@ -503,20 +575,23 @@ export default function WebShell() {
   );
 
   // Real-time server notification synchronization & instant native popups
-  // Uses server-issued `created_at` cursor exclusively and reads handleUrl via ref so load completion never restarts polling.
+  // Uses server-issued `created_at` cursor exclusively, throttles to 60s while foreground WebView SSE is healthy,
+  // and refreshes 24h JWT before waking WebView streams on foreground resume.
   useEffect(() => {
-    if (!ready || !token) return;
+    if (!ready || !hasToken) return;
     let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     let serverCursor: string | null = null;
     let cursorInitialized = false;
 
     const fetchFeed = async (suppressPopup = false) => {
+      const activeToken = tokenRef.current;
+      if (!activeToken) return;
       try {
         const query = serverCursor ? `?since=${encodeURIComponent(serverCursor)}` : "";
         const res = await fetchWithTimeout(
           `${activeApiBase}/api/notify/feed${query}`,
-          { headers: { Authorization: `Bearer ${token}` } },
+          { headers: { Authorization: `Bearer ${activeToken}` } },
           8_000,
         );
         if (!res.ok || cancelled) return;
@@ -543,45 +618,76 @@ export default function WebShell() {
       }
     };
 
-    const startTimer = () => {
-      if (timer) clearInterval(timer);
-      timer = setInterval(() => {
-        if (!cancelled && AppState.currentState === "active") {
-          void fetchFeed(false);
+    const scheduleNext = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (cancelled) return;
+      const intervalMs = resolveNotifyFeedPollIntervalMs({
+        appState: AppState.currentState,
+        webViewLoaded: initialLoadedRef.current,
+        webViewErrored: webViewErroredRef.current,
+        webSseHealthy: webSseHealthyRef.current,
+      });
+      if (intervalMs == null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (cancelled) return;
+        if (AppState.currentState === "active") {
+          void fetchFeed(false).finally(() => {
+            if (!cancelled) scheduleNext();
+          });
         }
-      }, 15_000);
+      }, intervalMs);
     };
+
+    rescheduleFeedPollRef.current = scheduleNext;
 
     if (AppState.currentState === "active") {
       void fetchFeed(true);
-      startTimer();
+      scheduleNext();
     }
 
     const appStateSub = AppState.addEventListener("change", (state: AppStateStatus) => {
       if (cancelled) return;
       if (state === "active") {
-        // Silently advance server cursor on resume so APNs notifications received while backgrounded aren't replayed.
-        void fetchFeed(true);
-        startTimer();
-        // Immediately wake any sleeping streams or background polling in WebView (all wake listeners subscribe to memento_app_active)
-        web.current?.injectJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;");
-        if (pendingUrlRef.current) {
-          const u = pendingUrlRef.current;
-          pendingUrlRef.current = null;
-          handleUrlRef.current(u);
+        if (pendingProcessRecoveryRef.current) {
+          recoverWebViewProcessRef.current();
         }
+        void (async () => {
+          // Proactively refresh the 24h token (throttled >30m) and push into WebView BEFORE firing memento_app_active
+          const freshToken = await refreshSessionToken({ apiBaseOverride: activeApiBase, timeoutMs: 5_000 });
+          if (cancelled) return;
+          if (freshToken && web.current && initialLoadedRef.current) {
+            web.current.injectJavaScript(
+              `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(freshToken)});}catch(e){}})();true;`,
+            );
+          }
+          // Silently advance server cursor on resume so APNs notifications received while backgrounded aren't replayed.
+          void fetchFeed(true);
+          scheduleNext();
+          // Immediately wake any sleeping streams or background polling in WebView (all wake listeners subscribe to memento_app_active)
+          web.current?.injectJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;");
+          if (pendingUrlRef.current) {
+            const u = pendingUrlRef.current;
+            pendingUrlRef.current = null;
+            handleUrlRef.current(u);
+          }
+        })();
       } else if (timer) {
-        clearInterval(timer);
+        clearTimeout(timer);
         timer = null;
       }
     });
 
     return () => {
       cancelled = true;
-      if (timer) clearInterval(timer);
+      rescheduleFeedPollRef.current = null;
+      if (timer) clearTimeout(timer);
       appStateSub.remove();
     };
-  }, [ready, token, activeApiBase]);
+  }, [ready, hasToken, activeApiBase, refreshSessionToken]);
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
@@ -654,11 +760,14 @@ export default function WebShell() {
           void Share.share(shareContent).catch(() => undefined);
         } else if (msg.type === "live_activity" && Platform.OS === "ios") {
           try {
-            const seq = ++liveActivitySeqRef.current;
+            const now = Date.now();
+            const seq = nextMonotonicLiveActivitySeq(Math.max(liveActivitySeqRef.current, lastLiveActivitySeq), now);
+            liveActivitySeqRef.current = seq;
+            lastLiveActivitySeq = seq;
             const cmd = {
               ...msg,
               seq,
-              ts: Date.now(),
+              ts: now,
             };
             const nextQueue = [...liveActivityQueueRef.current, cmd].slice(-16);
             liveActivityQueueRef.current = nextQueue;
@@ -667,6 +776,11 @@ export default function WebShell() {
               memento_live_activity_queue: JSON.stringify(nextQueue),
             });
           } catch {}
+        } else if (msg.type === "sse_status" && typeof msg.connected === "boolean") {
+          if (webSseHealthyRef.current !== msg.connected) {
+            webSseHealthyRef.current = msg.connected;
+            rescheduleFeedPollRef.current?.();
+          }
         } else if (msg.type === "server:switch" && typeof msg.server === "string" && msg.server.trim()) {
           const target = msg.server.trim().replace(/\/+$/, "");
           const reset = msg.resetAuth !== false;
@@ -742,8 +856,18 @@ export default function WebShell() {
           onNavigationStateChange={onNavigation}
           onShouldStartLoadWithRequest={onShouldStart}
           onOpenWindow={(e) => onOpenWindow(e.nativeEvent.targetUrl)}
-          onContentProcessDidTerminate={() => web.current?.reload()}
-          onRenderProcessGone={() => web.current?.reload()}
+          onContentProcessDidTerminate={recoverWebViewProcess}
+          onRenderProcessGone={recoverWebViewProcess}
+          onError={() => {
+            webViewErroredRef.current = true;
+            rescheduleFeedPollRef.current?.();
+          }}
+          onHttpError={(e) => {
+            if ((e.nativeEvent?.statusCode ?? 0) >= 500) {
+              webViewErroredRef.current = true;
+              rescheduleFeedPollRef.current?.();
+            }
+          }}
           allowsBackForwardNavigationGestures
           pullToRefreshEnabled={true}
           bounces={true}
@@ -765,7 +889,10 @@ export default function WebShell() {
           onLoadEnd={(e) => {
             const loadedUrl = e.nativeEvent?.url || "";
             if (loadedUrl.includes("/auth/handoff")) return;
+            initialLoadedRef.current = true;
+            webViewErroredRef.current = false;
             setInitialLoaded(true);
+            rescheduleFeedPollRef.current?.();
             web.current?.injectJavaScript(
               tabBarInsetScript(tabBarLayout),
             );

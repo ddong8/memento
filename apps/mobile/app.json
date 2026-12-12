@@ -66,9 +66,6 @@
         {
           "ios": {
             "enableSceneSupport": true
-          },
-          "android": {
-            "usesCleartextTraffic": true
           }
         }
       ],
@@ -84,7 +81,8 @@
           }
         }
       ],
-      "./plugins/withLiveActivity.js"
+      "./plugins/withLiveActivity.js",
+      "./plugins/withAndroidSecurityAndQueries.js"
     ],
     "scheme": "memento",
     "experiments": {

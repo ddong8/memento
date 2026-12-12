@@ -2,7 +2,7 @@
 import { isIP } from "node:net";
 
 import { and, eq, inArray } from "drizzle-orm";
-import { zipSync, type Zippable } from "fflate";
+import { Zip, ZipDeflate } from "fflate";
 
 import type { UserRow } from "../auth/current-user";
 import type { Db } from "../db/client";
@@ -56,6 +56,75 @@ function anonymizeIp(raw: string | null | undefined): string | null {
   return raw;
 }
 
+export interface ZipStreamEntry {
+  name: string;
+  data: Uint8Array;
+  mtime?: Date;
+  level?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+}
+
+const ZIP_STREAM_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Asynchronous streaming ZIP builder using `fflate.Zip` + `ZipDeflate`, yielding via `setImmediate`
+ * between chunks and files so large account exports never starve the event loop for HTTP/WS/SSE.
+ */
+export async function zipEntriesAsync(entries: ZipStreamEntry[]): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let totalLen = 0;
+  let failed = false;
+
+  await new Promise<void>((resolve, reject) => {
+    const zip = new Zip((err, data, final) => {
+      if (err) {
+        failed = true;
+        reject(err);
+        return;
+      }
+      if (data.byteLength > 0) {
+        chunks.push(data);
+        totalLen += data.byteLength;
+      }
+      if (final) resolve();
+    });
+
+    void (async () => {
+      try {
+        for (const item of entries) {
+          if (failed) return;
+          const entry = new ZipDeflate(item.name, { level: item.level ?? 6 });
+          if (item.mtime) entry.mtime = item.mtime;
+          zip.add(entry);
+          const buf = item.data;
+          if (buf.byteLength === 0) {
+            entry.push(buf, true);
+          } else {
+            for (let off = 0; off < buf.byteLength; off += ZIP_STREAM_CHUNK_BYTES) {
+              if (failed) return;
+              const end = Math.min(off + ZIP_STREAM_CHUNK_BYTES, buf.byteLength);
+              entry.push(buf.subarray(off, end), end >= buf.byteLength);
+              await new Promise<void>((r) => setImmediate(r));
+            }
+          }
+          await new Promise<void>((r) => setImmediate(r));
+        }
+        if (!failed) zip.end();
+      } catch (e) {
+        failed = true;
+        reject(e);
+      }
+    })();
+  });
+
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const ch of chunks) {
+    out.set(ch, pos);
+    pos += ch.byteLength;
+  }
+  return out;
+}
+
 export async function buildExport(
   db: Db,
   user: UserRow,
@@ -64,7 +133,8 @@ export async function buildExport(
   const includeAccessLogs = Boolean(opts.includeAccessLogs);
   const includeFull = Boolean(opts.includeFull);
   const enc = new TextEncoder();
-  const files: Zippable = {};
+  const entries: ZipStreamEntry[] = [];
+  const fixedMtime = new Date(Date.UTC(2025, 0, 1));
   const counts: Record<string, number> = {};
   let runningBytes = 0;
 
@@ -81,7 +151,7 @@ export async function buildExport(
     const text = rows.length ? `${rows.map((r) => JSON.stringify(r)).join("\n")}\n` : "";
     const data = enc.encode(text);
     checkBudget(data.byteLength);
-    files[name] = [data, { level: 6, mtime: new Date(Date.UTC(2025, 0, 1)) }];
+    entries.push({ name, data, level: 6, mtime: fixedMtime });
     counts[name.split(".")[0]!] = rows.length;
   };
 
@@ -428,7 +498,7 @@ export async function buildExport(
       ),
     );
     checkBudget(settingsPayload.byteLength);
-    files["user_settings.json"] = [settingsPayload, { level: 6, mtime: new Date(Date.UTC(2025, 0, 1)) }];
+    entries.push({ name: "user_settings.json", data: settingsPayload, level: 6, mtime: fixedMtime });
   }
 
   // 10) Manifest
@@ -439,9 +509,9 @@ export async function buildExport(
     counts,
     compat: { major: 1, min_importer_version: "1.0" },
   };
-  files["manifest.json"] = [enc.encode(JSON.stringify(manifest, null, 2)), { level: 6, mtime: new Date(Date.UTC(2025, 0, 1)) }];
+  entries.push({ name: "manifest.json", data: enc.encode(JSON.stringify(manifest, null, 2)), level: 6, mtime: fixedMtime });
 
-  const bytes = zipSync(files);
+  const bytes = await zipEntriesAsync(entries);
   const now = new Date();
   const datePart = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}${String(now.getUTCDate()).padStart(2, "0")}-${String(now.getUTCHours()).padStart(2, "0")}${String(now.getUTCMinutes()).padStart(2, "0")}${String(now.getUTCSeconds()).padStart(2, "0")}`;
   const safeEmail = [...(user.email || "user").split("@", 1)[0]!].filter((ch) => /[a-zA-Z0-9_-]/.test(ch)).join("");

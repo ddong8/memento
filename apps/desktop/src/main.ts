@@ -26,6 +26,8 @@ import { AppUsageTracker } from "./app-usage";
 import { LocalServer } from "./local-server";
 import { dispatchPlatformNotificationFallback, fetchTextWithLimits, nodeReadableToWebStream } from "./media-and-notify";
 import { MobileConnectManager, type MobileConnectUpdate } from "./mobile-connect";
+import { DesktopNotificationController } from "./notification-controller";
+import { normalizeServerProfileKey, ServerProfileStore } from "./server-profiles";
 import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type DownloadedUpdateInfo } from "./updater";
 import {
   classifyWillNavigate,
@@ -81,7 +83,9 @@ function getRecentPreviousOrigins(): string[] {
   return out;
 }
 const DAEMON_WATCHDOG_MS = 20_000;
+let daemonWatchdogTimer: NodeJS.Timeout | null = null;
 let config: CollectorConfig;
+const serverProfiles = new ServerProfileStore();
 const daemon = new DaemonHost();
 // Zero-Docker embedded server (runs PG16 + Next.js standalone + @memento/server via Electron utilityProcess) with Docker compose fallback
 const spawnEmbeddedServer = (entry: string, env: NodeJS.ProcessEnv, onLog: (line: string) => void, cwd?: string): EmbeddedProcessHandle => {
@@ -208,23 +212,29 @@ async function switchToStandaloneFromRecovery(): Promise<{ ok: boolean; error?: 
   let handedOffToBoot = false;
   try {
     const embeddedUrl = localServer.embedded.url();
+    if (config?.serverUrl && config?.token) {
+      serverProfiles.save(config.serverUrl, { token: config.token, lastRoute: config.lastRoute });
+    }
+    const savedStandalone = serverProfiles.get(embeddedUrl);
     recordPreviousOrigins(serverOrigins());
     daemon.log(`Switching from recovery page to standalone mode: ${config?.serverUrl ?? "?"} -> ${embeddedUrl}`);
     await detachWindowForSwitch(embeddedUrl, true);
-    config = { ...config, serverUrl: embeddedUrl, webUrl: undefined, token: "", lastRoute: undefined };
+    config = { ...config, serverUrl: embeddedUrl, webUrl: undefined, token: savedStandalone?.token ?? "", lastRoute: savedStandalone?.lastRoute };
     await saveConfig(config);
+    notificationController.restart();
     try {
       if (daemon.mode === "running" || daemon.mode === "starting" || daemon.mode === "external") {
         await runWithTimeout(() => daemon.stopAll(), 10_000);
       }
-      daemon.setNoToken();
+      if (!config.token) daemon.setNoToken();
     } catch (err) {
       console.warn("Daemon stop on standalone recovery error:", err);
     }
     refreshTray();
-    if (win && !win.isDestroyed()) {
+    if (win && !win.isDestroyed() && !savedStandalone?.token) {
+      const targetOrigin = new URL(embeddedUrl).origin;
       await runWithTimeout(
-        () => win!.webContents.session.clearStorageData({ storages: ["cookies", "localstorage"] }),
+        () => win!.webContents.session.clearStorageData({ origin: targetOrigin, storages: ["cookies", "localstorage"] }),
         4_000,
       );
     }
@@ -376,6 +386,7 @@ async function adoptWebLogin(directCollectorToken?: string): Promise<void> {
       const tokenChanged = Boolean(config.token && config.token !== nextToken);
       config = { ...config, token: nextToken };
       await saveConfig(config);
+      serverProfiles.save(config.serverUrl, { token: nextToken, lastRoute: config.lastRoute });
       daemon.log(`Signed in on ${config.serverUrl}: ${tokenChanged ? "restarting" : "starting"} the daemon`);
       if (tokenChanged) {
         await daemon.restart(config.serverUrl);
@@ -402,6 +413,7 @@ async function adoptWebLoginAndRoute(): Promise<void> {
     if (route && route !== config.lastRoute && route.startsWith("/") && !route.startsWith("/auth/")) {
       config = { ...config, lastRoute: route };
       void saveConfig(config);
+      serverProfiles.updateRoute(config.serverUrl, route);
     }
   } catch {}
 }
@@ -658,6 +670,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
 
   win.on("focus", () => {
     if (switchingServer || !win || win.isDestroyed()) return;
+    notificationController.onWindowFocus();
     if (!isCurrentServerUrl(win.webContents.getURL())) return;
     // 切换回桌面端窗口时，立即向 web 发出应用激活事件（各模块均统一监听 memento_app_active，避免双事件重复唤醒）
     win.webContents.executeJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;").catch(() => {});
@@ -802,194 +815,13 @@ function showNotification(title: string, body: string, targetUrl?: string): void
   dispatchPlatformNotificationFallback(process.platform, title, body);
 }
 
-let notifyPollTimer: NodeJS.Timeout | null = null;
-let notifyStreamAbort: AbortController | null = null;
-let notifyStreamStopped = false;
-const notifyStartedAt = new Date().toISOString();
-let lastSeenNotifyTime = notifyStartedAt;
-const notifiedDesktopIds = new Set<string>();
-// Notifications are pushed over /api/events/stream; while that connection is up the feed poll only
-// backs it up (every 10 minutes), and it catches up each time the connection comes back
-let notifyLive = false;
-
-interface FeedItem {
-  id: string;
-  title: string;
-  body: string;
-  url?: string;
-  created_at: string;
-}
-
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    timer.unref?.();
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-function stopNotificationStream(): void {
-  notifyStreamStopped = true;
-  if (notifyStreamAbort) {
-    notifyStreamAbort.abort();
-    notifyStreamAbort = null;
-  }
-}
-
-function showFeedItem(item: FeedItem): boolean {
-  if (!item?.id || notifiedDesktopIds.has(item.id)) return false;
-  // The stream replays its recent events on connect: those from before this launch were shown already
-  if (item.created_at && item.created_at <= notifyStartedAt) return false;
-  notifiedDesktopIds.add(item.id);
-  if (notifiedDesktopIds.size > 500) {
-    const first = notifiedDesktopIds.values().next().value;
-    if (first) notifiedDesktopIds.delete(first);
-  }
-  if (item.created_at > lastSeenNotifyTime) lastSeenNotifyTime = item.created_at;
-  showNotification(item.title, item.body, item.url);
-  return true;
-}
-
-async function startNotificationStream(onUp: () => void): Promise<void> {
-  notifyStreamStopped = false;
-  const lifecycleCtrl = new AbortController();
-  notifyStreamAbort = lifecycleCtrl;
-  let delay = 2_000;
-  while (!notifyStreamStopped && !lifecycleCtrl.signal.aborted && !quitting) {
-    const jwt = await webToken();
-    if (!jwt) {
-      await sleepAbortable(30_000, lifecycleCtrl.signal);
-      continue;
-    }
-    const ctrl = new AbortController();
-    const onLifecycleAbort = () => ctrl.abort();
-    lifecycleCtrl.signal.addEventListener("abort", onLifecycleAbort, { once: true });
-    // The server sends a keepalive every 30 s: 75 s of silence means the connection is gone
-    let watchdog: NodeJS.Timeout | null = null;
-    const arm = () => {
-      if (watchdog) clearTimeout(watchdog);
-      watchdog = setTimeout(() => ctrl.abort(), 75_000);
-      watchdog.unref?.();
-    };
-    try {
-      arm();
-      const res = await fetch(`${serverOrigin()}/api/events/stream`, {
-        headers: { Authorization: `Bearer ${jwt}`, Accept: "text/event-stream" },
-        signal: ctrl.signal,
-      });
-      if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
-      delay = 2_000;
-      notifyLive = true;
-      onUp();
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (!notifyStreamStopped && !ctrl.signal.aborted) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        arm();
-        buf += decoder.decode(value, { stream: true });
-        let sepIdx: number;
-        while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
-          const block = buf.slice(0, sepIdx);
-          buf = buf.slice(sepIdx + 2);
-          const data = block
-            .split("\n")
-            .filter((l) => l.startsWith("data:"))
-            .map((l) => l.slice(5).trimStart())
-            .join("\n");
-          if (!data) continue;
-          try {
-            const ev = JSON.parse(data) as { type?: string; data?: FeedItem };
-            if (ev.type === "notification" && ev.data) showFeedItem(ev.data);
-          } catch {
-            // a malformed frame is skipped
-          }
-        }
-      }
-    } catch {
-      // dropped or refused: retried below
-    } finally {
-      lifecycleCtrl.signal.removeEventListener("abort", onLifecycleAbort);
-      if (watchdog) clearTimeout(watchdog);
-      notifyLive = false;
-    }
-    if (notifyStreamStopped || lifecycleCtrl.signal.aborted || quitting) break;
-    delay = Math.min(delay * 2, 60_000);
-    await sleepAbortable(delay, lifecycleCtrl.signal);
-  }
-}
-
-async function startNotificationFeedPoller(): Promise<void> {
-  if (notifyPollTimer) return;
-
-  let currentDelay = 10_000;
-
-  const scheduleNext = (delay: number) => {
-    if (quitting || notifyStreamStopped) return;
-    if (notifyPollTimer) clearTimeout(notifyPollTimer);
-    notifyPollTimer = setTimeout(() => void poll(), delay);
-  };
-
-  const poll = async () => {
-    if (quitting || notifyStreamStopped) return;
-    let hasNewItems = false;
-    try {
-      const jwt = await webToken();
-      if (!jwt) {
-        scheduleNext(30_000);
-        return;
-      }
-      const isVisibleAndFocused = win && win.isVisible() && !win.isMinimized() && win.isFocused();
-      const base = serverOrigin();
-      const res = await fetch(`${base}/api/notify/feed?since=${encodeURIComponent(lastSeenNotifyTime)}`, {
-        headers: { Authorization: `Bearer ${jwt}` },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (res.ok) {
-        const items = (await res.json()) as FeedItem[];
-        if (Array.isArray(items)) {
-          for (const item of items) {
-            if (showFeedItem(item)) hasNewItems = true;
-          }
-        }
-      }
-
-      if (notifyLive) {
-        currentDelay = 600_000;
-      } else if (hasNewItems) {
-        currentDelay = 5_000;
-      } else if (!isVisibleAndFocused) {
-        currentDelay = 60_000;
-      } else {
-        currentDelay = Math.min(30_000, currentDelay + 5_000);
-      }
-    } catch {
-      currentDelay = 30_000;
-    }
-    scheduleNext(currentDelay);
-  };
-
-  if (win) {
-    win.on("focus", () => {
-      if (notifyLive) return; // pushed: nothing to fetch on focus
-      currentDelay = 10_000;
-      scheduleNext(150);
-    });
-  }
-
-  // Each time the stream comes (back) up, fetch what was sent while it was down
-  void startNotificationStream(() => scheduleNext(0));
-  void poll();
-}
+const notificationController = new DesktopNotificationController({
+  getServerOrigin: () => serverOrigin(),
+  getAuthToken: () => webToken(),
+  isWindowActive: () => Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()),
+  isQuitting: () => quitting,
+  showNotification: (title, body, targetUrl) => showNotification(title, body, targetUrl),
+});
 
 const appUsage = new AppUsageTracker({
   frontmostApp: () => getFrontmostAppName(),
@@ -1373,13 +1205,13 @@ let shuttingDownServices = false;
 async function shutdownBackgroundServices(): Promise<void> {
   if (shuttingDownServices) return;
   shuttingDownServices = true;
-  stopNotificationStream();
+  notificationController.stop();
   disposeFrontmostAppWatcher();
   const tasks: Promise<unknown>[] = [mobileConnect.stop().catch(() => {})];
   if (daemon.mode === "running" || daemon.mode === "starting") {
     tasks.push(daemon.stop().catch(() => {}));
   }
-  if (localServer.embedded.isAvailable()) {
+  if (localServer.embedded.isActive()) {
     tasks.push(localServer.embedded.stop().catch(() => {}));
   }
   await Promise.allSettled(tasks);
@@ -1502,7 +1334,11 @@ async function switchServer(cleanUrl: string, resetAuth: boolean): Promise<void>
 }
 
 async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<void> {
-  daemon.log(`Switching server: ${config?.serverUrl ?? "?"} -> ${cleanUrl}${resetAuth ? " (sign in again)" : ""}`);
+  const previousServerUrl = config?.serverUrl ?? "";
+  daemon.log(`Switching server: ${previousServerUrl || "?"} -> ${cleanUrl}${resetAuth ? " (sign in again)" : ""}`);
+  if (previousServerUrl && config?.token) {
+    serverProfiles.save(previousServerUrl, { token: config.token, lastRoute: config.lastRoute });
+  }
   recordPreviousOrigins(serverOrigins());
   const switchingToEmbedded = isSameLocalOrigin(cleanUrl, localServer.embedded.url());
   // Detach the window from the previous origin BEFORE mutating config or clearing storage,
@@ -1523,13 +1359,26 @@ async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<voi
   } else {
     void mobileConnect.stop().catch(() => {});
   }
+
+  const sameServer = normalizeServerProfileKey(previousServerUrl) === normalizeServerProfileKey(targetUrl);
+  const restoredProfile = !sameServer ? serverProfiles.get(targetUrl) : null;
+
   config.serverUrl = targetUrl;
   config.webUrl = switchingToEmbedded ? undefined : targetUrl;
-  if (resetAuth) {
+  if (restoredProfile?.token) {
+    config.token = restoredProfile.token;
+    config.lastRoute = restoredProfile.lastRoute;
+  } else if (resetAuth) {
+    if (sameServer) {
+      serverProfiles.delete(targetUrl);
+    }
     config.token = "";
     config.lastRoute = undefined;
   }
   await saveConfig(config);
+
+  // Stop the previous server's SSE stream, wipe stale dedup state, and reconnect to the new server.
+  notificationController.restart();
 
   try {
     if (daemon.mode === "running" || daemon.mode === "starting" || daemon.mode === "external") {
@@ -1546,10 +1395,13 @@ async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<voi
   refreshTray();
 
   if (win && !win.isDestroyed()) {
-    if (resetAuth) {
+    const shouldResetTargetStorage = resetAuth && !restoredProfile?.token;
+    if (shouldResetTargetStorage) {
+      const targetOrigin = new URL(targetUrl).origin;
       await runWithTimeout(
         () =>
           win!.webContents.session.clearStorageData({
+            origin: targetOrigin,
             storages: ["cookies", "localstorage"],
           }),
         4_000,
@@ -1558,7 +1410,7 @@ async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<voi
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
-    await loadApp(resetAuth ? "/auth/login" : undefined);
+    await loadApp(shouldResetTargetStorage ? "/auth/login" : undefined);
   }
 }
 
@@ -1867,32 +1719,67 @@ function setupIpc(): void {
     const direction = opt.direction === "to-local" ? "to-local" : "to-remote";
     const remoteBase = String(opt.remoteUrl || "").trim().replace(/\/+$/, "");
     if (!remoteBase) return { ok: false, error: "请填写服务版地址" };
-    const localBase = localServer.url().replace(/\/+$/, "");
+    let localBase = localServer.url().replace(/\/+$/, "");
     const sender = e.sender;
     const progress = (line: string) => {
       if (!sender.isDestroyed()) sender.send("local-server:progress", line);
     };
 
+    // For cloud -> standalone migration, auto-start the local server first if it isn't running yet.
+    if (direction === "to-local" && !(await localServer.healthy(localBase))) {
+      progress("本机单机服务未启动，正在自动启动…");
+      const started = await localServer.start(progress);
+      if (!started.ok) {
+        return { ok: false, error: started.error || "无法自动启动本机单机服务" };
+      }
+      localBase = (started.url || localServer.url()).replace(/\/+$/, "");
+    }
+
     const currentUrl = (config?.serverUrl || "").replace(/\/+$/, "");
     const currentJwt = await webToken();
+    const exchangeCollectorToken = async (base: string, collectorToken?: string | null): Promise<string | null> => {
+      const tok = collectorToken?.trim();
+      if (!tok) return null;
+      try {
+        const r = await fetch(`${base}/api/auth/token-exchange`, {
+          method: "POST",
+          headers: { "X-Collector-Token": tok },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!r.ok) return null;
+        const body = (await r.json().catch(() => null)) as { access_token?: string } | null;
+        return body?.access_token ?? null;
+      } catch {
+        return null;
+      }
+    };
     const loginForToken = async (base: string, email?: string, password?: string): Promise<string | null> => {
       if (!email || !password) return null;
-      const r = await fetch(`${base}/api/auth/login`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, password }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!r.ok) return null;
-      const body = (await r.json().catch(() => null)) as { access_token?: string } | null;
-      return body?.access_token ?? null;
+      try {
+        const r = await fetch(`${base}/api/auth/login`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email, password }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!r.ok) return null;
+        const body = (await r.json().catch(() => null)) as { access_token?: string } | null;
+        return body?.access_token ?? null;
+      } catch {
+        return null;
+      }
     };
 
-    const onLocal = currentUrl.replace("://127.0.0.1", "://localhost") === localBase.replace("://127.0.0.1", "://localhost");
-    const localToken = onLocal ? currentJwt : await loginForToken(localBase, opt.remoteEmail, opt.remotePassword);
+    const onLocal = normalizeServerProfileKey(currentUrl) === normalizeServerProfileKey(localBase);
+    const localToken =
+      (onLocal ? currentJwt : null) ||
+      (await exchangeCollectorToken(localBase, serverProfiles.get(localBase)?.token)) ||
+      (await exchangeCollectorToken(localBase, localServer.collectorToken())) ||
+      (await loginForToken(localBase, opt.remoteEmail, opt.remotePassword));
     const remoteToken =
       opt.remoteToken ||
-      (!onLocal && currentUrl === remoteBase ? currentJwt : null) ||
+      (!onLocal && normalizeServerProfileKey(currentUrl) === normalizeServerProfileKey(remoteBase) ? currentJwt : null) ||
+      (await exchangeCollectorToken(remoteBase, serverProfiles.get(remoteBase)?.token)) ||
       (await loginForToken(remoteBase, opt.remoteEmail, opt.remotePassword));
 
     if (direction === "to-remote") {
@@ -1901,7 +1788,7 @@ function setupIpc(): void {
       return migrateServerData({ fromUrl: localBase, fromToken: localToken, toUrl: remoteBase, toToken: remoteToken, onProgress: progress });
     } else {
       if (!remoteToken) return { ok: false, error: "源服务版登录失败，请检查邮箱密码或先切换到源服务版登录" };
-      if (!localToken) return { ok: false, error: "请先启动并登录本机单机服务账号" };
+      if (!localToken) return { ok: false, error: "请先在单机模式下注册本机账号后再迁入数据" };
       return migrateServerData({ fromUrl: remoteBase, fromToken: remoteToken, toUrl: localBase, toToken: localToken, onProgress: progress });
     }
   });
@@ -2025,17 +1912,17 @@ if (!app.requestSingleInstanceLock()) {
     try {
       globalShortcut.unregisterAll();
     } catch {}
-    if (notifyPollTimer) {
-      clearTimeout(notifyPollTimer);
-      notifyPollTimer = null;
+    if (daemonWatchdogTimer) {
+      clearInterval(daemonWatchdogTimer);
+      daemonWatchdogTimer = null;
     }
-    stopNotificationStream();
+    notificationController.stop();
     updateController?.dispose();
     disposeFrontmostAppWatcher();
     appUsage.stop();
     void appUsage.sync(true);
     const needDaemonStop = daemon.mode === "running" || daemon.mode === "starting";
-    const needEmbeddedStop = localServer.embedded.isAvailable();
+    const needEmbeddedStop = localServer.embedded.isActive();
     if (!shuttingDownServices && (needDaemonStop || needEmbeddedStop)) {
       event.preventDefault();
       void runWithTimeout(() => shutdownBackgroundServices(), 10_000).finally(() => app.exit(0));
@@ -2147,6 +2034,9 @@ if (!app.requestSingleInstanceLock()) {
       app.setAppUserModelId("com.ihasy.memento.desktop");
     }
     config = await loadConfig();
+    if (config.serverUrl && config.token) {
+      serverProfiles.save(config.serverUrl, { token: config.token, lastRoute: config.lastRoute });
+    }
     setupIpc();
     createTray();
     setupDockMenu();
@@ -2203,14 +2093,15 @@ if (!app.requestSingleInstanceLock()) {
     }
     refreshTray();
     setupUpdater();
-    void startNotificationFeedPoller();
+    notificationController.start();
     void startActiveAppTracker();
     // Signed in means a daemon runs against this server. A switch between 单机模式 and the server could leave
     // none (killed old daemon's pid file, a start that saw it still alive) or one still on the old server.
-    setInterval(() => {
+    daemonWatchdogTimer = setInterval(() => {
       if (quitting || switchingServer || !config?.token) return;
       void daemon.ensure(config.serverUrl).catch(() => {});
     }, DAEMON_WATCHDOG_MS);
+    daemonWatchdogTimer.unref?.();
   });
 
 }

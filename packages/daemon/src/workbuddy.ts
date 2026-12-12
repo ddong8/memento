@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, cp, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -131,28 +131,41 @@ export async function discoverWorkbuddyGateway(home = homeDir()): Promise<Workbu
       .filter((x): x is { path: string; mtime: number } => x !== null)
       .sort((a, b) => b.mtime - a.mtime);
 
-    for (const item of sorted) {
+    const candidates = sorted.slice(0, 5);
+    if (!candidates.length) return null;
+    const groupAc = new AbortController();
+    const probe = async (item: { path: string; mtime: number }): Promise<WorkbuddyGatewayInfo> => {
+      const data = JSON.parse(await readFile(item.path, "utf8")) as {
+        endpoint?: string;
+        pid?: number;
+        version?: string;
+      };
+      if (!data.endpoint) throw new Error("missing endpoint");
+      if (typeof data.pid === "number" && data.pid > 0 && !pidAlive(data.pid)) throw new Error("dead pid");
+      const reqAc = new AbortController();
+      const onGroupAbort = () => reqAc.abort();
+      groupAc.signal.addEventListener("abort", onGroupAbort, { once: true });
+      const timer = setTimeout(() => reqAc.abort(), 1200);
+      timer.unref?.();
       try {
-        const data = JSON.parse(await readFile(item.path, "utf8")) as {
-          endpoint?: string;
-          pid?: number;
-          version?: string;
+        const res = await fetch(`${data.endpoint}/api/v1/health`, { signal: reqAc.signal });
+        if (!res) throw new Error("no response");
+        return {
+          endpoint: data.endpoint,
+          ...(typeof data.pid === "number" ? { pid: data.pid } : {}),
+          ...(typeof data.version === "string" ? { version: data.version } : {}),
         };
-        if (!data.endpoint) continue;
-        if (typeof data.pid === "number" && data.pid > 0 && !pidAlive(data.pid)) continue;
-        const res = await fetch(`${data.endpoint}/api/v1/health`, {
-          signal: AbortSignal.timeout(1200),
-        }).catch(() => null);
-        if (res) {
-          return {
-            endpoint: data.endpoint,
-            ...(typeof data.pid === "number" ? { pid: data.pid } : {}),
-            ...(typeof data.version === "string" ? { version: data.version } : {}),
-          };
-        }
-      } catch {
-        // try next session file
+      } finally {
+        clearTimeout(timer);
+        groupAc.signal.removeEventListener("abort", onGroupAbort);
       }
+    };
+    try {
+      const found = await Promise.any(candidates.map((item) => probe(item)));
+      groupAc.abort();
+      return found;
+    } catch {
+      return null;
     }
   } catch {
     // no sessions directory
@@ -854,6 +867,22 @@ async function killGateway(gw: MementoWorkbuddyGateway, cli: Pick<WorkbuddyLiteC
   const cmdNorm = process.platform === "win32" ? cmd.toLowerCase() : cmd;
   const entryNorm = process.platform === "win32" ? expectedEntry.toLowerCase() : expectedEntry;
   if (!cmdNorm.includes("--serve") || !cmdNorm.includes(entryNorm)) return true;
+  if (process.platform === "win32") {
+    const killedViaTaskkill = await new Promise<boolean>((resolve) => {
+      execFile("taskkill", ["/F", "/T", "/PID", String(gw.pid)], { windowsHide: true, timeout: 5000 }, (err) => {
+        resolve(!err);
+      });
+    });
+    if (!killedViaTaskkill && pidAlive(gw.pid)) {
+      try {
+        process.kill(gw.pid, "SIGKILL");
+      } catch {
+        // already stopped
+      }
+    }
+    for (let i = 0; i < 10 && pidAlive(gw.pid); i++) await new Promise((r) => setTimeout(r, 50));
+    return !pidAlive(gw.pid);
+  }
   try {
     process.kill(gw.pid, "SIGTERM");
   } catch {
@@ -1069,16 +1098,36 @@ export function workbuddyProjectDirName(dir: string): string {
   return `${head}-${djb2Base36(base)}`;
 }
 
-async function atomicCopyFile(from: string, to: string): Promise<void> {
+export async function atomicCopyFile(
+  from: string,
+  to: string,
+  opts?: { platform?: NodeJS.Platform; renameImpl?: typeof rename },
+): Promise<boolean> {
+  const srcSt = await stat(from);
+  const dstSt = await stat(to).catch(() => null);
+  if (dstSt?.isFile() && dstSt.size === srcSt.size && dstSt.mtimeMs >= srcSt.mtimeMs - 0.5 && dstSt.mtimeMs - srcSt.mtimeMs <= 1.5) {
+    return false;
+  }
   const data = await readFile(from);
   const tmp = `${to}.memento-${process.pid}-${Date.now()}.tmp`;
   await writeFile(tmp, data);
+  const doRename = opts?.renameImpl ?? rename;
+  const platform = opts?.platform ?? process.platform;
   try {
-    await rename(tmp, to);
+    await doRename(tmp, to);
   } catch (err) {
     await unlink(tmp).catch(() => {});
-    throw err;
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
+      await writeFile(to, data);
+    } else {
+      throw err;
+    }
   }
+  // Round up to the next whole ms so destination mtime is never truncated behind sub-ms source mtime on APFS/ext4.
+  const targetMtimeSec = Math.ceil(srcSt.mtimeMs) / 1000;
+  await utimes(to, srcSt.atimeMs / 1000, targetMtimeSec).catch(() => {});
+  return true;
 }
 
 interface SqliteDbLike {
@@ -1122,18 +1171,53 @@ export async function findWorkbuddyDesktopSessionDir(sessionId: string, home = h
   return best?.dir ?? null;
 }
 
-/** Synchronous check whether `~/.workbuddy/projects` already holds `<sessionId>.jsonl` (used by watcher to avoid duplicate uploads). */
+const WORKBUDDY_DESKTOP_SESSION_CACHE_TTL_MS = 10_000;
+const desktopSessionCache = new Map<string, { at: number; mtimeMs: number; sessions: Set<string> }>();
+
+/** Clears cached `~/.workbuddy/projects` session listings (for tests and immediate post-sync invalidation). */
+export function resetWorkbuddyDesktopSessionCache(home?: string): void {
+  if (home !== undefined) desktopSessionCache.delete(home);
+  else desktopSessionCache.clear();
+}
+
+/** Synchronous check whether `~/.workbuddy/projects` already holds `<sessionId>.jsonl` (cached per projects dir mtime / 10s TTL). */
 export function hasWorkbuddyDesktopSession(sessionId: string, home = homeDir()): boolean {
   if (!/^[\w-]+$/.test(sessionId)) return false;
   const projects = join(home, ".workbuddy", "projects");
+  let mtimeMs = -1;
+  try {
+    mtimeMs = statSync(projects).mtimeMs;
+  } catch {
+    desktopSessionCache.delete(home);
+    return false;
+  }
+  const now = Date.now();
+  const cached = desktopSessionCache.get(home);
+  if (cached && cached.mtimeMs === mtimeMs && now - cached.at < WORKBUDDY_DESKTOP_SESSION_CACHE_TTL_MS) {
+    return cached.sessions.has(sessionId);
+  }
+  const sessions = new Set<string>();
   try {
     for (const name of readdirSync(projects)) {
-      if (existsSync(join(projects, name, `${sessionId}.jsonl`))) return true;
+      let entries: string[];
+      try {
+        entries = readdirSync(join(projects, name));
+      } catch {
+        continue;
+      }
+      for (const f of entries) {
+        if (f.endsWith(".jsonl")) sessions.add(f.slice(0, -".jsonl".length));
+      }
     }
   } catch {
     // no desktop projects dir
   }
-  return false;
+  if (!desktopSessionCache.has(home) && desktopSessionCache.size >= 16) {
+    const oldest = desktopSessionCache.keys().next().value;
+    if (oldest !== undefined) desktopSessionCache.delete(oldest);
+  }
+  desktopSessionCache.set(home, { at: now, mtimeMs, sessions });
+  return sessions.has(sessionId);
 }
 
 /**
@@ -1259,7 +1343,7 @@ export async function syncWorkbuddySessionToDesktop(
   const targetJsonl = join(targetDir, `${sessionId}.jsonl`);
   const targetStat = await stat(targetJsonl).catch(() => null);
   let copied = false;
-  if (!targetStat?.isFile() || targetStat.size !== source.size || source.mtime > targetStat.mtimeMs) {
+  if (!targetStat?.isFile() || targetStat.size !== source.size || source.mtime > targetStat.mtimeMs + 1) {
     await mkdir(targetDir, { recursive: true });
     const subFrom = join(source.dir, sessionId);
     if (existsSync(subFrom)) {
@@ -1269,6 +1353,7 @@ export async function syncWorkbuddySessionToDesktop(
       const from = join(source.dir, entry);
       if (existsSync(from)) await atomicCopyFile(from, join(targetDir, entry));
     }
+    desktopSessionCache.delete(home);
     copied = true;
   }
 

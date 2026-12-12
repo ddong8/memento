@@ -15,12 +15,18 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListMultipartUploadsCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
+import { and, eq, ne, or, sql, type SQL } from "drizzle-orm";
 
 import type { Settings } from "../config";
+import type { Db } from "../db/client";
+import { askConversations } from "../db/pulled/schema";
+import { normalizeUuid } from "../http";
 import { safeEqual } from "../utils/common";
 
 export const MEDIA_IMAGE_PREFIX = "/api/media/image/";
@@ -517,11 +523,81 @@ export function extractConversationMediaKeys(turns: unknown, userId?: string | n
   return [...keys];
 }
 
-export async function cleanupConversationMedia(settings: Settings, turns: unknown, userId?: string | null): Promise<number> {
+const CONTENT_ADDRESSED_IMG_RE = /^images\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{2,5}$/i;
+
+/** Extract content-addressed pasted image keys (`images/<h2>/<sha256>.<ext>`) referenced by turns. */
+export function extractContentAddressedImageKeys(turns: unknown): string[] {
+  if (!Array.isArray(turns)) return [];
+  const keys = new Set<string>();
+  const scanText = (text: string) => {
+    if (!text || !text.includes(MEDIA_IMAGE_PREFIX)) return;
+    for (const m of text.matchAll(IMAGE_LINK_RE)) {
+      const path = m[0].split("?", 1)[0]!;
+      try {
+        const k = mediaKey(path.slice(MEDIA_IMAGE_PREFIX.length));
+        if (CONTENT_ADDRESSED_IMG_RE.test(k)) keys.add(k);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  for (const t of turns) {
+    if (!t || typeof t !== "object") continue;
+    const rec = t as Record<string, unknown>;
+    if (typeof rec.content === "string") scanText(rec.content);
+    if (Array.isArray(rec.images)) {
+      for (const img of rec.images) {
+        if (typeof img === "string") scanText(img);
+      }
+    }
+  }
+  return [...keys];
+}
+
+export async function cleanupConversationMedia(
+  settings: Settings,
+  turns: unknown,
+  userId?: string | null,
+  opts?: { db?: Db; excludeConvId?: string | null },
+): Promise<number> {
   const keys = extractConversationMediaKeys(turns, userId);
-  if (!keys.length) return 0;
-  const results = await Promise.allSettled(keys.map((k) => deleteObject(settings, k)));
-  return results.filter((r) => r.status === "fulfilled" && r.value).length;
+  const contentImgKeys = opts?.db ? extractContentAddressedImageKeys(turns) : [];
+  if (!keys.length && !contentImgKeys.length) return 0;
+
+  let removed = 0;
+  if (keys.length) {
+    const results = await Promise.allSettled(keys.map((k) => deleteObject(settings, k)));
+    removed += results.filter((r) => r.status === "fulfilled" && r.value).length;
+  }
+
+  // Safely delete content-addressed pasted images only when no remaining conversation references them.
+  if (opts?.db && contentImgKeys.length) {
+    const db = opts.db;
+    const excludeId = normalizeUuid(opts.excludeConvId ?? null);
+    for (const imgKey of contentImgKeys) {
+      try {
+        const shortKey = imgKey.startsWith("images/") ? imgKey.slice("images/".length) : imgKey;
+        const fullPattern = `%${MEDIA_IMAGE_PREFIX}${imgKey}%`;
+        const shortPattern = `%${MEDIA_IMAGE_PREFIX}${shortKey}%`;
+        const refConds: SQL[] = [
+          or(sql`${askConversations.turns}::text LIKE ${fullPattern}`, sql`${askConversations.turns}::text LIKE ${shortPattern}`)!,
+        ];
+        if (excludeId) refConds.push(ne(askConversations.id, excludeId));
+        const [stillUsed] = await db
+          .select({ id: askConversations.id })
+          .from(askConversations)
+          .where(and(...refConds))
+          .limit(1);
+        if (!stillUsed && (await deleteObject(settings, imgKey))) {
+          removed += 1;
+        }
+      } catch {
+        /* best effort: never delete if reference check failed */
+      }
+    }
+  }
+
+  return removed;
 }
 
 export async function storeImageB64(settings: Settings, dataUri: string): Promise<string> {
@@ -869,7 +945,7 @@ export async function abortMultipartUpload(
     .catch(() => {});
 }
 
-/** Best-effort sweep of abandoned local multipart temp folders older than `maxAgeMs`. */
+/** Best-effort sweep of abandoned local multipart temp folders and individual stale `.multipart/sessions/*` files. */
 export async function cleanupStaleLocalMultipartDirs(settings: Settings, maxAgeMs = 4 * 3600_000): Promise<number> {
   if (!settings.storageDir) return 0;
   const root = safeResolveUnder(settings.storageDir, ".multipart");
@@ -881,6 +957,20 @@ export async function cleanupStaleLocalMultipartDirs(settings: Settings, maxAgeM
     for (const ent of entries) {
       const full = safeResolveUnder(root, ent.name);
       if (!full) continue;
+      if (ent.isDirectory() && ent.name === "sessions") {
+        // The `sessions/` directory mtime refreshes on every new upload; inspect each file inside individually.
+        const sessionFiles = await readdir(full, { withFileTypes: true }).catch(() => []);
+        for (const sf of sessionFiles) {
+          const sfPath = safeResolveUnder(full, sf.name);
+          if (!sfPath) continue;
+          const st = await stat(sfPath).catch(() => null);
+          if (st && st.mtimeMs < cutoff) {
+            await rm(sfPath, { recursive: true, force: true }).catch(() => {});
+            removed += 1;
+          }
+        }
+        continue;
+      }
       const st = await stat(full).catch(() => null);
       if (st && st.mtimeMs < cutoff) {
         await rm(full, { recursive: true, force: true }).catch(() => {});
@@ -891,4 +981,144 @@ export async function cleanupStaleLocalMultipartDirs(settings: Settings, maxAgeM
     /* ignore missing .multipart */
   }
   return removed;
+}
+
+/** Abort abandoned S3/MinIO multipart uploads older than `maxAgeMs` so uncommitted parts don't leak storage. */
+export async function abortStaleS3MultipartUploads(settings: Settings, maxAgeMs = 2 * 3600_000): Promise<number> {
+  if (settings.storageDir) return 0;
+  const client = getS3Client(settings);
+  if (!client) return 0;
+  const cutoff = Date.now() - maxAgeMs;
+  let aborted = 0;
+  let keyMarker: string | undefined;
+  let uploadIdMarker: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    let resp;
+    try {
+      resp = await client.send(
+        new ListMultipartUploadsCommand({
+          Bucket: settings.s3Bucket,
+          KeyMarker: keyMarker,
+          UploadIdMarker: uploadIdMarker,
+          MaxUploads: 200,
+        }),
+      );
+    } catch {
+      break;
+    }
+    const uploads = resp.Uploads ?? [];
+    for (const u of uploads) {
+      if (!u.Key || !u.UploadId) continue;
+      const initiatedMs = u.Initiated ? u.Initiated.getTime() : 0;
+      if (initiatedMs > 0 && initiatedMs < cutoff) {
+        try {
+          await client.send(new AbortMultipartUploadCommand({ Bucket: settings.s3Bucket, Key: u.Key, UploadId: u.UploadId }));
+          aborted += 1;
+        } catch {
+          /* ignore per-upload error */
+        }
+      }
+    }
+    if (!resp.IsTruncated || !resp.NextKeyMarker) break;
+    keyMarker = resp.NextKeyMarker;
+    uploadIdMarker = resp.NextUploadIdMarker;
+  }
+  return aborted;
+}
+
+async function listStaleLocalUploadedFiles(rootDir: string, cutoffMs: number, maxScan: number): Promise<string[]> {
+  const out: string[] = [];
+  const filesRoot = safeResolveUnder(rootDir, "files/u");
+  if (!filesRoot) return out;
+  const walk = async (dir: string, relPrefix: string): Promise<void> => {
+    if (out.length >= maxScan) return;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const ent of entries) {
+      if (out.length >= maxScan) return;
+      const full = safeResolveUnder(dir, ent.name);
+      if (!full) continue;
+      const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        await walk(full, rel);
+      } else if (ent.isFile() && !ent.name.endsWith(".ctype")) {
+        const st = await stat(full).catch(() => null);
+        if (st && st.mtimeMs < cutoffMs) {
+          out.push(`files/u/${rel}`);
+        }
+      }
+    }
+  };
+  await walk(filesRoot, "");
+  return out;
+}
+
+async function listStaleS3UploadedFiles(settings: Settings, cutoffMs: number, maxScan: number): Promise<string[]> {
+  const client = getS3Client(settings);
+  if (!client) return [];
+  const out: string[] = [];
+  let token: string | undefined;
+  for (let page = 0; page < 5 && out.length < maxScan; page++) {
+    let resp;
+    try {
+      resp = await client.send(
+        new ListObjectsV2Command({
+          Bucket: settings.s3Bucket,
+          Prefix: "files/u/",
+          MaxKeys: Math.min(200, maxScan - out.length),
+          ContinuationToken: token,
+        }),
+      );
+    } catch {
+      break;
+    }
+    for (const obj of resp.Contents ?? []) {
+      if (!obj.Key || out.length >= maxScan) continue;
+      const modMs = obj.LastModified ? obj.LastModified.getTime() : 0;
+      if (modMs > 0 && modMs < cutoffMs) {
+        out.push(obj.Key);
+      }
+    }
+    if (!resp.IsTruncated || !resp.NextContinuationToken) break;
+    token = resp.NextContinuationToken;
+  }
+  return out;
+}
+
+/**
+ * Bounded GC for abandoned uploaded chat attachments under `files/u/...` older than `maxAgeMs`.
+ * Scans at most `maxScan` stale objects per run and deletes only those unreferenced in `ask_conversations.turns`.
+ */
+export async function cleanupOrphanUploadedFiles(
+  db: Db,
+  settings: Settings,
+  maxAgeMs = 24 * 3600_000,
+  maxScan = 200,
+): Promise<{ scanned: number; deleted: number }> {
+  const cutoffMs = Date.now() - maxAgeMs;
+  const candidates = settings.storageDir
+    ? await listStaleLocalUploadedFiles(settings.storageDir, cutoffMs, maxScan)
+    : await listStaleS3UploadedFiles(settings, cutoffMs, maxScan);
+
+  let deleted = 0;
+  for (const key of candidates) {
+    try {
+      const parts = key.split("/");
+      const rawUid = parts.length >= 4 && parts[0] === "files" && parts[1] === "u" ? parts[2] : null;
+      const ownerUid = normalizeUuid(rawUid);
+      const pattern = `%${MEDIA_FILE_PREFIX}${key}%`;
+      const conds: SQL[] = [sql`${askConversations.turns}::text LIKE ${pattern}`];
+      if (ownerUid) conds.unshift(eq(askConversations.userId, ownerUid));
+      const [ref] = await db
+        .select({ id: askConversations.id })
+        .from(askConversations)
+        .where(and(...conds))
+        .limit(1);
+      if (!ref && (await deleteObject(settings, key))) {
+        deleted += 1;
+      }
+    } catch {
+      /* never delete when DB verification fails */
+    }
+  }
+  return { scanned: candidates.length, deleted };
 }

@@ -40,9 +40,9 @@ function WechatMark({ size = 18, color = "#07C160" }: { size?: number; color?: s
 
 export default function LoginScreen() {
   const t = useTheme();
-  const { token, signIn, signInWithToken, pairFromUrl, pairingBusy, pairingError, server: savedServer } = useSession();
+  const { token, signIn, signInWithToken, pairFromUrl, pairingBusy, pairingError, server: savedServer, standaloneProfile } = useSession();
   const [server, setServer] = useState(savedServer || DEFAULT_SERVER);
-  const [authTab, setAuthTab] = useState<"wechat" | "password" | "desktop">("wechat");
+  const [authTab, setAuthTab] = useState<"wechat" | "password" | "desktop">(standaloneProfile ? "desktop" : "wechat");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [pairInput, setPairInput] = useState("");
@@ -228,6 +228,9 @@ export default function LoginScreen() {
         </View>
 
         {(error || pairingError) && <Note>{error || pairingError}</Note>}
+        {standaloneProfile && !error && !pairingError && (
+          <Note>已保留「{standaloneProfile.deviceName}」的单机配对信息，登录凭据已过期，请重新扫码配对或切换账号登录</Note>
+        )}
 
         <View style={{ width: "100%", maxWidth: 400, alignSelf: "center", gap: 14 }}>
           {/* Tab Switcher */}

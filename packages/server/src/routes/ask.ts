@@ -8,6 +8,7 @@ import type { AppEnv, Deps } from "../context";
 import { withoutNul } from "../db/client";
 import { askConversations } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, queryInt } from "../http";
+import * as rateLimit from "../rate-limit";
 import { addFollowup, peekFollowups, popFollowups, removeFollowup } from "../services/ask-followups";
 import { buildMessages, classifyContinuation } from "../services/ask-prompt";
 import { retrieveDocuments } from "../services/ask-retrieval";
@@ -16,7 +17,6 @@ import {
   appendConversationTurns,
   getOrCreateConversation,
   inferConversationConfig,
-  loadConversationTurns,
   reconcileSessionDevice,
   resolveConcreteDeviceForConv,
   tailTurns,
@@ -455,9 +455,17 @@ askRoutes.get("/agent/capabilities", async (c) => {
   return c.json(await resolveAgentCapabilities(deps, user, c.req.query("tool") || "codex", c.req.query("device_id") || null, c.req.query("fresh") || null));
 });
 
+const ASK_RATE_LIMIT_MAX = 60;
+const ASK_RATE_LIMIT_WINDOW = 60;
+const AI_TAIL_TURNS_LIMIT = 40;
+
 askRoutes.post("/", async (c) => {
   const deps = c.get("deps");
   const user = await currentUser(c);
+  const redis = deps.redis();
+  const rlKey = `ask:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, ASK_RATE_LIMIT_MAX);
+  await rateLimit.hit(redis, rlKey, ASK_RATE_LIMIT_WINDOW);
   const body = await parseJsonObject(c);
   const images = Array.isArray(body.images) ? body.images.filter((x): x is string => typeof x === "string") : [];
   const attachments = normalizeTurnAttachments(body.attachments, user.id, resolveMaxAttachmentBytes(deps.settings));
@@ -575,10 +583,12 @@ askRoutes.post("/", async (c) => {
   const effCfg = inferConversationConfig(conv, sampledTail);
   const effMode = String(effCfg.execution_mode || executionMode || "ai").toLowerCase();
 
-  let loadedTurns: HistoryTurn[] | null = Array.isArray(conv.turns) ? (conv.turns as HistoryTurn[]) : null;
+  let loadedTurns: HistoryTurn[] | null = Array.isArray(conv.turns)
+    ? ((conv.turns as HistoryTurn[]).slice(-AI_TAIL_TURNS_LIMIT))
+    : null;
   const getTurns = async (): Promise<HistoryTurn[]> => {
     if (loadedTurns !== null) return loadedTurns;
-    loadedTurns = (await loadConversationTurns(deps.db, convId)) as HistoryTurn[];
+    loadedTurns = (await tailTurns(deps.db, convId, AI_TAIL_TURNS_LIMIT)) as unknown as HistoryTurn[];
     return loadedTurns;
   };
   const hasPriorTurns = async (): Promise<boolean> => {
@@ -725,6 +735,16 @@ askRoutes.post("/", async (c) => {
 
   // Mode 2: Multi-tool AI Orchestrator (default "ai" or "agent")
   const turns = await getTurns();
+  const knownTotalTurns = Math.max(prevMessageCount, conv.messageCount || 0, turns.length);
+  const windowOffset = Math.max(0, knownTotalTurns - turns.length);
+  const rawCompactState = (effCfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined) ?? null;
+  const scopedCompactState: CompactState | null =
+    rawCompactState && windowOffset > 0
+      ? {
+          ...rawCompactState,
+          covered_turns: Math.max(0, Number(rawCompactState.covered_turns ?? 0) - windowOffset),
+        }
+      : rawCompactState;
   if (effMode === "ai" || effMode === "agent" || body.use_agent !== false) {
     const factory: RunStreamFactory = async function* (runDeps, runUser, signal) {
       const started = Date.now();
@@ -746,7 +766,7 @@ askRoutes.post("/", async (c) => {
         const gen = runAgentLoop(runDeps, runUser, {
           question,
           history: turns,
-          compactState: (effCfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined) ?? null,
+          compactState: scopedCompactState,
           images,
           attachmentContext,
           model,
@@ -758,7 +778,11 @@ askRoutes.post("/", async (c) => {
           cwd: cwd || conv.cwd || (typeof effCfg.cwd === "string" ? effCfg.cwd : null),
           signal,
           onCompactUpdate: async (state) => {
-            const patchJson = JSON.stringify(withoutNul({ [CHECKPOINT_CONFIG_KEY]: state }));
+            const absState: CompactState =
+              windowOffset > 0
+                ? { ...state, covered_turns: windowOffset + Number(state.covered_turns ?? 0) }
+                : state;
+            const patchJson = JSON.stringify(withoutNul({ [CHECKPOINT_CONFIG_KEY]: absState }));
             await runDeps.db
               .update(askConversations)
               .set({

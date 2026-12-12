@@ -741,65 +741,99 @@ export async function syncConversation(
     return false;
   }
 
-  const [rows, fullConvRows] = await Promise.all([
-    db
-      .select({
-        lineNumber: conversationMessages.lineNumber,
-        role: conversationMessages.role,
-        messageType: conversationMessages.messageType,
-        content: conversationMessages.content,
-        metadata: conversationMessages.metadata,
-        timestamp: conversationMessages.timestamp,
-      })
-      .from(conversationMessages)
-      .where(eq(conversationMessages.documentId, docId))
-      .orderBy(asc(conversationMessages.lineNumber)),
-    db.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, convId)).limit(1),
-  ]);
+  // Fetch immutable source messages outside the row lock, then lock `ask_conversations` FOR UPDATE
+  // so concurrent `appendConversationTurns` writes are never overwritten.
+  const rows = await db
+    .select({
+      lineNumber: conversationMessages.lineNumber,
+      role: conversationMessages.role,
+      messageType: conversationMessages.messageType,
+      content: conversationMessages.content,
+      metadata: conversationMessages.metadata,
+      timestamp: conversationMessages.timestamp,
+    })
+    .from(conversationMessages)
+    .where(eq(conversationMessages.documentId, docId))
+    .orderBy(asc(conversationMessages.lineNumber));
 
   if (!rows.length && !nativeTitleChanged && !needsJunkTitleHeal) return false;
-  const currentTurns = Array.isArray(fullConvRows[0]?.turns) ? (fullConvRows[0]!.turns as TimelineTurn[]) : [];
-  let merged = currentTurns;
-  let changed = false;
-  if (rows.length) {
-    const incoming = messagesToTurns(rows, docToolId);
-    const mergedRaw = mergeSession(currentTurns, incoming);
-    const normalized = normalizeTimeline(mergedRaw.turns);
-    const slimmed = slimOlderTurnsForStorage(normalized.turns);
-    merged = slimmed.turns;
-    changed = mergedRaw.changed || normalized.changed || slimmed.changed;
-  }
-
+  const incoming = rows.length ? messagesToTurns(rows, docToolId) : [];
   const hash = docHash || createHash("sha1").update(String(rows.length)).digest("hex");
-  const nextCfg: Record<string, unknown> = {
-    ...cfg,
-    document_id: docId,
-    _timeline_hash: hash,
-    _timeline_fmt: TIMELINE_FMT_VERSION,
-    ...(validDocTitle ? { _synced_doc_title: docTitleClean } : {}),
-  };
-  const patch: Partial<typeof askConversations.$inferInsert> = { config: withoutNul(nextCfg) };
-  let titleUpdated = false;
 
-  if (changed) {
-    patch.turns = withoutNul(merged);
-    patch.messageCount = merged.length;
-    patch.updatedAt = new Date().toISOString();
-  }
-  if (needsJunkTitleHeal || nativeTitleChanged) {
-    patch.title = docTitleClean.slice(0, 500);
-    patch.updatedAt = new Date().toISOString();
-    titleUpdated = true;
-  }
+  const outcome = await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({
+        title: askConversations.title,
+        userId: askConversations.userId,
+        config: askConversations.config,
+        turns: askConversations.turns,
+      })
+      .from(askConversations)
+      .where(eq(askConversations.id, convId))
+      .for("update")
+      .limit(1);
+    if (!locked) return { changed: false, titleUpdated: false, title: null as string | null, userId: null as string | null };
 
-  await db.update(askConversations).set(patch).where(eq(askConversations.id, convId));
-  if ((changed || titleUpdated) && conv.userId) {
-    if (opts.redis) {
-      await cacheDeletePrefix(opts.redis, `ask_conv_list:${conv.userId}:`).catch(() => {});
+    const latestCfg = (locked.config && typeof locked.config === "object" ? locked.config : {}) as Record<string, unknown>;
+    const latestPrevSyncedTitle = typeof latestCfg._synced_doc_title === "string" ? latestCfg._synced_doc_title : null;
+    const latestNativeTitleChanged =
+      validDocTitle && latestPrevSyncedTitle !== null && latestPrevSyncedTitle !== docTitleClean && docTitleClean !== locked.title;
+    const latestNeedsJunkTitleHeal = validDocTitle && (isJunkOrUuidTitle(locked.title, sid) || locked.title === "新对话");
+    if (
+      docHash &&
+      latestCfg._timeline_hash === docHash &&
+      latestCfg._timeline_fmt === TIMELINE_FMT_VERSION &&
+      !latestNativeTitleChanged &&
+      !latestNeedsJunkTitleHeal
+    ) {
+      return { changed: false, titleUpdated: false, title: null as string | null, userId: locked.userId };
     }
-    publishEvent("ask_conversation_synced", { conversation_id: convId, ...(titleUpdated ? { title: patch.title } : {}) }, conv.userId);
+
+    const currentTurns = Array.isArray(locked.turns) ? (locked.turns as TimelineTurn[]) : [];
+    let merged = currentTurns;
+    let changed = false;
+    if (incoming.length) {
+      const mergedRaw = mergeSession(currentTurns, incoming);
+      const normalized = normalizeTimeline(mergedRaw.turns);
+      const slimmed = slimOlderTurnsForStorage(normalized.turns);
+      merged = slimmed.turns;
+      changed = mergedRaw.changed || normalized.changed || slimmed.changed;
+    }
+
+    const nextCfg: Record<string, unknown> = {
+      ...latestCfg,
+      document_id: docId,
+      _timeline_hash: hash,
+      _timeline_fmt: TIMELINE_FMT_VERSION,
+      ...(validDocTitle ? { _synced_doc_title: docTitleClean } : {}),
+    };
+    const patch: Partial<typeof askConversations.$inferInsert> = { config: withoutNul(nextCfg) };
+    let titleUpdated = false;
+    let nextTitle: string | null = null;
+
+    if (changed) {
+      patch.turns = withoutNul(merged);
+      patch.messageCount = merged.length;
+      patch.updatedAt = new Date().toISOString();
+    }
+    if (latestNeedsJunkTitleHeal || latestNativeTitleChanged) {
+      nextTitle = docTitleClean.slice(0, 500);
+      patch.title = nextTitle;
+      patch.updatedAt = new Date().toISOString();
+      titleUpdated = true;
+    }
+
+    await tx.update(askConversations).set(patch).where(eq(askConversations.id, convId));
+    return { changed, titleUpdated, title: nextTitle, userId: locked.userId };
+  });
+
+  if ((outcome.changed || outcome.titleUpdated) && outcome.userId) {
+    if (opts.redis) {
+      await cacheDeletePrefix(opts.redis, `ask_conv_list:${outcome.userId}:`).catch(() => {});
+    }
+    publishEvent("ask_conversation_synced", { conversation_id: convId, ...(outcome.titleUpdated ? { title: outcome.title } : {}) }, outcome.userId);
   }
-  return changed || titleUpdated;
+  return outcome.changed || outcome.titleUpdated;
 }
 
 /**

@@ -130,7 +130,8 @@ describe("desktop standalone-by-default startup", () => {
     expect(doSwitchBody).toContain("runWithTimeout(");
 
     const recoveryStart = mainTs.indexOf("async function switchToStandaloneFromRecovery(");
-    const recoveryBody = mainTs.slice(recoveryStart, recoveryStart + 1600);
+    const bootStart = mainTs.indexOf("async function bootEmbeddedAndLoad(", recoveryStart);
+    const recoveryBody = mainTs.slice(recoveryStart, bootStart > recoveryStart ? bootStart : recoveryStart + 2400);
     const recDetachIdx = recoveryBody.indexOf("await detachWindowForSwitch(");
     const recMutateIdx = recoveryBody.indexOf("config = { ...config, serverUrl: embeddedUrl");
     const recClearIdx = recoveryBody.indexOf("clearStorageData(");

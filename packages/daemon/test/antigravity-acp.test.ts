@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 
 import {
+  buildAgyAcpFlags,
   formatAskQuestionAnswers,
   isAsyncToolName,
   isCascadeIdle,
@@ -20,6 +21,7 @@ import {
   readAgyConversationState,
   resolveAcpModel,
   resolveAgyHome,
+  shouldSkipAgyPermissions,
 } from "../src/agy-acp-runner/helpers.js";
 import {
   antigravityDesktopStorePresent,
@@ -111,6 +113,7 @@ const availableModels = [
 ];
 
 let pendingAskId = null;
+let pendingPermPromptId = null;
 let bgTimer = null;
 let activeModel = "gemini-4-neon-high";
 
@@ -119,6 +122,17 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   if (!trimmed) return;
   const msg = JSON.parse(trimmed);
   record({ method: msg.method, params: msg.params });
+
+  if (msg.id === 9991 && msg.result && pendingPermPromptId !== null) {
+    const pid = pendingPermPromptId;
+    pendingPermPromptId = null;
+    const outcome = msg.result?.outcome;
+    record({ permOutcome: outcome });
+    const allowed = outcome?.outcome === "selected" && outcome?.optionId === "allow_once";
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: allowed ? "权限已批准，命令已执行。" : "权限被拒绝。" } });
+    send({ jsonrpc: "2.0", id: pid, result: { stopReason: "end_turn", usage: { inputTokens: 15, outputTokens: 5 } } });
+    return;
+  }
 
   if (msg.method === "initialize") {
     record({ initAppDataDir: appDataDir, argv: args });
@@ -585,6 +599,30 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
       return;
     }
 
+    // Scenario 11: Supervised permission request (only sends session/request_permission when not bypassing)
+    if (text === "权限审批测试") {
+      if (args.includes("--dangerously-skip-permissions")) {
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "已跳过权限直接执行。" } });
+        send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 4 } } });
+        return;
+      }
+      pendingPermPromptId = msg.id;
+      send({
+        jsonrpc: "2.0",
+        id: 9991,
+        method: "session/request_permission",
+        params: {
+          sessionId: CID,
+          toolCall: { toolCallId: "perm_cmd_1", kind: "execute", title: "rm -rf /tmp/demo" },
+          options: [
+            { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+            { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+          ],
+        },
+      });
+      return;
+    }
+
     send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } } });
   }
 });
@@ -1041,3 +1079,68 @@ it("JsonlTailer decodes multi-byte Chinese JSONL cleanly even when chunk boundar
   }
   expect(collected).toEqual([row1, row2]);
 });
+
+it("gates --dangerously-skip-permissions strictly to explicit bypass modes in buildAgyAcpFlags", () => {
+  for (const mode of ["full", "bypass", "bypassPermissions", "dangerously_skip", "dangerously-skip-permissions", "yolo"]) {
+    expect(shouldSkipAgyPermissions(mode), `expected bypass for ${mode}`).toBe(true);
+    expect(buildAgyAcpFlags({ permission: mode })).toEqual(["acp", "--stdio", "--dangerously-skip-permissions"]);
+  }
+  for (const mode of ["default", "supervised", "auto_edits", "auto", "plan", "", undefined]) {
+    expect(shouldSkipAgyPermissions(mode), `expected no bypass for ${String(mode)}`).toBe(false);
+    expect(buildAgyAcpFlags({ permission: mode })).toEqual(["acp", "--stdio"]);
+  }
+  expect(buildAgyAcpFlags({ permission: "supervised", appDataDir: "antigravity" })).toEqual([
+    "acp",
+    "--stdio",
+    "--app-data-dir",
+    "antigravity",
+  ]);
+  expect(buildAgyAcpFlags({ permission: "bypass", appDataDir: "antigravity" })).toEqual([
+    "acp",
+    "--stdio",
+    "--dangerously-skip-permissions",
+    "--app-data-dir",
+    "antigravity",
+  ]);
+});
+
+it.skipIf(process.platform === "win32")(
+  "omits --dangerously-skip-permissions in supervised mode so session/request_permission approval cards work end-to-end",
+  async () => {
+    const logPath = join(dir, "acp_calls.jsonl");
+    const beforeSup = readFileSync(logPath, "utf8").trim().split("\n").length;
+
+    let answeredApproval = false;
+    const supRes = await runAcpTask(
+      "acp-perm-supervised",
+      { prompt: "权限审批测试", permission_mode: "supervised" },
+      (msg, sendToClient) => {
+        if (msg.type === "agent_event" && !answeredApproval) {
+          const ev = msg.event as Record<string, unknown>;
+          if (ev.kind === "question" && ev.approval === true && ev.status === "waiting") {
+            answeredApproval = true;
+            sendToClient({ type: "task_input", task_id: "acp-perm-supervised", question_id: ev.id, input: "允许" });
+          }
+        }
+      },
+    );
+    expect(supRes.done, `${supRes.done.error}\n${supRes.done.stderr}`).toMatchObject({ status: "succeeded" });
+    expect(answeredApproval).toBe(true);
+    expect(supRes.events).toContainEqual(expect.objectContaining({ kind: "question", approval: true, status: "waiting" }));
+    expect(supRes.chunks.join("")).toContain("权限已批准，命令已执行。");
+    const supCalls = readFileSync(logPath, "utf8").trim().split("\n").slice(beforeSup).map((l) => JSON.parse(l) as Record<string, unknown>);
+    const supInit = supCalls.find((c) => Array.isArray(c.argv));
+    expect(supInit?.argv).not.toContain("--dangerously-skip-permissions");
+
+    // Full mode still passes --dangerously-skip-permissions and runs without an approval prompt
+    const beforeFull = readFileSync(logPath, "utf8").trim().split("\n").length;
+    const fullRes = await runAcpTask("acp-perm-full", { prompt: "权限审批测试", permission_mode: "full" });
+    expect(fullRes.done).toMatchObject({ status: "succeeded" });
+    expect(fullRes.chunks.join("")).toContain("已跳过权限直接执行。");
+    expect(fullRes.events.some((e) => e.kind === "question")).toBe(false);
+    const fullCalls = readFileSync(logPath, "utf8").trim().split("\n").slice(beforeFull).map((l) => JSON.parse(l) as Record<string, unknown>);
+    const fullInit = fullCalls.find((c) => Array.isArray(c.argv));
+    expect(fullInit?.argv).toContain("--dangerously-skip-permissions");
+  },
+  20_000,
+);

@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, inArray, isNull, lte, ne, or, type SQL } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
-import { currentUser, optionalUser, type UserRow } from "../auth/current-user";
+import { AUTH_USER_COLUMNS, currentUser, hydrateAuthUser, optionalUser, type UserRow } from "../auth/current-user";
 import { requestIp, type AppEnv } from "../context";
 import type { Db } from "../db/client";
 import {
@@ -22,6 +22,7 @@ import {
 } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso, pyDateFromIso } from "../pytime";
+import * as rateLimit from "../rate-limit";
 import { lookupGeoIp } from "../services/geoip";
 import { canViewDocument } from "../services/permissions";
 import { signMediaUrl, signVideoLinksInText } from "../services/storage";
@@ -327,8 +328,16 @@ shareRoutes.get("/inbox", async (c) => {
 });
 
 // ---- Public / Visitor Routes ----
+const SHARE_PUBLIC_LIMIT_MAX = 120;
+const SHARE_PUBLIC_LIMIT_WINDOW = 60;
+
 shareRoutes.get("/public/:token", async (c) => {
   const { db } = c.var.deps;
+  const redis = c.var.deps.redis();
+  const ipKey = `share_public:ip:${requestIp(c) || "unknown"}`;
+  await rateLimit.check(redis, ipKey, SHARE_PUBLIC_LIMIT_MAX);
+  await rateLimit.hit(redis, ipKey, SHARE_PUBLIC_LIMIT_WINDOW);
+
   const viewer = await optionalUser(c);
   const link = await loadActiveShare(db, c.req.param("token"), viewer);
   const [owner] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, link.ownerUserId)).limit(1);
@@ -349,10 +358,16 @@ shareRoutes.get("/public/:token", async (c) => {
 shareRoutes.get("/public/:token/data", async (c) => {
   const deps = c.var.deps;
   const { db, settings } = deps;
+  const redis = deps.redis();
+  const ipKey = `share_public:ip:${requestIp(c) || "unknown"}`;
+  await rateLimit.check(redis, ipKey, SHARE_PUBLIC_LIMIT_MAX);
+  await rateLimit.hit(redis, ipKey, SHARE_PUBLIC_LIMIT_WINDOW);
+
   const viewer = await optionalUser(c);
   const link = await loadActiveShare(db, c.req.param("token"), viewer);
-  const [owner] = await db.select().from(users).where(eq(users.id, link.ownerUserId)).limit(1);
-  if (!owner) throw new HttpError(404, "Not Found");
+  const [ownerRow] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, link.ownerUserId)).limit(1);
+  if (!ownerRow) throw new HttpError(404, "Not Found");
+  const owner = hydrateAuthUser(ownerRow);
   const asOfIso = pgToIso(link.createdAt) ?? link.createdAt;
 
   if (link.kind === "timeline") {

@@ -169,9 +169,103 @@ describe("embedded single-installer server helpers", () => {
       expect(res.counts?.user_memories).toBe(5);
       expect(res.backupPath && existsSync(res.backupPath)).toBe(true);
       expect(readFileSync(res.backupPath!).equals(fakeZip)).toBe(true);
+      // Temp staging files must always be cleaned up (only the promoted backup zip remains)
+      expect(readdirSync(backupDir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
     } finally {
       src.close();
       dst.close();
+    }
+  });
+
+  it("streams multi-chunk migrateServerData via temp file + openAsBlob and cleans up temp files on empty/failed exports", async () => {
+    // Source verification: never buffer the full ZIP via expRes.arrayBuffer() or new Blob([zipBuf])
+    const srcText = readFileSync(join(__dirname, "../src/embedded-server.ts"), "utf8");
+    expect(srcText).toContain("createWriteStream(");
+    expect(srcText).toContain("openAsBlob(");
+    expect(srcText).not.toContain("expRes.arrayBuffer()");
+    expect(srcText).not.toContain("new Blob([zipBuf]");
+
+    // 1) Multi-chunk 256 KB stream round-trip
+    const chunksOut = Array.from({ length: 16 }, (_, i) => Buffer.alloc(16 * 1024, 65 + i));
+    const expectedPayload = Buffer.concat(chunksOut);
+    let receivedMultipart = Buffer.alloc(0);
+
+    const src = createServer((req, res) => {
+      if (req.url?.startsWith("/api/data/export")) {
+        res.writeHead(200, { "content-type": "application/zip" });
+        let idx = 0;
+        const pump = () => {
+          if (idx >= chunksOut.length) {
+            res.end();
+            return;
+          }
+          res.write(chunksOut[idx++]!);
+          setImmediate(pump);
+        };
+        pump();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const dst = createServer((req, res) => {
+      if (req.url === "/api/data/import" && req.method === "POST") {
+        const parts: Buffer[] = [];
+        req.on("data", (c) => parts.push(Buffer.from(c)));
+        req.on("end", () => {
+          receivedMultipart = Buffer.concat(parts);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, counts: { conversations: 3 }, warnings: [] }));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    // 2) Empty export server to verify temp file cleanup in finally
+    const emptySrc = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/zip" });
+      res.end();
+    });
+
+    await Promise.all([
+      new Promise<void>((r) => src.listen(0, "127.0.0.1", () => r())),
+      new Promise<void>((r) => dst.listen(0, "127.0.0.1", () => r())),
+      new Promise<void>((r) => emptySrc.listen(0, "127.0.0.1", () => r())),
+    ]);
+    try {
+      const srcPort = (src.address() as AddressInfo).port;
+      const dstPort = (dst.address() as AddressInfo).port;
+      const emptyPort = (emptySrc.address() as AddressInfo).port;
+      const backupDir = mkTmp();
+
+      const res = await migrateServerData({
+        fromUrl: `http://127.0.0.1:${srcPort}`,
+        fromToken: "tok-src",
+        toUrl: `http://127.0.0.1:${dstPort}`,
+        toToken: "tok-dst",
+        backupDir,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.backupPath && readFileSync(res.backupPath).equals(expectedPayload)).toBe(true);
+      expect(receivedMultipart.includes(expectedPayload)).toBe(true);
+      expect(readdirSync(backupDir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+
+      const emptyBackupDir = mkTmp();
+      const emptyRes = await migrateServerData({
+        fromUrl: `http://127.0.0.1:${emptyPort}`,
+        fromToken: "tok-src",
+        toUrl: `http://127.0.0.1:${dstPort}`,
+        toToken: "tok-dst",
+        backupDir: emptyBackupDir,
+      });
+      expect(emptyRes.ok).toBe(false);
+      expect(emptyRes.error).toContain("空");
+      expect(readdirSync(emptyBackupDir)).toEqual([]);
+    } finally {
+      src.close();
+      dst.close();
+      emptySrc.close();
     }
   });
 
@@ -304,14 +398,20 @@ describe("embedded single-installer server helpers", () => {
     });
 
     try {
+      // Before start() is called (e.g. pure cloud mode), isActive() must be false so quit skips pg_ctl stop
+      expect(emb.isActive()).toBe(false);
+
       const res = await emb.start();
       expect(res.ok).toBe(true);
+      expect(emb.isActive()).toBe(true);
       expect(res.url).toBeTruthy();
       expect(res.url).not.toBe(`http://127.0.0.1:${busyPort}`);
 
-      // Updated port must be persisted back to .env and .pgpass.tmp must be completely removed
+      // Updated port must be persisted back to .env while MEMENTO_PREFERRED_PORT remains anchored at busyPort
       const updatedEnv = parseEnv(readFileSync(join(dataDir, ".env"), "utf8"));
       expect(updatedEnv.get("MEMENTO_PUBLIC_URL")).toBe(res.url);
+      expect(updatedEnv.get("MEMENTO_PREFERRED_PORT")).toBe(String(busyPort));
+      expect(emb.collectorToken()).toBe(updatedEnv.get("MEMENTO_COLLECTOR_TOKEN"));
       expect(existsSync(join(dataDir, ".pgpass.tmp"))).toBe(false);
 
       // Both web and api launched concurrently
@@ -325,12 +425,22 @@ describe("embedded single-installer server helpers", () => {
       await new Promise((r) => setTimeout(r, 120));
       expect(spawnedEntries.filter((s) => s.entry.endsWith("server.js")).length).toBe(2);
 
-      // Calling stop() suppresses further restarts
+      // Calling stop() suppresses further restarts and clears isActive()
       await emb.stop();
+      expect(emb.isActive()).toBe(false);
       const latestWeb = spawnedEntries.filter((s) => s.entry.endsWith("server.js")).at(-1)!;
       latestWeb.exitCb?.(1);
       await new Promise((r) => setTimeout(r, 120));
       expect(spawnedEntries.filter((s) => s.entry.endsWith("server.js")).length).toBe(2);
+
+      // Once the blocker releases the preferred port, the next start reclaims it instead of permanently drifting
+      await new Promise<void>((r) => blocker.close(() => r()));
+      const res2 = await emb.start();
+      expect(res2.ok).toBe(true);
+      expect(res2.url).toBe(`http://127.0.0.1:${busyPort}`);
+      const reclaimedEnv = parseEnv(readFileSync(join(dataDir, ".env"), "utf8"));
+      expect(reclaimedEnv.get("MEMENTO_PORT")).toBe(String(busyPort));
+      expect(reclaimedEnv.get("MEMENTO_PREFERRED_PORT")).toBe(String(busyPort));
     } finally {
       await emb.stop().catch(() => {});
       for (const s of activeServers) {

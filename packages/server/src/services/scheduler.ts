@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
 import { Cron } from "croner";
-import { and, asc, desc, eq, inArray, isNull, lt, notLike, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notLike, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix } from "../cache";
@@ -51,7 +51,12 @@ import { getDraftProfile, getPublishedProfile, profileSaturation } from "./profi
 import { CHAT_MESSAGE_SQL } from "./pulse";
 import { learnFromTasks, reviewSessions } from "./retrospective-service";
 import { autoPromoteSkills } from "./skills";
-import { uploadBytes } from "./storage";
+import {
+  abortStaleS3MultipartUploads,
+  cleanupOrphanUploadedFiles,
+  cleanupStaleLocalMultipartDirs,
+  uploadBytes,
+} from "./storage";
 import { dueNow, learnTodos, reminderText } from "./todos";
 import { tokenizeForIndex } from "./tokenize";
 import { userMachineIds } from "./visibility";
@@ -195,46 +200,70 @@ export async function runKnowledgeRetry(deps: SchedulerDeps): Promise<Record<str
   return { scanned: docs.length, retried, recovered };
 }
 
-// 8) weekly-db-backup (30 3 * * 0)
+// 8) weekly-db-backup (30 3 * * 0) — lightweight pg_stat_user_tables snapshot (zero full-table count(*) scans)
 export async function runWeeklyBackup(deps: SchedulerDeps): Promise<Record<string, unknown>> {
   const today = new Date().toISOString().slice(0, 10);
   const key = `backups/weekly/${today}.json.gz`;
-  const tables = (await deps.db.execute(sql`
-    SELECT c.relname AS name FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relkind = 'r'
-    ORDER BY c.relname
-  `)) as unknown as { name: string }[];
+  const rows = (await deps.db.execute(sql`
+    SELECT
+      relname AS name,
+      coalesce(n_live_tup, 0)::bigint AS live_rows,
+      coalesce(n_dead_tup, 0)::bigint AS dead_rows,
+      pg_total_relation_size(relid)::bigint AS total_bytes
+    FROM pg_stat_user_tables
+    WHERE schemaname = 'public'
+    ORDER BY relname
+  `)) as unknown as { name: string; live_rows: string | number; dead_rows: string | number; total_bytes: string | number }[];
+
   const counts: Record<string, number> = {};
-  for (const { name } of tables) {
-    if (!/^[a-z_][a-z0-9_]*$/.test(name)) continue;
-    const rows = (await deps.db.execute(sql.raw(`SELECT count(*)::int AS n FROM "${name}"`))) as unknown as { n: number }[];
-    counts[name] = Number(rows[0]?.n ?? 0);
+  const tableStats: Record<string, { live_rows: number; dead_rows: number; total_bytes: number }> = {};
+  for (const r of rows) {
+    if (!r.name || !/^[a-z_][a-z0-9_]*$/.test(r.name)) continue;
+    const live = Number(r.live_rows ?? 0);
+    counts[r.name] = live;
+    tableStats[r.name] = {
+      live_rows: live,
+      dead_rows: Number(r.dead_rows ?? 0),
+      total_bytes: Number(r.total_bytes ?? 0),
+    };
   }
-  const manifest = gzipSync(Buffer.from(JSON.stringify({ generated_at: new Date().toISOString(), counts }), "utf8"));
+  const snapshot = {
+    kind: "table_stats_snapshot",
+    generated_at: new Date().toISOString(),
+    counts,
+    table_stats: tableStats,
+  };
+  const manifest = gzipSync(Buffer.from(JSON.stringify(snapshot), "utf8"));
   await uploadBytes(deps.settings, key, manifest, "application/gzip");
-  return { ok: true, key, tables: Object.keys(counts).length, counts };
+  return { ok: true, kind: "table_stats_snapshot", key, tables: Object.keys(counts).length, counts };
 }
 
-// 9) title-backfill (7 * * * *)
+// 9) title-backfill (7 * * * *) — bounded recency window + batch cap to avoid hourly full-table N+1 scans
+const MAX_TITLE_BACKFILL_DOCS = 500;
+const TITLE_BACKFILL_WINDOW_MS = 7 * 86400_000;
+
 export async function runTitleBackfill(deps: SchedulerDeps): Promise<{ scanned: number; healed: number }> {
   let scanned = 0;
   let healed = 0;
-  let lastId: string | null = null;
-  const recentSince = new Date(Date.now() - 3 * 3600_000).toISOString();
+  const nowMs = Date.now();
+  const recentSince = new Date(nowMs - 3 * 3600_000).toISOString();
+  const windowSince = new Date(nowMs - TITLE_BACKFILL_WINDOW_MS).toISOString();
   const parentTitleCache = new Map<string, string | null>();
 
-  while (true) {
-    const rows = await deps.db
-      .select({ id: documents.id, title: documents.title, metadata: documents.metadata, relativePath: documents.relativePath, updatedAt: documents.updatedAt })
-      .from(documents)
-      .where(lastId ? sql`${documents.id} > ${lastId}::uuid` : sql`true`)
-      .orderBy(asc(documents.id))
-      .limit(200);
-    if (!rows.length) break;
+  const rows = await deps.db
+    .select({
+      id: documents.id,
+      title: documents.title,
+      metadata: documents.metadata,
+      relativePath: documents.relativePath,
+      updatedAt: documents.updatedAt,
+    })
+    .from(documents)
+    .where(gte(documents.syncedAt, windowSince))
+    .orderBy(desc(documents.syncedAt))
+    .limit(MAX_TITLE_BACKFILL_DOCS);
 
-    for (const r of rows) {
-      lastId = r.id;
+  for (const r of rows) {
       const recent = Boolean(r.updatedAt && r.updatedAt >= recentSince);
       const meta = r.metadata && typeof r.metadata === "object" ? { ...(r.metadata as Record<string, unknown>) } : {};
       let sid = typeof meta.session_id === "string" ? meta.session_id : null;
@@ -327,9 +356,23 @@ export async function runTitleBackfill(deps: SchedulerDeps): Promise<{ scanned: 
         await deps.db.update(documents).set({ title: cand }).where(eq(documents.id, r.id));
         healed++;
       }
-    }
   }
   return { scanned, healed };
+}
+
+// 22) storage-orphan-gc (45 3 * * *) — abort stale multipart uploads & delete unreferenced >24h uploaded attachments
+export async function runStorageOrphanGc(deps: SchedulerDeps): Promise<Record<string, unknown>> {
+  const [localMultipartCleaned, s3MultipartAborted, orphanFiles] = await Promise.all([
+    cleanupStaleLocalMultipartDirs(deps.settings, 2 * 3600_000),
+    abortStaleS3MultipartUploads(deps.settings, 2 * 3600_000),
+    cleanupOrphanUploadedFiles(deps.db, deps.settings, 24 * 3600_000, 200),
+  ]);
+  return {
+    local_multipart_cleaned: localMultipartCleaned,
+    s3_multipart_aborted: s3MultipartAborted,
+    orphan_files_scanned: orphanFiles.scanned,
+    orphan_files_deleted: orphanFiles.deleted,
+  };
 }
 
 // 10) health-check (5,35 * * * *)
@@ -731,6 +774,7 @@ export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "tsvector-backfill", cron: "25 4 * * *", leaseSeconds: 1700, run: runTsvectorBackfill },
   { name: "evaluate-retrieval", cron: "40 4 * * *", leaseSeconds: 1700, run: runEvaluateRetrieval },
   { name: "evaluate-learning", cron: "50 4 * * 1", leaseSeconds: 1700, run: runEvaluateLearning },
+  { name: "storage-orphan-gc", cron: "45 3 * * *", leaseSeconds: 900, run: runStorageOrphanGc },
 ];
 
 export class Scheduler {

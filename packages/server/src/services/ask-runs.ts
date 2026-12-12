@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
-import type { UserRow } from "../auth/current-user";
+import { AUTH_USER_COLUMNS, hydrateAuthUser, type UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
 import { deviceTasks, users } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
@@ -763,6 +763,25 @@ export class RemoteRun {
     return out;
   }
 
+  async waitDone(timeoutMs = 5000): Promise<void> {
+    if (this.done) return;
+    const deadline = Date.now() + timeoutMs;
+    const r = cluster.redis;
+    if (!r) return;
+    while (Date.now() < deadline) {
+      const raw = await r.hget(K_META + this.runId, "summary").catch(() => null);
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as RunSummary;
+        Object.assign(this.summaryData, parsed);
+        if (parsed.done) return;
+      } catch {
+        return;
+      }
+      await new Promise((res) => setTimeout(res, 100));
+    }
+  }
+
   async *stream(fromIndex = 0, signal?: AbortSignal): AsyncGenerator<string, void, void> {
     const r = cluster.redis;
     if (!r) return;
@@ -962,6 +981,40 @@ export class AskRunRegistry {
     }
   }
 
+  start(
+    deps: Deps,
+    convId: string,
+    user: UserRow,
+    question: string,
+    factory: RunStreamFactory,
+    opts: {
+      requestId: string | null | undefined;
+      executionMode?: string | null;
+      model?: string | null;
+      deviceName?: string | null;
+      title?: string | null;
+      images?: string[];
+      attachments?: ChatAttachment[];
+      resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
+    },
+  ): Promise<AskRun | RemoteRun>;
+  start(
+    deps: Deps,
+    convId: string,
+    user: UserRow,
+    question: string,
+    factory: RunStreamFactory,
+    opts?: {
+      requestId?: undefined;
+      executionMode?: string | null;
+      model?: string | null;
+      deviceName?: string | null;
+      title?: string | null;
+      images?: string[];
+      attachments?: ChatAttachment[];
+      resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
+    },
+  ): Promise<AskRun>;
   async start(
     deps: Deps,
     convId: string,
@@ -978,11 +1031,25 @@ export class AskRunRegistry {
       attachments?: ChatAttachment[];
       resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
     } = {},
-  ): Promise<AskRun> {
+  ): Promise<AskRun | RemoteRun> {
     this.bindDeps(deps);
     if (opts.requestId) {
       const existingReq = this.byReq.get(opts.requestId);
       if (existingReq && existingReq.userId === user.id) return existingReq;
+      const r = cluster.redis;
+      if (r) {
+        try {
+          const remoteRunId = await r.get(`${K_REQ}${user.id}:${opts.requestId}`);
+          if (remoteRunId) {
+            const localById = this.byId.get(remoteRunId);
+            if (localById && localById.userId === user.id) return localById;
+            const remote = await this.readRemoteMeta(remoteRunId);
+            if (remote && remote.userId === user.id) return remote;
+          }
+        } catch {
+          /* ignore redis lookup failure and fall through */
+        }
+      }
     }
     const existing = this.byConv.get(convId);
     if (existing && !existing.done) throw new RunConflict();
@@ -1347,8 +1414,9 @@ export class AskRunRegistry {
       };
       const resumer = this.resumers[h.kind];
       if (!resumer) return false;
-      const [user] = await this.depsRef.db.select().from(users).where(eq(users.id, h.user_id)).limit(1);
-      if (!user) return false;
+      const [userRow] = await this.depsRef.db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, h.user_id)).limit(1);
+      if (!userRow) return false;
+      const user = hydrateAuthUser(userRow);
 
       // Determine the current Redis stream top sequence & fallback summary so post-handover XADD IDs strictly follow
       // pre-handover frames and preserve elapsed time/progress even when adopting from an older replica build.

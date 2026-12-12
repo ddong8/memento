@@ -7,10 +7,26 @@
 // Also provides bidirectional account data migration (standalone <-> cloud/enterprise server) with local backup.
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  openAsBlob,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 
 import { parseEnv } from "./local-server";
 
@@ -266,6 +282,7 @@ export async function pickFreePort(preferred: number): Promise<number> {
 /** Generate persistent per-machine secrets and standalone server environment (0600, never leaves the machine). */
 export function buildEmbeddedEnv(opts: {
   port: number;
+  preferredPort?: number;
   pgPort: number;
   webPort?: number;
   dataDir: string;
@@ -275,6 +292,7 @@ export function buildEmbeddedEnv(opts: {
   const rand = opts.rand ?? ((n) => randomBytes(n).toString("hex"));
   const prev = opts.existing ?? new Map<string, string>();
   const pgPass = prev.get("POSTGRES_PASSWORD") || rand(24);
+  const preferredPort = opts.preferredPort ?? (Number(prev.get("MEMENTO_PREFERRED_PORT")) || opts.port);
   const entries: [string, string][] = [
     ["POSTGRES_PASSWORD", pgPass],
     ["MEMENTO_DATABASE_URL", `postgres://postgres:${pgPass}@127.0.0.1:${opts.pgPort}/postgres`],
@@ -286,6 +304,7 @@ export function buildEmbeddedEnv(opts: {
     ["MEMENTO_DATA_KEY", prev.get("MEMENTO_DATA_KEY") || rand(32)],
     ["MEMENTO_HOST", "127.0.0.1"],
     ["MEMENTO_PORT", String(opts.port)],
+    ["MEMENTO_PREFERRED_PORT", String(preferredPort)],
     ["MEMENTO_PUBLIC_URL", `http://127.0.0.1:${opts.port}`],
     [
       "MEMENTO_CORS_ALLOW_ORIGIN_REGEX",
@@ -410,6 +429,7 @@ export class EmbeddedServer {
   private starting: Promise<{ ok: boolean; url?: string; error?: string }> | null = null;
   private stopping = false;
   private ready = false;
+  private startedInSession = false;
   private webRestartTimer: NodeJS.Timeout | null = null;
   private apiRestartTimer: NodeJS.Timeout | null = null;
   private webRestartAttempts = 0;
@@ -442,6 +462,21 @@ export class EmbeddedServer {
     } catch {
       return `http://127.0.0.1:${this.port}`;
     }
+  }
+
+  /** Local collector token persisted in the embedded server `.env` (for owner token-exchange during migrations). */
+  collectorToken(): string | null {
+    try {
+      const token = parseEnv(readFileSync(this.envPath(), "utf8")).get("MEMENTO_COLLECTOR_TOKEN")?.trim();
+      return token || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** True only when the embedded stack was started or is currently running/starting in this desktop session. */
+  isActive(): boolean {
+    return this.startedInSession || this.ready || Boolean(this.starting || this.proc || this.webProc);
   }
 
   isAvailable(): boolean {
@@ -564,6 +599,12 @@ export class EmbeddedServer {
   }
 
   private async doStart(progress: (line: string) => void): Promise<{ ok: boolean; url?: string; error?: string }> {
+    const existingPre = existsSync(this.envPath()) ? parseEnv(readFileSync(this.envPath(), "utf8")) : new Map<string, string>();
+    const preferredPort = Number(existingPre.get("MEMENTO_PREFERRED_PORT")) || this.port;
+    const preferredUrl = `http://127.0.0.1:${preferredPort}`;
+    if (await this.healthy(preferredUrl)) {
+      return { ok: true, url: preferredUrl };
+    }
     if (await this.healthy()) {
       return { ok: true, url: this.url() };
     }
@@ -581,6 +622,7 @@ export class EmbeddedServer {
     }
     this.stopping = false;
     this.ready = false;
+    this.startedInSession = true;
     this.clearRestartTimers();
     this.webRestartAttempts = 0;
     this.apiRestartAttempts = 0;
@@ -596,7 +638,7 @@ export class EmbeddedServer {
     const pgLog = join(this.dataDir, "pg.log");
     const pgPassFile = join(this.dataDir, ".pgpass.tmp");
 
-    const existing = existsSync(this.envPath()) ? parseEnv(readFileSync(this.envPath(), "utf8")) : new Map<string, string>();
+    const existing = existingPre;
     const pgClusterExists = existsSync(join(this.pgDataDir, "PG_VERSION"));
     const pgAlreadyRunning = pgClusterExists && (await this.runCmd(pgCtl, ["-D", this.pgDataDir, "status"], pgEnv)).code === 0;
 
@@ -611,11 +653,28 @@ export class EmbeddedServer {
       pgPort = await pickFreePort(54329);
     }
 
-    const savedHttpPort = Number(existing.get("MEMENTO_PORT")) || 0;
-    const httpPort = savedHttpPort > 0 && (await isPortFree(savedHttpPort)) ? savedHttpPort : await pickFreePort(this.port);
+    // Always prefer reclaiming the stable preferred port (default 8770) first so a transient
+    // collision on an earlier run never causes permanent port drift for LAN/mobile pairing.
+    let httpPort: number;
+    let preferredFree = await isPortFree(preferredPort);
+    if (!preferredFree) {
+      // Brief retry in case a stale local Memento instance is still releasing the socket
+      await new Promise((r) => setTimeout(r, 150));
+      preferredFree = await isPortFree(preferredPort);
+    }
+    if (preferredFree) {
+      httpPort = preferredPort;
+    } else {
+      const savedHttpPort = Number(existing.get("MEMENTO_PORT")) || 0;
+      if (savedHttpPort > 0 && savedHttpPort !== preferredPort && (await isPortFree(savedHttpPort))) {
+        httpPort = savedHttpPort;
+      } else {
+        httpPort = await pickFreePort(preferredPort);
+      }
+    }
     const webPort = webDir ? await pickFreePort(38770) : undefined;
 
-    const envText = buildEmbeddedEnv({ port: httpPort, pgPort, webPort, dataDir: this.dataDir, existing });
+    const envText = buildEmbeddedEnv({ port: httpPort, preferredPort, pgPort, webPort, dataDir: this.dataDir, existing });
     writeFileSync(this.envPath(), envText, { mode: 0o600 });
     try {
       chmodSync(this.envPath(), 0o600);
@@ -763,6 +822,7 @@ export class EmbeddedServer {
   async stop(): Promise<{ ok: boolean; error?: string }> {
     this.stopping = true;
     this.ready = false;
+    this.startedInSession = false;
     this.clearRestartTimers();
     if (this.proc) {
       this.proc.kill();
@@ -793,6 +853,7 @@ export async function migrateServerData(opts: MigrationOptions): Promise<Migrati
   if (!fromBase || !toBase) return { ok: false, error: "缺少源或目标服务器地址" };
   if (!opts.fromToken || !opts.toToken) return { ok: false, error: "需要分别提供源服务器和目标服务器的登录凭据" };
 
+  let tmpPath: string | null = null;
   try {
     log(`正在从 ${fromBase} 导出完整账号数据…`);
     const expRes = await fetch(`${fromBase}/api/data/export?include_full=1`, {
@@ -803,21 +864,41 @@ export async function migrateServerData(opts: MigrationOptions): Promise<Migrati
       const txt = await expRes.text().catch(() => "");
       return { ok: false, error: `源服务器导出失败（HTTP ${expRes.status}）：${txt.slice(0, 200)}` };
     }
-    const zipBuf = Buffer.from(await expRes.arrayBuffer());
-    if (!zipBuf.byteLength) return { ok: false, error: "导出的备份包为空" };
+    if (!expRes.body) {
+      return { ok: false, error: "导出的备份包为空" };
+    }
 
-    // Always keep a local backup before importing, pruning old backups beyond the newest 5
+    // Stream export directly to a temporary file on disk to avoid buffering 2-3x ZIP size in RAM.
     const backupDir = opts.backupDir ?? join(homedir(), ".memento", "server-data", "backups");
     mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const stagingPath = join(backupDir, `.migrate-${stamp}-${randomBytes(4).toString("hex")}.zip.tmp`);
+    tmpPath = stagingPath;
+    await pipeline(
+      Readable.fromWeb(expRes.body as unknown as NodeWebReadableStream),
+      createWriteStream(stagingPath, { mode: 0o600 }),
+    );
+
+    const byteLength = statSync(stagingPath).size;
+    if (!byteLength) return { ok: false, error: "导出的备份包为空" };
+
+    // Atomically promote temp file to the timestamped local backup and prune older backups beyond 5.
     const backupPath = join(backupDir, `migrate-${stamp}.zip`);
-    writeFileSync(backupPath, zipBuf, { mode: 0o600 });
+    renameSync(stagingPath, backupPath);
+    tmpPath = null;
+    try {
+      chmodSync(backupPath, 0o600);
+    } catch {
+      /* windows */
+    }
     pruneOldBackups(backupDir, MAX_BACKUP_KEEP);
-    log(`已保存本地备份（${(zipBuf.byteLength / 1024 / 1024).toFixed(2)} MB）：${backupPath}`);
+    log(`已保存本地备份（${(byteLength / 1024 / 1024).toFixed(2)} MB）：${backupPath}`);
 
     log(`正在向 ${toBase} 导入数据…`);
+    // File-backed Blob streams straight from disk without loading the full archive into RAM.
+    const fileBlob = await openAsBlob(backupPath, { type: "application/zip" });
     const form = new FormData();
-    form.append("file", new Blob([zipBuf], { type: "application/zip" }), `migrate-${stamp}.zip`);
+    form.append("file", fileBlob, `migrate-${stamp}.zip`);
     const impRes = await fetch(`${toBase}/api/data/import`, {
       method: "POST",
       headers: { Authorization: `Bearer ${opts.toToken}` },
@@ -848,5 +929,13 @@ export async function migrateServerData(opts: MigrationOptions): Promise<Migrati
     };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    if (tmpPath) {
+      try {
+        rmSync(tmpPath, { force: true });
+      } catch {
+        /* ignore */
+      }
+    }
   }
 }

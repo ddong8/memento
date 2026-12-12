@@ -13,7 +13,6 @@ import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import LearnedCorrections from "@/components/persona/LearnedCorrections";
 import CompletionGuard from "@/components/persona/CompletionGuard";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
-import AvatarOnboardingModal from "@/components/persona/AvatarOnboardingModal";
 import { PERSONA_STAGE_DEFAULTS, isAvatarOnboardingDismissed, markAvatarOnboardingDismissed, shouldBackfillDefaultAvatar, shouldOfferAvatarOnboarding } from "@/lib/persona/onboarding";
 import { TARGET_META, parsePersonaSections, assembleMarkdown, lineDiff, formatTime, getRulePriority, PRIVILEGE_TIERS, SANDBOX_PRESETS, type RulePriority } from "@/lib/persona/sections";
 import { ProfileEditor } from "@/components/persona/ProfileEditor";
@@ -23,6 +22,11 @@ import type { PersonaDimension, SynapsePulse } from "@/components/persona/Digita
 
 const DigitalTwinAvatar3D = dynamic(
   () => import("@/components/persona/DigitalTwinAvatar3D"),
+  { ssr: false }
+);
+
+const AvatarOnboardingModal = dynamic(
+  () => import("@/components/persona/AvatarOnboardingModal"),
   { ssr: false }
 );
 
@@ -2128,23 +2132,25 @@ export default function PersonaPage() {
       )}
 
       {/* 首次进入引导或主动重塑形象向导弹窗 (Glass Holographic Onboarding Modal) */}
-      <AvatarOnboardingModal
-        isOpen={isAvatarModalOpen}
-        onClose={() => {
-          setIsAvatarModalOpen(false);
-          markAvatarOnboardingDismissed();
-          hasCheckedAvatarOnboardingRef.current = true;
-        }}
-        currentSettings={avatarSettings}
-        isFirstTime={isAvatarFirstTime}
-        onSaved={(newSettings) => {
-          markAvatarOnboardingDismissed();
-          hasCheckedAvatarOnboardingRef.current = true;
-          setAvatarSettings(newSettings);
-          triggerSynapse(`形象已保存 · ${newSettings.nickname}`);
-          setNotice(`数字孪生形象「${newSettings.nickname}」已同步激活！`);
-        }}
-      />
+      {isAvatarModalOpen && (
+        <AvatarOnboardingModal
+          isOpen={isAvatarModalOpen}
+          onClose={() => {
+            setIsAvatarModalOpen(false);
+            markAvatarOnboardingDismissed();
+            hasCheckedAvatarOnboardingRef.current = true;
+          }}
+          currentSettings={avatarSettings}
+          isFirstTime={isAvatarFirstTime}
+          onSaved={(newSettings) => {
+            markAvatarOnboardingDismissed();
+            hasCheckedAvatarOnboardingRef.current = true;
+            setAvatarSettings(newSettings);
+            triggerSynapse(`形象已保存 · ${newSettings.nickname}`);
+            setNotice(`数字孪生形象「${newSettings.nickname}」已同步激活！`);
+          }}
+        />
+      )}
     </div>
   </div>
 );

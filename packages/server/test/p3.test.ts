@@ -272,9 +272,9 @@ describe.skipIf(!TEST_DB)("P3 end-to-end WebSocket + routes", () => {
     // 10. Collector command queue + poll + ack
     const cmdQ = await ctx.app.request(`/api/devices/${machineId}/command?action=ping_test`, { method: "POST", headers: ownerAuth });
     const { command_id: cmdId } = (await cmdQ.json()) as { command_id: number };
-    const pollRes = await ctx.app.request("/api/devices/commands", { headers: { "x-device-id": devHash } });
+    const pollRes = await ctx.app.request("/api/devices/commands", { headers: { "x-device-id": devHash, "x-collector-token": collectorToken } });
     expect(((await pollRes.json()) as { id: number }[]).some((c) => c.id === cmdId)).toBe(true);
-    expect((await ctx.app.request(`/api/devices/commands/${cmdId}/ack`, { method: "POST", headers: { "x-device-id": devHash } })).status).toBe(200);
+    expect((await ctx.app.request(`/api/devices/commands/${cmdId}/ack`, { method: "POST", headers: { "x-device-id": devHash, "x-collector-token": collectorToken } })).status).toBe(200);
 
     ws.close();
   });

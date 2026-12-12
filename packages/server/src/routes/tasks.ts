@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
 
-import { and, desc, eq, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -45,6 +45,8 @@ export const LOST_TASK_ERROR =
 const LIST_PAYLOAD_DROP = new Set(["system_prompt_append"]);
 const LIST_PAYLOAD_CHARS = 500;
 const FINISH_ATTEMPTS = ["full", "no_events", "reason_only"] as const;
+export const DEVICE_WS_PING_INTERVAL_MS = 25_000;
+export const DEVICE_WS_IDLE_TIMEOUT_MS = 65_000;
 
 const lastWsHeartbeat = new Map<string, number>();
 
@@ -401,23 +403,32 @@ export async function authenticateDeviceWs(
   remoteExecKey: string | null,
 ): Promise<MachineRow | null> {
   if (!collectorToken || !remoteExecKey) return null;
-  const [user] = await db.select().from(users).where(eq(users.collectorToken, collectorToken)).limit(1);
+  let [user] = await db
+    .select({ id: users.id, role: users.role, status: users.status })
+    .from(users)
+    .where(eq(users.collectorToken, collectorToken))
+    .limit(1);
   if (user && user.status !== "active") return null;
   if (!user) {
     if (!settings.collectorToken || !safeEqual(collectorToken, settings.collectorToken)) return null;
+    const [owner] = await db
+      .select({ id: users.id, role: users.role, status: users.status })
+      .from(users)
+      .where(and(eq(users.role, "owner"), eq(users.status, "active")))
+      .limit(1);
+    user = owner;
   }
   const baseDevId = normalizeDeviceName(deviceId);
+  const matchCond = or(
+    eq(machines.collectorTokenHash, deviceId),
+    eq(machines.name, deviceId),
+    eq(machines.name, baseDevId),
+  )!;
+  const whereCond = user && !seesAll(user, settings) ? and(matchCond, eq(machines.userId, user.id)) : matchCond;
   const list = await db
     .select()
     .from(machines)
-    .where(
-      or(
-        eq(machines.collectorTokenHash, deviceId),
-        eq(machines.name, deviceId),
-        eq(machines.name, baseDevId),
-        like(machines.name, `${baseDevId}%`),
-      ),
-    )
+    .where(whereCond)
     .orderBy(desc(sql`coalesce(${machines.lastHeartbeat}, '1970-01-01'::timestamptz)`));
   for (const m of list) {
     if (m.remoteExecKey && safeEqual(m.remoteExecKey, remoteExecKey)) return m;
@@ -474,7 +485,13 @@ export async function handleDeviceWsConnection(
     ws.send(JSON.stringify({ type: "connected", device_id: realDeviceId, device_name: machine.name }));
   }
 
+  let lastActivityAt = Date.now();
+  ws.on("pong", () => {
+    lastActivityAt = Date.now();
+  });
+
   ws.on("message", (raw) => {
+    lastActivityAt = Date.now();
     void (async () => {
       let data: Record<string, unknown>;
       try {
@@ -582,9 +599,14 @@ export async function handleDeviceWsConnection(
   });
 
   let cleaned = false;
+  let pingTimer: NodeJS.Timeout | null = null;
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
     lastWsHeartbeat.delete(machine.id);
     if (lastWsHeartbeat.size > 2000) {
       const cutoff = performance.now() - 600_000;
@@ -597,6 +619,30 @@ export async function handleDeviceWsConnection(
       return undefined;
     }).catch(() => {});
   };
+
+  pingTimer = setInterval(() => {
+    if (cleaned) return;
+    if (ws.readyState !== WebSocket.OPEN || Date.now() - lastActivityAt > DEVICE_WS_IDLE_TIMEOUT_MS) {
+      try {
+        (ws as unknown as { terminate?: () => void }).terminate?.();
+      } catch {
+        try {
+          ws.close(4008, "ping timeout");
+        } catch {
+          /* ignore */
+        }
+      }
+      cleanup();
+      return;
+    }
+    try {
+      (ws as unknown as { ping?: () => void }).ping?.();
+    } catch {
+      /* ignore */
+    }
+  }, DEVICE_WS_PING_INTERVAL_MS);
+  pingTimer.unref?.();
+
   ws.on("close", cleanup);
   ws.on("error", cleanup);
 }

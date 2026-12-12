@@ -1143,81 +1143,98 @@ export async function recoverOrphanedTasksForConv(db: Db, convId: string): Promi
   const uncheckedIds = taskMeta.map((t) => t.id).filter((id) => !checkedSet.has(id));
   if (!uncheckedIds.length) return 0;
 
-  // Only when an unchecked task ID exists do we read full turns + candidate task payloads.
-  const [fullConvRows, tasks] = await Promise.all([
-    db.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, convId)).limit(1),
-    db.select().from(deviceTasks).where(inArray(deviceTasks.id, uncheckedIds)).orderBy(desc(deviceTasks.finishedAt)),
-  ]);
-  if (!fullConvRows[0]) return 0;
+  // Only when an unchecked task ID exists do we fetch candidate task payloads, then lock the conversation row
+  // inside a transaction (SELECT ... FOR UPDATE) so concurrent appendConversationTurns writes are never clobbered.
+  const tasks = await db.select().from(deviceTasks).where(inArray(deviceTasks.id, uncheckedIds)).orderBy(desc(deviceTasks.finishedAt));
 
-  const turns = Array.isArray(fullConvRows[0].turns) ? [...(fullConvRows[0].turns as TimelineTurn[])] : [];
-  const existingTaskIds = new Set<string>();
-  for (const t of turns) {
-    if (t.task_id) existingTaskIds.add(t.task_id);
-    if (Array.isArray(t.toolCalls)) {
-      for (const tc of t.toolCalls) {
-        const tid = (tc?.result as Record<string, unknown> | undefined)?.task_id;
-        if (typeof tid === "string" && tid) existingTaskIds.add(tid);
+  return db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ turns: askConversations.turns, config: askConversations.config })
+      .from(askConversations)
+      .where(eq(askConversations.id, convId))
+      .for("update")
+      .limit(1);
+    if (!locked) return 0;
+
+    const latestCfg = (locked.config && typeof locked.config === "object" ? locked.config : {}) as Record<string, unknown>;
+    const latestChecked = new Set(
+      Array.isArray(latestCfg._checked_task_ids) ? latestCfg._checked_task_ids.filter((x): x is string => typeof x === "string") : [],
+    );
+    const pendingTasks = tasks.filter((t) => !latestChecked.has(t.id));
+    if (!pendingTasks.length) return 0;
+
+    const turns = Array.isArray(locked.turns) ? [...(locked.turns as TimelineTurn[])] : [];
+    const existingTaskIds = new Set<string>();
+    for (const t of turns) {
+      if (t.task_id) existingTaskIds.add(t.task_id);
+      if (Array.isArray(t.toolCalls)) {
+        for (const tc of t.toolCalls) {
+          const tid = (tc?.result as Record<string, unknown> | undefined)?.task_id;
+          if (typeof tid === "string" && tid) existingTaskIds.add(tid);
+        }
       }
     }
-  }
 
-  let recovered = 0;
-  let nextSession: string | null = null;
-  for (const t of tasks.reverse()) {
-    if (existingTaskIds.has(t.id)) continue;
-    const pl = (t.payload && typeof t.payload === "object" ? t.payload : {}) as Record<string, unknown>;
-    const prompt = String(pl.user_question || pl.prompt || pl.command || "").trim();
-    const answer = extractRealAssistantContent(t.stdout, Array.isArray(t.events) ? t.events : []) || t.error || `任务状态：${t.status}`;
-    const startIso = pgToIso(t.dispatchedAt || t.createdAt) || new Date().toISOString();
-    const endIso = pgToIso(t.finishedAt) || new Date().toISOString();
-    const durMs = Math.max(0, Date.parse(endIso) - Date.parse(startIso));
-    const { toolCall, thinking } = buildToolCallFromDeviceTask(t);
-    const compactedCall = compactToolCallForStorage(toolCall);
-    if (prompt && !turns.slice(-4).some((x) => x.role === "user" && x.content.trim() === prompt)) {
-      turns.push({ role: "user", content: prompt, created_at: startIso, task_id: t.id });
+    let recovered = 0;
+    let nextSession: string | null = null;
+    for (const t of [...pendingTasks].reverse()) {
+      if (existingTaskIds.has(t.id)) continue;
+      const pl = (t.payload && typeof t.payload === "object" ? t.payload : {}) as Record<string, unknown>;
+      const prompt = String(pl.user_question || pl.prompt || pl.command || "").trim();
+      const answer = extractRealAssistantContent(t.stdout, Array.isArray(t.events) ? t.events : []) || t.error || `任务状态：${t.status}`;
+      const startIso = pgToIso(t.dispatchedAt || t.createdAt) || new Date().toISOString();
+      const endIso = pgToIso(t.finishedAt) || new Date().toISOString();
+      const durMs = Math.max(0, Date.parse(endIso) - Date.parse(startIso));
+      const { toolCall, thinking } = buildToolCallFromDeviceTask(t);
+      const compactedCall = compactToolCallForStorage(toolCall);
+      if (prompt && !turns.slice(-4).some((x) => x.role === "user" && x.content.trim() === prompt)) {
+        turns.push({ role: "user", content: prompt, created_at: startIso, task_id: t.id });
+      }
+      turns.push({
+        role: "assistant",
+        content: answer,
+        started_at: startIso,
+        created_at: endIso,
+        ...(Number.isFinite(durMs) ? { duration_ms: durMs } : {}),
+        ...(thinking ? { thinking } : {}),
+        toolCalls: [compactedCall],
+        task_id: t.id,
+        ...(t.sessionId ? { agent_session_id: t.sessionId } : {}),
+        ...(typeof pl.model === "string" && pl.model ? { model: pl.model } : {}),
+        execution_mode: typeof pl.execution_mode === "string" ? pl.execution_mode : typeof pl.binary === "string" ? pl.binary : t.action,
+      });
+      if (t.sessionId) nextSession = t.sessionId;
+      existingTaskIds.add(t.id);
+      recovered++;
     }
-    turns.push({
-      role: "assistant",
-      content: answer,
-      started_at: startIso,
-      created_at: endIso,
-      ...(Number.isFinite(durMs) ? { duration_ms: durMs } : {}),
-      ...(thinking ? { thinking } : {}),
-      toolCalls: [compactedCall],
-      task_id: t.id,
-      ...(t.sessionId ? { agent_session_id: t.sessionId } : {}),
-      ...(typeof pl.model === "string" && pl.model ? { model: pl.model } : {}),
-      execution_mode: typeof pl.execution_mode === "string" ? pl.execution_mode : typeof pl.binary === "string" ? pl.binary : t.action,
-    });
-    if (t.sessionId) nextSession = t.sessionId;
-    existingTaskIds.add(t.id);
-    recovered++;
-  }
 
-  const nextCfg: Record<string, unknown> = {
-    ...cfg,
-    _checked_task_ids: mergeCheckedTaskIds(cfg._checked_task_ids, uncheckedIds),
-  };
-  if (recovered > 0) {
-    if (nextSession) {
-      nextCfg.session_id = nextSession;
-      nextCfg.agent_session_id = nextSession;
+    const nextCfg: Record<string, unknown> = {
+      ...latestCfg,
+      _checked_task_ids: mergeCheckedTaskIds(
+        latestCfg._checked_task_ids,
+        pendingTasks.map((t) => t.id),
+      ),
+    };
+    if (recovered > 0) {
+      if (nextSession) {
+        nextCfg.session_id = nextSession;
+        nextCfg.agent_session_id = nextSession;
+      }
+      await tx
+        .update(askConversations)
+        .set({
+          turns: withoutNul(turns),
+          messageCount: turns.length,
+          config: withoutNul(nextCfg),
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(askConversations.id, convId));
+    } else {
+      // Persist checked IDs without changing updatedAt so ETag 304 stays valid and future reads skip TOAST completely.
+      await tx.update(askConversations).set({ config: withoutNul(nextCfg) }).where(eq(askConversations.id, convId));
     }
-    await db
-      .update(askConversations)
-      .set({
-        turns: withoutNul(turns),
-        messageCount: turns.length,
-        config: withoutNul(nextCfg),
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(askConversations.id, convId));
-  } else {
-    // Persist checked IDs without changing updatedAt so ETag 304 stays valid and future reads skip TOAST completely.
-    await db.update(askConversations).set({ config: withoutNul(nextCfg) }).where(eq(askConversations.id, convId));
-  }
-  return recovered;
+    return recovered;
+  });
 }
 
 export async function recoverFinishedTaskHook(db: Db, taskId: string, watched: boolean): Promise<void> {

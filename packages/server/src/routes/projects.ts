@@ -47,7 +47,7 @@ import {
   type Placement,
 } from "../services/project-placement";
 import { findMachineByIdOrHash } from "../services/user-filter";
-import { machineFilter, userMachineIds } from "../services/visibility";
+import { machineFilter, seesAll, userMachineIds } from "../services/visibility";
 
 export const projectRoutes = new Hono<AppEnv>();
 
@@ -84,31 +84,10 @@ function deviceDocScope(targetMachine: MachineRow | null, mids: string[] | null)
     if (mids === null) return undefined;
     return mids.length ? inArray(documents.machineId, mids) : sql`false`;
   }
-  const targetMid = targetMachine.id;
-  const name = (targetMachine.name || "").toLowerCase();
-  if (name.includes("mac-mini")) {
-    return or(
-      eq(documents.machineId, targetMid),
-      ilike(documents.relativePath, "%haixingdong%"),
-      sql`${documents.metadata}->>'project_path' ILIKE '%haixingdong%'`,
-    );
+  if (mids !== null && !mids.includes(targetMachine.id)) {
+    return sql`false`;
   }
-  if (name.includes("macbook")) {
-    return or(
-      eq(documents.machineId, targetMid),
-      ilike(documents.relativePath, "%donghaixing%"),
-      sql`${documents.metadata}->>'project_path' ILIKE '%donghaixing%'`,
-    );
-  }
-  if (["windows", "desktop-", "laptop-", "win-", "admin"].some((k) => name.includes(k))) {
-    return or(
-      eq(documents.machineId, targetMid),
-      sql`${documents.metadata}->>'project_path' ILIKE '%d:/%'`,
-      sql`${documents.metadata}->>'project_path' ILIKE '%c:/%'`,
-      ilike(documents.relativePath, "%users-admin%"),
-    );
-  }
-  return eq(documents.machineId, targetMid);
+  return eq(documents.machineId, targetMachine.id);
 }
 
 async function resolveCodebaseBlueprint(deps: Deps, project: typeof projects.$inferSelect, mids: string[] | null): Promise<string | null> {
@@ -364,6 +343,21 @@ projectRoutes.patch("/:project_id", async (c) => {
   const body = await parseJsonObject(c);
   const [project] = await deps.db.select().from(projects).where(eq(projects.id, pid)).limit(1);
   if (!project) throw new HttpError(404, "Not Found");
+
+  if (!seesAll(user, deps.settings)) {
+    const mids = await userMachineIds(deps.db, user, deps.settings);
+    if (!mids || !mids.length) {
+      throw new HttpError(403, "Project access denied");
+    }
+    const [ownedDoc] = await deps.db
+      .select({ id: documents.id })
+      .from(documents)
+      .where(and(eq(documents.projectId, pid), inArray(documents.machineId, mids)))
+      .limit(1);
+    if (!ownedDoc) {
+      throw new HttpError(403, "Project access denied");
+    }
+  }
 
   const patch: Partial<typeof projects.$inferInsert> = {};
   if ("source_path" in body && typeof body.source_path === "string") {
@@ -1413,6 +1407,10 @@ projectRoutes.get("/:project_id/export.md", async (c) => {
   const mf = machineFilter(mids, documents.machineId);
   if (mf) docConds.push(mf);
 
+  const MAX_EXPORT_DOCS = 300;
+  const MAX_DOC_CONTENT_CHARS = 200_000;
+  const MAX_EXPORT_TOTAL_CHARS = 1_500_000;
+
   const docs = (
     await db
       .select({
@@ -1421,12 +1419,13 @@ projectRoutes.get("/:project_id/export.md", async (c) => {
         title: documents.title,
         relativePath: documents.relativePath,
         syncedAt: documents.syncedAt,
-        content: documents.content,
+        content: sql<string | null>`CASE WHEN ${documents.category} = 'conversation' AND ${documents.aiSummary} IS NOT NULL THEN NULL ELSE left(${documents.content}, ${MAX_DOC_CONTENT_CHARS + 1}) END`,
         aiSummary: documents.aiSummary,
       })
       .from(documents)
       .where(and(...docConds))
       .orderBy(desc(documents.syncedAt))
+      .limit(MAX_EXPORT_DOCS)
   ).filter((d) => !isExportNoise(d.relativePath));
 
   const entConds: SQL[] = [or(ilike(knowledgeEntities.name, `%${project.title}%`), ilike(knowledgeEntities.name, `%${project.slug}%`))!];
@@ -1465,28 +1464,48 @@ projectRoutes.get("/:project_id/export.md", async (c) => {
   }
   const orderedCats = [...CATEGORY_ORDER.filter((x) => byCat.has(x)), ...[...byCat.keys()].filter((x) => !CATEGORY_ORDER.includes(x)).sort()];
 
+  let totalChars = lines.reduce((acc, l) => acc + l.length + 1, 0);
+  let budgetExhausted = false;
   for (const cat of orderedCats) {
+    if (budgetExhausted) break;
     if (cat === "conversation" && !includeConversations) continue;
     const bucket = byCat.get(cat) ?? [];
     if (!bucket.length) continue;
     const zh = CATEGORY_HEADERS_ZH[cat] ?? cat;
-    lines.push(`## ${cat.charAt(0).toUpperCase() + cat.slice(1)} / ${zh}  (${bucket.length})`, "");
+    const catHeader = `## ${cat.charAt(0).toUpperCase() + cat.slice(1)} / ${zh}  (${bucket.length})`;
+    lines.push(catHeader, "");
+    totalChars += catHeader.length + 2;
     for (const d of bucket) {
+      if (totalChars >= MAX_EXPORT_TOTAL_CHARS) {
+        lines.push("*(export character budget reached; call memory_open() for remaining documents)*", "", "---", "");
+        budgetExhausted = true;
+        break;
+      }
       const docTitle = d.title || d.relativePath.split("/").pop() || d.category;
       const stamp = d.syncedAt ? String(d.syncedAt).slice(0, 10) : "";
-      lines.push(`### ${docTitle}`, `*${d.relativePath}*  ·  *${stamp}*`, "");
+      const headLine = `### ${docTitle}`;
+      const metaLine = `*${d.relativePath}*  ·  *${stamp}*`;
+      lines.push(headLine, metaLine, "");
+      totalChars += headLine.length + metaLine.length + 3;
+      const remaining = Math.max(1024, MAX_EXPORT_TOTAL_CHARS - totalChars);
       if (cat === "conversation" && d.aiSummary) {
-        lines.push(d.aiSummary);
+        const body = d.aiSummary.length <= remaining ? d.aiSummary : `${d.aiSummary.slice(0, remaining)}\n\n…(truncated)`;
+        lines.push(body);
+        totalChars += body.length + 1;
       } else if (d.content) {
+        const limit = Math.min(MAX_DOC_CONTENT_CHARS, remaining);
         const blob =
-          d.content.length < 200_000
+          d.content.length <= limit
             ? d.content
-            : `${d.content.slice(0, 200_000)}\n\n…(truncated; call memory_open() for full text)`;
+            : `${d.content.slice(0, limit)}\n\n…(truncated; call memory_open() for full text)`;
         lines.push(blob);
+        totalChars += blob.length + 1;
       } else {
         lines.push("*(empty)*");
+        totalChars += 10;
       }
       lines.push("", "---", "");
+      totalChars += 6;
     }
   }
 

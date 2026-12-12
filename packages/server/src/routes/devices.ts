@@ -9,7 +9,7 @@ import { and, desc, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle
 import { Hono, type Context } from "hono";
 
 import { record as recordAudit } from "../audit";
-import { currentUser, currentUserFlexible, optionalUser, type UserRow } from "../auth/current-user";
+import { AUTH_USER_COLUMNS, currentUser, currentUserFlexible, hydrateAuthUser, optionalUser, verifyCollectorToken, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
 import type { Settings } from "../config";
 import { auditRequest, type AppEnv, type Deps } from "../context";
@@ -32,7 +32,7 @@ import {
 import { HttpError, parseJsonObject, pathUuid, queryOptionalInt, queryRequiredString, requiredHeader } from "../http";
 import { pgToIso } from "../pytime";
 import { loadChatImage, storageKey as chatImageStorageKey } from "../services/chat-images";
-import { chatAttachmentRefKey, loadChatAttachment } from "../services/chat-attachments";
+import { chatAttachmentRefKey, headChatAttachment } from "../services/chat-attachments";
 import { cluster, PREFIX } from "../services/cluster";
 import { ackCommand as redisAckCmd, pendingCommands as redisPendingCmds, pushCommand as redisPushCmd, type DeviceCommand } from "../services/device-commands";
 import {
@@ -48,7 +48,7 @@ import {
 import type { MachineRow } from "../services/device-merge";
 import { deviceHasFeature, getCachedDeviceCapabilities } from "../services/device-reports";
 import { isHeartbeatOnline, notifyDeviceStatusChange, shouldWriteHeartbeat } from "../services/device-service";
-import { shareFileSignatureOk } from "../services/storage";
+import { readFileRange, shareFileSignatureOk } from "../services/storage";
 import { findMachineByIdOrHash, normalizeDeviceName } from "../services/user-filter";
 import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
@@ -849,10 +849,14 @@ deviceRoutes.get("", async (c) => {
 
 // 2. Collector command polling (must come before /:device_db_id)
 deviceRoutes.get("/commands", async (c) => {
+  const collectorUser = await verifyCollectorToken(c);
   const xDeviceId = requiredHeader(c, "x-device-id");
   const xVersion = c.req.header("x-collector-version") ?? "";
   const [machine] = await c.var.deps.db.select().from(machines).where(eq(machines.collectorTokenHash, xDeviceId)).limit(1);
   if (machine) {
+    if (machine.userId && machine.userId !== collectorUser.id && !seesAll(collectorUser, c.var.deps.settings)) {
+      throw new HttpError(403, "Device access denied");
+    }
     const nowMs = Date.now();
     const wasOffline = !machine.isArchived && !isHeartbeatOnline(machine.lastHeartbeat, nowMs) && !wsManager.hasDevice(xDeviceId);
     const patch: Partial<typeof machines.$inferInsert> = {};
@@ -869,7 +873,16 @@ deviceRoutes.get("/commands", async (c) => {
 });
 
 deviceRoutes.post("/commands/:cmd_id/ack", async (c) => {
+  const collectorUser = await verifyCollectorToken(c);
   const xDeviceId = requiredHeader(c, "x-device-id");
+  const [machine] = await c.var.deps.db
+    .select({ id: machines.id, userId: machines.userId })
+    .from(machines)
+    .where(eq(machines.collectorTokenHash, xDeviceId))
+    .limit(1);
+  if (machine && machine.userId && machine.userId !== collectorUser.id && !seesAll(collectorUser, c.var.deps.settings)) {
+    throw new HttpError(403, "Device access denied");
+  }
   const cmdId = Number(c.req.param("cmd_id"));
   if (!Number.isInteger(cmdId)) {
     throw new HttpError(422, [{ type: "int_parsing", loc: ["path", "cmd_id"], msg: "Invalid integer", input: c.req.param("cmd_id") }]);
@@ -1022,7 +1035,7 @@ deviceRoutes.get("/:device_id/files/locate", async (c) => {
     (await serverFile(cleanPath)) ||
     lookupKnownCache(userScope, devScope, cleanPath) !== null ||
     (chatImageStorageKey(user.id, cleanPath) && (await loadChatImage(c.var.deps.settings, user.id, cleanPath))) ||
-    (chatAttachmentRefKey(user.id, cleanPath) && (await loadChatAttachment(c.var.deps.settings, user.id, cleanPath)))
+    (chatAttachmentRefKey(user.id, cleanPath) && (await headChatAttachment(c.var.deps.settings, user.id, cleanPath)))
   ) {
     return c.json({ local: true });
   }
@@ -1112,9 +1125,9 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
         if (deviceId === "auto" || !shareFileSignatureOk(settings.secretKey, effectiveToken, deviceId, rawCleanPath, fileExp, fileSig)) {
           throw new HttpError(403, "Share file link expired or not signed");
         }
-        const [owner] = await db.select().from(users).where(eq(users.id, stLink.ownerUserId)).limit(1);
+        const [owner] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, stLink.ownerUserId)).limit(1);
         if (!owner || owner.status !== "active") throw new HttpError(403, "Share owner inactive");
-        user = owner;
+        user = hydrateAuthUser(owner);
         isShareAccess = true;
       }
     }
@@ -1148,9 +1161,9 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
     });
   }
 
-  const keptAtt = await loadChatAttachment(settings, user.id, rawCleanPath);
+  const keptAtt = await headChatAttachment(settings, user.id, rawCleanPath);
   if (keptAtt) {
-    const data = keptAtt.data;
+    const totalAttSize = keptAtt.size;
     const rangeHdr = c.req.header("range");
     const baseHeaders: Record<string, string> = {
       "Content-Type": keptAtt.contentType,
@@ -1159,29 +1172,49 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "sandbox",
     };
-    const rangeMatch = rangeHdr && /^bytes=(\d*)-(\d*)$/i.exec(rangeHdr.trim());
-    if (rangeMatch && data.length > 0) {
-      const start = rangeMatch[1] ? Number(rangeMatch[1]) : Math.max(0, data.length - Number(rangeMatch[2] || 0));
-      const end = rangeMatch[2] ? Math.min(data.length - 1, Number(rangeMatch[2])) : data.length - 1;
-      if (start >= 0 && start <= end && start < data.length) {
-        const slice = data.subarray(start, end + 1);
-        return new Response(c.req.method === "HEAD" ? null : new Uint8Array(slice), {
-          status: 206,
-          headers: {
-            ...baseHeaders,
-            "Content-Range": `bytes ${start}-${end}/${data.length}`,
-            "Content-Length": String(slice.length),
-          },
-        });
-      }
+    const [start, end, statusCode] = parseByteRange(rangeHdr, totalAttSize);
+    const contentLen = end - start + 1;
+    const headers: Record<string, string> = {
+      ...baseHeaders,
+      "Content-Length": String(contentLen),
+      ...(statusCode === 206 ? { "Content-Range": `bytes ${start}-${end}/${totalAttSize}` } : {}),
+    };
+    if (c.req.method === "HEAD") {
+      return new Response(null, { status: statusCode, headers });
     }
-    return new Response(c.req.method === "HEAD" ? null : new Uint8Array(data), {
-      status: 200,
-      headers: {
-        ...baseHeaders,
-        "Content-Length": String(data.length),
+    const ATT_CHUNK_BYTES = 512 * 1024;
+    let pos = start;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (cancelled || pos > end) {
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+          return;
+        }
+        try {
+          const chunkEnd = Math.min(end, pos + ATT_CHUNK_BYTES - 1);
+          const chunk = await readFileRange(settings, keptAtt.key, pos, chunkEnd);
+          if (cancelled) return;
+          if (!chunk || !chunk.length) {
+            controller.close();
+            return;
+          }
+          pos += chunk.length;
+          controller.enqueue(new Uint8Array(chunk));
+          if (pos > end) controller.close();
+        } catch (err) {
+          if (!cancelled) controller.error(err);
+        }
+      },
+      cancel() {
+        cancelled = true;
       },
     });
+    return new Response(body, { status: statusCode, headers });
   }
 
   const userScope = userCacheScope(user);

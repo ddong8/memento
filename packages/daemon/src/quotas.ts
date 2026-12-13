@@ -662,6 +662,8 @@ async function writeAgyCliDiskCache(home: string, usage: AgyQuotaSummaryRaw | un
   }
 }
 
+const agyBgRefreshInFlight = new Map<string, Promise<void>>();
+
 function hasAntigravityHomeData(home: string): boolean {
   return existsSync(join(home, ".gemini", "antigravity-cli")) || existsSync(join(home, ".gemini", "antigravity"));
 }
@@ -725,15 +727,19 @@ export async function probeAntigravityCliQuota(
       usageCapturedAt = memUsage?.at ?? disk?.updated_at ?? 0;
       modelList = memModels ?? disk?.models;
       const ageMs = memUsage ? Date.now() - memUsage.at : disk ? Date.now() - disk.updated_at : Infinity;
-      if (!usage || ageMs >= 60_000) {
-        void Promise.all([readUsage(home, false), readModels(home, false)])
+      if ((!usage || ageMs >= 60_000) && !agyBgRefreshInFlight.has(home)) {
+        const bgTask = Promise.all([readUsage(home, false), readModels(home, false)])
           .then(async ([freshUsage, freshModels]) => {
             if (!freshUsage) return;
             await writeAgyCliDiskCache(home, freshUsage, freshModels);
             cachedQuotasReport = null;
             options?.onRefreshed?.();
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            if (agyBgRefreshInFlight.get(home) === bgTask) agyBgRefreshInFlight.delete(home);
+          });
+        agyBgRefreshInFlight.set(home, bgTask);
       }
       if (!usage) return undefined;
     } else {

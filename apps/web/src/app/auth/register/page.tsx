@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
@@ -36,11 +35,17 @@ export default function RegisterPage() {
   const [autoLoggedIn, setAutoLoggedIn] = useState(false);
   const [currentServer, setCurrentServer] = useState<string>("");
   const [mode, setMode] = useState<{ mode: "open" | "invite_only" | "closed"; has_any_user: boolean; github_enabled?: boolean; sso_enabled?: boolean; sso_name?: string; password_login?: boolean } | null>(null);
-  const { register, login } = useAuth();
+  const { register, login, token, loading } = useAuth();
   const { t } = useI18n();
-  const router = useRouter();
   const isStandaloneLocal = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(currentServer);
   const isFreshStandalone = isStandaloneLocal && mode !== null && !mode.has_any_user;
+
+  // Already signed in (and not currently viewing the newly-created collector token card): head straight into /ask
+  useEffect(() => {
+    if (!loading && token && !registered) {
+      window.location.replace("/ask");
+    }
+  }, [loading, token, registered]);
 
   useEffect(() => {
     api.getRegistrationMode().then(setMode).catch(() => {});
@@ -143,7 +148,7 @@ export default function RegisterPage() {
                     size="lg"
                     style={{ width: "100%", justifyContent: "center" }}
                     iconRight="arrow_right"
-                    onClick={() => router.replace("/ask")}
+                    onClick={() => window.location.replace("/ask")}
                   >
                     进入 Memento 工作台
                   </Btn>

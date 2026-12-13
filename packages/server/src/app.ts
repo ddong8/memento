@@ -86,6 +86,10 @@ const HOP_BY_HOP = new Set([
   "upgrade",
 ]);
 
+/** Reusable keep-alive agents for single-port standalone mode so proxying to local Next.js avoids per-asset TCP setup. */
+const webHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 });
+const webHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 });
+
 function isServerOwnedPath(path: string): boolean {
   return (
     path === "/health" ||
@@ -119,11 +123,12 @@ function proxyToWebUpstream(req: Request, upstreamBase: string): Promise<Respons
   return (hasBody ? req.arrayBuffer().then((ab) => Buffer.from(ab)) : Promise.resolve(null)).then(
     (bodyBuf) =>
       new Promise<Response>((resolve) => {
-        const mod = target.protocol === "https:" ? https : http;
+        const isHttps = target.protocol === "https:";
+        const mod = isHttps ? https : http;
         if (bodyBuf) headers["content-length"] = String(bodyBuf.byteLength);
         const upReq = mod.request(
           target,
-          { method: req.method, headers, timeout: 60_000 },
+          { method: req.method, headers, timeout: 60_000, agent: isHttps ? webHttpsAgent : webHttpAgent },
           (upRes) => {
             const outHeaders = new Headers();
             for (const [k, v] of Object.entries(upRes.headers)) {

@@ -76,6 +76,7 @@ export function useRouteShown(listener: () => void): void {
  */
 function getRouteKeepAliveKey(pathname: string | null): string | null {
   if (!pathname) return null;
+  if (pathname === "/auth" || pathname.startsWith("/auth/")) return null;
   // AI 执事 (Ask Butler) - covers /ask and /ask?id=...
   if (pathname === "/ask" || (pathname.startsWith("/ask/") && !pathname.startsWith("/ask/tools"))) {
     return "/ask";

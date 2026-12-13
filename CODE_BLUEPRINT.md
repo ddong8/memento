@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fbc1c506` · Updated: `2026-12-12`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `034973d2` · Updated: `2026-12-13`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 303 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 305 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `0bff685c` (2026-12-13): fix(daemon): 等待异步 agent_quotas 上报以消除 model-limits 单测竞态
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-LINT-EVERYWHERE`, `T-CONVERSATION`, `R-APP-NAME`, `R-TURN-SLIM`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`
+- 最近改动 (Latest): `034973d2` (2026-12-13): chore(mobile): 递增 iOS TestFlight 构建号至 27（v1.0.201）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-LINT-EVERYWHERE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L720-L737 |
 | 9. Recent Architectural Evolutions | L739-L746 |
 | 10. Key Environment Variables & Configuration | L748-L760 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L770 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L769 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -695,8 +695,8 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 96 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 96 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 97 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 97 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 80 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 13 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 8 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts`, `session.test.ts` |
@@ -706,9 +706,9 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (15 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (11 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (14 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (10 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (9 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (9 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (8 commits)
@@ -738,12 +738,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `034973d2` (2026-12-13): chore(mobile): 递增 iOS TestFlight 构建号至 27（v1.0.201）
 - `0bff685c` (2026-12-13): fix(daemon): 等待异步 agent_quotas 上报以消除 model-limits 单测竞态
 - `b2a105e7` (2026-12-13): fix(daemon): 修复 worktree-gc 单测在 Windows NTFS 时钟粒度下的偶发抖动
 - `aa2f4045` (2026-12-13): fix(desktop): 按目标平台分隔符拼接 Docker 插件目录以修复 Windows 单测
 - `632fdf41` (2026-12-13): fix(ci,daemon): 修复 Windows 单测路径/换行/编码兼容并收口纯 POSIX 用例过滤
 - `e77adb55` (2026-12-13): feat(server,db): 对话轮次拆出独立表 ask_conversation_turns 零停机迁移并发布 v1.0.201
-- `7ad803a2` (2026-12-13): perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化
 
 ## 10. Key Environment Variables & Configuration
 
@@ -767,7 +767,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `632fdf41` fix(ci,daemon): 修复 Windows 单测路径/换行/编码兼容并收口纯 POSIX 用例过滤 → `F-BLUEPRINT`, `R-LINT-EVERYWHERE`
-- `e77adb55` feat(server,db): 对话轮次拆出独立表 ask_conversation_turns 零停机迁移并发布 v1.0.201 → `T-CONVERSATION`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `S-CONV-LIST`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

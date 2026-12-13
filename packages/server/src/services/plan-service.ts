@@ -25,6 +25,7 @@ import { wsManager } from "./ws-manager";
 export type AgentPlanRow = typeof agentPlans.$inferSelect;
 
 const TICK_MS = 5000;
+const IDLE_TICK_MAX_MS = 60_000;
 const MAX_STEPS = Number(process.env.MEMENTO_PLAN_MAX_STEPS || "8") || 8;
 const MAX_ATTEMPTS = Number(process.env.MEMENTO_PLAN_MAX_ATTEMPTS || "3") || 3;
 const DEFAULT_PARALLEL = Number(process.env.MEMENTO_PLAN_PARALLEL || "4") || 4;
@@ -1365,7 +1366,47 @@ export async function advancePlan(deps: Deps, planId: string, given?: { snapshot
   }
 }
 
-export async function tickPlans(deps: Deps): Promise<void> {
+let runnerDeps: Deps | null = null;
+let idleTicks = 0;
+
+/** Wake the plan runner immediately when a plan is created/started/retried so idle backoff adds zero latency. */
+export function wakePlanRunner(): void {
+  if (!runnerActive || !runnerDeps) return;
+  idleTicks = 0;
+  if (runnerTimer) {
+    clearTimeout(runnerTimer);
+    runnerTimer = null;
+  }
+  scheduleNextPlanTick(runnerDeps, 0);
+}
+
+function scheduleNextPlanTick(deps: Deps, delayMs: number): void {
+  if (!runnerActive) return;
+  runnerTimer = setTimeout(async () => {
+    runnerTimer = null;
+    let hadOpen = false;
+    try {
+      if (await cluster.holdLease("plans", 60)) {
+        hadOpen = await tickPlans(deps);
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      if (runnerActive) {
+        if (hadOpen) {
+          idleTicks = 0;
+        } else {
+          idleTicks = Math.min(idleTicks + 1, 6);
+        }
+        const nextDelay = hadOpen ? TICK_MS : Math.min(IDLE_TICK_MAX_MS, TICK_MS * 2 ** Math.min(idleTicks, 4));
+        scheduleNextPlanTick(deps, nextDelay);
+      }
+    }
+  }, delayMs);
+  runnerTimer.unref?.();
+}
+
+export async function tickPlans(deps: Deps): Promise<boolean> {
   const rows = await deps.db
     .select({ id: agentPlans.id, status: agentPlans.status })
     .from(agentPlans)
@@ -1383,31 +1424,21 @@ export async function tickPlans(deps: Deps): Promise<void> {
       /* isolate plan error */
     }
   }
+  return rows.length > 0;
 }
 
 export function startPlanRunner(deps: Deps): void {
   if (runnerActive || !deps.settings.enableScheduler) return;
   runnerActive = true;
-  const loop = () => {
-    if (!runnerActive) return;
-    runnerTimer = setTimeout(async () => {
-      try {
-        if (await cluster.holdLease("plans", 60)) {
-          await tickPlans(deps);
-        }
-      } catch {
-        /* ignore */
-      } finally {
-        loop();
-      }
-    }, TICK_MS);
-    runnerTimer.unref?.();
-  };
-  loop();
+  runnerDeps = deps;
+  idleTicks = 0;
+  scheduleNextPlanTick(deps, TICK_MS);
 }
 
 export async function stopPlanRunner(): Promise<void> {
   runnerActive = false;
+  runnerDeps = null;
+  idleTicks = 0;
   if (runnerTimer) {
     clearTimeout(runnerTimer);
     runnerTimer = null;
@@ -1450,6 +1481,7 @@ export async function createPlan(
       }),
     )
     .returning();
+  wakePlanRunner();
   return plan!;
 }
 
@@ -1499,7 +1531,7 @@ export async function cancelStep(db: Db, planId: string, sid: string): Promise<A
 }
 
 export async function retryStep(db: Db, planId: string, sid: string): Promise<AgentPlanRow | null> {
-  return mutatePlan(db, planId, (p, st) => {
+  const res = await mutatePlan(db, planId, (p, st) => {
     const x = st.find((i) => i.id === sid);
     if (!x || !["failed", "cancelled", "skipped"].includes(x.status)) return false;
     const again = new Set<string>([sid]);
@@ -1533,18 +1565,24 @@ export async function retryStep(db: Db, planId: string, sid: string): Promise<Ag
     }
     return {};
   });
+  if (res) wakePlanRunner();
+  return res;
 }
 
 export async function startPlan(db: Db, planId: string): Promise<AgentPlanRow | null> {
-  return mutatePlan(db, planId, (p) => (p.status === "ready" ? { status: "running", startedAt: nowIso() } : false));
+  const res = await mutatePlan(db, planId, (p) => (p.status === "ready" ? { status: "running", startedAt: nowIso() } : false));
+  if (res) wakePlanRunner();
+  return res;
 }
 
 export async function replan(db: Db, planId: string): Promise<AgentPlanRow | null> {
-  return mutatePlan(db, planId, (p, st) => {
+  const res = await mutatePlan(db, planId, (p, st) => {
     if (!["ready", "failed", "cancelled"].includes(p.status)) return false;
     st.splice(0, st.length);
     return { status: "planning", planNote: null, summary: null, error: null, finishedAt: null };
   });
+  if (res) wakePlanRunner();
+  return res;
 }
 
 export async function editSteps(deps: Deps, user: UserRow, planId: string, raw: unknown[]): Promise<AgentPlanRow | null> {

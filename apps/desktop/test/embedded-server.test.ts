@@ -37,6 +37,7 @@ describe("embedded single-installer server helpers", () => {
     const text = buildEmbeddedEnv({ port: 8770, pgPort: 54329, webPort: 38770, dataDir: dir, rand: (n) => "a".repeat(n * 2) });
     const env = parseEnv(text);
     expect(env.get("MEMENTO_REDIS_URL")).toBe("none");
+    expect(env.get("MEMENTO_EMBEDDING_SERVER_URL")).toBe("none");
     expect(env.get("MEMENTO_ENABLE_SCHEDULER")).toBe("true");
     expect(env.get("MEMENTO_HOST")).toBe("127.0.0.1");
     expect(env.get("MEMENTO_PORT")).toBe("8770");
@@ -46,11 +47,14 @@ describe("embedded single-installer server helpers", () => {
     expect(env.get("MEMENTO_SECRET_KEY")?.length).toBe(64);
     expect(env.get("MEMENTO_DATA_KEY")?.length).toBe(64);
 
-    // Preserves existing secrets on restart
-    const text2 = buildEmbeddedEnv({ port: 8770, pgPort: 54329, webPort: 38770, dataDir: dir, existing: env, rand: (n) => "b".repeat(n * 2) });
+    // Preserves existing secrets and custom embedding URL on restart
+    const withCustomEmbed = new Map(env);
+    withCustomEmbed.set("MEMENTO_EMBEDDING_SERVER_URL", "http://127.0.0.1:18002");
+    const text2 = buildEmbeddedEnv({ port: 8770, pgPort: 54329, webPort: 38770, dataDir: dir, existing: withCustomEmbed, rand: (n) => "b".repeat(n * 2) });
     const env2 = parseEnv(text2);
     expect(env2.get("MEMENTO_SECRET_KEY")).toBe(env.get("MEMENTO_SECRET_KEY"));
     expect(env2.get("POSTGRES_PASSWORD")).toBe(env.get("POSTGRES_PASSWORD"));
+    expect(env2.get("MEMENTO_EMBEDDING_SERVER_URL")).toBe("http://127.0.0.1:18002");
   });
 
   it("locates embedded postgres native tree, web standalone dir, and prebuilt pgvector files", () => {

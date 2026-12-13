@@ -189,18 +189,26 @@ export async function embedTexts(settings: Settings, texts: string[], timeoutSec
   return results.flat();
 }
 
+export function isEmbeddingConfigured(settings: Settings): boolean {
+  if (settings.embeddingProvider === "openai") {
+    return Boolean(settings.embeddingApiUrl);
+  }
+  return Boolean(settings.embeddingServerUrl);
+}
+
 export async function callEmbeddingServer(
   settings: Settings,
   redis: Redis | null,
   texts: string[],
   timeoutSec = 120,
 ): Promise<number[][] | null> {
+  if (!isEmbeddingConfigured(settings)) return null;
   const isSingleQuery = texts.length === 1 && texts[0]!.length <= 500;
   if (isSingleQuery) {
     const cached = await cachedQueryVector(redis, settings, texts[0]!);
     if (cached) return [cached];
   }
-  if (serverAvailable === false && Date.now() / 1000 - lastCheckTime < 60 && !process.env.VITEST) {
+  if (serverAvailable === false && Date.now() / 1000 - lastCheckTime < 120 && !process.env.VITEST) {
     return null;
   }
   try {
@@ -400,8 +408,12 @@ export async function embedDocument(
 }
 
 export async function embedPendingDocuments(db: Db, settings: Settings, budgetSeconds = 50): Promise<Record<string, unknown>> {
-  const deadline = performance.now() + budgetSeconds * 1000;
   const stats: Record<string, unknown> = { embedded: 0, skipped: 0, partial: 0, failed: 0, chunks: 0 };
+  if (!isEmbeddingConfigured(settings)) return { ...stats, unconfigured: true };
+  if (serverAvailable === false && Date.now() / 1000 - lastCheckTime < 120 && !process.env.VITEST) {
+    return { ...stats, cooldown: true };
+  }
+  const deadline = performance.now() + budgetSeconds * 1000;
   const lock = await cluster.mutex("embedding:sweep-pending", Math.max(60, budgetSeconds + 15));
   if (!lock) return { ...stats, busy: true };
   try {
@@ -463,6 +475,8 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
           const m = /HTTP (\d{3})/.exec(msg);
           const status = m ? Number(m[1]) : 0;
           if (!(status >= 400 && status < 500)) {
+            lastCheckTime = Date.now() / 1000;
+            serverAvailable = false;
             return { ...stats, provider_error: msg.slice(0, 200) };
           }
         }

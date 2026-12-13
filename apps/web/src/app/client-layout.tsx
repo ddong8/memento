@@ -135,6 +135,20 @@ function AppShellInner({
   );
 }
 
+/**
+ * Determines whether the authenticated app shell (Sidebar + Header + RouteKeepAlive) should render.
+ * Public landing ("/"), public shares ("/s/*"), and all auth pages ("/auth/*") MUST stay on the
+ * plain layout so logging in / registering never mounts the sidebar around the auth form or resets
+ * auth-page state before navigating to /ask.
+ */
+export function isAuthedAppLayout(pathname: string | null, loading: boolean, token: string | null): boolean {
+  const path = pathname || "";
+  const isLanding = path === "/";
+  const isSharePage = path.startsWith("/s/") || path === "/s";
+  const isAuthPage = path === "/auth" || path.startsWith("/auth/");
+  return !(isLanding || isSharePage || isAuthPage || loading || !token);
+}
+
 /** Renders Sidebar+Header only inside the authenticated app; the public
  *  landing page ("/") and auth pages always use plain layout. */
 function AppShell({ children }: { children: React.ReactNode }) {
@@ -146,13 +160,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
 
-  // Always plain layout for the marketing landing page — its own nav is
-  // rendered by the landing component itself.
-  const isLanding = pathname === "/";
-  // Public share pages are read-only and shouldn't show the app sidebar
-  // (visitors have no account; the sidebar wouldn't work anyway).
-  const isSharePage = pathname.startsWith("/s/") || pathname === "/s";
-  const isAuthedApp = !(isLanding || isSharePage || loading || !token);
+  const isAuthedApp = isAuthedAppLayout(pathname, loading, token);
 
   // Lazy-mount global modals only when actually invoked (reduces initial JS payload)
   useEffect(() => {

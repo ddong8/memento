@@ -186,29 +186,44 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
   const effectivePath = optimisticNav && optimisticNav.from === pathname ? optimisticNav.to : pathname;
 
-  // Pre-warm primary top routes during browser idle time (zero delay on first visit)
+  // Pre-warm primary top routes gradually during browser idle time so we never burst 9 simultaneous
+  // RSC prefetches over HTTP/1.1 standalone (where 1 of 6 origin sockets is held by SSE).
   useEffect(() => {
     if (typeof window === "undefined") return;
+    let cancelled = false;
+    let idleHandle: number | null = null;
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const prewarmRoutes = () => {
-      const routes = ["/ask", "/app", "/inbox", "/plans", "/memory", "/projects", "/daily", "/skills", "/plugins"];
-      for (const r of routes) {
-        try {
-          router.prefetch(r);
-        } catch {}
-      }
+      if (cancelled) return;
+      const routes = ["/ask", "/app", "/inbox", "/projects", "/memory"];
+      routes.forEach((r, idx) => {
+        const t = setTimeout(() => {
+          if (cancelled) return;
+          try {
+            router.prefetch(r);
+          } catch {}
+        }, idx * 350);
+        timers.push(t);
+      });
     };
 
-    if (typeof window.requestIdleCallback === "function") {
-      const handle = window.requestIdleCallback(prewarmRoutes, { timeout: 2500 });
-      return () => {
-        if (typeof window.cancelIdleCallback === "function") {
-          window.cancelIdleCallback(handle);
-        }
-      };
-    } else {
-      const timer = setTimeout(prewarmRoutes, 1200);
-      return () => clearTimeout(timer);
-    }
+    const startTimer = setTimeout(() => {
+      if (cancelled) return;
+      if (typeof window.requestIdleCallback === "function") {
+        idleHandle = window.requestIdleCallback(prewarmRoutes, { timeout: 2500 });
+      } else {
+        prewarmRoutes();
+      }
+    }, 1500);
+    timers.push(startTimer);
+
+    return () => {
+      cancelled = true;
+      if (idleHandle !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleHandle);
+      }
+      for (const t of timers) clearTimeout(t);
+    };
   }, [router]);
 
   const handleNavClick = () => {

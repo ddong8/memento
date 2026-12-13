@@ -298,6 +298,8 @@ export function buildEmbeddedEnv(opts: {
     ["MEMENTO_DATABASE_URL", `postgres://postgres:${pgPass}@127.0.0.1:${opts.pgPort}/postgres`],
     // Use "none" rather than "" because Electron utilityProcess.fork strips empty-string env vars
     ["MEMENTO_REDIS_URL", "none"],
+    // Standalone desktop mode has no bundled Docker embedding container; avoid per-minute timeouts to host.docker.internal:8002
+    ["MEMENTO_EMBEDDING_SERVER_URL", prev.get("MEMENTO_EMBEDDING_SERVER_URL") || "none"],
     ["MEMENTO_STORAGE_DIR", join(opts.dataDir, "storage")],
     ["MEMENTO_SECRET_KEY", prev.get("MEMENTO_SECRET_KEY") || rand(32)],
     ["MEMENTO_COLLECTOR_TOKEN", prev.get("MEMENTO_COLLECTOR_TOKEN") || rand(32)],
@@ -732,7 +734,7 @@ export class EmbeddedServer {
           "-D",
           this.pgDataDir,
           "-o",
-          `-p ${pgPort} -h 127.0.0.1`,
+          `-p ${pgPort} -h 127.0.0.1 -c shared_buffers=128MB -c work_mem=8MB -c wal_buffers=8MB -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=50`,
           "-w",
           "-l",
           pgLog,

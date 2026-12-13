@@ -235,6 +235,16 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(pluginSrc.indexOf("purgeStalePersistedCommands()")).toBeLessThan(
       pluginSrc.indexOf("UserDefaults.didChangeNotification"),
     );
+    // Scene-safe lifecycle observers, active-state filtering, atomic engine swap, dedup, and startup grace
+    expect(pluginSrc).toContain("UIApplication.didBecomeActiveNotification");
+    expect(pluginSrc).toContain("UIApplication.willResignActiveNotification");
+    expect(pluginSrc).toContain("normalizeEngine(");
+    expect(pluginSrc).toContain("deduplicateActiveActivities(");
+    expect(pluginSrc).toContain("replacingActivityIds");
+    expect(pluginSrc).toContain("$0.activityState == .active || $0.activityState == .stale");
+    expect(pluginSrc).toContain("UIApplication.shared.applicationState == .active");
+    expect(pluginSrc).toContain("startupGraceWindowSec");
+    expect(pluginSrc).toContain("beginBackgroundTask(");
     expect(pluginSrc).not.toContain('currentStep.contains("完成")');
   });
 });

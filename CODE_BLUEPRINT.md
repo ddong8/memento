@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5ce2f383` · Updated: `2026-12-13`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5d0e7ff3` · Updated: `2026-12-13`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 305 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 306 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `2de5e574` (2026-12-13): fix(standalone,web,daemon): 修复首次登录残留登录页并全面优化单机版响应速度（v1.0.202）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-QUOTA-PANEL-TRUE`, `R-REPLICA-STATE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`
+- 最近改动 (Latest): `7446e07c` (2026-12-13): fix(web): 账户菜单与全站浮层弹窗改为纯净实底并优化视觉层次（v1.0.203）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-LATEX-MATH`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L720-L737 |
 | 9. Recent Architectural Evolutions | L739-L746 |
 | 10. Key Environment Variables & Configuration | L748-L760 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L769 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L770 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -695,8 +695,8 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 98 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 97 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 97 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 80 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 13 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `frontmost-app.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 8 | `deeplink.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts`, `session.test.ts` |
@@ -738,12 +738,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `7446e07c` (2026-12-13): fix(web): 账户菜单与全站浮层弹窗改为纯净实底并优化视觉层次（v1.0.203）
 - `2de5e574` (2026-12-13): fix(standalone,web,daemon): 修复首次登录残留登录页并全面优化单机版响应速度（v1.0.202）
 - `034973d2` (2026-12-13): chore(mobile): 递增 iOS TestFlight 构建号至 27（v1.0.201）
 - `0bff685c` (2026-12-13): fix(daemon): 等待异步 agent_quotas 上报以消除 model-limits 单测竞态
 - `b2a105e7` (2026-12-13): fix(daemon): 修复 worktree-gc 单测在 Windows NTFS 时钟粒度下的偶发抖动
 - `aa2f4045` (2026-12-13): fix(desktop): 按目标平台分隔符拼接 Docker 插件目录以修复 Windows 单测
-- `632fdf41` (2026-12-13): fix(ci,daemon): 修复 Windows 单测路径/换行/编码兼容并收口纯 POSIX 用例过滤
 
 ## 10. Key Environment Variables & Configuration
 
@@ -766,6 +766,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `7446e07c` fix(web): 账户菜单与全站浮层弹窗改为纯净实底并优化视觉层次（v1.0.203） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-LATEX-MATH`
 - `2de5e574` fix(standalone,web,daemon): 修复首次登录残留登录页并全面优化单机版响应速度（v1.0.202） → `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-QUOTA-PANEL-TRUE`, `R-REPLICA-STATE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-ASK-ANY-ATTACHMENT`, `R-CONV-PIN-INSTANT`, `S-CONV-LIST`, `S-QUOTA`, `S-LOGIN-TICKET`
 
 ---

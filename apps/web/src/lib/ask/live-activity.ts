@@ -38,6 +38,83 @@ export function sanitizeLiveActivityStep(
 
 import { formatToolArgsSummary, getToolMeta, isNonDeviceTool } from "./tool-meta";
 
+export function resolveLiveActivityEngine(
+  executionMode?: string | null,
+  model?: string | null,
+): string {
+  const raw = String(executionMode || "").toLowerCase().trim();
+  if (raw === "gemini" || raw.includes("gemini-cli")) return "Gemini";
+  if (raw.includes("antigravity") || raw.includes("agy")) return "AGY";
+  if (raw.includes("claude")) return "Claude";
+  if (raw.includes("codex") || raw.includes("openai") || raw.includes("gpt")) return "Codex";
+  if (raw.includes("workbuddy") || raw.includes("codebuddy") || raw === "wb") return "WB";
+  if (raw === "cursor" || raw.includes("cursor-agent")) return "Cursor";
+  if (raw === "opencode" || raw.includes("opencode")) return "OpenCode";
+  if (raw === "kiro" || raw.includes("kiro")) return "Kiro";
+  if (raw === "copilot" || raw.includes("copilot")) return "Copilot";
+  if (raw === "shell" || raw === "bash" || raw === "sh") return "Shell";
+
+  const mod = String(model || "").toLowerCase().trim();
+  if (mod.includes("claude")) return "Claude";
+  if (mod.includes("gemini") || mod.includes("antigravity")) return "AGY";
+  if (mod.includes("codex") || mod.includes("gpt") || mod.includes("o1") || mod.includes("o3") || mod.includes("o4")) {
+    return "Codex";
+  }
+  return "AI";
+}
+
+export interface NativeLiveActivityBridgePayload {
+  action: LiveActivityAction;
+  conversationId: string;
+  title?: string | null;
+  engine?: string | null;
+  executionMode?: string | null;
+  model?: string | null;
+  deviceName?: string | null;
+  status: string;
+  currentStep: string;
+  stepCount?: number;
+  toolName?: string | null;
+  startedAtEpoch?: number;
+}
+
+export function postNativeLiveActivityBridge(payload: NativeLiveActivityBridgePayload): boolean {
+  try {
+    const w = typeof window !== "undefined" ? window : null;
+    if (!w?.ReactNativeWebView?.postMessage) return false;
+    const cid = String(payload.conversationId || "").trim();
+    if (!cid) return false;
+
+    const eng = payload.engine
+      ? resolveLiveActivityEngine(payload.engine, payload.model)
+      : resolveLiveActivityEngine(payload.executionMode, payload.model);
+    const title = String(payload.title || "后台任务").replace(/\s+/g, " ").trim().slice(0, 45) || "后台任务";
+    const startedAtEpoch =
+      typeof payload.startedAtEpoch === "number" && Number.isFinite(payload.startedAtEpoch) && payload.startedAtEpoch > 0
+        ? Math.floor(payload.startedAtEpoch)
+        : Math.floor(Date.now() / 1000);
+
+    w.ReactNativeWebView.postMessage(
+      JSON.stringify({
+        type: "live_activity",
+        action: payload.action,
+        conversationId: cid,
+        title,
+        engine: eng,
+        deviceName: String(payload.deviceName || "云端").trim() || "云端",
+        status: payload.status,
+        currentStep: sanitizeLiveActivityStep(payload.currentStep, payload.status, payload.action),
+        stepCount: Math.max(1, Math.trunc(payload.stepCount ?? 1)),
+        toolName: payload.toolName || null,
+        startedAtEpoch,
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function formatLiveActivityToolStep(
   name: string,
   args?: Record<string, unknown> | null,

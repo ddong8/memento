@@ -110,6 +110,7 @@ import {
   formatLiveActivityProgressStep,
   formatLiveActivityTaskEvent,
   formatLiveActivityToolStep,
+  resolveLiveActivityEngine,
   sanitizeLiveActivityStep,
   type LiveActivityAction,
 } from "@/lib/ask/live-activity";
@@ -2538,30 +2539,18 @@ function AskPageContent() {
       const cid = patch.conversationId || activeConversationIdRef.current;
       if (!cid) return;
 
-      const resolveEngineStr = (m?: string | null) => {
-        const raw = String(m || "").toLowerCase().trim();
-        if (raw === "gemini" || raw.includes("gemini-cli")) return "Gemini";
-        if (raw.includes("antigravity") || raw.includes("agy") || raw.includes("gemini")) return "AGY";
-        if (raw.includes("claude")) return "Claude";
-        if (raw.includes("codex") || raw.includes("openai") || raw.includes("gpt")) return "Codex";
-        if (raw.includes("workbuddy") || raw.includes("codebuddy")) return "WB";
-        if (raw === "cursor" || raw.includes("cursor-agent")) return "Cursor";
-        if (raw === "opencode" || raw.includes("opencode")) return "OpenCode";
-        if (raw === "kiro" || raw.includes("kiro")) return "Kiro";
-        if (raw === "copilot" || raw.includes("copilot")) return "Copilot";
-        if (raw === "shell" || raw === "bash" || raw === "sh") return "Shell";
-        return "AI";
-      };
-
       const targetConv = conversationsRef.current.find((c) => c.id === cid);
       const convMode = targetConv?.config?.executionMode || targetConv?.config?.execution_mode;
-      const eng =
-        patch.engine ||
-        (patch.executionMode ? resolveEngineStr(patch.executionMode) : null) ||
-        (convMode ? resolveEngineStr(convMode) : null) ||
-        resolveEngineStr(executionModeRef.current);
+      const convModel = targetConv?.config?.model;
+      const eng = patch.engine
+        ? resolveLiveActivityEngine(patch.engine, convModel)
+        : patch.executionMode
+          ? resolveLiveActivityEngine(patch.executionMode, convModel)
+          : convMode
+            ? resolveLiveActivityEngine(convMode, convModel)
+            : resolveLiveActivityEngine(executionModeRef.current, convModel);
 
-      const qTitle = (lastSentQuestionRef.current || "后台任务").replace(/\s+/g, " ").trim().slice(0, 45);
+      const qTitle = (lastSentQuestionRef.current || targetConv?.title || "后台任务").replace(/\s+/g, " ").trim().slice(0, 45);
       const currentDev = selectedDeviceRef.current;
       w.ReactNativeWebView.postMessage(
         JSON.stringify({
@@ -3273,12 +3262,20 @@ function AskPageContent() {
         startedAt: resolvedStartedAtMs,
       };
     }
+    // Ensure iOS Dynamic Island starts immediately even when zero-replay resumes with after=lastId
+    // (which skips initial run_started/conversation_id frames) or attaches to a cross-device run.
+    postNativeLiveActivity("start", {
+      conversationId: convId,
+      status: "running",
+      currentStep: "正在同步任务进度...",
+      startedAtEpoch: Math.floor(resolvedStartedAtMs / 1000),
+    });
     try {
       await followRun({ lastId: resumeFromId, convId }, ctrl);
     } finally {
       finishStream(ctrl);
     }
-  }, [finishStream, followRun]);
+  }, [finishStream, followRun, postNativeLiveActivity]);
   attachRunRef.current = attachRun;
 
   // The stop button: ends the run on the server, including its device tasks.
@@ -3431,6 +3428,17 @@ function AskPageContent() {
         startedAt: startedAtMs,
       };
     }
+    // Pre-register iOS Live Activity immediately while app is guaranteed foreground,
+    // so swiping out of the app right after tapping Send still displays Dynamic Island.
+    if (activeConversationId) {
+      postNativeLiveActivity("start", {
+        conversationId: activeConversationId,
+        status: "running",
+        currentStep: "正在启动任务...",
+        executionMode,
+        startedAtEpoch: Math.floor(startedAtMs / 1000),
+      });
+    }
 
     try {
       const res = await authFetch(`${getApiBase()}/api/ask`, {
@@ -3468,6 +3476,13 @@ function AskPageContent() {
 
       if (!res.ok || !res.body) {
         const busy = res.status === 409;
+        if (!busy && activeConversationId) {
+          postNativeLiveActivity("end", {
+            conversationId: activeConversationId,
+            status: "error",
+            currentStep: "任务启动失败",
+          });
+        }
         patchLast((x) => ({ ...x, content: busy ? "这个对话还有任务在运行，请等它结束或先停止" : t.ask.error, error: true }));
         return;
       }
@@ -3480,13 +3495,20 @@ function AskPageContent() {
         if (cursor.convId && !ctrl.signal.aborted) {
           await followRun(cursor, ctrl);
         } else {
+          if (activeConversationId) {
+            postNativeLiveActivity("end", {
+              conversationId: activeConversationId,
+              status: "error",
+              currentStep: "网络异常",
+            });
+          }
           patchLast((x) => ({ ...x, content: x.content || t.ask.error, error: true }));
         }
       }
     } finally {
       finishStream(ctrl);
     }
-  }, [activeConversationId, consumeRun, cwd, executionMode, finishStream, followRun, locale, patchLast, selectedDevice, selectedEffort, selectedModel, selectedProjectId, selectedSessionId, turns, t, worktreeMode, codeDevice, permissionMode, scrollConversationToBottom, setInput]);
+  }, [activeConversationId, consumeRun, cwd, executionMode, finishStream, followRun, locale, patchLast, postNativeLiveActivity, selectedDevice, selectedEffort, selectedModel, selectedProjectId, selectedSessionId, turns, t, worktreeMode, codeDevice, permissionMode, scrollConversationToBottom, setInput]);
 
   // A follow-up while the reply runs: into the running agent when it reads input mid-run (it sees it at its
   // next step), else queued and sent as the next message when this reply ends. Any number, one after another.

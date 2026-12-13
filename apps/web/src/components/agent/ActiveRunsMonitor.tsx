@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth-context";
 import { sendLocalNotification } from "@/lib/native-notify";
 import { onLiveEvent, onLiveStatus, useLiveConnected } from "@/lib/live-events";
 import { ACTIVE_CHAT_CHANGE_EVENT, readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
+import { postNativeLiveActivityBridge } from "@/lib/ask/live-activity";
 
 export default function ActiveRunsMonitor() {
   const { token } = useAuth();
@@ -86,6 +87,78 @@ export default function ActiveRunsMonitor() {
   const seenFinishedWhileVisibleRef = useRef<Set<string>>(new Set());
   const completedNoticeTimerRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const locallyFinishedMapRef = useRef<Map<string, number>>(new Map());
+  // Mirror active runs to iOS Dynamic Island from ANY page (even when user is outside /ask or task started on desktop)
+  const syncedLiveActivitiesRef = useRef<Map<string, string>>(new Map());
+
+  const syncRunsToNativeLiveActivity = useCallback((runList: AskRunSummary[]) => {
+    if (typeof window === "undefined" || !window.ReactNativeWebView?.postMessage) return;
+    const synced = syncedLiveActivitiesRef.current;
+    const seenActive = new Set<string>();
+
+    for (const r of runList) {
+      const cid = r.conversation_id;
+      if (!cid) continue;
+      const isTerminal = Boolean(r.done || r.cancelled || r.failed);
+      if (!isTerminal) {
+        seenActive.add(cid);
+        const status = r.step_type && r.step_type !== "init" ? (r.step_type === "tool_call" ? "tool" : r.step_type) : "running";
+        const step = r.current_step || "正在执行中...";
+        const stepCount = Math.max(1, Math.trunc(r.step_count ?? 1));
+        const sig = `${status}|${step}|${stepCount}|${r.tool_name ?? ""}|${r.execution_mode ?? ""}`;
+        const prevSig = synced.get(cid);
+        if (prevSig !== sig) {
+          postNativeLiveActivityBridge({
+            action: prevSig ? "update" : "start",
+            conversationId: cid,
+            title: r.title || r.question || "后台任务",
+            executionMode: r.execution_mode,
+            model: r.model,
+            deviceName: r.device_name || "云端",
+            status,
+            currentStep: step,
+            stepCount,
+            toolName: r.tool_name ?? null,
+            startedAtEpoch: r.started_at,
+          });
+          synced.set(cid, sig);
+        }
+      } else if (synced.has(cid)) {
+        const endStatus = r.cancelled ? "cancelled" : r.failed ? "error" : "done";
+        const endStep = r.cancelled ? "已停止" : r.failed ? "任务失败" : "任务完成";
+        postNativeLiveActivityBridge({
+          action: "end",
+          conversationId: cid,
+          title: r.title || r.question || "后台任务",
+          executionMode: r.execution_mode,
+          model: r.model,
+          deviceName: r.device_name || "云端",
+          status: endStatus,
+          currentStep: endStep,
+          stepCount: Math.max(1, Math.trunc(r.step_count ?? 1)),
+          toolName: null,
+          startedAtEpoch: r.started_at,
+        });
+        synced.delete(cid);
+      }
+    }
+
+    // Also end any previously synced run that disappeared from the recent list altogether
+    for (const cid of Array.from(synced.keys())) {
+      if (!seenActive.has(cid)) {
+        postNativeLiveActivityBridge({
+          action: "end",
+          conversationId: cid,
+          status: "done",
+          currentStep: "任务完成",
+        });
+        synced.delete(cid);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    syncRunsToNativeLiveActivity(runs);
+  }, [runs, syncRunsToNativeLiveActivity]);
 
   const hasActiveRuns = runs.some((r) => !r.done);
   const hasVisibleNotifications = runs.some(

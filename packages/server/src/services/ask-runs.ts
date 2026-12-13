@@ -14,7 +14,7 @@ import { peekFollowups, popFollowups } from "./ask-followups";
 import { recordStoppedOrphans } from "./ask-store";
 import { cluster, OWN_TTL, PREFIX } from "./cluster";
 import { DETACH_DEVICE_TASK } from "./detach";
-import { notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
+import { normalizeLiveActivityEngine, notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
 import { publishEvent } from "./sse";
 import { signMediaUrl } from "./storage";
 import { signTurnAttachments, type ChatAttachment } from "./chat-attachments";
@@ -183,6 +183,7 @@ export class AskRun {
   private lastIndexRefreshMs = 0;
   private frameBase = 0;
   private stallTimer: ReturnType<typeof setInterval> | null = null;
+  private islandStartTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly deps: Deps,
@@ -248,6 +249,10 @@ export class AskRun {
 
   get currentToolName(): string | null {
     return this.lastToolName;
+  }
+
+  private liveActivityEngine(): string {
+    return normalizeLiveActivityEngine(this.executionMode, this.model);
   }
 
   summary(): RunSummary {
@@ -371,7 +376,8 @@ export class AskRun {
           toolName: this.lastToolName,
           elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
           title: this.title || this.question.slice(0, 40),
-          engine: this.executionMode || "AI",
+          engine: this.liveActivityEngine(),
+          model: this.model,
           deviceName: this.deviceName || "云端",
           startedAtEpoch: this.startedAt,
         });
@@ -395,7 +401,8 @@ export class AskRun {
             toolName: this.lastToolName || null,
             elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
             title: this.title || this.question.slice(0, 40),
-            engine: this.executionMode || "AI",
+            engine: this.liveActivityEngine(),
+            model: this.model,
             deviceName: this.deviceName || "云端",
             startedAtEpoch: this.startedAt,
           });
@@ -418,7 +425,8 @@ export class AskRun {
           toolName: this.lastToolName || null,
           elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
           title: this.title || this.question.slice(0, 40),
-          engine: this.executionMode || "AI",
+          engine: this.liveActivityEngine(),
+          model: this.model,
           deviceName: this.deviceName || "云端",
           startedAtEpoch: this.startedAt,
         });
@@ -529,16 +537,26 @@ export class AskRun {
   start(factory: RunStreamFactory, user: UserRow): void {
     this.mirrorMeta();
     publishRun(this);
-    void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "start", {
-      status: "running",
-      currentStep: this.question.slice(0, 60) || "开始执行任务",
-      stepCount: 1,
-      elapsedSeconds: 0,
-      title: this.title || this.question.slice(0, 40),
-      engine: this.executionMode || "AI",
-      deviceName: this.deviceName || "云端",
-      startedAtEpoch: this.startedAt,
-    });
+    // Defer APNs push-to-start by 1.8s so foreground iOS sessions finish local Activity.request()
+    // and register their per-activity push token (~1.1s) first, preventing duplicate Live Activities
+    // while still launching remote/background Live Activities automatically.
+    this.islandStartTimer = setTimeout(() => {
+      this.islandStartTimer = null;
+      if (this.finalized || this.done) return;
+      void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "start", {
+        status: this.stepType === "init" ? "running" : this.stepType,
+        currentStep: this.currentStep || "正在启动任务...",
+        stepCount: this.stepCount,
+        toolName: this.lastToolName,
+        elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
+        title: this.title || this.question.slice(0, 40),
+        engine: this.liveActivityEngine(),
+        model: this.model,
+        deviceName: this.deviceName || "云端",
+        startedAtEpoch: this.startedAt,
+      });
+    }, 1800);
+    this.islandStartTimer.unref?.();
 
     this.stallTimer = setInterval(() => this.checkStall(), Math.min(60_000, Math.max(50, STALL_SECONDS * 250)));
     this.stallTimer.unref?.();
@@ -580,6 +598,8 @@ export class AskRun {
   private finalize(): void {
     if (this.finalized) return;
     this.finalized = true;
+    if (this.islandStartTimer) clearTimeout(this.islandStartTimer);
+    this.islandStartTimer = null;
     if (this.stallTimer) clearInterval(this.stallTimer);
     this.stallTimer = null;
     this.finishedAt = nowSec();
@@ -600,7 +620,8 @@ export class AskRun {
         toolName: this.lastToolName,
         elapsedSeconds: Math.max(0, Math.round(this.finishedAt - this.startedAt)),
         title: this.title || this.question.slice(0, 40),
-        engine: this.executionMode || "AI",
+        engine: this.liveActivityEngine(),
+        model: this.model,
         deviceName: this.deviceName || "云端",
         startedAtEpoch: this.startedAt,
       });

@@ -376,7 +376,16 @@ function SegmentRow({ label, value, options, onChange }: { label: string; value:
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
       <span style={{ fontSize: 12, color: "var(--aurora-fg2)", fontWeight: 500 }}>{label}</span>
-      <div style={{ display: "inline-flex", padding: 2, gap: 2, background: "color-mix(in srgb, var(--aurora-fg1) 6%, transparent)", borderRadius: 8 }}>
+      <div
+        style={{
+          display: "inline-flex",
+          padding: 2,
+          gap: 2,
+          background: "var(--aurora-chip)",
+          border: "1px solid var(--aurora-border)",
+          borderRadius: 8,
+        }}
+      >
         {options.map((o) => {
           const active = o.id === value;
           return (
@@ -388,12 +397,13 @@ function SegmentRow({ label, value, options, onChange }: { label: string; value:
                 padding: "3px 9px",
                 fontSize: 11.5,
                 fontWeight: active ? 600 : 500,
-                border: 0,
+                border: active ? "1px solid var(--aurora-border)" : "1px solid transparent",
                 borderRadius: 6,
                 cursor: "pointer",
                 background: active ? "var(--aurora-surface-solid)" : "transparent",
                 color: active ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                boxShadow: active ? "0 1px 2px rgba(0,0,0,0.06)" : "none",
+                boxShadow: active ? "0 1px 2px rgba(20, 16, 40, 0.08)" : "none",
+                transition: "background-color .14s ease, color .14s ease, box-shadow .14s ease",
               }}
             >
               {o.label}
@@ -532,7 +542,7 @@ function UserMenuPanel({
       ref={panelRef}
       role="menu"
       aria-label={labels.settings}
-      className="memento-glass-chrome"
+      className="memento-popover-solid"
       style={{
         position: "fixed",
         ...pos,
@@ -541,10 +551,10 @@ function UserMenuPanel({
         overscrollBehavior: "contain",
         zIndex: 1000,
         background: "var(--aurora-surface-solid)",
-        border: "1px solid var(--aurora-border)",
+        border: "1px solid var(--aurora-border-strong)",
         borderRadius: 16,
-        boxShadow: "0 24px 56px -18px rgba(15, 10, 40, 0.38), 0 4px 14px -6px rgba(15, 10, 40, 0.12)",
-        padding: 8,
+        boxShadow: "0 20px 48px -12px rgba(15, 10, 40, 0.22), 0 4px 12px -2px rgba(15, 10, 40, 0.08)",
+        padding: 10,
         opacity: shown ? 1 : 0,
         transform: shown ? "none" : `translateY(${fromBelow ? 6 : -6}px) scale(0.98)`,
         transformOrigin: fromBelow ? "bottom left" : "top right",
@@ -556,18 +566,19 @@ function UserMenuPanel({
         href="/profile"
         role="menuitem"
         onClick={onNav}
-        className="um-hover"
+        className="um-card-hover"
         style={{
           display: "flex",
           alignItems: "center",
           gap: 12,
-          padding: "12px 12px",
+          padding: "11px 12px",
           borderRadius: 12,
           textDecoration: "none",
-          background: "var(--aurora-accent-soft)",
+          background: "var(--aurora-bg)",
+          border: "1px solid var(--aurora-border)",
         }}
       >
-        <Avatar url={user.avatar_url} name={displayName} initial={initial} size={40} />
+        <Avatar url={user.avatar_url} name={displayName} initial={initial} size={38} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
             <span
@@ -583,7 +594,7 @@ function UserMenuPanel({
                 lineHeight: "16px",
                 padding: "0 6px",
                 borderRadius: 9999,
-                background: "color-mix(in srgb, var(--aurora-accent) 14%, transparent)",
+                background: "var(--aurora-accent-soft)",
                 color: "var(--aurora-accent)",
                 fontWeight: 600,
               }}
@@ -595,8 +606,8 @@ function UserMenuPanel({
             {user.email}
           </div>
         </div>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: 11, color: "var(--aurora-fg3)", flexShrink: 0 }}>
-          <Icon name="settings" size={13} />
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: 11, color: "var(--aurora-fg4)", flexShrink: 0 }}>
+          <Icon name="settings" size={14} />
           <Icon name="chevron_right" size={12} />
         </span>
       </Link>
@@ -614,10 +625,10 @@ function UserMenuPanel({
             gap: 10,
             width: "100%",
             marginTop: 8,
-            padding: "9px 12px",
+            padding: "9px 11px",
             borderRadius: 12,
-            border: "1px solid color-mix(in srgb, var(--aurora-accent) 30%, transparent)",
-            background: "transparent",
+            border: "1px solid var(--aurora-accent-border)",
+            background: "var(--aurora-accent-soft)",
             color: "var(--aurora-fg1)",
             cursor: "pointer",
             textAlign: "left",
@@ -656,8 +667,18 @@ function UserMenuPanel({
             href={tile.href}
             role="menuitem"
             onClick={onNav}
-            className="um-hover"
-            style={{ display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 10, textDecoration: "none", color: "var(--aurora-fg1)", minWidth: 0 }}
+            className="um-tile"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 9,
+              padding: "8px 9px",
+              borderRadius: 10,
+              textDecoration: "none",
+              color: "var(--aurora-fg1)",
+              minWidth: 0,
+              border: "1px solid transparent",
+            }}
           >
             <span
               style={{
@@ -668,12 +689,11 @@ function UserMenuPanel({
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
-                background: "var(--aurora-chip)",
-                border: "1px solid var(--aurora-border)",
+                background: "var(--aurora-accent-soft)",
                 color: "var(--aurora-accent)",
               }}
             >
-              <Icon name={tile.icon} size={15} />
+              <Icon name={tile.icon} size={14} />
             </span>
             <span style={{ fontSize: 12.5, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tile.label}</span>
           </Link>
@@ -681,14 +701,24 @@ function UserMenuPanel({
       </div>
 
       {/* Appearance */}
-      <div style={{ margin: "8px 0 0", padding: "10px 10px 8px", borderRadius: 12, background: "var(--aurora-chip)", display: "grid", gap: 8 }}>
+      <div
+        style={{
+          margin: "8px 0 0",
+          padding: "10px 11px",
+          borderRadius: 12,
+          background: "var(--aurora-bg)",
+          border: "1px solid var(--aurora-border)",
+          display: "grid",
+          gap: 8,
+        }}
+      >
         <SegmentRow label="界面语言" {...lang} />
         <SegmentRow label="界面风格" {...look} />
         <SegmentRow label="毛玻璃质感" {...glass} />
       </div>
 
       {/* Account */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--aurora-border)" }}>
         <button type="button" role="menuitem" onClick={onServer} className="um-btn" style={footBtn("var(--aurora-fg2)")}>
           <Icon name="server" size={14} />
           {labels.server}
@@ -699,12 +729,14 @@ function UserMenuPanel({
         </button>
       </div>
       <style>{`
-        .um-hover { transition: background-color .12s ease; }
-        .um-hover:hover { background-color: var(--aurora-chip) !important; }
-        .um-hover:focus-visible, .um-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--aurora-accent) 55%, transparent); outline-offset: 1px; }
-        .um-btn { transition: background-color .12s ease, border-color .12s ease; }
-        .um-btn:hover { background-color: var(--aurora-chip); }
-        .um-danger:hover { background-color: rgba(220, 38, 38, 0.08); border-color: rgba(220, 38, 38, 0.28); }
+        .um-card-hover { transition: background-color .14s ease, border-color .14s ease; }
+        .um-card-hover:hover { border-color: var(--aurora-border-strong) !important; background-color: var(--aurora-chip) !important; }
+        .um-tile { transition: background-color .14s ease, border-color .14s ease; }
+        .um-tile:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border) !important; }
+        .um-card-hover:focus-visible, .um-tile:focus-visible, .um-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--aurora-accent) 55%, transparent); outline-offset: 1px; }
+        .um-btn { transition: background-color .14s ease, border-color .14s ease; }
+        .um-btn:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border-strong) !important; }
+        .um-danger:hover { background-color: rgba(220, 38, 38, 0.08) !important; border-color: rgba(220, 38, 38, 0.30) !important; }
         html[data-theme="dark"] .um-danger { color: #F87171 !important; }
       `}</style>
     </div>,
@@ -721,7 +753,7 @@ function footBtn(color: string): React.CSSProperties {
     height: 34,
     borderRadius: 10,
     border: "1px solid var(--aurora-border)",
-    background: "transparent",
+    background: "var(--aurora-surface-solid)",
     color,
     fontSize: 12.5,
     fontWeight: 500,

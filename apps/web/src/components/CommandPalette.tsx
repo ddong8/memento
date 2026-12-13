@@ -383,7 +383,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         aria-modal="true"
         aria-label={isZh ? "命令面板与全局搜索" : "Command Palette"}
         onClick={(e) => e.stopPropagation()}
-        className="aurora-card"
+        className="memento-popover-solid"
         style={{
           width: "100%",
           maxWidth: 680,
@@ -393,8 +393,9 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           maxHeight: "min(76dvh, calc(100dvh - 96px - var(--memento-tabbar-inset, 0px)))",
           display: "flex",
           flexDirection: "column",
-          boxShadow: "0 24px 64px -12px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--aurora-border)",
-          background: "var(--aurora-surface)",
+          border: "1px solid var(--aurora-border-strong)",
+          boxShadow: "0 24px 64px -12px rgba(15, 10, 40, 0.34), 0 4px 16px -4px rgba(15, 10, 40, 0.12)",
+          background: "var(--aurora-surface-solid)",
         }}
       >
         {/* Search Input Bar */}

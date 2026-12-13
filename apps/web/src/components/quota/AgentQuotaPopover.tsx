@@ -1210,6 +1210,7 @@ export function AgentQuotaPopover({
       <Glass
         padding="0"
         radius={20}
+        className="memento-popover-solid"
         style={{
           position: "relative",
           width: "100%",
@@ -1218,9 +1219,9 @@ export function AgentQuotaPopover({
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
-          boxShadow: "0 24px 50px rgba(0, 0, 0, 0.45)",
-          border: "1px solid var(--aurora-border)",
-          background: "var(--aurora-surface)",
+          boxShadow: "0 24px 56px -12px rgba(15, 10, 40, 0.34), 0 4px 14px -4px rgba(15, 10, 40, 0.12)",
+          border: "1px solid var(--aurora-border-strong)",
+          background: "var(--aurora-surface-solid)",
           zIndex: 10,
         }}
       >

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +43,10 @@ describe("account menu", () => {
     const menu = document.body.querySelector('[role="menu"]') as HTMLElement;
     expect(menu.parentElement).toBe(document.body);
     expect(menu.style.position).toBe("fixed");
+    // Must stay crisp opaque solid (never translucent memento-glass-chrome bleeding sidebar text through)
+    expect(menu.className).toContain("memento-popover-solid");
+    expect(menu.className).not.toContain("memento-glass-chrome");
+    expect(menu.style.background).toBe("var(--aurora-surface-solid)");
     const text = menu.textContent || "";
     for (const label of ["Ada", "AI 执事", "我的设备", "本机采集", "管理后台", "界面语言", "界面风格", "切换服务器", "退出登录"]) expect(text).toContain(label);
 
@@ -53,5 +59,22 @@ describe("account menu", () => {
     expect(panelPosition(card, "sidebar", false, 1440, 900)).toEqual({ bottom: 88, left: 10, width: 288 });
     expect(panelPosition({ left: 10, right: 54, top: 820, bottom: 868 }, "sidebar", true, 1440, 900)).toEqual({ bottom: 32, left: 62, width: 288 });
     expect(panelPosition(card, "sidebar", false, 300, 900).width).toBe(284);
+  });
+
+  it("keeps floating popovers and modals solid opaque across the app", () => {
+    const srcDir = join(__dirname, "../src");
+    for (const rel of [
+      "components/UserMenu.tsx",
+      "components/CommandPalette.tsx",
+      "components/quota/AgentQuotaPopover.tsx",
+      "components/server/ServerSwitchModal.tsx",
+      "components/ShareModal.tsx",
+      "components/ask/AskTopBar.tsx",
+    ]) {
+      const src = readFileSync(join(srcDir, rel), "utf8");
+      expect(src, `${rel} should use memento-popover-solid`).toContain("memento-popover-solid");
+    }
+    const css = readFileSync(join(srcDir, "app/globals.css"), "utf8");
+    expect(css).toContain(".memento-popover-solid {\n  background: var(--aurora-surface-solid) !important;");
   });
 });

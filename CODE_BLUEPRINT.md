@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b2a105e7` · Updated: `2026-12-13`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fbc1c506` · Updated: `2026-12-12`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 303 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `b2a105e7` (2026-12-13): fix(daemon): 修复 worktree-gc 单测在 Windows NTFS 时钟粒度下的偶发抖动
+- 最近改动 (Latest): `0bff685c` (2026-12-13): fix(daemon): 等待异步 agent_quotas 上报以消除 model-limits 单测竞态
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-LINT-EVERYWHERE`, `T-CONVERSATION`, `R-APP-NAME`, `R-TURN-SLIM`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L720-L737 |
 | 9. Recent Architectural Evolutions | L739-L746 |
 | 10. Key Environment Variables & Configuration | L748-L760 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L772 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L770 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -738,12 +738,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `0bff685c` (2026-12-13): fix(daemon): 等待异步 agent_quotas 上报以消除 model-limits 单测竞态
 - `b2a105e7` (2026-12-13): fix(daemon): 修复 worktree-gc 单测在 Windows NTFS 时钟粒度下的偶发抖动
 - `aa2f4045` (2026-12-13): fix(desktop): 按目标平台分隔符拼接 Docker 插件目录以修复 Windows 单测
 - `632fdf41` (2026-12-13): fix(ci,daemon): 修复 Windows 单测路径/换行/编码兼容并收口纯 POSIX 用例过滤
 - `e77adb55` (2026-12-13): feat(server,db): 对话轮次拆出独立表 ask_conversation_turns 零停机迁移并发布 v1.0.201
 - `7ad803a2` (2026-12-13): perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化
-- `0eb23579` (2026-12-12): fix(media,ask,deploy): 修复公网附件上传慢与 60s 报 499 问题
 
 ## 10. Key Environment Variables & Configuration
 
@@ -768,8 +768,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 - `632fdf41` fix(ci,daemon): 修复 Windows 单测路径/换行/编码兼容并收口纯 POSIX 用例过滤 → `F-BLUEPRINT`, `R-LINT-EVERYWHERE`
 - `e77adb55` feat(server,db): 对话轮次拆出独立表 ask_conversation_turns 零停机迁移并发布 v1.0.201 → `T-CONVERSATION`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `S-CONV-LIST`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
-- `7ad803a2` perf(all): 全栈安全加固、工作台流式防 OOM、存储 GC、多端交互与 CI 优化 → `T-CONVERSATION`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-RUN-OUTLIVES-PAGE`, `R-QUOTA-PER-MODEL`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-CONFIG-LOCK`, `R-REPLICA-STATE`, `R-CLAUDE-RESUME-IN-PLACE`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-NOT-COPIED-MIDWAY`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-STANDALONE-PHONE-QR`, `R-DOCS-WRITE-LIGHT`, `R-LOGIN-PERSIST`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-PERSONA-ONBOARD`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-OFFLINE-RECOVERY`, `R-DAEMON-EVENT-PATH-MCP`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `S-RUN-STATE`
-- `0eb23579` fix(media,ask,deploy): 修复公网附件上传慢与 60s 报 499 问题 → `R-OBSERVABILITY`, `R-HANDOVER-ADOPTED`, `R-GZIP-UPLOAD`, `R-LOGIN-PERSIST`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

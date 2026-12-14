@@ -49,4 +49,4 @@ images:
   newTag: 700ca7e73a87
 - name: ghcr.io/ddong8/memento-web
   newName: ghcr.io/ddong8/memento-web
-  newTag: 700ca7e73a87
+  newTag: 4f7921385689

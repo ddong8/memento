@@ -13,17 +13,32 @@ import { documents, documentSearch, projects, userMemories } from "../db/pulled/
 import { normalizeUuid } from "../http";
 import { pgToIso } from "../pytime";
 import { iterJsonObjects, parseConversationLine } from "./conversation-parser";
-import { callEmbeddingServer, chunkTexts, semanticDocumentHits, toVectorLiteral } from "./embedding";
+import {
+  callEmbeddingServer,
+  CHUNK_SIZE,
+  chunkTexts,
+  semanticChunkHits,
+  semanticDocumentHits,
+  toVectorLiteral,
+} from "./embedding";
 import { keywordMatch, useFulltextIndex } from "./fulltext";
 import { isJunkOrUuidTitle } from "./ingest-service";
+import { isRerankConfigured, rerankPassages } from "./rerank";
 import { queryTerms } from "./tokenize";
 import { machineFilter, userMachineIds } from "./visibility";
 
 export const RRF_K = 60;
 export const TOP_K = 6;
-export const CHARS_PER_DOC = 1500;
+export const CHARS_PER_DOC = 2000;
+export const DEFAULT_SEARCH_MAX_TOKENS = 4000;
+const FALLBACK_EXCERPT_LEAD = 300;
 
-const EXACT_TOKEN_RES = [/\b\d{2,7}-\d{2}-\d\b/, /\b[0-9a-f]{7,40}\b/, /\b[\w-]+\.(?:py|tsx?|jsx?|rs|go|ya?ml|json|md)\b/];
+const EXACT_TOKEN_RES = [
+  /\b\d{2,7}-\d{2}-\d\b/,
+  /\b[0-9a-f]{7,40}\b/,
+  /\b[\w-]+\.(?:py|tsx?|jsx?|rs|go|ya?ml|json|md)\b/i,
+  /\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{2,})*\.(?:com|cn|net|org|io|dev|app|ai|cloud|edu|gov|local|internal)\b/i,
+];
 
 export interface DocCandidate {
   id: string;
@@ -61,7 +76,7 @@ export async function semanticDocRanks(
     const snippets: Record<string, string> = {};
     const similarities: Record<string, number> = {};
     for (const h of hits) {
-      snippets[h.documentId] = (texts.get(h.chunkId) ?? "").slice(0, 400);
+      snippets[h.documentId] = texts.get(h.chunkId) ?? "";
       similarities[h.documentId] = h.similarity;
     }
     return { order, snippets, similarities };
@@ -106,10 +121,16 @@ export async function hybridRank(
   tool: string | null,
   days: number | null,
   k = TOP_K,
-): Promise<{ docs: DocCandidate[]; kwOrder: string[]; semOrder: string[]; semSnippets: Record<string, string> }> {
+): Promise<{
+  docs: DocCandidate[];
+  kwOrder: string[];
+  semOrder: string[];
+  semSnippets: Record<string, string>;
+  semSimilarities: Record<string, number>;
+}> {
   const cleanQ = q.trim();
   const qHash = createHash("sha256").update(cleanQ.toLowerCase(), "utf8").digest("hex").slice(0, 16);
-  const cacheKey = `hybrid_rank:v2:${user.id}:${tool || "all"}:${days || "all"}:${k}:${qHash}`;
+  const cacheKey = `hybrid_rank:v3:${user.id}:${tool || "all"}:${days || "all"}:${k}:${qHash}`;
   const cached = (await cacheGet(redis, cacheKey)) as Record<string, unknown> | null;
   if (cached && typeof cached === "object") {
     try {
@@ -117,6 +138,9 @@ export async function hybridRank(
       const kwOrder = Array.isArray(cached.kw_order) ? (cached.kw_order as string[]) : [];
       const semOrder = Array.isArray(cached.sem_order) ? (cached.sem_order as string[]) : [];
       const semSnippets = (cached.sem_snippets && typeof cached.sem_snippets === "object" ? cached.sem_snippets : {}) as Record<string, string>;
+      const semSimilarities = (
+        cached.sem_similarities && typeof cached.sem_similarities === "object" ? cached.sem_similarities : {}
+      ) as Record<string, number>;
       if (docIds.length) {
         const rows = await db
           .select({
@@ -134,7 +158,9 @@ export async function hybridRank(
           .where(inArray(documents.id, docIds));
         const byId = new Map(rows.map((r) => [r.id, r]));
         const sorted = docIds.map((id) => byId.get(id)).filter((x): x is DocCandidate => Boolean(x));
-        if (sorted.length === docIds.length) return { docs: sorted.slice(0, k), kwOrder, semOrder, semSnippets };
+        if (sorted.length === docIds.length) {
+          return { docs: sorted.slice(0, k), kwOrder, semOrder, semSnippets, semSimilarities };
+        }
       }
     } catch {
       /* recompute */
@@ -215,18 +241,645 @@ export async function hybridRank(
   }
 
   docs = fuseRanks(docs, kwIds, semRes.order, q);
-  await cacheSet(
-    redis,
-    cacheKey,
-    {
-      doc_ids: docs.map((d) => d.id),
-      kw_order: kwIds,
-      sem_order: semRes.order,
-      sem_snippets: semRes.snippets,
-    },
-    60,
+  if (semRes.order.length) {
+    await cacheSet(
+      redis,
+      cacheKey,
+      {
+        doc_ids: docs.map((d) => d.id),
+        kw_order: kwIds,
+        sem_order: semRes.order,
+        sem_snippets: semRes.snippets,
+        sem_similarities: semRes.similarities,
+      },
+      60,
+    );
+  }
+  return {
+    docs: docs.slice(0, k),
+    kwOrder: kwIds,
+    semOrder: semRes.order,
+    semSnippets: semRes.snippets,
+    semSimilarities: semRes.similarities,
+  };
+}
+
+const CJK_CHAR_RE = /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+
+/** Conservative, zero-dependency token estimator for mixed CJK + ASCII/code passages. */
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (CJK_CHAR_RE.test(text[i]!)) cjk++;
+    else other++;
+  }
+  return Math.max(1, Math.ceil(cjk * 0.75 + other * 0.3));
+}
+
+/** Trim `text` so its estimated token count fits within `maxTokens` without splitting mid-token arbitrarily. */
+export function trimToTokenBudget(text: string, maxTokens: number): string {
+  if (!text || maxTokens <= 0) return "";
+  if (estimateTokens(text) <= maxTokens) return text;
+  let acc = 0;
+  let end = 0;
+  for (let i = 0; i < text.length; i++) {
+    acc += CJK_CHAR_RE.test(text[i]!) ? 0.75 : 0.3;
+    if (acc > maxTokens) break;
+    end = i + 1;
+  }
+  if (end <= 0) return "";
+  const slice = text.slice(0, end);
+  // Prefer ending on a paragraph or line break near the tail if available
+  const cut = Math.max(slice.lastIndexOf("\n\n"), slice.lastIndexOf("\n"), slice.lastIndexOf("。"), slice.lastIndexOf(". "));
+  return (cut > Math.floor(end * 0.7) ? slice.slice(0, cut + 1) : slice).trimEnd();
+}
+
+/**
+ * Build prioritized match terms for locating relevant excerpts: keeps dotted/hyphenated exact tokens
+ * (domains, commit hashes, file names) ahead of tokenized words so `mem.ihasy.com` matches whole first.
+ */
+export function excerptTerms(q: string): string[] {
+  const seen = new Set<string>();
+  const rawTokens: string[] = [];
+  for (const part of (q || "").trim().split(/\s+/)) {
+    const clean = part.replace(/^[^a-zA-Z0-9\u4e00-\u9fff]+|[^a-zA-Z0-9\u4e00-\u9fff]+$/g, "").toLowerCase();
+    if (clean.length >= 4 && /[.\-_:/]/.test(clean) && !seen.has(clean)) {
+      seen.add(clean);
+      rawTokens.push(clean);
+    }
+  }
+  for (const t of queryTerms(q)) {
+    if (!seen.has(t)) {
+      seen.add(t);
+      rawTokens.push(t);
+    }
+  }
+  return rawTokens.sort((a, b) => b.length - a.length);
+}
+
+/** Extract up to `maxChars` around the longest term present in `text`; null when no term is found. */
+export function excerptAround(text: string, terms: string[], maxChars = CHUNK_SIZE, leadChars = FALLBACK_EXCERPT_LEAD): string | null {
+  if (!text || !terms.length) return null;
+  const low = text.toLowerCase();
+  for (const term of [...terms].sort((a, b) => b.length - a.length)) {
+    if (!term) continue;
+    const at = low.indexOf(term.toLowerCase());
+    if (at >= 0) {
+      const start = Math.max(0, at - leadChars);
+      return text.slice(start, start + maxChars);
+    }
+  }
+  return null;
+}
+
+export interface PassageCandidate {
+  documentId: string;
+  chunkIndex: number;
+  text: string;
+  similarity: number | null;
+  keywordMatch: boolean;
+  priorScore: number;
+}
+
+/**
+ * Fetch full matching passages for keyword-hit documents without pulling full multi-MB `documents.content` into Node:
+ * 1) Matching chunks from `document_embeddings` (full chunk_text, up to `maxChunksPerDoc` per doc).
+ * 2) For conversation docs with no chunk hits, matching substantive rows in `conversation_messages`.
+ * 3) `excerptAround` on the already-fetched 4000-char prefix `d.content`.
+ * 4) For remaining large docs (`fileSizeBytes > 4000`), a batched Postgres-side `substr` around the matched term.
+ */
+export async function keywordPassagesForDocs(
+  db: Db,
+  docs: DocCandidate[],
+  q: string,
+  maxChunksPerDoc = 2,
+): Promise<Map<string, { chunkIndex: number; text: string }[]>> {
+  const out = new Map<string, { chunkIndex: number; text: string }[]>();
+  const terms = excerptTerms(q).slice(0, 12);
+  if (!docs.length || !terms.length) return out;
+
+  const docIds = docs.map((d) => d.id);
+  const hitExpr = sql.join(
+    terms.map((t) => sql`(CASE WHEN strpos(lower(chunk_text), ${t}) > 0 THEN ${t.length}::int ELSE 0 END)`),
+    sql` + `,
   );
-  return { docs: docs.slice(0, k), kwOrder: kwIds, semOrder: semRes.order, semSnippets: semRes.snippets };
+
+  // 1) Full matching chunks from document_embeddings
+  const chunkRows = (await db.execute(sql`
+    SELECT document_id, chunk_index, chunk_text FROM (
+      SELECT document_id, chunk_index, chunk_text,
+             row_number() OVER (PARTITION BY document_id ORDER BY hits DESC, chunk_index ASC) AS rn
+      FROM (
+        SELECT document_id, chunk_index, chunk_text, (${hitExpr}) AS hits
+        FROM document_embeddings
+        WHERE document_id IN (${sql.join(docIds.map((id) => sql`${id}::uuid`), sql`, `)})
+      ) scored
+      WHERE hits > 0
+    ) ranked
+    WHERE rn <= ${maxChunksPerDoc}
+    ORDER BY document_id, chunk_index ASC
+  `)) as unknown as { document_id: string; chunk_index: number; chunk_text: string }[];
+
+  for (const r of chunkRows) {
+    const id = String(r.document_id);
+    const list = out.get(id) ?? [];
+    if (r.chunk_text?.trim()) list.push({ chunkIndex: Number(r.chunk_index ?? 0), text: r.chunk_text.trim() });
+    out.set(id, list);
+  }
+
+  // 2) Unembedded / non-chunk-matched conversation docs: check conversation_messages directly
+  const missingConv = docs.filter((d) => !out.has(d.id) && d.category === "conversation");
+  if (missingConv.length) {
+    const msgHitExpr = sql.join(
+      terms.map((t) => sql`(CASE WHEN strpos(lower(content), ${t}) > 0 THEN ${t.length}::int ELSE 0 END)`),
+      sql` + `,
+    );
+    const msgRows = (await db.execute(sql`
+      SELECT document_id, line_number, role, content FROM (
+        SELECT document_id, line_number, role, content,
+               row_number() OVER (PARTITION BY document_id ORDER BY hits DESC, line_number ASC) AS rn
+        FROM (
+          SELECT document_id, line_number, role, content, (${msgHitExpr}) AS hits
+          FROM conversation_messages
+          WHERE document_id IN (${sql.join(missingConv.map((d) => sql`${d.id}::uuid`), sql`, `)})
+            AND role IN ('user', 'assistant')
+            AND content NOT LIKE '[Result]%'
+            AND content NOT LIKE '[Tool:%'
+            AND content NOT LIKE '{"tool_use_id"%'
+        ) scored
+        WHERE hits > 0
+      ) ranked
+      WHERE rn <= 3
+      ORDER BY document_id, line_number ASC
+    `)) as unknown as { document_id: string; line_number: number; role: string; content: string }[];
+
+    const byConv = new Map<string, string[]>();
+    for (const r of msgRows) {
+      const id = String(r.document_id);
+      const list = byConv.get(id) ?? [];
+      const body = (r.content || "").trim();
+      if (body) list.push(`${r.role === "user" ? "用户" : "助手"}: ${body}`);
+      byConv.set(id, list);
+    }
+    for (const [id, lines] of byConv.entries()) {
+      const joined = lines.join("\n\n");
+      const text = joined.length <= CHUNK_SIZE ? joined : (excerptAround(joined, terms, CHUNK_SIZE) ?? joined.slice(0, CHUNK_SIZE));
+      if (text) out.set(id, [{ chunkIndex: 0, text }]);
+    }
+  }
+
+  // 3) Check already-fetched 4000-char prefix `d.content`
+  const needDbWindow: DocCandidate[] = [];
+  for (const d of docs) {
+    if (out.has(d.id)) continue;
+    const hit = excerptAround(d.content ?? "", terms, CHUNK_SIZE);
+    if (hit) {
+      const cleaned = d.category === "conversation" ? cleanConversationExcerpt(hit, d.toolId) || hit : hit;
+      out.set(d.id, [{ chunkIndex: 0, text: cleaned.slice(0, CHUNK_SIZE) }]);
+    } else if ((d.fileSizeBytes ?? 0) > 4000 || (d.content?.length ?? 0) >= 4000) {
+      needDbWindow.push(d);
+    }
+  }
+
+  // 4) Targeted Postgres-side window extraction for matches past char 4000 (never pulls full content into Node)
+  if (needDbWindow.length) {
+    const posExpr =
+      terms.length === 1
+        ? sql`strpos(lower(coalesce(content, '')), ${terms[0]!})`
+        : sql`coalesce(${sql.join(
+            terms.map((t) => sql`NULLIF(strpos(lower(coalesce(content, '')), ${t}), 0)`),
+            sql`, `,
+          )}, 0)`;
+    const winRows = (await db.execute(sql`
+      SELECT id,
+             CASE WHEN pos > 0 THEN substr(content, GREATEST(1, pos - ${FALLBACK_EXCERPT_LEAD}), ${CHUNK_SIZE}) ELSE NULL END AS excerpt
+      FROM (
+        SELECT id, content, (${posExpr}) AS pos
+        FROM documents
+        WHERE id IN (${sql.join(needDbWindow.map((d) => sql`${d.id}::uuid`), sql`, `)})
+      ) sub
+      WHERE pos > 0
+    `)) as unknown as { id: string; excerpt: string | null }[];
+    const docById = new Map(needDbWindow.map((d) => [d.id, d]));
+    for (const r of winRows) {
+      if (!r.excerpt) continue;
+      const d = docById.get(String(r.id));
+      const cleaned = d?.category === "conversation" ? cleanConversationExcerpt(r.excerpt, d.toolId) || r.excerpt : r.excerpt;
+      out.set(String(r.id), [{ chunkIndex: 0, text: cleaned.slice(0, CHUNK_SIZE) }]);
+    }
+  }
+
+  return out;
+}
+
+export interface AssembledMemoryHit {
+  doc: DocCandidate;
+  snippet: string;
+  passages: { chunkIndex: number; text: string }[];
+  similarity: number | null;
+  rerankScore: number | null;
+}
+
+/**
+ * Assemble ranked passages into distinct document results under a strict total token budget.
+ * Keeps full chunks (no 400-char slicing), allows up to `maxPassagesPerDoc` high-ranking chunks
+ * from the same document (ordered by `chunkIndex`), and trims only if a new document fits partially.
+ */
+export function assemblePassagesWithinBudget(
+  passages: (PassageCandidate & { rerankScore?: number | null })[],
+  docsById: Map<string, DocCandidate>,
+  opts: { limit: number; maxTokens?: number; maxPassagesPerDoc?: number; queryTerms?: string[] },
+): { items: AssembledMemoryHit[]; estimatedTokens: number } {
+  const limit = Math.max(1, opts.limit);
+  const maxTokens = Math.max(200, opts.maxTokens ?? DEFAULT_SEARCH_MAX_TOKENS);
+  const maxPassagesPerDoc = Math.max(1, opts.maxPassagesPerDoc ?? 2);
+  const minPartialTokens = 250;
+
+  type Bucket = {
+    doc: DocCandidate;
+    passages: { chunkIndex: number; text: string }[];
+    seenChunkIdx: Set<number>;
+    seenPrefix: Set<string>;
+    bestSim: number | null;
+    bestRerank: number | null;
+  };
+
+  const buckets = new Map<string, Bucket>();
+  const docOrder: string[] = [];
+  let usedTokens = 0;
+
+  for (const p of passages) {
+    const doc = docsById.get(p.documentId);
+    if (!doc) continue;
+    const text = p.text.trim();
+    if (!text) continue;
+
+    const existing = buckets.get(doc.id);
+    if (!existing && docOrder.length >= limit) continue;
+    if (existing) {
+      if (existing.passages.length >= maxPassagesPerDoc) continue;
+      if (existing.seenChunkIdx.has(p.chunkIndex)) continue;
+      const prefix = text.slice(0, 120).toLowerCase();
+      if (existing.seenPrefix.has(prefix)) continue;
+    }
+
+    const tok = estimateTokens(text);
+    const remaining = maxTokens - usedTokens;
+    let finalText = text;
+    let finalTok = tok;
+
+    if (usedTokens === 0) {
+      // Always include the top-1 passage, trimming only if it alone exceeds maxTokens
+      if (tok > maxTokens) {
+        finalText = trimToTokenBudget(text, maxTokens);
+        finalTok = estimateTokens(finalText);
+      }
+    } else if (tok > remaining) {
+      if (!existing && remaining >= minPartialTokens) {
+        const centered =
+          opts.queryTerms?.length ? (excerptAround(text, opts.queryTerms, Math.floor(remaining * 2.2), 180) ?? text) : text;
+        finalText = trimToTokenBudget(centered, remaining);
+        finalTok = estimateTokens(finalText);
+        if (!finalText) continue;
+      } else {
+        if (remaining < minPartialTokens && docOrder.length > 0) break;
+        continue;
+      }
+    }
+
+    if (!existing) {
+      const b: Bucket = {
+        doc,
+        passages: [{ chunkIndex: p.chunkIndex, text: finalText }],
+        seenChunkIdx: new Set([p.chunkIndex]),
+        seenPrefix: new Set([finalText.slice(0, 120).toLowerCase()]),
+        bestSim: p.similarity,
+        bestRerank: p.rerankScore ?? null,
+      };
+      buckets.set(doc.id, b);
+      docOrder.push(doc.id);
+    } else {
+      existing.passages.push({ chunkIndex: p.chunkIndex, text: finalText });
+      existing.seenChunkIdx.add(p.chunkIndex);
+      existing.seenPrefix.add(finalText.slice(0, 120).toLowerCase());
+      if (p.similarity !== null && (existing.bestSim === null || p.similarity > existing.bestSim)) {
+        existing.bestSim = p.similarity;
+      }
+      if (p.rerankScore != null && (existing.bestRerank === null || p.rerankScore > existing.bestRerank)) {
+        existing.bestRerank = p.rerankScore;
+      }
+    }
+    usedTokens += finalTok;
+  }
+
+  const items: AssembledMemoryHit[] = docOrder.map((id) => {
+    const b = buckets.get(id)!;
+    const ordered = [...b.passages].sort((a, c) => a.chunkIndex - c.chunkIndex);
+    return {
+      doc: b.doc,
+      passages: ordered,
+      snippet: ordered.map((x) => x.text).join("\n\n...\n\n"),
+      similarity: b.bestSim,
+      rerankScore: b.bestRerank,
+    };
+  });
+
+  return { items, estimatedTokens: usedTokens };
+}
+
+export interface MemorySearchOutput {
+  results: AssembledMemoryHit[];
+  allDocIds: string[];
+  kwOrder: string[];
+  semOrder: string[];
+  semanticUsed: boolean;
+  rerankUsed: boolean;
+  rerankDegraded: boolean;
+  tokenBudget: number;
+  estimatedTokens: number;
+}
+
+/**
+ * Unified hybrid memory retrieval (keyword + multi-chunk semantic + optional rerank + full-passage token budget).
+ * Powers `/api/memory/semantic` (MCP `memory_search`), `/api/ask` (`retrieveDocuments`), and nightly `eval-service`.
+ */
+export async function retrieveMemoryPassages(
+  db: Db,
+  settings: Settings,
+  redis: Redis | null,
+  user: UserRow,
+  q: string,
+  opts: {
+    limit?: number;
+    tool?: string | null;
+    days?: number | null;
+    maxTokens?: number;
+    maxPassagesPerDoc?: number;
+    allowRerank?: boolean;
+  } = {},
+): Promise<MemorySearchOutput> {
+  const limit = Math.max(1, opts.limit ?? 5);
+  const maxTokens = Math.max(200, opts.maxTokens ?? DEFAULT_SEARCH_MAX_TOKENS);
+  const maxPassagesPerDoc = opts.maxPassagesPerDoc ?? 2;
+  const rerankPoolCap = settings.rerankCandidates;
+  const candidateDocLimit = Math.min(30, Math.max(limit * 3, 15));
+
+  const mids = await userMachineIds(db, user, settings);
+  const terms = queryTerms(q);
+  const term = `%${q}%`;
+  const happenedExpr = sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`;
+
+  const baseConds: SQL[] = [];
+  if (opts.tool) baseConds.push(eq(documents.toolId, opts.tool));
+  if (opts.days) {
+    const cutoff = new Date(Date.now() - opts.days * 86400_000).toISOString();
+    baseConds.push(sql`${happenedExpr} >= ${cutoff}::timestamptz`);
+  }
+  const mf = machineFilter(mids, documents.machineId);
+  if (mf) baseConds.push(mf);
+
+  const fetchKw = async (): Promise<DocCandidate[]> => {
+    return db.transaction(async (tx) => {
+      const conds: SQL[] = [ilike(documents.title, term), ilike(documents.relativePath, term)];
+      let orderCols: SQL[] = [sql`${happenedExpr} DESC`];
+      if (terms.length) {
+        await useFulltextIndex(tx as unknown as Db);
+        const { tsquery, rankExpr } = await keywordMatch(tx as unknown as Db, terms);
+        conds.push(sql`${documents.id} IN (SELECT document_id FROM document_search WHERE content_tsv @@ to_tsquery('simple', ${tsquery}))`);
+        orderCols = [sql`${rankExpr} DESC`, sql`${happenedExpr} DESC`];
+      }
+      return tx
+        .select({
+          id: documents.id,
+          toolId: documents.toolId,
+          title: documents.title,
+          relativePath: documents.relativePath,
+          category: documents.category,
+          content: sql<string | null>`left(${documents.content}, 4000)`,
+          syncedAt: documents.syncedAt,
+          sourceModifiedAt: documents.sourceModifiedAt,
+          fileSizeBytes: documents.fileSizeBytes,
+        })
+        .from(documents)
+        .leftJoin(documentSearch, eq(documentSearch.documentId, documents.id))
+        .where(and(...baseConds, or(...conds)!))
+        .orderBy(...orderCols)
+        .limit(candidateDocLimit);
+    });
+  };
+
+  const fetchSemChunks = async () => {
+    try {
+      const embeds = await callEmbeddingServer(settings, redis, [q], 30);
+      if (!embeds || !embeds[0]) {
+        return { chunks: [] as { documentId: string; chunkId: string; chunkIndex: number; similarity: number }[], texts: new Map<string, string>() };
+      }
+      const chunks = await semanticChunkHits(db, embeds[0], rerankPoolCap, {
+        mids,
+        tool: opts.tool ?? null,
+        days: opts.days ?? null,
+        maxPerDoc: 3,
+      });
+      const texts = await chunkTexts(
+        db,
+        chunks.map((c) => c.chunkId),
+      );
+      return { chunks, texts };
+    } catch {
+      return { chunks: [] as { documentId: string; chunkId: string; chunkIndex: number; similarity: number }[], texts: new Map<string, string>() };
+    }
+  };
+
+  const [semRes, kwDocs] = await Promise.all([fetchSemChunks(), fetchKw()]);
+
+  const semOrder: string[] = [];
+  const semSeen = new Set<string>();
+  const semSimByDoc = new Map<string, number>();
+  const semChunksByDoc = new Map<string, { chunkIndex: number; text: string; similarity: number }[]>();
+  for (const ch of semRes.chunks) {
+    if (!semSeen.has(ch.documentId)) {
+      semSeen.add(ch.documentId);
+      semOrder.push(ch.documentId);
+    }
+    const prevSim = semSimByDoc.get(ch.documentId);
+    if (prevSim === undefined || ch.similarity > prevSim) semSimByDoc.set(ch.documentId, ch.similarity);
+    const text = (semRes.texts.get(ch.chunkId) ?? "").trim();
+    if (text) {
+      const list = semChunksByDoc.get(ch.documentId) ?? [];
+      list.push({ chunkIndex: ch.chunkIndex, text, similarity: ch.similarity });
+      semChunksByDoc.set(ch.documentId, list);
+    }
+  }
+
+  const kwOrder = kwDocs.map((d) => d.id);
+  const kwSet = new Set(kwOrder);
+  let allDocs: DocCandidate[] = [...kwDocs];
+  const missingDocIds = semOrder.filter((id) => !kwSet.has(id));
+  if (missingDocIds.length) {
+    const extraConds: SQL[] = [inArray(documents.id, missingDocIds)];
+    if (mf) extraConds.push(mf);
+    const extra = await db
+      .select({
+        id: documents.id,
+        toolId: documents.toolId,
+        title: documents.title,
+        relativePath: documents.relativePath,
+        category: documents.category,
+        content: sql<string | null>`left(${documents.content}, 4000)`,
+        syncedAt: documents.syncedAt,
+        sourceModifiedAt: documents.sourceModifiedAt,
+        fileSizeBytes: documents.fileSizeBytes,
+      })
+      .from(documents)
+      .where(and(...extraConds));
+    allDocs = [...allDocs, ...extra];
+  }
+
+  const fusedDocs = fuseRanks(allDocs, kwOrder, semOrder, q);
+  const docsById = new Map(fusedDocs.map((d) => [d.id, d]));
+
+  // Compute exact same document-level RRF score so passage priors preserve dual-channel & exact-token ranking
+  const kwRank = new Map(kwOrder.map((id, i) => [id, i]));
+  const semRank = new Map(semOrder.map((id, i) => [id, i]));
+  const exact = EXACT_TOKEN_RES.some((r) => r.test(q));
+  const [kwW, semW] = exact ? [1.6, 0.7] : [1.0, 1.0];
+  const qLower = q.toLowerCase().trim();
+  const docRrfScore = (d: DocCandidate): number => {
+    let s = 0;
+    const kr = kwRank.get(d.id);
+    const sr = semRank.get(d.id);
+    if (kr !== undefined) s += kwW / (RRF_K + kr + 1);
+    if (sr !== undefined) s += semW / (RRF_K + sr + 1);
+    if (kr !== undefined && sr !== undefined) s *= 1.3;
+    if (qLower && ((d.title ?? "").toLowerCase().includes(qLower) || (d.relativePath ?? "").toLowerCase().includes(qLower))) {
+      s *= 1.2;
+    }
+    return s;
+  };
+
+  // Fetch keyword-matched full passages for top keyword-matched docs (and any docs needing fallback)
+  const kwDocsInTop = fusedDocs.filter((d) => kwSet.has(d.id)).slice(0, candidateDocLimit);
+  const kwPassages = await keywordPassagesForDocs(db, kwDocsInTop, q, 2);
+
+  // Build deduplicated candidate passage pool (capped at rerankCandidates, default 40)
+  const candidates: PassageCandidate[] = [];
+  const exTerms = excerptTerms(q);
+  for (const doc of fusedDocs) {
+    const baseScore = docRrfScore(doc);
+    const perDoc: { chunkIndex: number; text: string; similarity: number | null; keywordMatch: boolean }[] = [];
+    const seenIdx = new Set<number>();
+
+    const kwList = kwPassages.get(doc.id) ?? [];
+    const semList = semChunksByDoc.get(doc.id) ?? [];
+    const semByIdx = new Map(semList.map((c) => [c.chunkIndex, c.similarity]));
+
+    // Prioritize keyword-matched chunks when query hit keyword channel (especially exact tokens), then semantic chunks
+    for (const kp of kwList) {
+      if (seenIdx.has(kp.chunkIndex)) continue;
+      seenIdx.add(kp.chunkIndex);
+      perDoc.push({
+        chunkIndex: kp.chunkIndex,
+        text: kp.text,
+        similarity: semByIdx.get(kp.chunkIndex) ?? semSimByDoc.get(doc.id) ?? null,
+        keywordMatch: true,
+      });
+    }
+    for (const sp of semList) {
+      if (seenIdx.has(sp.chunkIndex)) continue;
+      seenIdx.add(sp.chunkIndex);
+      perDoc.push({
+        chunkIndex: sp.chunkIndex,
+        text: sp.text,
+        similarity: sp.similarity,
+        keywordMatch: false,
+      });
+    }
+    if (!perDoc.length) {
+      const rawPrefix = (doc.content ?? "").trim();
+      const cleaned =
+        doc.category === "conversation"
+          ? cleanConversationExcerpt(rawPrefix.slice(0, 3000), doc.toolId) || rawPrefix.slice(0, CHUNK_SIZE)
+          : rawPrefix.slice(0, CHUNK_SIZE);
+      const fallbackText = cleaned.trim() || doc.title || doc.relativePath;
+      if (fallbackText) {
+        perDoc.push({
+          chunkIndex: 0,
+          text: fallbackText.slice(0, CHUNK_SIZE),
+          similarity: semSimByDoc.get(doc.id) ?? null,
+          keywordMatch: kwSet.has(doc.id),
+        });
+      }
+    }
+
+    perDoc.slice(0, 3).forEach((p, idx) => {
+      const decay = idx === 0 ? 1.0 : idx === 1 ? 0.85 : 0.72;
+      candidates.push({
+        documentId: doc.id,
+        chunkIndex: p.chunkIndex,
+        text: p.text,
+        similarity: p.similarity,
+        keywordMatch: p.keywordMatch,
+        priorScore: baseScore * decay,
+      });
+    });
+  }
+
+  candidates.sort((a, b) => b.priorScore - a.priorScore);
+  const pool = candidates.slice(0, Math.max(rerankPoolCap, limit * 2));
+
+  // Optional cross-encoder reranking (default OFF; graceful fallback on timeout / 429 / error)
+  const shouldRerank = opts.allowRerank !== false && isRerankConfigured(settings);
+  let orderedPassages: (PassageCandidate & { rerankScore?: number | null })[] = pool;
+  let rerankUsed = false;
+  let rerankDegraded = false;
+  if (shouldRerank && pool.length > 1) {
+    const rr = await rerankPassages(settings, q, pool, { maxCandidates: rerankPoolCap });
+    rerankUsed = rr.used;
+    rerankDegraded = rr.degraded;
+    if (rr.used) {
+      orderedPassages = rr.items.map((item) => ({
+        ...item,
+        rerankScore: rr.scores.get(item) ?? null,
+      }));
+    }
+  }
+
+  // Derive document-level ranking (reflecting reranker when active)
+  const allDocIds: string[] = [];
+  const docSeen = new Set<string>();
+  for (const p of orderedPassages) {
+    if (!docSeen.has(p.documentId)) {
+      docSeen.add(p.documentId);
+      allDocIds.push(p.documentId);
+    }
+  }
+  for (const d of fusedDocs) {
+    if (!docSeen.has(d.id)) {
+      docSeen.add(d.id);
+      allDocIds.push(d.id);
+    }
+  }
+
+  const assembled = assemblePassagesWithinBudget(orderedPassages, docsById, {
+    limit,
+    maxTokens,
+    maxPassagesPerDoc,
+    queryTerms: exTerms,
+  });
+
+  return {
+    results: assembled.items,
+    allDocIds,
+    kwOrder,
+    semOrder,
+    semanticUsed: semOrder.length > 0,
+    rerankUsed,
+    rerankDegraded,
+    tokenBudget: maxTokens,
+    estimatedTokens: assembled.estimatedTokens,
+  };
 }
 
 export function cleanConversationExcerpt(text: string, toolId?: string | null): string {
@@ -277,9 +930,14 @@ export async function retrieveDocuments(
   tool: string | null = null,
   days: number | null = null,
 ) {
-  const { docs, semSnippets } = await hybridRank(db, settings, redis, user, q, tool, days);
-  const topDocs = docs.slice(0, TOP_K);
-  const convIds = topDocs.filter((d) => d.category === "conversation").map((d) => d.id);
+  const retrieved = await retrieveMemoryPassages(db, settings, redis, user, q, {
+    limit: TOP_K,
+    tool,
+    days,
+    maxTokens: DEFAULT_SEARCH_MAX_TOKENS,
+  });
+  const topHits = retrieved.results.slice(0, TOP_K);
+  const convIds = topHits.filter((h) => h.doc.category === "conversation").map((h) => h.doc.id);
   const cachedMsgs = new Map<string, [string, string][]>();
   if (convIds.length) {
     try {
@@ -305,11 +963,10 @@ export async function retrieveDocuments(
     }
   }
 
-  return topDocs.map((d) => {
-    const rawText = semSnippets[d.id] ?? "";
+  return topHits.map(({ doc: d, snippet }) => {
     let cleanText = "";
     if (d.category === "conversation") {
-      if (rawText) cleanText = cleanConversationExcerpt(rawText, d.toolId);
+      if (snippet) cleanText = cleanConversationExcerpt(snippet, d.toolId) || snippet;
       if (!cleanText && cachedMsgs.get(d.id)?.length) {
         cleanText = cachedMsgs
           .get(d.id)!
@@ -318,7 +975,7 @@ export async function retrieveDocuments(
       }
       if (!cleanText && d.content) cleanText = cleanConversationExcerpt(d.content.slice(0, 3000), d.toolId);
     } else {
-      cleanText = (rawText || (d.content ?? "").slice(0, CHARS_PER_DOC))
+      cleanText = (snippet || (d.content ?? "").slice(0, CHARS_PER_DOC))
         .replace(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/g, "$1")
         .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "");
     }
@@ -344,7 +1001,7 @@ export async function retrieveDocuments(
       category: d.category,
       synced_at: pgToIso(d.syncedAt),
       happened_at: documentHappenedAt(d),
-      excerpt: cleanText.slice(0, CHARS_PER_DOC),
+      excerpt: cleanText,
     };
   });
 }

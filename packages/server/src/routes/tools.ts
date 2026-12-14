@@ -8,6 +8,7 @@ import type { AppEnv } from "../context";
 import { conversationMessages, documents, machines, tools } from "../db/pulled/schema";
 import { queryInt } from "../http";
 import { pgToIso } from "../pytime";
+import { documentHappenedAt } from "../services/ask-retrieval";
 import { machineFilter, userMachineIds } from "../services/visibility";
 
 export const toolRoutes = new Hono<AppEnv>();
@@ -100,6 +101,7 @@ toolRoutes.get("/:toolId/files", async (c) => {
       title: documents.title,
       fileSizeBytes: documents.fileSizeBytes,
       syncedAt: documents.syncedAt,
+      sourceModifiedAt: documents.sourceModifiedAt,
       aiSummary: documents.aiSummary,
       machineId: documents.machineId,
     })
@@ -120,6 +122,7 @@ toolRoutes.get("/:toolId/files", async (c) => {
       title: d.title,
       file_size_bytes: d.fileSizeBytes,
       synced_at: pgToIso(d.syncedAt),
+      happened_at: documentHappenedAt(d),
       ai_summary: d.aiSummary,
       device_name: d.machineId ? (names.get(d.machineId) ?? null) : null,
     })),

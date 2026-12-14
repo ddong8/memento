@@ -891,6 +891,8 @@ const zhCN = {
     evalIntro: "从你的资料里生成一套固定的问题，每周用问 AI 时同一套检索逻辑作答，看能不能找回正确的那篇。改检索、换模型之后分数变化一目了然。第一次运行会先生成题目，需要几分钟。",
     hit5: "前 5 条命中",
     hit1: "第 1 条就对",
+    evidenceHit: "原文含答案",
+    evalPassageMiss: "{n} 题文档进前 5 但返回原文未含答案",
     keywordSemantic: "关键词 / 语义",
     lastEval: "上次评测 {at}",
     semanticDown: "{n} 题向量服务没响应",

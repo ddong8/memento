@@ -10,11 +10,12 @@ import type { Db } from "../db/client";
 import { documents, evalCases, evalRuns } from "../db/pulled/schema";
 import { pgToIso, pgMs } from "../pytime";
 import { callPlainChat } from "./ai-provider";
-import { hybridRank, RRF_K, TOP_K } from "./ask-retrieval";
+import { DEFAULT_SEARCH_MAX_TOKENS, retrieveMemoryPassages, RRF_K, TOP_K } from "./ask-retrieval";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, EMBEDDED_CONTEXT_RE, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
 import { CHUNK_COUNT_PENALTY, POOL_MIN, POOL_PER_DOC } from "./embedding";
 import { COMMON_TERM_SHARE } from "./fulltext";
+import { isRerankConfigured } from "./rerank";
 
 export type EvalRunRow = typeof evalRuns.$inferSelect;
 
@@ -70,6 +71,57 @@ function norm(text: string): string {
 function grounded(evidence: string, passages: string[]): boolean {
   const e = norm(evidence);
   return e.length >= MIN_EVIDENCE && passages.some((p) => norm(p).includes(e));
+}
+
+export interface EvidenceEvalCaseInput {
+  evidence: string | null;
+  docRank: number | null;
+  returnedSnippets: string[];
+}
+
+export interface EvidenceEvalScore {
+  evidence_hit: number | null;
+  evidence_hit1: number | null;
+  evidence_cases: number;
+  evidence_hits: number;
+  doc_hit_passage_miss: number;
+}
+
+/**
+ * Evaluate whether the actual returned passage text (after chunk selection & token budgeting)
+ * contains the ground-truth verbatim `evidence` quote — catches truncation and wrong-chunk bugs
+ * that document-ID-only Hit@K misses. Zero LLM calls.
+ */
+export function scoreEvidencePassages(cases: EvidenceEvalCaseInput[]): EvidenceEvalScore {
+  let evidenceCases = 0;
+  let evidenceHits = 0;
+  let evidenceHit1 = 0;
+  let docHitPassageMiss = 0;
+  for (const c of cases) {
+    const e = norm(c.evidence || "");
+    if (e.length < MIN_EVIDENCE) continue;
+    evidenceCases++;
+    let hitIdx = -1;
+    for (let i = 0; i < c.returnedSnippets.length; i++) {
+      if (norm(c.returnedSnippets[i] || "").includes(e)) {
+        hitIdx = i;
+        break;
+      }
+    }
+    if (hitIdx >= 0) {
+      evidenceHits++;
+      if (hitIdx === 0) evidenceHit1++;
+    } else if (c.docRank !== null && c.docRank <= 5) {
+      docHitPassageMiss++;
+    }
+  }
+  return {
+    evidence_hit: evidenceCases ? Math.round((evidenceHits / evidenceCases) * 10000) / 10000 : null,
+    evidence_hit1: evidenceCases ? Math.round((evidenceHit1 / evidenceCases) * 10000) / 10000 : null,
+    evidence_cases: evidenceCases,
+    evidence_hits: evidenceHits,
+    doc_hit_passage_miss: docHitPassageMiss,
+  };
 }
 
 function ahead(expected: string, ordered: string[]): string[] {
@@ -341,11 +393,14 @@ function evalConfig(settings: Settings) {
     rrf_k: RRF_K,
     top_k: TOP_K,
     k: K,
+    token_budget: DEFAULT_SEARCH_MAX_TOKENS,
     semantic_pool: { min: POOL_MIN, per_doc: POOL_PER_DOC },
     chunk_count_penalty: CHUNK_COUNT_PENALTY,
     common_term_share: COMMON_TERM_SHARE,
     scoring: "any_holder",
     embedding: settings.embeddingModel || "bge-m3",
+    rerank_enabled: isRerankConfigured(settings),
+    rerank_model: isRerankConfigured(settings) ? settings.rerankModel : null,
     build: (settings.buildSha || "").slice(0, 12),
   };
 }
@@ -400,10 +455,18 @@ export async function runEval(
   let semanticEmpty = 0;
   let copies = 0;
   const misses: Record<string, unknown>[] = [];
+  const evidenceCasesInput: EvidenceEvalCaseInput[] = [];
+  const evidenceMisses: Record<string, unknown>[] = [];
 
   for (const c of cases) {
-    const { docs, kwOrder, semOrder } = await hybridRank(db, settings, redis, user, c.query, null, null, K);
-    const order = docs.map((d) => d.id);
+    const retrieved = await retrieveMemoryPassages(db, settings, redis, user, c.query, {
+      limit: K,
+      maxTokens: DEFAULT_SEARCH_MAX_TOKENS,
+    });
+    const order = retrieved.allDocIds.slice(0, K);
+    const kwOrder = retrieved.kwOrder;
+    const semOrder = retrieved.semOrder;
+    const returnedSnippets = retrieved.results.map((r) => r.snippet);
     const expected = c.expectedDocId;
     const otherSet = new Set<string>();
     for (const ranked of [order, kwOrder, semOrder]) {
@@ -422,17 +485,24 @@ export async function runEval(
     if (r === null && misses.length < 10) {
       misses.push({ query: c.query, expected_doc_id: expected, evidence: c.evidence });
     }
+    evidenceCasesInput.push({ evidence: c.evidence, docRank: r, returnedSnippets });
+    if (c.evidence && norm(c.evidence).length >= MIN_EVIDENCE && !grounded(c.evidence, returnedSnippets) && evidenceMisses.length < 10) {
+      evidenceMisses.push({ query: c.query, expected_doc_id: expected, evidence: c.evidence, doc_rank: r });
+    }
   }
 
+  const evidenceMetrics = scoreEvidencePassages(evidenceCasesInput);
   const metrics = {
     hybrid: scoreRanks(fused),
     keyword: scoreRanks(keyword),
     semantic: scoreRanks(semantic),
+    ...evidenceMetrics,
     semantic_unavailable: semanticEmpty,
     stale,
     answered_by_copy: copies,
     grounded: allCases.some((c) => Boolean(c.evidence)),
     misses,
+    evidence_misses: evidenceMisses,
   };
   const [run] = await db
     .insert(evalRuns)
@@ -484,12 +554,14 @@ export function regression(runs: EvalRunRow[]): Record<string, unknown> | null {
   const earlier = runs.slice(1).filter((r) => r.setVersion === latest.setVersion);
   const metric = (run: EvalRunRow, key: string): number | null => {
     const m = (run.metrics as Record<string, unknown>) || {};
+    if (key === "evidence_hit") return typeof m.evidence_hit === "number" ? m.evidence_hit : null;
     const h = m.hybrid && typeof m.hybrid === "object" ? (m.hybrid as Record<string, unknown>) : {};
     return typeof h[key] === "number" ? (h[key] as number) : null;
   };
   const checks: [string, (was: number, now: number) => boolean][] = [
     ["hit5", (was, now) => was - now >= REGRESSION],
     ["mrr", (was, now) => was > 0 && (was - now) / was >= MRR_REGRESSION],
+    ["evidence_hit", (was, now) => was - now >= REGRESSION],
   ];
   for (const [key, fell] of checks) {
     const now = metric(latest, key);
@@ -518,6 +590,7 @@ export async function evalSummary(db: Db, user: Pick<UserRow, "id">) {
         set_version: r.setVersion,
         hit5: h.hit5 ?? null,
         mrr: h.mrr ?? null,
+        evidence_hit: typeof m.evidence_hit === "number" ? m.evidence_hit : null,
       };
     }),
     regression: regression(runs),

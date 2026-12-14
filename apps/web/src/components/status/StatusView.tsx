@@ -816,11 +816,15 @@ function Eval({
               { label: h.hit5, value: percent(hybrid.hit5), color: regressed === "hit5" ? DANGER : undefined },
               { label: h.hit1, value: percent(hybrid.hit1) },
               { label: "MRR", value: typeof hybrid.mrr === "number" ? hybrid.mrr.toFixed(2) : "—", color: regressed === "mrr" ? DANGER : undefined },
+              ...(typeof metrics.evidence_hit === "number"
+                ? [{ label: h.evidenceHit, value: percent(metrics.evidence_hit), color: regressed === "evidence_hit" ? DANGER : undefined }]
+                : []),
               { label: h.keywordSemantic, value: `${percent(obj(metrics.keyword).hit5)} / ${percent(obj(metrics.semantic).hit5)}` },
             ]}
           />
           <Hint>
             {fmt(h.lastEval, { at: time(latest.created_at) })}
+            {num(metrics.doc_hit_passage_miss) > 0 && ` · ${fmt(h.evalPassageMiss, { n: num(metrics.doc_hit_passage_miss) })}`}
             {num(metrics.semantic_unavailable) > 0 && ` · ${fmt(h.semanticDown, { n: num(metrics.semantic_unavailable) })}`}
             {num(metrics.stale) > 0 && ` · ${fmt(h.evalStaleCases, { n: num(metrics.stale) })}`}
             {num(metrics.answered_by_copy) > 0 && ` · ${fmt(h.evalCopies, { n: num(metrics.answered_by_copy) })}`}

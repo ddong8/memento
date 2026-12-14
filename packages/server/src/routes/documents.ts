@@ -13,6 +13,7 @@ import { accessLogs, documents, knowledgeEntities, knowledgeObservations } from 
 import { HttpError, pathUuid, queryInt, queryRequiredString } from "../http";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
+import { documentHappenedAt } from "../services/ask-retrieval";
 import { withPending } from "../services/content-staging";
 import { canViewDocument } from "../services/permissions";
 import { hostForCheck, isPublicIp } from "../services/public-address";
@@ -189,6 +190,7 @@ async function getDocWithPermission(
     aiSummary: documents.aiSummary,
     visibility: documents.visibility,
     syncedAt: documents.syncedAt,
+    sourceModifiedAt: documents.sourceModifiedAt,
     createdAt: documents.createdAt,
     updatedAt: documents.updatedAt,
     ...(includeContent ? { content: documents.content, metadata: documents.metadata } : {}),
@@ -230,6 +232,7 @@ documentRoutes.get("/:docId", async (c) => {
     metadata: "metadata" in doc ? doc.metadata : {},
     ai_summary: doc.aiSummary,
     synced_at: pgToIso(doc.syncedAt),
+    happened_at: documentHappenedAt(doc),
     created_at: pgToIso(doc.createdAt),
     updated_at: pgToIso(doc.updatedAt),
   });

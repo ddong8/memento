@@ -1598,16 +1598,25 @@ projectRoutes.get("/:project_id/blueprint", async (c) => {
         title: documents.title,
         relativePath: documents.relativePath,
         syncedAt: documents.syncedAt,
+        sourceModifiedAt: documents.sourceModifiedAt,
         content: documents.content,
         aiSummary: documents.aiSummary,
       })
       .from(documents)
       .where(and(...curatedConds))
-      .orderBy(desc(documents.syncedAt))
+      .orderBy(desc(sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`))
       .limit(100)
   ).filter((d) => !isExportNoise(d.relativePath));
 
-  let convs: { id: string; title: string | null; relativePath: string; toolId: string; syncedAt: string; aiSummary: string | null }[] = [];
+  let convs: {
+    id: string;
+    title: string | null;
+    relativePath: string;
+    toolId: string;
+    syncedAt: string;
+    sourceModifiedAt: string | null;
+    aiSummary: string | null;
+  }[] = [];
   if (recentConvs > 0) {
     const convConds: SQL[] = [eq(documents.projectId, pid), eq(documents.category, "conversation")];
     if (mf) convConds.push(mf);
@@ -1619,11 +1628,12 @@ projectRoutes.get("/:project_id/blueprint", async (c) => {
           relativePath: documents.relativePath,
           toolId: documents.toolId,
           syncedAt: documents.syncedAt,
+          sourceModifiedAt: documents.sourceModifiedAt,
           aiSummary: documents.aiSummary,
         })
         .from(documents)
         .where(and(...convConds))
-        .orderBy(desc(documents.syncedAt))
+        .orderBy(desc(sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`))
         .limit(recentConvs)
     ).filter((d) => !isExportNoise(d.relativePath));
   }
@@ -1682,6 +1692,7 @@ projectRoutes.get("/:project_id/blueprint", async (c) => {
       title: d.title,
       relative_path: d.relativePath,
       synced_at: pgToIso(d.syncedAt),
+      happened_at: pgToIso(d.sourceModifiedAt || d.syncedAt),
       content: d.content,
       ai_summary: d.aiSummary,
     })),
@@ -1690,6 +1701,7 @@ projectRoutes.get("/:project_id/blueprint", async (c) => {
       title: d.title || d.relativePath.split("/").pop(),
       tool_id: d.toolId,
       synced_at: pgToIso(d.syncedAt),
+      happened_at: pgToIso(d.sourceModifiedAt || d.syncedAt),
       ai_summary: d.aiSummary,
     })),
     knowledge_graph: {

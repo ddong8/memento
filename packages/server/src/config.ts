@@ -113,6 +113,13 @@ export function loadSettings(env: Env = process.env) {
     embeddingApiUrl: s("embedding_api_url", "https://api.siliconflow.cn/v1").replace(/\/+$/, ""),
     embeddingApiKey: s("embedding_api_key"),
     embeddingModel: s("embedding_model", "BAAI/bge-m3"),
+    // Optional cross-encoder reranker (default OFF: candidate passages are sent to the configured endpoint)
+    rerankEnabled: parseBool(s("rerank_enabled"), false),
+    rerankApiUrl: s("rerank_api_url").trim().replace(/\/+$/, ""),
+    rerankApiKey: s("rerank_api_key").trim(),
+    rerankModel: s("rerank_model", "BAAI/bge-reranker-v2-m3").trim(),
+    rerankTimeoutMs: Math.max(500, Math.min(30_000, parseIntStrict(s("rerank_timeout_ms"), 3000, "RERANK_TIMEOUT_MS"))),
+    rerankCandidates: Math.max(5, Math.min(100, parseIntStrict(s("rerank_candidates"), 40, "RERANK_CANDIDATES"))),
     sessionHeavyTokens: parseIntStrict(s("session_heavy_tokens"), 150000, "SESSION_HEAVY_TOKENS"),
     messageAuditMode: s("message_audit_mode", "observe").trim().toLowerCase(),
     enableScheduler: parseBool(s("enable_scheduler"), false),

@@ -14,7 +14,6 @@ import {
   conversationMessages,
   dailySummaries,
   documentEmbeddings,
-  documents,
   dreamJournals,
   knowledgeEntities,
   knowledgeObservations,
@@ -22,6 +21,7 @@ import {
   userMemories } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
+import { DEFAULT_SEARCH_MAX_TOKENS, documentHappenedAt, retrieveMemoryPassages } from "../services/ask-retrieval";
 import { cluster } from "../services/cluster";
 import { exportCoreMemoryMarkdown } from "../services/dreaming-core";
 import {
@@ -31,11 +31,12 @@ import {
   runDreamingPipeline,
   runUserBackfillAsync,
 } from "../services/dreaming-service";
-import { callEmbeddingServer, chunkTexts, semanticDocumentHits, toVectorLiteral } from "../services/embedding";
+import { callEmbeddingServer, isEmbeddingConfigured, toVectorLiteral } from "../services/embedding";
 import { findEntity } from "../services/entity-canon";
 import { touchRecalled } from "../services/guidance-service";
 import { renderMindResonanceMarkdown, senseResonance } from "../services/mind-resonance-service";
-import { seesAll, userMachineIds } from "../services/visibility";
+import { isRerankConfigured } from "../services/rerank";
+import { seesAll } from "../services/visibility";
 
 export const memoryRoutes = new Hono<AppEnv>();
 
@@ -309,6 +310,8 @@ memoryRoutes.post("/observations", async (c) => {
 });
 
 // ---- GET /api/memory/semantic ----
+// Primary search endpoint for MCP `memory_search`. Uses hybrid keyword + multi-chunk semantic fusion,
+// optional cross-encoder reranking, full-chunk passages under a token budget, and true happened_at timestamps.
 memoryRoutes.get("/semantic", async (c) => {
   const { db, settings } = c.var.deps;
   const redis = c.var.deps.redis();
@@ -319,57 +322,46 @@ memoryRoutes.get("/semantic", async (c) => {
   const toolFilter = c.req.query("tool_filter") || null;
   const daysRaw = c.req.query("days");
   const days = daysRaw !== undefined ? queryInt(c, "days", 30, { ge: 1, le: 3650 }) : null;
+  const maxTokens = queryInt(c, "max_tokens", DEFAULT_SEARCH_MAX_TOKENS, { ge: 200, le: 16000 });
 
-  const mids = await userMachineIds(db, user, settings);
   const cleanQ = q.trim().toLowerCase();
-  const cacheKey = `semantic:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}`;
+  const rerankTag = isRerankConfigured(settings) ? settings.rerankModel || "on" : "off";
+  const cacheKey = `semantic:v3:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${rerankTag}`;
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
-  const embeds = await callEmbeddingServer(settings, redis, [q], 30);
-  if (!embeds || !embeds[0]) return c.json({ results: [], note: "embedding-server-unavailable" });
+  const search = await retrieveMemoryPassages(db, settings, redis, user, q, {
+    limit,
+    tool: toolFilter,
+    days,
+    maxTokens,
+  });
 
-  const hits = await semanticDocumentHits(db, embeds[0], limit, { mids, tool: toolFilter, days });
-  const texts = await chunkTexts(
-    db,
-    hits.map((h) => h.chunkId),
-  );
-  const docsMap = new Map<
-    string,
-    { id: string; toolId: string; title: string | null; relativePath: string; category: string; syncedAt: string }
-  >();
-  if (hits.length) {
-    const dRows = await db
-      .select({
-        id: documents.id,
-        toolId: documents.toolId,
-        title: documents.title,
-        relativePath: documents.relativePath,
-        category: documents.category,
-        syncedAt: documents.syncedAt,
-      })
-      .from(documents)
-      .where(inArray(documents.id, hits.map((h) => h.documentId)));
-    for (const r of dRows) docsMap.set(r.id, r);
-  }
-
-  const results = [];
-  for (const h of hits) {
-    const d = docsMap.get(h.documentId);
-    if (!d) continue;
-    results.push({
+  const results = search.results.map((hit) => {
+    const d = hit.doc;
+    return {
       id: d.id,
       tool_id: d.toolId,
       title: d.title || (d.relativePath ? d.relativePath.split("/").pop() : ""),
       relative_path: d.relativePath,
       category: d.category,
-      snippet: (texts.get(h.chunkId) || "").slice(0, 400),
+      snippet: hit.snippet,
       synced_at: pgToIso(d.syncedAt),
-      score: Math.round(h.similarity * 10000) / 10000,
-    });
-  }
-  const payload = { results };
-  await cacheSet(redis, cacheKey, payload, 300);
+      happened_at: documentHappenedAt(d),
+      score: hit.similarity === null ? null : Math.round(hit.similarity * 10000) / 10000,
+      ...(hit.rerankScore !== null ? { rerank_score: Math.round(hit.rerankScore * 10000) / 10000 } : {}),
+    };
+  });
+
+  const payload = {
+    results,
+    semantic_used: search.semanticUsed,
+    rerank_used: search.rerankUsed,
+    token_budget: search.tokenBudget,
+    estimated_tokens: search.estimatedTokens,
+  };
+  const degraded = (isEmbeddingConfigured(settings) && !search.semanticUsed) || search.rerankDegraded;
+  if (!degraded) await cacheSet(redis, cacheKey, payload, 300);
   return c.json(payload);
 });
 

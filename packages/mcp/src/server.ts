@@ -282,18 +282,19 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
         limit: z.number().int().optional().describe("Max results to return (default 5)"),
         tool_filter: z.string().optional().describe("Optional tool filter (claude_code, codex, cursor, antigravity, workbuddy, openclaw, obsidian)"),
         days: z.number().int().optional().describe("Optional time filter — only search last N days"),
+        max_tokens: z.number().int().optional().describe("Optional total token budget for returned passages (default 4000)"),
       },
     },
-    async ({ query, limit, tool_filter, days }) => {
+    async ({ query, limit, tool_filter, days, max_tokens }) => {
       try {
-        const results = await remote.search(query, limit ?? 5, tool_filter, days);
+        const results = await remote.search(query, limit ?? 5, tool_filter, days, max_tokens);
         if (!results.length) return text("No matching memories found.");
         return text(
           results
             .map(
               (r, i) =>
                 `## Result ${i + 1}: ${s(r.title) || s(r.relative_path) || "Untitled"} (${s(r.tool_id)})\n` +
-                `**Source**: ${s(r.relative_path)}\n**Date**: ${day(r.synced_at)}\n` +
+                `**Source**: ${s(r.relative_path)}\n**Date**: ${day(r.happened_at || r.synced_at)}\n` +
                 (r.id ? `**Doc id**: \`${s(r.id)}\`\n` : "") +
                 `\n${s(r.snippet)}\n`,
             )
@@ -352,14 +353,15 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
           }
         }),
       );
-      let filtered = files.filter((f) => s(f.synced_at) >= cutoff && !isNoise(f.relative_path));
+      const eventTime = (f: Json) => s(f.happened_at) || s(f.synced_at);
+      let filtered = files.filter((f) => eventTime(f) >= cutoff && !isNoise(f.relative_path));
       if (project) filtered = filtered.filter((f) => s(f.relative_path).toLowerCase().includes(project.toLowerCase()));
-      filtered.sort((a, b) => s(b.synced_at).localeCompare(s(a.synced_at)));
+      filtered.sort((a, b) => eventTime(b).localeCompare(eventTime(a)));
       if (!filtered.length) return text(`No ${category} memories in last ${days} days.`);
       return text(
         [
           `# Recent ${category} (last ${days} days)\n`,
-          ...filtered.slice(0, limit).map((f) => `- [${s(f._tool_id)}] **${s(f.title) || s(f.relative_path)}** — ${day(f.synced_at)}${f.id ? ` — \`${s(f.id)}\`` : ""}`),
+          ...filtered.slice(0, limit).map((f) => `- [${s(f._tool_id)}] **${s(f.title) || s(f.relative_path)}** — ${day(f.happened_at || f.synced_at)}${f.id ? ` — \`${s(f.id)}\`` : ""}`),
         ].join("\n"),
       );
     },
@@ -484,7 +486,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
         out.push("## Curated documents");
         let cut = 0;
         for (const d of curated) {
-          out.push(`\n### [${s(d.category)}] ${s(d.title) || s(d.relative_path)}`, `*${s(d.relative_path)}*  ·  *${day(d.synced_at)}*${d.id ? `  ·  doc id \`${s(d.id)}\`` : ""}`);
+          out.push(`\n### [${s(d.category)}] ${s(d.title) || s(d.relative_path)}`, `*${s(d.relative_path)}*  ·  *${day(d.happened_at || d.synced_at)}*${d.id ? `  ·  doc id \`${s(d.id)}\`` : ""}`);
           if (d.ai_summary) out.push(`\n**AI summary**: ${s(d.ai_summary)}`);
           const body = s(d.content);
           const head = brief ? opening(body, DOC_OPENING_CHARS) : body;
@@ -514,7 +516,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
       if (convs.length) {
         out.push("## Recent conversations");
         for (const c of convs) {
-          out.push(`\n### ${s(c.title) || "Untitled"} (${day(c.synced_at)}, ${s(c.tool_id)})`, `_doc id: \`${s(c.id)}\`  ·  call \`memory_conversation(doc_id)\` for full text_`);
+          out.push(`\n### ${s(c.title) || "Untitled"} (${day(c.happened_at || c.synced_at)}, ${s(c.tool_id)})`, `_doc id: \`${s(c.id)}\`  ·  call \`memory_conversation(doc_id)\` for full text_`);
           if (c.ai_summary) out.push("", s(c.ai_summary));
         }
       }
@@ -565,7 +567,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
     "memory_open",
     {
       description:
-        "Fetch the full content of a document by its ID. Pair this with memory_search / memory_recall — those return short snippets, this returns the whole file.",
+        "Fetch the full content of a document by its ID. Pair this with memory_search / memory_recall — those return top matching passages, this returns the whole file.",
       inputSchema: { doc_id: z.string().describe("Document UUID (from a search result)") },
     },
     async ({ doc_id }) => {
@@ -573,7 +575,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
         const doc = await remote.get<Json>(`/api/documents/${encodeURIComponent(doc_id)}`);
         let header =
           `# ${s(doc.title) || s(doc.relative_path) || "Untitled"}\n` +
-          `**Tool**: ${s(doc.tool_id)}  ·  **Category**: ${s(doc.category)}  ·  **Synced**: ${day(doc.synced_at)}\n` +
+          `**Tool**: ${s(doc.tool_id)}  ·  **Category**: ${s(doc.category)}  ·  **Date**: ${day(doc.happened_at || doc.synced_at)}\n` +
           `**Path**: \`${s(doc.relative_path)}\`\n`;
         if (doc.ai_summary) header += `\n**AI summary**: ${s(doc.ai_summary)}\n`;
         return text(`${header}\n---\n${s(doc.content) || "(empty)"}`);

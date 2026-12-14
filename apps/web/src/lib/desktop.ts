@@ -136,6 +136,8 @@ export interface MobilePairResult {
 
 export interface MementoDesktop {
   isDesktop: true;
+  /** Desktop 1.0.209+: synchronous process.platform ("darwin" | "win32" | "linux"). */
+  platform?: string;
   /** v1.0.156+: true when macOS vibrancy or Windows 11 Mica native backdrop is supported by this window. */
   nativeGlass?: boolean;
   info(): Promise<DesktopInfo>;
@@ -154,19 +156,32 @@ export interface MementoDesktop {
   /** v1.0.192+: native OS folder picker so users can pick any project directory directly. */
   pickDirectory?(defaultPath?: string): Promise<string | null>;
   readFile?(path: string): Promise<{ content?: string; error?: string }>;
-  /** Desktop 1.0.206+: copy genuine file to OS clipboard (NSFilenamesPboardType / CF_HDROP), open macOS ShareMenu, or native drag-out to WeChat. */
+  /** Desktop 1.0.206+: copy genuine file or link to OS clipboard + activate WeChat, open macOS ShareMenu, or native drag-out to WeChat. */
   share?: {
+    /** Desktop 1.0.209+: true only on macOS where Electron ShareMenu is natively supported. */
+    canSystemShareMenu?: boolean;
     copyFileForWeChat(options: {
       localPath?: string | null;
       url?: string;
       filename?: string;
       openWeChat?: boolean;
     }): Promise<{ ok: boolean; filePath?: string; wechatOpened?: boolean; error?: string }>;
+    copyTextForWeChat?(options: {
+      title?: string;
+      url?: string;
+      text?: string;
+      openWeChat?: boolean;
+    }): Promise<{ ok: boolean; wechatOpened?: boolean; error?: string }>;
     openSystemShareMenu?(options: {
       localPath?: string | null;
       url?: string;
       filename?: string;
-    }): Promise<{ ok: boolean; filePath?: string; error?: string }>;
+    }): Promise<{ ok: boolean; filePath?: string; unsupported?: boolean; error?: string }>;
+    openSystemShareLink?(options: {
+      title?: string;
+      url?: string;
+      text?: string;
+    }): Promise<{ ok: boolean; unsupported?: boolean; error?: string }>;
     startFileDrag?(localPath: string): void;
   };
   toMediaUrl?(path: string): string;

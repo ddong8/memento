@@ -16,6 +16,7 @@ const nativeGlass = process.argv.includes("--memento-native-glass");
 
 contextBridge.exposeInMainWorld("mementoDesktop", {
   isDesktop: true,
+  platform: process.platform,
   nativeGlass,
   info: () => ipcRenderer.invoke("app:info"),
   setOpenAtLogin: (on: boolean) => ipcRenderer.invoke("app:set-open-at-login", on),
@@ -33,10 +34,19 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   readFile: (path: string) => ipcRenderer.invoke("fs:read-file", path),
   fetchText: (url: string) => ipcRenderer.invoke("net:fetch-text", url),
   share: {
+    canSystemShareMenu: process.platform === "darwin",
     copyFileForWeChat: (options: { localPath?: string; url?: string; filename?: string; openWeChat?: boolean }) =>
       ipcRenderer.invoke("share:copy-file-for-wechat", options),
-    openSystemShareMenu: (options: { localPath?: string; url?: string; filename?: string }) =>
-      ipcRenderer.invoke("share:open-system-menu", options),
+    copyTextForWeChat: (options: { title?: string; url?: string; text?: string; openWeChat?: boolean }) =>
+      ipcRenderer.invoke("share:copy-text-for-wechat", options),
+    ...(process.platform === "darwin"
+      ? {
+          openSystemShareMenu: (options: { localPath?: string; url?: string; filename?: string }) =>
+            ipcRenderer.invoke("share:open-system-menu", options),
+          openSystemShareLink: (options: { title?: string; url?: string; text?: string }) =>
+            ipcRenderer.invoke("share:open-system-link", options),
+        }
+      : {}),
     startFileDrag: (localPath: string) => ipcRenderer.send("share:start-drag", localPath),
   },
   // Each segment encoded, so "#" and "?" in a file name stay part of it

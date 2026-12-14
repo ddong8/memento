@@ -21,7 +21,7 @@ const defaultServerUrl = (): string => managedPolicy().serverUrl || DEFAULT_SERV
 
 import { DaemonHost, type DaemonMode } from "./daemon-host";
 import { migrateServerData, type EmbeddedProcessHandle } from "./embedded-server";
-import { activateWeChatApp, stageShareFile, writeFileToOsClipboard } from "./file-share";
+import { activateWeChatApp, formatShareTextForWeChat, stageShareFile, writeFileToOsClipboard } from "./file-share";
 import { disposeFrontmostAppWatcher, getFrontmostAppName } from "./frontmost-app";
 import { AppUsageTracker } from "./app-usage";
 import { LocalServer } from "./local-server";
@@ -1899,8 +1899,11 @@ function setupIpc(): void {
     return { ok: true, filePath: staged.filePath, wechatOpened };
   });
 
-  // macOS native ShareMenu for local/staged files
+  // macOS native ShareMenu for local/staged files (macOS-only in Electron)
   handle("share:open-system-menu", async (_e, rawOpts: unknown) => {
+    if (process.platform !== "darwin") {
+      return { ok: false, unsupported: true, error: "当前系统暂不支持原生系统分享菜单，请使用「发给微信」" };
+    }
     const opts = (rawOpts && typeof rawOpts === "object" ? rawOpts : {}) as {
       localPath?: unknown;
       url?: unknown;
@@ -1922,21 +1925,76 @@ function setupIpc(): void {
     if (!staged.ok || !staged.filePath) {
       return { ok: false, error: staged.error || "文件准备失败" };
     }
-    if (process.platform === "darwin" && win && !win.isDestroyed()) {
+    if (win && !win.isDestroyed()) {
       const shareMenu = new ShareMenu({ filePaths: [staged.filePath] });
       shareMenu.popup({ window: win });
       return { ok: true, filePath: staged.filePath };
     }
-    const copied = await writeFileToOsClipboard(staged.filePath, process.platform, {
-      clipboard: {
-        writeUriList: async (uriList: string) => {
-          await clipboard.write([new ClipboardItem({ "text/uri-list": uriList })]);
-        },
-      },
-    });
-    return copied.ok
-      ? { ok: true, filePath: staged.filePath }
-      : { ok: false, error: copied.error || "分享失败" };
+    return { ok: false, error: "主窗口不可用" };
+  });
+
+  // Conversation link / text sharing for WeChat Desktop (copy text to clipboard + activate WeChat)
+  handle("share:copy-text-for-wechat", async (_e, rawOpts: unknown) => {
+    const opts = (rawOpts && typeof rawOpts === "object" ? rawOpts : {}) as {
+      title?: unknown;
+      url?: unknown;
+      text?: unknown;
+      openWeChat?: unknown;
+    };
+    const title = typeof opts.title === "string" ? opts.title.trim() : undefined;
+    const url = typeof opts.url === "string" ? opts.url.trim() : undefined;
+    const text = typeof opts.text === "string" ? opts.text.trim() : undefined;
+    const openWeChat = opts.openWeChat !== false;
+    const payload = formatShareTextForWeChat({ title, url, text });
+    if (!payload) {
+      return { ok: false, error: "没有可分享的内容" };
+    }
+    clipboard.writeText(payload);
+    const wechatOpened = openWeChat ? await activateWeChatApp(process.platform) : false;
+    return { ok: true, wechatOpened };
+  });
+
+  // macOS native ShareMenu for conversation links & text (WeChat share extension, AirDrop, Mail, Messages)
+  handle("share:open-system-link", async (_e, rawOpts: unknown) => {
+    if (process.platform !== "darwin") {
+      return { ok: false, unsupported: true, error: "当前系统暂不支持原生系统分享菜单" };
+    }
+    const opts = (rawOpts && typeof rawOpts === "object" ? rawOpts : {}) as {
+      title?: unknown;
+      url?: unknown;
+      text?: unknown;
+    };
+    const rawUrl = typeof opts.url === "string" ? opts.url.trim() : "";
+    const rawTitle = typeof opts.title === "string" ? opts.title.trim() : "";
+    const rawText = typeof opts.text === "string" ? opts.text.trim() : "";
+
+    let safeUrl: string | undefined;
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          safeUrl = parsed.toString();
+        }
+      } catch {
+        // ignore invalid url
+      }
+    }
+    const texts: string[] = [];
+    if (rawText) texts.push(rawText);
+    else if (rawTitle && !safeUrl) texts.push(rawTitle);
+
+    if (!safeUrl && texts.length === 0) {
+      return { ok: false, error: "没有可分享的链接或内容" };
+    }
+    if (win && !win.isDestroyed()) {
+      const shareMenu = new ShareMenu({
+        ...(safeUrl ? { urls: [safeUrl] } : {}),
+        ...(texts.length > 0 ? { texts } : {}),
+      });
+      shareMenu.popup({ window: win });
+      return { ok: true };
+    }
+    return { ok: false, error: "主窗口不可用" };
   });
 
   // Native OS file drag-out so users can drag attachments straight into WeChat Desktop chat windows

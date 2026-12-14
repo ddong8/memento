@@ -1,11 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/lib/i18n";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { Btn, Chip, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { useMediaInspector, extractMediaFromMarkdown } from "./viewers/MediaInspectorContext";
+import {
+  getConversationShareCapabilities,
+  openSystemShareForLink,
+  shareLinkToWeChat,
+} from "@/lib/media-share";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "react-icons/si";
 import { FiCheck, FiCopy, FiShare2 } from "react-icons/fi";
@@ -74,10 +80,15 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
   const [showViews, setShowViews] = useState(false);
   const [notice, setNotice] = useState("");
 
-  // Look for an existing share on this target when modal opens.
+  // Look for an existing share on this target when modal opens (reset stale share when target changes).
   useEffect(() => {
     if (!open) return;
     let alive = true;
+    setExisting(null);
+    setViewCount(0);
+    setViews([]);
+    setShowViews(false);
+    setNotice("");
     authFetch(`${getApiBase()}/api/share`)
       .then((r) => r.json())
       .then((rows: Array<CreatedShare & { kind: string; target_id: string; revoked_at: string | null; view_count: number }>) => {
@@ -133,13 +144,15 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  const publicUrl = existing ? `${typeof window !== "undefined" ? window.location.origin : ""}/s/${existing.token}` : "";
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const publicUrl = existing ? `${origin}/s/${existing.token}` : "";
   const isDirected = !!existing?.target_user_id;
+  const shareCaps = getConversationShareCapabilities();
 
-  const handleCreate = async () => {
+  const createShareLink = async (): Promise<string | null> => {
     if (audience === "user" && !targetUserId) {
       setNotice(t.share.pickRecipient);
-      return;
+      return null;
     }
     setLoading(true);
     setNotice("");
@@ -163,11 +176,22 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
         target_user_label: data.target_user_label,
       });
       setViewCount(0);
+      return `${origin}/s/${data.token}`;
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "create failed");
+      return null;
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCreate = async () => {
+    await createShareLink();
+  };
+
+  const ensureShareUrl = async (): Promise<string | null> => {
+    if (publicUrl) return publicUrl;
+    return await createShareLink();
   };
 
   const handleRevoke = async () => {
@@ -224,53 +248,37 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     }
   };
 
-  const handleSystemShare = async () => {
-    if (!publicUrl) return;
-
-    // Trigger haptic feedback
-    if (typeof window !== "undefined" && window.__memento_haptic) {
-      try { window.__memento_haptic("medium"); } catch {}
-    }
-
-    // Always copy URL to clipboard as guaranteed fallback
-    await copyTextToClipboard(publicUrl);
-
-    // 1. Native app bridge
-    if (typeof window !== "undefined" && window.ReactNativeWebView?.postMessage) {
-      try {
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: "share",
-          url: publicUrl,
-          title: title || "Memento",
-        }));
-      } catch {}
-      setNotice(t.share.systemShareTriggered || "已发起分享（链接已复制到剪贴板）");
+  const handleWeChatShare = async () => {
+    const url = await ensureShareUrl();
+    if (!url) return;
+    const res = await shareLinkToWeChat({ url, title: title || "Memento" });
+    if (res.ok) {
+      const pasteKey = shareCaps.isMac ? "⌘V" : "Ctrl+V";
+      setNotice(
+        res.channel === "desktop-wechat" && res.wechatOpened
+          ? `已复制链接并打开微信，切入聊天框按 ${pasteKey} 即可发送`
+          : res.channel === "mobile-native" || res.channel === "web-share"
+            ? (t.share.systemShareTriggered || "已发起分享（链接已复制到剪贴板）")
+            : `已复制分享链接，切入微信聊天框按 ${pasteKey} 即可发送`,
+      );
       setTimeout(() => setNotice(""), 3000);
-      return;
     }
-
-    // 2. Web Share API (Safari iOS / macOS / Chrome)
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-      try {
-        await navigator.share({
-          title: title || "Memento",
-          url: publicUrl,
-        });
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
-      }
-    }
-
-    setNotice(t.share.copied);
-    setTimeout(() => setNotice(""), 1500);
   };
 
-  const canSystemShare =
-    typeof window !== "undefined" &&
-    (!!window.ReactNativeWebView?.postMessage || (typeof navigator !== "undefined" && typeof navigator.share === "function"));
+  const handleSystemShare = async () => {
+    const url = await ensureShareUrl();
+    if (!url) return;
+    const res = await openSystemShareForLink({ url, title: title || "Memento" });
+    if (res.ok) {
+      if (res.channel === "mobile-native") {
+        setNotice(t.share.systemShareTriggered || "已发起系统分享（可在面板中直接选择微信）");
+        setTimeout(() => setNotice(""), 3000);
+      } else if (res.channel === "clipboard") {
+        setNotice(t.share.copied);
+        setTimeout(() => setNotice(""), 1500);
+      }
+    }
+  };
 
   const handleLoadViews = async () => {
     if (!existing) return;
@@ -356,11 +364,12 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     kind === "conversation" ? (t.share.targetConversation || "对话分享") :
     t.share.targetMemory;
 
-  return (
+  const modalNode = (
     <div
       onClick={onClose}
+      className="app-region-no-drag"
       style={{
-        position: "fixed", inset: 0, zIndex: 80,
+        position: "fixed", inset: 0, zIndex: 120,
         background: "rgba(10,8,20,0.65)",
         backdropFilter: "blur(6px)",
         WebkitBackdropFilter: "blur(6px)",
@@ -435,7 +444,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               >
                 <Icon name="sparkles" size={12.5} className="text-[var(--aurora-accent)]" />
                 <span>多平台分发</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] font-mono font-bold">4</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] font-mono font-bold">5</span>
               </button>
               <button
                 type="button"
@@ -457,6 +466,82 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
           {activeTab === "publish" && content ? (
             <div className="space-y-2.5 text-left text-xs">
+              {/* 0. 微信聊天 / 系统分享（一步生成精美卡片链接并按当前平台调用微信或系统分享，不重复显示同类入口） */}
+              <div
+                onClick={() => void (shareCaps.useUnifiedSystemShare ? handleSystemShare() : handleWeChatShare())}
+                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[#07C160]/35 hover:border-[#07C160]/60 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+              >
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#07C160]/12 text-[#07C160] border border-[#07C160]/25 shadow-sm shadow-[#07C160]/10">
+                      {shareCaps.useUnifiedSystemShare ? <FiShare2 size={18} /> : <SiWechat size={20} />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                        <span className="font-semibold text-xs sm:text-[13px] text-[var(--aurora-fg1)]">
+                          {shareCaps.useUnifiedSystemShare ? "系统分享（微信等）" : "微信聊天直发"}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[#07C160]/10 text-[#07C160] border-[#07C160]/25">
+                          卡片链接
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {shareCaps.useUnifiedSystemShare ? (
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleSystemShare();
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-[#07C160] hover:bg-[#06ad56] text-white font-semibold text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-60"
+                      >
+                        <FiShare2 size={13} />
+                        <span>{loading ? "生成中..." : "系统分享"}</span>
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleWeChatShare();
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-[#07C160] hover:bg-[#06ad56] text-white font-semibold text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-60"
+                        >
+                          <SiWechat size={13} />
+                          <span>{loading ? "生成中..." : "发给微信"}</span>
+                        </button>
+                        {shareCaps.showDesktopSystemShare && (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleSystemShare();
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)] font-medium text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1 active:scale-95 disabled:opacity-60"
+                          >
+                            <FiShare2 size={12} />
+                            <span>系统分享</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <p className="text-[11px] sm:text-[11.5px] text-[var(--aurora-fg3)] leading-relaxed mt-1.5 pl-[46px] group-hover:text-[var(--aurora-fg2)] transition-colors">
+                  {shareCaps.useUnifiedSystemShare
+                    ? "一键生成本组问答卡片链接，直接呼出系统分享面板发给微信好友或群聊"
+                    : shareCaps.showDesktopSystemShare
+                      ? "一键生成卡片链接并唤起微信粘贴发送，或通过 macOS 系统分享发往隔空投送与微信"
+                      : "一键生成本组问答卡片链接、复制并唤起微信窗口，按 Ctrl+V 直接发进聊天框"}
+                </p>
+              </div>
+
               {/* 1. 微信公众号 */}
               <div
                 onClick={handleOpenWechatWorkbench}
@@ -711,9 +796,33 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                   {t.share.expiresHint}
                 </span>
               </div>
-              <Btn size="sm" icon="link" onClick={handleCreate} disabled={loading}>
-                {loading ? "…" : t.share.create}
-              </Btn>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                {shareCaps.useUnifiedSystemShare ? (
+                  <Btn variant="primary" size="sm" icon="share" onClick={() => void handleSystemShare()} disabled={loading}>
+                    {loading ? "…" : "一键系统分享（微信等）"}
+                  </Btn>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void handleWeChatShare()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#07C160] hover:bg-[#06ad56] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <SiWechat size={14} />
+                      <span>{loading ? "生成中…" : "一键发给微信"}</span>
+                    </button>
+                    {shareCaps.showDesktopSystemShare && (
+                      <Btn variant="glass" size="sm" icon="share" onClick={() => void handleSystemShare()} disabled={loading}>
+                        {t.share.systemShare || "系统分享"}
+                      </Btn>
+                    )}
+                  </>
+                )}
+                <Btn variant="glass" size="sm" icon="link" onClick={handleCreate} disabled={loading}>
+                  {loading ? "…" : t.share.create}
+                </Btn>
+              </div>
             </div>
           ) : (
             <div>
@@ -738,10 +847,26 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                 {publicUrl}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                {canSystemShare && (
-                  <Btn variant="primary" size="sm" icon="share" onClick={handleSystemShare}>
-                    {t.share.systemShare || "系统分享"}
+                {shareCaps.useUnifiedSystemShare ? (
+                  <Btn variant="primary" size="sm" icon="share" onClick={() => void handleSystemShare()}>
+                    系统分享（微信等）
                   </Btn>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleWeChatShare()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#07C160] hover:bg-[#06ad56] text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <SiWechat size={14} />
+                      <span>发给微信</span>
+                    </button>
+                    {shareCaps.showDesktopSystemShare && (
+                      <Btn variant="glass" size="sm" icon="share" onClick={() => void handleSystemShare()}>
+                        {t.share.systemShare || "系统分享"}
+                      </Btn>
+                    )}
+                  </>
                 )}
                 <Btn size="sm" icon="copy" onClick={handleCopy}>{t.share.copy}</Btn>
                 <a href={publicUrl} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
@@ -823,6 +948,8 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
 }
 
 function AudienceTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {

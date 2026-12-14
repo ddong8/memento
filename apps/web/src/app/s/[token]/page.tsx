@@ -14,7 +14,7 @@ import { ChatBubble } from "@/components/viewers/ConversationViewer";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 import { showInAppToast } from "@/lib/native-notify";
-import { shareMediaFile, getShareToWeChatLabel } from "@/lib/media-share";
+import { shareMediaFile, shareLinkToWeChat, getShareToWeChatLabel } from "@/lib/media-share";
 import {
   buildConversationOutline,
   buildSharedConversationsMarkdown,
@@ -288,21 +288,12 @@ export default function PublicSharePage() {
   const handleCopyLink = useCallback(async () => {
     const shareUrl = typeof window !== "undefined" ? window.location.href : "";
     if (!shareUrl) return;
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function" && !/MicroMessenger/i.test(navigator.userAgent || "")) {
-      try {
-        await navigator.share({ title: displayTitle || "Memento", url: shareUrl });
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") return;
-      }
-    }
-    const ok = await copyTextSafe(shareUrl);
-    if (ok) {
+    const res = await shareLinkToWeChat({ title: displayTitle || "Memento", url: shareUrl });
+    if (res.ok && (res.channel === "clipboard" || res.channel === "desktop-wechat")) {
       setCopiedLink(true);
-      showInAppToast(isZh ? "分享链接已复制" : "Share link copied", isZh ? "可直接粘贴发送到微信聊天" : shareUrl);
       setTimeout(() => setCopiedLink(false), 2000);
     }
-  }, [displayTitle, isZh]);
+  }, [displayTitle]);
 
   const handleCopyFullMarkdown = useCallback(async () => {
     if (!payload || payload.kind !== "conversation" || !meta) return;

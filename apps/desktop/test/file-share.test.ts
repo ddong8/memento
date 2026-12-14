@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   activateWeChatApp,
   buildMacFilenamesPlistXml,
+  formatShareTextForWeChat,
   pruneShareCacheDir,
   sanitizeShareFilename,
   shouldAttachAuthHeader,
@@ -188,5 +189,37 @@ describe("desktop real-file WeChat sharing helpers", () => {
     expect(existsSync(f1)).toBe(false);
     expect(existsSync(f2)).toBe(true);
     expect(existsSync(f3)).toBe(true);
+  });
+
+  it("formats conversation link payloads cleanly for pasting into WeChat chat", () => {
+    expect(
+      formatShareTextForWeChat({
+        title: "记忆检索优化总结",
+        url: "https://mem.ihasy.com/s/abc123",
+      }),
+    ).toBe("记忆检索优化总结\nhttps://mem.ihasy.com/s/abc123");
+    expect(
+      formatShareTextForWeChat({
+        url: "https://mem.ihasy.com/s/abc123",
+      }),
+    ).toBe("https://mem.ihasy.com/s/abc123");
+    expect(
+      formatShareTextForWeChat({
+        title: "标题",
+        text: "摘要 https://mem.ihasy.com/s/abc123",
+        url: "https://mem.ihasy.com/s/abc123",
+      }),
+    ).toBe("摘要 https://mem.ihasy.com/s/abc123");
+  });
+
+  it("gates macOS-only ShareMenu IPCs in preload.ts and registers link share handlers in main.ts", () => {
+    const preloadSrc = readFileSync(join(__dirname, "../src/preload.ts"), "utf8");
+    const mainSrc = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
+    expect(preloadSrc).toContain("platform: process.platform");
+    expect(preloadSrc).toContain('canSystemShareMenu: process.platform === "darwin"');
+    expect(preloadSrc).toContain("copyTextForWeChat:");
+    expect(preloadSrc).toContain("openSystemShareLink:");
+    expect(mainSrc).toContain('handle("share:copy-text-for-wechat"');
+    expect(mainSrc).toContain('handle("share:open-system-link"');
   });
 });

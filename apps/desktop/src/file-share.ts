@@ -352,6 +352,24 @@ export async function writeFileToOsClipboard(
 }
 
 /**
+ * Format a conversation / page link payload for direct pasting into a WeChat Desktop chat window.
+ * Keeps the URL on its own line so WeChat parses it as a clickable link card.
+ */
+export function formatShareTextForWeChat(options: { title?: string; url?: string; text?: string }): string {
+  const title = (options.title || "").trim();
+  const url = (options.url || "").trim();
+  const text = (options.text || "").trim();
+  if (url) {
+    if (text && text !== url) {
+      return text.includes(url) ? text : `${text}\n${url}`;
+    }
+    return title ? `${title}\n${url}` : url;
+  }
+  if (text) return title && !text.startsWith(title) ? `${title}\n${text}` : text;
+  return title;
+}
+
+/**
  * Best-effort activate WeChat Desktop so the user can immediately press Cmd+V / Ctrl+V.
  * Never throws; returns true only when WeChat was found and activated.
  */

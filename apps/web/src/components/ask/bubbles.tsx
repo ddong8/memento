@@ -1275,7 +1275,7 @@ export const AssistantBubble = memo(function AssistantBubble({
                   onShareTurn(index);
                 }}
                 className="inline-flex items-center justify-center gap-1 p-1 sm:px-2 sm:py-0.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title="分享这组问答（可发布到公众号、知乎、微博、小红书）"
+                title="分享这组问答（可发给微信、系统分享或发布到多平台）"
               >
                 <Icon name="share" size={12} />
               </button>

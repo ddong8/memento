@@ -438,9 +438,9 @@ export function MarkdownDocViewer({
   }
 
   return (
-    <div className="flex flex-col gap-2.5 text-left">
-      {/* 工作台精细化导航与操作栏 */}
-      <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-[var(--aurora-thinking-header)] border border-[var(--aurora-border)] text-xs select-none">
+    <div className="flex flex-col text-left">
+      {/* 工作台精细化导航与操作栏（一体化贴合外层文档卡片，消除双重圆角边框） */}
+      <div className="flex flex-col gap-2 px-3 py-2.5 bg-[var(--aurora-thinking-header)] border-b border-[var(--aurora-border)] text-xs select-none">
         {/* Row 1: 核心视窗模式切换 与 动作按钮（支持自动换行，避免分栏较窄时右侧按钮裁切） */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* 模式选择器 (Segmented Control) */}
@@ -448,7 +448,7 @@ export function MarkdownDocViewer({
             <button
               type="button"
               onClick={() => setViewMode("preview")}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 viewMode === "preview"
                   ? "bg-[var(--aurora-surface-solid)] text-[var(--aurora-accent)] shadow-2xs font-semibold"
                   : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
@@ -460,7 +460,7 @@ export function MarkdownDocViewer({
             <button
               type="button"
               onClick={() => setViewMode("mobile")}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 viewMode === "mobile"
                   ? "bg-[var(--aurora-surface-solid)] text-emerald-500 shadow-2xs font-semibold"
                   : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
@@ -472,7 +472,7 @@ export function MarkdownDocViewer({
             <button
               type="button"
               onClick={() => setViewMode("edit")}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 viewMode === "edit"
                   ? "bg-[var(--aurora-surface-solid)] text-[var(--aurora-accent)] shadow-2xs font-semibold"
                   : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
@@ -495,7 +495,7 @@ export function MarkdownDocViewer({
                 showInAppToast("已刷新", "已从磁盘重新加载最新文件");
               }}
               title="重新读取磁盘文件"
-              className="p-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/80 text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+              className="p-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
             >
               <FiRefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-[var(--aurora-accent)]" : ""}`} />
             </button>
@@ -504,7 +504,7 @@ export function MarkdownDocViewer({
               type="button"
               onClick={handleCopyContent}
               title="复制 Markdown 全文源码"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/80 text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-white/5 transition-colors cursor-pointer text-[11.5px] font-medium whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer text-[11.5px] font-medium whitespace-nowrap"
             >
               {copied ? <FiCheck className="w-3.5 h-3.5 text-emerald-500" /> : <FiFileText className="w-3.5 h-3.5" />}
               <span>{copied ? "已复制" : "源码"}</span>
@@ -526,7 +526,7 @@ export function MarkdownDocViewer({
                 <button
                   type="button"
                   onClick={() => setShowWechatModal(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11.5px] shadow-xs transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11.5px] shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <FiShare2 className="w-3.5 h-3.5" />
                   <span>分发</span>
@@ -537,7 +537,7 @@ export function MarkdownDocViewer({
             {studioReady && (
               <Link
                 href="/studio"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] hover:opacity-90 font-semibold text-[11.5px] transition-opacity whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] hover:bg-[var(--aurora-accent)]/18 font-semibold text-[11.5px] transition-colors whitespace-nowrap"
                 style={{ textDecoration: "none" }}
               >
                 <FiFilm className="w-3.5 h-3.5" />
@@ -547,39 +547,47 @@ export function MarkdownDocViewer({
           </div>
         </div>
 
-        {/* Row 2: 主题色圆点选择器 与 统计元信息 */}
-        <div className="flex items-center justify-between text-[11px] text-[var(--aurora-fg3)] pt-1 border-t border-[var(--aurora-border)]/40">
+        {/* Row 2: 主题色圆点选择器 与 统计元信息（支持自动换行，消除 transform/opacity 堆叠穿透风险） */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[11px] text-[var(--aurora-fg3)] pt-1.5 border-t border-[var(--aurora-border)]/50">
           <div className="flex items-center gap-1.5">
-            <span className="text-[10.5px] text-[var(--aurora-fg4)]">主题色彩:</span>
+            <span className="text-[10.5px] text-[var(--aurora-fg4)] whitespace-nowrap">主题色彩:</span>
             <div className="flex items-center gap-1">
-              {THEME_OPTIONS.map((th) => (
-                <button
-                  key={th.id}
-                  type="button"
-                  onClick={() => setThemeId(th.id)}
-                  title={`${th.name} (${th.desc})`}
-                  className={`w-5 h-5 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                    themeId === th.id
-                      ? "ring-2 ring-offset-1 ring-offset-[var(--aurora-surface-solid)] ring-[var(--aurora-accent)] scale-110"
-                      : "opacity-60 hover:opacity-100 hover:scale-105"
-                  }`}
-                >
-                  <span className="w-3.5 h-3.5 rounded-full shadow-inner" style={{ backgroundColor: th.color }} />
-                </button>
-              ))}
+              {THEME_OPTIONS.map((th) => {
+                const selected = themeId === th.id;
+                return (
+                  <button
+                    key={th.id}
+                    type="button"
+                    onClick={() => setThemeId(th.id)}
+                    aria-label={th.name}
+                    aria-pressed={selected}
+                    title={`${th.name} (${th.desc})`}
+                    className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors cursor-pointer border ${
+                      selected
+                        ? "border-[var(--aurora-accent)] bg-[var(--aurora-surface-solid)]"
+                        : "border-transparent hover:bg-[var(--aurora-chip)]"
+                    }`}
+                  >
+                    <span
+                      className={`rounded-full ${selected ? "w-3 h-3" : "w-2.5 h-2.5"}`}
+                      style={{ backgroundColor: th.color }}
+                    />
+                  </button>
+                );
+              })}
             </div>
-            <span className="text-[10px] text-[var(--aurora-fg4)] ml-1 font-mono">
-              {THEME_OPTIONS.find((t) => t.id === themeId)?.name}
+            <span className="text-[10.5px] text-[var(--aurora-fg3)] ml-0.5 font-medium whitespace-nowrap">
+              {activeTheme.name}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 text-[10.5px] text-[var(--aurora-fg4)] font-mono">
+          <div className="flex items-center gap-2 text-[10.5px] text-[var(--aurora-fg4)] font-mono ml-auto whitespace-nowrap">
             {isModified && (
               <button
                 type="button"
                 onClick={handleReset}
                 title="放弃修改"
-                className="text-amber-400 hover:text-red-400 hover:underline cursor-pointer"
+                className="text-amber-500 hover:text-red-500 hover:underline cursor-pointer"
               >
                 已修改 · 重置
               </button>
@@ -591,14 +599,14 @@ export function MarkdownDocViewer({
 
       {/* 快速章节跳转锚点胶囊导航 */}
       {viewMode !== "edit" && headings.length > 1 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto py-1 px-1 text-[11px] no-scrollbar shrink-0 select-none">
+        <div className="flex items-center gap-1.5 overflow-x-auto py-1.5 px-3 border-b border-[var(--aurora-border)]/60 bg-[var(--aurora-surface-solid)] text-[11px] no-scrollbar shrink-0 select-none">
           <span className="text-[var(--aurora-fg4)] text-[10px] shrink-0 font-medium">快速导览:</span>
           {headings.map((h: { raw: string; clean: string }, i: number) => (
             <button
               key={i}
               type="button"
               onClick={() => handleScrollToHeading(h.clean)}
-              className="px-2 py-0.5 rounded-md bg-[var(--aurora-chip)]/60 hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] border border-[var(--aurora-border)]/50 shrink-0 transition-colors cursor-pointer text-[10.5px]"
+              className="px-2 py-0.5 rounded-md bg-[var(--aurora-chip)]/70 hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] border border-[var(--aurora-border)]/60 shrink-0 transition-colors cursor-pointer text-[10.5px]"
             >
               {h.clean}
             </button>
@@ -608,10 +616,10 @@ export function MarkdownDocViewer({
 
       {/* 主体展示区域 */}
       {viewMode === "edit" ? (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 p-3 sm:p-4 bg-[var(--aurora-surface-solid)]">
           <div className="flex items-center justify-between text-[11px] text-[var(--aurora-fg3)] px-1">
             <span>正文实时编辑润色中，草稿已自动本地持久化；完成后可切回「排版预览」或「微信真机」检查</span>
-            <span className="font-mono text-[10.5px] text-emerald-400">● 实时编辑中</span>
+            <span className="font-mono text-[10.5px] text-emerald-500 shrink-0">● 实时编辑中</span>
           </div>
           <textarea
             value={content}
@@ -623,7 +631,7 @@ export function MarkdownDocViewer({
           />
         </div>
       ) : viewMode === "mobile" ? (
-        <div className="flex justify-center py-4 px-2 bg-black/30 rounded-3xl border border-[var(--aurora-border)]/40 select-text overflow-hidden">
+        <div className="flex justify-center py-4 px-2 bg-black/30 select-text overflow-hidden">
           {/* iPhone 16 Pro 机身模拟容器 */}
           <div className="w-full max-w-[375px] rounded-[48px] overflow-hidden border-[8px] border-slate-800 bg-[#ffffff] text-[#222222] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)] flex flex-col transition-all">
             {/* 顶部灵动岛与状态栏 */}
@@ -776,7 +784,7 @@ export function MarkdownDocViewer({
           </div>
         </div>
       ) : (
-        <div className="p-4 sm:p-5 bg-[var(--aurora-surface-solid)]/95 rounded-xl border border-[var(--aurora-border)] overflow-x-hidden text-left">
+        <div className="p-4 sm:p-5 bg-[var(--aurora-surface-solid)] overflow-x-hidden text-left">
           <MarkdownViewer content={content} baseDir={docDir} />
         </div>
       )}

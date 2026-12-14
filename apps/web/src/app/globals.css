@@ -1537,4 +1537,26 @@ html[data-theme="dark"] .quota-badge-blue {
   .askbar-show-1380-block { display: inline-block; }
 }
 
+/* =========================================================================
+   Workbench Inspector Header Container Queries (@container inspectorbar)
+   Measures usable inner width AFTER subtracting Windows titleBarOverlay
+   padding-right (148px), so the active file name stays clearly readable
+   even on narrow docked Windows panels instead of getting crushed to 0px.
+   ========================================================================= */
+.inspector-topbar-inner {
+  container-type: inline-size;
+  container-name: inspectorbar;
+}
+
+.inspectorbar-show-340 { display: none; }
+.inspectorbar-show-420 { display: none; }
+
+@container inspectorbar (min-width: 340px) {
+  .inspectorbar-show-340 { display: inline-flex; }
+}
+
+@container inspectorbar (min-width: 420px) {
+  .inspectorbar-show-420 { display: inline-flex; }
+}
+
 

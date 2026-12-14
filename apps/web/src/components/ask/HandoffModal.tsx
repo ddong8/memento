@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   api,
   type AgentCapabilities,
@@ -158,9 +159,9 @@ export function HandoffModal({
   const models = caps?.models || [];
   const efforts = caps?.effort_options || [];
 
-  return (
+  const modalNode = (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden app-region-no-drag"
       role="dialog"
       aria-modal="true"
     >
@@ -426,4 +427,6 @@ export function HandoffModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
 }

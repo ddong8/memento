@@ -1874,11 +1874,12 @@ function setupIpc(): void {
     const filename = typeof opts.filename === "string" ? opts.filename.trim() : undefined;
     const openWeChat = opts.openWeChat !== false;
 
+    const jwt = (await webToken()) || undefined;
     const staged = await stageShareFile({
       localPath,
       url,
       filename,
-      authToken: config?.token || undefined,
+      authToken: jwt,
       trustedOrigins: serverOrigins(),
       fetchFn: (u, init) => net.fetch(u, init),
     });
@@ -1914,11 +1915,12 @@ function setupIpc(): void {
       : undefined;
     const url = typeof opts.url === "string" ? opts.url.trim() : undefined;
     const filename = typeof opts.filename === "string" ? opts.filename.trim() : undefined;
+    const jwt = (await webToken()) || undefined;
     const staged = await stageShareFile({
       localPath,
       url,
       filename,
-      authToken: config?.token || undefined,
+      authToken: jwt,
       trustedOrigins: serverOrigins(),
       fetchFn: (u, init) => net.fetch(u, init),
     });

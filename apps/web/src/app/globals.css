@@ -559,7 +559,16 @@ html[data-theme="dark"] .aurora-btn-glass {
   background: var(--aurora-chip);
   color: var(--aurora-fg1);
 }
-.aurora-btn-sm { padding: 6px 12px; font-size: 12.5px; }
+.aurora-btn-sm {
+  height: 32px;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 0 10px;
+  justify-content: center;
+  font-size: 12.5px;
+  line-height: 1;
+  box-sizing: border-box;
+}
 .aurora-btn-lg { padding: 12px 22px; font-size: 14px; font-weight: 600; }
 .aurora-btn-danger {
   background: #DC2626;
@@ -1504,6 +1513,8 @@ html[data-theme="dark"] .quota-badge-blue {
 .askbar-only-lt-680 { display: flex; }
 .askbar-only-lt-1160 { display: block; }
 .askbar-sep-lt-520 { display: block; }
+.askbar-icon-1020 { width: 32px; padding-left: 0; padding-right: 0; }
+.askbar-icon-1380 { width: 32px; padding-left: 0; padding-right: 0; }
 
 @container askbar (min-width: 520px) {
   .askbar-show-520 { display: inline-flex; }
@@ -1523,6 +1534,7 @@ html[data-theme="dark"] .quota-badge-blue {
 
 @container askbar (min-width: 1020px) {
   .askbar-show-1020 { display: inline; }
+  .askbar-icon-1020 { width: auto; padding-left: 10px; padding-right: 10px; }
   .askbar-wb-short { display: none; }
   .askbar-wb-full { display: inline; }
 }
@@ -1535,6 +1547,7 @@ html[data-theme="dark"] .quota-badge-blue {
 @container askbar (min-width: 1380px) {
   .askbar-show-1380 { display: inline; }
   .askbar-show-1380-block { display: inline-block; }
+  .askbar-icon-1380 { width: auto; padding-left: 10px; padding-right: 10px; }
 }
 
 /* =========================================================================

@@ -236,23 +236,18 @@ export function ThemeToggle() {
   const { theme, toggleTheme } = useTheme();
   return (
     <button
+      type="button"
       onClick={toggleTheme}
       aria-label={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
+      className="aurora-btn aurora-btn-sm aurora-btn-glass"
       style={{
-        width: 34,
-        height: 34,
-        borderRadius: "var(--aurora-radius-btn, 9px)",
-        background: "var(--aurora-surface-solid)",
-        border: "1px solid var(--aurora-border-strong)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        cursor: "pointer",
+        width: 32,
+        height: 32,
+        padding: 0,
         color: "var(--aurora-fg2)",
-        transition: "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
       }}
     >
-      <Icon name={theme === "dark" ? "sun" : "moon"} size={15} />
+      <Icon name={theme === "dark" ? "sun" : "moon"} size={14} />
     </button>
   );
 }

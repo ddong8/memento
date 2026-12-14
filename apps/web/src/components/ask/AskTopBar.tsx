@@ -228,7 +228,7 @@ export const AskTopBar = memo(function AskTopBar({
                     </>
                   )}
                 </span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold" style={{ background: "var(--aurora-chip)" }}>
+                <span className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-full font-mono font-bold tabular-nums" style={{ background: "var(--aurora-chip)" }}>
                   {inspector.mediaList.length}
                 </span>
               </span>
@@ -245,6 +245,7 @@ export const AskTopBar = memo(function AskTopBar({
               icon="film"
               onClick={openStudio}
               aria-label={isZh ? "AI 演播台" : "AI Studio"}
+              className="askbar-icon-1020"
             >
               <span className="askbar-show-1020 font-medium">
                 {isZh ? "演播台" : "Studio"}
@@ -262,6 +263,7 @@ export const AskTopBar = memo(function AskTopBar({
               icon="code"
               onClick={onOpenGitDiff}
               aria-label={isZh ? "代码审阅与 Git 交付" : "Diff Review & Git"}
+              className="askbar-icon-1020"
             >
               <span className="askbar-show-1020 font-medium">
                 {isZh ? "代码审阅" : "Diff"}
@@ -279,6 +281,7 @@ export const AskTopBar = memo(function AskTopBar({
               icon="arrow_right"
               onClick={onOpenHandoff}
               aria-label={isZh ? "跨智能体移交任务" : "Handoff to another agent"}
+              className="askbar-icon-1380"
             >
               <span className="askbar-show-1380 font-medium">
                 {isZh ? "移交" : "Handoff"}
@@ -402,7 +405,7 @@ export const AskTopBar = memo(function AskTopBar({
           icon="plus"
           onClick={onNewChat}
           title={t.ask.newChat}
-          className="shrink-0"
+          className="shrink-0 askbar-icon-1020"
         >
           <span className="askbar-show-1020">{t.ask.newChat}</span>
         </Btn>
@@ -418,7 +421,7 @@ export const AskTopBar = memo(function AskTopBar({
                 onToggleSelectTurns();
               }}
               title={isZh ? "多选消息/问答分享" : "Select messages to share"}
-              className="shrink-0"
+              className="shrink-0 askbar-icon-1380"
             >
               <span className="askbar-show-1380">{isZh ? "多选" : "Select"}</span>
             </Btn>
@@ -428,7 +431,7 @@ export const AskTopBar = memo(function AskTopBar({
               icon="download"
               onClick={onExportMarkdown}
               title={isZh ? "导出 Markdown" : "Export Markdown report"}
-              className="shrink-0"
+              className="shrink-0 askbar-icon-1380"
             >
               <span className="askbar-show-1380">{isZh ? "导出" : "Export"}</span>
             </Btn>
@@ -438,7 +441,7 @@ export const AskTopBar = memo(function AskTopBar({
               icon="share"
               onClick={() => onShare()}
               title={isZh ? "分享整场对话" : "Share full conversation"}
-              className="shrink-0"
+              className="shrink-0 askbar-icon-1380"
             >
               <span className="askbar-show-1380">{isZh ? "分享" : "Share"}</span>
             </Btn>
@@ -453,6 +456,7 @@ export const AskTopBar = memo(function AskTopBar({
             onClick={() => void openMoreMenu()}
             title={isZh ? "更多会话操作" : "More actions"}
             className="shrink-0"
+            style={{ width: 32, padding: 0 }}
           />
 
           {moreMenuOpen && (

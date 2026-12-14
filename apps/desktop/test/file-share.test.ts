@@ -212,7 +212,33 @@ describe("desktop real-file WeChat sharing helpers", () => {
     ).toBe("摘要 https://mem.ihasy.com/s/abc123");
   });
 
-  it("gates macOS-only ShareMenu IPCs in preload.ts and registers link share handlers in main.ts", () => {
+  it("unwraps memento-media:// ?remote= relay URLs when staging cross-device files", async () => {
+    const cacheDir = makeTempDir();
+    let seenUrl = "";
+    const okFetch = vi.fn(async (url: string) => {
+      seenUrl = url;
+      return new Response(new Uint8Array([65, 66, 67]), {
+        status: 200,
+        headers: { "content-length": "3" },
+      });
+    });
+
+    const remoteRelay = "https://mem.ihasy.com/api/devices/mac-1/files/stream/AGENTS.md?path=%2FUsers%2Fa%2FAGENTS.md&token=jwt-123";
+    const staged = await stageShareFile({
+      localPath: "/nonexistent/other-device/AGENTS.md",
+      url: `memento-media://local/Users/a/AGENTS.md?remote=${encodeURIComponent(remoteRelay)}`,
+      filename: "AGENTS.md",
+      authToken: "jwt-123",
+      trustedOrigins: ["https://mem.ihasy.com"],
+      cacheDir,
+      fetchFn: okFetch,
+    });
+    expect(staged.ok).toBe(true);
+    expect(seenUrl).toBe(remoteRelay);
+    expect(readFileSync(staged.filePath!, "utf8")).toBe("ABC");
+  });
+
+  it("gates macOS-only ShareMenu IPCs in preload.ts, uses webToken JWT (not collector token) for file share, and registers link share handlers in main.ts", () => {
     const preloadSrc = readFileSync(join(__dirname, "../src/preload.ts"), "utf8");
     const mainSrc = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
     expect(preloadSrc).toContain("platform: process.platform");
@@ -221,5 +247,8 @@ describe("desktop real-file WeChat sharing helpers", () => {
     expect(preloadSrc).toContain("openSystemShareLink:");
     expect(mainSrc).toContain('handle("share:copy-text-for-wechat"');
     expect(mainSrc).toContain('handle("share:open-system-link"');
+    const copyBlock = mainSrc.slice(mainSrc.indexOf('handle("share:copy-file-for-wechat"'), mainSrc.indexOf('handle("share:copy-text-for-wechat"'));
+    expect(copyBlock).toContain("await webToken()");
+    expect(copyBlock).not.toContain("authToken: config?.token");
   });
 });

@@ -156,9 +156,20 @@ export async function stageShareFile(options: StageShareFileOptions): Promise<St
     }
   }
 
-  const rawUrl = (options.url || "").trim();
+  let rawUrl = (options.url || "").trim();
   if (!rawUrl) {
     return { ok: false, error: "文件不存在且没有可下载的地址" };
+  }
+
+  // Unwrap `memento-media://local/...?remote=<https://...>` relay URLs when the file lives on another device.
+  if (rawUrl.startsWith("memento-media://")) {
+    try {
+      const wrapped = new URL(rawUrl);
+      const remote = wrapped.searchParams.get("remote")?.trim();
+      if (remote) rawUrl = remote;
+    } catch {
+      // fall through to validation error
+    }
   }
 
   let parsedUrl: URL;

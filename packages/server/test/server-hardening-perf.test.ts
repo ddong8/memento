@@ -372,6 +372,22 @@ describe("P0/P1 Server Security, Streaming, Concurrency, Multi-Replica & Storage
     expect(rangeRes.headers.get("content-length")).toBe("10");
     expect(await rangeRes.text()).toBe("ABCDEFGHIJ");
     expect(getBytesSpy.mock.calls.every(([, key]) => key.endsWith(".ref"))).toBe(true);
+
+    // 4) GET /files/stream with non-JWT collector token in Authorization: Bearer + valid JWT in ?token= -> 200
+    //    (heals older desktop shells that forwarded collector token alongside a valid query JWT)
+    const appFallback = createApp({
+      settings,
+      db: makeQueueDb([[], [alice], [aliceMachine], [{ id: aliceMachine.id }]]),
+      redis: () => null,
+    });
+    const fallbackRes = await appFallback.request(
+      `/api/devices/dev-alice/files/stream?path=${encodeURIComponent(localPath)}&token=${encodeURIComponent(jwt)}`,
+      {
+        headers: { authorization: "Bearer mc_legacy_collector_token_not_jwt" },
+      },
+    );
+    expect(fallbackRes.status).toBe(200);
+    expect(await fallbackRes.text()).toBe(payload.toString("utf8"));
   });
 
   it("reuses cross-replica active run via Redis K_REQ on idempotent request_id retry", async () => {

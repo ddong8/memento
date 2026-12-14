@@ -76,12 +76,21 @@ export async function currentUser(c: Context<AppEnv>): Promise<UserRow> {
 
 export async function currentUserFlexible(c: Context<AppEnv>): Promise<UserRow> {
   const auth = c.req.header("authorization");
-  let raw: string | null = null;
-  if (auth && auth.startsWith("Bearer ")) raw = auth.slice(7);
-  else if (c.req.query("token")) raw = c.req.query("token")!;
-  else if (c.req.query("access_token")) raw = c.req.query("access_token")!;
-  if (!raw) throw new HttpError(401, "Missing authorization");
-  return userFromToken(c, raw);
+  const queryToken = c.req.query("token") || c.req.query("access_token") || null;
+  if (auth && auth.startsWith("Bearer ")) {
+    try {
+      return await userFromToken(c, auth.slice(7));
+    } catch (err) {
+      // Backwards-compat: older desktop shells (v1.0.206-v1.0.209) sent the collector token
+      // in Authorization: Bearer alongside a valid JWT in `?token=`; fall back cleanly to query JWT.
+      if (queryToken && err instanceof HttpError && err.status === 401) {
+        return userFromToken(c, queryToken);
+      }
+      throw err;
+    }
+  }
+  if (!queryToken) throw new HttpError(401, "Missing authorization");
+  return userFromToken(c, queryToken);
 }
 
 export async function optionalUser(c: Context<AppEnv>): Promise<UserRow | null> {

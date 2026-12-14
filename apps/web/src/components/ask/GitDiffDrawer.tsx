@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   api,
   type GitDiffFile,
@@ -549,8 +550,8 @@ export function GitDiffDrawer({
     return "";
   })();
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end overflow-hidden" role="dialog" aria-modal="true">
+  const drawerNode = (
+    <div className="fixed inset-0 z-[90] flex justify-end overflow-hidden app-region-no-drag" role="dialog" aria-modal="true">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
@@ -721,6 +722,7 @@ export function GitDiffDrawer({
               onClick={() => void fetchDiff(baseRef, targetRef)}
               disabled={loading}
               aria-label={isZh ? "刷新 Diff" : "Refresh"}
+              style={{ width: 32, padding: 0 }}
             />
             <Btn
               variant="glass"
@@ -728,6 +730,7 @@ export function GitDiffDrawer({
               icon="close"
               onClick={onClose}
               aria-label={isZh ? "关闭" : "Close"}
+              style={{ width: 32, padding: 0 }}
             />
           </div>
         </div>
@@ -1695,4 +1698,6 @@ export function GitDiffDrawer({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(drawerNode, document.body) : drawerNode;
 }

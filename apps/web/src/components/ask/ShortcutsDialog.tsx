@@ -2,6 +2,7 @@
 
 // ⌘/ (Ctrl+/ elsewhere): the AI 执事 page's keyboard shortcuts.
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 
 export const ASK_SHORTCUTS: readonly { keys: string[]; zh: string; en: string }[] = [
@@ -33,8 +34,8 @@ export function ShortcutsDialog({ open, onClose, isZh }: { open: boolean; onClos
   }, [open, onClose]);
   if (!open) return null;
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-  return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" data-testid="shortcuts-dialog">
+  const dialogNode = (
+    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 app-region-no-drag" role="dialog" aria-modal="true" data-testid="shortcuts-dialog">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
       <div className="relative w-full max-w-md rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shadow-2xl p-4">
         <div className="flex items-center gap-2 mb-3">
@@ -61,4 +62,6 @@ export function ShortcutsDialog({ open, onClose, isZh }: { open: boolean; onClos
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(dialogNode, document.body) : dialogNode;
 }

@@ -251,6 +251,7 @@ export async function shareMediaFile(options: ShareMediaFileOptions): Promise<Sh
 
   // 1. Desktop Electron: copy genuine file object to OS clipboard & bring WeChat forward
   const d = desktop();
+  let desktopFailureReason: string | undefined;
   if (d?.share?.copyFileForWeChat && (options.localPath || absUrl)) {
     const isRemoteOnly = !options.localPath && Boolean(absUrl);
     if (isRemoteOnly) {
@@ -272,11 +273,9 @@ export async function shareMediaFile(options: ShareMediaFileOptions): Promise<Sh
         );
         return { ok: true, channel: "desktop-clipboard", wechatOpened: res.wechatOpened };
       }
-      if (res.error) {
-        showInAppToast("文件准备失败", res.error);
-      }
+      desktopFailureReason = res.error;
     } catch (err) {
-      showInAppToast("文件复制失败", err instanceof Error ? err.message : "请重试");
+      desktopFailureReason = err instanceof Error ? err.message : "请重试";
     }
   }
 
@@ -356,16 +355,25 @@ export async function shareMediaFile(options: ShareMediaFileOptions): Promise<Sh
     const copied = await copyTextFallback(absUrl);
     if (copied) {
       showInAppToast(
-        isWeChatInAppBrowser() ? "已复制文件直链" : "已复制文件链接",
-        isWeChatInAppBrowser()
-          ? "可在微信内直接粘贴发送，或在系统浏览器打开保存原件"
-          : `可在微信中粘贴发送「${filename}」`,
+        desktopFailureReason
+          ? "原件拉取失败，已改为复制文件链接"
+          : isWeChatInAppBrowser()
+            ? "已复制文件直链"
+            : "已复制文件链接",
+        desktopFailureReason
+          ? `${desktopFailureReason}；可在微信中粘贴发送「${filename}」`
+          : isWeChatInAppBrowser()
+            ? "可在微信内直接粘贴发送，或在系统浏览器打开保存原件"
+            : `可在微信中粘贴发送「${filename}」`,
       );
       return { ok: true, channel: "clipboard-url" };
     }
   }
 
-  return { ok: false, channel: "error", error: "当前环境暂不支持分享该文件" };
+  if (desktopFailureReason) {
+    showInAppToast("文件准备失败", desktopFailureReason);
+  }
+  return { ok: false, channel: "error", error: desktopFailureReason || "当前环境暂不支持分享该文件" };
 }
 
 /**

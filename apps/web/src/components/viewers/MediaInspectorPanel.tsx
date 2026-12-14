@@ -311,7 +311,8 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   };
 
   const handleShare = async () => {
-    const url = resolved.downloadUrl || activeMedia.url;
+    // Prefer HTTP(S) relay URL when localPath resides on another device (avoids memento-media:// download failure)
+    const url = resolved.relayUrl || resolved.downloadUrl || activeMedia.url;
     const res = await shareMediaFile({
       url,
       localPath: resolved.localPath,
@@ -501,15 +502,15 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
               )}
             </div>
 
-            {/* Action Tools — 自适应容器宽度，窄分栏时确保文件名始终可读，完整操作收纳在「更多」浮层菜单中 */}
-            <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 app-region-no-drag">
+            {/* Action Tools — 统一 32px (h-8) 控件高度，与主顶栏对齐；窄分栏时确保文件名始终可读 */}
+            <div className="flex items-center gap-1 shrink-0 app-region-no-drag">
               {mediaList.length > 1 && (
-                <div className="flex items-center gap-0.5 mr-0.5 bg-[var(--aurora-chip)] rounded-lg p-0.5 border border-[var(--aurora-border)] shrink-0">
+                <div className="h-8 flex items-center gap-0.5 px-1 bg-[var(--aurora-chip)] rounded-lg border border-[var(--aurora-border)] shrink-0">
                   <button
                     type="button"
                     onClick={prevMedia}
                     aria-label="上一个媒体"
-                    className="p-0.5 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
+                    className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
                   >
                     <FiChevronLeft className="w-3.5 h-3.5" />
                   </button>
@@ -520,7 +521,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     type="button"
                     onClick={nextMedia}
                     aria-label="下一个媒体"
-                    className="p-0.5 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
+                    className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
                   >
                     <FiChevronRight className="w-3.5 h-3.5" />
                   </button>
@@ -532,7 +533,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 onClick={() => void handleShare()}
                 aria-label={wechatShareLabel}
                 title={resolved.localPath ? "发给微信（复制真实文件并打开微信）" : wechatShareLabel}
-                className="inspectorbar-show-340 items-center justify-center p-1.5 rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer"
+                className="inspectorbar-show-340 h-8 w-8 items-center justify-center rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
               >
                 <SiWechat className="w-4 h-4" />
               </button>
@@ -545,7 +546,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 aria-label="更多操作"
                 aria-haspopup="menu"
                 aria-expanded={moreOpen}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
                   moreOpen
                     ? "text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)]"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
@@ -559,7 +560,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={toggleLandscape}
                 aria-label={isLandscape ? "还原竖屏" : "横屏全屏旋转"}
-                className={`sm:hidden p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`sm:hidden h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
                   isLandscape
                     ? "text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] font-semibold"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
@@ -580,7 +581,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   });
                 }}
                 aria-label={isExpandedFull ? "还原视窗" : "全屏放映"}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
                   isExpandedFull
                     ? "text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] font-semibold"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
@@ -593,7 +594,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={closeInspector}
                 aria-label="关闭工作台视窗"
-                className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0 cursor-pointer"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0 cursor-pointer"
               >
                 <FiX className="w-4 h-4" />
               </button>
@@ -686,7 +687,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     setMoreOpen(false);
                     void openSystemShareForFile({
                       localPath: resolved.localPath,
-                      url: resolved.downloadUrl || activeMedia.url,
+                      url: resolved.relayUrl || resolved.downloadUrl || activeMedia.url,
                       filename: resolved.filename || displayTitle,
                       title: displayTitle,
                     });

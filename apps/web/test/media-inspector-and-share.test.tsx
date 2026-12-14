@@ -284,6 +284,14 @@ describe("workbench inspector portaled menu & non-overlapping cross-platform sha
     expect(mdDocSrc).not.toContain("opacity-60 hover:opacity-100 hover:scale-105");
     expect(mdDocSrc).toContain("flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5");
     expect(inspectorCss).toContain("container-name: inspectorbar;");
+    // Uniform 32px top-bar button height across AskTopBar, ThemeToggle, and MediaInspectorPanel
+    expect(inspectorCss).toContain("height: 32px;");
+    expect(inspectorCss).toContain(".askbar-icon-1020");
+    const primitivesSrc = readFileSync(join(__dirname, "../src/components/aurora/primitives.tsx"), "utf8");
+    expect(primitivesSrc).toContain("width: 32,\n        height: 32,");
+    const inspectorSrc = readFileSync(join(__dirname, "../src/components/viewers/MediaInspectorPanel.tsx"), "utf8");
+    expect(inspectorSrc).toContain("resolved.relayUrl || resolved.downloadUrl || activeMedia.url");
+    expect(inspectorSrc).toContain("h-8 w-8 inline-flex items-center justify-center");
   });
 
   it("returns non-overlapping conversation share capabilities across Windows, macOS, Mobile App, and Web Share browsers", async () => {

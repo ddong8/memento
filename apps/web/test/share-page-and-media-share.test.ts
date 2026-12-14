@@ -139,9 +139,11 @@ describe("public share page editorial helpers & cross-platform media sharing", (
     expect(pageSrc).toContain("buildSharedConversationsMarkdown");
     expect(pageSrc).toContain("MementoMark");
 
-    // SSR metadata uses peek=1 so crawlers never inflate share_views
+    // SSR metadata uses peek=1 so crawlers never inflate share_views, and resolves real request origin for og:image
     expect(layoutSrc).toContain("export async function generateMetadata");
     expect(layoutSrc).toContain("?peek=1");
     expect(layoutSrc).toContain("openGraph");
+    expect(layoutSrc).toContain("metadataBase");
+    expect(layoutSrc).toContain("x-forwarded-host");
   });
 });

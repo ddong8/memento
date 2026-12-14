@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 
 interface PublicShareMetaPreview {
   kind: "timeline" | "daily" | "memory" | "conversation";
@@ -48,16 +49,37 @@ async function fetchPublicShareMeta(token: string): Promise<PublicShareMetaPrevi
   return null;
 }
 
+async function resolveRequestOrigin(): Promise<string> {
+  try {
+    const h = await headers();
+    const rawHost = (h.get("x-forwarded-host") || h.get("host") || "").split(",")[0]!.trim();
+    const rawProto = (h.get("x-forwarded-proto") || "").split(",")[0]!.trim().toLowerCase();
+    if (rawHost && !/^localhost(?::\d+)?$/i.test(rawHost) && !/^127\.0\.0\.1(?::\d+)?$/i.test(rawHost)) {
+      const proto = rawProto === "http" || rawProto === "https" ? rawProto : "https";
+      return `${proto}://${rawHost}`;
+    }
+    if (rawHost) {
+      const proto = rawProto === "http" || rawProto === "https" ? rawProto : "http";
+      return `${proto}://${rawHost}`;
+    }
+  } catch {
+    // ignore outside request context
+  }
+  return "https://mem.ihasy.com";
+}
+
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ token: string }>;
 }): Promise<Metadata> {
   const { token } = await params;
-  const meta = await fetchPublicShareMeta(token);
+  const [meta, origin] = await Promise.all([fetchPublicShareMeta(token), resolveRequestOrigin()]);
+  const ogImageUrl = `${origin}/memento-artwork-512.png?v=2`;
 
   if (!meta) {
     return {
+      metadataBase: new URL(origin),
       title: "Memento 分享内容",
       description: "来自 Memento 数字大脑的精选内容分享",
       openGraph: {
@@ -65,7 +87,7 @@ export async function generateMetadata({
         description: "来自 Memento 数字大脑的精选内容分享",
         type: "article",
         siteName: "Memento",
-        images: [{ url: "/memento-artwork-512.png?v=2", width: 512, height: 512, alt: "Memento" }],
+        images: [{ url: ogImageUrl, width: 512, height: 512, alt: "Memento" }],
       },
       robots: { index: false, follow: false },
     };
@@ -79,6 +101,7 @@ export async function generateMetadata({
     : `来自 Memento 的${kindLabel}`;
 
   return {
+    metadataBase: new URL(origin),
     title: fullTitle,
     description,
     openGraph: {
@@ -86,13 +109,13 @@ export async function generateMetadata({
       description,
       type: "article",
       siteName: "Memento",
-      images: [{ url: "/memento-artwork-512.png?v=2", width: 512, height: 512, alt: displayTitle }],
+      images: [{ url: ogImageUrl, width: 512, height: 512, alt: displayTitle }],
     },
     twitter: {
       card: "summary",
       title: displayTitle,
       description,
-      images: ["/memento-artwork-512.png?v=2"],
+      images: [ogImageUrl],
     },
     robots: { index: false, follow: false },
   };

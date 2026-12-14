@@ -30,7 +30,7 @@ import { deliverTask } from "./device-dispatch";
 import { resolveMerged, type MachineRow } from "./device-merge";
 import { deviceHasFeature } from "./device-reports";
 import { renderMindResonanceMarkdown, senseResonance } from "./mind-resonance-service";
-import { deviceEnvBlock, ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
+import { createTaskDeadline, deviceEnvBlock, ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
 import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
 import { buildCompactedContinuation, sessionMachineId } from "./session-compactor";
 import { displayDeviceName } from "./task-alerts";
@@ -212,8 +212,12 @@ function formatSummaryText(
     } else if (status === "failed") {
       answer = action === "agent" && stdout ? `${cleanAgentSummary(stdout)}\n\n> ❌ *[任务执行遇到错误: ${errMsg}]*` : `❌ ${errMsg}`;
     } else if (status === "timeout" || exitCode === 124) {
+      const timeoutNote =
+        typeof resultDict.error === "string" && resultDict.error.trim()
+          ? resultDict.error.trim()
+          : "任务执行耗时较长触发安全保护中断，已记录上述排查过程。请发送“继续”以获取完整结论";
       answer = stdout
-        ? `${cleanAgentSummary(stdout)}\n\n> ⚠️ *[任务执行耗时较长触发安全保护中断，已记录上述排查过程。请发送“继续”以获取完整结论]*`
+        ? `${cleanAgentSummary(stdout)}\n\n> ⚠️ ${timeoutNote}`
         : `⚠️ 任务执行超时（${errMsg.slice(0, 100)}）。您可以发送“继续”继续获取结果。`;
     } else if (status === "still_running") {
       answer = stdout ? `${cleanAgentSummary(stdout)}\n\n> ⏳ *[智能体结束时还有它启动的后台任务没有跑完]*` : "⏳ 智能体结束时还有它启动的后台任务没有跑完。";
@@ -416,7 +420,7 @@ export async function* directAgentStream(
     action,
     device_id: deviceId,
     cwd: opts.cwd || "",
-    timeout_seconds: Math.min(14400, Math.max(0, opts.timeoutSeconds ?? (action === "agent" ? 7200 : 60))),
+    timeout_seconds: Math.min(86400, Math.max(0, opts.timeoutSeconds ?? (action === "agent" ? 7200 : 60))),
     conversation_id: opts.convId,
     user_question: opts.question,
     ...(action === "shell" ? { command: opts.question } : { prompt: agentPrompt, binary }),
@@ -622,7 +626,7 @@ export async function* directAgentStream(
       }
 
       taskId = randomUUID();
-      const timeoutSec = Math.min(14400, Math.max(60, opts.timeoutSeconds ?? (action === "agent" ? 7200 : 60)));
+      const timeoutSec = Math.min(86400, Math.max(60, opts.timeoutSeconds ?? (action === "agent" ? 7200 : 60)));
       // The device gets the image data and the names to write it under; the prompt says where it is
       let agentImages: Awaited<ReturnType<typeof prepareAgentImages>> | null = null;
       if (opts.images?.length) {
@@ -732,7 +736,7 @@ export async function* directAgentStream(
     })}\n\n`;
 
     const timeoutMs = (opts.timeoutSeconds && opts.timeoutSeconds > 0 ? opts.timeoutSeconds : action === "agent" ? 7200 : 120) * 1000;
-    const deadline = Date.now() + timeoutMs;
+    const deadline = createTaskDeadline({ action, timeoutMs, startedAtMs: startedAt });
     let pendingChunk: { stream: string; text: string } | null = null;
     let lastChunkFlush = Date.now();
     let lastPingAt = Date.now();
@@ -753,7 +757,7 @@ export async function* directAgentStream(
     };
 
     try {
-      while (Date.now() < deadline) {
+      while (!deadline.expired()) {
         if (isDetached(signal)) {
           detached = true;
           return;
@@ -763,7 +767,10 @@ export async function* directAgentStream(
           await wsManager.sendCancel(deviceId, taskId);
           return;
         }
-        const ev = await streamQ.get(pendingChunk ? CHUNK_COALESCE_MS : 3000);
+        const remainingMs = deadline.remainingMs();
+        if (remainingMs <= 0) break;
+        const pollWaitMs = Math.max(20, Math.min(pendingChunk ? CHUNK_COALESCE_MS : 3000, remainingMs));
+        const ev = await streamQ.get(pollWaitMs);
         // Stopped while waiting: the stop marks the task cancelled in its row too, which the idle poll below would
         // read as the task's own end and save as "任务执行完成（Cancelled by user）"; the stop wins
         if (signal?.aborted) {
@@ -813,6 +820,7 @@ export async function* directAgentStream(
           const streamName = String(ev.stream || "stdout");
           const chunkText = typeof ev.text === "string" ? ev.text : "";
           if (!chunkText) continue;
+          deadline.touch();
           if (streamName !== "stderr") streamedText += chunkText;
           if (pendingChunk && pendingChunk.stream === streamName && pendingChunk.text.length + chunkText.length < MAX_COALESCE_CHARS) {
             pendingChunk.text += chunkText;
@@ -840,6 +848,7 @@ export async function* directAgentStream(
         }
 
         if (t === "task_progress") {
+          deadline.touch();
           yield `data: ${JSON.stringify({
             type: "task_progress",
             task_id: taskId,
@@ -853,6 +862,7 @@ export async function* directAgentStream(
         }
 
         if (t === "task_alert") {
+          deadline.touch();
           yield `data: ${JSON.stringify({
             type: "task_alert",
             task_id: taskId,
@@ -864,6 +874,7 @@ export async function* directAgentStream(
         }
 
         if (t === "task_event" && ev.event && typeof ev.event === "object") {
+          deadline.touch();
           const inner = ev.event as Record<string, unknown>;
           mergeLiveEvent(liveEvents, inner);
           if (inner.kind === "worktree" && (inner.status === "created" || inner.status === "reused" || inner.status === "kept")) {
@@ -886,13 +897,37 @@ export async function* directAgentStream(
         }
 
         if (t === "thinking" && typeof ev.text === "string" && ev.text) {
+          deadline.touch();
           thinkingBuf.push(ev.text);
           yield `data: ${JSON.stringify({ type: "thinking", text: ev.text })}\n\n`;
           continue;
         }
       }
+      const tailFlushed = flushChunk();
+      if (tailFlushed) yield tailFlushed;
     } finally {
       if (taskId) await wsManager.unsubscribeTask(taskId);
+    }
+
+    if (!resultDict && !cancelled && !detached && !streamError) {
+      const hitWallCap = deadline.hitWallCap();
+      const timeoutMsg = hitWallCap
+        ? `智能体持续运行已达 ${Math.round(deadline.wallCapMs / 3600_000)} 小时跟踪上限，服务端已暂停跟踪；若设备仍在执行，完成后会自动补写结果。`
+        : action === "agent"
+          ? `超过 ${Math.max(1, Math.round(timeoutMs / 60_000))} 分钟未收到设备任何新进展，服务端已暂停跟踪；请发送“继续”查看最新状态。`
+          : `命令执行超过 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒未返回结果，已超时。`;
+      streamError = timeoutMsg;
+      resultDict = buildResultFromRaw(
+        {
+          status: "timeout",
+          stdout: streamedText,
+          error: timeoutMsg,
+          session_id: sessionId,
+          events: liveEvents,
+        },
+        liveEvents,
+      );
+      yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
     }
 
     const finalSid = nextSession(resultDict, sessionId, origSessionId, binary);
@@ -922,6 +957,12 @@ askRuns.resumers["direct_agent"] = (kwargs, ckpt): RunStreamFactory => {
         model: typeof kwargs.model === "string" ? kwargs.model : null,
         effort: typeof kwargs.effort === "string" ? kwargs.effort : null,
         projectId: typeof kwargs.project_id === "string" ? kwargs.project_id : null,
+        timeoutSeconds:
+          typeof kwargs.timeout_seconds === "number"
+            ? kwargs.timeout_seconds
+            : typeof kwargs.timeoutSeconds === "number"
+              ? kwargs.timeoutSeconds
+              : undefined,
         compactedFrom: typeof ckpt.compacted_from === "string" ? ckpt.compacted_from : typeof kwargs.compacted_from === "string" ? kwargs.compacted_from : null,
         checkpoint: ckpt,
         resume: true,

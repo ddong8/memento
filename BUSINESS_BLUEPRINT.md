@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 126（✅ 126 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L953 |
-| 4. 状态归属 | L955-L1005 |
-| 自动核对 (Auto Check) | L1008-L1175 |
+| 3. 业务规则 | L130-L960 |
+| 4. 状态归属 | L962-L1012 |
+| 自动核对 (Auto Check) | L1015-L1183 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -945,6 +945,13 @@
 - 测试: `packages/server/test/server-hardening-perf.test.ts#requires valid x-collector-token and device ownership on /api/devices/commands and /ack`, `packages/server/test/server-hardening-perf.test.ts#streams workbench attachments via headChatAttachment + Range 206 without loading full file into RAM`, `apps/web/test/web-perf-and-streaming-fixes.test.tsx#ActiveWaitingQuestionBanner appears immediately on live kind=question event without re-rendering parent and hides when answered`, `packages/daemon/test/daemon-perf-and-reliability.test.ts#extracts only genuine type:'summary' lines (decoding escapes & unicode) and ignores tool output containing 'summary'`, `apps/desktop/test/server-switch-and-lifecycle.test.ts#persists per-server collector tokens and routes cleanly across standalone <-> cloud switches`
 - 要求: `headChatAttachment(` @ `packages/server/src/routes/devices.ts`; `storage-orphan-gc` @ `packages/server/src/services/scheduler.ts`; `ActiveWaitingQuestionBanner` @ `apps/web/src/app/ask/page.tsx`; `buildAgyAcpFlags(` @ `packages/daemon/src/agy-acp-runner/main.ts`; `ts-windows-unit` @ `.github/workflows/ci.yml`
 
+### R-LONG-AGENT-ACTIVITY-TIMEOUT 活跃多小时智能体任务按活动续期超时，不在 2 小时/3 小时被服务端误掐断
+- 来源: 用户 2026-12-15「为什么对话会断啊，最近一个会话执行了122分钟然后中断了」（线上实查 `directAgentStream` 固定 7200s 墙钟截止在 120m03s 静默退出并误报「任务完成」，且 `runCloseStaleTasks` 3 小时不查监听态会强杀活跃任务）
+- 说明: 服务端跟进智能体任务（`directAgentStream` 与 `orchestrator.runOnDevice` 的 `action === "agent"`）统一采用 `createTaskDeadline` 活动看门狗：`timeoutSeconds`（默认 7200s）为无进展静默预算，每次收到设备的 `task_chunk`、`task_event`、`task_progress`、`task_alert` 或 `thinking` 均续期，单任务绝对墙钟上限 24 小时（跨发版交接继承原始 `startedAt`）；命令模式（`shell`）保持固定墙钟超时。真正超时退出时必须显式写入 `status: "timeout"` 与超时原因，严禁静默落盘成 `"succeeded"` / 假「任务完成」。`runCloseStaleTasks` 对 `running` 任务先查 `wsManager.isWatched(id)`，仍被任意副本活跃跟进的任务放宽至 24 小时上限，不被 3 小时定时清理误杀。
+- 代码: `packages/server/src/services/orchestrator.ts#createTaskDeadline`, `packages/server/src/services/orchestrator.ts#runOnDevice`, `packages/server/src/services/ask-stream.ts#directAgentStream`, `packages/server/src/services/scheduler.ts#overdueTaskReason`, `packages/server/src/services/scheduler.ts#runCloseStaleTasks`
+- 测试: `packages/server/test/long-agent-timeout.test.ts#createTaskDeadline extends agent deadline on activity past 2h budget up to 24h wall cap, while shell stays fixed`, `packages/server/test/long-agent-timeout.test.ts#overdueTaskReason spares actively watched multi-hour tasks until 24h while still reaping unwatched stale tasks`, `packages/server/test/long-agent-timeout.test.ts#runCloseStaleTasks skips running tasks watched via wsManager and closes unwatched stale ones`, `packages/server/test/long-agent-timeout.test.ts#directAgentStream survives past initial timeoutSeconds when task_progress/task_chunk keep arriving, and reports explicit timeout when silent`
+- 要求: `createTaskDeadline(` @ `packages/server/src/services/ask-stream.ts`; `createTaskDeadline(` @ `packages/server/src/services/orchestrator.ts`; `wsManager.isWatched(` @ `packages/server/src/services/scheduler.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1009,7 +1016,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 126（✅ 126 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1158,6 +1165,7 @@
 | `R-SERVER-SWITCH-NO-BROWSER-LOOP` | 桌面端单机/云端双向切服必须先卸载旧页且严禁因旧页 401 误开外部浏览器死循环 | 5/5 | 4/4 | 4/4 | ✅ |
 | `R-ASK-TURNS-TABLE` | 对话轮次拆出独立表 ask_conversation_turns，零停机迁移并实现 O(1) 分页与追加 | 6/6 | 4/4 | 2/2 | ✅ |
 | `R-FULLSTACK-HARDENING-20261213` | 全栈鉴权隔离、工作台流式防 OOM、存储孤儿 GC 与多端核心交互加固 | 9/9 | 5/5 | 5/5 | ✅ |
+| `R-LONG-AGENT-ACTIVITY-TIMEOUT` | 活跃多小时智能体任务按活动续期超时，不在 2 小时/3 小时被服务端误掐断 | 5/5 | 4/4 | 3/3 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

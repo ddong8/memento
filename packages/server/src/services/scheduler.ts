@@ -43,6 +43,7 @@ import {
 } from "./ingest-service";
 import * as learningEval from "./learning-eval-service";
 import { runCompaction } from "./memory-compaction";
+import { wsManager } from "./ws-manager";
 import { reconcile, sweepDormant } from "./memory-lifecycle";
 import { backfillMemoryVectors } from "./memory-vectors";
 import { auditDue } from "./message-audit";
@@ -439,6 +440,7 @@ export async function runAuditRetention(deps: SchedulerDeps) {
 export function overdueTaskReason(
   t: { status: string; createdAt: string | null; dispatchedAt: string | null; timeoutSeconds: number | null },
   nowMs = Date.now(),
+  opts?: { watched?: boolean },
 ): string | null {
   const graceMs = 3600_000;
   const openEndedMs = 24 * 3600_000;
@@ -450,6 +452,12 @@ export function overdueTaskReason(
     return nowMs - createdMs > openEndedMs ? "后台任务超过 24 小时没有新的回报，已由服务端结束跟踪" : null;
   }
   const startedMs = pgMs(t.dispatchedAt || t.createdAt) ?? nowMs;
+  // Active tasks with a live watcher (directAgentStream / runOnDevice) use activity-based timeouts:
+  // never prematurely reap them at timeout + 1h wall clock; only enforce the 24h absolute ceiling.
+  if (opts?.watched) {
+    const maxWallMs = Math.max(openEndedMs, t.timeoutSeconds && t.timeoutSeconds > 0 ? t.timeoutSeconds * 1000 + graceMs : openEndedMs);
+    return nowMs - startedMs > maxWallMs ? "长任务已持续超过 24 小时上限，已由服务端结束跟踪" : null;
+  }
   const budgetMs = t.timeoutSeconds && t.timeoutSeconds > 0 ? t.timeoutSeconds * 1000 : openEndedMs;
   if (nowMs - startedMs > budgetMs + graceMs) {
     return "超过超时时间仍未收到设备回报（设备可能已离线或重启），已由服务端结束";
@@ -468,7 +476,8 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
   let closed = 0;
   const nowIso = new Date(nowMs).toISOString();
   for (const t of openTasks) {
-    const reason = overdueTaskReason(t, nowMs);
+    const watched = t.status === "running" ? await wsManager.isWatched(t.id).catch(() => false) : false;
+    const reason = overdueTaskReason(t, nowMs, { watched });
     if (!reason) continue;
     await deps.db
       .update(deviceTasks)

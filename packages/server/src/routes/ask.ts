@@ -722,6 +722,7 @@ askRoutes.post("/", async (c) => {
           model: effModel,
           effort: effEffort,
           project_id: effProjectId,
+          ...(timeoutSeconds !== undefined ? { timeout_seconds: timeoutSeconds } : {}),
         },
       },
       signal: c.req.raw.signal,

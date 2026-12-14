@@ -39,11 +39,57 @@ import { wsManager } from "./ws-manager";
 
 const MAX_AGENT_ITERATIONS = 24;
 const REPEAT_TOOL_LIMIT = 4;
+/** Maximum total wall-clock tracking window for an actively reporting agent task (24h). */
+export const MAX_AGENT_WALL_MS = 24 * 3600_000;
 const TERMINAL_TASK_STATUSES = new Set(["succeeded", "failed", "cancelled", "timeout", "still_running"]);
 const AGENT_BINARY_MAP: Record<string, string> = {
   antigravity: "agy",
   claude_code: "claude",
 };
+
+/**
+ * Activity-based deadline for server-side task tracking:
+ * - For `agent` tasks: `timeoutMs` is the inactivity (silence) budget; every device activity frame
+ *   (`task_chunk`, `task_event`, `task_progress`, `task_alert`, `thinking`) refreshes `idleDeadline`,
+ *   capped at `startedAtMs + Math.max(maxWallMs, timeoutMs)` (24h by default).
+ * - For `shell` tasks: fixed wall-clock `nowMs + timeoutMs` so runaway commands still respect timeout.
+ */
+export function createTaskDeadline(opts: {
+  action: string;
+  timeoutMs: number;
+  startedAtMs?: number;
+  nowMs?: number;
+  maxWallMs?: number;
+}) {
+  const now = opts.nowMs ?? Date.now();
+  const startedAt = opts.startedAtMs ?? now;
+  const isAgent = opts.action === "agent";
+  const wallCapMs = isAgent ? Math.max(opts.maxWallMs ?? MAX_AGENT_WALL_MS, opts.timeoutMs) : opts.timeoutMs;
+  const maxWallDeadline = isAgent ? startedAt + wallCapMs : now + opts.timeoutMs;
+  let idleDeadline = isAgent ? Math.min(maxWallDeadline, now + opts.timeoutMs) : maxWallDeadline;
+
+  return {
+    wallCapMs,
+    maxWallDeadline,
+    touch(t = Date.now()): void {
+      if (isAgent) {
+        idleDeadline = Math.min(maxWallDeadline, t + opts.timeoutMs);
+      }
+    },
+    remainingMs(t = Date.now()): number {
+      return idleDeadline - t;
+    },
+    expired(t = Date.now()): boolean {
+      return t >= idleDeadline;
+    },
+    hitWallCap(t = Date.now()): boolean {
+      return isAgent && t >= maxWallDeadline;
+    },
+    get idleDeadline(): number {
+      return idleDeadline;
+    },
+  };
+}
 
 /** Maps user/LLM-facing agent names (e.g. `antigravity`, `claude_code`, or custom ACP ids) to device executable ids. */
 export function resolveAgentBinary(raw?: string | null): string {
@@ -379,7 +425,8 @@ export async function runOnDevice(
       sysAppend = sysAppend ? `${sysAppend}\n\n${envBlock}` : envBlock;
     }
   }
-  const timeoutSec = Math.min(3600, Math.max(30, opts.timeoutSeconds ?? 600));
+  const maxTimeoutSec = opts.action === "agent" ? 86400 : 3600;
+  const timeoutSec = Math.min(maxTimeoutSec, Math.max(30, opts.timeoutSeconds ?? 600));
   const taskId = randomUUID();
   const payload: Record<string, unknown> = {
     ...(opts.action === "shell" ? { command: opts.command || "" } : { prompt: opts.prompt || "", binary: resolvedBinary || "claude" }),
@@ -432,8 +479,8 @@ export async function runOnDevice(
     });
 
     const liveEvents: Record<string, unknown>[] = [];
-    const deadline = Date.now() + timeoutSec * 1000;
-    while (Date.now() < deadline) {
+    const deadline = createTaskDeadline({ action: opts.action, timeoutMs: timeoutSec * 1000 });
+    while (!deadline.expired()) {
       if (isDetached(opts.signal)) {
         // The follower steps away (a release stops this replica): the task keeps going on the device and whoever
         // picks the work up next follows it by its id
@@ -452,18 +499,24 @@ export async function runOnDevice(
           events: liveEvents.slice(-800),
         };
       }
-      const ev = await streamQ.get(3000);
+      const remainingMs = deadline.remainingMs();
+      if (remainingMs <= 0) break;
+      const ev = await streamQ.get(Math.max(20, Math.min(3000, remainingMs)));
       if (ev) {
         const t = String(ev.type ?? "");
         if (t === "task_event" && ev.event && typeof ev.event === "object") {
+          deadline.touch();
           liveEvents.push(ev.event as Record<string, unknown>);
           if (liveEvents.length > 800) liveEvents.shift();
           opts.onEvent?.({ type: "task_event", task_id: taskId, event: ev.event });
         } else if (t === "task_chunk") {
+          if (ev.text) deadline.touch();
           opts.onEvent?.({ type: "task_chunk", task_id: taskId, device_name: machine.name, stream: ev.stream ?? "stdout", text: ev.text ?? "" });
         } else if (t === "task_progress") {
+          deadline.touch();
           opts.onEvent?.({ type: "task_progress", task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action, status: ev.status ?? "running" });
         } else if (t === "task_alert") {
+          deadline.touch();
           opts.onEvent?.({ type: "task_alert", task_id: taskId, device_name: machine.name, alert: ev.alert });
         } else if (t === "task_finished" || t === "task_result") {
           const raw = t === "task_finished" && ev.result && typeof ev.result === "object" ? (ev.result as Record<string, unknown>) : ev;
@@ -502,17 +555,22 @@ export async function runOnDevice(
         }
       }
     }
+    const hitWallCap = deadline.hitWallCap();
     return {
       status: "timeout",
       task_id: taskId,
       device_id: deviceId,
       device_name: machine.name,
       action: opts.action,
-      error: `任务执行超过 ${timeoutSec} 秒超时`,
+      error: hitWallCap
+        ? `智能体持续运行超过 ${Math.round(deadline.wallCapMs / 3600_000)} 小时跟踪上限`
+        : opts.action === "agent"
+          ? `超过 ${timeoutSec} 秒未收到设备任何新进展，等待超时`
+          : `任务执行超过 ${timeoutSec} 秒超时`,
       events: liveEvents.slice(-800),
     };
   } finally {
-    wsManager.unsubscribeTask(taskId);
+    await wsManager.unsubscribeTask(taskId);
   }
 }
 

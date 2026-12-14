@@ -11,9 +11,9 @@ interface PublicShareMetaPreview {
 }
 
 const KIND_LABELS: Record<string, string> = {
-  conversation: "对话分享",
+  conversation: "AI 对话",
   timeline: "项目时间线",
-  daily: "每日工作日报",
+  daily: "工作日报",
   memory: "知识图谱",
 };
 
@@ -93,12 +93,13 @@ export async function generateMetadata({
     };
   }
 
-  const kindLabel = KIND_LABELS[meta.kind] || "内容分享";
+  const kindLabel = KIND_LABELS[meta.kind] || "精选内容";
   const displayTitle = (meta.title || "").trim() || `Memento ${kindLabel}`;
   const fullTitle = `${displayTitle} · Memento`;
+  const kindGap = /^[A-Za-z0-9]/.test(kindLabel) ? " " : "";
   const description = meta.owner_name
-    ? `由 ${meta.owner_name} 通过 Memento 分享的${kindLabel}`
-    : `来自 Memento 的${kindLabel}`;
+    ? `由 ${meta.owner_name} 通过 Memento 分享的${kindGap}${kindLabel}`
+    : `来自 Memento 的${kindGap}${kindLabel}`;
 
   return {
     metadataBase: new URL(origin),

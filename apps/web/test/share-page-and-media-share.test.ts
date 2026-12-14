@@ -145,5 +145,7 @@ describe("public share page editorial helpers & cross-platform media sharing", (
     expect(layoutSrc).toContain("openGraph");
     expect(layoutSrc).toContain("metadataBase");
     expect(layoutSrc).toContain("x-forwarded-host");
+    expect(layoutSrc).toContain('conversation: "AI 对话"');
+    expect(layoutSrc).not.toContain('conversation: "对话分享"');
   });
 });

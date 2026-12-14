@@ -31,11 +31,11 @@ import {
   runDreamingPipeline,
   runUserBackfillAsync,
 } from "../services/dreaming-service";
-import { callEmbeddingServer, isEmbeddingConfigured, toVectorLiteral } from "../services/embedding";
+import { callEmbeddingServer, isEmbeddingConfigured, resolveUserEmbeddingSettings, toVectorLiteral } from "../services/embedding";
 import { findEntity } from "../services/entity-canon";
 import { touchRecalled } from "../services/guidance-service";
 import { renderMindResonanceMarkdown, senseResonance } from "../services/mind-resonance-service";
-import { isRerankConfigured } from "../services/rerank";
+import { isRerankConfigured, resolveUserRerankSettings } from "../services/rerank";
 import { seesAll } from "../services/visibility";
 
 export const memoryRoutes = new Hono<AppEnv>();
@@ -324,9 +324,12 @@ memoryRoutes.get("/semantic", async (c) => {
   const days = daysRaw !== undefined ? queryInt(c, "days", 30, { ge: 1, le: 3650 }) : null;
   const maxTokens = queryInt(c, "max_tokens", DEFAULT_SEARCH_MAX_TOKENS, { ge: 200, le: 16000 });
 
+  const embSettings = resolveUserEmbeddingSettings(settings, user);
+  const rrSettings = resolveUserRerankSettings(embSettings, user);
   const cleanQ = q.trim().toLowerCase();
-  const rerankTag = isRerankConfigured(settings) ? settings.rerankModel || "on" : "off";
-  const cacheKey = `semantic:v5:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${rerankTag}`;
+  const embTag = isEmbeddingConfigured(embSettings) ? `${embSettings.embeddingProvider}:${embSettings.embeddingModel}` : "off";
+  const rerankTag = isRerankConfigured(rrSettings) ? `${rrSettings.rerankModel || "on"}:${rrSettings.rerankCandidates}` : "off";
+  const cacheKey = `semantic:v5:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${embTag}:${rerankTag}`;
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
@@ -360,7 +363,7 @@ memoryRoutes.get("/semantic", async (c) => {
     token_budget: search.tokenBudget,
     estimated_tokens: search.estimatedTokens,
   };
-  const degraded = (isEmbeddingConfigured(settings) && !search.semanticUsed) || search.rerankDegraded;
+  const degraded = (isEmbeddingConfigured(embSettings) && !search.semanticUsed) || search.rerankDegraded;
   if (!degraded) await cacheSet(redis, cacheKey, payload, 300);
   return c.json(payload);
 });
@@ -674,7 +677,7 @@ memoryRoutes.post("/core", async (c) => {
 
   let vec: number[] | null = null;
   try {
-    const embeds = await callEmbeddingServer(settings, redis, [content], 3);
+    const embeds = await callEmbeddingServer(resolveUserEmbeddingSettings(settings, user), redis, [content], 3);
     if (embeds?.[0]?.length) vec = embeds[0];
   } catch {
     /* optional */
@@ -748,7 +751,7 @@ memoryRoutes.put("/core/:memory_id", async (c) => {
     patch.content = body.content.trim();
     patch.source = "manual";
     try {
-      const embeds = await callEmbeddingServer(settings, redis, [patch.content], 3);
+      const embeds = await callEmbeddingServer(resolveUserEmbeddingSettings(settings, user), redis, [patch.content], 3);
       if (embeds?.[0]?.length) vec = embeds[0];
     } catch {
       /* ignore */

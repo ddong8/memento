@@ -16,7 +16,7 @@ import { fetchAskUserTurnsSince } from "./ask-store";
 import { cluster, PREFIX, type Mutex } from "./cluster";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, fetchUserVoiceRows, planUserVoiceBatches, renderUserVoice, sanitizeTransientText } from "./dreaming-voice";
-import { callEmbeddingServer, toVectorLiteral } from "./embedding";
+import { callEmbeddingServer, resolveUserEmbeddingSettings, toVectorLiteral } from "./embedding";
 import { findEntity, markStaleEntities, mergeDuplicateEntities } from "./entity-canon";
 import { getAllScenarios, loadDynamicScenariosFromDb, registerScenario } from "./mind-resonance-service";
 import { notifyUser } from "./notify";
@@ -532,7 +532,7 @@ export async function runDreamingPipeline(
 
   if (touchedIds.length) {
     try {
-      const vecs = await callEmbeddingServer(settings, redis, touchedIds.map((t) => t.content.slice(0, 800)), 10);
+      const vecs = await callEmbeddingServer(resolveUserEmbeddingSettings(settings, user), redis, touchedIds.map((t) => t.content.slice(0, 800)), 10);
       if (vecs) {
         for (let i = 0; i < touchedIds.length; i++) {
           const v = vecs[i];

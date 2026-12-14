@@ -10,6 +10,7 @@ import { users } from "../db/pulled/schema";
 
 export const PREFIX = "enc:v1:";
 export const LLM_SECRET_FIELDS = ["api_key", "fallback_api_key"] as const;
+export const LLM_NESTED_SECRET_SECTIONS = ["rerank", "embedding"] as const;
 
 function deriveKeys(settings: Pick<Settings, "dataKey" | "secretKey">) {
   const raw = settings.dataKey || settings.secretKey;
@@ -85,6 +86,16 @@ export function sealLlmSettings(data: Record<string, unknown> | null | undefined
   for (const f of LLM_SECRET_FIELDS) {
     if (out[f]) out[f] = seal(String(out[f]).trim(), settings);
   }
+  for (const sec of LLM_NESTED_SECRET_SECTIONS) {
+    const sub = out[sec];
+    if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+      const nextSub = { ...(sub as Record<string, unknown>) };
+      if (typeof nextSub.api_key === "string" && nextSub.api_key.trim()) {
+        nextSub.api_key = seal(nextSub.api_key.trim(), settings);
+      }
+      out[sec] = nextSub;
+    }
+  }
   return out;
 }
 
@@ -92,6 +103,16 @@ export function revealLlmSettings(data: Record<string, unknown> | null | undefin
   const out = { ...(data ?? {}) };
   for (const f of LLM_SECRET_FIELDS) {
     if (typeof out[f] === "string" && out[f]) out[f] = reveal(out[f] as string, settings);
+  }
+  for (const sec of LLM_NESTED_SECRET_SECTIONS) {
+    const sub = out[sec];
+    if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+      const nextSub = { ...(sub as Record<string, unknown>) };
+      if (typeof nextSub.api_key === "string" && nextSub.api_key) {
+        nextSub.api_key = reveal(nextSub.api_key, settings);
+      }
+      out[sec] = nextSub;
+    }
   }
   return out;
 }
@@ -104,8 +125,14 @@ export async function sealExisting(db: Db, settings: Pick<Settings, "dataKey" | 
     const raw = row.llmSettings;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const obj = raw as Record<string, unknown>;
-    const needsSeal = LLM_SECRET_FIELDS.some((f) => typeof obj[f] === "string" && obj[f]!.trim() !== "" && !isSealed(obj[f]));
-    if (!needsSeal) continue;
+    const flatNeeds = LLM_SECRET_FIELDS.some((f) => typeof obj[f] === "string" && obj[f]!.trim() !== "" && !isSealed(obj[f]));
+    const nestedNeeds = LLM_NESTED_SECRET_SECTIONS.some((sec) => {
+      const sub = obj[sec];
+      if (!sub || typeof sub !== "object" || Array.isArray(sub)) return false;
+      const k = (sub as Record<string, unknown>).api_key;
+      return typeof k === "string" && k.trim() !== "" && !isSealed(k);
+    });
+    if (!flatNeeds && !nestedNeeds) continue;
     const next = sealLlmSettings(obj, settings);
     await db.update(users).set({ llmSettings: next }).where(eq(users.id, row.id));
     sealedCount++;

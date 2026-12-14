@@ -19,6 +19,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "device_task.dispatch": "向设备派发命令",
   "device.access_other_user": "访问他人设备",
   "llm_settings.update": "修改模型配置",
+  "retrieval_settings.update": "修改检索增强配置",
   "scim.user.create": "身份平台开通账号",
   "scim.user.activate": "身份平台启用账号",
   "scim.user.deactivate": "身份平台停用账号",

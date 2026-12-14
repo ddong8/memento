@@ -921,6 +921,109 @@ export interface LLMTestResponse {
   model?: string;
 }
 
+export interface RerankPreset {
+  id: string;
+  name: string;
+  api_url: string;
+  models: string[];
+  default_model: string;
+  no_key_required?: boolean;
+  help_url?: string;
+}
+
+export interface EmbeddingPreset {
+  id: string;
+  name: string;
+  api_mode: "openai" | "local";
+  api_url: string;
+  models: string[];
+  default_model: string;
+  no_key_required?: boolean;
+  help_url?: string;
+}
+
+export interface RerankSettingsData {
+  enabled: boolean;
+  provider: string;
+  api_url: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  model: string;
+  timeout_ms: number;
+  candidates: number;
+}
+
+export interface EmbeddingSettingsData {
+  enabled: boolean;
+  provider: string;
+  api_mode: "openai" | "local";
+  api_url: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  model: string;
+}
+
+export interface RetrievalSettingsResponse {
+  status: string;
+  message?: string;
+  rerank: RerankSettingsData;
+  embedding: EmbeddingSettingsData;
+  system_default: {
+    rerank_enabled: boolean;
+    rerank_model: string;
+    rerank_configured: boolean;
+    embedding_configured: boolean;
+    embedding_provider: string;
+    embedding_model: string;
+    embedding_dim: number;
+    standalone_mode: boolean;
+  };
+  rerank_presets: RerankPreset[];
+  embedding_presets: EmbeddingPreset[];
+}
+
+export interface RetrievalUpdateRequest {
+  rerank?: {
+    enabled: boolean;
+    provider: string;
+    api_url: string;
+    api_key?: string;
+    model: string;
+    timeout_ms: number;
+    candidates: number;
+  };
+  embedding?: {
+    enabled: boolean;
+    provider: string;
+    api_mode: "openai" | "local";
+    api_url: string;
+    api_key?: string;
+    model: string;
+  };
+}
+
+export interface RerankTestResponse {
+  ok?: boolean;
+  success: boolean;
+  latency_ms: number;
+  model?: string;
+  endpoint?: string;
+  order_correct?: boolean;
+  top_score?: number | null;
+  bottom_score?: number | null;
+  error?: string;
+}
+
+export interface EmbeddingTestResponse {
+  ok?: boolean;
+  success: boolean;
+  latency_ms: number;
+  model?: string;
+  dim?: number;
+  expected_dim?: number;
+  error?: string;
+}
+
 export interface GitDiffLine {
   type: "context" | "add" | "del";
   old_line: number | null;

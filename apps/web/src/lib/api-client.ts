@@ -64,6 +64,10 @@ import type {
   LLMUpdateRequest,
   LLMTestRequest,
   LLMTestResponse,
+  RetrievalSettingsResponse,
+  RetrievalUpdateRequest,
+  RerankTestResponse,
+  EmbeddingTestResponse,
   GitDiffResponse,
   GitRestoreResponse,
   GitDeliverResponse,
@@ -885,6 +889,22 @@ export const api = {
     }),
   testLLMConnection: (body: LLMTestRequest) =>
     apiFetch<LLMTestResponse>("/api/profile/llm/test", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getRetrievalSettings: () => fresh<RetrievalSettingsResponse>("/api/profile/llm/retrieval"),
+  updateRetrievalSettings: (body: RetrievalUpdateRequest) =>
+    apiFetch<RetrievalSettingsResponse>("/api/profile/llm/retrieval", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  testRerankConnection: (body: { api_url: string; api_key?: string; model?: string; timeout_ms?: number }) =>
+    apiFetch<RerankTestResponse>("/api/profile/llm/retrieval/test-rerank", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  testEmbeddingConnection: (body: { api_mode: "openai" | "local"; api_url: string; api_key?: string; model?: string }) =>
+    apiFetch<EmbeddingTestResponse>("/api/profile/llm/retrieval/test-embedding", {
       method: "POST",
       body: JSON.stringify(body),
     }),

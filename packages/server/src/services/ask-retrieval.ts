@@ -17,13 +17,14 @@ import {
   callEmbeddingServer,
   CHUNK_SIZE,
   chunkTexts,
+  resolveUserEmbeddingSettings,
   semanticChunkHits,
   semanticDocumentHits,
   toVectorLiteral,
 } from "./embedding";
 import { keywordMatch, useFulltextIndex } from "./fulltext";
 import { isJunkOrUuidTitle } from "./ingest-service";
-import { isRerankConfigured, rerankPassages } from "./rerank";
+import { isRerankConfigured, rerankPassages, resolveUserRerankSettings } from "./rerank";
 import { queryTerms } from "./tokenize";
 import { machineFilter, userMachineIds } from "./visibility";
 
@@ -128,9 +129,11 @@ export async function hybridRank(
   semSnippets: Record<string, string>;
   semSimilarities: Record<string, number>;
 }> {
+  const embSettings = resolveUserEmbeddingSettings(settings, user);
   const cleanQ = q.trim();
   const qHash = createHash("sha256").update(cleanQ.toLowerCase(), "utf8").digest("hex").slice(0, 16);
-  const cacheKey = `hybrid_rank:v3:${user.id}:${tool || "all"}:${days || "all"}:${k}:${qHash}`;
+  const embTag = `${embSettings.embeddingProvider}:${embSettings.embeddingModel}`;
+  const cacheKey = `hybrid_rank:v3:${user.id}:${tool || "all"}:${days || "all"}:${k}:${embTag}:${qHash}`;
   const cached = (await cacheGet(redis, cacheKey)) as Record<string, unknown> | null;
   if (cached && typeof cached === "object") {
     try {
@@ -212,7 +215,7 @@ export async function hybridRank(
   };
 
   const [semRes, kwDocs] = await Promise.all([
-    semanticDocRanks(db, settings, redis, q, mids, tool, null, days, k),
+    semanticDocRanks(db, embSettings, redis, q, mids, tool, null, days, k),
     fetchKw(),
   ]);
 
@@ -646,11 +649,13 @@ export async function retrieveMemoryPassages(
     allowRerank?: boolean;
   } = {},
 ): Promise<MemorySearchOutput> {
+  const embSettings = resolveUserEmbeddingSettings(settings, user);
+  const rrSettings = resolveUserRerankSettings(embSettings, user);
   const limit = Math.max(1, opts.limit ?? 5);
   const maxTokens = Math.max(200, opts.maxTokens ?? DEFAULT_SEARCH_MAX_TOKENS);
   const maxPassagesPerDoc = opts.maxPassagesPerDoc ?? 2;
-  const rerankPoolCap = settings.rerankCandidates;
-  const shouldRerank = opts.allowRerank !== false && isRerankConfigured(settings);
+  const rerankPoolCap = rrSettings.rerankCandidates;
+  const shouldRerank = opts.allowRerank !== false && isRerankConfigured(rrSettings);
   // Keep RRF fusion window tight (matches hybridRank's top-K) so rank #15-#30 dual-channel noise never
   // leaps over rank #1 single-channel hits via the 1.3x synergy bonus; only widen candidate fetch for rerank.
   const rankWindow = Math.max(limit, 10);
@@ -702,7 +707,7 @@ export async function retrieveMemoryPassages(
 
   const fetchSemChunks = async () => {
     try {
-      const embeds = await callEmbeddingServer(settings, redis, [q], 30);
+      const embeds = await callEmbeddingServer(embSettings, redis, [q], 30);
       if (!embeds || !embeds[0]) {
         return {
           chunks: [] as { documentId: string; chunkId: string; chunkIndex: number; similarity: number }[],
@@ -905,7 +910,7 @@ export async function retrieveMemoryPassages(
   let rerankUsed = false;
   let rerankDegraded = false;
   if (shouldRerank && pool.length > 1) {
-    const rr = await rerankPassages(settings, q, pool, { maxCandidates: rerankPoolCap });
+    const rr = await rerankPassages(rrSettings, q, pool, { maxCandidates: rerankPoolCap });
     rerankUsed = rr.used;
     rerankDegraded = rr.degraded;
     if (rr.used) {
@@ -1177,9 +1182,10 @@ export async function retrieveCoreMemories(
 
   let qvec: number[] | null = null;
   const cleanQ = (question || "").trim();
+  const embSettings = resolveUserEmbeddingSettings(settings, user);
   if (cleanQ) {
     try {
-      const embeds = await callEmbeddingServer(settings, redis, [cleanQ], 5);
+      const embeds = await callEmbeddingServer(embSettings, redis, [cleanQ], 5);
       if (embeds?.[0]) qvec = embeds[0];
     } catch {
       /* fallback to lexical */

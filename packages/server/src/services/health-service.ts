@@ -10,11 +10,13 @@ import { pgToIso } from "../pytime";
 import * as aiHealth from "./ai-health";
 import { getAiProviders } from "./ai-provider";
 import { correctionStats } from "./correction-service";
+import { isEmbeddingConfigured, resolveUserEmbeddingSettings } from "./embedding";
 import { evalSummary } from "./eval-service";
 import { outcomeSummary, regressionText } from "./learning-eval-service";
 import { lifecycleCounts } from "./memory-lifecycle";
 import { profileSaturation } from "./profile-read";
 import { profileTargets } from "./profile-targets";
+import { isRerankConfigured, resolveUserRerankSettings } from "./rerank";
 import { reviewStats } from "./retrospective-service";
 import { skillCounts } from "./skills";
 import { todoCounts } from "./todos";
@@ -273,18 +275,21 @@ function buildReadiness(settings: Settings | undefined, user: UserRow) {
   const fgProviders = getAiProviders(settings, { background: false, user });
   const bgProviders = getAiProviders(settings, { background: true, user });
   const llmConfigured = fgProviders.length > 0 || bgProviders.length > 0;
-  const embProvider = settings.embeddingProvider || "none";
+  const effEmb = resolveUserEmbeddingSettings(settings, user);
+  const effRr = resolveUserRerankSettings(effEmb, user);
+  const embProvider = effEmb.embeddingProvider || "none";
   const embeddingConfigured =
-    embProvider === "local"
-      ? Boolean(settings.embeddingServerUrl)
-      : embProvider !== "none" && Boolean(settings.embeddingApiKey || llmConfigured);
+    isEmbeddingConfigured(effEmb) &&
+    (effEmb.embeddingProvider === "local" ||
+      Boolean(effEmb.embeddingApiKey || /localhost|127\.0\.0\.1|host\.docker\.internal/i.test(effEmb.embeddingApiUrl)));
+  const rerankConfigured = isRerankConfigured(effRr);
   const standaloneMode = !settings.redisUrl || settings.redisUrl === "none";
   const hints: string[] = [];
   if (!llmConfigured) {
     hints.push("尚未配置大模型 API Key，做梦整理、纠偏提炼、技能挖掘与画像压缩无法自动运行；请到「个人设置 → 大模型」配置。");
   }
   if (!embeddingConfigured) {
-    hints.push("向量检索模型未配置，当前仅使用关键词检索；配置 Embedding 后可开启混合语义检索与场景向量路由。");
+    hints.push("向量检索模型未配置，当前仅使用关键词检索；请到「个人设置 → 大模型」配置 Embedding 开启混合语义检索。");
   }
   if (!settings.enableScheduler) {
     hints.push("后台定时调度器已关闭（MEMENTO_ENABLE_SCHEDULER=0），夜间自动复盘与生命周期治理不会自动执行。");
@@ -292,8 +297,11 @@ function buildReadiness(settings: Settings | undefined, user: UserRow) {
   return {
     llm_configured: llmConfigured,
     llm_providers: fgProviders.length,
-    embedding_provider: embProvider,
+    embedding_provider: embeddingConfigured ? embProvider : "none",
+    embedding_model: embeddingConfigured ? effEmb.embeddingModel : null,
     embedding_configured: embeddingConfigured,
+    rerank_configured: rerankConfigured,
+    rerank_model: rerankConfigured ? effRr.rerankModel : null,
     scheduler_enabled: Boolean(settings.enableScheduler),
     standalone_mode: standaloneMode,
     hints,

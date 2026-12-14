@@ -441,6 +441,7 @@ function ReadinessAndGrowth({
 }) {
   const llmReady = Boolean(readiness?.llm_configured);
   const embReady = Boolean(readiness?.embedding_configured);
+  const rerankReady = Boolean(readiness?.rerank_configured);
   const schedReady = Boolean(readiness?.scheduler_enabled);
   const standalone = Boolean(readiness?.standalone_mode);
   const hints = Array.isArray(readiness?.hints) ? (readiness!.hints as unknown[]).map(String).filter(Boolean) : [];
@@ -457,7 +458,7 @@ function ReadinessAndGrowth({
   const rulesNever = num(growth?.rules_never_again);
   const neverRate = typeof growth?.rules_never_again_rate === "number" ? `${Math.round(growth.rules_never_again_rate * 100)}%` : "—";
 
-  const pill = (label: string, ok: boolean, detail: string) => (
+  const pill = (label: string, ok: boolean, detail: string, neutral = false) => (
     <div
       key={label}
       style={{
@@ -472,9 +473,9 @@ function ReadinessAndGrowth({
         color: "var(--aurora-fg1)",
       }}
     >
-      <span style={{ width: 7, height: 7, borderRadius: 4, background: ok ? SUCCESS : WARN, flexShrink: 0 }} />
+      <span style={{ width: 7, height: 7, borderRadius: 4, background: ok ? SUCCESS : neutral ? "var(--aurora-fg4)" : WARN, flexShrink: 0 }} />
       <span style={{ fontWeight: 500 }}>{label}</span>
-      <span style={{ color: ok ? "var(--aurora-fg3)" : WARN }}>{detail}</span>
+      <span style={{ color: ok || neutral ? "var(--aurora-fg3)" : WARN }}>{detail}</span>
     </div>
   );
 
@@ -483,7 +484,8 @@ function ReadinessAndGrowth({
       {readiness && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: hints.length || growth || saturation ? 12 : 0 }}>
           {pill("后台大模型", llmReady, llmReady ? `${num(readiness.llm_providers)} 路已配置` : "未配置")}
-          {pill("语义向量检索", embReady, embReady ? String(readiness.embedding_provider || "已开启") : "未开启")}
+          {pill("语义向量检索", embReady, embReady ? String(readiness.embedding_model || readiness.embedding_provider || "已开启") : "未开启")}
+          {pill("记忆重排精排", rerankReady, rerankReady ? String(readiness.rerank_model || "已开启") : "默认关闭", true)}
           {pill("定时进化引擎", schedReady, schedReady ? "运行中" : "已关闭")}
         </div>
       )}

@@ -13,9 +13,9 @@ import { callPlainChat } from "./ai-provider";
 import { DEFAULT_SEARCH_MAX_TOKENS, retrieveMemoryPassages, RRF_K, TOP_K } from "./ask-retrieval";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, EMBEDDED_CONTEXT_RE, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
-import { CHUNK_COUNT_PENALTY, POOL_MIN, POOL_PER_DOC } from "./embedding";
+import { CHUNK_COUNT_PENALTY, POOL_MIN, POOL_PER_DOC, resolveUserEmbeddingSettings } from "./embedding";
 import { COMMON_TERM_SHARE } from "./fulltext";
-import { isRerankConfigured } from "./rerank";
+import { isRerankConfigured, resolveUserRerankSettings } from "./rerank";
 
 export type EvalRunRow = typeof evalRuns.$inferSelect;
 
@@ -388,7 +388,9 @@ export async function buildSet(
   return { set_version: version, cases: created };
 }
 
-function evalConfig(settings: Settings) {
+function evalConfig(settings: Settings, user?: UserRow) {
+  const emb = resolveUserEmbeddingSettings(settings, user);
+  const rr = resolveUserRerankSettings(emb, user);
   return {
     rrf_k: RRF_K,
     top_k: TOP_K,
@@ -398,9 +400,9 @@ function evalConfig(settings: Settings) {
     chunk_count_penalty: CHUNK_COUNT_PENALTY,
     common_term_share: COMMON_TERM_SHARE,
     scoring: "any_holder",
-    embedding: settings.embeddingModel || "bge-m3",
-    rerank_enabled: isRerankConfigured(settings),
-    rerank_model: isRerankConfigured(settings) ? settings.rerankModel : null,
+    embedding: emb.embeddingModel || "bge-m3",
+    rerank_enabled: isRerankConfigured(rr),
+    rerank_model: isRerankConfigured(rr) ? rr.rerankModel : null,
     build: (settings.buildSha || "").slice(0, 12),
   };
 }
@@ -512,7 +514,7 @@ export async function runEval(
       setVersion: version,
       cases: cases.length,
       metrics,
-      config: evalConfig(settings),
+      config: evalConfig(settings, user),
       trigger,
     })
     .returning();

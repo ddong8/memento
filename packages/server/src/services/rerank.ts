@@ -2,14 +2,56 @@
 // Default OFF (MEMENTO_RERANK_ENABLED=false) because candidate passages are sent to the configured service.
 // Falls back cleanly to original hybrid ordering when unconfigured, timed out, rate-limited, or errored.
 import type { Settings } from "../config";
+import { revealLlmSettings } from "./secret-box";
 
 export const RERANK_MAX_DOC_CHARS = 2400;
 export const RERANK_COOLDOWN_SEC = 60;
+const MAX_COOLDOWN_ENTRIES = 256;
 
-let cooldownUntilMs = 0;
+const cooldownByEndpoint = new Map<string, number>();
 
 export function resetRerankState(): void {
-  cooldownUntilMs = 0;
+  cooldownByEndpoint.clear();
+}
+
+function setEndpointCooldown(endpoint: string, untilMs: number): void {
+  if (cooldownByEndpoint.size >= MAX_COOLDOWN_ENTRIES) {
+    const first = cooldownByEndpoint.keys().next().value;
+    if (first !== undefined) cooldownByEndpoint.delete(first);
+  }
+  cooldownByEndpoint.set(endpoint, untilMs);
+}
+
+/**
+ * Resolve effective rerank settings for a given user:
+ * if the user explicitly enabled personal rerank settings in `users.llm_settings.rerank`,
+ * those override server-level `MEMENTO_RERANK_*`; otherwise fall back to server defaults.
+ */
+export function resolveUserRerankSettings(
+  settings: Settings,
+  user?: { llmSettings?: unknown } | null,
+): Settings {
+  const raw = user?.llmSettings;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return settings;
+  const revealed = revealLlmSettings(raw as Record<string, unknown>, settings);
+  const rr = revealed.rerank;
+  if (!rr || typeof rr !== "object" || Array.isArray(rr)) return settings;
+  const rec = rr as Record<string, unknown>;
+  if (rec.enabled !== true) return settings;
+  const apiUrl = String(rec.api_url ?? "").trim().replace(/\/+$/, "");
+  if (!apiUrl) return settings;
+
+  const rawTimeout = Number(rec.timeout_ms);
+  const rawCandidates = Number(rec.candidates);
+  return {
+    ...settings,
+    rerankEnabled: true,
+    rerankApiUrl: apiUrl,
+    rerankApiKey: String(rec.api_key ?? "").trim(),
+    rerankModel: String(rec.model ?? "").trim() || settings.rerankModel,
+    rerankTimeoutMs: Number.isFinite(rawTimeout) ? Math.max(500, Math.min(30_000, Math.trunc(rawTimeout))) : settings.rerankTimeoutMs,
+    rerankCandidates: Number.isFinite(rawCandidates) ? Math.max(5, Math.min(100, Math.trunc(rawCandidates))) : settings.rerankCandidates,
+  };
 }
 
 export function isRerankConfigured(settings: Pick<Settings, "rerankEnabled" | "rerankApiUrl">): boolean {
@@ -93,13 +135,13 @@ export async function rerankPassages<T extends RerankItem>(
     return { items, scores: new Map(), used: false, degraded: false };
   }
 
-  const respectCooldown = opts.respectCooldown ?? !process.env.VITEST;
-  if (respectCooldown && Date.now() < cooldownUntilMs) {
-    return { items, scores: new Map(), used: false, degraded: true };
-  }
-
   const endpoint = resolveRerankEndpoint(settings.rerankApiUrl);
   if (!endpoint) return { items, scores: new Map(), used: false, degraded: false };
+
+  const respectCooldown = opts.respectCooldown ?? !process.env.VITEST;
+  if (respectCooldown && Date.now() < (cooldownByEndpoint.get(endpoint) ?? 0)) {
+    return { items, scores: new Map(), used: false, degraded: true };
+  }
 
   const cap = Math.max(2, Math.min(items.length, opts.maxCandidates ?? settings.rerankCandidates));
   const head = items.slice(0, cap);
@@ -128,11 +170,11 @@ export async function rerankPassages<T extends RerankItem>(
       signal: ctrl.signal,
     });
     if (resp.status === 429) {
-      cooldownUntilMs = Date.now() + parseRetryAfterSec(resp.headers.get("retry-after")) * 1000;
+      setEndpointCooldown(endpoint, Date.now() + parseRetryAfterSec(resp.headers.get("retry-after")) * 1000);
       return { items, scores: new Map(), used: false, degraded: true };
     }
     if (!resp.ok) {
-      if (resp.status >= 500) cooldownUntilMs = Date.now() + RERANK_COOLDOWN_SEC * 1000;
+      if (resp.status >= 500) setEndpointCooldown(endpoint, Date.now() + RERANK_COOLDOWN_SEC * 1000);
       return { items, scores: new Map(), used: false, degraded: true };
     }
     const raw = (await resp.json()) as unknown;
@@ -167,10 +209,10 @@ export async function rerankPassages<T extends RerankItem>(
       if (!seen.has(i)) out.push(head[i]!);
     }
     for (const rest of tail) out.push(rest);
-    cooldownUntilMs = 0;
+    cooldownByEndpoint.delete(endpoint);
     return { items: out, scores, used: true, degraded: false };
   } catch {
-    cooldownUntilMs = Date.now() + RERANK_COOLDOWN_SEC * 1000;
+    setEndpointCooldown(endpoint, Date.now() + RERANK_COOLDOWN_SEC * 1000);
     return { items, scores: new Map(), used: false, degraded: true };
   } finally {
     clearTimeout(timer);

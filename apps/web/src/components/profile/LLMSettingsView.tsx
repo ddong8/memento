@@ -12,6 +12,7 @@ import { Glass, Btn, SectionLabel } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { AgentQuotaCard } from "@/components/quota/AgentQuotaCard";
 import { AgentRunSettingsCard } from "@/components/profile/AgentRunSettingsCard";
+import { RetrievalSettingsCard } from "@/components/profile/RetrievalSettingsCard";
 
 export function LLMSettingsView() {
   const [loading, setLoading] = useState(true);
@@ -605,12 +606,6 @@ export function LLMSettingsView() {
         </div>
       </Glass>
 
-      {/* AI 原生工具订阅与配额实时监控 */}
-      <AgentQuotaCard />
-
-      {/* Claude Code 运行时的上下文压缩 */}
-      <AgentRunSettingsCard />
-
       {/* Save Action Bar & System Defaults Reference */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
         {systemDefault && (
@@ -640,6 +635,15 @@ export function LLMSettingsView() {
           </Btn>
         </div>
       </div>
+
+      {/* 记忆检索增强：重排 (Rerank) 与语义向量 (Embedding) */}
+      <RetrievalSettingsCard />
+
+      {/* AI 原生工具订阅与配额实时监控 */}
+      <AgentQuotaCard />
+
+      {/* Claude Code 运行时的上下文压缩 */}
+      <AgentRunSettingsCard />
     </div>
   );
 }

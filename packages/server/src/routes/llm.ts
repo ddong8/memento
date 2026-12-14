@@ -1,16 +1,19 @@
-// /api/profile/llm: user-level custom LLM configuration, presets, agent settings & connectivity test (server/server/api/llm.py).
-import { eq } from "drizzle-orm";
+// /api/profile/llm: user-level custom LLM, rerank & embedding configuration, presets, agent settings & connectivity test.
+import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { record } from "../audit";
 import { currentUser } from "../auth/current-user";
+import { cacheDeletePrefix } from "../cache";
 import { auditRequest, type AppEnv } from "../context";
 import { withoutNul } from "../db/client";
-import { users } from "../db/pulled/schema";
+import { documents, machines, users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject } from "../http";
 import { getSystemDefaultLlmInfo } from "../services/ai-provider";
+import { embedPendingDocuments, embedTexts, isEmbeddingConfigured } from "../services/embedding";
 import { modelEndpointViolation } from "../services/enterprise-policy";
 import { verifyPublicUrl } from "../services/public-address";
+import { isRerankConfigured, rerankPassages, resolveRerankApiKey, resolveRerankEndpoint } from "../services/rerank";
 import { revealLlmSettings, sealLlmSettings } from "../services/secret-box";
 
 export const llmRoutes = new Hono<AppEnv>();
@@ -107,6 +110,117 @@ export const PRESETS = [
   },
 ];
 
+export const RERANK_PRESETS = [
+  {
+    id: "siliconflow",
+    name: "硅基流动 (SiliconFlow)",
+    api_url: "https://api.siliconflow.cn/v1/rerank",
+    models: ["BAAI/bge-reranker-v2-m3", "Qwen/Qwen3-Reranker-8B", "Qwen/Qwen3-Reranker-4B", "netease-youdao/bce-reranker-base_v1"],
+    default_model: "BAAI/bge-reranker-v2-m3",
+    no_key_required: false,
+    help_url: "https://siliconflow.cn",
+  },
+  {
+    id: "jina",
+    name: "Jina AI",
+    api_url: "https://api.jina.ai/v1/rerank",
+    models: ["jina-reranker-v2-base-multilingual", "jina-reranker-v3"],
+    default_model: "jina-reranker-v2-base-multilingual",
+    no_key_required: false,
+    help_url: "https://jina.ai/reranker",
+  },
+  {
+    id: "cohere",
+    name: "Cohere",
+    api_url: "https://api.cohere.com/v2/rerank",
+    models: ["rerank-v3.5", "rerank-multilingual-v3.0"],
+    default_model: "rerank-v3.5",
+    no_key_required: false,
+    help_url: "https://dashboard.cohere.com",
+  },
+  {
+    id: "local",
+    name: "本地私有化 (vLLM / Xinference / Infinity)",
+    api_url: "http://127.0.0.1:8003/v1/rerank",
+    models: ["BAAI/bge-reranker-v2-m3", "Qwen/Qwen3-Reranker-0.6B"],
+    default_model: "BAAI/bge-reranker-v2-m3",
+    no_key_required: true,
+    help_url: "",
+  },
+  {
+    id: "custom",
+    name: "自定义兼容接口",
+    api_url: "",
+    models: [],
+    default_model: "",
+    no_key_required: false,
+    help_url: "",
+  },
+];
+
+export const EMBEDDING_PRESETS = [
+  {
+    id: "siliconflow",
+    name: "硅基流动 (SiliconFlow)",
+    api_mode: "openai" as const,
+    api_url: "https://api.siliconflow.cn/v1",
+    models: ["BAAI/bge-m3", "Qwen/Qwen3-Embedding-0.6B"],
+    default_model: "BAAI/bge-m3",
+    no_key_required: false,
+    help_url: "https://siliconflow.cn",
+  },
+  {
+    id: "dashscope",
+    name: "阿里百炼 (DashScope)",
+    api_mode: "openai" as const,
+    api_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    models: ["text-embedding-v4", "text-embedding-v3"],
+    default_model: "text-embedding-v4",
+    no_key_required: false,
+    help_url: "https://bailian.console.aliyun.com",
+  },
+  {
+    id: "openai",
+    name: "OpenAI 官方",
+    api_mode: "openai" as const,
+    api_url: "https://api.openai.com/v1",
+    models: ["text-embedding-3-small", "text-embedding-3-large"],
+    default_model: "text-embedding-3-small",
+    no_key_required: false,
+    help_url: "https://platform.openai.com",
+  },
+  {
+    id: "ollama",
+    name: "本地 Ollama (OpenAI 兼容)",
+    api_mode: "openai" as const,
+    api_url: "http://127.0.0.1:11434/v1",
+    models: ["bge-m3", "snowflake-arctic-embed2"],
+    default_model: "bge-m3",
+    no_key_required: true,
+    help_url: "https://ollama.com",
+  },
+  {
+    id: "local",
+    name: "本地 Memento 向量服务 (/embed)",
+    api_mode: "local" as const,
+    api_url: "http://127.0.0.1:8002",
+    models: ["BAAI/bge-m3"],
+    default_model: "BAAI/bge-m3",
+    no_key_required: true,
+    help_url: "",
+  },
+  {
+    id: "custom",
+    name: "自定义 OpenAI 兼容接口",
+    api_mode: "openai" as const,
+    api_url: "",
+    models: [],
+    default_model: "",
+    no_key_required: false,
+    help_url: "",
+  },
+];
+
 function maskKey(key: string | null | undefined): string {
   if (!key) return "";
   const k = key.trim();
@@ -189,6 +303,12 @@ llmRoutes.put("/", async (c) => {
   };
   if (existing.agent && typeof existing.agent === "object" && !Array.isArray(existing.agent)) {
     data.agent = existing.agent;
+  }
+  if (existing.rerank && typeof existing.rerank === "object" && !Array.isArray(existing.rerank)) {
+    data.rerank = existing.rerank;
+  }
+  if (existing.embedding && typeof existing.embedding === "object" && !Array.isArray(existing.embedding)) {
+    data.embedding = existing.embedding;
   }
 
   if (!data.model && data.primary_model) data.model = data.primary_model;
@@ -342,5 +462,337 @@ llmRoutes.post("/test", async (c) => {
       return c.json({ ok: false, success: false, error: "请求超时（超过 15 秒）。请检查 Base URL 是否可访问或服务商网络状态。", latency_ms: latencyMs });
     }
     return c.json({ ok: false, success: false, error: `连接目标模型服务失败 (${(e as Error)?.name || "Error"})`, latency_ms: latencyMs });
+  }
+});
+
+function objRec(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function formatRetrievalResponse(saved: Record<string, unknown>, settings: AppEnv["Variables"]["deps"]["settings"]) {
+  const rr = objRec(saved.rerank);
+  const emb = objRec(saved.embedding);
+  const rrKey = String(rr.api_key ?? "");
+  const embKey = String(emb.api_key ?? "");
+  const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+  const sysEmbConfigured =
+    isEmbeddingConfigured(settings) &&
+    (settings.embeddingProvider === "local" ||
+      Boolean(settings.embeddingApiKey || /localhost|127\.0\.0\.1|host\.docker\.internal/i.test(settings.embeddingApiUrl)));
+
+  return {
+    status: "ok",
+    rerank: {
+      enabled: Boolean(rr.enabled ?? false),
+      provider: String(rr.provider || "siliconflow"),
+      api_url: String(rr.api_url ?? ""),
+      api_key_masked: maskKey(rrKey),
+      has_api_key: Boolean(rrKey),
+      model: String(rr.model || settings.rerankModel || "BAAI/bge-reranker-v2-m3"),
+      timeout_ms: typeof rr.timeout_ms === "number" ? rr.timeout_ms : settings.rerankTimeoutMs,
+      candidates: typeof rr.candidates === "number" ? rr.candidates : settings.rerankCandidates,
+    },
+    embedding: {
+      enabled: Boolean(emb.enabled ?? false),
+      provider: String(emb.provider || "siliconflow"),
+      api_mode: String(emb.api_mode || "openai") === "local" ? "local" : "openai",
+      api_url: String(emb.api_url ?? ""),
+      api_key_masked: maskKey(embKey),
+      has_api_key: Boolean(embKey),
+      model: String(emb.model || "BAAI/bge-m3"),
+    },
+    system_default: {
+      rerank_enabled: isRerankConfigured(settings),
+      rerank_model: settings.rerankModel,
+      rerank_configured: isRerankConfigured(settings),
+      embedding_configured: sysEmbConfigured,
+      embedding_provider: sysEmbConfigured ? settings.embeddingProvider : "none",
+      embedding_model: sysEmbConfigured ? settings.embeddingModel : "",
+      embedding_dim: settings.embeddingDim,
+      standalone_mode: standaloneMode,
+    },
+    rerank_presets: RERANK_PRESETS,
+    embedding_presets: EMBEDDING_PRESETS,
+  };
+}
+
+llmRoutes.get("/retrieval", async (c) => {
+  const { settings } = c.var.deps;
+  const user = await currentUser(c);
+  const saved = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
+  return c.json(formatRetrievalResponse(saved, settings));
+});
+
+llmRoutes.put("/retrieval", async (c) => {
+  const { db, settings } = c.var.deps;
+  const redis = c.var.deps.redis();
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const existing = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
+  const prevRr = objRec(existing.rerank);
+  const prevEmb = objRec(existing.embedding);
+  const nextData: Record<string, unknown> = { ...existing };
+
+  if (body.rerank && typeof body.rerank === "object" && !Array.isArray(body.rerank)) {
+    const inp = body.rerank as Record<string, unknown>;
+    const timeoutMs = inp.timeout_ms === undefined ? (typeof prevRr.timeout_ms === "number" ? prevRr.timeout_ms : 3000) : Number(inp.timeout_ms);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30_000) {
+      throw new HttpError(422, [{ type: "greater_than_equal", loc: ["body", "rerank", "timeout_ms"], msg: "timeout_ms must be 500..30000", input: inp.timeout_ms }]);
+    }
+    const candidates = inp.candidates === undefined ? (typeof prevRr.candidates === "number" ? prevRr.candidates : 40) : Number(inp.candidates);
+    if (!Number.isInteger(candidates) || candidates < 5 || candidates > 100) {
+      throw new HttpError(422, [{ type: "greater_than_equal", loc: ["body", "rerank", "candidates"], msg: "candidates must be 5..100", input: inp.candidates }]);
+    }
+    const enabled = Boolean(inp.enabled ?? false);
+    const apiUrl = String(inp.api_url ?? "").trim().replace(/\/+$/, "");
+    let apiKey = String(inp.api_key ?? "").trim();
+    if ((apiKey && apiKey.includes("****")) || (!apiKey && !enabled)) {
+      apiKey = String(prevRr.api_key ?? "");
+    }
+    const policyErr = modelEndpointViolation({ rerank_api_url: apiUrl }, settings);
+    if (policyErr) throw new HttpError(403, policyErr);
+    const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+    const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
+    if (enabled && apiUrl && !hasAllowlist && !standaloneMode) {
+      const checked = await verifyPublicUrl(resolveRerankEndpoint(apiUrl));
+      if (!checked.ok) {
+        throw new HttpError(403, `重排接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
+      }
+    }
+
+    nextData.rerank = {
+      enabled,
+      provider: String(inp.provider || "custom").trim(),
+      api_url: apiUrl,
+      api_key: apiKey,
+      model: String(inp.model ?? "").trim() || "BAAI/bge-reranker-v2-m3",
+      timeout_ms: timeoutMs,
+      candidates,
+    };
+  }
+
+  let kickEmbeddingSweep = false;
+  if (body.embedding && typeof body.embedding === "object" && !Array.isArray(body.embedding)) {
+    const inp = body.embedding as Record<string, unknown>;
+    const enabled = Boolean(inp.enabled ?? false);
+    const apiMode = String(inp.api_mode || "openai").trim().toLowerCase() === "local" ? "local" : "openai";
+    const apiUrl = String(inp.api_url ?? "").trim().replace(/\/+$/, "");
+    let apiKey = String(inp.api_key ?? "").trim();
+    if ((apiKey && apiKey.includes("****")) || (!apiKey && !enabled)) {
+      apiKey = String(prevEmb.api_key ?? "");
+    }
+    const policyErr = modelEndpointViolation({ embedding_api_url: apiUrl }, settings);
+    if (policyErr) throw new HttpError(403, policyErr);
+    const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+    const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
+    if (enabled && apiUrl && !hasAllowlist && !standaloneMode) {
+      const checked = await verifyPublicUrl(apiUrl);
+      if (!checked.ok) {
+        throw new HttpError(403, `向量接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
+      }
+    }
+
+    nextData.embedding = {
+      enabled,
+      provider: String(inp.provider || "custom").trim(),
+      api_mode: apiMode,
+      api_url: apiUrl,
+      api_key: apiKey,
+      model: String(inp.model ?? "").trim() || "BAAI/bge-m3",
+    };
+    if (enabled && apiUrl) kickEmbeddingSweep = true;
+  }
+
+  await db.update(users).set({ llmSettings: withoutNul(sealLlmSettings(nextData, settings)) }).where(eq(users.id, user.id));
+  await record(db, user, "retrieval_settings.update", auditRequest(c), {
+    detail: {
+      rerank_enabled: Boolean(objRec(nextData.rerank).enabled),
+      rerank_url: String(objRec(nextData.rerank).api_url ?? ""),
+      embedding_enabled: Boolean(objRec(nextData.embedding).enabled),
+      embedding_url: String(objRec(nextData.embedding).api_url ?? ""),
+    },
+  });
+  await Promise.allSettled([
+    cacheDeletePrefix(redis, `semantic:v5:${user.id}:`),
+    cacheDeletePrefix(redis, `hybrid_rank:v3:${user.id}:`),
+  ]);
+
+  if (kickEmbeddingSweep) {
+    // Re-queue previously failed docs for this user and start vectorizing in background
+    void (async () => {
+      const mRows = await db.select({ id: machines.id }).from(machines).where(eq(machines.userId, user.id));
+      const mids = mRows.map((m) => m.id);
+      if (mids.length) {
+        await db
+          .update(documents)
+          .set({ embeddingStatus: "pending", embeddingNextAt: null })
+          .where(and(inArray(documents.machineId, mids), eq(documents.embeddingStatus, "failed")));
+      }
+      await embedPendingDocuments(db, settings, 20);
+    })().catch(() => {});
+  }
+
+  return c.json({
+    ...formatRetrievalResponse(nextData, settings),
+    message: "检索增强配置已保存并即时生效",
+  });
+});
+
+llmRoutes.post("/retrieval/test-rerank", async (c) => {
+  const { settings } = c.var.deps;
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const saved = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
+  const prevRr = objRec(saved.rerank);
+
+  const rawUrl = String(body.api_url ?? "").trim().replace(/\/+$/, "") || String(prevRr.api_url ?? "").trim();
+  const model = String(body.model ?? "").trim() || String(prevRr.model ?? "").trim() || settings.rerankModel;
+  let apiKey = String(body.api_key ?? "").trim();
+  if (!apiKey || apiKey.includes("****")) apiKey = String(prevRr.api_key ?? "").trim();
+  const rawTimeout = Number(body.timeout_ms ?? prevRr.timeout_ms ?? settings.rerankTimeoutMs);
+  const timeoutMs = Number.isFinite(rawTimeout) ? Math.max(500, Math.min(30_000, Math.trunc(rawTimeout))) : 5000;
+
+  if (!rawUrl) {
+    return c.json({ ok: false, success: false, error: "请先填写重排 API 地址或选择上方服务商预设", latency_ms: 0 });
+  }
+  const policyErr = modelEndpointViolation({ rerank_api_url: rawUrl }, settings);
+  if (policyErr) return c.json({ ok: false, success: false, error: policyErr, latency_ms: 0 });
+
+  const endpoint = resolveRerankEndpoint(rawUrl);
+  const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+  const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
+  if (!hasAllowlist && !standaloneMode) {
+    const checked = await verifyPublicUrl(endpoint);
+    if (!checked.ok) {
+      return c.json({
+        ok: false,
+        success: false,
+        error: `目标端点被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`,
+        latency_ms: 0,
+      });
+    }
+  }
+
+  const testSettings = {
+    ...settings,
+    rerankEnabled: true,
+    rerankApiUrl: rawUrl,
+    rerankApiKey: apiKey,
+    rerankModel: model,
+    rerankTimeoutMs: Math.max(timeoutMs, 5000),
+    rerankCandidates: 10,
+  };
+  const resolvedKey = resolveRerankApiKey(testSettings);
+  const sampleItems = [
+    { id: "noise", text: "今天下午三点在楼下咖啡厅喝了杯美式咖啡，天气非常晴朗。" },
+    { id: "answer", text: "将 gitrepo 的 forceSyncGeneration 加一即可触发 Fleet 强制重同步部署。" },
+  ];
+
+  const start = performance.now();
+  const res = await rerankPassages({ ...testSettings, rerankApiKey: resolvedKey }, "如何触发 Fleet 强制重新同步", sampleItems, {
+    respectCooldown: false,
+  });
+  const latencyMs = Math.floor(performance.now() - start);
+  if (!res.used) {
+    return c.json({
+      ok: false,
+      success: false,
+      latency_ms: latencyMs,
+      model,
+      endpoint,
+      error: "重排接口未返回有效排序结果，请检查 API 地址、模型名与 API Key（或确认服务已启动）",
+    });
+  }
+  const top = res.items[0]!;
+  const bottom = res.items[1]!;
+  const topScore = res.scores.get(top) ?? null;
+  const bottomScore = res.scores.get(bottom) ?? null;
+  return c.json({
+    ok: true,
+    success: true,
+    latency_ms: latencyMs,
+    model,
+    endpoint,
+    order_correct: top.id === "answer",
+    top_score: topScore !== null ? Math.round(topScore * 10000) / 10000 : null,
+    bottom_score: bottomScore !== null ? Math.round(bottomScore * 10000) / 10000 : null,
+  });
+});
+
+llmRoutes.post("/retrieval/test-embedding", async (c) => {
+  const { settings } = c.var.deps;
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const saved = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
+  const prevEmb = objRec(saved.embedding);
+
+  const apiMode = String(body.api_mode || prevEmb.api_mode || "openai").trim().toLowerCase() === "local" ? "local" : "openai";
+  const rawUrl = String(body.api_url ?? "").trim().replace(/\/+$/, "") || String(prevEmb.api_url ?? "").trim();
+  const model = String(body.model ?? "").trim() || String(prevEmb.model ?? "").trim() || "BAAI/bge-m3";
+  let apiKey = String(body.api_key ?? "").trim();
+  if (!apiKey || apiKey.includes("****")) apiKey = String(prevEmb.api_key ?? "").trim();
+
+  if (!rawUrl) {
+    return c.json({ ok: false, success: false, error: "请先填写向量 API 地址或选择上方服务商预设", latency_ms: 0 });
+  }
+  const policyErr = modelEndpointViolation({ embedding_api_url: rawUrl }, settings);
+  if (policyErr) return c.json({ ok: false, success: false, error: policyErr, latency_ms: 0 });
+
+  const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+  const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
+  if (!hasAllowlist && !standaloneMode) {
+    const checked = await verifyPublicUrl(rawUrl);
+    if (!checked.ok) {
+      return c.json({
+        ok: false,
+        success: false,
+        error: `目标端点被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`,
+        latency_ms: 0,
+      });
+    }
+  }
+
+  const testSettings =
+    apiMode === "local"
+      ? { ...settings, embeddingProvider: "local", embeddingServerUrl: rawUrl, embeddingModel: model }
+      : { ...settings, embeddingProvider: "openai", embeddingApiUrl: rawUrl, embeddingApiKey: apiKey, embeddingModel: model };
+
+  const start = performance.now();
+  try {
+    const vecs = await embedTexts(testSettings, ["Memento 语义向量检索连通测试"], 15);
+    const latencyMs = Math.floor(performance.now() - start);
+    const dim = vecs[0]?.length ?? 0;
+    if (!dim) {
+      return c.json({ ok: false, success: false, latency_ms: latencyMs, model, error: "目标接口未返回向量数组" });
+    }
+    if (dim !== settings.embeddingDim) {
+      return c.json({
+        ok: false,
+        success: false,
+        latency_ms: latencyMs,
+        model,
+        dim,
+        expected_dim: settings.embeddingDim,
+        error: `模型返回维度为 ${dim}，当前向量索引要求 ${settings.embeddingDim} 维；请改用 BAAI/bge-m3、text-embedding-v4 或 text-embedding-3-small`,
+      });
+    }
+    return c.json({
+      ok: true,
+      success: true,
+      latency_ms: latencyMs,
+      model,
+      dim,
+      expected_dim: settings.embeddingDim,
+    });
+  } catch (e) {
+    const latencyMs = Math.floor(performance.now() - start);
+    const msg = e instanceof Error ? e.message : String(e);
+    return c.json({
+      ok: false,
+      success: false,
+      latency_ms: latencyMs,
+      model,
+      error: msg.includes("Abort") ? "请求超时（超过 15 秒），请检查接口地址与网络" : `向量服务连接失败：${msg}`,
+    });
   }
 });

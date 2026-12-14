@@ -7,8 +7,9 @@ import type { Redis } from "ioredis";
 import { cacheGet, cacheSet } from "../cache";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
-import { conversationMessages, documentEmbeddings, documents } from "../db/pulled/schema";
+import { conversationMessages, documentEmbeddings, documents, machines, users } from "../db/pulled/schema";
 import { cluster } from "./cluster";
+import { revealLlmSettings } from "./secret-box";
 
 export const CHUNK_SIZE = 2000;
 export const CHUNK_OVERLAP = 200;
@@ -27,10 +28,62 @@ export const EMBEDDING_INDEX_DIM = 1024;
 
 const QUERY_CACHE_MAX_SIZE = 512;
 const QUERY_REDIS_TTL = 3 * 86400;
+const ENDPOINT_COOLDOWN_MAX = 256;
+const DIMENSIONS_CAPABLE_MODEL_RE = /(?:text-embedding-[34]|text-embedding-v[34])/i;
 
 const queryEmbedCache = new Map<string, number[]>();
-let serverAvailable: boolean | null = null;
-let lastCheckTime = 0;
+const endpointDownUntil = new Map<string, number>();
+
+function embeddingEndpointKey(settings: Pick<Settings, "embeddingProvider" | "embeddingApiUrl" | "embeddingServerUrl" | "embeddingModel">): string {
+  return settings.embeddingProvider === "openai"
+    ? `openai:${settings.embeddingApiUrl}:${settings.embeddingModel}`
+    : `local:${settings.embeddingServerUrl}`;
+}
+
+function markEndpointDown(key: string): void {
+  if (endpointDownUntil.size >= ENDPOINT_COOLDOWN_MAX) {
+    const first = endpointDownUntil.keys().next().value;
+    if (first !== undefined) endpointDownUntil.delete(first);
+  }
+  endpointDownUntil.set(key, Date.now() + 120_000);
+}
+
+/**
+ * Resolve effective embedding settings for a user:
+ * when `users.llm_settings.embedding.enabled` is true with a valid URL, use that personal config;
+ * otherwise fall back to server-level `MEMENTO_EMBEDDING_*`.
+ */
+export function resolveUserEmbeddingSettings(
+  settings: Settings,
+  user?: { llmSettings?: unknown } | null,
+): Settings {
+  const raw = user?.llmSettings;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return settings;
+  const revealed = revealLlmSettings(raw as Record<string, unknown>, settings);
+  const emb = revealed.embedding;
+  if (!emb || typeof emb !== "object" || Array.isArray(emb)) return settings;
+  const rec = emb as Record<string, unknown>;
+  if (rec.enabled !== true) return settings;
+  const apiUrl = String(rec.api_url ?? "").trim().replace(/\/+$/, "");
+  if (!apiUrl) return settings;
+
+  const mode = String(rec.api_mode ?? "openai").trim().toLowerCase() === "local" ? "local" : "openai";
+  if (mode === "local") {
+    return {
+      ...settings,
+      embeddingProvider: "local",
+      embeddingServerUrl: apiUrl,
+      embeddingModel: String(rec.model ?? "").trim() || settings.embeddingModel,
+    };
+  }
+  return {
+    ...settings,
+    embeddingProvider: "openai",
+    embeddingApiUrl: apiUrl,
+    embeddingApiKey: String(rec.api_key ?? "").trim(),
+    embeddingModel: String(rec.model ?? "").trim() || "BAAI/bge-m3",
+  };
+}
 
 export class EmbeddingRateLimited extends Error {
   constructor(readonly retryAfter: string = "") {
@@ -104,16 +157,21 @@ function queryCacheKey(model: string, q: string): string {
   return `emb:q:v1:${model}:${h}`;
 }
 
-function rememberQuery(q: string, vec: number[]): void {
+function memCacheKey(settings: Pick<Settings, "embeddingProvider" | "embeddingModel">, q: string): string {
+  return `${settings.embeddingProvider}:${settings.embeddingModel}\0${q}`;
+}
+
+function rememberQuery(key: string, vec: number[]): void {
   if (queryEmbedCache.size >= QUERY_CACHE_MAX_SIZE) {
     const first = queryEmbedCache.keys().next().value;
     if (first !== undefined) queryEmbedCache.delete(first);
   }
-  queryEmbedCache.set(q, vec);
+  queryEmbedCache.set(key, vec);
 }
 
 async function cachedQueryVector(redis: Redis | null, settings: Settings, q: string): Promise<number[] | null> {
-  const hit = queryEmbedCache.get(q);
+  const mk = memCacheKey(settings, q);
+  const hit = queryEmbedCache.get(mk);
   if (hit) return [...hit];
   const packed = await cacheGet(redis, queryCacheKey(settings.embeddingModel, q));
   if (typeof packed !== "string") return null;
@@ -122,7 +180,7 @@ async function cachedQueryVector(redis: Redis | null, settings: Settings, q: str
     if (raw.length !== EMBEDDING_INDEX_DIM * 4) return null;
     const vec: number[] = new Array(EMBEDDING_INDEX_DIM);
     for (let i = 0; i < EMBEDDING_INDEX_DIM; i++) vec[i] = raw.readFloatLE(i * 4);
-    rememberQuery(q, vec);
+    rememberQuery(mk, vec);
     return [...vec];
   } catch {
     return null;
@@ -130,7 +188,7 @@ async function cachedQueryVector(redis: Redis | null, settings: Settings, q: str
 }
 
 async function storeQueryVector(redis: Redis | null, settings: Settings, q: string, vec: number[]): Promise<void> {
-  rememberQuery(q, vec);
+  rememberQuery(memCacheKey(settings, q), vec);
   const buf = Buffer.allocUnsafe(vec.length * 4);
   for (let i = 0; i < vec.length; i++) buf.writeFloatLE(vec[i]!, i * 4);
   await cacheSet(redis, queryCacheKey(settings.embeddingModel, q), buf.toString("base64"), QUERY_REDIS_TTL);
@@ -141,13 +199,17 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     if (settings.embeddingProvider === "openai") {
-      const resp = await fetch(`${settings.embeddingApiUrl}/embeddings`, {
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (settings.embeddingApiKey.trim()) headers.authorization = `Bearer ${settings.embeddingApiKey.trim()}`;
+      const body: Record<string, unknown> = { model: settings.embeddingModel, input: batch, encoding_format: "float" };
+      if (DIMENSIONS_CAPABLE_MODEL_RE.test(settings.embeddingModel)) body.dimensions = settings.embeddingDim;
+      const endpoint = /\/embeddings$/i.test(settings.embeddingApiUrl)
+        ? settings.embeddingApiUrl
+        : `${settings.embeddingApiUrl}/embeddings`;
+      const resp = await fetch(endpoint, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${settings.embeddingApiKey}`,
-        },
-        body: JSON.stringify({ model: settings.embeddingModel, input: batch, encoding_format: "float" }),
+        headers,
+        body: JSON.stringify(body),
         signal: ctrl.signal,
       });
       if (resp.status === 429) throw new EmbeddingRateLimited(resp.headers.get("retry-after") ?? "");
@@ -156,7 +218,10 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       const data = [...(json.data ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
       return data.map((d) => d.embedding);
     }
-    const resp = await fetch(`${settings.embeddingServerUrl}/embed`, {
+    const endpoint = /\/embed$/i.test(settings.embeddingServerUrl)
+      ? settings.embeddingServerUrl
+      : `${settings.embeddingServerUrl}/embed`;
+    const resp = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ texts: batch }),
@@ -215,19 +280,22 @@ export async function callEmbeddingServer(
     const cached = await cachedQueryVector(redis, settings, texts[0]!);
     if (cached) return [cached];
   }
-  if (serverAvailable === false && Date.now() / 1000 - lastCheckTime < 120 && !process.env.VITEST) {
+  const epKey = embeddingEndpointKey(settings);
+  if ((endpointDownUntil.get(epKey) ?? 0) > Date.now() && !process.env.VITEST) {
     return null;
   }
   try {
     const vecs = await embedTexts(settings, texts, timeoutSec);
-    serverAvailable = true;
+    if (vecs[0] && vecs[0].length !== settings.embeddingDim) {
+      return null;
+    }
+    endpointDownUntil.delete(epKey);
     if (isSingleQuery && vecs.length === 1) {
       await storeQueryVector(redis, settings, texts[0]!, vecs[0]!);
     }
     return vecs;
   } catch {
-    lastCheckTime = Date.now() / 1000;
-    serverAvailable = false;
+    markEndpointDown(epKey);
     return null;
   }
 }
@@ -504,21 +572,49 @@ export async function embedDocument(
 
 export async function embedPendingDocuments(db: Db, settings: Settings, budgetSeconds = 50): Promise<Record<string, unknown>> {
   const stats: Record<string, unknown> = { embedded: 0, skipped: 0, partial: 0, failed: 0, chunks: 0 };
-  if (!isEmbeddingConfigured(settings)) return { ...stats, unconfigured: true };
-  if (serverAvailable === false && Date.now() / 1000 - lastCheckTime < 120 && !process.env.VITEST) {
+  const globalConfigured = isEmbeddingConfigured(settings);
+
+  // Check if any user configured personal embedding (critical for standalone desktop mode where global env is unset)
+  const userSettingsCache = new Map<string, Settings>();
+  let anyUserConfigured = false;
+  try {
+    const userRows = await db.select({ id: users.id, llmSettings: users.llmSettings }).from(users);
+    for (const u of userRows) {
+      const eff = resolveUserEmbeddingSettings(settings, u);
+      userSettingsCache.set(u.id, eff);
+      if (isEmbeddingConfigured(eff)) anyUserConfigured = true;
+    }
+  } catch {
+    /* fallback to global settings */
+  }
+
+  if (!globalConfigured && !anyUserConfigured) return { ...stats, unconfigured: true };
+  if (globalConfigured && !anyUserConfigured && (endpointDownUntil.get(embeddingEndpointKey(settings)) ?? 0) > Date.now() && !process.env.VITEST) {
     return { ...stats, cooldown: true };
   }
   const deadline = performance.now() + budgetSeconds * 1000;
   const lock = await cluster.mutex("embedding:sweep-pending", Math.max(60, budgetSeconds + 15));
   if (!lock) return { ...stats, busy: true };
   try {
+    const machineOwnerCache = new Map<string, string | null>();
+    const loadOwner = async (machineId: string | null): Promise<Settings> => {
+      if (!machineId) return settings;
+      let uid = machineOwnerCache.get(machineId);
+      if (uid === undefined) {
+        const [m] = await db.select({ userId: machines.userId }).from(machines).where(eq(machines.id, machineId)).limit(1);
+        uid = m?.userId ?? null;
+        machineOwnerCache.set(machineId, uid);
+      }
+      return (uid ? userSettingsCache.get(uid) : undefined) ?? settings;
+    };
+
     const tried = new Set<string>();
     while (performance.now() < deadline) {
       const nowIso = new Date().toISOString();
       const quietIso = new Date(Date.now() - QUIET_SECONDS * 1000).toISOString();
       const waitIso = new Date(Date.now() - MAX_WAIT_SECONDS * 1000).toISOString();
       const rows = (await db.execute(sql`
-        SELECT id, tool_id, category, content_type, relative_path, synced_at, embedding_attempts
+        SELECT id, tool_id, category, content_type, relative_path, synced_at, embedding_attempts, machine_id
         FROM documents
         WHERE embedding_status IN ('pending', 'failed')
           AND category IN (${sql.join(EMBED_CATEGORIES.map((c) => sql`${c}`), sql`, `)})
@@ -534,6 +630,7 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
         relative_path: string;
         synced_at: string;
         embedding_attempts: number | null;
+        machine_id: string | null;
       }[];
       const docs = rows.filter((d) => !tried.has(String(d.id)));
       if (!docs.length) break;
@@ -542,10 +639,14 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
         const docId = String(doc.id);
         const attempts = Number(doc.embedding_attempts ?? 0);
         tried.add(docId);
+        const effSettings = await loadOwner(doc.machine_id ? String(doc.machine_id) : null);
+        if (!isEmbeddingConfigured(effSettings)) continue;
+        const epKey = embeddingEndpointKey(effSettings);
+        if ((endpointDownUntil.get(epKey) ?? 0) > Date.now() && !process.env.VITEST) continue;
         try {
           const res = await embedDocument(
             db,
-            settings,
+            effSettings,
             { id: docId, category: doc.category, contentType: doc.content_type, syncedAt: String(doc.synced_at) },
             deadline,
           );
@@ -570,8 +671,7 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
           const m = /HTTP (\d{3})/.exec(msg);
           const status = m ? Number(m[1]) : 0;
           if (!(status >= 400 && status < 500)) {
-            lastCheckTime = Date.now() / 1000;
-            serverAvailable = false;
+            markEndpointDown(epKey);
             return { ...stats, provider_error: msg.slice(0, 200) };
           }
         }

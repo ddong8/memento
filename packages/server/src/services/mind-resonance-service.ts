@@ -22,7 +22,7 @@ import {
 } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { CODE_BLUEPRINT_TITLES, codeBlueprintPath, pickFreshest } from "./blueprint-pick";
-import { callEmbeddingServer } from "./embedding";
+import { callEmbeddingServer, resolveUserEmbeddingSettings } from "./embedding";
 import { findEntity } from "./entity-canon";
 import { feedbackMultiplier, score, termsFor, touchRecalled, trackInjectedMemories } from "./guidance-service";
 import { getPublishedProfile } from "./profile-read";
@@ -1072,9 +1072,10 @@ export async function senseResonance(
   const topicTerms = termsFor(topicAction, qText).filter((t) => t.length >= 2);
   const rankTerms = topicTerms.length ? topicTerms : matchTerms;
 
-  let matched = await detectScenarioForUser(db, opts.settings, redis, user.id, termsFor(topicAction, qText), `${qText} ${topicAction || ""}`);
+  const effSettings = opts.settings ? resolveUserEmbeddingSettings(opts.settings, user as { llmSettings?: unknown }) : undefined;
+  let matched = await detectScenarioForUser(db, effSettings, redis, user.id, termsFor(topicAction, qText), `${qText} ${topicAction || ""}`);
   if (matched.scenario.id === "general_engineering" && project) {
-    matched = await detectScenarioForUser(db, opts.settings, redis, user.id, terms, `${qText} ${project} ${topicAction || ""}`);
+    matched = await detectScenarioForUser(db, effSettings, redis, user.id, terms, `${qText} ${project} ${topicAction || ""}`);
   }
   const scenario = matched.scenario;
   if (matched.memoryId) {

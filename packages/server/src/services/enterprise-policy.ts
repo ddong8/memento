@@ -32,7 +32,7 @@ export function modelEndpointViolation(
   data: Record<string, unknown>,
   settings: Pick<Settings, "allowedModelHosts">,
 ): string | null {
-  for (const field of ["base_url", "fallback_base_url"] as const) {
+  for (const field of ["base_url", "fallback_base_url", "api_url", "rerank_api_url", "embedding_api_url"] as const) {
     const url = String(data[field] ?? "").trim();
     if (url && !hostAllowed(url, settings)) {
       let host = url;

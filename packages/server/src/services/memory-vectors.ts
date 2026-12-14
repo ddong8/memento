@@ -4,8 +4,8 @@ import type { Redis } from "ioredis";
 
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
-import { userMemories } from "../db/pulled/schema";
-import { callEmbeddingServer, toVectorLiteral } from "./embedding";
+import { userMemories, users } from "../db/pulled/schema";
+import { callEmbeddingServer, resolveUserEmbeddingSettings, toVectorLiteral } from "./embedding";
 
 export type UserMemoryRow = typeof userMemories.$inferSelect;
 
@@ -64,7 +64,26 @@ export async function backfillMemoryVectors(
     .where(and(eq(userMemories.status, "active"), eq(userMemories.isFolder, false), isNull(userMemories.embedding)))
     .orderBy(desc(userMemories.updatedAt))
     .limit(limit);
-  const embedded = missing.length ? await embedMemories(db, settings, redis, missing) : 0;
+  if (!missing.length) return { missing: 0, embedded: 0 };
+
+  const byUser = new Map<string, UserMemoryRow[]>();
+  for (const row of missing) {
+    const list = byUser.get(row.userId) ?? [];
+    list.push(row);
+    byUser.set(row.userId, list);
+  }
+  const userIds = [...byUser.keys()];
+  const userRows = await db
+    .select({ id: users.id, llmSettings: users.llmSettings })
+    .from(users)
+    .where(inArray(users.id, userIds));
+  const userMap = new Map(userRows.map((u) => [u.id, u]));
+
+  let embedded = 0;
+  for (const [uid, rows] of byUser.entries()) {
+    const effSettings = resolveUserEmbeddingSettings(settings, userMap.get(uid));
+    embedded += await embedMemories(db, effSettings, redis, rows);
+  }
   return { missing: missing.length, embedded };
 }
 

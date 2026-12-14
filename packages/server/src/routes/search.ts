@@ -10,6 +10,7 @@ import { documents } from "../db/pulled/schema";
 import { HttpError, queryInt, queryRequiredString } from "../http";
 import { pgToIso } from "../pytime";
 import { documentHappenedAt, RRF_K, semanticDocRanks } from "../services/ask-retrieval";
+import { resolveUserEmbeddingSettings } from "../services/embedding";
 import { useFulltextIndex } from "../services/fulltext";
 import { expandQueryForSearch } from "../services/query-expand";
 import { tokenizeForQuery } from "../services/tokenize";
@@ -96,7 +97,7 @@ searchRoutes.get("/", async (c) => {
   const fetchSem = async () => {
     if (semantic && offset === 0 && !deviceId) {
       const expandedQ = expandQueryForSearch(q);
-      return semanticDocRanks(db, settings, r, expandedQ, mids, tool, category, days, limit);
+      return semanticDocRanks(db, resolveUserEmbeddingSettings(settings, user), r, expandedQ, mids, tool, category, days, limit);
     }
     return { order: [] as string[], snippets: {} as Record<string, string>, similarities: {} as Record<string, number> };
   };

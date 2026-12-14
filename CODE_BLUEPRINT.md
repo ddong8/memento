@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `95047371` · Updated: `2026-12-14`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `af159fb9` · Updated: `2026-12-14`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 417 个接口 · 39 个前端页面 · 43 个数据模型 · 97 个服务模块 · 313 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `2cfc7d78` (2026-12-14): fix(web,desktop): 修复工作台菜单层叠穿透与排版，统一去重微信与对话系统分享（v1.0.209）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-STUDIO-INLINE-PLAY`
+- 最近改动 (Latest): `64d7ed94` (2026-12-14): fix(desktop,server,web): 修复跨设备文件分享 401、统一顶栏按钮高度并消除代码审阅抽屉左侧遮挡（v1.0.210）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -708,16 +708,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (9 commits)
-- [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (7 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
+- [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (6 commits)
+- [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (6 commits)
 - [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (5 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (5 commits)
-- [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (5 commits)
-- [`apps/web/src/components/viewers/MediaPreview.tsx`](apps/web/src/components/viewers/MediaPreview.tsx) (5 commits)
-- [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (5 commits)
+- [`apps/web/src/components/ask/AskTopBar.tsx`](apps/web/src/components/ask/AskTopBar.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -740,12 +740,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `64d7ed94` (2026-12-14): fix(desktop,server,web): 修复跨设备文件分享 401、统一顶栏按钮高度并消除代码审阅抽屉左侧遮挡（v1.0.210）
 - `2cfc7d78` (2026-12-14): fix(web,desktop): 修复工作台菜单层叠穿透与排版，统一去重微信与对话系统分享（v1.0.209）
 - `48b1ed02` (2026-12-14): feat(profile,memory): 个人设置支持重排 Rerank 与向量 Embedding 在线配置、加密存储与连通测试（v1.0.208）
 - `cb269ed8` (2026-12-14): fix(memory): 校准多段 RRF 衰减系数并过滤兜底切窗中的原始 JSONL 碎片
 - `36bf03bc` (2026-12-14): chore(release): 同步移动端版本号至 v1.0.207
 - `ee072317` (2026-12-14): chore(release): 升级桌面端与网页版版本号至 v1.0.207
-- `26c24a29` (2026-12-14): fix(memory): 收紧双路融合窗口、自然语言优先语义段并去重跨设备同文段落
 
 ## 10. Key Environment Variables & Configuration
 
@@ -768,8 +768,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `64d7ed94` fix(desktop,server,web): 修复跨设备文件分享 401、统一顶栏按钮高度并消除代码审阅抽屉左侧遮挡（v1.0.210） → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`
 - `2cfc7d78` fix(web,desktop): 修复工作台菜单层叠穿透与排版，统一去重微信与对话系统分享（v1.0.209） → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-STUDIO-INLINE-PLAY`, `R-THREE-COL-SPACING`
-- `48b1ed02` feat(profile,memory): 个人设置支持重排 Rerank 与向量 Embedding 在线配置、加密存储与连通测试（v1.0.208） → `R-ENT-SECRETS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`, `R-LLM-IN-PROFILE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

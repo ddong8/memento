@@ -217,6 +217,27 @@ describe("multi-chunk passages, token budgeting, graph tail & evidence eval (pur
     expect(assembled.estimatedTokens).toBeLessThanOrEqual(1800);
     expect(trimToTokenBudget(longAnswer, 100).length).toBeLessThan(longAnswer.length);
     expect(estimateTokens(trimToTokenBudget(longAnswer, 100))).toBeLessThanOrEqual(100);
+
+    // Cross-device clones with identical chunk text are deduplicated so unique passages get budget
+    const dupDocs = new Map([
+      ["dev1", makeDoc("dev1")],
+      ["dev2", makeDoc("dev2")],
+      ["dev3", makeDoc("dev3")],
+    ]);
+    const sameIntro = "同一份会话在三台设备上同步产生的完全相同的第 0 段内容。".repeat(35);
+    const answerChunk = "第 1 段包含真正的答案：韩国 HY2 证书续期到 2026 年 11 月 13 日。".repeat(15);
+    const deduped = assemblePassagesWithinBudget(
+      [
+        { documentId: "dev1", chunkIndex: 0, text: sameIntro, similarity: 0.7, keywordMatch: false, priorScore: 1.0 },
+        { documentId: "dev2", chunkIndex: 0, text: sameIntro, similarity: 0.7, keywordMatch: false, priorScore: 0.99 },
+        { documentId: "dev3", chunkIndex: 0, text: sameIntro, similarity: 0.7, keywordMatch: false, priorScore: 0.98 },
+        { documentId: "dev1", chunkIndex: 1, text: answerChunk, similarity: 0.68, keywordMatch: false, priorScore: 0.85 },
+      ],
+      dupDocs,
+      { limit: 5, maxTokens: 1500, maxPassagesPerDoc: 2 },
+    );
+    expect(deduped.items).toHaveLength(1);
+    expect(deduped.items[0]!.snippet).toContain("2026 年 11 月 13 日");
   });
 
   it("excerptTerms keeps dotted domains & hashes intact ahead of sub-tokens", () => {

@@ -482,10 +482,17 @@ export interface AssembledMemoryHit {
   rerankScore: number | null;
 }
 
+function passageFingerprint(text: string): string {
+  const norm = text.replace(/\s+/g, " ").trim().toLowerCase();
+  if (norm.length <= 360) return norm;
+  return `${norm.length}:${norm.slice(0, 200)}::${norm.slice(-160)}`;
+}
+
 /**
  * Assemble ranked passages into distinct document results under a strict total token budget.
  * Keeps full chunks (no 400-char slicing), allows up to `maxPassagesPerDoc` high-ranking chunks
- * from the same document (ordered by `chunkIndex`), and trims only if a new document fits partially.
+ * from the same document (ordered by `chunkIndex`), deduplicates identical cross-device copies
+ * so multi-machine clones do not exhaust the budget, and trims only if a new document fits partially.
  */
 export function assemblePassagesWithinBudget(
   passages: (PassageCandidate & { rerankScore?: number | null })[],
@@ -501,13 +508,13 @@ export function assemblePassagesWithinBudget(
     doc: DocCandidate;
     passages: { chunkIndex: number; text: string }[];
     seenChunkIdx: Set<number>;
-    seenPrefix: Set<string>;
     bestSim: number | null;
     bestRerank: number | null;
   };
 
   const buckets = new Map<string, Bucket>();
   const docOrder: string[] = [];
+  const globalSeenFingerprints = new Set<string>();
   let usedTokens = 0;
 
   for (const p of passages) {
@@ -521,9 +528,11 @@ export function assemblePassagesWithinBudget(
     if (existing) {
       if (existing.passages.length >= maxPassagesPerDoc) continue;
       if (existing.seenChunkIdx.has(p.chunkIndex)) continue;
-      const prefix = text.slice(0, 120).toLowerCase();
-      if (existing.seenPrefix.has(prefix)) continue;
     }
+
+    // Cross-device dedup: skip identical passage text synced from another machine
+    const fp = passageFingerprint(text);
+    if (globalSeenFingerprints.has(fp)) continue;
 
     const tok = estimateTokens(text);
     const remaining = maxTokens - usedTokens;
@@ -554,7 +563,6 @@ export function assemblePassagesWithinBudget(
         doc,
         passages: [{ chunkIndex: p.chunkIndex, text: finalText }],
         seenChunkIdx: new Set([p.chunkIndex]),
-        seenPrefix: new Set([finalText.slice(0, 120).toLowerCase()]),
         bestSim: p.similarity,
         bestRerank: p.rerankScore ?? null,
       };
@@ -563,7 +571,6 @@ export function assemblePassagesWithinBudget(
     } else {
       existing.passages.push({ chunkIndex: p.chunkIndex, text: finalText });
       existing.seenChunkIdx.add(p.chunkIndex);
-      existing.seenPrefix.add(finalText.slice(0, 120).toLowerCase());
       if (p.similarity !== null && (existing.bestSim === null || p.similarity > existing.bestSim)) {
         existing.bestSim = p.similarity;
       }
@@ -571,6 +578,7 @@ export function assemblePassagesWithinBudget(
         existing.bestRerank = p.rerankScore;
       }
     }
+    globalSeenFingerprints.add(fp);
     usedTokens += finalTok;
   }
 
@@ -624,7 +632,11 @@ export async function retrieveMemoryPassages(
   const maxTokens = Math.max(200, opts.maxTokens ?? DEFAULT_SEARCH_MAX_TOKENS);
   const maxPassagesPerDoc = opts.maxPassagesPerDoc ?? 2;
   const rerankPoolCap = settings.rerankCandidates;
-  const candidateDocLimit = Math.min(30, Math.max(limit * 3, 15));
+  const shouldRerank = opts.allowRerank !== false && isRerankConfigured(settings);
+  // Keep RRF fusion window tight (matches hybridRank's top-K) so rank #15-#30 dual-channel noise never
+  // leaps over rank #1 single-channel hits via the 1.3x synergy bonus; only widen candidate fetch for rerank.
+  const rankWindow = Math.max(limit, 10);
+  const candidateDocLimit = shouldRerank ? Math.min(30, Math.max(rankWindow * 2, 20)) : rankWindow;
 
   const mids = await userMachineIds(db, user, settings);
   const terms = queryTerms(q);
@@ -674,35 +686,41 @@ export async function retrieveMemoryPassages(
     try {
       const embeds = await callEmbeddingServer(settings, redis, [q], 30);
       if (!embeds || !embeds[0]) {
-        return { chunks: [] as { documentId: string; chunkId: string; chunkIndex: number; similarity: number }[], texts: new Map<string, string>() };
+        return {
+          chunks: [] as { documentId: string; chunkId: string; chunkIndex: number; similarity: number }[],
+          docHits: [] as { documentId: string; chunkId: string; similarity: number }[],
+          texts: new Map<string, string>(),
+        };
       }
-      const chunks = await semanticChunkHits(db, embeds[0], rerankPoolCap, {
+      const { chunks, docHits } = await semanticChunkHits(db, embeds[0], rerankPoolCap, {
         mids,
         tool: opts.tool ?? null,
         days: opts.days ?? null,
         maxPerDoc: 3,
+        docWant: candidateDocLimit,
       });
-      const texts = await chunkTexts(
-        db,
-        chunks.map((c) => c.chunkId),
-      );
-      return { chunks, texts };
+      const chunkIds = [...new Set([...chunks.map((c) => c.chunkId), ...docHits.map((d) => d.chunkId)])];
+      const texts = await chunkTexts(db, chunkIds);
+      return { chunks, docHits, texts };
     } catch {
-      return { chunks: [] as { documentId: string; chunkId: string; chunkIndex: number; similarity: number }[], texts: new Map<string, string>() };
+      return {
+        chunks: [] as { documentId: string; chunkId: string; chunkIndex: number; similarity: number }[],
+        docHits: [] as { documentId: string; chunkId: string; similarity: number }[],
+        texts: new Map<string, string>(),
+      };
     }
   };
 
   const [semRes, kwDocs] = await Promise.all([fetchSemChunks(), fetchKw()]);
 
-  const semOrder: string[] = [];
-  const semSeen = new Set<string>();
+  // Preserve exact doc-level semantic ranking (from rankChunkPool) alongside multi-chunk passages
+  const semOrder = semRes.docHits.map((d) => d.documentId);
   const semSimByDoc = new Map<string, number>();
   const semChunksByDoc = new Map<string, { chunkIndex: number; text: string; similarity: number }[]>();
+  for (const d of semRes.docHits) {
+    semSimByDoc.set(d.documentId, d.similarity);
+  }
   for (const ch of semRes.chunks) {
-    if (!semSeen.has(ch.documentId)) {
-      semSeen.add(ch.documentId);
-      semOrder.push(ch.documentId);
-    }
     const prevSim = semSimByDoc.get(ch.documentId);
     if (prevSim === undefined || ch.similarity > prevSim) semSimByDoc.set(ch.documentId, ch.similarity);
     const text = (semRes.texts.get(ch.chunkId) ?? "").trim();
@@ -712,11 +730,19 @@ export async function retrieveMemoryPassages(
       semChunksByDoc.set(ch.documentId, list);
     }
   }
+  // Ensure every doc in docHits has at least its best semantic chunk in semChunksByDoc
+  for (const d of semRes.docHits) {
+    if (!semChunksByDoc.has(d.documentId)) {
+      const text = (semRes.texts.get(d.chunkId) ?? "").trim();
+      if (text) semChunksByDoc.set(d.documentId, [{ chunkIndex: 0, text, similarity: d.similarity }]);
+    }
+  }
 
   const kwOrder = kwDocs.map((d) => d.id);
   const kwSet = new Set(kwOrder);
   let allDocs: DocCandidate[] = [...kwDocs];
-  const missingDocIds = semOrder.filter((id) => !kwSet.has(id));
+  const docIdPool = new Set<string>([...semOrder, ...semChunksByDoc.keys()]);
+  const missingDocIds = [...docIdPool].filter((id) => !kwSet.has(id));
   if (missingDocIds.length) {
     const extraConds: SQL[] = [inArray(documents.id, missingDocIds)];
     if (mf) extraConds.push(mf);
@@ -737,12 +763,15 @@ export async function retrieveMemoryPassages(
     allDocs = [...allDocs, ...extra];
   }
 
-  const fusedDocs = fuseRanks(allDocs, kwOrder, semOrder, q);
+  // Only fuse within `rankWindow` for primary ranking so deep tail candidates don't inflate 1.3x synergy
+  const kwTop = kwOrder.slice(0, rankWindow);
+  const semTop = semOrder.slice(0, rankWindow);
+  const fusedDocs = fuseRanks(allDocs, kwTop, semTop, q);
   const docsById = new Map(fusedDocs.map((d) => [d.id, d]));
 
   // Compute exact same document-level RRF score so passage priors preserve dual-channel & exact-token ranking
-  const kwRank = new Map(kwOrder.map((id, i) => [id, i]));
-  const semRank = new Map(semOrder.map((id, i) => [id, i]));
+  const kwRank = new Map(kwTop.map((id, i) => [id, i]));
+  const semRank = new Map(semTop.map((id, i) => [id, i]));
   const exact = EXACT_TOKEN_RES.some((r) => r.test(q));
   const [kwW, semW] = exact ? [1.6, 0.7] : [1.0, 1.0];
   const qLower = q.toLowerCase().trim();
@@ -775,26 +804,39 @@ export async function retrieveMemoryPassages(
     const semList = semChunksByDoc.get(doc.id) ?? [];
     const semByIdx = new Map(semList.map((c) => [c.chunkIndex, c.similarity]));
 
-    // Prioritize keyword-matched chunks when query hit keyword channel (especially exact tokens), then semantic chunks
-    for (const kp of kwList) {
-      if (seenIdx.has(kp.chunkIndex)) continue;
-      seenIdx.add(kp.chunkIndex);
-      perDoc.push({
-        chunkIndex: kp.chunkIndex,
-        text: kp.text,
-        similarity: semByIdx.get(kp.chunkIndex) ?? semSimByDoc.get(doc.id) ?? null,
-        keywordMatch: true,
-      });
-    }
-    for (const sp of semList) {
-      if (seenIdx.has(sp.chunkIndex)) continue;
-      seenIdx.add(sp.chunkIndex);
-      perDoc.push({
-        chunkIndex: sp.chunkIndex,
-        text: sp.text,
-        similarity: sp.similarity,
-        keywordMatch: false,
-      });
+    const pushKw = () => {
+      for (const kp of kwList) {
+        if (seenIdx.has(kp.chunkIndex)) continue;
+        seenIdx.add(kp.chunkIndex);
+        perDoc.push({
+          chunkIndex: kp.chunkIndex,
+          text: kp.text,
+          similarity: semByIdx.get(kp.chunkIndex) ?? semSimByDoc.get(doc.id) ?? null,
+          keywordMatch: true,
+        });
+      }
+    };
+    const pushSem = () => {
+      for (const sp of semList) {
+        if (seenIdx.has(sp.chunkIndex)) continue;
+        seenIdx.add(sp.chunkIndex);
+        perDoc.push({
+          chunkIndex: sp.chunkIndex,
+          text: sp.text,
+          similarity: sp.similarity,
+          keywordMatch: false,
+        });
+      }
+    };
+
+    // Exact-token queries (commit hashes, domains, filenames) prioritize keyword-matched chunks;
+    // natural-language queries prioritize highest-similarity semantic chunks so TOC/intro chunks don't shadow answers.
+    if (exact || !semList.length) {
+      pushKw();
+      pushSem();
+    } else {
+      pushSem();
+      pushKw();
     }
     if (!perDoc.length) {
       const rawPrefix = (doc.content ?? "").trim();
@@ -827,10 +869,18 @@ export async function retrieveMemoryPassages(
   }
 
   candidates.sort((a, b) => b.priorScore - a.priorScore);
-  const pool = candidates.slice(0, Math.max(rerankPoolCap, limit * 2));
+  // Deduplicate identical passage text across synced device clones before capping the rerank pool
+  const seenCandidateFp = new Set<string>();
+  const uniqueCandidates: PassageCandidate[] = [];
+  for (const c of candidates) {
+    const fp = passageFingerprint(c.text);
+    if (seenCandidateFp.has(fp)) continue;
+    seenCandidateFp.add(fp);
+    uniqueCandidates.push(c);
+  }
+  const pool = uniqueCandidates.slice(0, Math.max(rerankPoolCap, limit * 2));
 
   // Optional cross-encoder reranking (default OFF; graceful fallback on timeout / 429 / error)
-  const shouldRerank = opts.allowRerank !== false && isRerankConfigured(settings);
   let orderedPassages: (PassageCandidate & { rerankScore?: number | null })[] = pool;
   let rerankUsed = false;
   let rerankDegraded = false;
@@ -846,13 +896,15 @@ export async function retrieveMemoryPassages(
     }
   }
 
-  // Derive document-level ranking (reflecting reranker when active)
+  // Derive document-level ranking: preserve exact fusedDocs order when reranker is off, or reflect reranker when active
   const allDocIds: string[] = [];
   const docSeen = new Set<string>();
-  for (const p of orderedPassages) {
-    if (!docSeen.has(p.documentId)) {
-      docSeen.add(p.documentId);
-      allDocIds.push(p.documentId);
+  if (rerankUsed) {
+    for (const p of orderedPassages) {
+      if (!docSeen.has(p.documentId)) {
+        docSeen.add(p.documentId);
+        allDocIds.push(p.documentId);
+      }
     }
   }
   for (const d of fusedDocs) {
@@ -872,8 +924,8 @@ export async function retrieveMemoryPassages(
   return {
     results: assembled.items,
     allDocIds,
-    kwOrder,
-    semOrder,
+    kwOrder: kwTop,
+    semOrder: semTop,
     semanticUsed: semOrder.length > 0,
     rerankUsed,
     rerankDegraded,

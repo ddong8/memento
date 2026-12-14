@@ -326,7 +326,7 @@ memoryRoutes.get("/semantic", async (c) => {
 
   const cleanQ = q.trim().toLowerCase();
   const rerankTag = isRerankConfigured(settings) ? settings.rerankModel || "on" : "off";
-  const cacheKey = `semantic:v3:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${rerankTag}`;
+  const cacheKey = `semantic:v4:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${rerankTag}`;
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 

@@ -367,9 +367,10 @@ export async function semanticChunkHits(
   db: Db,
   qvec: number[],
   want: number,
-  opts: { mids?: string[] | null; tool?: string | null; category?: string | null; days?: number | null; maxPerDoc?: number } = {},
-): Promise<ChunkHit[]> {
-  const size = poolSize(Math.max(want, 10));
+  opts: { mids?: string[] | null; tool?: string | null; category?: string | null; days?: number | null; maxPerDoc?: number; docWant?: number } = {},
+): Promise<{ chunks: ChunkHit[]; docHits: DocumentHit[] }> {
+  const docWant = Math.max(opts.docWant ?? 10, 10);
+  const size = poolSize(Math.max(want, docWant));
   const vecLit = toVectorLiteral(qvec);
   const conds: SQL[] = [];
   const needJoin = Boolean(opts.tool || opts.category || opts.days || (opts.mids !== null && opts.mids !== undefined));
@@ -380,7 +381,7 @@ export async function semanticChunkHits(
     conds.push(sql`coalesce(d.source_modified_at, d.synced_at) >= ${cutoff}::timestamptz`);
   }
   if (opts.mids !== null && opts.mids !== undefined) {
-    if (!opts.mids.length) return [];
+    if (!opts.mids.length) return { chunks: [], docHits: [] };
     conds.push(sql`d.machine_id IN (${sql.join(opts.mids.map((id) => sql`${id}::uuid`), sql`, `)})`);
   }
   const joinSql = needJoin ? sql`JOIN documents d ON de.document_id = d.id` : sql``;
@@ -404,10 +405,13 @@ export async function semanticChunkHits(
       dist: Number(r.dist),
     }));
   });
-  if (!pool.length) return [];
+  if (!pool.length) return { chunks: [], docHits: [] };
   const docIds = [...new Set(pool.map((r) => r.documentId))];
   const counts = await chunkCounts(db, docIds);
-  return rankChunkPassages(pool, counts, want, opts.maxPerDoc ?? 3);
+  return {
+    chunks: rankChunkPassages(pool, counts, want, opts.maxPerDoc ?? 3),
+    docHits: rankChunkPool(pool, counts, docWant),
+  };
 }
 
 async function documentTextForEmbed(db: Db, docId: string, category: string): Promise<string> {

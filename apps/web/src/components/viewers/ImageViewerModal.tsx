@@ -13,8 +13,10 @@ import {
   FiChevronRight,
   FiMaximize2,
 } from "react-icons/fi";
+import { SiWechat } from "react-icons/si";
 import { resolveMediaUrl, getFilenameFromUrl } from "./media-utils";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
+import { shareMediaFile } from "@/lib/media-share";
 
 export interface ImageViewerItem {
   src: string;
@@ -108,6 +110,7 @@ export function ImageViewerModal({
         return {
           src: resolved.playUrl || item,
           downloadUrl: resolved.downloadUrl || resolved.playUrl || item,
+          localPath: resolved.localPath,
           title: name,
           alt: name,
         };
@@ -117,6 +120,7 @@ export function ImageViewerModal({
       return {
         src: resolved.playUrl || item.src,
         downloadUrl: resolved.downloadUrl || resolved.playUrl || item.src,
+        localPath: resolved.localPath,
         title: name,
         alt: item.alt || name,
       };
@@ -405,6 +409,22 @@ export function ImageViewerModal({
             title="顺时针旋转 90°"
           >
             <FiRotateCw className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void shareMediaFile({
+                url: currentItem.downloadUrl,
+                localPath: currentItem.localPath,
+                filename: currentItem.title,
+                title: currentItem.title,
+                preferWeChat: true,
+              })
+            }
+            className="p-1.5 sm:p-2 rounded-xl text-[#07C160] hover:bg-[#07C160]/20 transition-all active:scale-95"
+            title="发给微信 / 分享图片"
+          >
+            <SiWechat className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
           </button>
           <button
             type="button"

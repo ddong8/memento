@@ -21,7 +21,7 @@ import {
   userMemories } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
-import { hybridRank, keywordSnippets } from "../services/ask-retrieval";
+import { DEFAULT_SEARCH_MAX_TOKENS, documentHappenedAt, retrieveMemoryPassages } from "../services/ask-retrieval";
 import { cluster } from "../services/cluster";
 import { exportCoreMemoryMarkdown } from "../services/dreaming-core";
 import {
@@ -31,10 +31,11 @@ import {
   runDreamingPipeline,
   runUserBackfillAsync,
 } from "../services/dreaming-service";
-import { callEmbeddingServer, toVectorLiteral } from "../services/embedding";
+import { callEmbeddingServer, isEmbeddingConfigured, toVectorLiteral } from "../services/embedding";
 import { findEntity } from "../services/entity-canon";
 import { touchRecalled } from "../services/guidance-service";
 import { renderMindResonanceMarkdown, senseResonance } from "../services/mind-resonance-service";
+import { isRerankConfigured } from "../services/rerank";
 import { seesAll } from "../services/visibility";
 
 export const memoryRoutes = new Hono<AppEnv>();
@@ -309,10 +310,8 @@ memoryRoutes.post("/observations", async (c) => {
 });
 
 // ---- GET /api/memory/semantic ----
-// What the MCP memory_search tool calls. Ranked the way Ask ranks (and the nightly retrieval eval measures): keyword
-// and semantic fused. It used to be semantic only, which can't find an exact token such as a commit hash.
-const SEARCH_POOL = 10;
-
+// Primary search endpoint for MCP `memory_search`. Uses hybrid keyword + multi-chunk semantic fusion,
+// optional cross-encoder reranking, full-chunk passages under a token budget, and true happened_at timestamps.
 memoryRoutes.get("/semantic", async (c) => {
   const { db, settings } = c.var.deps;
   const redis = c.var.deps.redis();
@@ -323,33 +322,46 @@ memoryRoutes.get("/semantic", async (c) => {
   const toolFilter = c.req.query("tool_filter") || null;
   const daysRaw = c.req.query("days");
   const days = daysRaw !== undefined ? queryInt(c, "days", 30, { ge: 1, le: 3650 }) : null;
+  const maxTokens = queryInt(c, "max_tokens", DEFAULT_SEARCH_MAX_TOKENS, { ge: 200, le: 16000 });
 
   const cleanQ = q.trim().toLowerCase();
-  const cacheKey = `semantic:v2:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}`;
+  const rerankTag = isRerankConfigured(settings) ? settings.rerankModel || "on" : "off";
+  const cacheKey = `semantic:v3:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${rerankTag}`;
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
-  const ranked = await hybridRank(db, settings, redis, user, q, toolFilter, days, Math.max(limit, SEARCH_POOL));
-  const docs = ranked.docs.slice(0, limit);
-  const kwSnippets = await keywordSnippets(db, docs, ranked.kwOrder, ranked.semSnippets, q);
-  const results = docs.map((d) => {
-    const similarity = ranked.semSimilarities[d.id];
+  const search = await retrieveMemoryPassages(db, settings, redis, user, q, {
+    limit,
+    tool: toolFilter,
+    days,
+    maxTokens,
+  });
+
+  const results = search.results.map((hit) => {
+    const d = hit.doc;
     return {
       id: d.id,
       tool_id: d.toolId,
       title: d.title || (d.relativePath ? d.relativePath.split("/").pop() : ""),
       relative_path: d.relativePath,
       category: d.category,
-      snippet: (kwSnippets[d.id] ?? ranked.semSnippets[d.id] ?? d.content ?? "").slice(0, 400),
+      snippet: hit.snippet,
       synced_at: pgToIso(d.syncedAt),
-      // Cosine similarity; null for a document only the keywords found
-      score: similarity === undefined ? null : Math.round(similarity * 10000) / 10000,
+      happened_at: documentHappenedAt(d),
+      score: hit.similarity === null ? null : Math.round(hit.similarity * 10000) / 10000,
+      ...(hit.rerankScore !== null ? { rerank_score: Math.round(hit.rerankScore * 10000) / 10000 } : {}),
     };
   });
-  const semanticUsed = ranked.semOrder.length > 0;
-  const payload = { results, semantic_used: semanticUsed };
-  // Without the semantic half (embedding server down) the answer isn't kept: the next call may have it
-  if (semanticUsed) await cacheSet(redis, cacheKey, payload, 300);
+
+  const payload = {
+    results,
+    semantic_used: search.semanticUsed,
+    rerank_used: search.rerankUsed,
+    token_budget: search.tokenBudget,
+    estimated_tokens: search.estimatedTokens,
+  };
+  const degraded = (isEmbeddingConfigured(settings) && !search.semanticUsed) || search.rerankDegraded;
+  if (!degraded) await cacheSet(redis, cacheKey, payload, 300);
   return c.json(payload);
 });
 

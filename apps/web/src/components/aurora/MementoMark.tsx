@@ -41,7 +41,7 @@ export function MementoMark({
     );
   }
 
-  const r = radius ?? Math.round(size * 0.26);
+  const r = radius ?? Math.round(size * 0.225);
   const svgR = Math.round((r / size) * 64);
 
   return (
@@ -61,10 +61,10 @@ export function MementoMark({
       </defs>
       <rect x="0" y="0" width="64" height="64" rx={svgR} fill={`url(#${gradId})`} />
       <g
-        transform="translate(14, 14) scale(1.5)"
+        transform="translate(32, 32) scale(1.45) translate(-14, -11.5)"
         fill="none"
         stroke="#FFFFFF"
-        strokeWidth="2.1"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       >

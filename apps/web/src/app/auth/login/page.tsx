@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
@@ -13,6 +13,19 @@ import { desktop } from "@/lib/desktop";
 import { GithubLoginSection, SsoLoginButton, useAuthOptions, useOauthErrorMessage } from "../github-login";
 import { WechatLoginSection, WechatMark } from "../wechat-login";
 
+function resolvePostLoginDest(): string {
+  let next: string | null = null;
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    next = params.get("next");
+  }
+  // Same-origin relative paths only — reject "//host", "/\host", and auth routes so we never loop back to login.
+  if (next && next.startsWith("/") && !/^\/[/\\]/.test(next) && !next.startsWith("/auth/")) {
+    return next;
+  }
+  return "/ask";
+}
+
 export default function LoginPage() {
   const [authTab, setAuthTab] = useState<"wechat" | "password">("password");
   const [tabTouched, setTabTouched] = useState(false);
@@ -20,6 +33,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [currentServer, setCurrentServer] = useState<string>("");
+  const redirectingRef = useRef(false);
   const { login, token, loading } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
@@ -57,14 +71,9 @@ export default function LoginPage() {
 
   // Auto-redirect if already authenticated
   useEffect(() => {
-    if (!loading && token) {
-      let next: string | null = null;
-      if (typeof window !== "undefined") {
-        const params = new URLSearchParams(window.location.search);
-        next = params.get("next");
-      }
-      const dest = next && next.startsWith("/") && !/^\/[/\\]/.test(next) ? next : "/ask";
-      window.location.replace(dest);
+    if (!loading && token && !redirectingRef.current) {
+      redirectingRef.current = true;
+      window.location.replace(resolvePostLoginDest());
     }
   }, [loading, token]);
 
@@ -73,18 +82,12 @@ export default function LoginPage() {
     setError("");
     try {
       await login(email, password);
-      // Honor ?next= so visitors landing on a directed share land back on it
-      // after authenticating, instead of dropping into the dashboard. Read
-      // from window.location instead of useSearchParams() because the latter
-      // forces the page out of Next 16's static prerender.
-      let next: string | null = null;
-      if (typeof window !== "undefined") {
-        const params = new URLSearchParams(window.location.search);
-        next = params.get("next");
+      if (!redirectingRef.current) {
+        redirectingRef.current = true;
+        // Full navigation ensures AppShell/RouteKeepAlive boot cleanly in authenticated state
+        // with no stale login view or pre-auth router slot carried over.
+        window.location.replace(resolvePostLoginDest());
       }
-      // Same-origin relative paths only — reject "//host" and "/\host"
-      // (backslash normalizes to slash → protocol-relative open redirect).
-      router.push(next && next.startsWith("/") && !/^\/[/\\]/.test(next) ? next : "/ask");
     } catch (err: unknown) {
       setError(err instanceof Error && err.message.startsWith("API 429") ? t.auth.tooManyAttempts : t.auth.invalidCredentials);
     }

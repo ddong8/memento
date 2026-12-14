@@ -21,8 +21,8 @@ function Mark() {
           <Stop offset="1" stopColor="#06B6D4" />
         </LinearGradient>
       </Defs>
-      <Rect x={0} y={0} width={64} height={64} rx={16} fill="url(#memento-app-g)" />
-      <G transform="translate(14, 14) scale(1.5)" fill="none" stroke="#FFFFFF" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+      <Rect x={0} y={0} width={64} height={64} rx={14.4} fill="url(#memento-app-g)" />
+      <G transform="translate(32, 32) scale(1.45) translate(-14, -11.5)" fill="none" stroke="#FFFFFF" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <Path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5z" />
         <Path d="M19 14l.7 2.3L22 17l-2.3.7L19 20l-.7-2.3L16 17l2.3-.7z" />
       </G>
@@ -40,9 +40,9 @@ function WechatMark({ size = 18, color = "#07C160" }: { size?: number; color?: s
 
 export default function LoginScreen() {
   const t = useTheme();
-  const { token, signIn, signInWithToken, pairFromUrl, pairingBusy, pairingError, server: savedServer } = useSession();
+  const { token, signIn, signInWithToken, pairFromUrl, pairingBusy, pairingError, server: savedServer, standaloneProfile } = useSession();
   const [server, setServer] = useState(savedServer || DEFAULT_SERVER);
-  const [authTab, setAuthTab] = useState<"wechat" | "password" | "desktop">("wechat");
+  const [authTab, setAuthTab] = useState<"wechat" | "password" | "desktop">(standaloneProfile ? "desktop" : "wechat");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [pairInput, setPairInput] = useState("");
@@ -228,6 +228,9 @@ export default function LoginScreen() {
         </View>
 
         {(error || pairingError) && <Note>{error || pairingError}</Note>}
+        {standaloneProfile && !error && !pairingError && (
+          <Note>已保留「{standaloneProfile.deviceName}」的单机配对信息，登录凭据已过期，请重新扫码配对或切换账号登录</Note>
+        )}
 
         <View style={{ width: "100%", maxWidth: 400, alignSelf: "center", gap: 14 }}>
           {/* Tab Switcher */}

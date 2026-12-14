@@ -2,7 +2,7 @@
 // (server/server/api/ask_conversations.py).
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
@@ -15,8 +15,10 @@ import { pgToIso } from "../pytime";
 import { askRuns } from "../services/ask-runs";
 import {
   ASK_CONV_META_COLUMNS,
+  ensureTurnsInTableTx,
   getOrCreateConversation,
   inferConversationConfig,
+  loadConversationTurns,
   recoverOrphanedTasksForConv,
   resolveConcreteDeviceForConv,
   sanitizeTurnsForResponse,
@@ -24,7 +26,9 @@ import {
   sliceTurns,
   storedTurnCount,
   tailTurns,
+  truncateConversationTurnsTx,
   turnCount,
+  TURNS_STORAGE_TABLE,
 } from "../services/ask-store";
 import { enqueueCommand } from "./devices";
 import { resolveMerged } from "../services/device-merge";
@@ -34,7 +38,7 @@ import { messagesToTurns, syncQuietly } from "../services/session-timeline";
 import { publishEvent } from "../services/sse";
 import { cleanupConversationMedia } from "../services/storage";
 import { findMachineByIdOrHash } from "../services/user-filter";
-import { userMachineIds } from "../services/visibility";
+import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
 import { matchesEtag } from "../utils/common";
 import { restoreCheckpointOnDevice } from "./git-review";
@@ -88,8 +92,9 @@ function cleanMachName(name: string | null | undefined): string {
   return (name || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/\.local$/, "").trim();
 }
 
-async function getProjectAndMachineMaps(deps: Deps, userId: string) {
-  const cacheKey = `ask_conv_maps:${userId}`;
+async function getProjectAndMachineMaps(deps: Deps, user: UserRow) {
+  const allVisible = seesAll(user, deps.settings);
+  const cacheKey = `ask_conv_maps:${user.id}:${allVisible ? "all" : "own"}`;
   const cached = (await cacheGet(deps.redis(), cacheKey)) as Record<string, unknown> | null;
   if (cached && typeof cached === "object") {
     return {
@@ -102,10 +107,43 @@ async function getProjectAndMachineMaps(deps: Deps, userId: string) {
     };
   }
 
-  const [projRows, machRows] = await Promise.all([
-    deps.db.select({ id: projects.id, title: projects.title, slug: projects.slug, sourcePath: projects.sourcePath }).from(projects),
-    deps.db.select({ id: machines.id, name: machines.name, collectorTokenHash: machines.collectorTokenHash }).from(machines).where(eq(machines.userId, userId)),
-  ]);
+  const machRows = await deps.db
+    .select({ id: machines.id, name: machines.name, collectorTokenHash: machines.collectorTokenHash })
+    .from(machines)
+    .where(eq(machines.userId, user.id));
+
+  let projRows: { id: string; title: string; slug: string; sourcePath: string | null }[];
+  if (allVisible) {
+    projRows = await deps.db
+      .select({ id: projects.id, title: projects.title, slug: projects.slug, sourcePath: projects.sourcePath })
+      .from(projects);
+  } else {
+    const mids = machRows.map((m) => m.id);
+    if (mids.length) {
+      const visiblePids = (
+        await deps.db
+          .selectDistinct({ projectId: documents.projectId })
+          .from(documents)
+          .where(and(inArray(documents.machineId, mids), isNotNull(documents.projectId)))
+      )
+        .map((r) => r.projectId)
+        .filter((x): x is string => Boolean(x));
+      projRows = visiblePids.length
+        ? await deps.db
+            .select({ id: projects.id, title: projects.title, slug: projects.slug, sourcePath: projects.sourcePath })
+            .from(projects)
+            .where(or(inArray(projects.id, visiblePids), eq(projects.visibility, "public")))
+        : await deps.db
+            .select({ id: projects.id, title: projects.title, slug: projects.slug, sourcePath: projects.sourcePath })
+            .from(projects)
+            .where(eq(projects.visibility, "public"));
+    } else {
+      projRows = await deps.db
+        .select({ id: projects.id, title: projects.title, slug: projects.slug, sourcePath: projects.sourcePath })
+        .from(projects)
+        .where(eq(projects.visibility, "public"));
+    }
+  }
 
   const projIdMap: Record<string, string> = {};
   const projSlugMap: Record<string, string> = {};
@@ -249,7 +287,7 @@ async function findSessionConversation(db: Db, user: UserRow, sessionId: string)
   const [origin] = await db
     .select({ id: askConversations.id })
     .from(askConversations)
-    .where(and(owned, sql`${askConversations.config}->>'origin_session_id' = ${sessionId}`, sql`jsonb_array_length(coalesce(${askConversations.turns}, '[]'::jsonb)) = 0`))
+    .where(and(owned, sql`${askConversations.config}->>'origin_session_id' = ${sessionId}`, eq(askConversations.messageCount, 0)))
     .orderBy(desc(askConversations.updatedAt))
     .limit(1);
   return origin?.id ?? null;
@@ -308,7 +346,7 @@ askConversationRoutes.get("/conversations", async (c) => {
     .limit(limit)
     .offset(offset);
 
-  const { projIdMap, projSlugMap, projSlugToId, projPathMap, machMap, machRowsSummary } = await getProjectAndMachineMaps(deps, user.id);
+  const { projIdMap, projSlugMap, projSlugToId, projPathMap, machMap, machRowsSummary } = await getProjectAndMachineMaps(deps, user);
 
   const outItems = rows.map((r) => {
     const cfg = { ...((r.config && typeof r.config === "object" ? r.config : {}) as Record<string, unknown>) };
@@ -436,17 +474,17 @@ askConversationRoutes.post("/conversations/ensure-by-session", async (c) => {
 
   const limitRaw = typeof body.limit === "number" && Number.isFinite(body.limit) ? Math.trunc(body.limit) : 40;
   const limit = limitRaw <= 0 ? 0 : Math.min(limitRaw, 500);
-  const totalTurns = conv.messageCount > 0 ? conv.messageCount : await turnCount(deps.db, convId);
+  const totalTurns = conv.messageCount > 0 ? conv.messageCount : await turnCount(deps.db, convId, conv.turnsStorage);
   let rawTurns: HistoryTurn[] = [];
   let hasMore = false;
   let offset = 0;
   if (totalTurns > 0) {
     if (limit > 0 && totalTurns > limit) {
-      rawTurns = (await tailTurns(deps.db, convId, limit)) as HistoryTurn[];
+      rawTurns = (await tailTurns(deps.db, convId, limit, conv.turnsStorage)) as HistoryTurn[];
       hasMore = totalTurns > rawTurns.length;
       offset = Math.max(0, totalTurns - rawTurns.length);
     } else {
-      rawTurns = (await tailTurns(deps.db, convId, totalTurns)) as HistoryTurn[];
+      rawTurns = (await tailTurns(deps.db, convId, totalTurns, conv.turnsStorage)) as HistoryTurn[];
     }
   }
 
@@ -516,6 +554,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     .select({
       id: askConversations.id,
       title: askConversations.title,
+      turnsStorage: askConversations.turnsStorage,
       deviceId: askConversations.deviceId,
       cwd: askConversations.cwd,
       config: askConversations.config,
@@ -544,6 +583,12 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
       .where(and(eq(documents.id, cid), eq(documents.category, "conversation")))
       .limit(1);
     if (!doc) throw new HttpError(404, "Conversation not found");
+    if (!seesAll(user, deps.settings)) {
+      const mids = await userMachineIds(deps.db, user, deps.settings);
+      if (!doc.machineId || (mids !== null && !mids.includes(doc.machineId))) {
+        throw new HttpError(404, "Conversation not found");
+      }
+    }
 
     const msgs = await deps.db
       .select({
@@ -613,7 +658,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     });
   }
 
-  const totalTurns = conv.messageCount > 0 ? conv.messageCount : await turnCount(deps.db, cid);
+  const totalTurns = conv.messageCount > 0 ? conv.messageCount : await turnCount(deps.db, cid, conv.turnsStorage);
   const createdAtIso = pgToIso(conv.createdAt);
   const updatedAtIso = pgToIso(conv.updatedAt);
   const isPinned = Boolean(conv.config && typeof conv.config === "object" && (conv.config as Record<string, unknown>).pinned);
@@ -627,17 +672,16 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
   let offset = 0;
   if (before !== null) {
     const pageLimit = limit > 0 ? limit : 60;
-    const sliced = await sliceTurns(deps.db, cid, before, pageLimit);
+    const sliced = await sliceTurns(deps.db, cid, before, pageLimit, conv.turnsStorage);
     rawTurns = sliced.turns;
     hasMore = sliced.hasMore;
     offset = Math.max(0, before - rawTurns.length);
   } else if (limit > 0 && totalTurns > limit) {
-    rawTurns = await tailTurns(deps.db, cid, limit);
+    rawTurns = await tailTurns(deps.db, cid, limit, conv.turnsStorage);
     hasMore = totalTurns > rawTurns.length;
     offset = Math.max(0, totalTurns - rawTurns.length);
   } else {
-    const [full] = await deps.db.select({ turns: askConversations.turns }).from(askConversations).where(eq(askConversations.id, cid)).limit(1);
-    rawTurns = Array.isArray(full?.turns) ? (full!.turns as HistoryTurn[]) : [];
+    rawTurns = (await loadConversationTurns(deps.db, cid, conv.turnsStorage)) as unknown as HistoryTurn[];
     hasMore = false;
     offset = 0;
   }
@@ -646,7 +690,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
   const convTurns = sanitizeTurnsForResponse(rawTurns, deps.settings.secretKey, { slimOlder: true });
   const projIdVal = String(cfg.project_id ?? "");
   const projTitleVal = await lookupProjectTitle(deps.db, projIdVal);
-  const { machMap, machRowsSummary } = await getProjectAndMachineMaps(deps, user.id);
+  const { machMap, machRowsSummary } = await getProjectAndMachineMaps(deps, user);
   const effCwd = String(conv.cwd || cfg.cwd || "").trim();
   const devNameVal = resolveFriendlyDeviceName(conv.deviceId, cfg, effCwd, machMap, machRowsSummary);
 
@@ -829,10 +873,10 @@ askConversationRoutes.post("/conversations/:conv_id/compact", async (c) => {
   }
 
   const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
-  const [conv] = await deps.db.select().from(askConversations).where(cond).limit(1);
+  const [conv] = await deps.db.select(ASK_CONV_META_COLUMNS).from(askConversations).where(cond).limit(1);
   if (!conv) throw new HttpError(404, "Conversation not found");
 
-  const turns = Array.isArray(conv.turns) ? (conv.turns as HistoryTurn[]) : [];
+  const turns = (await loadConversationTurns(deps.db, cid, conv.turnsStorage)) as unknown as HistoryTurn[];
   const cfg = { ...((conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>) };
   const result = await compactAiConversation(deps.settings, deps.redis(), turns, {
     user,
@@ -888,20 +932,20 @@ askConversationRoutes.post("/conversations/:conv_id/handoff", async (c) => {
   if (!(targetMode in HANDOFF_MODES)) throw new HttpError(400, `不支持的移交目标模式：${targetMode}`);
 
   const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
-  const [src] = await deps.db.select().from(askConversations).where(cond).limit(1);
+  const [src] = await deps.db.select(ASK_CONV_META_COLUMNS).from(askConversations).where(cond).limit(1);
   if (!src) throw new HttpError(404, "Conversation not found");
 
-  const srcCfg = inferConversationConfig(src);
+  const maxRecent = Math.max(2, Math.min(Number(body.max_recent_turns ?? 6), 12));
+  const srcTurns = (await tailTurns(deps.db, cid, maxRecent, src.turnsStorage)) as unknown as HistoryTurn[];
+  const srcCfg = inferConversationConfig(src, srcTurns);
   const srcMode = String(srcCfg.execution_mode ?? "ai").trim().toLowerCase();
   const srcTitle = (src.title || "未命名对话").trim();
-  const srcTurns = Array.isArray(src.turns) ? (src.turns as HistoryTurn[]) : [];
   const effCwd = String(src.cwd || srcCfg.cwd || "").trim();
   const resolved = await resolveConcreteDeviceForConv(deps.db, user, typeof body.target_device_id === "string" ? body.target_device_id : null, src);
   const effDeviceId = resolved.deviceId || src.deviceId || String(srcCfg.device_id || "");
   const effProjectId = String(srcCfg.project_id ?? "").trim();
   const effSourceDeviceId = String(srcCfg.source_device_id ?? "").trim();
 
-  const maxRecent = Math.max(2, Math.min(Number(body.max_recent_turns ?? 6), 12));
   const handoffPrompt = buildHandoffPrompt({
     srcTitle,
     srcMode,
@@ -946,6 +990,7 @@ askConversationRoutes.post("/conversations/:conv_id/handoff", async (c) => {
       cwd: effCwd || null,
       config: withoutNul(newCfg),
       turns: [],
+      turnsStorage: TURNS_STORAGE_TABLE,
       messageCount: 0,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -990,53 +1035,75 @@ askConversationRoutes.post("/conversations/:conv_id/rewind", async (c) => {
   const body = await parseJsonObject(c);
 
   const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
-  const [conv] = await deps.db.select().from(askConversations).where(cond).limit(1);
-  if (!conv) throw new HttpError(404, "Conversation not found");
+  const [convMeta] = await deps.db
+    .select({ id: askConversations.id, deviceId: askConversations.deviceId, cwd: askConversations.cwd, turnsStorage: askConversations.turnsStorage })
+    .from(askConversations)
+    .where(cond)
+    .limit(1);
+  if (!convMeta) throw new HttpError(404, "Conversation not found");
 
-  const existingTurns = Array.isArray(conv.turns) ? (conv.turns as Record<string, unknown>[]) : [];
+  const currentTotal = await turnCount(deps.db, cid, convMeta.turnsStorage);
   const keepRaw = Number(body.keep_turns);
-  if (!Number.isInteger(keepRaw) || keepRaw < 0 || keepRaw > existingTurns.length) {
-    throw new HttpError(400, `keep_turns 必须在 0..${existingTurns.length} 之间`);
+  if (!Number.isInteger(keepRaw) || keepRaw < 0 || keepRaw > currentTotal) {
+    throw new HttpError(400, `keep_turns 必须在 0..${currentTotal} 之间`);
   }
 
   let checkpointResp: Record<string, unknown> | null = null;
   const restoreRef = typeof body.restore_checkpoint_ref === "string" ? body.restore_checkpoint_ref.trim() : "";
   if (restoreRef) {
-    const devId = typeof body.device_id === "string" && body.device_id.trim() ? body.device_id.trim() : String(conv.deviceId || "");
-    const targetCwd = typeof body.cwd === "string" && body.cwd.trim() ? body.cwd.trim() : String(conv.cwd || "");
+    const devId = typeof body.device_id === "string" && body.device_id.trim() ? body.device_id.trim() : String(convMeta.deviceId || "");
+    const targetCwd = typeof body.cwd === "string" && body.cwd.trim() ? body.cwd.trim() : String(convMeta.cwd || "");
     if (!devId || !targetCwd) {
       throw new HttpError(400, "同步回滚代码检查点时必须提供 device_id 和 cwd");
     }
     checkpointResp = await restoreCheckpointOnDevice(deps, user, devId, targetCwd, restoreRef);
   }
 
-  const nextTurns = existingTurns.slice(0, keepRaw);
-  const nowIso = new Date().toISOString();
-  const prevCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
-  const nextCfg: Record<string, unknown> = {
-    ...prevCfg,
-    session_id: "",
-    agent_session_id: "",
-    provider_sessions: {},
-    _rewound_at: nowIso,
-  };
-  await deps.db
-    .update(askConversations)
-    .set({
-      turns: withoutNul(nextTurns),
-      messageCount: nextTurns.length,
+  const { nextLen, removedTurns } = await deps.db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ id: askConversations.id, config: askConversations.config, turnsStorage: askConversations.turnsStorage })
+      .from(askConversations)
+      .where(cond)
+      .for("update")
+      .limit(1);
+    if (!locked) throw new HttpError(404, "Conversation not found");
+
+    if (locked.turnsStorage !== TURNS_STORAGE_TABLE) {
+      await ensureTurnsInTableTx(tx, cid);
+    }
+    const actualTotal = await turnCount(tx, cid, TURNS_STORAGE_TABLE);
+    if (keepRaw > actualTotal) {
+      throw new HttpError(400, `keep_turns 必须在 0..${actualTotal} 之间`);
+    }
+    const nowIso = new Date().toISOString();
+    const prevCfg = (locked.config && typeof locked.config === "object" ? locked.config : {}) as Record<string, unknown>;
+    const nextCfg: Record<string, unknown> = {
+      ...prevCfg,
+      session_id: "",
+      agent_session_id: "",
+      provider_sessions: {},
+      _rewound_at: nowIso,
+    };
+    const { keptCount, removedTurns: truncated } = await truncateConversationTurnsTx(tx, cid, keepRaw, {
       config: withoutNul(nextCfg),
       updatedAt: nowIso,
-    })
-    .where(eq(askConversations.id, cid));
+    });
+    return { nextLen: keptCount, removedTurns: truncated };
+  });
+
   await bustConvList(deps, user.id);
+  if (removedTurns.length) {
+    void cleanupConversationMedia(deps.settings, removedTurns, user.id, { db: deps.db }).catch((err) => {
+      console.warn("[ask-conversations] rewind media cleanup warning:", (err as Error).message);
+    });
+  }
 
   return c.json({
     ok: true,
     id: cid,
-    keep_turns: nextTurns.length,
-    removed_turns: existingTurns.length - nextTurns.length,
-    total_turns: nextTurns.length,
+    keep_turns: nextLen,
+    removed_turns: removedTurns.length,
+    total_turns: nextLen,
     checkpoint_restored: Boolean(checkpointResp?.ok),
     backup_ref: typeof checkpointResp?.backup_ref === "string" ? checkpointResp.backup_ref : null,
   });
@@ -1049,15 +1116,24 @@ askConversationRoutes.delete("/conversations/:conv_id", async (c) => {
   if (!cid) throw new HttpError(400, "Invalid conversation ID");
 
   const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const [existing] = await deps.db
+    .select({ id: askConversations.id, turnsStorage: askConversations.turnsStorage })
+    .from(askConversations)
+    .where(cond)
+    .limit(1);
+  if (!existing) throw new HttpError(404, "Conversation not found");
+
+  // Load turns BEFORE delete (ON DELETE CASCADE removes `ask_conversation_turns` rows).
+  const turnsForCleanup = await loadConversationTurns(deps.db, cid, existing.turnsStorage);
   const deleted = await deps.db
     .delete(askConversations)
     .where(cond)
-    .returning({ id: askConversations.id, turns: askConversations.turns });
+    .returning({ id: askConversations.id });
   if (!deleted.length) throw new HttpError(404, "Conversation not found");
 
   await bustConvList(deps, user.id);
   // Best-effort cleanup of orphan media objects owned by the deleted conversation.
-  void cleanupConversationMedia(deps.settings, deleted[0]!.turns, user.id).catch((err) => {
+  void cleanupConversationMedia(deps.settings, turnsForCleanup, user.id, { db: deps.db }).catch((err) => {
     console.warn("[ask-conversations] media cleanup warning:", (err as Error).message);
   });
   return c.json({ ok: true });

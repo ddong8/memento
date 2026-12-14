@@ -375,7 +375,19 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
         onClick={(e) => e.stopPropagation()}
         style={{ maxWidth: 540, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 24px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}
       >
-        <Glass padding="clamp(16px, 3vw, 24px)" radius={22} style={{ overflowY: "auto", maxHeight: "min(90dvh, calc(100dvh - 24px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}>
+        <Glass
+          padding="clamp(16px, 3vw, 24px)"
+          radius={22}
+          className="memento-popover-solid"
+          style={{
+            overflowY: "auto",
+            maxHeight: "min(90dvh, calc(100dvh - 24px - var(--memento-tabbar-inset, 0px)))",
+            display: "flex",
+            flexDirection: "column",
+            background: "var(--aurora-surface-solid)",
+            border: "1px solid var(--aurora-border-strong)",
+          }}
+        >
           {/* Header */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
             <div className="flex items-center gap-2">

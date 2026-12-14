@@ -38,7 +38,17 @@ export const WECHAT_TICKETS_MAX = 2000;
 const FIRST_USER_LOCK_KEY = 728391041;
 const WECHAT_MAX_SKEW_SECONDS = 300;
 
-export function userResponse(u: UserRow) {
+const AUTH_RESPONSE_USER_COLUMNS = {
+  id: users.id,
+  email: users.email,
+  name: users.name,
+  role: users.role,
+  status: users.status,
+  collectorToken: users.collectorToken,
+  avatarUrl: users.avatarUrl,
+} as const;
+
+export function userResponse(u: Pick<UserRow, "id" | "email" | "name" | "role" | "status" | "collectorToken" | "avatarUrl">) {
   return {
     id: u.id,
     email: u.email,
@@ -209,9 +219,33 @@ async function setTicketData(c: Context<AppEnv>, code: string, data: WechatTicke
   await cacheSet(c.var.deps.redis(), `wechat_ticket:${code}`, data, ttlSec, { l1: false });
 }
 
-async function deleteTicketData(c: Context<AppEnv>, code: string): Promise<void> {
+async function consumeSuccessTicket(c: Context<AppEnv>, code: string): Promise<WechatTicket | null> {
+  const redis = c.var.deps.redis();
+  const key = `wechat_ticket:${code}`;
+  if (redis) {
+    try {
+      let raw: string | null = null;
+      if (typeof (redis as unknown as { getdel?: (k: string) => Promise<string | null> }).getdel === "function") {
+        raw = await (redis as unknown as { getdel: (k: string) => Promise<string | null> }).getdel(key);
+      } else {
+        const res = await redis.multi().get(key).del(key).exec();
+        raw = (res?.[0]?.[1] as string | null) ?? null;
+      }
+      wechatTickets.delete(code);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as WechatTicket;
+      if (!parsed || parsed.status !== "success" || !parsed.openid) return null;
+      if (Date.now() / 1000 - (parsed.created_at || 0) > 300) return null;
+      return parsed;
+    } catch {
+      /* fall through to in-memory store */
+    }
+  }
+  const local = wechatTickets.get(code) ?? null;
+  if (!local || local.status !== "success" || !local.openid) return null;
   wechatTickets.delete(code);
-  await cacheSet(c.var.deps.redis(), `wechat_ticket:${code}`, { status: "used" }, 60, { l1: false });
+  if (Date.now() / 1000 - (local.created_at || 0) > 300) return null;
+  return local;
 }
 
 function wechatTokenUsed(settings: Settings, signature: string, timestamp: string, nonce: string): "current" | "previous" | null {
@@ -334,7 +368,17 @@ authRoutes.post("/login", async (c) => {
   await rateLimit.check(redis, accountKey, LOGIN_MAX_PER_ACCOUNT);
   await rateLimit.check(redis, ipKey, LOGIN_MAX_PER_IP);
 
-  const [user] = await db.select().from(users).where(eq(users.email, req.email)).limit(1);
+  const [user] = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      role: users.role,
+      status: users.status,
+      hashedPassword: users.hashedPassword,
+    })
+    .from(users)
+    .where(eq(users.email, req.email))
+    .limit(1);
   if (!user || !user.hashedPassword || !(await verifyPassword(req.password, user.hashedPassword))) {
     await rateLimit.hit(redis, accountKey, LOGIN_WINDOW);
     await rateLimit.hit(redis, ipKey, LOGIN_WINDOW);
@@ -369,9 +413,17 @@ authRoutes.post("/token-exchange", async (c) => {
     await rateLimit.hit(redis, ipKey, TOKEN_EXCHANGE_WINDOW);
     throw new HttpError(401, "X-Collector-Token header required");
   }
-  let [user] = await db.select().from(users).where(eq(users.collectorToken, given)).limit(1);
+  let [user] = await db
+    .select({ id: users.id, role: users.role, status: users.status })
+    .from(users)
+    .where(eq(users.collectorToken, given))
+    .limit(1);
   if (!user && safeEqual(given, settings.collectorToken)) {
-    [user] = await db.select().from(users).where(and(eq(users.role, "owner"), eq(users.status, "active"))).limit(1);
+    [user] = await db
+      .select({ id: users.id, role: users.role, status: users.status })
+      .from(users)
+      .where(and(eq(users.role, "owner"), eq(users.status, "active")))
+      .limit(1);
   }
   if (!user || user.status !== "active") {
     await rateLimit.hit(redis, ipKey, TOKEN_EXCHANGE_WINDOW);
@@ -415,7 +467,7 @@ authRoutes.post("/pair/claim", async (c) => {
     throw new HttpError(401, "配对码无效或已过期，请在桌面端刷新二维码后重试");
   }
 
-  const [user] = await db.select().from(users).where(eq(users.id, rec.user_id)).limit(1);
+  const [user] = await db.select(AUTH_RESPONSE_USER_COLUMNS).from(users).where(eq(users.id, rec.user_id)).limit(1);
   if (!user || user.status !== "active") {
     throw new HttpError(403, "Account not active");
   }
@@ -492,18 +544,19 @@ authRoutes.get("/github/callback", async (c) => {
   const email = verifiedEmail || String(ghUser.email ?? "").trim() || null;
   if (!email) return fail("github_oauth_failed");
 
-  let [user] = await db.select().from(users).where(eq(users.githubId, ghId)).limit(1);
+  const ghCols = { id: users.id, email: users.email, role: users.role, status: users.status } as const;
+  let [user] = await db.select(ghCols).from(users).where(eq(users.githubId, ghId)).limit(1);
   if (!user && verifiedEmail) {
-    const [byEmail] = await db.select().from(users).where(eq(users.email, verifiedEmail)).limit(1);
+    const [byEmail] = await db.select(ghCols).from(users).where(eq(users.email, verifiedEmail)).limit(1);
     if (byEmail) {
-      const [upd] = await db.update(users).set({ githubId: ghId }).where(eq(users.id, byEmail.id)).returning();
+      const [upd] = await db.update(users).set({ githubId: ghId }).where(eq(users.id, byEmail.id)).returning(ghCols);
       user = upd ?? byEmail;
     }
   }
   if (!user) {
     const ghOutcome = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_USER_LOCK_KEY})`);
-      const [existingByGh] = await tx.select().from(users).where(eq(users.githubId, ghId)).limit(1);
+      const [existingByGh] = await tx.select(ghCols).from(users).where(eq(users.githubId, ghId)).limit(1);
       if (existingByGh) return { ok: true as const, user: existingByGh };
       const [dup] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
       if (dup) return { ok: false as const, code: "github_oauth_failed" };
@@ -524,7 +577,7 @@ authRoutes.get("/github/callback", async (c) => {
           collectorToken: randomBytes(32).toString("hex"),
           githubId: ghId,
         })
-        .returning();
+        .returning(ghCols);
       return { ok: true as const, user: created! };
     });
     if (!ghOutcome.ok) return fail(ghOutcome.code);
@@ -709,13 +762,18 @@ authRoutes.get("/wechat/poll", async (c) => {
   if (Date.now() / 1000 - (data.created_at || 0) > 300) return c.json({ status: "expired" });
   if (data.status !== "success" || !data.openid) return c.json({ status: "pending" });
 
+  // Atomically consume the completed ticket BEFORE issuing any JWT so concurrent polls cannot mint duplicate tokens.
+  const consumed = await consumeSuccessTicket(c, ticket);
+  if (!consumed || !consumed.openid) return c.json({ status: "not_found" });
+
   const { db, settings } = c.var.deps;
-  const openid = data.openid;
-  let [user] = await db.select().from(users).where(eq(users.wechatOpenid, openid)).limit(1);
+  const openid = consumed.openid;
+  const wxCols = { id: users.id, role: users.role, status: users.status } as const;
+  let [user] = await db.select(wxCols).from(users).where(eq(users.wechatOpenid, openid)).limit(1);
   if (!user) {
     const wxOutcome = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_USER_LOCK_KEY})`);
-      const [existingByWx] = await tx.select().from(users).where(eq(users.wechatOpenid, openid)).limit(1);
+      const [existingByWx] = await tx.select(wxCols).from(users).where(eq(users.wechatOpenid, openid)).limit(1);
       if (existingByWx) return { ok: true as const, user: existingByWx };
       const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
       const isFirst = !anyUser;
@@ -739,7 +797,7 @@ authRoutes.get("/wechat/poll", async (c) => {
           collectorToken: randomBytes(32).toString("hex"),
           wechatOpenid: openid,
         })
-        .returning();
+        .returning(wxCols);
       return { ok: true as const, user: created! };
     });
     if (!wxOutcome.ok) return c.json({ status: wxOutcome.status, detail: wxOutcome.detail });
@@ -749,7 +807,6 @@ authRoutes.get("/wechat/poll", async (c) => {
   if (user.status !== "active") return c.json({ status: "account_disabled", detail: "账号已被停用" });
   if (!settings.passwordLogin && user.role !== "owner") return c.json({ status: "sso_required", detail: "请使用企业账号登录" });
 
-  await deleteTicketData(c, ticket);
   const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm);
   return c.json({ status: "success", access_token: token, user_id: user.id, role: user.role });
 });

@@ -107,6 +107,10 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const [refreshKey, setRefreshKey] = useState<number>(0);
 
+  const mediaListRef = useRef<MediaItem[]>(mediaList);
+  const activeIdRef = useRef<string | null>(activeId);
+  const isOpenRef = useRef<boolean>(isOpen);
+
   const refreshActiveMedia = useCallback(() => {
     setRefreshKey((k) => k + 1);
   }, []);
@@ -131,22 +135,22 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
 
   const registerMedia = useCallback(
     (item: { url: string; title?: string; type?: MediaType; localPath?: string | null; id?: string; content?: string | null }) => {
-      setMediaList((prev) => {
-        const cleanUrl = safeDecodePath(item.url);
-        const exists = prev.some((m) => safeDecodePath(m.url) === cleanUrl);
-        if (exists) {
-          return prev; // 引用不变，杜绝无意义重渲染
-        }
-        const newItem: MediaItem = {
-          id: item.id || `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          url: item.url,
-          title: item.title || getFilenameFromUrl(item.url),
-          type: item.type || detectMediaType(item.url),
-          localPath: isLocalFilePath(item.url) ? safeDecodePath(item.url.replace(/^file:\/\//, "")) : null,
-          content: item.content || null,
-        };
-        return [...prev, newItem];
-      });
+      const prev = mediaListRef.current;
+      const cleanUrl = safeDecodePath(item.url);
+      if (prev.some((m) => safeDecodePath(m.url) === cleanUrl)) {
+        return; // 引用不变，杜绝无意义重渲染
+      }
+      const newItem: MediaItem = {
+        id: item.id || `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        url: item.url,
+        title: item.title || getFilenameFromUrl(item.url),
+        type: item.type || detectMediaType(item.url),
+        localPath: isLocalFilePath(item.url) ? safeDecodePath(item.url.replace(/^file:\/\//, "")) : null,
+        content: item.content || null,
+      };
+      const next = [...prev, newItem];
+      mediaListRef.current = next;
+      setMediaList(next);
     },
     []
   );
@@ -154,18 +158,21 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
   const openMedia = useCallback((item: MediaItem) => {
     userManuallyClosedRef.current = false;
     setRefreshKey((k) => k + 1);
-    setMediaList((prev) => {
-      const cleanUrl = safeDecodePath(item.url);
-      const exists = prev.some((m) => safeDecodePath(m.url) === cleanUrl);
-      if (exists) {
-        setActiveId(item.id);
-        setIsOpen(true);
-        return [...prev];
-      }
+    const prev = mediaListRef.current;
+    const cleanUrl = safeDecodePath(item.url);
+    const existing = prev.find((m) => safeDecodePath(m.url) === cleanUrl);
+    if (existing) {
+      activeIdRef.current = existing.id;
+      setActiveId(existing.id);
+    } else {
+      const next = [...prev, item];
+      mediaListRef.current = next;
+      setMediaList(next);
+      activeIdRef.current = item.id;
       setActiveId(item.id);
-      setIsOpen(true);
-      return [...prev, item];
-    });
+    }
+    isOpenRef.current = true;
+    setIsOpen(true);
   }, []);
 
   const openMediaByUrl = useCallback((url: string, title?: string, content?: string | null, device?: FileDevice) => {
@@ -173,90 +180,94 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
     userManuallyClosedRef.current = false;
     setRefreshKey((k) => k + 1);
     const cleanUrl = safeDecodePath(url);
-    setMediaList((prev) => {
-      const existing = prev.find((m) => safeDecodePath(m.url) === cleanUrl);
-      if (existing) {
-        if (content) {
-          existing.content = content;
-        }
-        setActiveId(existing.id);
-        setIsOpen(true);
-        return [...prev]; // 产生新引用并触发重新渲染
+    const prev = mediaListRef.current;
+    const existingIdx = prev.findIndex((m) => safeDecodePath(m.url) === cleanUrl);
+    if (existingIdx >= 0) {
+      const existing = prev[existingIdx]!;
+      if (content && content !== existing.content) {
+        const updatedItem: MediaItem = { ...existing, content };
+        const next = [...prev.slice(0, existingIdx), updatedItem, ...prev.slice(existingIdx + 1)];
+        mediaListRef.current = next;
+        setMediaList(next);
       }
-      const typeFromUrl = detectMediaType(url);
-      const typeFromTitle = typeFromUrl !== "unknown" ? typeFromUrl : detectMediaType(title);
-      // Uploaded user text/code attachments (/api/media/file/...) open in the plain-text viewer even when their
-      // extension (.json/.ts/.py) is intentionally excluded from automatic task-step workbench scanning.
-      const type: MediaType =
-        typeFromTitle !== "unknown"
-          ? typeFromTitle
-          : url.includes("/api/media/file/")
-            ? "document"
-            : "unknown";
-      const newItem: MediaItem = {
-        id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        url,
-        title: title || safeDecodePath(getFilenameFromUrl(url)),
-        type,
-        localPath: isLocalFilePath(url) ? safeDecodePath(url.replace(/^file:\/\//, "")) : null,
-        content: content || null,
-      };
-      setActiveId(newItem.id);
+      activeIdRef.current = existing.id;
+      setActiveId(existing.id);
+      isOpenRef.current = true;
       setIsOpen(true);
-      return [...prev, newItem];
-    });
+      return;
+    }
+    const typeFromUrl = detectMediaType(url);
+    const typeFromTitle = typeFromUrl !== "unknown" ? typeFromUrl : detectMediaType(title);
+    // Uploaded user text/code attachments (/api/media/file/...) open in the plain-text viewer even when their
+    // extension (.json/.ts/.py) is intentionally excluded from automatic task-step workbench scanning.
+    const type: MediaType =
+      typeFromTitle !== "unknown"
+        ? typeFromTitle
+        : url.includes("/api/media/file/")
+          ? "document"
+          : "unknown";
+    const newItem: MediaItem = {
+      id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      url,
+      title: title || safeDecodePath(getFilenameFromUrl(url)),
+      type,
+      localPath: isLocalFilePath(url) ? safeDecodePath(url.replace(/^file:\/\//, "")) : null,
+      content: content || null,
+    };
+    const next = [...prev, newItem];
+    mediaListRef.current = next;
+    setMediaList(next);
+    activeIdRef.current = newItem.id;
+    setActiveId(newItem.id);
+    isOpenRef.current = true;
+    setIsOpen(true);
   }, []);
 
   const closeInspector = useCallback(() => {
     userManuallyClosedRef.current = true;
+    isOpenRef.current = false;
     setIsOpen(false);
   }, []);
 
   const toggleInspector = useCallback(() => {
-    setIsOpen((prev) => {
-      const next = !prev;
-      if (!next) {
-        userManuallyClosedRef.current = true;
-      } else {
-        userManuallyClosedRef.current = false;
-      }
-      return next;
-    });
+    const next = !isOpenRef.current;
+    userManuallyClosedRef.current = !next;
+    isOpenRef.current = next;
+    setIsOpen(next);
   }, []);
 
   const selectIndex = useCallback((index: number) => {
     userManuallyClosedRef.current = false;
-    setMediaList((list) => {
-      if (index >= 0 && index < list.length) {
-        setActiveId(list[index].id);
-        setIsOpen(true);
-      }
-      return list;
-    });
+    const list = mediaListRef.current;
+    if (index >= 0 && index < list.length) {
+      const targetId = list[index]!.id;
+      activeIdRef.current = targetId;
+      setActiveId(targetId);
+      isOpenRef.current = true;
+      setIsOpen(true);
+    }
   }, []);
 
   const nextMedia = useCallback(() => {
-    setMediaList((list) => {
-      if (list.length === 0) return list;
-      setActiveId((currId) => {
-        const idx = currId ? list.findIndex((m) => m.id === currId) : 0;
-        const nextIdx = (idx + 1) % list.length;
-        return list[nextIdx].id;
-      });
-      return list;
-    });
+    const list = mediaListRef.current;
+    if (list.length === 0) return;
+    const currId = activeIdRef.current;
+    const idx = currId ? list.findIndex((m) => m.id === currId) : list.length - 1;
+    const safeIdx = idx >= 0 ? idx : 0;
+    const nextId = list[(safeIdx + 1) % list.length]!.id;
+    activeIdRef.current = nextId;
+    setActiveId(nextId);
   }, []);
 
   const prevMedia = useCallback(() => {
-    setMediaList((list) => {
-      if (list.length === 0) return list;
-      setActiveId((currId) => {
-        const idx = currId ? list.findIndex((m) => m.id === currId) : 0;
-        const prevIdx = (idx - 1 + list.length) % list.length;
-        return list[prevIdx].id;
-      });
-      return list;
-    });
+    const list = mediaListRef.current;
+    if (list.length === 0) return;
+    const currId = activeIdRef.current;
+    const idx = currId ? list.findIndex((m) => m.id === currId) : list.length - 1;
+    const safeIdx = idx >= 0 ? idx : 0;
+    const prevId = list[(safeIdx - 1 + list.length) % list.length]!.id;
+    activeIdRef.current = prevId;
+    setActiveId(prevId);
   }, []);
 
   const syncTurnsMedia = useCallback((turns: Array<{ content?: string | null; role?: string | null; toolCalls?: unknown[]; thinking?: string | null; attachments?: Array<{ id?: string; name?: string; url?: string; kind?: string }> }>) => {
@@ -340,37 +351,40 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
       }
     }
 
-    setMediaList((prev) => {
-      // 深度比对 discovered 和 prev 是否相同，若完全相同则返回原 prev 引用，彻底杜绝死循环
-      let isSame = prev.length === discovered.length;
-      if (isSame) {
-        for (let i = 0; i < prev.length; i++) {
-          if (safeDecodePath(prev[i].url) !== safeDecodePath(discovered[i].url)) {
-            isSame = false;
-            break;
-          }
+    const prev = mediaListRef.current;
+    // 深度比对 discovered 和 prev 是否相同，若完全相同则返回原 prev 引用，彻底杜绝死循环
+    let isSame = prev.length === discovered.length;
+    if (isSame) {
+      for (let i = 0; i < prev.length; i++) {
+        if (safeDecodePath(prev[i]!.url) !== safeDecodePath(discovered[i]!.url)) {
+          isSame = false;
+          break;
         }
       }
+    }
 
-      // 如果有媒体，且用户未在当前会话显式关闭，自动展开为第三栏视窗 (仅在 >= 1280px 宽桌面自动停靠，1024-1279px 与移动端不主动挤占主对话)
-      if (discovered.length > 0) {
-        if (!userManuallyClosedRef.current) {
-          const isDesktopLarge = typeof window !== "undefined" ? shouldAutoOpenInspector(window.innerWidth) : true;
-          if (isDesktopLarge) {
-            setIsOpen(true);
-          }
+    // 如果有媒体，且用户未在当前会话显式关闭，自动展开为第三栏视窗 (仅在 >= 1280px 宽桌面自动停靠，1024-1279px 与移动端不主动挤占主对话)
+    if (discovered.length > 0) {
+      if (!userManuallyClosedRef.current) {
+        const isDesktopLarge = typeof window !== "undefined" ? shouldAutoOpenInspector(window.innerWidth) : true;
+        if (isDesktopLarge && !isOpenRef.current) {
+          isOpenRef.current = true;
+          setIsOpen(true);
         }
-      } else {
-        // 当前对话无媒体，重置手动关闭状态并收起第三栏
-        userManuallyClosedRef.current = false;
+      }
+    } else {
+      // 当前对话无媒体，重置手动关闭状态并收起第三栏
+      userManuallyClosedRef.current = false;
+      if (isOpenRef.current) {
+        isOpenRef.current = false;
         setIsOpen(false);
       }
+    }
 
-      if (isSame) {
-        return prev; // 返回同一引用，React 绝对不会重新触发渲染！
-      }
-      return discovered;
-    });
+    if (!isSame) {
+      mediaListRef.current = discovered;
+      setMediaList(discovered);
+    }
   }, []);
 
   const actions = useMemo<MediaInspectorActions>(

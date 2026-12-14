@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, AskConversationSummary } from "@/lib/api-client";
@@ -26,10 +27,23 @@ import {
   StudioVoiceOption,
 } from "@/lib/studio-api";
 import { Icon } from "@/components/aurora/Icon";
+import { SiWechat } from "react-icons/si";
+import { getShareToWeChatLabel, shareMediaFile } from "@/lib/media-share";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
-import { StudioComputePanel } from "@/components/studio/StudioComputePanel";
-import { StudioPublishPanel } from "@/components/studio/StudioPublishPanel";
-import { VideoPlayer } from "@/components/viewers/MediaPreview";
+import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
+
+const StudioComputePanel = dynamic(
+  () => import("@/components/studio/StudioComputePanel").then((m) => m.StudioComputePanel),
+  { ssr: false },
+);
+const StudioPublishPanel = dynamic(
+  () => import("@/components/studio/StudioPublishPanel").then((m) => m.StudioPublishPanel),
+  { ssr: false },
+);
+const VideoPlayer = dynamic(
+  () => import("@/components/viewers/VideoPlayer").then((m) => m.VideoPlayer),
+  { ssr: false },
+);
 
 type StudioTab = "storyboard" | "cast_audio" | "screening" | "publish" | "compute";
 
@@ -1321,11 +1335,42 @@ function StudioInner() {
                           </div>
 
                           {shot.tts_preview_path && (
-                            <audio
-                              src={studioAssetUrl(shot.tts_preview_path)}
-                              controls
-                              className="w-full h-8"
-                            />
+                            <div className="flex items-center gap-2">
+                              <audio
+                                src={studioAssetUrl(shot.tts_preview_path)}
+                                controls
+                                className="flex-1 min-w-0 h-8"
+                                onPlay={() =>
+                                  applyMediaSessionMetadata({
+                                    title: shot.dialogue?.trim() || `镜头 #${shot.sort_order} 配音试听`,
+                                    playbackState: "playing",
+                                  })
+                                }
+                                onPause={() =>
+                                  applyMediaSessionMetadata({
+                                    title: shot.dialogue?.trim() || `镜头 #${shot.sort_order} 配音试听`,
+                                    playbackState: "paused",
+                                  })
+                                }
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void shareMediaFile({
+                                    url: studioAssetUrl(shot.tts_preview_path!),
+                                    filename: `shot-${shot.sort_order}-voice.mp3`,
+                                    mimeType: "audio/mpeg",
+                                    title: shot.dialogue?.trim() || `镜头 #${shot.sort_order} 配音`,
+                                    preferWeChat: true,
+                                  })
+                                }
+                                title="发给微信 / 分享配音文件"
+                                className="inline-flex items-center gap-1 px-2 h-8 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] border border-[#07C160]/25 text-[11px] font-medium shrink-0 cursor-pointer transition-colors"
+                              >
+                                <SiWechat size={13} />
+                                <span>{getShareToWeChatLabel()}</span>
+                              </button>
+                            </div>
                           )}
                         </div>
 

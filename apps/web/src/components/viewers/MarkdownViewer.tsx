@@ -4,14 +4,11 @@ import ReactMarkdown, { type Components, type ExtraProps, type Options as Markdo
 import remarkGfm from "remark-gfm";
 import "highlight.js/styles/github-dark.min.css";
 import "katex/dist/katex.min.css";
-import { Children, cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { MermaidBlock } from "./MermaidBlock";
 import { Icon } from "@/components/aurora/Icon";
-import {
-  VideoPlayer,
-  AudioPlayer,
-  ImagePreview,
-} from "./MediaPreview";
+import { ImagePreview } from "./ImagePreview";
 import {
   detectMediaType,
   getFilenameFromUrl,
@@ -28,6 +25,65 @@ import { triggerHapticFeedback } from "@/lib/native-notify";
 import { checkForNewBuildNow } from "@/lib/build-update";
 import { prepareMarkdownWithMath } from "@/lib/markdown-math";
 import { createMathMarkerTransformer, renderKatexHtml, type KatexRenderModule } from "@/lib/rehype-katex-local";
+
+let videoPlayerChunkLoaded = false;
+const videoPlayerChunkListeners = new Set<() => void>();
+
+function subscribeVideoPlayerChunk(listener: () => void) {
+  videoPlayerChunkListeners.add(listener);
+  return () => {
+    videoPlayerChunkListeners.delete(listener);
+  };
+}
+const getVideoPlayerChunkLoaded = () => videoPlayerChunkLoaded;
+const getServerVideoPlayerChunkLoaded = () => false;
+
+const DynamicVideoPlayer = dynamic(
+  () =>
+    import("./VideoPlayer").then((m) => {
+      videoPlayerChunkLoaded = true;
+      for (const listener of videoPlayerChunkListeners) listener();
+      videoPlayerChunkListeners.clear();
+      return m.VideoPlayer;
+    }),
+  { ssr: false },
+);
+
+const AudioPlayer = dynamic(
+  () => import("./AudioPlayer").then((m) => m.AudioPlayer),
+  { ssr: false },
+);
+
+/**
+ * Keeps the 2,300+ line VideoPlayer chunk out of MarkdownViewer's initial bundle while rendering
+ * an immediate lightweight native <video> shell until the rich VideoPlayer chunk finishes loading.
+ */
+function LazyVideoPlayer({ src, title }: { src: string; title?: string }) {
+  const loaded = useSyncExternalStore(
+    subscribeVideoPlayerChunk,
+    getVideoPlayerChunkLoaded,
+    getServerVideoPlayerChunkLoaded,
+  );
+  const resolved = useMemo(() => resolveMediaUrl(src), [src]);
+
+  return (
+    <>
+      <DynamicVideoPlayer src={src} title={title} />
+      {!loaded && (
+        <div className="my-4 rounded-2xl border border-[var(--aurora-border-strong)] bg-black/90 overflow-hidden">
+          <video
+            src={resolved.playUrl}
+            title={title}
+            controls
+            playsInline
+            preload="metadata"
+            className="w-full max-h-[480px] object-contain"
+          />
+        </div>
+      )}
+    </>
+  );
+}
 
 interface MarkdownViewerProps {
   content: string;
@@ -627,7 +683,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
                   />
                 );
               }
-              return <VideoPlayer src={src} title={alt} />;
+              return <LazyVideoPlayer src={src} title={alt} />;
             }
             if (type === "audio") {
               return <AudioPlayer src={src} title={alt} />;
@@ -666,7 +722,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
 
               return (
                 <div className="not-prose my-3">
-                  <VideoPlayer src={href} title={label} />
+                  <LazyVideoPlayer src={href} title={label} />
                 </div>
               );
             }

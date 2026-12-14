@@ -15,6 +15,7 @@ import type { AppEnv, Deps } from "../context";
 import { withoutNul } from "../db/client";
 import {
   accessLogs,
+  askConversations,
   conversationMessages,
   documentEmbeddings,
   documents,
@@ -35,6 +36,8 @@ import { callPlainChat } from "../services/ai-provider";
 import type { MachineRow } from "../services/device-merge";
 import { guardTools } from "../services/guard-service";
 import { buildProfileDraft, publishProfile } from "../services/profile-draft";
+import { loadAllUserConversationTurns } from "../services/ask-store";
+import { cleanupConversationMedia } from "../services/storage";
 import {
   getDraftProfile,
   getPublishedProfile,
@@ -630,7 +633,7 @@ profileRoutes.post("/avatar/generate", async (c) => {
 
 // ---- Self-service Account Deletion ----
 profileRoutes.delete("/account", async (c) => {
-  const { db } = c.var.deps;
+  const { db, settings } = c.var.deps;
   const user = await currentUser(c);
   const body = await parseJsonObject(c);
   const expected = (user.email || "").trim().toLowerCase();
@@ -663,10 +666,18 @@ profileRoutes.delete("/account", async (c) => {
     await db.delete(knowledgeEntities).where(inArray(knowledgeEntities.id, entIds));
   }
 
+  // Collect turns from both `ask_conversation_turns` and legacy `ask_conversations.turns` BEFORE cascading delete.
+  const userConvTurns = await loadAllUserConversationTurns(db, uid);
+  await db.delete(askConversations).where(eq(askConversations.userId, uid));
+
   await db.delete(userMemories).where(eq(userMemories.userId, uid));
   await db.delete(userProfiles).where(eq(userProfiles.userId, uid));
   await db.delete(accessLogs).where(eq(accessLogs.userId, uid));
   await db.delete(users).where(eq(users.id, uid));
+
+  if (userConvTurns.length) {
+    void Promise.allSettled(userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch(() => {});
+  }
 
   return c.json({
     success: true,

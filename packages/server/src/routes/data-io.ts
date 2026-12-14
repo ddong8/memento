@@ -5,6 +5,7 @@ import { currentUser } from "../auth/current-user";
 import { parseBool } from "../config";
 import type { AppEnv } from "../context";
 import { HttpError } from "../http";
+import * as rateLimit from "../rate-limit";
 import { cluster } from "../services/cluster";
 import { buildExport } from "../services/export";
 import { ImportPackageError, runImport } from "../services/import";
@@ -12,10 +13,16 @@ import { ImportPackageError, runImport } from "../services/import";
 export const dataIoRoutes = new Hono<AppEnv>();
 
 const MAX_UPLOAD_BYTES = Number(process.env.MEMENTO_IMPORT_MAX_UPLOAD_BYTES || 100 * 1024 * 1024);
+const DATA_IO_LIMIT_MAX = 10;
+const DATA_IO_LIMIT_WINDOW = 600;
 
 dataIoRoutes.get("/export", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
+  const redis = c.var.deps.redis();
+  const rlKey = `data_export:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, DATA_IO_LIMIT_MAX);
+  await rateLimit.hit(redis, rlKey, DATA_IO_LIMIT_WINDOW);
   let includeAccessLogs = false;
   const rawFlag = c.req.query("include_access_logs");
   if (rawFlag !== undefined) {
@@ -76,6 +83,10 @@ dataIoRoutes.get("/export", async (c) => {
 dataIoRoutes.post("/import", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
+  const redis = c.var.deps.redis();
+  const rlKey = `data_import:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, DATA_IO_LIMIT_MAX);
+  await rateLimit.hit(redis, rlKey, DATA_IO_LIMIT_WINDOW);
   const clHeader = c.req.header("content-length");
   if (clHeader && Number(clHeader) > MAX_UPLOAD_BYTES) {
     throw new HttpError(413, `upload exceeds ${Math.floor(MAX_UPLOAD_BYTES / (1024 * 1024))} MiB cap`);

@@ -44,6 +44,13 @@ export interface DocumentHit {
   similarity: number;
 }
 
+export interface ChunkHit {
+  documentId: string;
+  chunkId: string;
+  chunkIndex: number;
+  similarity: number;
+}
+
 export function chunkText(text: string, chunkChars = CHUNK_SIZE, overlapChars = CHUNK_OVERLAP): string[] {
   if (text.length <= chunkChars) return [text];
   const chunks: string[] = [];
@@ -189,18 +196,26 @@ export async function embedTexts(settings: Settings, texts: string[], timeoutSec
   return results.flat();
 }
 
+export function isEmbeddingConfigured(settings: Settings): boolean {
+  if (settings.embeddingProvider === "openai") {
+    return Boolean(settings.embeddingApiUrl);
+  }
+  return Boolean(settings.embeddingServerUrl);
+}
+
 export async function callEmbeddingServer(
   settings: Settings,
   redis: Redis | null,
   texts: string[],
   timeoutSec = 120,
 ): Promise<number[][] | null> {
+  if (!isEmbeddingConfigured(settings)) return null;
   const isSingleQuery = texts.length === 1 && texts[0]!.length <= 500;
   if (isSingleQuery) {
     const cached = await cachedQueryVector(redis, settings, texts[0]!);
     if (cached) return [cached];
   }
-  if (serverAvailable === false && Date.now() / 1000 - lastCheckTime < 60 && !process.env.VITEST) {
+  if (serverAvailable === false && Date.now() / 1000 - lastCheckTime < 120 && !process.env.VITEST) {
     return null;
   }
   try {
@@ -236,6 +251,43 @@ export function rankChunkPool(
   }
   const score = (h: DocumentHit) => h.similarity - CHUNK_COUNT_PENALTY * Math.log(Math.max(1, counts.get(h.documentId) ?? 1));
   return [...best.values()].sort((a, b) => score(b) - score(a)).slice(0, want);
+}
+
+/**
+ * Rank chunk-level semantic hits without collapsing every document to a single chunk.
+ * Applies the same long-document hub penalty as `rankChunkPool` and caps chunks per document
+ * so one massive conversation cannot monopolize the whole candidate pool.
+ */
+export function rankChunkPassages(
+  pool: { documentId: string; chunkId: string; chunkIndex: number; dist: number }[],
+  counts: Map<string, number>,
+  want: number,
+  maxPerDoc = 3,
+): ChunkHit[] {
+  const seenChunk = new Set<string>();
+  const scored: { hit: ChunkHit; score: number }[] = [];
+  for (const row of pool) {
+    if (seenChunk.has(row.chunkId)) continue;
+    seenChunk.add(row.chunkId);
+    const sim = Math.max(0.0, 1.0 - Number(row.dist));
+    const penalty = CHUNK_COUNT_PENALTY * Math.log(Math.max(1, counts.get(row.documentId) ?? 1));
+    scored.push({
+      hit: { documentId: row.documentId, chunkId: row.chunkId, chunkIndex: row.chunkIndex, similarity: sim },
+      score: sim - penalty,
+    });
+  }
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.hit.chunkIndex - b.hit.chunkIndex));
+  const perDoc = new Map<string, number>();
+  const out: ChunkHit[] = [];
+  const cap = Math.max(1, maxPerDoc);
+  for (const { hit } of scored) {
+    const used = perDoc.get(hit.documentId) ?? 0;
+    if (used >= cap) continue;
+    perDoc.set(hit.documentId, used + 1);
+    out.push(hit);
+    if (out.length >= want) break;
+  }
+  return out;
 }
 
 export async function widenHnswScan(db: Db, rows: number): Promise<void> {
@@ -309,6 +361,53 @@ export async function semanticDocumentHits(
   const docIds = [...new Set(pool.map((r) => r.documentId))];
   const counts = await chunkCounts(db, docIds);
   return rankChunkPool(pool, counts, want);
+}
+
+export async function semanticChunkHits(
+  db: Db,
+  qvec: number[],
+  want: number,
+  opts: { mids?: string[] | null; tool?: string | null; category?: string | null; days?: number | null; maxPerDoc?: number } = {},
+): Promise<ChunkHit[]> {
+  const size = poolSize(Math.max(want, 10));
+  const vecLit = toVectorLiteral(qvec);
+  const conds: SQL[] = [];
+  const needJoin = Boolean(opts.tool || opts.category || opts.days || (opts.mids !== null && opts.mids !== undefined));
+  if (opts.tool) conds.push(sql`d.tool_id = ${opts.tool}`);
+  if (opts.category) conds.push(sql`d.category = ${opts.category}`);
+  if (opts.days) {
+    const cutoff = new Date(Date.now() - opts.days * 86400_000).toISOString();
+    conds.push(sql`coalesce(d.source_modified_at, d.synced_at) >= ${cutoff}::timestamptz`);
+  }
+  if (opts.mids !== null && opts.mids !== undefined) {
+    if (!opts.mids.length) return [];
+    conds.push(sql`d.machine_id IN (${sql.join(opts.mids.map((id) => sql`${id}::uuid`), sql`, `)})`);
+  }
+  const joinSql = needJoin ? sql`JOIN documents d ON de.document_id = d.id` : sql``;
+  const whereSql = conds.length ? sql`WHERE ${sql.join(conds, sql` AND `)}` : sql``;
+
+  const pool = await db.transaction(async (tx) => {
+    await widenHnswScan(tx as unknown as Db, size);
+    const rows = (await tx.execute(sql`
+      SELECT de.document_id, de.id AS chunk_id, de.chunk_index,
+             (de.embedding <=> ${vecLit}::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))})) AS dist
+      FROM document_embeddings de
+      ${joinSql}
+      ${whereSql}
+      ORDER BY (de.embedding::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))}) <=> ${vecLit}::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))})) ASC
+      LIMIT ${size}
+    `)) as unknown as { document_id: string; chunk_id: string; chunk_index: number; dist: number }[];
+    return rows.map((r) => ({
+      documentId: String(r.document_id),
+      chunkId: String(r.chunk_id),
+      chunkIndex: Number(r.chunk_index ?? 0),
+      dist: Number(r.dist),
+    }));
+  });
+  if (!pool.length) return [];
+  const docIds = [...new Set(pool.map((r) => r.documentId))];
+  const counts = await chunkCounts(db, docIds);
+  return rankChunkPassages(pool, counts, want, opts.maxPerDoc ?? 3);
 }
 
 async function documentTextForEmbed(db: Db, docId: string, category: string): Promise<string> {
@@ -400,8 +499,12 @@ export async function embedDocument(
 }
 
 export async function embedPendingDocuments(db: Db, settings: Settings, budgetSeconds = 50): Promise<Record<string, unknown>> {
-  const deadline = performance.now() + budgetSeconds * 1000;
   const stats: Record<string, unknown> = { embedded: 0, skipped: 0, partial: 0, failed: 0, chunks: 0 };
+  if (!isEmbeddingConfigured(settings)) return { ...stats, unconfigured: true };
+  if (serverAvailable === false && Date.now() / 1000 - lastCheckTime < 120 && !process.env.VITEST) {
+    return { ...stats, cooldown: true };
+  }
+  const deadline = performance.now() + budgetSeconds * 1000;
   const lock = await cluster.mutex("embedding:sweep-pending", Math.max(60, budgetSeconds + 15));
   if (!lock) return { ...stats, busy: true };
   try {
@@ -463,6 +566,8 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
           const m = /HTTP (\d{3})/.exec(msg);
           const status = m ? Number(m[1]) : 0;
           if (!(status >= 400 && status < 500)) {
+            lastCheckTime = Date.now() / 1000;
+            serverAvailable = false;
             return { ...stats, provider_error: msg.slice(0, 200) };
           }
         }

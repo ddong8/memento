@@ -852,12 +852,11 @@ export async function prepareAgentAttachments(
   };
 }
 
-/** Resolve `/tmp/memento_attachments/<conv>/<diskName>` back to the stored file bytes & MIME for workbench preview. */
-export async function loadChatAttachment(
+async function resolveChatAttachmentRef(
   settings: Settings,
   userId: string,
   path: string,
-): Promise<{ data: Buffer; contentType: string; name: string; storageKey: string } | null> {
+): Promise<{ key: string; mime?: string; name: string } | null> {
   const refKey = chatAttachmentRefKey(userId, path);
   if (!refKey) return null;
   const [refBuf] = await getBytes(settings, refKey);
@@ -878,10 +877,39 @@ export async function loadChatAttachment(
   const safeUid = String(userId || "").replace(/[^A-Za-z0-9_-]/g, "");
   const parts = normalizedKey.split("/");
   if (parts.length >= 4 && parts[1] === "u" && safeUid && parts[2] !== safeUid) return null;
-  const [data, ctype] = await getBytes(settings, normalizedKey);
+  return {
+    key: normalizedKey,
+    mime: ref.mime,
+    name: sanitizeDisplayName(ref.name || path.split("/").pop()),
+  };
+}
+
+/** Resolve `/tmp/memento_attachments/<conv>/<diskName>` metadata (0 file bytes read) for locate/HEAD/range streaming. */
+export async function headChatAttachment(
+  settings: Settings,
+  userId: string,
+  rawCleanPath: string,
+): Promise<{ key: string; size: number; contentType: string; name: string } | null> {
+  const ref = await resolveChatAttachmentRef(settings, userId, rawCleanPath);
+  if (!ref) return null;
+  const [size, ctype] = await headFileObject(settings, ref.key);
+  if (size === null || size <= 0) return null;
+  const contentType = ref.mime || ctype || guessMimeFromExt(ref.key, "application/octet-stream");
+  return { key: ref.key, size, contentType, name: ref.name };
+}
+
+/** Resolve `/tmp/memento_attachments/<conv>/<diskName>` back to the stored file bytes & MIME for workbench preview. */
+export async function loadChatAttachment(
+  settings: Settings,
+  userId: string,
+  path: string,
+): Promise<{ data: Buffer; contentType: string; name: string; storageKey: string } | null> {
+  const ref = await resolveChatAttachmentRef(settings, userId, path);
+  if (!ref) return null;
+  const [data, ctype] = await getBytes(settings, ref.key);
   if (!data || !data.length) return null;
-  const resolvedType = ref.mime || ctype || guessMimeFromExt(normalizedKey, "application/octet-stream");
-  return { data, contentType: resolvedType, name: sanitizeDisplayName(ref.name || path.split("/").pop()), storageKey: normalizedKey };
+  const resolvedType = ref.mime || ctype || guessMimeFromExt(ref.key, "application/octet-stream");
+  return { data, contentType: resolvedType, name: ref.name, storageKey: ref.key };
 }
 
 // ---------------------------------------------------------------------------

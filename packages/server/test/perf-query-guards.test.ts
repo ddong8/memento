@@ -115,8 +115,9 @@ describe.skipIf(!TEST_DB)("DB query efficiency guards: deferred turns, LATERAL s
       yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
     });
     const loadSpy = vi.spyOn(askStore, "loadConversationTurns");
+    const tailSpy = vi.spyOn(askStore, "tailTurns");
 
-    // 1) Normal same-agent continuation (claude -> claude): ZERO full turns reads
+    // 1) Normal same-agent continuation (claude -> claude): ZERO full turns or tail reads
     const r1 = await ctx.app.request(
       "/api/ask",
       json(
@@ -132,10 +133,11 @@ describe.skipIf(!TEST_DB)("DB query efficiency guards: deferred turns, LATERAL s
     expect(r1.status).toBe(200);
     await r1.text();
     expect(loadSpy).not.toHaveBeenCalled();
+    expect(tailSpy).not.toHaveBeenCalled();
     expect(capturedOpts.at(-1)?.portableContext).toBeNull();
     expect(capturedOpts.at(-1)?.sessionId).toBe("sess-keep");
 
-    // 2) Switching provider (claude -> codex): loads turns lazily once and passes portableContext
+    // 2) Switching provider (claude -> codex): loads bounded tail turns lazily once and passes portableContext
     const r2 = await ctx.app.request(
       "/api/ask",
       json(
@@ -150,7 +152,8 @@ describe.skipIf(!TEST_DB)("DB query efficiency guards: deferred turns, LATERAL s
     );
     expect(r2.status).toBe(200);
     await r2.text();
-    expect(loadSpy).toHaveBeenCalledTimes(1);
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(tailSpy).toHaveBeenCalledTimes(1);
     expect(String(capturedOpts.at(-1)?.portableContext ?? "")).toContain("帮我查一下部署状态");
     expect(capturedOpts.at(-1)?.sessionId).toBeNull();
   });

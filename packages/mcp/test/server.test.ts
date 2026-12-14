@@ -227,6 +227,43 @@ describe("memento MCP", () => {
     expect(calls).toContain("GET /api/search?q=gitops&limit=3");
   });
 
+  it("displays happened_at instead of synced_at and passes max_tokens in memory_search", async () => {
+    const calls: string[] = [];
+    const longPassage = `${"整段原文内容 ".repeat(90)}核心结论保留完整`;
+    const client = await connect(
+      new RemoteClient(
+        "http://m",
+        "ct-1",
+        undefined,
+        fakeFetch(
+          {
+            "GET /api/memory/semantic": () => ({
+              body: {
+                results: [
+                  {
+                    id: "d2",
+                    title: "长对话记录",
+                    tool_id: "claude_code",
+                    relative_path: "p/conv.jsonl",
+                    synced_at: "2026-12-14T08:00:00Z",
+                    happened_at: "2026-08-10T09:15:00Z",
+                    snippet: longPassage,
+                  },
+                ],
+              },
+            }),
+          },
+          calls,
+        ),
+      ),
+    );
+    const out = textOf(await client.callTool({ name: "memory_search", arguments: { query: "核心结论", limit: 4, max_tokens: 3000 } }));
+    expect(out).toContain("**Date**: 2026-08-10");
+    expect(out).not.toContain("2026-12-14");
+    expect(out).toContain("核心结论保留完整");
+    expect(calls).toContain("GET /api/memory/semantic?q=%E6%A0%B8%E5%BF%83%E7%BB%93%E8%AE%BA&limit=4&max_tokens=3000");
+  });
+
   it("closes a todo by its id prefix", async () => {
     let put: unknown;
     const client = await connect(

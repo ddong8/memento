@@ -1,7 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 
+import { clearCollectorConfigCache, readCollectorConfig } from "../src/cli.js";
 import { RemoteClient } from "../src/remote.js";
 import { createServer } from "../src/server.js";
 
@@ -119,5 +123,63 @@ describe("RemoteClient authentication & fallback behavior", () => {
     expect(JSON.stringify(added)).toContain("修复分享链接权限");
     const listed = await client.callTool({ name: "todo_list", arguments: {} });
     expect(JSON.stringify(listed)).toContain("修复分享链接权限");
+  });
+
+  it("invokes configLoader only once per normal request (no double refresh) and re-checks on 401 retry", async () => {
+    let loaderCalls = 0;
+    let apiCalls = 0;
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/auth/token-exchange") {
+        return Response.json({ access_token: "j.w.t" });
+      }
+      apiCalls++;
+      if (url.pathname === "/api/fail-once" && apiCalls === 2) {
+        return new Response("expired", { status: 401 });
+      }
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+
+    const remote = new RemoteClient("https://mem.example", "ct-1", undefined, fakeFetch, {
+      configLoader: async () => {
+        loaderCalls++;
+        return { serverUrl: "https://mem.example", token: "ct-1" };
+      },
+    });
+
+    // Normal request (even with cold JWT exchange): configLoader is called exactly once
+    expect(await remote.get("/api/ping")).toEqual({ ok: true });
+    expect(loaderCalls).toBe(1);
+
+    // 401 retry: once at request entry + once on 401 retry = +2 total
+    expect(await remote.get("/api/fail-once")).toEqual({ ok: true });
+    expect(loaderCalls).toBe(3);
+  });
+
+  it("caches unchanged collector.json by (mtimeMs, size) and reloads immediately when the file changes", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-stat-cache-"));
+    try {
+      clearCollectorConfigCache();
+      const mementoDir = join(home, ".memento");
+      mkdirSync(mementoDir, { recursive: true });
+      const cfgPath = join(mementoDir, "collector.json");
+      writeFileSync(cfgPath, JSON.stringify({ server_url: "https://a.example", token: "tok-a" }), "utf8");
+      // Backdate mtime past the 50ms racy-stat guard so stat cache is eligible
+      const past = new Date(Date.now() - 10_000);
+      utimesSync(cfgPath, past, past);
+
+      expect(await readCollectorConfig({ HOME: home }, "darwin")).toEqual({ server: "https://a.example", token: "tok-a" });
+      // Overwriting with identical size + restored past mtime proves cache hit without disk re-read
+      writeFileSync(cfgPath, JSON.stringify({ server_url: "https://z.example", token: "tok-z" }), "utf8");
+      utimesSync(cfgPath, past, past);
+      expect(await readCollectorConfig({ HOME: home }, "darwin")).toEqual({ server: "https://a.example", token: "tok-a" });
+
+      // Modifying the file changes mtimeMs/size -> immediately returns updated values
+      writeFileSync(cfgPath, JSON.stringify({ server_url: "https://b.example", token: "tok-b-updated" }), "utf8");
+      expect(await readCollectorConfig({ HOME: home }, "darwin")).toEqual({ server: "https://b.example", token: "tok-b-updated" });
+    } finally {
+      clearCollectorConfigCache();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

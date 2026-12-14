@@ -45,7 +45,7 @@ type AuthUserRow = {
   updatedAt: string;
 };
 
-function hydrateAuthUser(row: AuthUserRow): UserRow {
+export function hydrateAuthUser(row: AuthUserRow): UserRow {
   return {
     ...row,
     avatarUrl: null,

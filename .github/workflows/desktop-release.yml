@@ -167,7 +167,10 @@ jobs:
           if (process.platform === "darwin") {
             const macDir = readdirSync("apps/desktop/release").find((d) => d.startsWith("mac"));
             if (!macDir) throw new Error("mac* unpacked directory not found");
-            checkTree(join("apps/desktop/release", macDir, "Memento.app/Contents/Resources/embedded"), "mac-unpacked");
+            const appRes = join("apps/desktop/release", macDir, "Memento.app/Contents/Resources");
+            checkTree(join(appRes, "embedded"), "mac-unpacked");
+            if (!existsSync(join(appRes, "Assets.car"))) throw new Error("mac-unpacked: missing Assets.car (macOS 26 Liquid Glass icon)");
+            if (!existsSync(join(appRes, "icon.icns"))) throw new Error("mac-unpacked: missing fallback icon.icns");
 
             const zipName = readdirSync("apps/desktop/release").find((f) => f.endsWith(".zip") && !f.endsWith(".blockmap"));
             if (!zipName) throw new Error("mac .zip artifact not found");

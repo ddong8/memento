@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createAccessToken } from "../src/auth/jwt";
 import { askConversations, deviceTasks } from "../src/db/pulled/schema";
-import { appendConversationTurns, recordStoppedOrphans, recoverOrphanedTasksForConv } from "../src/services/ask-store";
+import { appendConversationTurns, loadConversationTurns, recordStoppedOrphans, recoverOrphanedTasksForConv } from "../src/services/ask-store";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
 // Ported from server/tests/test_conversation_page_recovery.py: opening a long conversation one page at a time never
@@ -49,7 +49,8 @@ describe.skipIf(!TEST_DB)("opening a long conversation a page at a time (against
   });
   const stored = async () => {
     const [c] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
-    return { turns: c!.turns as { content: string; toolCalls?: { status?: string; result: Record<string, unknown> }[] }[], count: c!.messageCount, config: c!.config as Record<string, unknown> };
+    const turns = await loadConversationTurns(ctx.db, convId, c!.turnsStorage);
+    return { turns: turns as { content: string; toolCalls?: { status?: string; result: Record<string, unknown> }[] }[], count: c!.messageCount, config: c!.config as Record<string, unknown> };
   };
   const open = async (q: string) => (await (await ctx.app.request(`/api/ask/conversations/${convId}?${q}`, { headers: auth })).json()) as { total_turns: number; offset: number; has_more: boolean; turns: { content: string; index?: number }[] };
 

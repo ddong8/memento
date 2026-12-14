@@ -129,13 +129,27 @@ CREATE TABLE public.ask_conversations (
     id uuid NOT NULL,
     user_id uuid,
     title character varying(500) NOT NULL,
-    turns jsonb NOT NULL,
+    turns jsonb DEFAULT '[]'::jsonb NOT NULL,
+    turns_storage character varying(16) DEFAULT 'jsonb'::character varying NOT NULL,
     message_count integer DEFAULT 0 NOT NULL,
     device_id character varying(255),
     cwd character varying(500),
     config jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: ask_conversation_turns; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ask_conversation_turns (
+    conversation_id uuid NOT NULL,
+    turn_index integer NOT NULL,
+    role character varying(32) DEFAULT ''::character varying NOT NULL,
+    payload jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -1115,6 +1129,14 @@ ALTER TABLE ONLY public.ask_conversations
 
 
 --
+-- Name: ask_conversation_turns ask_conversation_turns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ask_conversation_turns
+    ADD CONSTRAINT ask_conversation_turns_pkey PRIMARY KEY (conversation_id, turn_index);
+
+
+--
 -- Name: conversation_messages conversation_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1586,6 +1608,13 @@ CREATE INDEX idx_ask_conv_user_updated ON public.ask_conversations USING btree (
 
 
 --
+-- Name: idx_ask_conv_turns_storage_legacy; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_ask_conv_turns_storage_legacy ON public.ask_conversations USING btree (updated_at DESC) WHERE ((turns_storage)::text <> 'table'::text);
+
+
+--
 -- Name: idx_conv_msg_chat_ts; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2036,6 +2065,14 @@ ALTER TABLE ONLY public.agent_plans
 
 ALTER TABLE ONLY public.ask_conversations
     ADD CONSTRAINT ask_conversations_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ask_conversation_turns ask_conversation_turns_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ask_conversation_turns
+    ADD CONSTRAINT ask_conversation_turns_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.ask_conversations(id) ON DELETE CASCADE;
 
 
 --

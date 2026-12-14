@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
-import type { UserRow } from "../auth/current-user";
+import { AUTH_USER_COLUMNS, hydrateAuthUser, type UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
 import { deviceTasks, users } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
@@ -14,7 +14,7 @@ import { peekFollowups, popFollowups } from "./ask-followups";
 import { recordStoppedOrphans } from "./ask-store";
 import { cluster, OWN_TTL, PREFIX } from "./cluster";
 import { DETACH_DEVICE_TASK } from "./detach";
-import { notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
+import { normalizeLiveActivityEngine, notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
 import { publishEvent } from "./sse";
 import { signMediaUrl } from "./storage";
 import { signTurnAttachments, type ChatAttachment } from "./chat-attachments";
@@ -183,6 +183,7 @@ export class AskRun {
   private lastIndexRefreshMs = 0;
   private frameBase = 0;
   private stallTimer: ReturnType<typeof setInterval> | null = null;
+  private islandStartTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly deps: Deps,
@@ -248,6 +249,10 @@ export class AskRun {
 
   get currentToolName(): string | null {
     return this.lastToolName;
+  }
+
+  private liveActivityEngine(): string {
+    return normalizeLiveActivityEngine(this.executionMode, this.model);
   }
 
   summary(): RunSummary {
@@ -371,7 +376,8 @@ export class AskRun {
           toolName: this.lastToolName,
           elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
           title: this.title || this.question.slice(0, 40),
-          engine: this.executionMode || "AI",
+          engine: this.liveActivityEngine(),
+          model: this.model,
           deviceName: this.deviceName || "云端",
           startedAtEpoch: this.startedAt,
         });
@@ -395,7 +401,8 @@ export class AskRun {
             toolName: this.lastToolName || null,
             elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
             title: this.title || this.question.slice(0, 40),
-            engine: this.executionMode || "AI",
+            engine: this.liveActivityEngine(),
+            model: this.model,
             deviceName: this.deviceName || "云端",
             startedAtEpoch: this.startedAt,
           });
@@ -418,7 +425,8 @@ export class AskRun {
           toolName: this.lastToolName || null,
           elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
           title: this.title || this.question.slice(0, 40),
-          engine: this.executionMode || "AI",
+          engine: this.liveActivityEngine(),
+          model: this.model,
           deviceName: this.deviceName || "云端",
           startedAtEpoch: this.startedAt,
         });
@@ -529,16 +537,26 @@ export class AskRun {
   start(factory: RunStreamFactory, user: UserRow): void {
     this.mirrorMeta();
     publishRun(this);
-    void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "start", {
-      status: "running",
-      currentStep: this.question.slice(0, 60) || "开始执行任务",
-      stepCount: 1,
-      elapsedSeconds: 0,
-      title: this.title || this.question.slice(0, 40),
-      engine: this.executionMode || "AI",
-      deviceName: this.deviceName || "云端",
-      startedAtEpoch: this.startedAt,
-    });
+    // Defer APNs push-to-start by 1.8s so foreground iOS sessions finish local Activity.request()
+    // and register their per-activity push token (~1.1s) first, preventing duplicate Live Activities
+    // while still launching remote/background Live Activities automatically.
+    this.islandStartTimer = setTimeout(() => {
+      this.islandStartTimer = null;
+      if (this.finalized || this.done) return;
+      void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "start", {
+        status: this.stepType === "init" ? "running" : this.stepType,
+        currentStep: this.currentStep || "正在启动任务...",
+        stepCount: this.stepCount,
+        toolName: this.lastToolName,
+        elapsedSeconds: Math.max(0, Math.round(nowSec() - this.startedAt)),
+        title: this.title || this.question.slice(0, 40),
+        engine: this.liveActivityEngine(),
+        model: this.model,
+        deviceName: this.deviceName || "云端",
+        startedAtEpoch: this.startedAt,
+      });
+    }, 1800);
+    this.islandStartTimer.unref?.();
 
     this.stallTimer = setInterval(() => this.checkStall(), Math.min(60_000, Math.max(50, STALL_SECONDS * 250)));
     this.stallTimer.unref?.();
@@ -580,6 +598,8 @@ export class AskRun {
   private finalize(): void {
     if (this.finalized) return;
     this.finalized = true;
+    if (this.islandStartTimer) clearTimeout(this.islandStartTimer);
+    this.islandStartTimer = null;
     if (this.stallTimer) clearInterval(this.stallTimer);
     this.stallTimer = null;
     this.finishedAt = nowSec();
@@ -600,7 +620,8 @@ export class AskRun {
         toolName: this.lastToolName,
         elapsedSeconds: Math.max(0, Math.round(this.finishedAt - this.startedAt)),
         title: this.title || this.question.slice(0, 40),
-        engine: this.executionMode || "AI",
+        engine: this.liveActivityEngine(),
+        model: this.model,
         deviceName: this.deviceName || "云端",
         startedAtEpoch: this.startedAt,
       });
@@ -761,6 +782,25 @@ export class RemoteRun {
     const out = { ...this.summaryData };
     out.elapsed_seconds = Math.round(((out.finished_at ?? nowSec()) - this.startedAt) * 10) / 10;
     return out;
+  }
+
+  async waitDone(timeoutMs = 5000): Promise<void> {
+    if (this.done) return;
+    const deadline = Date.now() + timeoutMs;
+    const r = cluster.redis;
+    if (!r) return;
+    while (Date.now() < deadline) {
+      const raw = await r.hget(K_META + this.runId, "summary").catch(() => null);
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as RunSummary;
+        Object.assign(this.summaryData, parsed);
+        if (parsed.done) return;
+      } catch {
+        return;
+      }
+      await new Promise((res) => setTimeout(res, 100));
+    }
   }
 
   async *stream(fromIndex = 0, signal?: AbortSignal): AsyncGenerator<string, void, void> {
@@ -962,6 +1002,40 @@ export class AskRunRegistry {
     }
   }
 
+  start(
+    deps: Deps,
+    convId: string,
+    user: UserRow,
+    question: string,
+    factory: RunStreamFactory,
+    opts: {
+      requestId: string | null | undefined;
+      executionMode?: string | null;
+      model?: string | null;
+      deviceName?: string | null;
+      title?: string | null;
+      images?: string[];
+      attachments?: ChatAttachment[];
+      resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
+    },
+  ): Promise<AskRun | RemoteRun>;
+  start(
+    deps: Deps,
+    convId: string,
+    user: UserRow,
+    question: string,
+    factory: RunStreamFactory,
+    opts?: {
+      requestId?: undefined;
+      executionMode?: string | null;
+      model?: string | null;
+      deviceName?: string | null;
+      title?: string | null;
+      images?: string[];
+      attachments?: ChatAttachment[];
+      resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
+    },
+  ): Promise<AskRun>;
   async start(
     deps: Deps,
     convId: string,
@@ -978,11 +1052,25 @@ export class AskRunRegistry {
       attachments?: ChatAttachment[];
       resume?: { kind: string; kwargs: Record<string, unknown>; checkpoint?: Record<string, unknown> } | null;
     } = {},
-  ): Promise<AskRun> {
+  ): Promise<AskRun | RemoteRun> {
     this.bindDeps(deps);
     if (opts.requestId) {
       const existingReq = this.byReq.get(opts.requestId);
       if (existingReq && existingReq.userId === user.id) return existingReq;
+      const r = cluster.redis;
+      if (r) {
+        try {
+          const remoteRunId = await r.get(`${K_REQ}${user.id}:${opts.requestId}`);
+          if (remoteRunId) {
+            const localById = this.byId.get(remoteRunId);
+            if (localById && localById.userId === user.id) return localById;
+            const remote = await this.readRemoteMeta(remoteRunId);
+            if (remote && remote.userId === user.id) return remote;
+          }
+        } catch {
+          /* ignore redis lookup failure and fall through */
+        }
+      }
     }
     const existing = this.byConv.get(convId);
     if (existing && !existing.done) throw new RunConflict();
@@ -1347,8 +1435,9 @@ export class AskRunRegistry {
       };
       const resumer = this.resumers[h.kind];
       if (!resumer) return false;
-      const [user] = await this.depsRef.db.select().from(users).where(eq(users.id, h.user_id)).limit(1);
-      if (!user) return false;
+      const [userRow] = await this.depsRef.db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, h.user_id)).limit(1);
+      if (!userRow) return false;
+      const user = hydrateAuthUser(userRow);
 
       // Determine the current Redis stream top sequence & fallback summary so post-handover XADD IDs strictly follow
       // pre-handover frames and preserve elapsed time/progress even when adopting from an older replica build.

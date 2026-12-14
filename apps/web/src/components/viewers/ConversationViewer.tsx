@@ -103,7 +103,7 @@ function ConversationViewerContent({
   }, [messages]);
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] sm:h-[calc(100vh-10rem)] md:h-[calc(100vh-12rem)] min-w-0 overflow-hidden">
+    <div className="flex h-[calc(100dvh-8rem)] sm:h-[calc(100dvh-10rem)] md:h-[calc(100dvh-12rem)] min-w-0 overflow-hidden">
       <div
         ref={containerRef}
         onScroll={handleScroll}
@@ -169,7 +169,7 @@ function ConversationViewerContent({
       </div>
 
       {/* 右侧媒体独立视窗（桌面端并列第三栏，平板/手机滑出抽屉） */}
-      <MediaInspectorPanel />
+      {(inspector?.isOpen || (inspector?.mediaList.length ?? 0) > 0) && <MediaInspectorPanel />}
     </div>
   );
 }

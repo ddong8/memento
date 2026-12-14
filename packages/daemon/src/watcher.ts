@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, watch, type FSWatcher } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, watch, type Dirent, type FSWatcher } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 
@@ -493,35 +493,8 @@ export function sessionMetadata(
       cwd = dirname(cwd);
       project = "WorkBuddy";
     }
-    let explicitCustomTitle: string | undefined;
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i]!;
-      if (!explicitCustomTitle && line.includes('"customTitle"')) {
-        const m = /"customTitle"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(line);
-        if (m?.[1]) {
-          let ct = m[1];
-          try {
-            ct = String(JSON.parse(`"${ct}"`));
-          } catch {
-            // keep raw match
-          }
-          ct = ct.trim();
-          if (ct && !ct.startsWith("Memento: ")) {
-            explicitCustomTitle = ct.slice(0, 60);
-            break;
-          }
-        }
-      }
-      if (!title && line.includes('"aiTitle"')) {
-        const t = /"aiTitle"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
-        if (t) title = t;
-      }
-      if (!title && line.includes('"summary"')) {
-        const s = /"summary"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
-        if (s) title = s;
-      }
-    }
-    if (explicitCustomTitle) title = explicitCustomTitle;
+    const extractedTitle = extractSliceTitle(lines);
+    if (extractedTitle) title = extractedTitle;
     if (!title && toolId === "workbuddy") {
       for (const line of lines) {
         if (!line.includes("<user_query>")) continue;
@@ -769,6 +742,8 @@ export class FileWatcher {
   private readonly watchers: FSWatcher[] = [];
   private readonly sqliteTargets = new Map<string, "opencode" | "kiro">();
   private readonly sqliteSynced = new Map<string, string>();
+  /** Last observed `(mtimeMs, size)` signature of `<db>` + `<db>-wal` so unchanged DBs skip full SQLite scans. */
+  private readonly sqliteDbSignatures = new Map<string, string>();
   private readonly sqliteDebounce = new Map<string, NodeJS.Timeout>();
   private readonly nativeTitleDirs = new Set<string>();
   private readonly nativeTitles = new Map<string, string>();
@@ -776,8 +751,10 @@ export class FileWatcher {
   private nativeTitleTimer: NodeJS.Timeout | undefined;
   private lastNativeTitleSig = "";
   private nativeTitlesFlushing: Promise<void> = Promise.resolve();
-  /** Last observed (mtimeMs, size) per scanned file so periodic rescans skip unchanged files without re-queuing. */
+  /** Last observed (mtimeMs, size) per scanned watched file so periodic rescans skip unchanged files without re-queuing. */
   private readonly scannedStats = new Map<string, { mtimeMs: number; size: number }>();
+  /** Per-target-dir set of watched files from the last scan, used to prune deleted/unwatched keys from `scannedStats`. */
+  private readonly scannedByDir = new Map<string, Set<string>>();
   private rescan: NodeJS.Timeout | undefined;
   private saveOffsetsTimer: NodeJS.Timeout | undefined;
   private offsetsDirty = false;
@@ -830,7 +807,7 @@ export class FileWatcher {
     this.ensureSqliteAcpWatchers();
     this.ensureNativeTitleWatchers();
     void this.syncNativeTitles().catch(() => {});
-    void healAllAntigravitySessions().catch(() => {});
+    void healAllAntigravitySessions(this.home).catch(() => {});
     // Catch anything missed while offline or during a watcher hiccup, plus newly created tool dirs.
     this.rescan = setInterval(() => {
       for (const [dir, toolId] of watchTargets(tools, this.config.extraWatchDirs, this.home)) {
@@ -848,7 +825,7 @@ export class FileWatcher {
       if (!this.nativeTitlesInitialized || titleSig !== this.lastNativeTitleSig) {
         void this.syncNativeTitles().catch(() => {});
       }
-      void healAllAntigravitySessions().catch(() => {});
+      void healAllAntigravitySessions(this.home).catch(() => {});
     }, RESCAN_MS);
     this.rescan.unref?.();
   }
@@ -858,6 +835,9 @@ export class FileWatcher {
     this.offsets.clear();
     this.mtimes.clear();
     this.scannedStats.clear();
+    this.scannedByDir.clear();
+    this.sqliteDbSignatures.clear();
+    this.sqliteSynced.clear();
     this.mtimesDirty = true;
     this.offsetsDirty = true;
     this.failures.clear();
@@ -1013,7 +993,8 @@ export class FileWatcher {
           clearTimeout(this.sqliteDebounce.get(dbPath));
           const timer = setTimeout(() => {
             this.sqliteDebounce.delete(dbPath);
-            void this.syncSqliteAcp(toolId, dbPath);
+            this.sqliteDbSignatures.delete(dbPath);
+            void this.syncSqliteAcp(toolId, dbPath, { force: true });
           }, DEBOUNCE_MS);
           timer.unref?.();
           this.sqliteDebounce.set(dbPath, timer);
@@ -1028,11 +1009,30 @@ export class FileWatcher {
     }
   }
 
+  /** Lightweight `(mtimeMs, size)` signature of a SQLite database and its `-wal` journal. */
+  private sqliteFileSignature(dbPath: string): string {
+    const parts: string[] = [];
+    for (const p of [dbPath, `${dbPath}-wal`]) {
+      try {
+        const st = statSync(p);
+        parts.push(`${p}:${st.mtimeMs}:${st.size}`);
+      } catch {
+        // missing
+      }
+    }
+    return parts.join("|");
+  }
+
   /** Reads changed sessions from a SQLite-backed ACP store (OpenCode / Kiro) and uploads normalized JSONL. */
-  async syncSqliteAcp(toolId: "opencode" | "kiro", dbPath: string): Promise<number> {
+  async syncSqliteAcp(toolId: "opencode" | "kiro", dbPath: string, opts?: { force?: boolean }): Promise<number> {
     if (this.disposed || !existsSync(dbPath)) return 0;
+    const sig = this.sqliteFileSignature(dbPath);
+    if (!opts?.force && sig && this.sqliteDbSignatures.get(dbPath) === sig) {
+      return 0;
+    }
     const sessions = toolId === "opencode" ? readOpenCodeSessions(dbPath) : readKiroSessions(dbPath);
     let uploaded = 0;
+    let failed = 0;
     for (const s of sessions) {
       if (this.disposed) break;
       const hash = contentHash(s.content);
@@ -1064,8 +1064,14 @@ export class FileWatcher {
         this.uploaded(`${dbPath}#${s.sessionId}`, s.content.length);
         uploaded++;
       } else {
+        failed++;
         this.failed(`${dbPath}#${s.sessionId}`, result, false);
       }
+    }
+    if (!this.disposed && failed === 0 && sig) {
+      this.sqliteDbSignatures.set(dbPath, sig);
+    } else if (failed > 0) {
+      this.sqliteDbSignatures.delete(dbPath);
     }
     return uploaded;
   }
@@ -1119,32 +1125,14 @@ export class FileWatcher {
 
   /** Lightweight mtime/size fingerprint of native title stores so idle rescans skip redundant SQLite scans. */
   private nativeTitleStoreSignature(): string {
-    const candidates = [
-      join(this.home, ".codex", "session_index.jsonl"),
-      join(this.home, ".workbuddy", "workbuddy.db"),
-      join(this.home, ".workbuddy", "workbuddy.db-wal"),
-      join(this.home, ".gemini", "antigravity", "conversation_summaries.db"),
-      join(this.home, ".gemini", "antigravity", "conversation_summaries.db-wal"),
-      join(this.home, ".gemini", "antigravity-cli", "conversation_summaries.db"),
-      join(this.home, ".gemini", "antigravity-cli", "conversation_summaries.db-wal"),
-    ];
-    const parts: string[] = [];
-    for (const p of candidates) {
-      try {
-        const st = statSync(p);
-        parts.push(`${p}:${st.mtimeMs}:${st.size}`);
-      } catch {
-        // missing
-      }
-    }
-    return parts.join("|");
+    return nativeTitleStoreSignature(this.home);
   }
 
   /** Diffs Codex / WorkBuddy / Antigravity native session titles against the persisted baseline and pushes changes. */
   async syncNativeTitles(opts?: { initialPush?: boolean }): Promise<number> {
     if (this.disposed) return 0;
     this.lastNativeTitleSig = this.nativeTitleStoreSignature();
-    const all = readAllNativeTitles(this.home);
+    const all = readAllNativeTitles(this.home, { force: true });
     if (!this.nativeTitlesInitialized) {
       this.nativeTitlesInitialized = true;
       let loaded = false;
@@ -1214,24 +1202,24 @@ export class FileWatcher {
 
   private async scan(dir: string, toolId: string): Promise<void> {
     try {
-      const entries = await readdir(dir, { recursive: true, withFileTypes: true });
-      for (const e of entries) {
+      const files = await walkWatchedFiles(dir, toolId, this.home, () => this.disposed);
+      const seen = new Set<string>();
+      for (const full of files) {
         if (this.disposed) return;
-        if (!e.isFile()) continue;
-        const full = join(e.parentPath, e.name);
         let st: Awaited<ReturnType<typeof stat>>;
         try {
           st = await stat(full);
         } catch {
           continue;
         }
+        seen.add(full);
         const prev = this.scannedStats.get(full);
         const unchanged = prev !== undefined && prev.mtimeMs === st.mtimeMs && prev.size === st.size;
         if (unchanged && !this.failures.has(full)) {
           if (isJsonl(full) && this.offsets.get(full) === st.size) continue;
           if (!isJsonl(full) && this.mtimes.get(full) === st.mtimeMs) continue;
         }
-        // Skip unchanged already-synced files on first scan after restart too before running heavier filters
+        // Skip unchanged already-synced files on first scan after restart too
         if (!this.failures.has(full)) {
           if (isJsonl(full) && this.offsets.get(full) === st.size) {
             this.scannedStats.set(full, { mtimeMs: st.mtimeMs, size: st.size });
@@ -1242,14 +1230,17 @@ export class FileWatcher {
             continue;
           }
         }
-        if (isWatchedFile(full, toolId, this.home)) {
-          this.scannedStats.set(full, { mtimeMs: st.mtimeMs, size: st.size });
-          this.enqueue(full, toolId);
-        } else if (unchanged) {
-          continue;
-        } else {
-          this.scannedStats.set(full, { mtimeMs: st.mtimeMs, size: st.size });
+        this.scannedStats.set(full, { mtimeMs: st.mtimeMs, size: st.size });
+        this.enqueue(full, toolId);
+      }
+      if (!this.disposed) {
+        const prevSet = this.scannedByDir.get(dir);
+        if (prevSet) {
+          for (const oldFile of prevSet) {
+            if (!seen.has(oldFile)) this.scannedStats.delete(oldFile);
+          }
         }
+        this.scannedByDir.set(dir, seen);
       }
     } catch (e) {
       this.log(`Scan note on ${dir}: ${e instanceof Error ? e.message : e}`);
@@ -1259,11 +1250,8 @@ export class FileWatcher {
   /** The session logs under a tool's directory. */
   private async listLogs(dir: string, toolId: string): Promise<string[]> {
     try {
-      const entries = await readdir(dir, { recursive: true, withFileTypes: true });
-      return entries
-        .filter((e) => e.isFile())
-        .map((e) => join(e.parentPath, e.name))
-        .filter((f) => isJsonl(f) && isWatchedFile(f, toolId, this.home));
+      const files = await walkWatchedFiles(dir, toolId, this.home, () => this.disposed);
+      return files.filter((f) => isJsonl(f));
     } catch {
       return [];
     }
@@ -1670,31 +1658,131 @@ export class FileWatcher {
   }
 }
 
-/** Fast in-memory check for updated custom/ai/summary titles inside a subsequent JSONL slice. */
-function extractSliceTitle(lines: string[]): string | undefined {
+const IGNORED_SCAN_DIRS = new Set([".git", "node_modules", "build", ".dart_tool", "__pycache__"]);
+
+/**
+ * Recursively collects watched files under `rootDir`, pruning ignored directories (`.git`, `node_modules`,
+ * `.system_generated/steps`, `.system_generated/tasks`, etc.) and applying `isWatchedFile` BEFORE any `stat()`.
+ */
+async function walkWatchedFiles(
+  rootDir: string,
+  toolId: string,
+  home: string,
+  isDisposed: () => boolean,
+): Promise<string[]> {
+  const out: string[] = [];
+  const isManagedWorkbuddyRoot = toolId === "workbuddy" && rootDir.replace(/\\/g, "/").includes("/.memento/workbuddy-cli/projects");
+  const rootEntries = await readdir(rootDir, { withFileTypes: true });
+  const stack: Array<{ dir: string; entries: Dirent[] }> = [{ dir: rootDir, entries: rootEntries }];
+  while (stack.length) {
+    if (isDisposed()) return out;
+    const { dir: cur, entries } = stack.pop()!;
+    const curNorm = cur.replace(/\\/g, "/");
+    const inSysGen = curNorm.endsWith("/.system_generated") || curNorm.includes("/.system_generated/");
+    for (const e of entries) {
+      if (isDisposed()) return out;
+      const name = e.name;
+      const full = join(cur, name);
+      if (e.isDirectory()) {
+        if (IGNORED_SCAN_DIRS.has(name)) continue;
+        if (name === ".memento" && !isManagedWorkbuddyRoot) continue;
+        if (inSysGen && (name === "steps" || name === "tasks")) continue;
+        let subEntries: Dirent[];
+        try {
+          subEntries = await readdir(full, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        stack.push({ dir: full, entries: subEntries });
+      } else if (e.isFile()) {
+        if (isWatchedFile(full, toolId, home)) out.push(full);
+      }
+    }
+  }
+  return out;
+}
+
+/** Lightweight mtime/size fingerprint of native title stores (including Codex `state_*.sqlite` and `-wal`). */
+export function nativeTitleStoreSignature(home = homeDir()): string {
+  const candidates = [
+    join(home, ".codex", "session_index.jsonl"),
+    join(home, ".workbuddy", "workbuddy.db"),
+    join(home, ".workbuddy", "workbuddy.db-wal"),
+    join(home, ".gemini", "antigravity", "conversation_summaries.db"),
+    join(home, ".gemini", "antigravity", "conversation_summaries.db-wal"),
+    join(home, ".gemini", "antigravity-cli", "conversation_summaries.db"),
+    join(home, ".gemini", "antigravity-cli", "conversation_summaries.db-wal"),
+  ];
+  const codexRoot = join(home, ".codex");
+  try {
+    const stateFiles = readdirSync(codexRoot)
+      .filter((f) => /^state_\d+\.sqlite(?:-wal)?$/.test(f))
+      .sort();
+    for (const f of stateFiles) {
+      candidates.push(join(codexRoot, f));
+    }
+  } catch {
+    // ~/.codex missing
+  }
+  const parts: string[] = [];
+  for (const p of candidates) {
+    try {
+      const st = statSync(p);
+      parts.push(`${p}:${st.mtimeMs}:${st.size}`);
+    } catch {
+      // missing
+    }
+  }
+  return parts.join("|");
+}
+
+/** Fast in-memory check for updated custom/ai/summary titles inside a JSONL slice (strict JSON parsing for summary). */
+export function extractSliceTitle(lines: string[]): string | undefined {
   let fallback: string | undefined;
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
-    if (line.includes('"customTitle"')) {
-      const m = /"customTitle"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(line);
-      if (m?.[1]) {
-        let ct = m[1];
-        try {
-          ct = String(JSON.parse(`"${ct}"`));
-        } catch {
-          // keep raw match
+    const hasCustom = line.includes('"customTitle"');
+    const hasAi = !fallback && line.includes('"aiTitle"');
+    const hasSummary = !fallback && line.includes('"summary"');
+    if (!hasCustom && !hasAi && !hasSummary) continue;
+
+    let obj: Record<string, unknown> | undefined;
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      if (isObj(parsed)) obj = parsed;
+    } catch {
+      // ignore non-JSON line
+    }
+
+    if (hasCustom) {
+      let ct = "";
+      if (obj && typeof obj.customTitle === "string" && (obj.type === undefined || obj.type === "custom-title")) {
+        ct = obj.customTitle.trim();
+      } else if (!obj) {
+        const m = /"customTitle"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(line);
+        if (m?.[1]) {
+          try {
+            ct = String(JSON.parse(`"${m[1]}"`)).trim();
+          } catch {
+            ct = m[1].trim();
+          }
         }
-        ct = ct.trim();
-        if (ct && !ct.startsWith("Memento: ")) return ct.slice(0, 60);
+      }
+      if (ct && !ct.startsWith("Memento: ")) return ct.slice(0, 60);
+    }
+
+    if (hasAi && !fallback) {
+      if (obj && typeof obj.aiTitle === "string" && (obj.type === undefined || obj.type === "ai-title")) {
+        const t = obj.aiTitle.trim();
+        if (t) fallback = t;
       }
     }
-    if (!fallback && line.includes('"aiTitle"')) {
-      const t = /"aiTitle"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
-      if (t) fallback = t;
-    }
-    if (!fallback && line.includes('"summary"')) {
-      const s = /"summary"\s*:\s*"([^"]+)"/.exec(line)?.[1]?.trim();
-      if (s) fallback = s;
+
+    if (hasSummary && !fallback) {
+      if (obj && obj.type === "summary" && typeof obj.summary === "string") {
+        const s = obj.summary.trim();
+        if (s) fallback = s;
+      }
     }
   }
   return fallback;

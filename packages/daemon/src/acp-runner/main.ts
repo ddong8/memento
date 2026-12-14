@@ -16,6 +16,7 @@ import { createInterface } from "node:readline";
 
 import {
   autoPermissionOption,
+  buildAcpSpawnSpec,
   chosenPermissionOption,
   clip,
   extractAcpModels,
@@ -58,20 +59,36 @@ for (let i = 0; i < argv.length; i++) {
   } else opts.prompt = opts.prompt ? `${opts.prompt} ${a}` : a;
 }
 
-const emit = (event: Json) => process.stdout.write(`${JSON.stringify({ type: "memento_event", event })}\n`);
-const fail = (message: string, code = 1): never => {
-  emit({ kind: "error", message: clip(message, 2000) });
-  process.exit(code);
-};
-if (!opts.cmd) fail("没有指定要启动的 ACP 智能体");
+const DEFAULT_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_ACP_RPC_TIMEOUT_MS) || 30_000;
+const PROMPT_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_ACP_PROMPT_TIMEOUT_MS) || 30 * 60_000;
 
-const agent = spawn(opts.cmd, opts.args, {
+const emit = (event: Json) => process.stdout.write(`${JSON.stringify({ type: "memento_event", event })}\n`);
+if (!opts.cmd) {
+  emit({ kind: "error", message: "没有指定要启动的 ACP 智能体" });
+  process.exit(1);
+}
+
+const spawnSpec = buildAcpSpawnSpec(opts.cmd, opts.args);
+const agent = spawn(spawnSpec.command, spawnSpec.args, {
   cwd: opts.cwd,
   stdio: ["pipe", "pipe", "pipe"],
-  // npm installs these as .cmd shims on Windows, which only start through a shell
-  shell: process.platform === "win32",
+  shell: spawnSpec.shell,
   windowsHide: true,
 });
+// Prevent unhandled EPIPE error events if the child exits while a JSON-RPC write is in flight.
+agent.stdin.on("error", () => {});
+
+const fail = (message: string, code = 1): never => {
+  emit({ kind: "error", message: clip(message, 2000) });
+  if (agent.exitCode === null && agent.signalCode === null) {
+    try {
+      agent.kill();
+    } catch {
+      // ignore
+    }
+  }
+  process.exit(code);
+};
 let stderrTail = "";
 agent.stderr.on("data", (b: Buffer) => {
   stderrTail = (stderrTail + b.toString()).slice(-4000);
@@ -79,12 +96,46 @@ agent.stderr.on("data", (b: Buffer) => {
 agent.on("error", (e) => fail(`${opts.label} 启动失败：${e.message}（是否已安装并登录？）`, 127));
 
 let nextId = 1;
-const pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void }>();
-const send = (payload: Json) => agent.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`);
-function request(method: string, params: Json): Promise<Json> {
+const pending = new Map<
+  number,
+  { resolve: (v: Json) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout; resetTimer?: () => void }
+>();
+function send(payload: Json): boolean {
+  if (!agent.stdin.writable || agent.stdin.destroyed) return false;
+  try {
+    agent.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function request(method: string, params: Json, timeoutMs = DEFAULT_RPC_TIMEOUT_MS): Promise<Json> {
   const id = nextId++;
-  send({ id, method, params });
-  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  if (!send({ id, method, params })) {
+    return Promise.reject(new Error(`${opts.label} stdin 已关闭，无法发送 ${method}`));
+  }
+  return new Promise((resolve, reject) => {
+    const entry: { resolve: (v: Json) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout; resetTimer?: () => void } = {
+      resolve,
+      reject,
+    };
+    if (timeoutMs > 0) {
+      const arm = () => {
+        if (entry.timer) clearTimeout(entry.timer);
+        entry.timer = setTimeout(() => {
+          if (!pending.delete(id)) return;
+          reject(new Error(`${opts.label} 请求 "${method}" 超时（${timeoutMs}ms）`));
+        }, timeoutMs);
+        entry.timer.unref?.();
+      };
+      entry.resetTimer = method === "session/prompt" ? arm : undefined;
+      arm();
+    }
+    pending.set(id, entry);
+  });
+}
+function refreshActivePromptTimers(): void {
+  for (const entry of pending.values()) entry.resetTimer?.();
 }
 const notify = (method: string, params: Json) => send({ method, params });
 
@@ -139,12 +190,17 @@ createInterface({ input: agent.stdout, crlfDelay: Infinity }).on("line", (line) 
     const p = pending.get(Number(msg.id));
     if (!p) return;
     pending.delete(Number(msg.id));
+    if (p.timer) clearTimeout(p.timer);
     if (msg.error) p.reject(new Error(isObj(msg.error) ? str(msg.error.message) || "ACP 错误" : "ACP 错误"));
     else p.resolve(isObj(msg.result) ? msg.result : {});
     return;
   }
-  if (msg.method && msg.id !== undefined) return onAgentRequest(msg);
+  if (msg.method && msg.id !== undefined) {
+    refreshActivePromptTimers();
+    return onAgentRequest(msg);
+  }
   if (msg.method === "session/update" && isObj(msg.params) && isObj(msg.params.update)) {
+    refreshActivePromptTimers();
     if (replaying) return; // session/load replays the history memento already shows
     for (const e of updateToEvents(msg.params.update, state)) emit(e);
   }
@@ -187,7 +243,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
 async function runTurn(text: string): Promise<string> {
   turnRunning = true;
   try {
-    const res = await request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    const res = await request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }, PROMPT_RPC_TIMEOUT_MS);
     return str(res.stopReason) || "end_turn";
   } finally {
     turnRunning = false;
@@ -206,6 +262,11 @@ async function cancelAndExit(code: number): Promise<void> {
 process.on("SIGINT", () => void cancelAndExit(130));
 process.on("SIGTERM", () => void cancelAndExit(143));
 agent.on("exit", (code) => {
+  for (const [, p] of pending) {
+    if (p.timer) clearTimeout(p.timer);
+    p.reject(new Error(`${opts.label} 意外退出（${code ?? "signal"}）`));
+  }
+  pending.clear();
   if (finished) return;
   fail(`${opts.label} 意外退出（${code ?? "signal"}）${stderrTail.trim() ? `：${clip(stderrTail.trim(), 800)}` : ""}`, code || 1);
 });

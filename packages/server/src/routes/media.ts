@@ -4,6 +4,7 @@ import { Hono, type Context } from "hono";
 import { currentUser } from "../auth/current-user";
 import type { AppEnv } from "../context";
 import { HttpError, parseJsonObject, queryOptionalInt } from "../http";
+import * as rateLimit from "../rate-limit";
 import {
   abortChunkedAttachmentUpload,
   completeChunkedAttachmentUpload,
@@ -279,9 +280,17 @@ mediaRoutes.get("/config", async (c) => {
   });
 });
 
+const MEDIA_UPLOAD_LIMIT_MAX = 60;
+const MEDIA_UPLOAD_PART_LIMIT_MAX = 300;
+const MEDIA_UPLOAD_LIMIT_WINDOW = 60;
+
 mediaRoutes.post("/upload", async (c) => {
-  const { settings } = c.var.deps;
+  const { settings, redis } = c.var.deps;
   const user = await currentUser(c);
+  const r = redis();
+  const rlKey = `media_upload:user:${user.id}`;
+  await rateLimit.check(r, rlKey, MEDIA_UPLOAD_LIMIT_MAX);
+  await rateLimit.hit(r, rlKey, MEDIA_UPLOAD_LIMIT_WINDOW);
   const maxBytes = resolveMaxAttachmentBytes(settings);
   const contentLen = Number(c.req.header("content-length") || 0);
   if (Number.isFinite(contentLen) && contentLen > maxBytes + 2 * 1024 * 1024) {
@@ -316,6 +325,10 @@ mediaRoutes.post("/upload", async (c) => {
 mediaRoutes.post("/upload/init", async (c) => {
   const { settings, redis } = c.var.deps;
   const user = await currentUser(c);
+  const r = redis();
+  const rlKey = `media_upload_init:user:${user.id}`;
+  await rateLimit.check(r, rlKey, MEDIA_UPLOAD_LIMIT_MAX);
+  await rateLimit.hit(r, rlKey, MEDIA_UPLOAD_LIMIT_WINDOW);
   const body = await parseJsonObject(c);
   const name = typeof body.name === "string" && body.name.trim() ? body.name : "attachment.bin";
   const mime = typeof body.mime === "string" ? body.mime : null;
@@ -335,6 +348,10 @@ mediaRoutes.post("/upload/init", async (c) => {
 mediaRoutes.put("/upload/:uploadId/part/:partNumber", async (c) => {
   const { settings, redis } = c.var.deps;
   const user = await currentUser(c);
+  const r = redis();
+  const rlKey = `media_upload_part:user:${user.id}`;
+  await rateLimit.check(r, rlKey, MEDIA_UPLOAD_PART_LIMIT_MAX);
+  await rateLimit.hit(r, rlKey, MEDIA_UPLOAD_LIMIT_WINDOW);
   const uploadId = c.req.param("uploadId");
   const partNumber = Number(c.req.param("partNumber"));
   const contentLen = Number(c.req.header("content-length") || 0);

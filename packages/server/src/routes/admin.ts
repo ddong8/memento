@@ -9,6 +9,7 @@ import { currentUser, requireRole } from "../auth/current-user";
 import { auditRequest, type AppEnv } from "../context";
 import {
   accessLogs,
+  askConversations,
   conversationMessages,
   documentEmbeddings,
   documents,
@@ -26,6 +27,8 @@ import {
 } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
+import { loadAllUserConversationTurns } from "../services/ask-store";
+import { cleanupConversationMedia } from "../services/storage";
 import { seesAll } from "../services/visibility";
 
 const VALID_ROLES = new Set(["pending", "viewer", "admin", "owner"]);
@@ -153,7 +156,7 @@ adminRoutes.post("/users/:user_id/transfer-ownership", async (c) => {
 adminRoutes.delete("/users/:user_id", async (c) => {
   const caller = await currentUser(c);
   requireRole(caller, "owner");
-  const { db } = c.var.deps;
+  const { db, settings } = c.var.deps;
   const uid = pathUuid(c, "user_id");
   if (uid === caller.id) throw new HttpError(400, "cannot delete yourself");
 
@@ -199,6 +202,10 @@ adminRoutes.delete("/users/:user_id", async (c) => {
     : (await db.select({ id: projects.id }).from(projects)).map((r) => r.id);
   if (orphanProjects.length) await db.delete(projects).where(inArray(projects.id, orphanProjects));
 
+  // Collect turns from both `ask_conversation_turns` and legacy `ask_conversations.turns` BEFORE cascading delete.
+  const userConvTurns = await loadAllUserConversationTurns(db, uid);
+  await db.delete(askConversations).where(eq(askConversations.userId, uid));
+
   await db.update(accessLogs).set({ userId: null }).where(eq(accessLogs.userId, uid));
   await db.update(inviteCodes).set({ createdBy: null }).where(eq(inviteCodes.createdBy, uid));
   await db.update(permissions).set({ grantedBy: null }).where(eq(permissions.grantedBy, uid));
@@ -207,6 +214,10 @@ adminRoutes.delete("/users/:user_id", async (c) => {
     detail: { email: user.email, machines: machineIds.length, documents: docsDeleted },
   });
   await db.delete(users).where(eq(users.id, uid));
+
+  if (userConvTurns.length) {
+    void Promise.allSettled(userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch(() => {});
+  }
 
   return c.json({
     status: "deleted",

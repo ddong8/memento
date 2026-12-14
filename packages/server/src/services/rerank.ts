@@ -1,0 +1,178 @@
+// Optional cross-encoder reranker for memory search passages.
+// Default OFF (MEMENTO_RERANK_ENABLED=false) because candidate passages are sent to the configured service.
+// Falls back cleanly to original hybrid ordering when unconfigured, timed out, rate-limited, or errored.
+import type { Settings } from "../config";
+
+export const RERANK_MAX_DOC_CHARS = 2400;
+export const RERANK_COOLDOWN_SEC = 60;
+
+let cooldownUntilMs = 0;
+
+export function resetRerankState(): void {
+  cooldownUntilMs = 0;
+}
+
+export function isRerankConfigured(settings: Pick<Settings, "rerankEnabled" | "rerankApiUrl">): boolean {
+  return Boolean(settings.rerankEnabled && settings.rerankApiUrl.trim());
+}
+
+export function resolveRerankEndpoint(apiUrl: string): string {
+  const clean = apiUrl.trim().replace(/\/+$/, "");
+  if (!clean) return "";
+  return /\/rerank$/i.test(clean) ? clean : `${clean}/rerank`;
+}
+
+export function resolveRerankApiKey(
+  settings: Pick<Settings, "rerankApiKey" | "rerankApiUrl" | "embeddingApiKey" | "embeddingApiUrl">,
+): string {
+  if (settings.rerankApiKey.trim()) return settings.rerankApiKey.trim();
+  if (!settings.embeddingApiKey.trim() || !settings.rerankApiUrl.trim() || !settings.embeddingApiUrl.trim()) return "";
+  try {
+    const rOrigin = new URL(settings.rerankApiUrl).origin;
+    const eOrigin = new URL(settings.embeddingApiUrl).origin;
+    return rOrigin === eOrigin ? settings.embeddingApiKey.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+function parseRetryAfterSec(header: string | null): number {
+  if (!header) return RERANK_COOLDOWN_SEC;
+  const n = Number(header.trim());
+  if (Number.isFinite(n) && n > 0) return Math.max(10, Math.min(300, Math.ceil(n)));
+  const ts = Date.parse(header);
+  if (!Number.isNaN(ts)) {
+    const delta = Math.ceil((ts - Date.now()) / 1000);
+    if (delta > 0) return Math.max(10, Math.min(300, delta));
+  }
+  return RERANK_COOLDOWN_SEC;
+}
+
+export interface RerankItem {
+  text: string;
+}
+
+export interface RerankResult<T extends RerankItem> {
+  items: T[];
+  scores: Map<T, number>;
+  used: boolean;
+  degraded: boolean;
+}
+
+interface RawRankRow {
+  index?: unknown;
+  relevance_score?: unknown;
+  score?: unknown;
+}
+
+function extractRankRows(payload: unknown): RawRankRow[] | null {
+  if (Array.isArray(payload)) return payload as RawRankRow[];
+  if (payload && typeof payload === "object") {
+    const rec = payload as Record<string, unknown>;
+    if (Array.isArray(rec.results)) return rec.results as RawRankRow[];
+    if (Array.isArray(rec.data)) return rec.data as RawRankRow[];
+  }
+  return null;
+}
+
+export async function rerankPassages<T extends RerankItem>(
+  settings: Pick<
+    Settings,
+    "rerankEnabled" | "rerankApiUrl" | "rerankApiKey" | "rerankModel" | "rerankTimeoutMs" | "rerankCandidates" | "embeddingApiKey" | "embeddingApiUrl"
+  >,
+  query: string,
+  items: T[],
+  opts: {
+    maxCandidates?: number;
+    fetchImpl?: typeof fetch;
+    respectCooldown?: boolean;
+  } = {},
+): Promise<RerankResult<T>> {
+  const cleanQ = query.trim();
+  if (!isRerankConfigured(settings) || !cleanQ || items.length <= 1) {
+    return { items, scores: new Map(), used: false, degraded: false };
+  }
+
+  const respectCooldown = opts.respectCooldown ?? !process.env.VITEST;
+  if (respectCooldown && Date.now() < cooldownUntilMs) {
+    return { items, scores: new Map(), used: false, degraded: true };
+  }
+
+  const endpoint = resolveRerankEndpoint(settings.rerankApiUrl);
+  if (!endpoint) return { items, scores: new Map(), used: false, degraded: false };
+
+  const cap = Math.max(2, Math.min(items.length, opts.maxCandidates ?? settings.rerankCandidates));
+  const head = items.slice(0, cap);
+  const tail = items.slice(cap);
+  const apiKey = resolveRerankApiKey(settings);
+  const fetchFn = opts.fetchImpl ?? globalThis.fetch;
+
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+
+  const body: Record<string, unknown> = {
+    query: cleanQ,
+    documents: head.map((p) => p.text.slice(0, RERANK_MAX_DOC_CHARS)),
+    top_n: head.length,
+    return_documents: false,
+  };
+  if (settings.rerankModel) body.model = settings.rerankModel;
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), settings.rerankTimeoutMs);
+  try {
+    const resp = await fetchFn(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    if (resp.status === 429) {
+      cooldownUntilMs = Date.now() + parseRetryAfterSec(resp.headers.get("retry-after")) * 1000;
+      return { items, scores: new Map(), used: false, degraded: true };
+    }
+    if (!resp.ok) {
+      if (resp.status >= 500) cooldownUntilMs = Date.now() + RERANK_COOLDOWN_SEC * 1000;
+      return { items, scores: new Map(), used: false, degraded: true };
+    }
+    const raw = (await resp.json()) as unknown;
+    const rows = extractRankRows(raw);
+    if (!rows || !rows.length) {
+      return { items, scores: new Map(), used: false, degraded: true };
+    }
+
+    const ranked: { item: T; score: number; origIdx: number }[] = [];
+    const seen = new Set<number>();
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const idx = typeof row.index === "number" ? row.index : Number(row.index);
+      const rawScore = row.relevance_score !== undefined ? row.relevance_score : row.score;
+      const score = typeof rawScore === "number" ? rawScore : Number(rawScore);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= head.length || seen.has(idx) || !Number.isFinite(score)) continue;
+      seen.add(idx);
+      ranked.push({ item: head[idx]!, score, origIdx: idx });
+    }
+    if (!ranked.length) {
+      return { items, scores: new Map(), used: false, degraded: true };
+    }
+
+    ranked.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.origIdx - b.origIdx));
+    const scores = new Map<T, number>();
+    const out: T[] = [];
+    for (const r of ranked) {
+      scores.set(r.item, r.score);
+      out.push(r.item);
+    }
+    for (let i = 0; i < head.length; i++) {
+      if (!seen.has(i)) out.push(head[i]!);
+    }
+    for (const rest of tail) out.push(rest);
+    cooldownUntilMs = 0;
+    return { items: out, scores, used: true, degraded: false };
+  } catch {
+    cooldownUntilMs = Date.now() + RERANK_COOLDOWN_SEC * 1000;
+    return { items, scores: new Map(), used: false, degraded: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}

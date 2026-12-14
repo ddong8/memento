@@ -1,7 +1,7 @@
 // Knowledge graph auto-extraction from conversations & notes (server/server/services/graph_service.py).
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { Settings } from "../config";
@@ -15,13 +15,71 @@ import {
   machines,
   users,
 } from "../db/pulled/schema";
+import { pgToIso } from "../pytime";
 import { callPlainChat, getAiProviders } from "./ai-provider";
 import { cluster } from "./cluster";
 import { safeJsonLoads } from "./dreaming-core";
 import { findEntity, isGone, summaryUpdate } from "./entity-canon";
 
 export const GRAPH_MIN_INTERVAL = 600;
+export const GRAPH_HEAD_MESSAGES = 120;
+export const GRAPH_TAIL_MESSAGES = 280;
+export const MAX_GRAPH_CHARS = 12000;
+export const GRAPH_HEAD_CHARS = 4000;
+export const GRAPH_TAIL_CHARS = 8000;
+const GRAPH_OMIT_MARKER = "\n\n... [省略部分中间交互，保留开头意图与最终技术决策结论] ...\n\n";
 const GRAPH_CATEGORIES = new Set(["conversation", "memory", "learning", "plan", "identity"]);
+
+export interface GraphMessageRow {
+  lineNumber: number;
+  role: string | null;
+  content: string | null;
+}
+
+function isSubstantiveGraphMessage(text: string): boolean {
+  return Boolean(text) && !text.startsWith("[Result]") && !text.startsWith("[Tool:") && !text.startsWith('{"tool_use_id"');
+}
+
+/**
+ * Assemble conversation text for knowledge graph extraction from head (ASC) and tail (DESC or ASC) rows.
+ * Guarantees that long conversations (> 400 messages) keep the true opening intent and true final conclusion.
+ */
+export function assembleGraphConversationText(
+  headRows: GraphMessageRow[],
+  tailRows: GraphMessageRow[],
+  opts: { maxChars?: number; headChars?: number; tailChars?: number } = {},
+): string {
+  const maxChars = opts.maxChars ?? MAX_GRAPH_CHARS;
+  const headChars = opts.headChars ?? GRAPH_HEAD_CHARS;
+  const tailChars = opts.tailChars ?? GRAPH_TAIL_CHARS;
+
+  const clean = (rows: GraphMessageRow[]) =>
+    rows
+      .map((r) => ({ lineNumber: r.lineNumber, role: r.role || "assistant", text: (r.content || "").trim() }))
+      .filter((r) => isSubstantiveGraphMessage(r.text));
+
+  const head = clean(headRows).sort((a, b) => a.lineNumber - b.lineNumber);
+  const tail = clean(tailRows).sort((a, b) => a.lineNumber - b.lineNumber);
+  if (!head.length && !tail.length) return "";
+
+  const headEndLine = head.length ? head[head.length - 1]!.lineNumber : -1;
+  const tailStartLine = tail.length ? tail[0]!.lineNumber : Infinity;
+  const hasGap = head.length > 0 && tail.length > 0 && tailStartLine > headEndLine;
+
+  if (!hasGap) {
+    const byLine = new Map<number, { lineNumber: number; role: string; text: string }>();
+    for (const r of head) byLine.set(r.lineNumber, r);
+    for (const r of tail) byLine.set(r.lineNumber, r);
+    const merged = [...byLine.values()].sort((a, b) => a.lineNumber - b.lineNumber);
+    const fullChat = merged.map((r) => `[${r.role}] ${r.text}\n`).join("");
+    if (fullChat.length <= maxChars) return fullChat;
+    return `${fullChat.slice(0, headChars)}${GRAPH_OMIT_MARKER}${fullChat.slice(-tailChars)}`;
+  }
+
+  const headText = head.map((r) => `[${r.role}] ${r.text}\n`).join("");
+  const tailText = tail.map((r) => `[${r.role}] ${r.text}\n`).join("");
+  return `${headText.slice(0, headChars)}${GRAPH_OMIT_MARKER}${tailText.slice(-tailChars)}`;
+}
 
 const EXTRACTION_TEMPLATE =
   "分析以下 AI 编程对话，提取结构化知识。用中文回复。\n\n" +
@@ -70,31 +128,45 @@ export async function extractKnowledgeFromDocument(
     return 0;
   }
 
-  const MAX_GRAPH_CHARS = 12000;
   let content = "";
   if (doc.category === "conversation") {
-    const rows = await db
-      .select({ role: conversationMessages.role, content: conversationMessages.content })
-      .from(conversationMessages)
-      .where(and(eq(conversationMessages.documentId, doc.id), inArray(conversationMessages.role, ["user", "assistant"])))
-      .orderBy(asc(conversationMessages.lineNumber))
-      .limit(400);
-    const chunks: string[] = [];
-    for (const r of rows) {
-      const text = (r.content || "").trim();
-      if (!text || text.startsWith("[Result]") || text.startsWith("[Tool:") || text.startsWith('{"tool_use_id"')) continue;
-      chunks.push(`[${r.role}] ${text}\n`);
-    }
-    const fullChat = chunks.join("");
-    if (fullChat) {
-      content =
-        fullChat.length <= MAX_GRAPH_CHARS
-          ? fullChat
-          : `${fullChat.slice(0, 4000)}\n\n... [省略部分中间交互，保留开头意图与最终技术决策结论] ...\n\n${fullChat.slice(-8000)}`;
-    }
+    const msgCond = and(
+      eq(conversationMessages.documentId, doc.id),
+      inArray(conversationMessages.role, ["user", "assistant"]),
+      sql`btrim(coalesce(${conversationMessages.content}, '')) <> ''`,
+      sql`${conversationMessages.content} NOT LIKE '[Result]%'`,
+      sql`${conversationMessages.content} NOT LIKE '[Tool:%'`,
+      sql`${conversationMessages.content} NOT LIKE '{"tool_use_id"%'`,
+    );
+    const [headRows, tailRows] = await Promise.all([
+      db
+        .select({
+          lineNumber: conversationMessages.lineNumber,
+          role: conversationMessages.role,
+          content: conversationMessages.content,
+        })
+        .from(conversationMessages)
+        .where(msgCond)
+        .orderBy(asc(conversationMessages.lineNumber))
+        .limit(GRAPH_HEAD_MESSAGES),
+      db
+        .select({
+          lineNumber: conversationMessages.lineNumber,
+          role: conversationMessages.role,
+          content: conversationMessages.content,
+        })
+        .from(conversationMessages)
+        .where(msgCond)
+        .orderBy(desc(conversationMessages.lineNumber))
+        .limit(GRAPH_TAIL_MESSAGES),
+    ]);
+    content = assembleGraphConversationText(headRows, tailRows);
   }
   if (!content) {
-    content = contentRaw.length <= MAX_GRAPH_CHARS ? contentRaw : `${contentRaw.slice(0, 4000)}\n\n...\n\n${contentRaw.slice(-8000)}`;
+    content =
+      contentRaw.length <= MAX_GRAPH_CHARS
+        ? contentRaw
+        : `${contentRaw.slice(0, GRAPH_HEAD_CHARS)}\n\n...\n\n${contentRaw.slice(-GRAPH_TAIL_CHARS)}`;
   }
 
   let userId = explicitUserId ?? null;
@@ -135,6 +207,7 @@ export async function extractKnowledgeFromDocument(
     const entityMap = new Map<string, typeof knowledgeEntities.$inferSelect>();
     const goneNotes: [typeof knowledgeEntities.$inferSelect, string][] = [];
     const nowIso = new Date().toISOString();
+    const observedAtIso = pgToIso(doc.sourceModifiedAt || doc.syncedAt) ?? nowIso;
 
     const entities = Array.isArray(parsed.entities) ? (parsed.entities as Record<string, unknown>[]) : [];
     for (const e of entities) {
@@ -226,7 +299,7 @@ export async function extractKnowledgeFromDocument(
           entityId: entity.id,
           content: obsText,
           sourceDocumentId: doc.id,
-          observedAt: nowIso,
+          observedAt: observedAtIso,
         }),
       );
       count++;
@@ -239,7 +312,7 @@ export async function extractKnowledgeFromDocument(
           entityId: entity.id,
           content: note,
           sourceDocumentId: doc.id,
-          observedAt: nowIso,
+          observedAt: observedAtIso,
         }),
       );
       count++;

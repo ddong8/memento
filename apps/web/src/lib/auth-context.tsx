@@ -187,29 +187,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await api.login(email, password);
-    setToken(res.access_token);
     localStorage.setItem("dr_token", res.access_token);
     invalidateApiCache("/api/devices");
     invalidateApiCache("/api/agent/quotas");
     wakeLiveEvents();
     const me = await api.getMe(res.access_token);
-    setUser(me);
-    // Desktop hand-off: start the local daemon immediately via Electron IPC (before /ask mounts)
-    // and also postMessage when embedded inside an iframe.
+    // Desktop hand-off: start the local daemon via Electron IPC BEFORE flipping React auth state,
+    // so auto-redirect effects on /auth/* never abort the IPC handoff or race ahead of daemon boot.
     maybePostTokenToDesktop(me.collector_token);
     await notifyDesktopSignedIn(me.collector_token);
+    setUser(me);
+    setToken(res.access_token);
   }, []);
 
   const setAccessToken = useCallback(async (newToken: string) => {
-    setToken(newToken);
     localStorage.setItem("dr_token", newToken);
     invalidateApiCache("/api/devices");
     invalidateApiCache("/api/agent/quotas");
     wakeLiveEvents();
     const me = await api.getMe(newToken);
-    setUser(me);
     maybePostTokenToDesktop(me.collector_token);
     await notifyDesktopSignedIn(me.collector_token);
+    setUser(me);
+    setToken(newToken);
     return me;
   }, []);
 

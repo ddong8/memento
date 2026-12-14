@@ -171,7 +171,7 @@ searchRoutes.get("/", async (c) => {
         if (end < (d.fileSizeBytes || sample.length)) snippet = `${snippet}...`;
       }
     }
-    if (!snippet) snippet = semRes.snippets[d.id] ?? "";
+    if (!snippet) snippet = (semRes.snippets[d.id] ?? "").slice(0, 400);
     return {
       id: d.id,
       tool_id: d.toolId,

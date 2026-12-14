@@ -58,6 +58,8 @@ export class WsTaskClient {
   /** Requests this device made to the server (ws_relay), waiting for its ws_relay_reply. */
   private readonly relayWaiting = new Map<string, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private pendingPatchTimer: NodeJS.Timeout | undefined;
+  private reportingQuotas: Promise<void> | null = null;
+  private lastQuotaPushAt = 0;
   /** Agent CLI sign-ins driven from the web page (a server nobody sits at). */
   private readonly logins = new AgentLogins(() => void this.reportCapabilities(true));
   /** Terminals the web app opened on this device */
@@ -642,26 +644,41 @@ export class WsTaskClient {
     }
   }
 
-  private async reportQuotas(options?: { force?: boolean; nonBlocking?: boolean }): Promise<void> {
-    try {
-      const nonBlocking = options?.nonBlocking ?? true;
-      const report = await probeAllQuotas(undefined, {
-        force: options?.force,
-        nonBlocking,
-        onRefreshed: nonBlocking
-          ? () => {
-              if (this.connected) void this.reportQuotas({ force: true, nonBlocking: true });
-            }
-          : undefined,
+  private async reportQuotas(options?: { force?: boolean; nonBlocking?: boolean; allowRefreshCallback?: boolean }): Promise<void> {
+    if (!options?.force && this.reportingQuotas) return this.reportingQuotas;
+    const allowRefreshCallback = options?.allowRefreshCallback ?? true;
+    const run = (async () => {
+      try {
+        const nonBlocking = options?.nonBlocking ?? true;
+        const report = await probeAllQuotas(undefined, {
+          force: options?.force,
+          nonBlocking,
+          onRefreshed:
+            nonBlocking && allowRefreshCallback
+              ? () => {
+                  if (!this.connected) return;
+                  if (Date.now() - this.lastQuotaPushAt < 1_500) return;
+                  void this.reportQuotas({ force: true, nonBlocking: true, allowRefreshCallback: false });
+                }
+              : undefined,
+        });
+        this.lastQuotaPushAt = Date.now();
+        this.sendJson({ type: "agent_quotas", quotas: report });
+        const activeTools = Object.entries(report.tools)
+          .filter(([, quota]) => quota?.available)
+          .map(([k]) => k);
+        this.log(`Reported agent quotas for tools: ${activeTools.join(", ")}`);
+      } catch (e) {
+        this.log(`Quota probe failed: ${e instanceof Error ? e.message : e}`);
+      }
+    })();
+    if (!options?.force) {
+      this.reportingQuotas = run.finally(() => {
+        if (this.reportingQuotas === run) this.reportingQuotas = null;
       });
-      this.sendJson({ type: "agent_quotas", quotas: report });
-      const activeTools = Object.entries(report.tools)
-        .filter(([, quota]) => quota?.available)
-        .map(([k]) => k);
-      this.log(`Reported agent quotas for tools: ${activeTools.join(", ")}`);
-    } catch (e) {
-      this.log(`Quota probe failed: ${e instanceof Error ? e.message : e}`);
+      return this.reportingQuotas;
     }
+    return run;
   }
 
   private async handleFileStat(reqId: string, rawPath: string): Promise<void> {

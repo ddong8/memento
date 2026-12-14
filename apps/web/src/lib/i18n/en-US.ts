@@ -877,6 +877,8 @@ const enUS: Translations = {
     evalIntro: "A fixed set of questions generated from your data, answered weekly with the same retrieval Ask uses, to see if the right document comes back. Score changes after retrieval or model changes are obvious. The first run generates the questions and takes a few minutes.",
     hit5: "Hit in top 5",
     hit1: "Right first",
+    evidenceHit: "Evidence in text",
+    evalPassageMiss: "{n} docs in top 5 missed the answer text",
     keywordSemantic: "Keyword / semantic",
     lastEval: "Last evaluated {at}",
     semanticDown: "{n} questions without embeddings",

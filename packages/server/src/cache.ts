@@ -67,9 +67,14 @@ export async function cacheGet(redis: Redis | null, key: string, l1TtlSeconds = 
 }
 
 export async function cacheSet(redis: Redis | null, key: string, value: unknown, ttlSeconds: number, opts: { l1?: boolean } = {}): Promise<void> {
+  if (!redis) {
+    // Single-process standalone mode has no Redis L2 and no peer replicas that could hold stale copies,
+    // so keep hot entries in-process up to 5 min (busts still clear L1 synchronously).
+    if (ttlSeconds > 0) l1Set(key, value, Math.min(ttlSeconds, 300));
+    return;
+  }
   if (opts.l1 !== false) l1Set(key, value, Math.min(ttlSeconds, 15));
   else l1.delete(key);
-  if (!redis) return;
   try {
     await redis.set(key, JSON.stringify(value), "EX", ttlSeconds);
   } catch {

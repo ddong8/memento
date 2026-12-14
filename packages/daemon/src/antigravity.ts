@@ -355,16 +355,46 @@ export function healAntigravitySession(
   return undefined;
 }
 
+const failedHealCache = new Map<string, { mtimeMs: number; size: number }>();
+
+/** Clears memoized unhealable Antigravity transcript entries (for tests). */
+export function resetHealFailureCache(): void {
+  failedHealCache.clear();
+}
+
 export async function healAllAntigravitySessions(home = homeDir()): Promise<number> {
   const map = loadSummariesMap(home);
   let count = 0;
+  const activeTranscripts = new Set<string>();
   for (const [cid, info] of map.entries()) {
     if (!info.title || isJunkAntigravityTitle(info.title, cid)) {
       const transcriptFile = antigravityTranscriptFile(cid, home);
-      if (transcriptFile) {
-        const healed = healAntigravitySession(cid, transcriptFile, undefined, home);
-        if (healed) count++;
+      if (!transcriptFile) continue;
+      activeTranscripts.add(transcriptFile);
+      let st: { mtimeMs: number; size: number };
+      try {
+        const s = statSync(transcriptFile);
+        st = { mtimeMs: s.mtimeMs, size: s.size };
+      } catch {
+        continue;
       }
+      const prevFailed = failedHealCache.get(transcriptFile);
+      if (prevFailed && prevFailed.mtimeMs === st.mtimeMs && prevFailed.size === st.size) {
+        continue;
+      }
+      const healed = healAntigravitySession(cid, transcriptFile, undefined, home);
+      if (healed) {
+        failedHealCache.delete(transcriptFile);
+        count++;
+      } else {
+        failedHealCache.set(transcriptFile, st);
+      }
+    }
+  }
+  const homePrefix = join(home, ".gemini");
+  for (const k of failedHealCache.keys()) {
+    if (k.startsWith(homePrefix) && !activeTranscripts.has(k)) {
+      failedHealCache.delete(k);
     }
   }
   return count;

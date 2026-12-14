@@ -147,14 +147,20 @@ it.skipIf(process.platform === "win32")(
     const seen: string[] = [];
     const waiters = new Map<string, (m: Record<string, unknown>) => void>();
     const finished = (id: string) => new Promise<Record<string, unknown>>((r) => waiters.set(id, r));
+    let resolveQuota!: () => void;
+    const quotaReceived = new Promise<void>((r) => {
+      resolveQuota = r;
+    });
     let socket: import("ws").WebSocket | undefined;
     const ready = new Promise<void>((r) =>
       wss.on("connection", (ws) => {
         socket = ws;
         ws.send(JSON.stringify({ type: "connected", device_name: "test" }));
         ws.on("message", (raw) => {
-          seen.push(raw.toString());
-          const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+          const text = raw.toString();
+          seen.push(text);
+          const msg = JSON.parse(text) as Record<string, unknown>;
+          if (msg.type === "agent_quotas") resolveQuota();
           if (msg.type === "task_finished") waiters.get(String(msg.task_id))?.(msg);
         });
         r();
@@ -172,6 +178,7 @@ it.skipIf(process.platform === "win32")(
     let done = finished(first);
     dispatch(first);
     expect(await done).toMatchObject({ status: "succeeded", stdout: "好了" });
+    await Promise.race([quotaReceived, new Promise((r) => setTimeout(r, 5_000))]);
     const runs = readFileSync(argsLog, "utf8").trim().split("\n");
     expect(runs).toHaveLength(2);
     expect(runs[0]).not.toContain("--model");

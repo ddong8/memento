@@ -24,7 +24,9 @@ import {
   FiVideo,
   FiX,
 } from "react-icons/fi";
+import { SiWechat } from "react-icons/si";
 import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
+import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/lib/media-share";
 import {
   clampInspectorWidth,
   defaultInspectorWidth,
@@ -215,25 +217,16 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
 
   const handleShare = async () => {
     const url = resolved.downloadUrl || activeMedia.url;
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-      try {
-        await navigator.share({
-          title: displayTitle,
-          text: `分享媒体：${displayTitle}`,
-          url,
-        });
-        return;
-      } catch {
-        // user cancelled or fallback
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(url);
+    const res = await shareMediaFile({
+      url,
+      localPath: resolved.localPath,
+      filename: resolved.filename || displayTitle,
+      title: displayTitle,
+      preferWeChat: true,
+    });
+    if (res.ok && (res.channel === "desktop-clipboard" || res.channel === "clipboard-url")) {
       setCopied(true);
-      showInAppToast("已复制分享链接", displayTitle);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
     }
   };
 
@@ -386,7 +379,16 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         {/* Header Bar — locked to h-11 sm:h-12 (48px) so its bottom border aligns 1:1 with Sidebar & AskTopBar */}
         {/* data-window-controls: the right end of the window, where Windows draws its minimize/maximize/close (globals.css) */}
         <div data-window-controls className="h-11 sm:h-12 px-3 sm:px-3.5 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface)]/80 sm:backdrop-blur-md flex items-center justify-between gap-2.5 shrink-0 app-region-drag">
-          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+          <div
+            draggable={Boolean(resolved.localPath)}
+            onDragStart={(e) => {
+              if (resolved.localPath && startDesktopFileDrag(resolved.localPath)) {
+                e.preventDefault();
+              }
+            }}
+            className={`flex items-center gap-2 min-w-0 flex-1 overflow-hidden ${resolved.localPath ? "app-region-no-drag cursor-grab" : ""}`}
+            title={resolved.localPath ? `${displayTitle}（按住可直接拖进微信聊天窗口）` : displayTitle}
+          >
             <span className="flex items-center justify-center w-6 h-6 rounded-md bg-[var(--aurora-accent-soft)] border border-[var(--aurora-border)] text-[var(--aurora-accent)] shrink-0">
               {getItemIcon(activeMedia.type)}
             </span>
@@ -423,6 +425,16 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              aria-label={getShareToWeChatLabel()}
+              title={resolved.localPath ? "发给微信（复制真实文件并打开微信）" : "发给微信 / 分享文件"}
+              className="p-1.5 rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer"
+            >
+              <SiWechat className="w-4 h-4" />
+            </button>
 
             {/* 统一「更多操作与工作台插件」菜单（带清晰中文标签，不靠悬停提示猜测） */}
             <div className="relative">
@@ -492,13 +504,31 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                       type="button"
                       onClick={() => {
                         setMoreOpen(false);
-                        handleShare();
+                        void handleShare();
                       }}
                       className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
                     >
-                      <FiShare2 className="w-3.5 h-3.5 text-[var(--aurora-fg3)] shrink-0" />
-                      <span>分享媒体链接</span>
+                      <SiWechat className="w-3.5 h-3.5 text-[#07C160] shrink-0" />
+                      <span>发给微信 / 分享文件</span>
                     </button>
+
+                    {desktop()?.share?.openSystemShareMenu && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          void desktop()?.share?.openSystemShareMenu?.({
+                            localPath: resolved.localPath,
+                            url: resolved.downloadUrl || activeMedia.url,
+                            filename: resolved.filename || displayTitle,
+                          });
+                        }}
+                        className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
+                      >
+                        <FiShare2 className="w-3.5 h-3.5 text-[var(--aurora-fg3)] shrink-0" />
+                        <span>系统分享菜单</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

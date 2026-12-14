@@ -5,12 +5,17 @@ import { Alert, AppState, type AppStateStatus, Linking, Platform, Settings } fro
 import { ApiError, fetchWithTimeout } from "./api";
 import { isPairingDeepLink, subscribePairingDeepLink } from "./deeplink";
 import { registerForPushNotificationsAsync, syncPushTokenToServer, unregisterPushTokenFromServer } from "./notifications";
-import { refreshStoredToken, serializeBoundedSnapshot } from "./session-helpers";
+import {
+  refreshStoredToken,
+  serializeBoundedSnapshot,
+  shouldRefreshTokenOnResume,
+} from "./session-helpers";
 import {
   claimPairingCode,
   maybeUpgradeStandaloneRoute,
   parsePairingUrl,
   resolveBestStandaloneRoute,
+  type ResolvedRoute,
   type RouteMode,
   type StandaloneProfile,
 } from "./standalone-route";
@@ -56,6 +61,11 @@ function syncCredentialsToNative(apiBase: string, token: string | null) {
   }
 }
 
+export interface SignOutOptions {
+  /** Keep the paired standalone desktop profile in SecureStore (used on 401 token expiry so the user never loses pairing). */
+  preserveStandaloneProfile?: boolean;
+}
+
 interface Session {
   ready: boolean;
   /** Web origin loaded in WebView (equals apiBase for cloud/LAN/Tailscale, or uiOrigin for blind relay). */
@@ -72,8 +82,10 @@ interface Session {
   signIn(server: string, email: string, password: string): Promise<void>;
   signInWithToken(server: string, token: string): Promise<void>;
   pairFromUrl(rawUrl: string): Promise<void>;
-  reprobeRoute(): Promise<void>;
-  signOut(): Promise<void>;
+  reprobeRoute(): Promise<ResolvedRoute | null>;
+  refreshSessionToken(opts?: { force?: boolean; apiBaseOverride?: string; timeoutMs?: number }): Promise<string | null>;
+  signOut(opts?: SignOutOptions): Promise<void>;
+  expireAuthSession(): Promise<void>;
   switchServer(server: string, resetAuth?: boolean): Promise<void>;
   deleteAccount(confirmation: string): Promise<void>;
 }
@@ -94,8 +106,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const handledPairCodesRef = useRef<Set<string>>(new Set());
   const tokenRef = useRef<string | null>(null);
   tokenRef.current = token;
+  const apiBaseRef = useRef<string>(DEFAULT_SERVER);
+  apiBaseRef.current = apiBase;
   const profileRef = useRef<StandaloneProfile | null>(null);
   profileRef.current = standaloneProfile;
+  const lastTokenRefreshAtRef = useRef<number>(0);
+  const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -130,6 +146,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
       setServer(activeWeb);
       setApiBase(activeApi);
+      apiBaseRef.current = activeApi;
       setCustomApiBase(activeCustom);
       setRouteMode(activeMode);
 
@@ -137,9 +154,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (t) {
         const outcome = await refreshStoredToken(activeApi, t);
         if (outcome.kind === "refreshed") {
+          lastTokenRefreshAtRef.current = Date.now();
           await SecureStore.setItemAsync(TOKEN_KEY, outcome.token);
           setToken(outcome.token);
         } else if (outcome.kind === "unauthorized") {
+          // Only clear the expired token; preserve STANDALONE_PROFILE_KEY so pairing survives 401.
           await SecureStore.deleteItemAsync(TOKEN_KEY);
         } else {
           setToken(outcome.token);
@@ -149,45 +168,138 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
-  const reprobeRoute = useCallback(async () => {
+  const reprobeRoute = useCallback(async (): Promise<ResolvedRoute | null> => {
     const profile = profileRef.current;
-    if (!profile) return;
+    if (!profile) return null;
     const resolved = await resolveBestStandaloneRoute(profile);
+    apiBaseRef.current = resolved.apiBase;
     setServer((prev) => (prev === resolved.webOrigin ? prev : resolved.webOrigin));
     setApiBase((prev) => (prev === resolved.apiBase ? prev : resolved.apiBase));
     setCustomApiBase((prev) => (prev === resolved.customApiBase ? prev : resolved.customApiBase));
     setRouteMode((prev) => (prev === resolved.mode ? prev : resolved.mode));
+    return resolved;
   }, []);
 
-  // Re-probe fastest standalone channel (LAN <-> Tailscale <-> Relay) whenever app returns to foreground,
-  // and gently check for higher-priority route upgrade (e.g. arriving on home Wi-Fi) while on Tailscale/Relay.
+  const signOut = useCallback(
+    async (opts: SignOutOptions = {}) => {
+      const preserveStandalone = opts.preserveStandaloneProfile === true;
+      try {
+        const [storedToken, pushTok] = await Promise.all([
+          SecureStore.getItemAsync(TOKEN_KEY),
+          SecureStore.getItemAsync(PUSH_TOKEN_KEY),
+        ]);
+        if (storedToken && pushTok) {
+          await unregisterPushTokenFromServer(apiBaseRef.current, storedToken, pushTok);
+        }
+      } catch {
+        // ignore network errors on sign out
+      }
+      const deletions: Array<Promise<void>> = [
+        SecureStore.deleteItemAsync(TOKEN_KEY),
+        SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
+      ];
+      if (!preserveStandalone) {
+        deletions.push(SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY));
+      }
+      await Promise.all(deletions);
+      lastTokenRefreshAtRef.current = 0;
+      if (preserveStandalone) {
+        syncCredentialsToNative(apiBaseRef.current, null);
+      } else {
+        syncCredentialsToNative(DEFAULT_SERVER, null);
+        setStandaloneProfile(null);
+        setCustomApiBase(null);
+        setRouteMode("cloud");
+        setApiBase(server);
+      }
+      setToken(null);
+    },
+    [server],
+  );
+
+  const expireAuthSession = useCallback(() => signOut({ preserveStandaloneProfile: true }), [signOut]);
+
+  const refreshSessionToken = useCallback(
+    async (opts: { force?: boolean; apiBaseOverride?: string; timeoutMs?: number } = {}): Promise<string | null> => {
+      const currentToken = tokenRef.current;
+      if (!currentToken) return null;
+      if (!opts.force && !shouldRefreshTokenOnResume(lastTokenRefreshAtRef.current)) {
+        return currentToken;
+      }
+      if (refreshInFlightRef.current) {
+        return refreshInFlightRef.current;
+      }
+      const activeApi = (opts.apiBaseOverride || apiBaseRef.current).replace(/\/+$/, "");
+      const task = (async (): Promise<string | null> => {
+        const outcome = await refreshStoredToken(activeApi, currentToken, {
+          timeoutMs: opts.timeoutMs ?? 6_000,
+        });
+        if (tokenRef.current !== currentToken) {
+          return tokenRef.current;
+        }
+        if (outcome.kind === "refreshed") {
+          lastTokenRefreshAtRef.current = Date.now();
+          await SecureStore.setItemAsync(TOKEN_KEY, outcome.token);
+          syncCredentialsToNative(activeApi, outcome.token);
+          setToken(outcome.token);
+          return outcome.token;
+        }
+        if (outcome.kind === "unauthorized") {
+          await expireAuthSession();
+          return null;
+        }
+        return currentToken;
+      })().finally(() => {
+        if (refreshInFlightRef.current === task) {
+          refreshInFlightRef.current = null;
+        }
+      });
+      refreshInFlightRef.current = task;
+      return task;
+    },
+    [expireAuthSession],
+  );
+
+  const hasToken = Boolean(token);
+
+  // On returning to foreground, re-probe standalone route (if paired) and proactively refresh the 24h JWT
+  // (throttled to 30m) BEFORE WebView requests hit 401.
   useEffect(() => {
-    if (!ready || !standaloneProfile || !token) return;
+    if (!ready || !hasToken) return;
     let lastState = AppState.currentState;
     const sub = AppState.addEventListener("change", (nextState: AppStateStatus) => {
       if (lastState !== "active" && nextState === "active") {
-        void reprobeRoute();
+        void (async () => {
+          const resolved = profileRef.current ? await reprobeRoute() : null;
+          await refreshSessionToken({ apiBaseOverride: resolved?.apiBase });
+        })();
       }
       lastState = nextState;
     });
-    const upgradeTimer =
-      routeMode === "relay" || routeMode === "tailscale"
-        ? setInterval(() => {
-            if (AppState.currentState !== "active" || !profileRef.current) return;
-            void maybeUpgradeStandaloneRoute(profileRef.current, routeMode).then((upgraded) => {
-              if (!upgraded) return;
-              setServer((prev) => (prev === upgraded.webOrigin ? prev : upgraded.webOrigin));
-              setApiBase((prev) => (prev === upgraded.apiBase ? prev : upgraded.apiBase));
-              setCustomApiBase((prev) => (prev === upgraded.customApiBase ? prev : upgraded.customApiBase));
-              setRouteMode(upgraded.mode);
-            });
-          }, 60_000)
-        : null;
     return () => {
       sub.remove();
-      if (upgradeTimer) clearInterval(upgradeTimer);
     };
-  }, [ready, standaloneProfile, token, routeMode, reprobeRoute]);
+  }, [ready, hasToken, reprobeRoute, refreshSessionToken]);
+
+  // Gently check for higher-priority route upgrade (e.g. arriving on home Wi-Fi) while on Tailscale/Relay.
+  useEffect(() => {
+    if (!ready || !standaloneProfile || !token) return;
+    if (routeMode !== "relay" && routeMode !== "tailscale") return;
+    const upgradeTimer = setInterval(() => {
+      if (AppState.currentState !== "active" || !profileRef.current) return;
+      void maybeUpgradeStandaloneRoute(profileRef.current, routeMode).then((upgraded) => {
+        if (!upgraded) return;
+        apiBaseRef.current = upgraded.apiBase;
+        setServer((prev) => (prev === upgraded.webOrigin ? prev : upgraded.webOrigin));
+        setApiBase((prev) => (prev === upgraded.apiBase ? prev : upgraded.apiBase));
+        setCustomApiBase((prev) => (prev === upgraded.customApiBase ? prev : upgraded.customApiBase));
+        setRouteMode(upgraded.mode);
+      });
+    }, 60_000);
+    return () => {
+      clearInterval(upgradeTimer);
+    };
+  }, [ready, standaloneProfile, token, routeMode]);
 
   // Whenever a valid user token is available, ensure mobile push token is registered to the server
   useEffect(() => {
@@ -226,6 +338,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         SecureStore.setItemAsync(STANDALONE_PROFILE_KEY, JSON.stringify(profile)),
       ]);
       syncCredentialsToNative(route.apiBase, accessToken);
+      lastTokenRefreshAtRef.current = Date.now();
+      apiBaseRef.current = route.apiBase;
       setStandaloneProfile(profile);
       setServer(route.webOrigin);
       setApiBase(route.apiBase);
@@ -285,31 +399,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [pairFromUrl]);
 
-  const signOut = useCallback(async () => {
-    try {
-      const [storedToken, pushTok] = await Promise.all([
-        SecureStore.getItemAsync(TOKEN_KEY),
-        SecureStore.getItemAsync(PUSH_TOKEN_KEY),
-      ]);
-      if (storedToken && pushTok) {
-        await unregisterPushTokenFromServer(apiBase, storedToken, pushTok);
-      }
-    } catch {
-      // ignore network errors on sign out
-    }
-    await Promise.all([
-      SecureStore.deleteItemAsync(TOKEN_KEY),
-      SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
-      SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
-    ]);
-    syncCredentialsToNative(DEFAULT_SERVER, null);
-    setStandaloneProfile(null);
-    setCustomApiBase(null);
-    setRouteMode("cloud");
-    setApiBase(server);
-    setToken(null);
-  }, [apiBase, server]);
-
   const signIn = useCallback(async (serverUrl: string, email: string, password: string) => {
     const base = (serverUrl.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
     const res = await fetchWithTimeout(
@@ -332,6 +421,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
     ]);
     syncCredentialsToNative(base, access_token);
+    lastTokenRefreshAtRef.current = Date.now();
+    apiBaseRef.current = base;
     setStandaloneProfile(null);
     setCustomApiBase(null);
     setRouteMode("cloud");
@@ -348,6 +439,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
     ]);
     syncCredentialsToNative(base, accessToken);
+    lastTokenRefreshAtRef.current = Date.now();
+    apiBaseRef.current = base;
     setStandaloneProfile(null);
     setCustomApiBase(null);
     setRouteMode("cloud");
@@ -416,7 +509,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signInWithToken,
       pairFromUrl,
       reprobeRoute,
+      refreshSessionToken,
       signOut,
+      expireAuthSession,
       switchServer,
       deleteAccount,
     }),
@@ -434,7 +529,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signInWithToken,
       pairFromUrl,
       reprobeRoute,
+      refreshSessionToken,
       signOut,
+      expireAuthSession,
       switchServer,
       deleteAccount,
     ],

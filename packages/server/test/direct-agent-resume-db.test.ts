@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { askConversations, deviceTasks } from "../src/db/pulled/schema";
+import { loadConversationTurns } from "../src/services/ask-store";
 import { directAgentStream } from "../src/services/ask-stream";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
@@ -63,8 +64,8 @@ describe.skipIf(!TEST_DB)("taking a direct agent run over", () => {
   };
 
   const lastTurn = async (convId: string) => {
-    const [c] = await ctx.db.select().from(askConversations).where(eq(askConversations.id, convId));
-    return (c!.turns as { role: string; content: string; created_at?: string; toolCalls?: { id?: string }[] }[]).at(-1);
+    const turns = (await loadConversationTurns(ctx.db, convId)) as { role: string; content: string; created_at?: string; toolCalls?: { id?: string }[] }[];
+    return turns.at(-1);
   };
 
   it("picks up a task that ended during the handover, without dispatching it again", async () => {

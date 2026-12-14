@@ -2,10 +2,10 @@
 // (server/server/services/project_maintenance.py).
 import { randomUUID } from "node:crypto";
 
-import { and, count, eq, ilike, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { documents, machines, projects } from "../db/pulled/schema";
+import { documents, projects } from "../db/pulled/schema";
 import { cluster } from "./cluster";
 import {
   IGNORE_PROJECT_NAMES,
@@ -154,51 +154,6 @@ export async function consolidateProjectsIfNeeded(db: Db, force = false): Promis
         }
       }
     }
-
-    // Auto-heal NULL machine_id
-    const allMachines = await db.select().from(machines);
-    const macMini = allMachines.find((m) => (m.name || "").toLowerCase().includes("mac-mini") || (m.name || "").toLowerCase().includes("mini"));
-    const macbook = allMachines.find((m) => (m.name || "").toLowerCase().includes("macbook"));
-    const winM = allMachines.find((m) => (m.name || "").toLowerCase().includes("windows"));
-
-    if (macMini) {
-      await db
-        .update(documents)
-        .set({ machineId: macMini.id })
-        .where(
-          and(
-            isNull(documents.machineId),
-            or(ilike(documents.relativePath, "%haixingdong%"), sql`${documents.metadata}->>'project_path' ILIKE '%haixingdong%'`),
-          ),
-        );
-    }
-    if (macbook) {
-      await db
-        .update(documents)
-        .set({ machineId: macbook.id })
-        .where(
-          and(
-            isNull(documents.machineId),
-            or(ilike(documents.relativePath, "%donghaixing%"), sql`${documents.metadata}->>'project_path' ILIKE '%donghaixing%'`),
-          ),
-        );
-    }
-    if (winM) {
-      await db
-        .update(documents)
-        .set({ machineId: winM.id })
-        .where(
-          and(
-            isNull(documents.machineId),
-            or(
-              sql`${documents.metadata}->>'project_path' ILIKE '%d:/%'`,
-              sql`${documents.metadata}->>'project_path' ILIKE '%c:/%'`,
-              sql`${documents.metadata}->>'project_path' ILIKE '%d:\\%'`,
-              sql`${documents.metadata}->>'project_path' ILIKE '%c:\\%'`,
-            ),
-          ),
-        );
-    }
   } catch (e) {
     console.warn("[projects] consolidation error:", (e as Error).message);
   } finally {
@@ -255,14 +210,6 @@ export async function reconcileProjectDocuments(
         sql`${documents.metadata}->>'project_path' ILIKE ${`%${ct}/%`}`,
         sql`${documents.metadata}->>'project_path' ILIKE ${`%${ct}\\%`}`,
       );
-      if (toolId === "antigravity") {
-        docConds.push(
-          ilike(documents.content, `%Active Workspaces:%/${ct}%`),
-          ilike(documents.content, `%Command Working Directory:%/${ct}%`),
-          ilike(documents.content, `%"cwd"%/${ct}%`),
-          ilike(documents.content, `%"Cwd"%/${ct}%`),
-        );
-      }
     }
     let adoptCond = or(...docConds)!;
     if (fragIds.length) adoptCond = or(adoptCond, inArray(documents.projectId, fragIds))!;
@@ -278,7 +225,9 @@ export async function reconcileProjectDocuments(
     const docsToAdopt = await db
       .select({ id: documents.id, machineId: documents.machineId, metadata: documents.metadata })
       .from(documents)
-      .where(and(...matchWhere));
+      .where(and(...matchWhere))
+      .orderBy(desc(documents.syncedAt))
+      .limit(200);
 
     let adoptedCount = docsToAdopt.length;
     if (docsToAdopt.length) {
@@ -287,9 +236,13 @@ export async function reconcileProjectDocuments(
         if (targetMid && !d.machineId) patch.machineId = targetMid;
         await db.update(documents).set(patch).where(eq(documents.id, d.id));
       }
-      const sids = docsToAdopt
-        .map((d) => (d.metadata && typeof d.metadata === "object" ? (d.metadata as Record<string, unknown>).session_id : null))
-        .filter((s): s is string => typeof s === "string" && Boolean(s));
+      const sids = [
+        ...new Set(
+          docsToAdopt
+            .map((d) => (d.metadata && typeof d.metadata === "object" ? (d.metadata as Record<string, unknown>).session_id : null))
+            .filter((s): s is string => typeof s === "string" && Boolean(s)),
+        ),
+      ];
       if (sids.length) {
         await db
           .update(documents)
@@ -298,7 +251,10 @@ export async function reconcileProjectDocuments(
             and(
               eq(documents.toolId, toolId),
               isNull(documents.projectId),
-              sql`${documents.metadata}->>'session_id' = ANY(${sql.raw(`ARRAY[${sids.map((s) => `'${s.replaceAll("'", "''")}'`).join(",")}]`)})`,
+              sql`${documents.metadata}->>'session_id' IN (${sql.join(
+                sids.map((s) => sql`${s}`),
+                sql`, `,
+              )})`,
             ),
           );
       }

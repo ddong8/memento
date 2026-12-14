@@ -462,7 +462,7 @@ export const AskTopBar = memo(function AskTopBar({
                 onClick={() => setMoreMenuOpen(false)}
               />
               <div
-                className="absolute right-0 top-10 z-50 min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/98 backdrop-blur-xl shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
+                className="memento-popover-solid absolute right-0 top-10 z-50 min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
               >
                 {/* 窄顶栏专属：工作台媒体/研报视窗 */}
                 {inspector && inspector.mediaList.length > 0 && (

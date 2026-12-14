@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { users, machines, tools, projects, dailySummaries, inviteCodes, knowledgeEntities, shareLinks, askConversations, userMemories, dreamJournals, userProfiles, skills, evalRuns, learningEvals, agentMissions, agentPlans, userLifeRhythms, scheduledTasks, machineMerges, documents, permissions, syncState, knowledgeRelations, shareViews, deviceTasks, correctionTopics, guardEvents, documentSearch, conversationMessages, documentVersions, messageAudit, documentPendingDeltas, accessLogs, documentEmbeddings, knowledgeObservations, correctionEvents, sessionReviews, todos, evalCases } from "./schema";
+import { users, machines, tools, projects, dailySummaries, inviteCodes, knowledgeEntities, shareLinks, askConversations, askConversationTurns, userMemories, dreamJournals, userProfiles, skills, evalRuns, learningEvals, agentMissions, agentPlans, userLifeRhythms, scheduledTasks, machineMerges, documents, permissions, syncState, knowledgeRelations, shareViews, deviceTasks, correctionTopics, guardEvents, documentSearch, conversationMessages, documentVersions, messageAudit, documentPendingDeltas, accessLogs, documentEmbeddings, knowledgeObservations, correctionEvents, sessionReviews, todos, evalCases } from "./schema";
 
 export const machinesRelations = relations(machines, ({one, many}) => ({
 	user: one(users, {
@@ -127,10 +127,18 @@ export const shareLinksRelations = relations(shareLinks, ({one, many}) => ({
 	shareViews: many(shareViews),
 }));
 
-export const askConversationsRelations = relations(askConversations, ({one}) => ({
+export const askConversationsRelations = relations(askConversations, ({one, many}) => ({
 	user: one(users, {
 		fields: [askConversations.userId],
 		references: [users.id]
+	}),
+	askConversationTurns: many(askConversationTurns),
+}));
+
+export const askConversationTurnsRelations = relations(askConversationTurns, ({one}) => ({
+	askConversation: one(askConversations, {
+		fields: [askConversationTurns.conversationId],
+		references: [askConversations.id]
 	}),
 }));
 

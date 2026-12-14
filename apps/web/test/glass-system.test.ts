@@ -164,12 +164,38 @@ describe("frosted glass architecture", () => {
     expect(webIco.equals(desktopIco)).toBe(true);
 
     const sw = fs.readFileSync(path.join(repoRoot, "apps/web/public/sw.js"), "utf8");
-    expect(sw).toContain('CACHE_NAME = "memento-static-v2"');
+    expect(sw).toContain('CACHE_NAME = "memento-static-v4"');
     expect(sw).toContain("BYPASS_ICON_PATH");
+    expect(sw).toContain("memento-artwork");
+
+    const mediaSession = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/viewers/media-session.ts"), "utf8");
+    expect(mediaSession).toContain("/memento-artwork-512.png?v=3");
 
     const themeCtx = fs.readFileSync(path.join(repoRoot, "apps/web/src/lib/theme-context.tsx"), "utf8");
-    expect(themeCtx).toContain('/favicon-aurora.svg?v=3');
+    expect(themeCtx).toContain('/favicon-aurora.svg?v=4');
     expect(themeCtx).not.toContain("/favicon-${skin}.svg");
+
+    // Legacy obsolete favicons are removed, and favicon.svg / favicon-aurora.svg match identically
+    expect(fs.existsSync(path.join(repoRoot, "apps/web/public/favicon-arc.svg"))).toBe(false);
+    expect(fs.existsSync(path.join(repoRoot, "apps/web/public/favicon-baseline.svg"))).toBe(false);
+    const favSvg = fs.readFileSync(path.join(repoRoot, "apps/web/public/favicon.svg"), "utf8");
+    const favAuroraSvg = fs.readFileSync(path.join(repoRoot, "apps/web/public/favicon-aurora.svg"), "utf8");
+    expect(favSvg).toBe(favAuroraSvg);
+    expect(favSvg).toContain("translate(-14, -11.5)");
+
+    // PWA manifest splits `any` and `maskable` icons and web notifications have a monochrome badge
+    const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "apps/web/public/manifest.json"), "utf8")) as {
+      icons: Array<{ src: string; purpose?: string }>;
+    };
+    expect(manifest.icons.some((i) => i.purpose === "any")).toBe(true);
+    expect(manifest.icons.some((i) => i.purpose === "maskable")).toBe(true);
+    expect(fs.existsSync(path.join(repoRoot, "apps/web/public/notification-badge.png"))).toBe(true);
+
+    // Desktop macOS 26 Tahoe native Icon Composer bundle & mobile Android notification icon exist
+    expect(fs.existsSync(path.join(repoRoot, "apps/desktop/build/AppIcon.icon/icon.json"))).toBe(true);
+    expect(fs.existsSync(path.join(repoRoot, "apps/mobile/assets/notification-icon.png"))).toBe(true);
+    expect(fs.existsSync(path.join(repoRoot, "apps/mobile/assets/icon-dark.png"))).toBe(true);
+    expect(fs.existsSync(path.join(repoRoot, "apps/mobile/assets/icon-tinted.png"))).toBe(true);
 
     const zh = fs.readFileSync(path.join(repoRoot, "apps/web/src/lib/i18n/zh-CN.ts"), "utf8");
     const en = fs.readFileSync(path.join(repoRoot, "apps/web/src/lib/i18n/en-US.ts"), "utf8");

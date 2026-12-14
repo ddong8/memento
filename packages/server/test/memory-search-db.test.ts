@@ -27,7 +27,7 @@ const HASH = "0a1b2c3d4e5f";
 describe("excerptAround", () => {
   it("cuts the text around the longest term it holds, and says when it holds none", () => {
     const text = `${"前".repeat(300)} k8s 镜像 ${HASH} 已上线 ${"后".repeat(600)}`;
-    const cut = excerptAround(text, ["k8s", HASH])!;
+    const cut = excerptAround(text, ["k8s", HASH], 400, 100)!;
     expect(cut).toContain(HASH);
     expect(cut.length).toBe(400);
     expect(excerptAround(text, ["redis"])).toBeNull();

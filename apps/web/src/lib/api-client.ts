@@ -77,12 +77,18 @@ export type * from "./api-types";
 interface FetchOptions extends RequestInit {
   token?: string;
   skipCache?: boolean;
+  /** Coalesce simultaneous in-flight GETs even when skipCache is true (used by fresh() / quotas mount bursts). */
+  dedupInflight?: boolean;
   timeoutMs?: number;
 }
 
 // In-flight GET deduplication: if the same URL is requested while a previous
 // request is still pending, return the same Promise. Cleared on completion.
 const _inflight = new Map<string, Promise<unknown>>();
+// Separate in-flight deduplication for skipCache/fresh GETs so simultaneous mount or wakeup
+// refreshes (e.g. DeviceProvider + Sidebar + AskPage all calling getDevicesFresh) collapse into
+// a single HTTP request — crucial on HTTP/1.1 standalone's 6-connection origin limit.
+const _freshInflight = new Map<string, Promise<unknown>>();
 
 // Short-lived response cache for idempotent GETs (60s), lives for the tab session.
 const MAX_CACHE_ENTRIES = 300;
@@ -120,15 +126,17 @@ export function invalidateApiCache(prefix?: string) {
     _cache.clear();
     _etagCache.clear();
     _inflight.clear();
+    _freshInflight.clear();
     return;
   }
   for (const k of _cache.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _cache.delete(k);
   for (const k of _etagCache.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _etagCache.delete(k);
   for (const k of _inflight.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _inflight.delete(k);
+  for (const k of _freshInflight.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _freshInflight.delete(k);
 }
 
 async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
-  const { token, skipCache, timeoutMs, ...init } = opts;
+  const { token, skipCache, dedupInflight, timeoutMs, ...init } = opts;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init.headers as Record<string, string>),
@@ -147,7 +155,9 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
   const base = getApiBase();
   const method = (init.method || "GET").toUpperCase();
   const fullUrl = `${base}${path}`;
-  const cacheKey = method === "GET" && !skipCache ? fullUrl : null;
+  const isGet = method === "GET";
+  const cacheKey = isGet && !skipCache ? fullUrl : null;
+  const freshKey = isGet && skipCache && dedupInflight && !init.signal ? fullUrl : null;
 
   if (cacheKey) {
     const hit = _cache.get(cacheKey);
@@ -155,12 +165,17 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
       if (Date.now() - hit.ts < CACHE_TTL_MS) return hit.data as T;
       _cache.delete(cacheKey);
     }
+    const pendingFresh = _freshInflight.get(cacheKey) as Promise<T> | undefined;
+    if (pendingFresh) return pendingFresh;
     const pending = _inflight.get(cacheKey) as Promise<T> | undefined;
     if (pending) return pending;
+  } else if (freshKey) {
+    const pendingFresh = _freshInflight.get(freshKey) as Promise<T> | undefined;
+    if (pendingFresh) return pendingFresh;
   }
 
   const reqEpoch = _cacheEpoch;
-  const etagEntry = method === "GET" ? _etagCache.get(fullUrl) : undefined;
+  const etagEntry = isGet && !skipCache ? _etagCache.get(fullUrl) : undefined;
   if (etagEntry?.etag && !headers["If-None-Match"]) {
     headers["If-None-Match"] = etagEntry.etag;
   }
@@ -200,11 +215,11 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
     }
     const data = (await res.json()) as T;
     const resEtag = res.headers.get("etag") || res.headers.get("ETag");
-    if (method === "GET" && reqEpoch === _cacheEpoch) {
-      if (cacheKey) {
+    if (isGet && reqEpoch === _cacheEpoch) {
+      if (cacheKey || freshKey) {
         const now = Date.now();
         pruneExpiredCacheEntries(now);
-        _cache.set(cacheKey, { ts: now, data });
+        _cache.set(fullUrl, { ts: now, data });
       }
       if (resEtag) {
         if (data && typeof data === "object") {
@@ -218,9 +233,16 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
 
   if (cacheKey) {
     _inflight.set(cacheKey, run);
-    run.finally(() => {
+    const cleanup = () => {
       if (_inflight.get(cacheKey) === run) _inflight.delete(cacheKey);
-    });
+    };
+    run.then(cleanup, cleanup);
+  } else if (freshKey) {
+    _freshInflight.set(freshKey, run);
+    const cleanup = () => {
+      if (_freshInflight.get(freshKey) === run) _freshInflight.delete(freshKey);
+    };
+    run.then(cleanup, cleanup);
   }
   return run;
 }
@@ -230,8 +252,14 @@ function _invalidateProfile() {
 }
 
 function fresh<T>(path: string, opts: FetchOptions = {}): Promise<T> {
-  invalidateApiCache(`${getApiBase()}${path}`);
-  return apiFetch<T>(path, { skipCache: true, ...opts });
+  const fullUrl = `${getApiBase()}${path}`;
+  // Reuse an already in-flight fresh GET for the same URL instead of aborting/duplicating it;
+  // only drop stale cached entries when starting a brand-new network refresh.
+  if (!_freshInflight.has(fullUrl)) {
+    _cache.delete(fullUrl);
+    _etagCache.delete(fullUrl);
+  }
+  return apiFetch<T>(path, { skipCache: true, dedupInflight: true, ...opts });
 }
 
 // Coming back to the page asks for the same run status from several places at once (the open
@@ -278,6 +306,7 @@ function listAskRunsShared(recentSeconds: number, opts?: { force?: boolean; time
   if (!opts?.force && shared && shared.recent >= recentSeconds && now - shared.at < RUN_STATUS_SHARE_MS) return shared.promise;
   const promise = fresh<AskRunSummary[]>(`/api/ask/runs${recentSeconds > 0 ? `?recent=${recentSeconds}` : ""}`, {
     timeoutMs: opts?.timeoutMs ?? RESUME_FETCH_TIMEOUT_MS,
+    dedupInflight: !opts?.force,
   });
   const entry = { at: now, recent: recentSeconds, promise };
   _runsShared = entry;
@@ -1484,7 +1513,10 @@ export const api = {
       params.set("device_id", deviceId);
     }
     const q = params.toString() ? `?${params.toString()}` : "";
-    return apiFetch<AgentQuotasResponse>(`/api/agent/quotas${q}`, opts?.skipCache ? { skipCache: true } : undefined);
+    return apiFetch<AgentQuotasResponse>(
+      `/api/agent/quotas${q}`,
+      opts?.skipCache ? { skipCache: true, dedupInflight: true } : undefined,
+    );
   },
 
   refreshAgentQuotas: (deviceId?: string) => {

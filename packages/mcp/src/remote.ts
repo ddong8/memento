@@ -153,8 +153,10 @@ export class RemoteClient {
     throw new Error(`${this._baseUrl} returned ${res.status} on sign-in; the server may be unreachable for now, try again shortly.`);
   }
 
-  private async ensureJwt(): Promise<string> {
-    await this.refreshFromConfigLoader();
+  private async ensureJwt(opts?: { skipConfigRefresh?: boolean }): Promise<string> {
+    if (!opts?.skipConfigRefresh) {
+      await this.refreshFromConfigLoader();
+    }
     if (!this.token && this.tokenLoader) {
       const lazy = await this.tokenLoader().catch(() => undefined);
       if (lazy) this.token = lazy;
@@ -211,9 +213,9 @@ export class RemoteClient {
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
         signal: AbortSignal.timeout(timeoutMs),
       });
-    let res = await send(await this.ensureJwt());
+    let res = await send(await this.ensureJwt({ skipConfigRefresh: true }));
     if (res.status === 401) {
-      this.jwt = undefined; // expired or server switched: exchange again once
+      this.jwt = undefined; // expired or server switched: exchange again once (re-checking configLoader)
       res = await send(await this.ensureJwt());
     }
     if (!res.ok) throw new Error(await readErrorDetail(res));
@@ -224,10 +226,16 @@ export class RemoteClient {
   post = <T = Json>(path: string, body?: unknown) => this.request<T>("POST", path, { body });
   put = <T = Json>(path: string, body?: unknown) => this.request<T>("PUT", path, { body });
 
-  /** Keyword and semantic search fused by the server; plain keyword/title search when that finds nothing or fails. */
-  async search(query: string, limit = 5, toolFilter?: string, days?: number): Promise<Json[]> {
+  /** Keyword + multi-chunk semantic hybrid search (with optional rerank & token budget); plain keyword/title search on error or empty. */
+  async search(query: string, limit = 5, toolFilter?: string, days?: number, maxTokens?: number): Promise<Json[]> {
     try {
-      const sem = await this.get<Json>("/api/memory/semantic", { q: query, limit, tool_filter: toolFilter, days });
+      const sem = await this.get<Json>("/api/memory/semantic", {
+        q: query,
+        limit,
+        tool_filter: toolFilter,
+        days,
+        max_tokens: maxTokens,
+      });
       if (Array.isArray(sem.results) && sem.results.length) return sem.results as Json[];
     } catch {
       // fall through to keyword search

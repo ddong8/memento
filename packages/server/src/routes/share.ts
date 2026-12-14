@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, inArray, isNull, lte, ne, or, type SQL } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
-import { currentUser, optionalUser, type UserRow } from "../auth/current-user";
+import { AUTH_USER_COLUMNS, currentUser, hydrateAuthUser, optionalUser, type UserRow } from "../auth/current-user";
 import { requestIp, type AppEnv } from "../context";
 import type { Db } from "../db/client";
 import {
@@ -22,7 +22,9 @@ import {
 } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso, pyDateFromIso } from "../pytime";
+import * as rateLimit from "../rate-limit";
 import { lookupGeoIp } from "../services/geoip";
+import { ASK_CONV_META_COLUMNS, loadConversationTurns } from "../services/ask-store";
 import { canViewDocument } from "../services/permissions";
 import { signMediaUrl, signVideoLinksInText } from "../services/storage";
 import { signTurnAttachments } from "../services/chat-attachments";
@@ -327,12 +329,24 @@ shareRoutes.get("/inbox", async (c) => {
 });
 
 // ---- Public / Visitor Routes ----
+const SHARE_PUBLIC_LIMIT_MAX = 120;
+const SHARE_PUBLIC_LIMIT_WINDOW = 60;
+
 shareRoutes.get("/public/:token", async (c) => {
   const { db } = c.var.deps;
+  const redis = c.var.deps.redis();
+  const ipKey = `share_public:ip:${requestIp(c) || "unknown"}`;
+  await rateLimit.check(redis, ipKey, SHARE_PUBLIC_LIMIT_MAX);
+  await rateLimit.hit(redis, ipKey, SHARE_PUBLIC_LIMIT_WINDOW);
+
   const viewer = await optionalUser(c);
   const link = await loadActiveShare(db, c.req.param("token"), viewer);
   const [owner] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, link.ownerUserId)).limit(1);
-  await recordView(db, link.id, c);
+  // Allow Next.js SSR metadata / link crawlers to inspect title & summary without inflating view_count.
+  const isPeek = c.req.query("peek") === "1";
+  if (!isPeek) {
+    await recordView(db, link.id, c);
+  }
   const [vc] = await db.select({ n: count() }).from(shareViews).where(eq(shareViews.shareId, link.id));
   return c.json({
     kind: link.kind,
@@ -349,10 +363,16 @@ shareRoutes.get("/public/:token", async (c) => {
 shareRoutes.get("/public/:token/data", async (c) => {
   const deps = c.var.deps;
   const { db, settings } = deps;
+  const redis = deps.redis();
+  const ipKey = `share_public:ip:${requestIp(c) || "unknown"}`;
+  await rateLimit.check(redis, ipKey, SHARE_PUBLIC_LIMIT_MAX);
+  await rateLimit.hit(redis, ipKey, SHARE_PUBLIC_LIMIT_WINDOW);
+
   const viewer = await optionalUser(c);
   const link = await loadActiveShare(db, c.req.param("token"), viewer);
-  const [owner] = await db.select().from(users).where(eq(users.id, link.ownerUserId)).limit(1);
-  if (!owner) throw new HttpError(404, "Not Found");
+  const [ownerRow] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, link.ownerUserId)).limit(1);
+  if (!ownerRow) throw new HttpError(404, "Not Found");
+  const owner = hydrateAuthUser(ownerRow);
   const asOfIso = pgToIso(link.createdAt) ?? link.createdAt;
 
   if (link.kind === "timeline") {
@@ -399,7 +419,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
     if (!parsedTargets.length) throw new HttpError(404, "no conversations in share");
     const convIds = parsedTargets.map(([cid]) => cid);
     const askRows = await db
-      .select()
+      .select(ASK_CONV_META_COLUMNS)
       .from(askConversations)
       .where(and(inArray(askConversations.id, convIds), eq(askConversations.userId, owner.id)));
     const askMap = new Map(askRows.map((x) => [x.id, x]));
@@ -426,7 +446,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
     for (const [cid, turnIndices] of parsedTargets) {
       const askConv = askMap.get(cid);
       if (askConv) {
-        const rawTurns = Array.isArray(askConv.turns) ? (askConv.turns as Record<string, unknown>[]) : [];
+        const rawTurns = await loadConversationTurns(db, askConv.id, askConv.turnsStorage);
         let effective = turnIndices;
         if (turnIndices && rawTurns.length > 100 && link.title && link.title.includes("提问：")) {
           const targetPrompt = link.title.split("提问：", 2)[1]!.trim().replace(/\.\.\.$/, "").slice(0, 24);

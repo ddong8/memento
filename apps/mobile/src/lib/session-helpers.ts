@@ -4,6 +4,21 @@ import type { OfflineSnapshotItem } from "./webview-bridge";
 /** Stay safely below expo-secure-store's 2048-byte per-entry limit on iOS/Android. */
 export const MAX_SECURE_SNAPSHOT_BYTES = 1800;
 export const COLD_START_REFRESH_TIMEOUT_MS = 8_000;
+export const FOREGROUND_TOKEN_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
+
+/**
+ * Decide whether returning to the foreground should proactively refresh the 24h JWT.
+ * Throttled (default 30 min) so quick app switches stay zero-overhead while multi-hour / overnight
+ * background sessions refresh cleanly before WebView requests hit 401.
+ */
+export function shouldRefreshTokenOnResume(
+  lastRefreshAtMs: number,
+  nowMs = Date.now(),
+  intervalMs = FOREGROUND_TOKEN_REFRESH_INTERVAL_MS,
+): boolean {
+  if (!Number.isFinite(lastRefreshAtMs) || lastRefreshAtMs <= 0) return true;
+  return nowMs - lastRefreshAtMs >= intervalMs;
+}
 
 function utf8ByteLength(str: string): number {
   return new TextEncoder().encode(str).length;

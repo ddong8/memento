@@ -258,7 +258,19 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
         onClick={(e) => e.stopPropagation()}
         style={{ maxWidth: 540, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 32px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}
       >
-        <Glass padding={26} radius={22} style={{ display: "flex", flexDirection: "column", gap: 18, overflowY: "auto" }}>
+        <Glass
+          padding={26}
+          radius={22}
+          className="memento-popover-solid"
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 18,
+            overflowY: "auto",
+            background: "var(--aurora-surface-solid)",
+            border: "1px solid var(--aurora-border-strong)",
+          }}
+        >
           {/* Header */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>

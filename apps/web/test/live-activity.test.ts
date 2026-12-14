@@ -5,6 +5,8 @@ import {
   formatLiveActivityProgressStep,
   formatLiveActivityTaskEvent,
   formatLiveActivityToolStep,
+  postNativeLiveActivityBridge,
+  resolveLiveActivityEngine,
   sanitizeLiveActivityStep,
 } from "../src/lib/ask/live-activity";
 
@@ -102,5 +104,60 @@ describe("live-activity helpers", () => {
       const content = fs.readFileSync(generatedAppDelegate, "utf8");
       expect(content).not.toContain('currentStep.contains("完成")');
     }
+  });
+
+  it("normalizes engine labels identically across raw modes, models, and canonical labels", () => {
+    expect(resolveLiveActivityEngine("antigravity")).toBe("AGY");
+    expect(resolveLiveActivityEngine("AGY")).toBe("AGY");
+    expect(resolveLiveActivityEngine("claude")).toBe("Claude");
+    expect(resolveLiveActivityEngine("codex")).toBe("Codex");
+    expect(resolveLiveActivityEngine("workbuddy")).toBe("WB");
+    expect(resolveLiveActivityEngine("WB")).toBe("WB");
+    expect(resolveLiveActivityEngine("gemini")).toBe("Gemini");
+    expect(resolveLiveActivityEngine("ai", "gemini-2.5-pro")).toBe("AGY");
+    expect(resolveLiveActivityEngine("ai", "claude-sonnet-4")).toBe("Claude");
+    expect(resolveLiveActivityEngine("", "")).toBe("AI");
+  });
+
+  it("posts sanitized normalized Live Activity messages via ReactNativeWebView bridge and syncs active runs globally", () => {
+    const sent: string[] = [];
+    const origWindow = globalThis.window;
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      ReactNativeWebView: { postMessage: (m: string) => sent.push(m) },
+    };
+    try {
+      const ok = postNativeLiveActivityBridge({
+        action: "start",
+        conversationId: "conv-island-1",
+        title: "测试任务",
+        executionMode: "antigravity",
+        deviceName: "Mac",
+        status: "running",
+        currentStep: "等待构建完成...",
+        stepCount: 2,
+        startedAtEpoch: 1797184922,
+      });
+      expect(ok).toBe(true);
+      expect(sent).toHaveLength(1);
+      const parsed = JSON.parse(sent[0]!) as Record<string, unknown>;
+      expect(parsed.type).toBe("live_activity");
+      expect(parsed.action).toBe("start");
+      expect(parsed.engine).toBe("AGY");
+      expect(String(parsed.currentStep)).not.toContain("完成");
+    } finally {
+      (globalThis as unknown as { window: unknown }).window = origWindow;
+    }
+
+    const repoRoot = path.resolve(__dirname, "../../..");
+    const monitorSrc = fs.readFileSync(
+      path.join(repoRoot, "apps/web/src/components/agent/ActiveRunsMonitor.tsx"),
+      "utf8",
+    );
+    expect(monitorSrc).toContain("postNativeLiveActivityBridge");
+    expect(monitorSrc).toContain("syncRunsToNativeLiveActivity");
+
+    const askSrc = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8");
+    expect(askSrc).toContain("正在同步任务进度...");
+    expect(askSrc).toContain("resolveLiveActivityEngine");
   });
 });

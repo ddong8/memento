@@ -896,10 +896,18 @@ export class TaskRunner {
       return;
     }
 
-    // Refresh the living blueprint before the agent starts, but never hold the task up more than 3 s
+    // Refresh the living blueprint before the agent starts:
+    // - If a blueprint already exists on disk, refresh asynchronously in the background so every agent
+    //   turn starts immediately (saves 1.7–3.0 s of cold wait on repos with updated HEAD).
+    // - Only wait briefly (up to 800 ms) when the repo has no blueprint yet.
     if (workDir && !payload.worktree && !wsRun) {
+      const bpRoot = findGitRoot(workDir) || workDir;
+      const hasExistingBlueprint =
+        existsSync(join(bpRoot, "CODE_BLUEPRINT.md")) || existsSync(join(bpRoot, "PROJECT_BLUEPRINT.md"));
       const ensuring = ensureProjectBlueprint(workDir, { log: this.log }).catch(() => false);
-      await Promise.race([ensuring, new Promise((r) => setTimeout(r, 3_000).unref?.())]);
+      if (!hasExistingBlueprint) {
+        await Promise.race([ensuring, new Promise((r) => setTimeout(r, 800).unref?.())]);
+      }
     }
 
     let exe = "";

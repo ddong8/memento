@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { memo, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { Icon } from "@/components/aurora/Icon";
 import { desktop } from "@/lib/desktop";
@@ -93,7 +93,7 @@ const noopSubscribe = () => () => {};
 const readCanPickDir = () => Boolean(desktop()?.pickDirectory);
 const readServerCanPickDir = () => false;
 
-export function AskEnvironmentToolbelt({
+export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
   deviceState,
   projectState,
   sessionState,
@@ -939,4 +939,4 @@ export function AskEnvironmentToolbelt({
       )}
     </div>
   );
-}
+});

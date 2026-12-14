@@ -23,24 +23,42 @@ function loadAttributesSwift() {
 const MANAGER_SWIFT = `@available(iOS 16.2, *)
 @objc public class MementoLiveActivityManager: NSObject {
   @objc public static let shared = MementoLiveActivityManager()
+  private static let staleCommandAgeMs: Double = 90_000.0
+  private static let startupGraceWindowSec: Double = 15.0
+  private let logger = Logger(subsystem: "com.ihasy.memento", category: "LiveActivity")
   private let stateLock = NSLock()
   private var lastHandledCmdSeq: Int64 = 0
   private var lastHandledCmdTs: Double = 0
   private var observedActivityIds = Set<String>()
+  private var replacingActivityIds = Set<String>()
   private var pushToStartObserved = false
   private var cachedPushToStartToken: String?
   private var lastUploadedPushToStartKey: String?
   private var pushToStartUploadInFlightKey: String?
+  private var lastSyncedCredKey: String?
   private var isSyncingRuns = false
   private var commandQueue: [[String: Any]] = []
   private var isDrainingCommands = false
 
   public override init() {
     super.init()
+    purgeStalePersistedCommands()
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(onDefaultsChanged),
       name: UserDefaults.didChangeNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(onAppDidBecomeActive),
+      name: UIApplication.didBecomeActiveNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(onAppWillResignActive),
+      name: UIApplication.willResignActiveNotification,
       object: nil
     )
     setupTokenObservers()
@@ -50,7 +68,89 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
           self?.syncWithActiveServerRuns()
         }
       }
+      self.syncWithActiveServerRuns()
     }
+  }
+
+  @objc private func onAppDidBecomeActive() {
+    flushCachedPushToStartTokenIfReady()
+    syncWithActiveServerRuns()
+  }
+
+  @objc private func onAppWillResignActive() {
+    // Give any in-flight command queue drain or token upload a brief background execution window
+    // so swiping out of the app right after starting a task never truncates Activity.request / token upload.
+    var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+    bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "MementoLiveActivityFlush") {
+      if bgTaskId != .invalid {
+        UIApplication.shared.endBackgroundTask(bgTaskId)
+        bgTaskId = .invalid
+      }
+    }
+    onDefaultsChanged()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+      if bgTaskId != .invalid {
+        UIApplication.shared.endBackgroundTask(bgTaskId)
+        bgTaskId = .invalid
+      }
+    }
+  }
+
+  private func normalizeEngine(_ raw: String?, model: String? = nil) -> String {
+    let m = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if m == "gemini" || m.contains("gemini-cli") { return "Gemini" }
+    if m.contains("antigravity") || m.contains("agy") { return "AGY" }
+    if m.contains("claude") { return "Claude" }
+    if m.contains("codex") || m.contains("openai") || m.contains("gpt") { return "Codex" }
+    if m.contains("workbuddy") || m.contains("codebuddy") || m == "wb" { return "WB" }
+    if m == "cursor" || m.contains("cursor-agent") { return "Cursor" }
+    if m == "opencode" || m.contains("opencode") { return "OpenCode" }
+    if m == "kiro" || m.contains("kiro") { return "Kiro" }
+    if m == "copilot" || m.contains("copilot") { return "Copilot" }
+    if m == "shell" || m == "bash" || m == "sh" { return "Shell" }
+
+    let mod = (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if mod.contains("claude") { return "Claude" }
+    if mod.contains("gemini") || mod.contains("antigravity") { return "AGY" }
+    if mod.contains("codex") || mod.contains("gpt") || mod.contains("o1") || mod.contains("o3") || mod.contains("o4") {
+      return "Codex"
+    }
+    return "AI"
+  }
+
+  private func activeActivities(for convId: String) -> [Activity<MementoTaskAttributes>] {
+    stateLock.lock()
+    let replacing = replacingActivityIds
+    stateLock.unlock()
+    return Activity<MementoTaskAttributes>.activities.filter {
+      $0.attributes.conversationId == convId &&
+      !replacing.contains($0.id) &&
+      ($0.activityState == .active || $0.activityState == .stale)
+    }
+  }
+
+  private func deduplicateActiveActivities(
+    for convId: String,
+    preferredEngine: String? = nil
+  ) async -> Activity<MementoTaskAttributes>? {
+    let matching = activeActivities(for: convId)
+    guard !matching.isEmpty else { return nil }
+    if matching.count == 1 { return matching[0] }
+
+    let targetEng = preferredEngine.map { normalizeEngine($0) }
+    let keep = matching.first(where: { act in
+      let actEng = normalizeEngine(act.attributes.engine)
+      if let targetEng = targetEng, targetEng != "AI", actEng == targetEng, act.attributes.engine == actEng {
+        return true
+      }
+      return actEng != "AI" && act.attributes.engine == actEng
+    }) ?? matching.first(where: { normalizeEngine($0.attributes.engine) != "AI" }) ?? matching[0]
+
+    for dup in matching where dup.id != keep.id {
+      await dup.end(nil, dismissalPolicy: .immediate)
+      removeObservedActivity(dup.id)
+    }
+    return keep
   }
 
   private func setupTokenObservers() {
@@ -58,7 +158,11 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
 
     Task {
       for await activity in Activity<MementoTaskAttributes>.activityUpdates {
-        self.observeActivityPushToken(activity)
+        let convId = activity.attributes.conversationId
+        _ = await self.deduplicateActiveActivities(for: convId)
+        if activity.activityState == .active || activity.activityState == .stale {
+          self.observeActivityPushToken(activity)
+        }
       }
     }
 
@@ -190,10 +294,25 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
       return
     }
     req.httpBody = data
-    URLSession.shared.dataTask(with: req) { _, response, error in
-      let ok = error == nil && ((response as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? false)
-      completion?(ok)
-    }.resume()
+    DispatchQueue.main.async {
+      var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+      bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "MementoLiveActivityTokenUpload") {
+        if bgTaskId != .invalid {
+          UIApplication.shared.endBackgroundTask(bgTaskId)
+          bgTaskId = .invalid
+        }
+      }
+      URLSession.shared.dataTask(with: req) { _, response, error in
+        let ok = error == nil && ((response as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? false)
+        completion?(ok)
+        DispatchQueue.main.async {
+          if bgTaskId != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTaskId)
+            bgTaskId = .invalid
+          }
+        }
+      }.resume()
+    }
   }
 
   private func extractCmdSeq(_ json: [String: Any]) -> Int64? {
@@ -204,7 +323,24 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     return nil
   }
 
+  private func isStaleCommand(_ json: [String: Any], nowMs: Double = Date().timeIntervalSince1970 * 1000.0) -> Bool {
+    let ts = (json["ts"] as? Double) ?? 0
+    return ts > 0 && (nowMs - ts) > Self.staleCommandAgeMs
+  }
+
+  private func purgeStalePersistedCommands() {
+    // Purge persisted Live Activity commands from prior launches (or older than 90s)
+    // BEFORE registering UserDefaults.didChangeNotification so startup credential writes
+    // (memento_server / memento_token) never replay stale states or poison lastHandledCmdSeq.
+    let defaults = UserDefaults.standard
+    defaults.removeObject(forKey: "memento_live_activity_queue")
+    defaults.removeObject(forKey: "memento_live_activity_cmd")
+  }
+
   private func acceptAndRecordCommand(_ json: [String: Any]) -> Bool {
+    if isStaleCommand(json) {
+      return false
+    }
     let seq = extractCmdSeq(json)
     let ts = (json["ts"] as? Double) ?? 0
     stateLock.lock()
@@ -228,6 +364,22 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     flushCachedPushToStartTokenIfReady()
 
     let defaults = UserDefaults.standard
+    if let server = defaults.string(forKey: "memento_server"),
+       let token = defaults.string(forKey: "memento_token"),
+       !server.isEmpty, !token.isEmpty {
+      let credKey = "\\(server)|\\(token)"
+      var shouldSync = false
+      stateLock.lock()
+      if lastSyncedCredKey != credKey {
+        lastSyncedCredKey = credKey
+        shouldSync = true
+      }
+      stateLock.unlock()
+      if shouldSync {
+        syncWithActiveServerRuns()
+      }
+    }
+
     if let rawQueue = defaults.string(forKey: "memento_live_activity_queue"),
        !rawQueue.isEmpty,
        let data = rawQueue.data(using: .utf8),
@@ -298,7 +450,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     }
 
     let title = (json["title"] as? String) ?? "后台任务"
-    let engine = (json["engine"] as? String) ?? "AI"
+    let engine = normalizeEngine(json["engine"] as? String, model: json["model"] as? String)
     let deviceName = (json["deviceName"] as? String) ?? "云端"
     let status = (json["status"] as? String) ?? "running"
     let currentStep = (json["currentStep"] as? String) ?? "正在执行..."
@@ -315,14 +467,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
       elapsedSeconds: elapsed
     )
 
-    let existing = Activity<MementoTaskAttributes>.activities.first(where: { $0.attributes.conversationId == convId })
-
     if action == "end" {
-      if let act = existing {
-        let content = ActivityContent(state: state, staleDate: nil)
-        await act.end(content, dismissalPolicy: .immediate)
-        removeObservedActivity(act.id)
-      }
       for other in Activity<MementoTaskAttributes>.activities {
         if other.attributes.conversationId == convId || convId.isEmpty || convId == "*" {
           let content = ActivityContent(state: state, staleDate: nil)
@@ -333,11 +478,14 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
       return
     }
 
+    let existing = await deduplicateActiveActivities(for: convId, preferredEngine: engine)
+    let isAppActive = await MainActor.run { UIApplication.shared.applicationState == .active }
+
     if let act = existing {
-      if !engine.isEmpty && engine != "AI" && act.attributes.engine != engine {
-        let endContent = ActivityContent(state: state, staleDate: nil)
-        await act.end(endContent, dismissalPolicy: .immediate)
-        removeObservedActivity(act.id)
+      let existingEng = normalizeEngine(act.attributes.engine)
+      if isAppActive && !engine.isEmpty && engine != "AI" && existingEng != engine {
+        // Request the replacement activity BEFORE ending the old one (only while confirmed active in foreground)
+        // so a failed request (e.g. visibility transition while switching out) can never kill the live island.
         let attrs = MementoTaskAttributes(
           conversationId: convId,
           title: title,
@@ -346,14 +494,28 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
           startedAtEpoch: startedAt
         )
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(900))
-        if let newAct = try? Activity<MementoTaskAttributes>.request(
-          attributes: attrs,
-          content: content,
-          pushType: .token
-        ) {
+        do {
+          stateLock.lock()
+          replacingActivityIds.insert(act.id)
+          stateLock.unlock()
+          defer {
+            stateLock.lock()
+            replacingActivityIds.remove(act.id)
+            stateLock.unlock()
+          }
+          let newAct = try Activity<MementoTaskAttributes>.request(
+            attributes: attrs,
+            content: content,
+            pushType: .token
+          )
           self.observeActivityPushToken(newAct)
+          let endContent = ActivityContent(state: state, staleDate: nil)
+          await act.end(endContent, dismissalPolicy: .immediate)
+          removeObservedActivity(act.id)
+          return
+        } catch {
+          logger.warning("Engine swap Activity.request failed, keeping existing island: \\(error.localizedDescription, privacy: .public)")
         }
-        return
       }
 
       let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(900))
@@ -361,7 +523,8 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
       self.observeActivityPushToken(act)
     } else if action == "start" || action == "update" {
       for other in Activity<MementoTaskAttributes>.activities where other.attributes.conversationId != convId {
-        if other.content.state.status == "done" || other.content.state.status == "error" || other.content.state.status == "cancelled" {
+        if other.activityState == .ended || other.activityState == .dismissed ||
+           other.content.state.status == "done" || other.content.state.status == "error" || other.content.state.status == "cancelled" {
           await other.end(nil, dismissalPolicy: .immediate)
           removeObservedActivity(other.id)
         }
@@ -381,7 +544,9 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
           pushType: .token
         )
         self.observeActivityPushToken(newAct)
-      } catch {}
+      } catch {
+        logger.warning("Activity.request failed (active=\\(isAppActive, privacy: .public)): \\(error.localizedDescription, privacy: .public)")
+      }
     }
   }
 
@@ -443,9 +608,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
         let isCancelled = (r["cancelled"] as? Bool) ?? false
         if !isDone && !isFailed && !isCancelled {
           activeConvIds.insert(cid)
-          let mode = ((r["execution_mode"] as? String) ?? "").lowercased()
-          let model = ((r["model"] as? String) ?? "").lowercased()
-          let eng = (mode.contains("claude") || model.contains("claude")) ? "Claude" : (mode.contains("agy") || mode.contains("antigravity") || model.contains("gemini")) ? "AGY" : (mode.contains("codex") || mode.contains("openai") || model.contains("gpt")) ? "Codex" : (mode.contains("workbuddy") || mode.contains("codebuddy")) ? "WB" : (mode == "shell" || mode == "bash") ? "Shell" : "AI"
+          let eng = self.normalizeEngine(r["execution_mode"] as? String, model: r["model"] as? String)
           self.handleCommand([
             "action": "start",
             "conversationId": cid,
@@ -471,6 +634,10 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
         for act in Activity<MementoTaskAttributes>.activities {
           let cid = act.attributes.conversationId
           if !activeConvIds.contains(cid) {
+            let ageSec = Date().timeIntervalSince1970 - act.attributes.startedAtEpoch
+            if terminalByConvId[cid] == nil && ageSec >= 0 && ageSec < Self.startupGraceWindowSec {
+              continue
+            }
             let terminal = terminalByConvId[cid] ?? ("done", "任务完成")
             let finalState = MementoTaskAttributes.ContentState(
               status: terminal.status,
@@ -501,7 +668,9 @@ function modifyAppDelegate(contents) {
 
   let newContents = contents;
   if (!newContents.includes("import ActivityKit")) {
-    newContents = newContents.replace("import React", "import React\nimport ActivityKit");
+    newContents = newContents.replace("import React", "import React\nimport ActivityKit\nimport UIKit\nimport os");
+  } else if (!newContents.includes("import os")) {
+    newContents = newContents.replace("import ActivityKit", "import ActivityKit\nimport UIKit\nimport os");
   }
 
   const managerCode = buildManagerCode();

@@ -16,6 +16,7 @@ async function makeTempGitRepo(): Promise<{ repo: string; home: string }> {
   const repo = join(base, "demo-repo");
   const home = join(base, "home");
   execFileSync("git", ["init", "-b", "main", repo], { stdio: "ignore" });
+  execFileSync("git", ["config", "core.autocrlf", "false"], { cwd: repo });
   execFileSync("git", ["config", "user.email", "test@memento.local"], { cwd: repo });
   execFileSync("git", ["config", "user.name", "Memento Test"], { cwd: repo });
   await writeFile(join(repo, "README.md"), "# Demo\n", "utf8");

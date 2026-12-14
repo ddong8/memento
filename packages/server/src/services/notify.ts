@@ -251,6 +251,31 @@ export async function sendApnsPush(
   return delivered > 0;
 }
 
+export function normalizeLiveActivityEngine(
+  executionMode?: string | null,
+  model?: string | null,
+): string {
+  const raw = String(executionMode || "").toLowerCase().trim();
+  if (raw === "gemini" || raw.includes("gemini-cli")) return "Gemini";
+  if (raw.includes("antigravity") || raw.includes("agy")) return "AGY";
+  if (raw.includes("claude")) return "Claude";
+  if (raw.includes("codex") || raw.includes("openai") || raw.includes("gpt")) return "Codex";
+  if (raw.includes("workbuddy") || raw.includes("codebuddy") || raw === "wb") return "WB";
+  if (raw === "cursor" || raw.includes("cursor-agent")) return "Cursor";
+  if (raw === "opencode" || raw.includes("opencode")) return "OpenCode";
+  if (raw === "kiro" || raw.includes("kiro")) return "Kiro";
+  if (raw === "copilot" || raw.includes("copilot")) return "Copilot";
+  if (raw === "shell" || raw === "bash" || raw === "sh") return "Shell";
+
+  const mod = String(model || "").toLowerCase().trim();
+  if (mod.includes("claude")) return "Claude";
+  if (mod.includes("gemini") || mod.includes("antigravity")) return "AGY";
+  if (mod.includes("codex") || mod.includes("gpt") || mod.includes("o1") || mod.includes("o3") || mod.includes("o4")) {
+    return "Codex";
+  }
+  return "AI";
+}
+
 export async function sendApnsLiveActivity(
   settings: Settings,
   db: Db,
@@ -263,10 +288,14 @@ export async function sendApnsLiveActivity(
     dismissalDate?: number | null;
     priority?: string;
     userId?: string | null;
+    postJson?: typeof http2PostJson;
   } = {},
 ): Promise<boolean> {
   const jwt = await getApnsJwt(settings);
-  if (!jwt) return false;
+  if (!jwt) {
+    console.warn(`[apns-live-activity] skipped event=${event}: missing or invalid APNs auth key/credentials`);
+    return false;
+  }
   const valid = [...new Set(tokens.map((t) => t.trim()).filter((t) => t.length >= 32 && /^[0-9a-fA-F]+$/.test(t)))];
   if (!valid.length) return false;
 
@@ -289,23 +318,37 @@ export async function sendApnsLiveActivity(
   const hosts = settings.apnsProduction
     ? ["api.push.apple.com", "api.sandbox.push.apple.com"]
     : ["api.sandbox.push.apple.com", "api.push.apple.com"];
+  const postJson = opts.postJson ?? http2PostJson;
   let delivered = 0;
   const dead = new Set<string>();
   for (const tok of valid) {
+    let tokenDelivered = false;
+    let tokenDead = false;
     for (const host of hosts) {
       try {
-        const res = await http2PostJson(host, `/3/device/${tok}`, headers, { aps }, 8000);
+        const res = await postJson(host, `/3/device/${tok}`, headers, { aps }, 8000);
         if (res.status === 200) {
           delivered++;
+          tokenDelivered = true;
+          tokenDead = false;
           break;
         }
         if (res.status === 410 || (res.status === 400 && res.text.includes("BadDeviceToken"))) {
-          dead.add(tok);
+          tokenDead = true;
           continue;
         }
-      } catch {
-        /* ignore */
+        console.warn(
+          `[apns-live-activity] host=${host} event=${event} status=${res.status} tok=${tok.slice(0, 8)}... body=${res.text.slice(0, 160)}`,
+        );
+        break;
+      } catch (err) {
+        console.warn(
+          `[apns-live-activity] host=${host} event=${event} tok=${tok.slice(0, 8)}... error=${err instanceof Error ? err.message : String(err)}`,
+        );
       }
+    }
+    if (!tokenDelivered && tokenDead) {
+      dead.add(tok);
     }
   }
   if (dead.size && opts.userId) {
@@ -316,7 +359,11 @@ export async function sendApnsLiveActivity(
 
 async function pruneDeadTokens(db: Db, userId: string, dead: Set<string>) {
   try {
-    const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const [u] = await db
+      .select({ id: users.id, notifySettings: users.notifySettings })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
     if (!u || !u.notifySettings || typeof u.notifySettings !== "object") return;
     const prefs = { ...(u.notifySettings as Record<string, unknown>) };
     let changed = false;
@@ -435,7 +482,11 @@ export async function notifyUser(
   if (!userId) return false;
   const redis = deps.redis();
   if (await isDuplicatePush(redis, userId, title, body)) return true;
-  const [user] = await deps.db.select().from(users).where(eq(users.id, userId)).limit(1);
+  const [user] = await deps.db
+    .select({ id: users.id, notifySettings: users.notifySettings })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
   const prefs = (user?.notifySettings && typeof user.notifySettings === "object" ? user.notifySettings : {}) as Record<string, unknown>;
   const toggleMap: Record<string, string> = {
     risky: "notify_risky",
@@ -525,14 +576,20 @@ export async function pushLiveActivityEvent(
     elapsedSeconds?: number;
     title?: string;
     engine?: string;
+    model?: string | null;
     deviceName?: string;
     startedAtEpoch?: number | null;
+    postJson?: typeof http2PostJson;
   },
 ): Promise<boolean> {
   if (!userId || !conversationId) return false;
   try {
     const loadUser = async () => {
-      const [u] = await deps.db.select().from(users).where(eq(users.id, userId)).limit(1);
+      const [u] = await deps.db
+        .select({ id: users.id, notifySettings: users.notifySettings })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
       return u ?? null;
     };
     let user = await loadUser();
@@ -553,10 +610,16 @@ export async function pushLiveActivityEvent(
     if (event === "start") {
       const actTok = actMap[conversationId];
       if (actTok) {
-        return await sendApnsLiveActivity(deps.settings, deps.db, [actTok], "update", contentState, { priority: "10", userId });
+        const updated = await sendApnsLiveActivity(deps.settings, deps.db, [actTok], "update", contentState, {
+          priority: "10",
+          userId,
+          postJson: opts.postJson,
+        });
+        if (updated) return true;
+        // Existing per-conversation token is stale/ended/dismissed on device: fall back to push-to-start!
       }
       if (!startTokens.length) return false;
-      const engine = opts.engine || "AI";
+      const engine = normalizeLiveActivityEngine(opts.engine, opts.model);
       const title = opts.title || "后台任务";
       const attributes = {
         conversationId,
@@ -567,9 +630,10 @@ export async function pushLiveActivityEvent(
       };
       return await sendApnsLiveActivity(deps.settings, deps.db, startTokens, "start", contentState, {
         attributes,
-        alert: { title: `Memento · ${engine} 任务已启动`, body: (opts.title || opts.currentStep).slice(0, 60) },
+        alert: { title: `Memento · ${engine} 任务已启动`, body: (opts.title || safeStep).slice(0, 60) },
         priority: "10",
         userId,
+        postJson: opts.postJson,
       });
     }
 
@@ -594,6 +658,7 @@ export async function pushLiveActivityEvent(
         dismissalDate: 0,
         priority: "10",
         userId,
+        postJson: opts.postJson,
       });
       if (conversationId in actMap) {
         try {
@@ -617,6 +682,7 @@ export async function pushLiveActivityEvent(
     return await sendApnsLiveActivity(deps.settings, deps.db, [actTok], "update", contentState, {
       priority: opts.status === "generating" ? "5" : "10",
       userId,
+      postJson: opts.postJson,
     });
   } catch {
     return false;

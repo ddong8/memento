@@ -57,59 +57,6 @@ import { publicRoutes, toolRoutes } from "./routes/tools";
 import { updateRoutes } from "./routes/updates";
 import { accessLogEnabled, logLine, shouldLogRequest } from "./access-log";
 
-/** Paths this server answers, used by the standalone/reverse-proxy entrance. */
-export const MIGRATED_PATHS = [
-  "/api/auth",
-  "/api/auth/oidc",
-  "/api/scim/v2",
-  "/api/admin",
-  "/api/todos",
-  "/api/tools",
-  "/api/public",
-  "/api/dashboard",
-  "/api/hierarchy",
-  "/api/documents",
-  "/api/media",
-  "/api/skills",
-  "/api/plugins",
-  "/api/system/update",
-  "/install",
-  "/api/events",
-  "/api/notify",
-  "/api/profile/llm",
-  "/api/profile",
-  "/api/daily",
-  "/api/life",
-  "/api/proactive",
-  "/api/data",
-  "/api/search",
-  "/api/ingest",
-  "/api/conversations",
-  "/api/collect/exclusions",
-  "/api/devices",
-  "/api/tasks",
-  "/api/terminal",
-  "/api/preview",
-  "/api/git",
-  "/api/agent/quotas",
-  "/api/quotas",
-  "/agent/quotas",
-  "/quotas",
-  "/api/scheduled-tasks",
-  "/api/ask",
-  "/api/agent/capabilities",
-  "/api/agent/models",
-  "/api/learning",
-  "/api/health/overview",
-  "/api/projects",
-  "/api/memory",
-  "/api/share",
-  "/api/studio",
-  "/api/plans",
-  "/api/missions",
-  "/api/relay",
-] as const;
-
 function skipStreamMiddleware(path: string): boolean {
   return (
     path === "/api/events/stream" ||
@@ -138,6 +85,10 @@ const HOP_BY_HOP = new Set([
   "transfer-encoding",
   "upgrade",
 ]);
+
+/** Reusable keep-alive agents for single-port standalone mode so proxying to local Next.js avoids per-asset TCP setup. */
+const webHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 });
+const webHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 });
 
 function isServerOwnedPath(path: string): boolean {
   return (
@@ -172,11 +123,12 @@ function proxyToWebUpstream(req: Request, upstreamBase: string): Promise<Respons
   return (hasBody ? req.arrayBuffer().then((ab) => Buffer.from(ab)) : Promise.resolve(null)).then(
     (bodyBuf) =>
       new Promise<Response>((resolve) => {
-        const mod = target.protocol === "https:" ? https : http;
+        const isHttps = target.protocol === "https:";
+        const mod = isHttps ? https : http;
         if (bodyBuf) headers["content-length"] = String(bodyBuf.byteLength);
         const upReq = mod.request(
           target,
-          { method: req.method, headers, timeout: 60_000 },
+          { method: req.method, headers, timeout: 60_000, agent: isHttps ? webHttpsAgent : webHttpAgent },
           (upRes) => {
             const outHeaders = new Headers();
             for (const [k, v] of Object.entries(upRes.headers)) {

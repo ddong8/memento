@@ -721,3 +721,31 @@ export class JsonlTailer {
     return rows;
   }
 }
+
+const AGY_BYPASS_PERMISSION_MODES = new Set([
+  "full",
+  "bypass",
+  "bypasspermissions",
+  "dangerously_skip",
+  "dangerously-skip",
+  "dangerously-skip-permissions",
+  "yolo",
+]);
+
+/** Whether a `--permission` value explicitly requests full permission bypass on `agy acp --stdio`. */
+export function shouldSkipAgyPermissions(permission: string | undefined): boolean {
+  const norm = (permission ?? "").trim().toLowerCase();
+  if (!norm) return false;
+  return AGY_BYPASS_PERMISSION_MODES.has(norm);
+}
+
+/** Builds CLI flags for `agy acp --stdio`, only adding `--dangerously-skip-permissions` in full-bypass modes. */
+export function buildAgyAcpFlags(opts: { permission?: string; appDataDir?: string } = {}): string[] {
+  const safeAppDataDir = opts.appDataDir && /^[\w.-]+$/.test(opts.appDataDir) ? opts.appDataDir : "antigravity-cli";
+  return [
+    "acp",
+    "--stdio",
+    ...(shouldSkipAgyPermissions(opts.permission) ? ["--dangerously-skip-permissions"] : []),
+    ...(safeAppDataDir !== "antigravity-cli" ? ["--app-data-dir", safeAppDataDir] : []),
+  ];
+}

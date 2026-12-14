@@ -17,6 +17,7 @@ import { createInterface } from "node:readline";
 import { autoPermissionOption, chosenPermissionOption, toolDetail as permToolDetail, type PermissionMode, type PermissionOption } from "../acp-runner/protocol.js";
 import {
   acpToolDetail,
+  buildAgyAcpFlags,
   cleanToolOutput,
   clip,
   extractAcpToolOutput,
@@ -37,6 +38,7 @@ import {
   readAgyConversationState,
   resolveAcpModel,
   resolveAgyHome,
+  shouldSkipAgyPermissions,
   str,
   timerSeconds,
   unwrapTranscriptArgs,
@@ -56,7 +58,7 @@ const args = {
   effort: "",
   timeout: 0,
   systemAppend: process.env.MEMENTO_AGY_SYSTEM_APPEND || "",
-  permission: "full" as PermissionMode,
+  permission: "full",
   prompt: "",
 };
 
@@ -70,7 +72,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--effort") args.effort = argv[++i] ?? "";
   else if (a === "--timeout") args.timeout = Number(argv[++i] ?? 0) || 0;
   else if (a === "--system-append") args.systemAppend = argv[++i] ?? "";
-  else if (a === "--permission") args.permission = (argv[++i] ?? "full") as PermissionMode;
+  else if (a === "--permission") args.permission = (argv[++i] ?? "").trim();
   else if (a === "--") {
     args.prompt = argv.slice(i + 1).join(" ");
     break;
@@ -108,12 +110,7 @@ const KEEPALIVE_INTERVAL_MS = Number(process.env.MEMENTO_AGY_KEEPALIVE_MS) || 30
 const TIMER_WAKE_GRACE_MS = 120_000;
 
 const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.agy);
-const acpFlags = [
-  "acp",
-  "--stdio",
-  "--dangerously-skip-permissions",
-  ...(safeAppDataDir !== "antigravity-cli" ? ["--app-data-dir", safeAppDataDir] : []),
-];
+const acpFlags = buildAgyAcpFlags({ permission: args.permission, appDataDir: safeAppDataDir });
 const server = viaShell
   ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true })
   : spawn(args.agy, acpFlags, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
@@ -1000,7 +997,12 @@ function onServerRequest(msg: Json): void {
     const tc = isObj(p.toolCall) ? p.toolCall : {};
     const kind = str(tc.kind) || "other";
     // Full access (memento's default) allows as before; other modes ask what the mode leaves open
-    const auto = permAllowedKinds.has(kind) ? autoPermissionOption(options, kind, "full") : autoPermissionOption(options, kind, args.permission);
+    const effectivePerm: PermissionMode = shouldSkipAgyPermissions(args.permission)
+      ? "full"
+      : args.permission === "supervised" || args.permission === "auto_edits" || args.permission === "auto"
+        ? args.permission
+        : "auto";
+    const auto = permAllowedKinds.has(kind) ? autoPermissionOption(options, kind, "full") : autoPermissionOption(options, kind, effectivePerm);
     if (auto || !options.length) {
       const allow = opts.find((o) => str(o.kind).startsWith("allow")) ?? opts[0];
       respond(msg.id, { outcome: { outcome: "selected", optionId: auto ?? (str(allow?.optionId) || "allow") } });

@@ -1,7 +1,8 @@
 "use client";
 
-import { memo, type RefObject } from "react";
+import { memo, useCallback, useSyncExternalStore, type RefObject } from "react";
 import { Icon, type IconName } from "@/components/aurora/Icon";
+import type { ActiveStreamingTurnStore, ActiveWaitingQuestion } from "@/components/ask/ActiveStreamingTurnBubble";
 import type { FollowUp } from "@/lib/ask/followups";
 import { formatAttachmentSize, type ChatAttachmentKind } from "@/lib/ask/turns";
 
@@ -590,6 +591,40 @@ export const WaitingQuestionBanner = memo(function WaitingQuestionBanner({
         {isZh ? "立即回复 ↓" : "Respond ↓"}
       </span>
     </div>
+  );
+});
+
+const getServerWaitingQuestion = (): ActiveWaitingQuestion | null => null;
+
+/**
+ * Subscribes directly to the isolated ActiveStreamingTurnStore so live `kind: "question"` events
+ * show and clear the sticky waiting banner immediately without re-rendering the parent AskPage.
+ */
+export const ActiveWaitingQuestionBanner = memo(function ActiveWaitingQuestionBanner({
+  store,
+  staticWaitingQuestion,
+  isZh,
+  bottomRef,
+}: {
+  store: ActiveStreamingTurnStore;
+  staticWaitingQuestion: ActiveWaitingQuestion | null;
+  isZh: boolean;
+  bottomRef: RefObject<HTMLDivElement | null>;
+}) {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => store.subscribe(() => onStoreChange()),
+    [store],
+  );
+  const getSnapshot = useCallback(() => store.getWaitingQuestion(), [store]);
+  const liveWaitingQuestion = useSyncExternalStore(subscribe, getSnapshot, getServerWaitingQuestion);
+  const activeWaitingQuestion = liveWaitingQuestion ?? staticWaitingQuestion;
+
+  return (
+    <WaitingQuestionBanner
+      activeWaitingQuestion={activeWaitingQuestion}
+      isZh={isZh}
+      bottomRef={bottomRef}
+    />
   );
 });
 

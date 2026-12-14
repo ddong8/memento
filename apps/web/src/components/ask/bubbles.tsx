@@ -32,6 +32,7 @@ import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { api, getApiBase } from "@/lib/api-client";
 import { useMediaInspector, useMediaInspectorOpen } from "@/components/viewers/MediaInspectorContext";
 import { detectMediaType } from "@/components/viewers/media-utils";
+import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 
 /** Isolated live elapsed timer so ticking while thinking never re-renders the Markdown body. */
 function ThinkingDurationMeta({ isLive, charCount }: { isLive?: boolean; charCount: number }) {
@@ -504,6 +505,18 @@ export const UserBubble = memo(function UserBubble({
                       preload="metadata"
                       src={href}
                       onClick={(e) => e.stopPropagation()}
+                      onPlay={() =>
+                        applyMediaSessionMetadata({
+                          title: att.name || "语音附件",
+                          playbackState: "playing",
+                        })
+                      }
+                      onPause={() =>
+                        applyMediaSessionMetadata({
+                          title: att.name || "语音附件",
+                          playbackState: "paused",
+                        })
+                      }
                       style={{
                         width: "100%",
                         maxWidth: "100%",

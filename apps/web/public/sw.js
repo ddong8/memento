@@ -1,7 +1,7 @@
 // Memento PWA Service Worker — High performance cache-first for static assets
-const CACHE_NAME = "memento-static-v2";
+const CACHE_NAME = "memento-static-v3";
 const STATIC_EXTENSIONS = /\.(?:js|css|woff2?|ttf|png|jpe?g|webp|svg|ico)$/i;
-const BYPASS_ICON_PATH = /^\/(?:favicon|apple-touch-icon)/i;
+const BYPASS_ICON_PATH = /^\/(?:favicon|apple-touch-icon|memento-artwork|pwa-|notification-badge)/i;
 
 self.addEventListener("install", () => {
   self.skipWaiting();

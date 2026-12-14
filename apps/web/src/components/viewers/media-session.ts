@@ -2,6 +2,54 @@
 
 import React, { useEffect } from "react";
 
+const ARTWORK_512_PATH = "/memento-artwork-512.png?v=2";
+const ARTWORK_192_PATH = "/memento-artwork-192.png?v=2";
+
+function resolveAbsoluteMediaUrl(path: string): string {
+  if (!path) return "";
+  if (
+    path.startsWith("http://") ||
+    path.startsWith("https://") ||
+    path.startsWith("blob:") ||
+    path.startsWith("data:")
+  ) {
+    return path;
+  }
+  return new URL(path.startsWith("/") ? path : `/${path}`, window.location.origin).href;
+}
+
+/**
+ * Set MediaSession metadata (Lock Screen / Now Playing artwork & title) for any HTML audio/video element,
+ * including inline `<audio>` previews outside `AudioPlayer`.
+ */
+export function applyMediaSessionMetadata(
+  opts: {
+    title?: string;
+    poster?: string | null;
+    playbackState?: MediaSessionPlaybackState;
+  } = {},
+): void {
+  if (typeof window === "undefined" || !("mediaSession" in navigator)) return;
+  try {
+    const art512 = opts.poster ? resolveAbsoluteMediaUrl(opts.poster) : resolveAbsoluteMediaUrl(ARTWORK_512_PATH);
+    const art192 = opts.poster ? resolveAbsoluteMediaUrl(opts.poster) : resolveAbsoluteMediaUrl(ARTWORK_192_PATH);
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: opts.title || "Memento 媒体",
+      artist: "Memento",
+      album: "AI 编程记忆",
+      artwork: [
+        { src: art512, sizes: "512x512", type: "image/png" },
+        { src: art192, sizes: "192x192", type: "image/png" },
+      ],
+    });
+    if (opts.playbackState) {
+      navigator.mediaSession.playbackState = opts.playbackState;
+    }
+  } catch {
+    // mediaSession metadata setup failed gracefully
+  }
+}
+
 export function useMediaSessionIntegration({
   mediaRef,
   title,
@@ -19,42 +67,9 @@ export function useMediaSessionIntegration({
   currentTime: number;
   playbackRate?: number;
 }) {
-  // 1. Sync title, artist and full-bleed borderless artwork
+  // 1. Sync title, artist and refined lock-screen cover artwork
   useEffect(() => {
-    if (typeof window === "undefined" || !("mediaSession" in navigator)) return;
-
-    try {
-      const getAbsoluteUrl = (path: string) => {
-        if (!path) return "";
-        if (
-          path.startsWith("http://") ||
-          path.startsWith("https://") ||
-          path.startsWith("blob:") ||
-          path.startsWith("data:")
-        ) {
-          return path;
-        }
-        return new URL(path.startsWith("/") ? path : `/${path}`, window.location.origin).href;
-      };
-
-      const defaultArt512 = getAbsoluteUrl("/memento-artwork-512.png");
-      const defaultArt192 = getAbsoluteUrl("/memento-artwork-192.png");
-
-      const art512 = poster ? getAbsoluteUrl(poster) : defaultArt512;
-      const art192 = poster ? getAbsoluteUrl(poster) : defaultArt192;
-
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: title || "Memento 媒体",
-        artist: "Memento",
-        album: "AI 编程记忆",
-        artwork: [
-          { src: art512, sizes: "512x512", type: "image/png" },
-          { src: art192, sizes: "192x192", type: "image/png" },
-        ],
-      });
-    } catch {
-      // mediaSession metadata setup failed gracefully
-    }
+    applyMediaSessionMetadata({ title, poster });
   }, [title, poster]);
 
   // 2. Sync playback state (playing vs paused)

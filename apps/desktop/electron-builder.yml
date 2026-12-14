@@ -31,7 +31,7 @@ mac:
       arch: [arm64]
     - target: zip
       arch: [arm64]
-  icon: build/icon.png
+  icon: build/AppIcon.icon
   # Without a Developer ID in the repository's secrets: ad-hoc signed in CI with a stable designated
   # requirement (afterSign), so auto-updates keep the same identity. With one, desktop-release.yml
   # passes the identity, the hardened runtime and build/entitlements.mac.plist, and notarizes.

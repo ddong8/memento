@@ -28,6 +28,7 @@ import {
 } from "@/lib/studio-api";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 
 const StudioComputePanel = dynamic(
   () => import("@/components/studio/StudioComputePanel").then((m) => m.StudioComputePanel),
@@ -1336,6 +1337,18 @@ function StudioInner() {
                               src={studioAssetUrl(shot.tts_preview_path)}
                               controls
                               className="w-full h-8"
+                              onPlay={() =>
+                                applyMediaSessionMetadata({
+                                  title: shot.dialogue?.trim() || `镜头 #${shot.sort_order} 配音试听`,
+                                  playbackState: "playing",
+                                })
+                              }
+                              onPause={() =>
+                                applyMediaSessionMetadata({
+                                  title: shot.dialogue?.trim() || `镜头 #${shot.sort_order} 配音试听`,
+                                  playbackState: "paused",
+                                })
+                              }
                             />
                           )}
                         </div>

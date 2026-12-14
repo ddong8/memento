@@ -282,8 +282,8 @@ export async function sendLocalNotification(
       try {
         const notif = new Notification(title, {
           body,
-          icon: "/favicon.png",
-          badge: "/favicon.png",
+          icon: "/favicon.png?v=4",
+          badge: "/notification-badge.png?v=1",
           tag: notifTag,
         });
         notif.onclick = handleNotificationClick;
@@ -297,7 +297,8 @@ export async function sendLocalNotification(
         if (perm === "granted") {
           const notif = new Notification(title, {
             body,
-            icon: "/favicon.png",
+            icon: "/favicon.png?v=4",
+            badge: "/notification-badge.png?v=1",
             tag: notifTag,
           });
           notif.onclick = handleNotificationClick;

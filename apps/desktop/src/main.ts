@@ -781,26 +781,30 @@ function showNotification(title: string, body: string, targetUrl?: string): void
 
   if (Notification.isSupported()) {
     try {
-      const iconCandidates = [
-        join(__dirname, "static", "icon@2x.png"),
-        join(__dirname, "static", "icon.png"),
-        join(__dirname, "static", "tray@2x.png"),
-        join(__dirname, "static", "tray.png"),
-      ];
-      let icon = nativeImage.createEmpty();
-      for (const candidate of iconCandidates) {
-        if (existsSync(candidate)) {
-          const loaded = nativeImage.createFromPath(candidate);
-          if (!loaded.isEmpty()) {
-            icon = loaded;
-            break;
+      let icon: Electron.NativeImage | undefined;
+      // macOS Notification Center already renders the official app icon on the left;
+      // passing `icon` attaches a duplicate square thumbnail on the right.
+      if (process.platform !== "darwin") {
+        const iconCandidates = [
+          join(__dirname, "static", "icon@2x.png"),
+          join(__dirname, "static", "icon.png"),
+          join(__dirname, "static", "tray@2x.png"),
+          join(__dirname, "static", "tray.png"),
+        ];
+        for (const candidate of iconCandidates) {
+          if (existsSync(candidate)) {
+            const loaded = nativeImage.createFromPath(candidate);
+            if (!loaded.isEmpty()) {
+              icon = loaded;
+              break;
+            }
           }
         }
       }
       const notification = new Notification({
         title: title || "Memento · AI 执事",
         body,
-        icon: icon.isEmpty() ? undefined : icon,
+        ...(icon ? { icon } : {}),
       });
       notification.on("click", () => {
         void navigateApp(targetUrl || "/ask");
@@ -1179,16 +1183,22 @@ function refreshTray(): void {
 function createTray(): void {
   const isMac = process.platform === "darwin";
   const isWin = process.platform === "win32";
-  // macOS menu bar standard: native 16x16 pt Template image (*Template.png).
+  // macOS menu bar standard: native 18x18 pt Template image (*Template.png + @2x).
   // Windows system tray: multi-DPI .ico; Linux: high-DPI colored brand icon.
   const name = isMac ? "trayTemplate.png" : isWin ? "icon.ico" : "icon.png";
   const iconPath = join(__dirname, "static", name);
   let icon = nativeImage.createFromPath(iconPath);
+  let usedMacFallback = false;
   if (icon.isEmpty()) {
     icon = nativeImage.createFromPath(join(__dirname, "static", "tray.png"));
+    usedMacFallback = isMac;
   }
   if (isMac && !icon.isEmpty()) {
-    icon = icon.resize({ width: 16, height: 16 });
+    // Preserve multi-representation @2x Retina sharpness for trayTemplate.png;
+    // only resize if falling back to the oversized 32px colored tray.png.
+    if (usedMacFallback) {
+      icon = icon.resize({ width: 18, height: 18, quality: "best" });
+    }
     icon.setTemplateImage(true);
   } else if (!isMac && !isWin && !icon.isEmpty()) {
     icon = icon.resize({ width: 32, height: 32, quality: "best" });

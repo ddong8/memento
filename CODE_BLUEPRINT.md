@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5d0e7ff3` · Updated: `2026-12-13`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4d03ac92` · Updated: `2026-12-13`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 409 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 306 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `7446e07c` (2026-12-13): fix(web): 账户菜单与全站浮层弹窗改为纯净实底并优化视觉层次（v1.0.203）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-LATEX-MATH`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`
+- 最近改动 (Latest): `4929e1f2` (2026-12-14): fix(live-activity,server,web,mobile): 修复切出 iOS App 后后台任务不显示灵动岛问题（v1.0.204）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -706,7 +706,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (14 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (15 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (11 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (10 commits)
@@ -738,12 +738,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `4929e1f2` (2026-12-14): fix(live-activity,server,web,mobile): 修复切出 iOS App 后后台任务不显示灵动岛问题（v1.0.204）
 - `7446e07c` (2026-12-13): fix(web): 账户菜单与全站浮层弹窗改为纯净实底并优化视觉层次（v1.0.203）
 - `2de5e574` (2026-12-13): fix(standalone,web,daemon): 修复首次登录残留登录页并全面优化单机版响应速度（v1.0.202）
 - `034973d2` (2026-12-13): chore(mobile): 递增 iOS TestFlight 构建号至 27（v1.0.201）
 - `0bff685c` (2026-12-13): fix(daemon): 等待异步 agent_quotas 上报以消除 model-limits 单测竞态
 - `b2a105e7` (2026-12-13): fix(daemon): 修复 worktree-gc 单测在 Windows NTFS 时钟粒度下的偶发抖动
-- `aa2f4045` (2026-12-13): fix(desktop): 按目标平台分隔符拼接 Docker 插件目录以修复 Windows 单测
 
 ## 10. Key Environment Variables & Configuration
 
@@ -766,8 +766,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `4929e1f2` fix(live-activity,server,web,mobile): 修复切出 iOS App 后后台任务不显示灵动岛问题（v1.0.204） → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-ALL-TYPESCRIPT`, `S-RUN-STATE`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
 - `7446e07c` fix(web): 账户菜单与全站浮层弹窗改为纯净实底并优化视觉层次（v1.0.203） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-LATEX-MATH`
-- `2de5e574` fix(standalone,web,daemon): 修复首次登录残留登录页并全面优化单机版响应速度（v1.0.202） → `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-QUOTA-PANEL-TRUE`, `R-REPLICA-STATE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-ASK-ANY-ATTACHMENT`, `R-CONV-PIN-INSTANT`, `S-CONV-LIST`, `S-QUOTA`, `S-LOGIN-TICKET`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

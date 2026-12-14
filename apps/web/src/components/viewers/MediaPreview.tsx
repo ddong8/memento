@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { FiDownload, FiVideo, FiFileText, FiSidebar } from "react-icons/fi";
+import { SiWechat } from "react-icons/si";
+import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/lib/media-share";
 import { useMediaInspector } from "./MediaInspectorContext";
 import { ImageViewerModal } from "./ImageViewerModal";
 import { ImagePreview, type ImagePreviewProps } from "./ImagePreview";
@@ -98,9 +100,17 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
 
   // Fallback downloadable file card (PDF, archive, documents)
   return (
-    <div className="my-2.5 p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 flex items-center justify-between gap-3 max-w-md hover:border-[var(--aurora-accent)]/50 transition-colors">
+    <div
+      draggable={Boolean(resolved.localPath)}
+      onDragStart={(e) => {
+        if (resolved.localPath && startDesktopFileDrag(resolved.localPath)) {
+          e.preventDefault();
+        }
+      }}
+      className="my-2.5 p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 flex items-center justify-between gap-3 max-w-md hover:border-[var(--aurora-accent)]/50 transition-colors"
+    >
       <div className="flex items-center gap-2.5 min-w-0">
-        <span className="p-2 rounded-lg bg-[var(--aurora-accent)]/10 text-[var(--aurora-accent)]">
+        <span className="p-2 rounded-lg bg-[var(--aurora-accent)]/10 text-[var(--aurora-accent)] shrink-0">
           <FiFileText className="w-4 h-4" />
         </span>
         <div className="min-w-0">
@@ -112,16 +122,35 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
           </div>
         </div>
       </div>
-      <a
-        href={finalDownloadUrl}
-        download={displayTitle}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--aurora-accent)] hover:opacity-90 text-white text-xs font-medium transition-all shrink-0"
-      >
-        <FiDownload className="w-3.5 h-3.5" />
-        <span>下载</span>
-      </a>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() =>
+            void shareMediaFile({
+              url: finalDownloadUrl,
+              localPath: resolved.localPath,
+              filename: displayTitle,
+              title: displayTitle,
+              preferWeChat: true,
+            })
+          }
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] border border-[#07C160]/25 text-xs font-medium transition-all cursor-pointer shrink-0"
+          title={resolved.localPath ? "发给微信（复制真实文件，也可直接拖进微信）" : "发给微信 / 分享文件"}
+        >
+          <SiWechat className="w-3.5 h-3.5" />
+          <span>{getShareToWeChatLabel()}</span>
+        </button>
+        <a
+          href={finalDownloadUrl}
+          download={displayTitle}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--aurora-accent)] hover:opacity-90 text-white text-xs font-medium transition-all shrink-0"
+        >
+          <FiDownload className="w-3.5 h-3.5" />
+          <span>下载</span>
+        </a>
+      </div>
     </div>
   );
 }

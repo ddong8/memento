@@ -33,6 +33,8 @@ import { api, getApiBase } from "@/lib/api-client";
 import { useMediaInspector, useMediaInspectorOpen } from "@/components/viewers/MediaInspectorContext";
 import { detectMediaType } from "@/components/viewers/media-utils";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
+import { shareMediaFile } from "@/lib/media-share";
+import { SiWechat } from "react-icons/si";
 
 /** Isolated live elapsed timer so ticking while thinking never re-renders the Markdown body. */
 function ThinkingDurationMeta({ isLive, charCount }: { isLive?: boolean; charCount: number }) {
@@ -485,6 +487,26 @@ export const UserBubble = memo(function UserBubble({
                         style={{ border: "none", background: "transparent" }}
                       >
                         <Icon name="eye" size={14} />
+                      </button>
+                    )}
+                    {(dlHref || href) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void shareMediaFile({
+                            url: dlHref || href,
+                            filename: att.name,
+                            mimeType: att.mime,
+                            title: att.name,
+                            preferWeChat: true,
+                          });
+                        }}
+                        title="发给微信 / 分享文件"
+                        className="p-1.5 rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
+                        style={{ border: "none", background: "transparent" }}
+                      >
+                        <SiWechat size={14} />
                       </button>
                     )}
                     {dlHref && (

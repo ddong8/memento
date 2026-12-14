@@ -342,7 +342,11 @@ shareRoutes.get("/public/:token", async (c) => {
   const viewer = await optionalUser(c);
   const link = await loadActiveShare(db, c.req.param("token"), viewer);
   const [owner] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, link.ownerUserId)).limit(1);
-  await recordView(db, link.id, c);
+  // Allow Next.js SSR metadata / link crawlers to inspect title & summary without inflating view_count.
+  const isPeek = c.req.query("peek") === "1";
+  if (!isPeek) {
+    await recordView(db, link.id, c);
+  }
   const [vc] = await db.select({ n: count() }).from(shareViews).where(eq(shareViews.shareId, link.id));
   return c.json({
     kind: link.kind,

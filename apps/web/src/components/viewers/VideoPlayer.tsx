@@ -8,6 +8,7 @@ import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
 import { FiPlay, FiPause, FiVolume2, FiVolumeX, FiMaximize2, FiMinimize2, FiDownload, FiExternalLink, FiCopy, FiCheck, FiAlertCircle, FiVideo, FiFileText, FiRotateCw, FiX, FiFolder, FiSidebar, FiShare2, FiRepeat, FiLayers, FiCamera, FiLock, FiUnlock, FiSearch, FiSliders, FiSmartphone } from "react-icons/fi";
 import { desktop } from "@/lib/desktop";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
+import { shareMediaFile } from "@/lib/media-share";
 import { deviceRelayUrl, fileDevice } from "@/lib/file-devices";
 import { directMediaUrl, markDirectFailed } from "@/lib/p2p";
 import { cacheVideoInBackground, evictCachedVideo, getCachedVideoUrl, peekCachedVideoUrl } from "@/lib/video-cache";
@@ -1209,27 +1210,17 @@ export function VideoPlayer({
   };
 
   const handleShare = async () => {
-    const shareUrl = finalDownloadUrl;
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-      try {
-        await navigator.share({
-          title: displayTitle,
-          text: `分享视频：${displayTitle}`,
-          url: shareUrl,
-        });
-        return;
-      } catch {
-        // user cancelled or fallback
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    const res = await shareMediaFile({
+      url: finalDownloadUrl,
+      localPath,
+      filename: downloadFilename,
+      title: displayTitle,
+      preferWeChat: true,
+    });
+    if (res.ok && (res.channel === "desktop-clipboard" || res.channel === "clipboard-url")) {
       setCopied(true);
-      showInAppToast("已复制分享链接", displayTitle);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
     }
   };
 

@@ -25,6 +25,9 @@ export interface WebViewBridgeMessage {
   body?: string;
   url?: string;
   text?: string;
+  filename?: string;
+  mimeType?: string;
+  preferWeChat?: boolean;
   server?: string;
   resetAuth?: boolean;
   key?: string;
@@ -45,6 +48,7 @@ export interface WebViewBridgeMessage {
 export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
   "notify",
   "share",
+  "share_file",
   "live_activity",
   "route",
   "server:switch",

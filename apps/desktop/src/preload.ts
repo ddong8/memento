@@ -32,6 +32,13 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   pickDirectory: (defaultPath?: string) => ipcRenderer.invoke("dialog:pick-directory", defaultPath),
   readFile: (path: string) => ipcRenderer.invoke("fs:read-file", path),
   fetchText: (url: string) => ipcRenderer.invoke("net:fetch-text", url),
+  share: {
+    copyFileForWeChat: (options: { localPath?: string; url?: string; filename?: string; openWeChat?: boolean }) =>
+      ipcRenderer.invoke("share:copy-file-for-wechat", options),
+    openSystemShareMenu: (options: { localPath?: string; url?: string; filename?: string }) =>
+      ipcRenderer.invoke("share:open-system-menu", options),
+    startFileDrag: (localPath: string) => ipcRenderer.send("share:start-drag", localPath),
+  },
   // Each segment encoded, so "#" and "?" in a file name stay part of it
   toMediaUrl: (path: string) => `memento-media://local${path.startsWith("/") ? "" : "/"}${path.split("/").map(encodeURIComponent).join("/")}`,
   // memento-media:// URLs take ?remote=<server relay URL> and fetch from there when the file isn't on this computer

@@ -2,14 +2,14 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.205",
+    "version": "1.0.206",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.ihasy.memento",
-      "buildNumber": "29",
+      "buildNumber": "30",
       "appleTeamId": "WHNZV34GK4",
       "icon": {
         "light": "./assets/icon.png",
@@ -87,7 +87,8 @@
         }
       ],
       "./plugins/withLiveActivity.js",
-      "./plugins/withAndroidSecurityAndQueries.js"
+      "./plugins/withAndroidSecurityAndQueries.js",
+      "./plugins/withAndroidFileShare.js"
     ],
     "scheme": "memento",
     "experiments": {

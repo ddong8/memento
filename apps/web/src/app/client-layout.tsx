@@ -62,8 +62,12 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   // layout metadata — including the English title — which clobbers whatever
   // we set on mount. Re-assert on every locale AND pathname change.
   useEffect(() => {
-    document.title = `${t.app.title} — ${t.app.subtitle}`;
     document.documentElement.lang = locale === "zh-CN" ? "zh" : "en";
+    // Preserve per-share document.title set by SSR generateMetadata and /s/[token] client state.
+    if (pathname && (pathname === "/s" || pathname.startsWith("/s/"))) {
+      return;
+    }
+    document.title = `${t.app.title} — ${t.app.subtitle}`;
   }, [locale, t.app.title, t.app.subtitle, pathname]);
 
   // Register PWA Service Worker for cache-first static asset delivery

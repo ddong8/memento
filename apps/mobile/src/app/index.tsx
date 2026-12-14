@@ -30,6 +30,7 @@ import { Icon, type IconName } from "../components/Icon";
 import { Button } from "../components/ui";
 import { fetchWithTimeout } from "../lib/api";
 import { isPairingDeepLink, parseDeepLinkAction, subscribeDeepLinkTarget } from "../lib/deeplink";
+import { shareRemoteFileNatively } from "../lib/file-share";
 import { isRecentlyNotified, markAsNotified, triggerLocalNotification } from "../lib/notifications";
 import { loadLocalSnapshot, saveLocalSnapshot, SNAPSHOT_CONVOS_KEY, useSession } from "../lib/session";
 import { routeModeLabel } from "../lib/standalone-route";
@@ -758,6 +759,20 @@ export default function WebShell() {
             shareContent.url = targetUrl;
           }
           void Share.share(shareContent).catch(() => undefined);
+        } else if (msg.type === "share_file" && typeof msg.url === "string" && msg.url.trim()) {
+          void shareRemoteFileNatively({
+            url: msg.url.trim(),
+            filename: typeof msg.filename === "string" ? msg.filename : undefined,
+            mimeType: typeof msg.mimeType === "string" ? msg.mimeType : undefined,
+            title: typeof msg.title === "string" ? msg.title : undefined,
+            preferWeChat: msg.preferWeChat !== false,
+            serverOrigin: activeApiBase || origin,
+            authToken: tokenRef.current,
+          }).then((res) => {
+            if (!res.ok && res.error) {
+              Alert.alert("分享失败", res.error);
+            }
+          });
         } else if (msg.type === "live_activity" && Platform.OS === "ios") {
           try {
             const now = Date.now();
@@ -808,7 +823,7 @@ export default function WebShell() {
         // not ours
       }
     },
-    [origin, switchServer],
+    [activeApiBase, origin, switchServer],
   );
 
   // Hug the bottom screen bezel concentrically (left/right 10pt, bottom 8pt on Face ID iPhones

@@ -2,7 +2,9 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { FiPlay, FiPause, FiDownload, FiCopy, FiCheck, FiSidebar } from "react-icons/fi";
+import { SiWechat } from "react-icons/si";
 import { showInAppToast } from "@/lib/native-notify";
+import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/lib/media-share";
 import { useMediaInspector } from "./MediaInspectorContext";
 import { formatTime, resolveMediaUrl, useDirectSrc, type ResolvedMedia } from "./media-utils";
 import { useMediaSessionIntegration } from "./media-session";
@@ -105,8 +107,24 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
     }
   };
 
+  const handleShare = async () => {
+    await shareMediaFile({
+      url: finalDownloadUrl,
+      localPath,
+      filename: downloadFilename,
+      title: displayTitle,
+      preferWeChat: true,
+    });
+  };
+
   return (
     <div
+      draggable={Boolean(localPath)}
+      onDragStart={(e) => {
+        if (localPath && startDesktopFileDrag(localPath)) {
+          e.preventDefault();
+        }
+      }}
       className={`my-3 p-3.5 rounded-2xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)]/80 backdrop-blur-md shadow-md flex flex-col gap-2.5 max-w-xl ${className}`}
     >
       <audio
@@ -161,6 +179,15 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
               <FiSidebar className="w-3.5 h-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleShare}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] text-[11px] font-medium transition-colors cursor-pointer"
+            title={localPath ? "发给微信（桌面端也可直接拖拽卡片到微信聊天框）" : "发给微信 / 分享音频文件"}
+          >
+            <SiWechat className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{getShareToWeChatLabel()}</span>
+          </button>
           <button
             type="button"
             onClick={handleCopy}

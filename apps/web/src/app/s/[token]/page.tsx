@@ -1,14 +1,32 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { SiWechat } from "react-icons/si";
 import { getApiBase } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
-import { Btn, Glass, Chip } from "@/components/aurora/primitives";
-import { Icon } from "@/components/aurora/Icon";
+import { useTheme } from "@/lib/theme-context";
+import { Btn, Chip } from "@/components/aurora/primitives";
+import { Icon, type IconName } from "@/components/aurora/Icon";
+import { MementoMark } from "@/components/aurora/MementoMark";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
+import { showInAppToast } from "@/lib/native-notify";
+import { shareMediaFile, getShareToWeChatLabel } from "@/lib/media-share";
+import {
+  buildConversationOutline,
+  buildSharedConversationsMarkdown,
+  buildSharedDownloadUrl,
+  formatByteSize,
+  formatToolDisplayName,
+  inferAttachmentCategory,
+  normalizeSharedSources,
+  resolveSharedMediaUrl,
+  sanitizeExportFilename,
+  type SharedAttachment,
+} from "@/lib/share-export";
 
 interface ShareMeta {
   kind: "timeline" | "daily" | "memory" | "conversation";
@@ -25,6 +43,7 @@ export interface SharedTurn {
   role: string;
   content: string;
   images?: string[];
+  attachments?: SharedAttachment[];
   thinking?: string | null;
   toolCalls?: Array<{
     name?: string;
@@ -132,8 +151,7 @@ type ErrState = "not_found" | "expired" | "revoked" | "load_failed" | "login_req
 
 function shareFetch(url: string): Promise<Response> {
   // Plain fetch + bearer if available. Bypasses authFetch's auto-redirect on
-  // 401, since on /s/<token> we want to show our own "login required" UI
-  // (which preserves the share URL so the visitor returns here after login).
+  // 401 so /s/<token> renders its own sign-in card preserving the return path.
   const headers: Record<string, string> = {};
   if (typeof window !== "undefined") {
     const token = localStorage.getItem("dr_token");
@@ -142,13 +160,70 @@ function shareFetch(url: string): Promise<Response> {
   return fetch(url, { headers });
 }
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fallback
+    }
+  }
+  if (typeof document !== "undefined") {
+    try {
+      const el = document.createElement("textarea");
+      el.value = text;
+      el.setAttribute("readonly", "");
+      el.style.position = "fixed";
+      el.style.left = "-9999px";
+      document.body.appendChild(el);
+      el.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(el);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function formatDateReadable(iso: string | null | undefined, locale: string): string {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
+  } catch {
+    return "";
+  }
+}
+
+function formatTimeReadable(iso: string | null | undefined, locale: string): string {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 export default function PublicSharePage() {
   const params = useParams();
   const token = params.token as string;
   const { t, locale } = useI18n();
+  const { theme, toggleTheme } = useTheme();
   const [meta, setMeta] = useState<ShareMeta | null>(null);
   const [payload, setPayload] = useState<ShareData | null>(null);
   const [error, setError] = useState<ErrState>(null);
+  const [copiedAll, setCopiedAll] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [showBackTop, setShowBackTop] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
+  const isZh = locale.startsWith("zh");
 
   useEffect(() => {
     let alive = true;
@@ -163,7 +238,8 @@ export default function PublicSharePage() {
           if (alive) setError(d.detail === "expired" ? "expired" : "revoked");
           return;
         }
-        const m = await r.json();
+        if (!r.ok) { if (alive) setError("load_failed"); return; }
+        const m: ShareMeta = await r.json();
         if (!alive) return;
         setMeta(m);
 
@@ -178,31 +254,138 @@ export default function PublicSharePage() {
     return () => { alive = false; };
   }, [token]);
 
-  if (error === "not_found") return <Centered msg={t.share.revokedNotice} />;
-  if (error === "revoked") return <Centered msg={t.share.revokedNotice} />;
-  if (error === "expired") return <Centered msg={t.share.expiredNotice} />;
-  if (error === "load_failed") return <Centered msg={t.loading} />;
-  if (error === "forbidden") return <Centered msg={t.share.revokedNotice} />;
+  useEffect(() => {
+    if (!meta) return;
+    const titleText = (meta.title || "").trim() || (isZh ? "对话分享" : "Shared conversation");
+    document.title = `${titleText} · Memento`;
+  }, [meta, isZh]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onScroll = () => setShowBackTop(window.scrollY > 560);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxImage(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightboxImage]);
+
+  const displayTitle = useMemo(() => {
+    if (!meta) return "";
+    if (meta.title && meta.title.trim()) return meta.title.trim();
+    if (payload?.kind === "conversation" && payload.data.conversations[0]?.title) {
+      return payload.data.conversations[0].title;
+    }
+    return meta.target_id;
+  }, [meta, payload]);
+
+  const handleCopyLink = useCallback(async () => {
+    const shareUrl = typeof window !== "undefined" ? window.location.href : "";
+    if (!shareUrl) return;
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function" && !/MicroMessenger/i.test(navigator.userAgent || "")) {
+      try {
+        await navigator.share({ title: displayTitle || "Memento", url: shareUrl });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+      }
+    }
+    const ok = await copyTextSafe(shareUrl);
+    if (ok) {
+      setCopiedLink(true);
+      showInAppToast(isZh ? "分享链接已复制" : "Share link copied", isZh ? "可直接粘贴发送到微信聊天" : shareUrl);
+      setTimeout(() => setCopiedLink(false), 2000);
+    }
+  }, [displayTitle, isZh]);
+
+  const handleCopyFullMarkdown = useCallback(async () => {
+    if (!payload || payload.kind !== "conversation" || !meta) return;
+    const md = buildSharedConversationsMarkdown(displayTitle, payload.data.conversations, meta.owner_name);
+    const ok = await copyTextSafe(md);
+    if (ok) {
+      setCopiedAll(true);
+      showInAppToast(isZh ? "已复制全文 Markdown" : "Full Markdown copied", displayTitle);
+      setTimeout(() => setCopiedAll(false), 2000);
+    }
+  }, [payload, meta, displayTitle, isZh]);
+
+  const handleDownloadMarkdown = useCallback(() => {
+    if (!payload || payload.kind !== "conversation" || !meta) return;
+    const md = buildSharedConversationsMarkdown(displayTitle, payload.data.conversations, meta.owner_name);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = sanitizeExportFilename(displayTitle, "md");
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+    showInAppToast(isZh ? "已导出 Markdown 文档" : "Exported Markdown", sanitizeExportFilename(displayTitle, "md"));
+  }, [payload, meta, displayTitle, isZh]);
+
   if (error === "login_required") {
     const next = typeof window !== "undefined"
       ? `${window.location.pathname}${window.location.search}`
       : `/s/${token}`;
     return (
-      <div style={{ minHeight: "80vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-        <Glass padding={28} radius={20} style={{ maxWidth: 380, textAlign: "center" }}>
-          <Icon name="lock" size={28} style={{ color: "var(--aurora-fg3)", marginBottom: 12 }} />
-          <div style={{ fontSize: 14, color: "var(--aurora-fg2)", marginBottom: 16 }}>
-            {t.share.directedHint}
-          </div>
+      <ShareStateShell
+        icon="lock"
+        title={isZh ? "定向加密分享" : "Private shared link"}
+        description={t.share.directedHint}
+        action={
           <Link href={`/auth/login?next=${encodeURIComponent(next)}`} style={{ textDecoration: "none" }}>
             <Btn size="sm" icon="arrow_right">{t.login}</Btn>
           </Link>
-        </Glass>
-      </div>
+        }
+      />
     );
   }
 
-  if (!meta || !payload) return <Centered msg={t.loading} />;
+  if (error === "expired") {
+    return (
+      <ShareStateShell
+        icon="clock"
+        title={isZh ? "分享链接已过期" : "Share link expired"}
+        description={t.share.expiredNotice}
+      />
+    );
+  }
+
+  if (error === "not_found" || error === "revoked" || error === "forbidden") {
+    return (
+      <ShareStateShell
+        icon="alert"
+        title={isZh ? "无法查看此分享" : "Share unavailable"}
+        description={t.share.revokedNotice}
+      />
+    );
+  }
+
+  if (error === "load_failed") {
+    return (
+      <ShareStateShell
+        icon="alert"
+        title={isZh ? "加载分享内容失败" : "Failed to load shared content"}
+        description={isZh ? "网络波动或服务暂时不可用，请刷新页面重试。" : "Network error. Please refresh and try again."}
+        action={
+          <Btn size="sm" onClick={() => window.location.reload()}>
+            {isZh ? "重新加载" : "Reload"}
+          </Btn>
+        }
+      />
+    );
+  }
+
+  if (!meta || !payload) {
+    return <ShareLoadingSkeleton />;
+  }
 
   const kindLabel =
     meta.kind === "timeline" ? t.share.targetTimeline :
@@ -210,232 +393,352 @@ export default function PublicSharePage() {
     meta.kind === "conversation" ? (t.share.targetConversation || "对话分享") :
     t.share.targetMemory;
 
+  const ownerInitial = (meta.owner_name || "M").trim().slice(0, 1).toUpperCase();
+  const totalTurns =
+    payload.kind === "conversation"
+      ? payload.data.conversations.reduce((acc, c) => acc + c.turns.length, 0)
+      : 0;
+
   return (
-    <div className="max-w-4xl mx-auto px-4 py-6 pb-16">
-      <div style={{ marginBottom: 20 }}>
-        <div style={{ fontSize: 11, color: "var(--aurora-fg4)", letterSpacing: "0.08em", textTransform: "uppercase" }}>
-          {kindLabel}
-        </div>
-        <h1 style={{ margin: "6px 0 8px", fontSize: 22, fontWeight: 600, color: "var(--aurora-fg1)" }}>
-          {meta.title || meta.target_id}
-        </h1>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--aurora-fg3)", flexWrap: "wrap" }}>
-          <span>{t.share.sharedBy} {meta.owner_name}</span>
-          {meta.directed && <Chip>{t.share.audienceUser}</Chip>}
-          <Chip tone="accent">
-            <Icon name="eye" size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
-            {meta.view_count}
-          </Chip>
-          {meta.expires_at && (
-            <span style={{ color: "var(--aurora-fg4)" }}>
-              · {t.share.expiresAt}: {new Date(meta.expires_at).toLocaleDateString(locale)}
+    <div className="min-h-screen overflow-x-hidden bg-[var(--aurora-bg)] text-[var(--aurora-fg1)]">
+      {/* Sticky Minimal Brand Topbar */}
+      <header className="sticky top-0 z-30 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/92 backdrop-blur-md">
+        <div className="max-w-[860px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <Link href="/" className="flex items-center gap-2.5 min-w-0 group" style={{ textDecoration: "none" }}>
+            <MementoMark size={26} />
+            <span className="text-[14px] font-semibold tracking-tight text-[var(--aurora-fg1)]">
+              Memento
             </span>
-          )}
+            <span className="hidden sm:inline-block h-3.5 w-px bg-[var(--aurora-border)]" />
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]">
+              {kindLabel}
+            </span>
+          </Link>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {payload.kind === "conversation" && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCopyFullMarkdown}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent hover:border-[var(--aurora-border)] transition-colors cursor-pointer"
+                  aria-label={isZh ? "复制全文" : "Copy full text"}
+                >
+                  <Icon name={copiedAll ? "check" : "copy"} size={14} />
+                  <span className="hidden sm:inline">{copiedAll ? (isZh ? "已复制" : "Copied") : (isZh ? "复制全文" : "Copy")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadMarkdown}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent hover:border-[var(--aurora-border)] transition-colors cursor-pointer"
+                  aria-label={isZh ? "导出 Markdown" : "Export Markdown"}
+                >
+                  <Icon name="download" size={14} />
+                  <span className="hidden sm:inline">{isZh ? "导出 MD" : "Export"}</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] hover:opacity-90 transition-opacity cursor-pointer"
+              aria-label={isZh ? "分享链接" : "Share link"}
+            >
+              <Icon name={copiedLink ? "check" : "share"} size={13} />
+              <span>{copiedLink ? (isZh ? "已复制" : "Copied") : (isZh ? "分享" : "Share")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors cursor-pointer"
+              aria-label={theme === "dark" ? "切换为浅色模式" : "切换为深色模式"}
+            >
+              <Icon name={theme === "dark" ? "sun" : "moon"} size={14} />
+            </button>
+          </div>
         </div>
-      </div>
+      </header>
 
-      {payload.kind === "timeline" && <TimelineView data={payload.data} locale={locale} t={t} />}
-      {payload.kind === "daily" && <DailyView data={payload.data} />}
-      {payload.kind === "memory" && <MemoryView data={payload.data} />}
-      {payload.kind === "conversation" && <ConversationShareView data={payload.data} locale={locale} t={t} />}
-
-      <div style={{ marginTop: 40, textAlign: "center", fontSize: 11, color: "var(--aurora-fg4)" }}>
-        Powered by Memento · <Link href="/" style={{ color: "var(--aurora-accent)" }}>memento</Link>
-      </div>
-    </div>
-  );
-}
-
-function Centered({ msg }: { msg: string }) {
-  return (
-    <div style={{ minHeight: "80vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div style={{ color: "var(--aurora-fg3)", fontSize: 14 }}>{msg}</div>
-    </div>
-  );
-}
-
-function TimelineView({ data, locale, t }: { data: TimelineData; locale: string; t: ReturnType<typeof useI18n>["t"] }) {
-  return (
-    <>
-      {data.sessions.map((s) => (
-        <Glass key={s.session_id || s.conversation_id} padding={18} radius={16} style={{ marginBottom: 16 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: "var(--aurora-fg1)", marginBottom: 4 }}>
-            {s.title}
+      {/* Editorial Reading Canvas */}
+      <article className="max-w-[860px] mx-auto px-4 sm:px-6 pt-7 sm:pt-10 pb-20">
+        {/* Document Header */}
+        <div className="pb-6 mb-7 border-b border-[var(--aurora-border)]">
+          <div className="flex items-center gap-2 mb-3 sm:hidden">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]">
+              {kindLabel}
+            </span>
+            {meta.directed && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
+                <Icon name="lock" size={11} />
+                {t.share.audienceUser}
+              </span>
+            )}
           </div>
-          <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginBottom: 10 }}>
-            {new Date(s.timestamp).toLocaleString()} · {s.message_count} 条消息
-            {s.truncated && " (preview)"}
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {s.messages.map((m, i) => (
-              <ChatBubble
-                key={i}
-                msg={{ id: i, line_number: i, role: m.role, content: m.content,
-                       tool_name: m.tool_name, tool_input: m.tool_input, timestamp: m.timestamp ?? null }}
-                locale={locale}
-                t={t}
-              />
-            ))}
-          </div>
-          {s.artifacts.length > 0 && (
-            <div style={{ marginTop: 14, borderTop: "1px solid var(--aurora-border)", paddingTop: 10 }}>
-              <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginBottom: 6 }}>Artifacts</div>
-              {s.artifacts.map((a) => (
-                <details key={a.id} style={{ fontSize: 12, marginBottom: 4 }}>
-                  <summary style={{ cursor: "pointer", color: "var(--aurora-fg2)" }}>
-                    [{a.doc_type}] {a.title}
-                  </summary>
-                  <div
-                    style={{
-                      marginTop: 6,
-                      padding: "10px 14px",
-                      background: "var(--aurora-chip)",
-                      borderRadius: 8,
-                      fontSize: 12.5,
-                      lineHeight: 1.6,
-                      overflowX: "auto",
-                    }}
-                  >
-                    <MarkdownViewer content={a.content || ""} />
-                  </div>
-                </details>
-              ))}
-            </div>
-          )}
-        </Glass>
-      ))}
-    </>
-  );
-}
 
-function DailyView({ data }: { data: DailyData }) {
-  return (
-    <>
-      {data.summaries.length > 0 && (
-        <Glass padding={20} radius={16} style={{ marginBottom: 16 }}>
-          {data.summaries.map((s) => (
-            <div key={s.id} style={{ marginBottom: 12 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, color: "var(--aurora-fg1)", marginBottom: 8 }}>
-                {s.title}
+          <h1 className="m-0 text-[22px] sm:text-[28px] font-semibold tracking-[-0.02em] leading-[1.32] text-[var(--aurora-fg1)] break-words">
+            {displayTitle}
+          </h1>
+
+          <div className="mt-4 flex items-center flex-wrap gap-x-4 gap-y-2 text-[12.5px] text-[var(--aurora-fg3)]">
+            {meta.owner_name && (
+              <div className="inline-flex items-center gap-2 text-[var(--aurora-fg2)] font-medium">
+                <span className="w-6 h-6 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] inline-flex items-center justify-center text-[11px] font-semibold shrink-0">
+                  {ownerInitial}
+                </span>
+                <span>{meta.owner_name}</span>
               </div>
-              <MarkdownViewer content={s.summary} />
-            </div>
-          ))}
-        </Glass>
-      )}
-      <Glass padding={18} radius={16}>
-        <div style={{ fontSize: 13, color: "var(--aurora-fg3)", marginBottom: 8 }}>
-          对话 {data.overview.conversations.length} 个 · {data.total_messages} 条消息
-        </div>
-        {data.overview.conversations.map((c) => (
-          <div key={c.id} style={{
-            padding: "8px 0", borderBottom: "1px solid var(--aurora-border)",
-            fontSize: 13, color: "var(--aurora-fg2)",
-            display: "flex", justifyContent: "space-between", gap: 10,
-          }}>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              [{c.tool_id}] {c.title}
+            )}
+
+            {meta.created_at && (
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="calendar" size={13} />
+                <span>{formatDateReadable(meta.created_at, locale)}</span>
+              </span>
+            )}
+
+            {payload.kind === "conversation" && totalTurns > 0 && (
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="message" size={13} />
+                <span>{isZh ? `${totalTurns} 条消息` : `${totalTurns} messages`}</span>
+              </span>
+            )}
+
+            <span className="inline-flex items-center gap-1.5">
+              <Icon name="eye" size={13} />
+              <span>{isZh ? `${meta.view_count} 次阅读` : `${meta.view_count} views`}</span>
             </span>
-            <span style={{ color: "var(--aurora-fg4)", fontSize: 11, flexShrink: 0 }}>
-              {c.user_messages}↑ {c.assistant_messages}↓
-            </span>
+
+            {meta.directed && (
+              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
+                <Icon name="lock" size={11} />
+                {t.share.audienceUser}
+              </span>
+            )}
+
+            {meta.expires_at && (
+              <span className="inline-flex items-center gap-1 text-[var(--aurora-fg4)]">
+                <Icon name="clock" size={12} />
+                <span>
+                  {t.share.expiresAt} {formatDateReadable(meta.expires_at, locale)}
+                </span>
+              </span>
+            )}
           </div>
-        ))}
-      </Glass>
-    </>
+        </div>
+
+        {/* Payload Views */}
+        {payload.kind === "timeline" && <TimelineView data={payload.data} locale={locale} t={t} isZh={isZh} />}
+        {payload.kind === "daily" && <DailyView data={payload.data} isZh={isZh} />}
+        {payload.kind === "memory" && <MemoryView data={payload.data} isZh={isZh} />}
+        {payload.kind === "conversation" && (
+          <ConversationShareView
+            data={payload.data}
+            locale={locale}
+            isZh={isZh}
+            onOpenImage={(src, name) => setLightboxImage({ src, name })}
+          />
+        )}
+
+        {/* Editorial Footer */}
+        <footer className="mt-14 pt-6 border-t border-[var(--aurora-border)] flex flex-col sm:flex-row items-center justify-between gap-3 text-[12px] text-[var(--aurora-fg4)]">
+          <div className="flex items-center gap-2">
+            <MementoMark size={18} />
+            <span>{isZh ? "由 Memento 数字大脑托管与呈现" : "Hosted & presented by Memento"}</span>
+          </div>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1 text-[var(--aurora-accent)] hover:underline font-medium"
+            style={{ textDecoration: "none" }}
+          >
+            <span>{isZh ? "了解 Memento" : "Explore Memento"}</span>
+            <Icon name="arrow_right" size={12} />
+          </Link>
+        </footer>
+      </article>
+
+      {/* Back to top */}
+      {showBackTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          className="fixed bottom-6 right-5 z-30 w-10 h-10 rounded-full bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] shadow-lg flex items-center justify-center text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer"
+          aria-label={isZh ? "回到顶部" : "Back to top"}
+        >
+          <Icon name="chevron_up" size={16} />
+        </button>
+      )}
+
+      {/* Full-Screen Image Lightbox */}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxImage.name}
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex flex-col items-center justify-center p-4"
+        >
+          <div
+            className="w-full max-w-4xl flex items-center justify-between gap-3 mb-3 text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-[13px] font-medium truncate opacity-90">{lightboxImage.name}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  void shareMediaFile({
+                    url: lightboxImage.src,
+                    filename: lightboxImage.name,
+                    title: lightboxImage.name,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#07C160] text-white hover:opacity-95 transition-opacity cursor-pointer"
+              >
+                <SiWechat size={14} />
+                <span>{getShareToWeChatLabel()}</span>
+              </button>
+              <a
+                href={buildSharedDownloadUrl(lightboxImage.src)}
+                download={lightboxImage.name}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/14 text-white hover:bg-white/22 transition-colors"
+                style={{ textDecoration: "none" }}
+              >
+                <Icon name="download" size={13} />
+                <span>{isZh ? "下载" : "Download"}</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="w-8 h-8 rounded-lg bg-white/14 hover:bg-white/24 text-white flex items-center justify-center cursor-pointer"
+                aria-label="关闭预览"
+              >
+                <Icon name="close" size={15} />
+              </button>
+            </div>
+          </div>
+          <img
+            src={lightboxImage.src}
+            alt={lightboxImage.name}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[82dvh] rounded-xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
+    </div>
   );
 }
 
-function MemoryView({ data }: { data: MemoryData }) {
-  // Simple list view of entities + relation count summary. The real graph
-  // viz on /memory uses canvas + force layout — too heavy to bundle into the
-  // share page just for a read-only snapshot.
-  const byType = data.nodes.reduce<Record<string, MemoryNode[]>>((acc, n) => {
-    (acc[n.type] = acc[n.type] || []).push(n);
-    return acc;
-  }, {});
+function ShareStateShell({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon: IconName;
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+}) {
   return (
-    <>
-      <Glass padding={18} radius={16} style={{ marginBottom: 16 }}>
-        <div style={{ display: "flex", gap: 16, fontSize: 13, color: "var(--aurora-fg3)" }}>
-          <span>{data.total_entities} entities</span>
-          <span>·</span>
-          <span>{data.total_relations} relations</span>
+    <div className="min-h-screen bg-[var(--aurora-bg)] flex flex-col items-center justify-center px-4 py-10">
+      <div className="w-full max-w-[400px] rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-7 sm:p-8 text-center shadow-sm">
+        <div className="w-12 h-12 rounded-2xl bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] flex items-center justify-center mx-auto mb-4">
+          <Icon name={icon} size={22} />
         </div>
-      </Glass>
-      {Object.keys(byType).sort().map((type) => (
-        <Glass key={type} padding={18} radius={16} style={{ marginBottom: 12 }}>
-          <div style={{ fontSize: 12, color: "var(--aurora-fg4)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>
-            {type} · {byType[type].length}
-          </div>
-          {byType[type].map((n) => (
-            <div key={n.id} style={{
-              padding: "8px 0", borderBottom: "1px solid var(--aurora-border)",
-              fontSize: 13,
-            }}>
-              <div style={{ fontWeight: 500, color: "var(--aurora-fg1)" }}>{n.name}</div>
-              {n.summary && (
-                <div style={{ fontSize: 12, color: "var(--aurora-fg3)", marginTop: 2 }}>{n.summary}</div>
-              )}
-            </div>
-          ))}
-        </Glass>
-      ))}
-    </>
+        <h1 className="m-0 text-[17px] font-semibold text-[var(--aurora-fg1)]">{title}</h1>
+        <p className="mt-2 mb-0 text-[13px] leading-relaxed text-[var(--aurora-fg3)]">{description}</p>
+        {action && <div className="mt-5 flex justify-center">{action}</div>}
+      </div>
+      <Link
+        href="/"
+        className="mt-6 inline-flex items-center gap-2 text-[12px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] transition-colors"
+        style={{ textDecoration: "none" }}
+      >
+        <MementoMark size={16} />
+        <span>Memento</span>
+      </Link>
+    </div>
+  );
+}
+
+function ShareLoadingSkeleton() {
+  return (
+    <div className="min-h-screen bg-[var(--aurora-bg)]">
+      <div className="h-14 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]" />
+      <div className="max-w-[860px] mx-auto px-4 sm:px-6 pt-9 space-y-6 animate-pulse">
+        <div className="space-y-3 pb-6 border-b border-[var(--aurora-border)]">
+          <div className="h-7 w-2/3 rounded-lg bg-[var(--aurora-chip)]" />
+          <div className="h-4 w-1/3 rounded-md bg-[var(--aurora-chip)]" />
+        </div>
+        <div className="rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] p-5 space-y-2.5">
+          <div className="h-3.5 w-20 rounded bg-[var(--aurora-chip)]" />
+          <div className="h-4 w-5/6 rounded bg-[var(--aurora-chip)]" />
+        </div>
+        <div className="space-y-3 pt-2">
+          <div className="h-4 w-28 rounded bg-[var(--aurora-chip)]" />
+          <div className="h-4 w-full rounded bg-[var(--aurora-chip)]" />
+          <div className="h-4 w-11/12 rounded bg-[var(--aurora-chip)]" />
+          <div className="h-4 w-3/4 rounded bg-[var(--aurora-chip)]" />
+        </div>
+      </div>
+    </div>
   );
 }
 
 function ConversationShareView({
   data,
   locale,
-  t: _t,
+  isZh,
+  onOpenImage,
 }: {
   data: ConversationShareData;
   locale: string;
-  t: ReturnType<typeof useI18n>["t"];
+  isZh: boolean;
+  onOpenImage: (src: string, name: string) => void;
 }) {
   const [activeIdx, setActiveIdx] = useState<number>(0);
   const [showAll, setShowAll] = useState<boolean>(false);
   const isMulti = data.conversations.length > 1;
 
   return (
-    <div>
-      {/* 多会话切换栏 */}
+    <div className="space-y-6">
       {isMulti && (
-        <div className="mb-6 p-2 rounded-2xl bg-[var(--aurora-chip)] border border-[var(--aurora-border)]">
-          <div className="flex items-center justify-between px-2 pb-2 mb-2 border-b border-[var(--aurora-border)]">
-            <span className="text-xs font-semibold text-[var(--aurora-fg2)] flex items-center gap-1.5">
-              <Icon name="book" size={15} />
-              <span>合并分享的对话列表 ({data.conversations.length})</span>
+        <section className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-3 sm:p-4">
+          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[var(--aurora-border)] flex-wrap">
+            <span className="text-[12.5px] font-semibold text-[var(--aurora-fg2)] flex items-center gap-1.5">
+              <Icon name="book" size={14} />
+              <span>
+                {isZh ? `共 ${data.conversations.length} 篇对话` : `${data.conversations.length} conversations`}
+              </span>
             </span>
-            <div className="flex items-center gap-1.5 text-xs">
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[12px]">
               <button
                 type="button"
                 onClick={() => setShowAll(false)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
                   !showAll
-                    ? "bg-[var(--aurora-primary-grad)] text-white font-bold"
+                    ? "bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] shadow-xs"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
                 }`}
               >
-                单篇切换
+                {isZh ? "单篇阅读" : "Single"}
               </button>
               <button
                 type="button"
                 onClick={() => setShowAll(true)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
                   showAll
-                    ? "bg-[var(--aurora-primary-grad)] text-white font-bold"
+                    ? "bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] shadow-xs"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
                 }`}
               >
-                展开全部
+                {isZh ? "合并展开" : "Expand all"}
               </button>
             </div>
           </div>
 
           {!showAll && (
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
               {data.conversations.map((c, i) => {
                 const active = activeIdx === i;
                 return (
@@ -443,189 +746,756 @@ function ConversationShareView({
                     key={c.id || i}
                     type="button"
                     onClick={() => setActiveIdx(i)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-medium shrink-0 cursor-pointer transition-all flex items-center gap-1.5 select-none ${
+                    className={`px-3 py-1.5 rounded-xl text-[12px] font-medium shrink-0 cursor-pointer transition-colors flex items-center gap-1.5 border ${
                       active
-                        ? "bg-[var(--aurora-surface-solid)] border border-[var(--aurora-accent)] text-[var(--aurora-accent)] shadow-sm font-semibold"
-                        : "bg-[var(--aurora-surface-mute)] border border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+                        ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent-border)] text-[var(--aurora-accent)] font-semibold"
+                        : "bg-[var(--aurora-chip)] border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
                     }`}
                   >
-                    <Icon name="message" size={15} />
-                    <span className="truncate max-w-[150px] sm:max-w-[200px]">{c.title || `对话 ${i + 1}`}</span>
-                    <span className="text-[10.5px] opacity-70">({c.turns.length})</span>
+                    <span className="truncate max-w-[180px] sm:max-w-[240px]">
+                      {c.title || (isZh ? `对话 ${i + 1}` : `Chat ${i + 1}`)}
+                    </span>
+                    <span className="text-[11px] opacity-70">{c.turns.length}</span>
                   </button>
                 );
               })}
             </div>
           )}
-        </div>
+        </section>
       )}
 
-      {/* 对话内容呈现 */}
       {showAll ? (
-        <div className="flex flex-col gap-6">
+        <div className="space-y-12">
           {data.conversations.map((conv, idx) => (
-            <ConversationItemCard key={conv.id || idx} conv={conv} locale={locale} index={idx} total={data.conversations.length} />
+            <ConversationEditorialBlock
+              key={conv.id || idx}
+              conv={conv}
+              locale={locale}
+              isZh={isZh}
+              index={idx}
+              total={data.conversations.length}
+              onOpenImage={onOpenImage}
+            />
           ))}
         </div>
       ) : (
-        <ConversationItemCard
+        <ConversationEditorialBlock
           conv={data.conversations[activeIdx] || data.conversations[0]}
           locale={locale}
+          isZh={isZh}
           index={activeIdx}
           total={data.conversations.length}
+          onOpenImage={onOpenImage}
         />
       )}
     </div>
   );
 }
 
-function ConversationItemCard({
+function ConversationEditorialBlock({
   conv,
   locale,
+  isZh,
   index,
   total,
+  onOpenImage,
 }: {
   conv: SharedConversationItem;
   locale: string;
+  isZh: boolean;
   index: number;
   total: number;
+  onOpenImage: (src: string, name: string) => void;
 }) {
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [outlineOpen, setOutlineOpen] = useState(false);
 
-  const copyContent = (text: string, idx: number) => {
-    navigator.clipboard.writeText(text);
-    setCopiedIndex(idx);
-    setTimeout(() => setCopiedIndex(null), 2000);
+  const convPrefix = `c${index}-t`;
+  const outline = useMemo(() => buildConversationOutline(conv?.turns || [], convPrefix), [conv, convPrefix]);
+  const questionNumberByIdx = useMemo(() => {
+    const map = new Map<number, number>();
+    let n = 0;
+    for (let i = 0; i < (conv?.turns?.length || 0); i++) {
+      if (conv.turns[i]?.role === "user") {
+        n += 1;
+        map.set(i, n);
+      }
+    }
+    return map;
+  }, [conv]);
+  const toolLabel = formatToolDisplayName(conv?.tool_id) || "Memento AI";
+
+  const copyContent = async (text: string, idx: number) => {
+    const ok = await copyTextSafe(text);
+    if (ok) {
+      setCopiedIndex(idx);
+      setTimeout(() => setCopiedIndex(null), 1800);
+    }
   };
 
   if (!conv) return null;
 
   return (
-    <Glass padding={22} radius={20} style={{ marginBottom: 16 }}>
-      {/* 对话顶栏 */}
-      <div className="flex items-center justify-between pb-3.5 mb-5 border-b border-[var(--aurora-border)]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Icon name="message" size={15} className="shrink-0" />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-semibold text-[var(--aurora-fg1)] truncate">{conv.title}</h2>
-              {total > 1 && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] font-mono shrink-0">
-                  #{index + 1}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2 text-xs text-[var(--aurora-fg3)] mt-0.5 flex-wrap">
-              {conv.tool_id && <Chip tone="accent">{conv.tool_id}</Chip>}
-              <span>{conv.turns.length} 轮消息</span>
-              {conv.is_partial && (
-                <Chip tone="accent">
-                  {locale.startsWith("zh")
-                    ? `精选片段 (${conv.turns.length}${conv.total_original_messages ? ` / ${conv.total_original_messages}` : ""} 条)`
-                    : `Curated (${conv.turns.length}${conv.total_original_messages ? ` / ${conv.total_original_messages}` : ""})`}
-                </Chip>
-              )}
-              {conv.created_at && (
-                <span>· {new Date(conv.created_at).toLocaleString(locale)}</span>
-              )}
-            </div>
+    <section className="min-w-0">
+      {/* Sub-header only when multi-conversation or partial excerpt */}
+      {(total > 1 || conv.is_partial || (conv.tool_id && conv.tool_id !== "ask")) && (
+        <div className="mb-5 pb-3 border-b border-[var(--aurora-border)] flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            {total > 1 && (
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)] shrink-0">
+                #{index + 1}
+              </span>
+            )}
+            {total > 1 && (
+              <h2 className="m-0 text-[16px] sm:text-[18px] font-semibold text-[var(--aurora-fg1)] truncate">
+                {conv.title}
+              </h2>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-[11.5px] text-[var(--aurora-fg3)] flex-wrap">
+            {conv.tool_id && conv.tool_id !== "ask" && (
+              <span className="px-2 py-0.5 rounded-md bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[var(--aurora-fg2)] font-medium">
+                {toolLabel}
+              </span>
+            )}
+            {conv.is_partial && (
+              <span className="px-2 py-0.5 rounded-md bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] font-medium">
+                {isZh
+                  ? `精选片段 · ${conv.turns.length}${conv.total_original_messages ? ` / ${conv.total_original_messages}` : ""} 条`
+                  : `Curated · ${conv.turns.length}${conv.total_original_messages ? ` / ${conv.total_original_messages}` : ""}`}
+              </span>
+            )}
           </div>
         </div>
-      </div>
+      )}
 
-      {/* 消息流 */}
-      <div className="flex flex-col gap-4">
+      {/* Quick Question Outline when conversation has multiple Q&A rounds */}
+      {outline.length >= 2 && (
+        <div className="mb-6 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setOutlineOpen((v) => !v)}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between text-[12.5px] font-medium text-[var(--aurora-fg2)] hover:bg-[var(--aurora-chip)]/60 transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Icon name="book" size={14} />
+              <span>{isZh ? `问答目录（共 ${outline.length} 轮提问）` : `Outline (${outline.length} prompts)`}</span>
+            </span>
+            <Icon name={outlineOpen ? "chevron_up" : "chevron_down"} size={14} />
+          </button>
+          {outlineOpen && (
+            <div className="px-3.5 pb-3 pt-1 border-t border-[var(--aurora-border)] flex flex-col gap-1">
+              {outline.map((item, i) => (
+                <button
+                  key={item.anchorId}
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById(item.anchorId);
+                    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    setOutlineOpen(false);
+                  }}
+                  className="text-left px-2.5 py-1.5 rounded-lg text-[12.5px] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] transition-colors flex items-baseline gap-2 cursor-pointer"
+                >
+                  <span className="text-[11px] font-mono text-[var(--aurora-fg4)] shrink-0">
+                    {i + 1})
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Editorial Conversation Stream */}
+      <div className="space-y-6">
         {conv.turns.map((turn, idx) => {
           const isUser = turn.role === "user";
+          const questionNumber = questionNumberByIdx.get(idx) ?? 1;
+          const anchorId = `${convPrefix}-${idx}`;
+          const turnTime = formatTimeReadable(turn.created_at, locale);
+          const sources = normalizeSharedSources(turn.sources);
+
+          if (isUser) {
+            return (
+              <div
+                key={idx}
+                id={anchorId}
+                className="scroll-mt-20 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] px-4 sm:px-5 py-3.5 sm:py-4"
+              >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--aurora-fg3)]">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] text-[11px] font-semibold">
+                      {isZh ? `提问 ${questionNumber}` : `Prompt ${questionNumber}`}
+                    </span>
+                    {turnTime && <span className="text-[11px] text-[var(--aurora-fg4)]">{turnTime}</span>}
+                  </div>
+                  {turn.content && (
+                    <button
+                      type="button"
+                      onClick={() => void copyContent(turn.content, idx)}
+                      className="inline-flex items-center gap-1 text-[11.5px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer px-1.5 py-0.5 rounded-md hover:bg-[var(--aurora-chip)]"
+                    >
+                      <Icon name={copiedIndex === idx ? "check" : "copy"} size={12} />
+                      <span>{copiedIndex === idx ? (isZh ? "已复制" : "Copied") : (isZh ? "复制" : "Copy")}</span>
+                    </button>
+                  )}
+                </div>
+
+                <SharedImagesGrid images={turn.images} onOpenImage={onOpenImage} isZh={isZh} />
+                <SharedAttachmentsList attachments={turn.attachments} isZh={isZh} />
+
+                {turn.content && turn.content.trim() && (
+                  <div className="min-w-0 text-[14.5px] leading-[1.68] text-[var(--aurora-fg1)] break-words">
+                    <MarkdownViewer content={turn.content} compactText={true} />
+                  </div>
+                )}
+              </div>
+            );
+          }
+
           return (
             <div
               key={idx}
-              className={`flex gap-3 text-sm ${isUser ? "flex-row-reverse" : "flex-row"}`}
+              id={anchorId}
+              className="scroll-mt-20 pb-6 border-b border-[var(--aurora-border)]/70 last:border-b-0 last:pb-0 min-w-0"
             >
-              {/* 头像 */}
-              <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-xs font-bold shadow-sm ${
-                  isUser
-                    ? "bg-[var(--aurora-primary-grad)] text-white"
-                    : "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)]"
-                }`}
-              >
-                {isUser ? "你" : "AI"}
-              </div>
-
-              {/* 消息气泡 */}
-              <div
-                className={`max-w-[88%] sm:max-w-[84%] rounded-2xl p-3.5 sm:p-4 border transition-all ${
-                  isUser
-                    ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent-border)] text-[var(--aurora-fg1)] shadow-sm"
-                    : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-fg1)] shadow-md"
-                }`}
-              >
-                {/* 思考过程展开块 */}
-                {turn.thinking && (
-                  <details className="mb-3 rounded-xl border border-[var(--aurora-accent-border)] bg-[var(--aurora-accent-soft)] p-2.5 text-xs group/think">
-                    <summary className="cursor-pointer font-semibold text-[var(--aurora-accent)] flex items-center gap-1.5 select-none">
-                      <Icon name="brain" size={15} />
-                      <span>深度思考过程</span>
-                      <span className="text-[10px] opacity-70 font-mono">(展开)</span>
-                    </summary>
-                    <div className="mt-2 max-h-52 overflow-y-auto border-t border-purple-500/15 pt-2">
-                      <MarkdownViewer content={turn.thinking} compactText={true} />
-                    </div>
-                  </details>
-                )}
-
-                {/* 工具调用指示 */}
-                {turn.toolCalls && turn.toolCalls.length > 0 && (
-                  <div className="mb-2.5 flex flex-wrap gap-1.5">
-                    {turn.toolCalls.map((tc, tcIdx) => (
-                      <span
-                        key={tcIdx}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[11px] font-mono text-amber-300"
-                        title={typeof tc.args === "string" ? tc.args : JSON.stringify(tc.args)}
-                      >
-                        <Icon name="lightning" size={15} />
-                        <span>{tc.name || "tool"}</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {/* 消息正文 */}
-                {isUser ? (
-                  <div className="min-w-0 leading-relaxed text-[var(--aurora-fg1)]">
-                    <MarkdownViewer content={turn.content} compactText={true} />
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto min-w-0">
-                    <MarkdownViewer content={turn.content} />
-                  </div>
-                )}
-
-                {/* 气泡底栏 */}
-                <div className="mt-2.5 pt-2 border-t border-white/5 flex items-center justify-between text-[11px] text-[var(--aurora-fg4)]">
-                  <span>
-                    {turn.created_at
-                      ? new Date(turn.created_at).toLocaleTimeString(locale, {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : ""}
+              {/* Assistant Role Header */}
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MementoMark size={20} />
+                  <span className="text-[13px] font-semibold text-[var(--aurora-fg1)] truncate">
+                    {toolLabel}
                   </span>
+                  {turnTime && (
+                    <span className="text-[11.5px] text-[var(--aurora-fg4)]">{turnTime}</span>
+                  )}
+                </div>
+                {turn.content && (
                   <button
                     type="button"
-                    onClick={() => copyContent(turn.content, idx)}
-                    className="hover:text-[var(--aurora-accent)] cursor-pointer transition-colors px-1"
-                    title="复制消息内容"
+                    onClick={() => void copyContent(turn.content, idx)}
+                    className="inline-flex items-center gap-1 text-[11.5px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer px-2 py-1 rounded-lg hover:bg-[var(--aurora-chip)]"
                   >
-                    {copiedIndex === idx ? "已复制" : "复制"}
+                    <Icon name={copiedIndex === idx ? "check" : "copy"} size={12} />
+                    <span>{copiedIndex === idx ? (isZh ? "已复制" : "Copied") : (isZh ? "复制" : "Copy")}</span>
                   </button>
-                </div>
+                )}
               </div>
+
+              {/* Collapsible Thinking Process */}
+              {turn.thinking && turn.thinking.trim() && (
+                <SharedThinkingBlock thinking={turn.thinking} isZh={isZh} />
+              )}
+
+              {/* Tool Calls Strip */}
+              {turn.toolCalls && turn.toolCalls.length > 0 && (
+                <SharedToolCallsStrip toolCalls={turn.toolCalls} isZh={isZh} />
+              )}
+
+              {/* Assistant Images & Attachments */}
+              <SharedImagesGrid images={turn.images} onOpenImage={onOpenImage} isZh={isZh} />
+              <SharedAttachmentsList attachments={turn.attachments} isZh={isZh} />
+
+              {/* Full-Width Assistant Markdown Body */}
+              {turn.content && turn.content.trim() && (
+                <div className="min-w-0 text-[15px] leading-[1.72] text-[var(--aurora-fg1)] overflow-x-hidden">
+                  <MarkdownViewer content={turn.content} />
+                </div>
+              )}
+
+              {/* Citation Sources */}
+              {sources.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-[var(--aurora-border)]/60">
+                  <div className="text-[11px] font-medium text-[var(--aurora-fg4)] mb-2">
+                    {isZh ? "参考来源" : "Sources"}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sources.map((src, sIdx) =>
+                      src.url ? (
+                        <a
+                          key={sIdx}
+                          href={src.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] hover:border-[var(--aurora-accent-border)] transition-colors max-w-[260px]"
+                          style={{ textDecoration: "none" }}
+                        >
+                          <Icon name="link" size={11} />
+                          <span className="truncate">{src.title || src.url}</span>
+                        </a>
+                      ) : (
+                        <span
+                          key={sIdx}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] max-w-[260px]"
+                        >
+                          <Icon name="file_text" size={11} />
+                          <span className="truncate">{src.title}</span>
+                        </span>
+                      ),
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
       </div>
-    </Glass>
+    </section>
+  );
+}
+
+function SharedThinkingBlock({ thinking, isZh }: { thinking: string; isZh: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mb-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-3.5 py-2 flex items-center justify-between text-[12px] font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/60 transition-colors cursor-pointer"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <Icon name="brain" size={14} />
+          <span>{isZh ? "深度思考过程" : "Thinking process"}</span>
+        </span>
+        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--aurora-fg4)]">
+          <span>{open ? (isZh ? "收起" : "Hide") : (isZh ? "展开" : "Show")}</span>
+          <Icon name={open ? "chevron_up" : "chevron_down"} size={13} />
+        </span>
+      </button>
+      {open && (
+        <div className="px-3.5 py-3 border-t border-[var(--aurora-border)] max-h-72 overflow-y-auto text-[12.5px] leading-relaxed text-[var(--aurora-fg2)] bg-[var(--aurora-chip)]/35">
+          <MarkdownViewer content={thinking} compactText={true} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SharedToolCallsStrip({
+  toolCalls,
+  isZh,
+}: {
+  toolCalls: NonNullable<SharedTurn["toolCalls"]>;
+  isZh: boolean;
+}) {
+  const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
+  return (
+    <div className="mb-3.5 space-y-2">
+      <div className="flex flex-wrap gap-1.5">
+        {toolCalls.map((tc, idx) => {
+          const active = expandedIdx === idx;
+          const hasArgs = tc.args !== undefined && tc.args !== null && tc.args !== "";
+          return (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => hasArgs && setExpandedIdx(active ? null : idx)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-mono border transition-colors ${
+                hasArgs ? "cursor-pointer" : "cursor-default"
+              } ${
+                active
+                  ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent-border)] text-[var(--aurora-accent)]"
+                  : "bg-[var(--aurora-chip)] border-[var(--aurora-border)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)]"
+              }`}
+            >
+              <Icon name="terminal" size={12} />
+              <span>{tc.name || "tool"}</span>
+              {hasArgs && <Icon name={active ? "chevron_up" : "chevron_down"} size={11} />}
+            </button>
+          );
+        })}
+      </div>
+      {expandedIdx !== null && toolCalls[expandedIdx] && (
+        <div className="rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-3 text-[12px] font-mono text-[var(--aurora-fg2)] overflow-x-auto max-h-48">
+          <div className="text-[11px] font-sans text-[var(--aurora-fg4)] mb-1">
+            {isZh ? "调用参数" : "Arguments"} · {toolCalls[expandedIdx]!.name || "tool"}
+          </div>
+          <pre className="m-0 whitespace-pre-wrap break-all">
+            {typeof toolCalls[expandedIdx]!.args === "string"
+              ? toolCalls[expandedIdx]!.args
+              : JSON.stringify(toolCalls[expandedIdx]!.args, null, 2)}
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SharedImagesGrid({
+  images,
+  onOpenImage,
+  isZh,
+}: {
+  images?: string[];
+  onOpenImage: (src: string, name: string) => void;
+  isZh: boolean;
+}) {
+  if (!images || images.length === 0) return null;
+  const resolvedList = images.map((raw, idx) => ({
+    src: resolveSharedMediaUrl(raw),
+    name: `memento-image-${idx + 1}.png`,
+  })).filter((x) => Boolean(x.src));
+
+  if (resolvedList.length === 0) return null;
+
+  return (
+    <div className={`mb-3 grid gap-2.5 ${resolvedList.length === 1 ? "grid-cols-1 max-w-md" : "grid-cols-2 sm:grid-cols-3"}`}>
+      {resolvedList.map((img, i) => (
+        <button
+          key={i}
+          type="button"
+          onClick={() => onOpenImage(img.src, img.name)}
+          className="group relative rounded-xl overflow-hidden border border-[var(--aurora-border)] bg-[var(--aurora-chip)] cursor-pointer text-left block p-0"
+          aria-label={isZh ? "点击查看大图" : "View full image"}
+        >
+          <img
+            src={img.src}
+            alt={img.name}
+            loading="lazy"
+            className="w-full h-44 sm:h-48 object-cover transition-transform duration-200 group-hover:scale-[1.02] block"
+          />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SharedAttachmentsList({
+  attachments,
+  isZh,
+}: {
+  attachments?: SharedAttachment[];
+  isZh: boolean;
+}) {
+  if (!attachments || attachments.length === 0) return null;
+  const shareLabel = getShareToWeChatLabel();
+
+  return (
+    <div className="mb-3.5 flex flex-col gap-2.5">
+      {attachments.map((att, idx) => {
+        const category = inferAttachmentCategory(att);
+        const src = resolveSharedMediaUrl(att.url);
+        const dlHref = buildSharedDownloadUrl(att.url);
+        const sizeStr = formatByteSize(att.size);
+        const ext = (att.name || "").split(".").pop()?.toUpperCase() || "";
+        const iconName: IconName =
+          category === "audio" ? "music" :
+          category === "video" ? "film" :
+          category === "image" ? "image" :
+          category === "document" || category === "text" ? "file_text" :
+          "paperclip";
+        const kindTag =
+          category === "audio" ? (isZh ? "音频" : "Audio") :
+          category === "video" ? (isZh ? "视频" : "Video") :
+          category === "image" ? (isZh ? "图片" : "Image") :
+          category === "document" ? (isZh ? "文档" : "Document") :
+          category === "text" ? (isZh ? "文本" : "Text") :
+          (isZh ? "文件" : "File");
+
+        return (
+          <div
+            key={att.id || `${att.url}-${idx}`}
+            className="rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] p-3 flex flex-col gap-2.5 min-w-0"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-lg bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[var(--aurora-accent)] flex items-center justify-center shrink-0">
+                <Icon name={iconName} size={16} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[13px] font-medium text-[var(--aurora-fg1)] truncate">
+                  {att.name}
+                </div>
+                <div className="text-[11px] text-[var(--aurora-fg3)] flex items-center gap-1.5 mt-0.5">
+                  <span>{kindTag}{ext && ext.length <= 6 ? ` · ${ext}` : ""}</span>
+                  {sizeStr && <span>· {sizeStr}</span>}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {src && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void shareMediaFile({
+                        url: src,
+                        filename: att.name,
+                        mimeType: att.mime,
+                        title: att.name,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11.5px] font-medium bg-[#07C160]/12 text-[#07C160] border border-[#07C160]/25 hover:bg-[#07C160]/18 transition-colors cursor-pointer"
+                  >
+                    <SiWechat size={13} />
+                    <span>{shareLabel}</span>
+                  </button>
+                )}
+                {dlHref && (
+                  <a
+                    href={dlHref}
+                    download={att.name}
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors"
+                    aria-label={isZh ? "下载原件" : "Download file"}
+                  >
+                    <Icon name="download" size={13} />
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {category === "audio" && src && (
+              <audio
+                controls
+                preload="metadata"
+                src={src}
+                onPlay={() =>
+                  applyMediaSessionMetadata({
+                    title: att.name || "语音附件",
+                    playbackState: "playing",
+                  })
+                }
+                onPause={() =>
+                  applyMediaSessionMetadata({
+                    title: att.name || "语音附件",
+                    playbackState: "paused",
+                  })
+                }
+                className="w-full h-9 block"
+              />
+            )}
+
+            {category === "video" && src && (
+              <video
+                controls
+                playsInline
+                preload="metadata"
+                src={src}
+                className="w-full max-h-[420px] rounded-lg bg-black block"
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TimelineView({
+  data,
+  locale,
+  t,
+  isZh,
+}: {
+  data: TimelineData;
+  locale: string;
+  t: ReturnType<typeof useI18n>["t"];
+  isZh: boolean;
+}) {
+  return (
+    <div className="space-y-6">
+      {data.sessions.map((s) => (
+        <section
+          key={s.session_id || s.conversation_id}
+          className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4 sm:p-6"
+        >
+          <div className="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-[var(--aurora-border)]">
+            <div className="min-w-0">
+              <h2 className="m-0 text-[15.5px] font-semibold text-[var(--aurora-fg1)] break-words">
+                {s.title}
+              </h2>
+              <div className="text-[12px] text-[var(--aurora-fg3)] mt-1 flex items-center gap-2 flex-wrap">
+                <span>{new Date(s.timestamp).toLocaleString(locale)}</span>
+                <span>·</span>
+                <span>{isZh ? `${s.message_count} 条消息` : `${s.message_count} messages`}</span>
+                {s.truncated && (
+                  <Chip>{isZh ? "节选预览" : "Preview"}</Chip>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            {s.messages.map((m, i) => (
+              <ChatBubble
+                key={i}
+                msg={{
+                  id: i,
+                  line_number: i,
+                  role: m.role,
+                  content: m.content,
+                  tool_name: m.tool_name,
+                  tool_input: m.tool_input,
+                  timestamp: m.timestamp ?? null,
+                }}
+                locale={locale}
+                t={t}
+              />
+            ))}
+          </div>
+
+          {s.artifacts.length > 0 && (
+            <div className="mt-5 pt-4 border-t border-[var(--aurora-border)]">
+              <div className="text-[12px] font-semibold text-[var(--aurora-fg3)] mb-2">
+                {isZh ? `关联产物 (${s.artifacts.length})` : `Artifacts (${s.artifacts.length})`}
+              </div>
+              <div className="space-y-2">
+                {s.artifacts.map((a) => (
+                  <details
+                    key={a.id}
+                    className="rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 px-3.5 py-2 text-[12.5px]"
+                  >
+                    <summary className="cursor-pointer font-medium text-[var(--aurora-fg2)] select-none">
+                      [{a.doc_type}] {a.title}
+                    </summary>
+                    <div className="mt-2.5 pt-2.5 border-t border-[var(--aurora-border)] overflow-x-auto">
+                      <MarkdownViewer content={a.content || ""} />
+                    </div>
+                  </details>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function DailyView({ data, isZh }: { data: DailyData; isZh: boolean }) {
+  const toolEntries = Object.entries(data.overview.tool_stats || {});
+  return (
+    <div className="space-y-6">
+      {/* Metrics Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <div className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{isZh ? "当日会话" : "Sessions"}</div>
+          <div className="text-[22px] font-semibold text-[var(--aurora-fg1)] mt-1">
+            {data.overview.conversations.length}
+          </div>
+        </div>
+        <div className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{isZh ? "交互消息" : "Messages"}</div>
+          <div className="text-[22px] font-semibold text-[var(--aurora-fg1)] mt-1">
+            {data.total_messages}
+          </div>
+        </div>
+        <div className="col-span-2 sm:col-span-1 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{isZh ? "使用工具" : "Tools"}</div>
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {toolEntries.length === 0 ? (
+              <span className="text-[12px] text-[var(--aurora-fg4)]">—</span>
+            ) : (
+              toolEntries.map(([tool, count]) => (
+                <span
+                  key={tool}
+                  className="px-2 py-0.5 rounded-md text-[11px] bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] border border-[var(--aurora-border)]"
+                >
+                  {formatToolDisplayName(tool)} · {count}
+                </span>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Daily Summaries */}
+      {data.summaries.length > 0 && (
+        <div className="space-y-4">
+          {data.summaries.map((s) => (
+            <section
+              key={s.id}
+              className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-5 sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[var(--aurora-border)]">
+                <h2 className="m-0 text-[16px] font-semibold text-[var(--aurora-fg1)]">{s.title}</h2>
+                {s.tool_id && (
+                  <span className="px-2 py-0.5 rounded-md text-[11px] bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]">
+                    {formatToolDisplayName(s.tool_id)}
+                  </span>
+                )}
+              </div>
+              <MarkdownViewer content={s.summary} />
+            </section>
+          ))}
+        </div>
+      )}
+
+      {/* Session Index */}
+      {data.overview.conversations.length > 0 && (
+        <section className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[var(--aurora-border)] text-[13px] font-semibold text-[var(--aurora-fg2)]">
+            {isZh ? "会话明细" : "Conversation index"}
+          </div>
+          <div className="divide-y divide-[var(--aurora-border)]">
+            {data.overview.conversations.map((c) => (
+              <div
+                key={c.id}
+                className="px-5 py-3 flex items-center justify-between gap-3 text-[13px]"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="px-2 py-0.5 rounded-md text-[11px] bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)] shrink-0">
+                    {formatToolDisplayName(c.tool_id)}
+                  </span>
+                  <span className="text-[var(--aurora-fg1)] truncate">{c.title}</span>
+                </div>
+                <span className="text-[11.5px] font-mono text-[var(--aurora-fg4)] shrink-0">
+                  {c.user_messages}↑ {c.assistant_messages}↓
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function MemoryView({ data, isZh }: { data: MemoryData; isZh: boolean }) {
+  const byType = data.nodes.reduce<Record<string, MemoryNode[]>>((acc, n) => {
+    (acc[n.type] = acc[n.type] || []).push(n);
+    return acc;
+  }, {});
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{isZh ? "知识实体" : "Entities"}</div>
+          <div className="text-[22px] font-semibold text-[var(--aurora-fg1)] mt-1">{data.total_entities}</div>
+        </div>
+        <div className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{isZh ? "关联关系" : "Relations"}</div>
+          <div className="text-[22px] font-semibold text-[var(--aurora-fg1)] mt-1">{data.total_relations}</div>
+        </div>
+      </div>
+
+      {Object.keys(byType).sort().map((type) => (
+        <section
+          key={type}
+          className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4 sm:p-5"
+        >
+          <div className="flex items-center justify-between pb-3 mb-3 border-b border-[var(--aurora-border)]">
+            <span className="text-[12.5px] font-semibold text-[var(--aurora-fg1)] uppercase tracking-wide">
+              {type}
+            </span>
+            <span className="text-[11.5px] font-mono text-[var(--aurora-fg4)]">{byType[type].length}</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {byType[type].map((n) => (
+              <div
+                key={n.id}
+                className="rounded-xl bg-[var(--aurora-chip)]/50 border border-[var(--aurora-border)] p-3"
+              >
+                <div className="text-[13.5px] font-medium text-[var(--aurora-fg1)]">{n.name}</div>
+                {n.summary && (
+                  <div className="text-[12px] leading-relaxed text-[var(--aurora-fg3)] mt-1">
+                    {n.summary}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
   );
 }

@@ -154,6 +154,21 @@ export interface MementoDesktop {
   /** v1.0.192+: native OS folder picker so users can pick any project directory directly. */
   pickDirectory?(defaultPath?: string): Promise<string | null>;
   readFile?(path: string): Promise<{ content?: string; error?: string }>;
+  /** Desktop 1.0.206+: copy genuine file to OS clipboard (NSFilenamesPboardType / CF_HDROP), open macOS ShareMenu, or native drag-out to WeChat. */
+  share?: {
+    copyFileForWeChat(options: {
+      localPath?: string | null;
+      url?: string;
+      filename?: string;
+      openWeChat?: boolean;
+    }): Promise<{ ok: boolean; filePath?: string; wechatOpened?: boolean; error?: string }>;
+    openSystemShareMenu?(options: {
+      localPath?: string | null;
+      url?: string;
+      filename?: string;
+    }): Promise<{ ok: boolean; filePath?: string; error?: string }>;
+    startFileDrag?(localPath: string): void;
+  };
   toMediaUrl?(path: string): string;
   /** v1.0.103+: memento-media:// URLs take ?remote=<server relay URL>, used when the file isn't on this computer. */
   mediaFallback?: boolean;

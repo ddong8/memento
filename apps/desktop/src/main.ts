@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, MenuItem, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, shell, Tray, utilityProcess } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, MenuItem, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, ShareMenu, shell, Tray, utilityProcess } from "electron";
 import { autoUpdater } from "electron-updater";
 import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -21,6 +21,7 @@ const defaultServerUrl = (): string => managedPolicy().serverUrl || DEFAULT_SERV
 
 import { DaemonHost, type DaemonMode } from "./daemon-host";
 import { migrateServerData, type EmbeddedProcessHandle } from "./embedded-server";
+import { activateWeChatApp, stageShareFile, writeFileToOsClipboard } from "./file-share";
 import { disposeFrontmostAppWatcher, getFrontmostAppName } from "./frontmost-app";
 import { AppUsageTracker } from "./app-usage";
 import { LocalServer } from "./local-server";
@@ -1856,6 +1857,102 @@ function setupIpc(): void {
       return { error: "Invalid URL" };
     }
     return fetchTextWithLimits(targetUrl, (url, init) => net.fetch(url, init));
+  });
+
+  // Real-file sharing for WeChat Desktop (copy OS file to clipboard + optional activate WeChat)
+  handle("share:copy-file-for-wechat", async (_e, rawOpts: unknown) => {
+    const opts = (rawOpts && typeof rawOpts === "object" ? rawOpts : {}) as {
+      localPath?: unknown;
+      url?: unknown;
+      filename?: unknown;
+      openWeChat?: unknown;
+    };
+    const localPath = typeof opts.localPath === "string" && opts.localPath.trim()
+      ? deviceFilePath(opts.localPath.trim())
+      : undefined;
+    const url = typeof opts.url === "string" ? opts.url.trim() : undefined;
+    const filename = typeof opts.filename === "string" ? opts.filename.trim() : undefined;
+    const openWeChat = opts.openWeChat !== false;
+
+    const staged = await stageShareFile({
+      localPath,
+      url,
+      filename,
+      authToken: config?.token || undefined,
+      trustedOrigins: serverOrigins(),
+      fetchFn: (u, init) => net.fetch(u, init),
+    });
+    if (!staged.ok || !staged.filePath) {
+      return { ok: false, error: staged.error || "文件准备失败" };
+    }
+    const copied = await writeFileToOsClipboard(staged.filePath, process.platform, {
+      clipboard: {
+        writeUriList: async (uriList: string) => {
+          await clipboard.write([new ClipboardItem({ "text/uri-list": uriList })]);
+        },
+      },
+    });
+    if (!copied.ok) {
+      return { ok: false, error: copied.error || "写入系统剪贴板失败" };
+    }
+    const wechatOpened = openWeChat ? await activateWeChatApp(process.platform) : false;
+    return { ok: true, filePath: staged.filePath, wechatOpened };
+  });
+
+  // macOS native ShareMenu for local/staged files
+  handle("share:open-system-menu", async (_e, rawOpts: unknown) => {
+    const opts = (rawOpts && typeof rawOpts === "object" ? rawOpts : {}) as {
+      localPath?: unknown;
+      url?: unknown;
+      filename?: unknown;
+    };
+    const localPath = typeof opts.localPath === "string" && opts.localPath.trim()
+      ? deviceFilePath(opts.localPath.trim())
+      : undefined;
+    const url = typeof opts.url === "string" ? opts.url.trim() : undefined;
+    const filename = typeof opts.filename === "string" ? opts.filename.trim() : undefined;
+    const staged = await stageShareFile({
+      localPath,
+      url,
+      filename,
+      authToken: config?.token || undefined,
+      trustedOrigins: serverOrigins(),
+      fetchFn: (u, init) => net.fetch(u, init),
+    });
+    if (!staged.ok || !staged.filePath) {
+      return { ok: false, error: staged.error || "文件准备失败" };
+    }
+    if (process.platform === "darwin" && win && !win.isDestroyed()) {
+      const shareMenu = new ShareMenu({ filePaths: [staged.filePath] });
+      shareMenu.popup({ window: win });
+      return { ok: true, filePath: staged.filePath };
+    }
+    const copied = await writeFileToOsClipboard(staged.filePath, process.platform, {
+      clipboard: {
+        writeUriList: async (uriList: string) => {
+          await clipboard.write([new ClipboardItem({ "text/uri-list": uriList })]);
+        },
+      },
+    });
+    return copied.ok
+      ? { ok: true, filePath: staged.filePath }
+      : { ok: false, error: copied.error || "分享失败" };
+  });
+
+  // Native OS file drag-out so users can drag attachments straight into WeChat Desktop chat windows
+  ipcMain.removeAllListeners("share:start-drag");
+  ipcMain.on("share:start-drag", (event, rawPath: unknown) => {
+    if (typeof rawPath !== "string" || !rawPath.trim()) return;
+    const resolvedPath = deviceFilePath(rawPath.trim());
+    try {
+      if (!existsSync(resolvedPath) || !statSync(resolvedPath).isFile()) return;
+      const iconPath = join(__dirname, "static", "icon.png");
+      const rawIcon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+      const dragIcon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 44, height: 44, quality: "best" });
+      event.sender.startDrag({ file: resolvedPath, icon: dragIcon });
+    } catch {
+      // ignore drag errors
+    }
   });
 
   const forward = (channel: string) => (payload: unknown) => {

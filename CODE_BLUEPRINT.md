@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ee072317` · Updated: `2026-12-14`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0b2deb93` · Updated: `2026-12-14`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 411 个接口 · 39 个前端页面 · 43 个数据模型 · 97 个服务模块 · 310 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `ee072317` (2026-12-14): chore(release): 升级桌面端与网页版版本号至 v1.0.207
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-WS-EXEC-REMIND`, `R-OBSERVABILITY`, `R-INJECTED-NOT-USER`, `R-PUSH-PUBLIC-ONLY`, `R-SELF-EVOLVE`
+- 最近改动 (Latest): `36bf03bc` (2026-12-14): chore(release): 同步移动端版本号至 v1.0.207
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L721-L738 |
 | 9. Recent Architectural Evolutions | L740-L747 |
 | 10. Key Environment Variables & Configuration | L749-L761 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L763-L771 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L763-L770 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -713,10 +713,10 @@ flowchart TD
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (8 commits)
 - [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (7 commits)
 - [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (6 commits)
-- [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (6 commits)
 - [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (6 commits)
 - [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (6 commits)
+- [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -739,12 +739,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `36bf03bc` (2026-12-14): chore(release): 同步移动端版本号至 v1.0.207
 - `ee072317` (2026-12-14): chore(release): 升级桌面端与网页版版本号至 v1.0.207
 - `26c24a29` (2026-12-14): fix(memory): 收紧双路融合窗口、自然语言优先语义段并去重跨设备同文段落
 - `69ff55c5` (2026-12-14): fix(memory,mcp,eval): 升级记忆混合整段检索、可选重排、发生时间、图谱结尾抽取与原文评测
 - `b98c7db9` (2026-12-14): fix(web): 修正分享卡片副标题去掉重复的「分享」字样
 - `7a7b646a` (2026-12-14): fix(icons,web): 锁屏音频封面改为全幅无黑边图标并刷新缓存版本
-- `aac3011d` (2026-12-14): fix(web): 分享页 OpenGraph 封面按真实请求域名生成绝对地址
 
 ## 10. Key Environment Variables & Configuration
 
@@ -768,7 +768,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `ee072317` chore(release): 升级桌面端与网页版版本号至 v1.0.207 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `69ff55c5` fix(memory,mcp,eval): 升级记忆混合整段检索、可选重排、发生时间、图谱结尾抽取与原文评测 → `R-WS-EXEC-REMIND`, `R-OBSERVABILITY`, `R-INJECTED-NOT-USER`, `R-PUSH-PUBLIC-ONLY`, `R-SELF-EVOLVE`, `R-ASK-ANY-ATTACHMENT`, `R-DAEMON-EVENT-PATH-MCP`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

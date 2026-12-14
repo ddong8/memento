@@ -334,6 +334,23 @@ export function excerptAround(text: string, terms: string[], maxChars = CHUNK_SI
   return null;
 }
 
+/** Detect broken mid-line JSONL fragments (e.g. `nt":"claude-vscode","cwd":...`) so raw logs never leak into snippets. */
+export function looksLikeRawJsonlFragment(text: string): boolean {
+  const s = (text || "").trim();
+  if (!s) return false;
+  if (s.startsWith('{"') || s.startsWith('{"timestamp"') || s.startsWith('{"type"') || s.startsWith('{"ordinal"')) return true;
+  return /"(?:sessionId|parentUuid|tool_use_id|claude-vscode|cwd|messageId)"\s*:/.test(s);
+}
+
+/** Trim a mid-file JSONL window to complete lines so `cleanConversationExcerpt` can parse whole JSON objects cleanly. */
+function cleanJsonlWindow(raw: string, toolId?: string | null): string {
+  const firstNl = raw.indexOf("\n");
+  const lastNl = raw.lastIndexOf("\n");
+  const aligned = firstNl >= 0 && lastNl > firstNl ? raw.slice(firstNl + 1, lastNl) : raw;
+  const cleaned = cleanConversationExcerpt(aligned, toolId) || cleanConversationExcerpt(raw, toolId);
+  if (cleaned) return cleaned;
+  return looksLikeRawJsonlFragment(raw) ? "" : raw;
+}
 export interface PassageCandidate {
   documentId: string;
   chunkIndex: number;
@@ -362,7 +379,7 @@ export async function keywordPassagesForDocs(
 
   const docIds = docs.map((d) => d.id);
   const hitExpr = sql.join(
-    terms.map((t) => sql`(CASE WHEN strpos(lower(chunk_text), ${t}) > 0 THEN ${t.length}::int ELSE 0 END)`),
+    terms.map((t) => sql`(CASE WHEN strpos(lower(chunk_text), ${t}) > 0 THEN ${t.length * t.length}::int ELSE 0 END)`),
     sql` + `,
   );
 
@@ -393,7 +410,7 @@ export async function keywordPassagesForDocs(
   const missingConv = docs.filter((d) => !out.has(d.id) && d.category === "conversation");
   if (missingConv.length) {
     const msgHitExpr = sql.join(
-      terms.map((t) => sql`(CASE WHEN strpos(lower(content), ${t}) > 0 THEN ${t.length}::int ELSE 0 END)`),
+      terms.map((t) => sql`(CASE WHEN strpos(lower(content), ${t}) > 0 THEN ${t.length * t.length}::int ELSE 0 END)`),
       sql` + `,
     );
     const msgRows = (await db.execute(sql`
@@ -436,8 +453,8 @@ export async function keywordPassagesForDocs(
     if (out.has(d.id)) continue;
     const hit = excerptAround(d.content ?? "", terms, CHUNK_SIZE);
     if (hit) {
-      const cleaned = d.category === "conversation" ? cleanConversationExcerpt(hit, d.toolId) || hit : hit;
-      out.set(d.id, [{ chunkIndex: 0, text: cleaned.slice(0, CHUNK_SIZE) }]);
+      const cleaned = d.category === "conversation" ? cleanJsonlWindow(hit, d.toolId) : hit;
+      if (cleaned) out.set(d.id, [{ chunkIndex: 0, text: cleaned.slice(0, CHUNK_SIZE) }]);
     } else if ((d.fileSizeBytes ?? 0) > 4000 || (d.content?.length ?? 0) >= 4000) {
       needDbWindow.push(d);
     }
@@ -452,9 +469,10 @@ export async function keywordPassagesForDocs(
             terms.map((t) => sql`NULLIF(strpos(lower(coalesce(content, '')), ${t}), 0)`),
             sql`, `,
           )}, 0)`;
+    const windowSize = CHUNK_SIZE + 800;
     const winRows = (await db.execute(sql`
       SELECT id,
-             CASE WHEN pos > 0 THEN substr(content, GREATEST(1, pos - ${FALLBACK_EXCERPT_LEAD}), ${CHUNK_SIZE}) ELSE NULL END AS excerpt
+             CASE WHEN pos > 0 THEN substr(content, GREATEST(1, pos - ${FALLBACK_EXCERPT_LEAD + 200}), ${windowSize}) ELSE NULL END AS excerpt
       FROM (
         SELECT id, content, (${posExpr}) AS pos
         FROM documents
@@ -466,8 +484,8 @@ export async function keywordPassagesForDocs(
     for (const r of winRows) {
       if (!r.excerpt) continue;
       const d = docById.get(String(r.id));
-      const cleaned = d?.category === "conversation" ? cleanConversationExcerpt(r.excerpt, d.toolId) || r.excerpt : r.excerpt;
-      out.set(String(r.id), [{ chunkIndex: 0, text: cleaned.slice(0, CHUNK_SIZE) }]);
+      const cleaned = d?.category === "conversation" ? cleanJsonlWindow(r.excerpt, d.toolId) : r.excerpt;
+      if (cleaned) out.set(String(r.id), [{ chunkIndex: 0, text: cleaned.slice(0, CHUNK_SIZE) }]);
     }
   }
 
@@ -842,7 +860,7 @@ export async function retrieveMemoryPassages(
       const rawPrefix = (doc.content ?? "").trim();
       const cleaned =
         doc.category === "conversation"
-          ? cleanConversationExcerpt(rawPrefix.slice(0, 3000), doc.toolId) || rawPrefix.slice(0, CHUNK_SIZE)
+          ? cleanJsonlWindow(rawPrefix.slice(0, 3000), doc.toolId)
           : rawPrefix.slice(0, CHUNK_SIZE);
       const fallbackText = cleaned.trim() || doc.title || doc.relativePath;
       if (fallbackText) {
@@ -855,8 +873,10 @@ export async function retrieveMemoryPassages(
       }
     }
 
+    // Calibrated to RRF_K = 60 (~1.6% step per rank): 0.96 keeps rank #1's 2nd chunk competitive
+    // right behind rank #2-#3's primary chunk instead of dropping below rank #10.
     perDoc.slice(0, 3).forEach((p, idx) => {
-      const decay = idx === 0 ? 1.0 : idx === 1 ? 0.85 : 0.72;
+      const decay = idx === 0 ? 1.0 : idx === 1 ? 0.96 : 0.9;
       candidates.push({
         documentId: doc.id,
         chunkIndex: p.chunkIndex,

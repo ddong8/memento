@@ -10,6 +10,7 @@ import {
   estimateTokens,
   excerptAround,
   excerptTerms,
+  looksLikeRawJsonlFragment,
   trimToTokenBudget,
 } from "../src/services/ask-retrieval";
 import { rankChunkPassages } from "../src/services/embedding";
@@ -238,6 +239,10 @@ describe("multi-chunk passages, token budgeting, graph tail & evidence eval (pur
     );
     expect(deduped.items).toHaveLength(1);
     expect(deduped.items[0]!.snippet).toContain("2026 年 11 月 13 日");
+
+    // Raw JSONL fragments are detected so broken mid-line slices never leak into snippets
+    expect(looksLikeRawJsonlFragment('nt":"claude-vscode","cwd":"/Users/x","sessionId":"73909885"')).toBe(true);
+    expect(looksLikeRawJsonlFragment("助手: 证书已续期到 2026 年 11 月 13 日")).toBe(false);
   });
 
   it("excerptTerms keeps dotted domains & hashes intact ahead of sub-tokens", () => {

@@ -164,9 +164,12 @@ describe("frosted glass architecture", () => {
     expect(webIco.equals(desktopIco)).toBe(true);
 
     const sw = fs.readFileSync(path.join(repoRoot, "apps/web/public/sw.js"), "utf8");
-    expect(sw).toContain('CACHE_NAME = "memento-static-v3"');
+    expect(sw).toContain('CACHE_NAME = "memento-static-v4"');
     expect(sw).toContain("BYPASS_ICON_PATH");
     expect(sw).toContain("memento-artwork");
+
+    const mediaSession = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/viewers/media-session.ts"), "utf8");
+    expect(mediaSession).toContain("/memento-artwork-512.png?v=3");
 
     const themeCtx = fs.readFileSync(path.join(repoRoot, "apps/web/src/lib/theme-context.tsx"), "utf8");
     expect(themeCtx).toContain('/favicon-aurora.svg?v=4');

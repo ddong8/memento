@@ -75,7 +75,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { token } = await params;
   const [meta, origin] = await Promise.all([fetchPublicShareMeta(token), resolveRequestOrigin()]);
-  const ogImageUrl = `${origin}/memento-artwork-512.png?v=2`;
+  const ogImageUrl = `${origin}/memento-artwork-512.png?v=3`;
 
   if (!meta) {
     return {

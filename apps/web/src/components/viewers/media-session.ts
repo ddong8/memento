@@ -2,8 +2,8 @@
 
 import React, { useEffect } from "react";
 
-const ARTWORK_512_PATH = "/memento-artwork-512.png?v=2";
-const ARTWORK_192_PATH = "/memento-artwork-192.png?v=2";
+const ARTWORK_512_PATH = "/memento-artwork-512.png?v=3";
+const ARTWORK_192_PATH = "/memento-artwork-192.png?v=3";
 
 function resolveAbsoluteMediaUrl(path: string): string {
   if (!path) return "";

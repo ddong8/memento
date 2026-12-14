@@ -89,39 +89,13 @@ const trayTemplateSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18
 </svg>`;
 
 /**
- * Lock Screen / MediaSession audio cover artwork (512x512 & 192x192):
- * Opaque deep obsidian canvas (no white corners on iOS Lock Screen) + subtle acoustic rings +
- * well-proportioned centered rounded Memento emblem (~43% width) so lock screen controls look
- * like a refined album cover instead of an oversized, boxy full-bleed square icon.
+ * Lock Screen / MediaSession & OpenGraph cover artwork (512x512 & 192x192):
+ * Full-bleed opaque Aurora brand canvas (identical to the official iOS AppIcon) with optically
+ * centered sparkles. iOS Lock Screen & Control Center apply their own continuous squircle mask
+ * to the artwork slot — using a full-bleed canvas eliminates any dark/black outer frame and
+ * keeps the icon at normal full size alongside other system apps.
  */
-const mediaArtworkSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <radialGradient id="artBg" cx="50%" cy="46%" r="65%">
-      <stop offset="0%" stop-color="#1D1833"/>
-      <stop offset="55%" stop-color="#121022"/>
-      <stop offset="100%" stop-color="#0B0A14"/>
-    </radialGradient>
-    <linearGradient id="artEmblem" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#7C3AED"/>
-      <stop offset="55%" stop-color="#EC4899"/>
-      <stop offset="100%" stop-color="#06B6D4"/>
-    </linearGradient>
-    <filter id="artShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#000000" flood-opacity="0.45"/>
-    </filter>
-  </defs>
-  <rect width="512" height="512" fill="url(#artBg)"/>
-  <circle cx="256" cy="256" r="154" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1.5"/>
-  <circle cx="256" cy="256" r="192" fill="none" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1.5"/>
-  <circle cx="256" cy="256" r="230" fill="none" stroke="#FFFFFF" stroke-opacity="0.03" stroke-width="1.5"/>
-  <g filter="url(#artShadow)">
-    <rect x="146" y="146" width="220" height="220" rx="50" fill="url(#artEmblem)"/>
-    <g transform="translate(256, 256) scale(5.1) translate(${-GLYPH_CX}, ${-GLYPH_CY})" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5z"/>
-      <path d="M19 14l.7 2.3L22 17l-2.3.7L19 20l-.7-2.3L16 17l2.3-.7z"/>
-    </g>
-  </g>
-</svg>`;
+const mediaArtworkSvg = square(1.42);
 
 /** macOS 26 Icon Composer (.icon) layers (1024x1024) */
 const macIconBgSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
@@ -329,7 +303,7 @@ await render(rounded(2), 512, join(webPublic, "pwa-icon-512.png"));
 await render(square(1.36), 192, join(webPublic, "pwa-maskable-192.png"), { opaque: true });
 await render(square(1.36), 512, join(webPublic, "pwa-maskable-512.png"), { opaque: true });
 await render(notificationBadgeSvg, 96, join(webPublic, "notification-badge.png"));
-await render(mediaArtworkSvg, 512, join(webPublic, "memento-artwork-512.png"), { opaque: true, background: "#0B0A14" });
-await render(mediaArtworkSvg, 192, join(webPublic, "memento-artwork-192.png"), { opaque: true, background: "#0B0A14" });
+await render(mediaArtworkSvg, 512, join(webPublic, "memento-artwork-512.png"), { opaque: true });
+await render(mediaArtworkSvg, 192, join(webPublic, "memento-artwork-192.png"), { opaque: true });
 
 console.log("All brand icons generated successfully!");

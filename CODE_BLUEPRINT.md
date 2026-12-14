@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `27186305` · Updated: `2026-12-14`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `eb63d629` · Updated: `2026-12-14`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 411 个接口 · 39 个前端页面 · 43 个数据模型 · 96 个服务模块 · 309 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `27186305` (2026-12-14): feat(share,desktop,mobile,web): 重构公开分享页阅读体验并支持全端真实文件直发微信（v1.0.206）
+- 最近改动 (Latest): `aac3011d` (2026-12-14): fix(web): 分享页 OpenGraph 封面按真实请求域名生成绝对地址
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L629-L671 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L673-L718 |
 | 8. Development & Verification Commands | L720-L737 |
-| 9. Recent Architectural Evolutions | L739-L746 |
-| 10. Key Environment Variables & Configuration | L748-L760 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L762-L770 |
+| 9. Recent Architectural Evolutions | L739-L745 |
+| 10. Key Environment Variables & Configuration | L747-L759 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L761-L768 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -706,12 +706,12 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (14 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (12 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (11 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (13 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (11 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (10 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (10 commits)
-- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (9 commits)
 - [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (8 commits)
+- [`packages/server/src/routes/ask-conversations.ts`](packages/server/src/routes/ask-conversations.ts) (8 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (7 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (7 commits)
@@ -738,12 +738,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `aac3011d` (2026-12-14): fix(web): 分享页 OpenGraph 封面按真实请求域名生成绝对地址
 - `27186305` (2026-12-14): feat(share,desktop,mobile,web): 重构公开分享页阅读体验并支持全端真实文件直发微信（v1.0.206）
 - `4f792138` (2026-12-14): fix(icons,desktop,web,mobile): 全平台统一修复图标规范与 macOS 26 液态玻璃图标（v1.0.205）
 - `4929e1f2` (2026-12-14): fix(live-activity,server,web,mobile): 修复切出 iOS App 后后台任务不显示灵动岛问题（v1.0.204）
 - `7446e07c` (2026-12-13): fix(web): 账户菜单与全站浮层弹窗改为纯净实底并优化视觉层次（v1.0.203）
-- `2de5e574` (2026-12-13): fix(standalone,web,daemon): 修复首次登录残留登录页并全面优化单机版响应速度（v1.0.202）
-- `034973d2` (2026-12-13): chore(mobile): 递增 iOS TestFlight 构建号至 27（v1.0.201）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -767,7 +766,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `27186305` feat(share,desktop,mobile,web): 重构公开分享页阅读体验并支持全端真实文件直发微信（v1.0.206） → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`
-- `4f792138` fix(icons,desktop,web,mobile): 全平台统一修复图标规范与 macOS 26 液态玻璃图标（v1.0.205） → `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-OFFLINE-RECOVERY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9ca2f803` · Updated: `2026-12-14`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e451f634` · Updated: `2026-12-14`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 411 个接口 · 39 个前端页面 · 43 个数据模型 · 97 个服务模块 · 310 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `69ff55c5` (2026-12-14): fix(memory,mcp,eval): 升级记忆混合整段检索、可选重排、发生时间、图谱结尾抽取与原文评测
+- 最近改动 (Latest): `26c24a29` (2026-12-14): fix(memory): 收紧双路融合窗口、自然语言优先语义段并去重跨设备同文段落
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 125（✅ 125 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-EXEC-REMIND`, `R-OBSERVABILITY`, `R-INJECTED-NOT-USER`, `R-PUSH-PUBLIC-ONLY`, `R-SELF-EVOLVE`, `R-ASK-ANY-ATTACHMENT`, `R-DAEMON-EVENT-PATH-MCP`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -709,7 +709,7 @@ flowchart TD
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (10 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (8 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (8 commits)
 - [`packages/daemon/src/ws-client.ts`](packages/daemon/src/ws-client.ts) (8 commits)
 - [`packages/daemon/src/watcher.ts`](packages/daemon/src/watcher.ts) (7 commits)
@@ -739,12 +739,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `26c24a29` (2026-12-14): fix(memory): 收紧双路融合窗口、自然语言优先语义段并去重跨设备同文段落
 - `69ff55c5` (2026-12-14): fix(memory,mcp,eval): 升级记忆混合整段检索、可选重排、发生时间、图谱结尾抽取与原文评测
 - `b98c7db9` (2026-12-14): fix(web): 修正分享卡片副标题去掉重复的「分享」字样
 - `7a7b646a` (2026-12-14): fix(icons,web): 锁屏音频封面改为全幅无黑边图标并刷新缓存版本
 - `aac3011d` (2026-12-14): fix(web): 分享页 OpenGraph 封面按真实请求域名生成绝对地址
 - `27186305` (2026-12-14): feat(share,desktop,mobile,web): 重构公开分享页阅读体验并支持全端真实文件直发微信（v1.0.206）
-- `4f792138` (2026-12-14): fix(icons,desktop,web,mobile): 全平台统一修复图标规范与 macOS 26 液态玻璃图标（v1.0.205）
 
 ## 10. Key Environment Variables & Configuration
 

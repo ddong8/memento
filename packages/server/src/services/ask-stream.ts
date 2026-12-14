@@ -692,9 +692,9 @@ export async function* directAgentStream(
       }
     } else {
       // Taking a run over (a release): follow the task the old replica dispatched. Subscribed first, so nothing it
-      // sends from now on is missed; a task that ended during the handover is read from its row by the idle poll.
+      // sends from now on is missed; if it already ended during handover, pick up the finished row immediately.
       streamQ = await wsManager.subscribeTask(taskId);
-      const [row] = await db.select({ userId: deviceTasks.userId }).from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
+      const [row] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
       if (!row || String(row.userId ?? "") !== String(user.id)) {
         // Gone (or not this user's): waiting for it would hold the run until its timeout, two hours for an agent
         await wsManager.unsubscribeTask(taskId);
@@ -710,224 +710,265 @@ export async function* directAgentStream(
         yield `data: ${JSON.stringify({ type: "delta", text: summaryTextFinal })}\n\n`;
         return;
       }
+      if (row.finishedAt) {
+        resultDict = buildResultFromRaw(
+          {
+            status: row.status,
+            exit_code: row.exitCode,
+            stdout: row.stdout || "",
+            stderr: row.stderr || "",
+            error: row.error,
+            session_id: row.sessionId,
+            alerts: row.alerts,
+            events: row.events,
+          },
+          liveEvents,
+        );
+        await wsManager.unsubscribeTask(taskId);
+        streamQ = null;
+        yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
+      }
     }
 
-    yield `data: ${JSON.stringify({
-      type: "task_progress",
-      task_id: taskId,
-      tool_call_id: callId,
-      device_name: deviceName,
-      device_id: deviceId,
-      action,
-      status: "running",
-    })}\n\n`;
-    yield `data: ${JSON.stringify({
-      type: "checkpoint",
-      data: {
-        task_id: taskId,
-        session_id: sessionId,
-        call_id: callId,
-        call: toolCallItem,
-        action,
-        user_created_at: userCreatedAt,
-        started_at: startedAt / 1000,
-        compacted_from: compactedFrom,
-      },
-    })}\n\n`;
-
-    const timeoutMs = (opts.timeoutSeconds && opts.timeoutSeconds > 0 ? opts.timeoutSeconds : action === "agent" ? 7200 : 120) * 1000;
-    const deadline = createTaskDeadline({ action, timeoutMs, startedAtMs: startedAt });
-    let pendingChunk: { stream: string; text: string } | null = null;
-    let lastChunkFlush = Date.now();
-    let lastPingAt = Date.now();
-
-    const flushChunk = (): string | null => {
-      if (!pendingChunk || !pendingChunk.text) return null;
-      const out = `data: ${JSON.stringify({
-        type: "task_chunk",
+    if (!resultDict && streamQ) {
+      yield `data: ${JSON.stringify({
+        type: "task_progress",
         task_id: taskId,
         tool_call_id: callId,
         device_name: deviceName,
-        stream: pendingChunk.stream,
-        text: pendingChunk.text,
+        device_id: deviceId,
+        action,
+        status: "running",
       })}\n\n`;
-      pendingChunk = null;
-      lastChunkFlush = Date.now();
-      return out;
-    };
+      yield `data: ${JSON.stringify({
+        type: "checkpoint",
+        data: {
+          task_id: taskId,
+          session_id: sessionId,
+          call_id: callId,
+          call: toolCallItem,
+          action,
+          user_created_at: userCreatedAt,
+          started_at: startedAt / 1000,
+          compacted_from: compactedFrom,
+        },
+      })}\n\n`;
 
-    try {
-      while (!deadline.expired()) {
-        if (isDetached(signal)) {
-          detached = true;
-          return;
-        }
-        if (signal?.aborted) {
-          cancelled = true;
-          await wsManager.sendCancel(deviceId, taskId);
-          return;
-        }
-        const remainingMs = deadline.remainingMs();
-        if (remainingMs <= 0) break;
-        const pollWaitMs = Math.max(20, Math.min(pendingChunk ? CHUNK_COALESCE_MS : 3000, remainingMs));
-        const ev = await streamQ.get(pollWaitMs);
-        // Stopped while waiting: the stop marks the task cancelled in its row too, which the idle poll below would
-        // read as the task's own end and save as "任务执行完成（Cancelled by user）"; the stop wins
-        if (signal?.aborted) {
+      const timeoutMs = (opts.timeoutSeconds && opts.timeoutSeconds > 0 ? opts.timeoutSeconds : action === "agent" ? 7200 : 120) * 1000;
+      const deadlineStartedAt = startedAt >= Date.UTC(2020, 0, 1) ? startedAt : Date.now();
+      const deadline = createTaskDeadline({ action, timeoutMs, startedAtMs: deadlineStartedAt });
+      let pendingChunk: { stream: string; text: string } | null = null;
+      let lastChunkFlush = Date.now();
+      let lastPingAt = Date.now();
+
+      const flushChunk = (): string | null => {
+        if (!pendingChunk || !pendingChunk.text) return null;
+        const out = `data: ${JSON.stringify({
+          type: "task_chunk",
+          task_id: taskId,
+          tool_call_id: callId,
+          device_name: deviceName,
+          stream: pendingChunk.stream,
+          text: pendingChunk.text,
+        })}\n\n`;
+        pendingChunk = null;
+        lastChunkFlush = Date.now();
+        return out;
+      };
+
+      try {
+        while (!deadline.expired()) {
           if (isDetached(signal)) {
             detached = true;
             return;
           }
-          cancelled = true;
-          await wsManager.sendCancel(deviceId, taskId);
-          return;
-        }
-        if (!ev) {
+          if (signal?.aborted) {
+            cancelled = true;
+            await wsManager.sendCancel(deviceId, taskId);
+            return;
+          }
+          const remainingMs = deadline.remainingMs();
+          if (remainingMs <= 0) break;
+          const pollWaitMs = Math.max(20, Math.min(pendingChunk ? CHUNK_COALESCE_MS : 3000, remainingMs));
+          const ev = await streamQ.get(pollWaitMs);
+          // Stopped while waiting: the stop marks the task cancelled in its row too, which the idle poll below would
+          // read as the task's own end and save as "任务执行完成（Cancelled by user）"; the stop wins
+          if (signal?.aborted) {
+            if (isDetached(signal)) {
+              detached = true;
+              return;
+            }
+            cancelled = true;
+            await wsManager.sendCancel(deviceId, taskId);
+            return;
+          }
+          if (!ev) {
+            const flushed = flushChunk();
+            if (flushed) yield flushed;
+            const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
+            if (fresh?.finishedAt) {
+              resultDict = buildResultFromRaw(
+                {
+                  status: fresh.status,
+                  exit_code: fresh.exitCode,
+                  stdout: fresh.stdout || "",
+                  stderr: fresh.stderr || "",
+                  error: fresh.error,
+                  session_id: fresh.sessionId,
+                  alerts: fresh.alerts,
+                  events: fresh.events,
+                },
+                liveEvents,
+              );
+              yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
+              break;
+            }
+            if (Date.now() - lastPingAt >= 15_000) {
+              lastPingAt = Date.now();
+              yield 'data: {"type":"ping"}\n\n';
+            }
+            continue;
+          }
+
+          const t = String(ev.type ?? "");
+          if (typeof ev.session_id === "string" && cleanSessionId(ev.session_id, binary)) {
+            sessionId = cleanSessionId(ev.session_id, binary);
+            yield `data: ${JSON.stringify({ type: "checkpoint", data: { task_id: taskId, session_id: sessionId } })}\n\n`;
+          }
+
+          if (t === "task_chunk") {
+            const streamName = String(ev.stream || "stdout");
+            const chunkText = typeof ev.text === "string" ? ev.text : "";
+            if (!chunkText) continue;
+            deadline.touch();
+            if (streamName !== "stderr") streamedText += chunkText;
+            if (pendingChunk && pendingChunk.stream === streamName && pendingChunk.text.length + chunkText.length < MAX_COALESCE_CHARS) {
+              pendingChunk.text += chunkText;
+            } else {
+              const flushed = flushChunk();
+              if (flushed) yield flushed;
+              pendingChunk = { stream: streamName, text: chunkText };
+              lastChunkFlush = Date.now();
+            }
+            if (Date.now() - lastChunkFlush >= CHUNK_COALESCE_MS) {
+              const flushed = flushChunk();
+              if (flushed) yield flushed;
+            }
+            continue;
+          }
+
           const flushed = flushChunk();
           if (flushed) yield flushed;
-          const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
-          if (fresh?.finishedAt) {
-            resultDict = buildResultFromRaw(
-              {
-                status: fresh.status,
-                exit_code: fresh.exitCode,
-                stdout: fresh.stdout || "",
-                stderr: fresh.stderr || "",
-                error: fresh.error,
-                session_id: fresh.sessionId,
-                alerts: fresh.alerts,
-                events: fresh.events,
-              },
-              liveEvents,
-            );
+
+          if (t === "task_finished" || t === "task_result") {
+            const raw = t === "task_finished" && ev.result && typeof ev.result === "object" ? (ev.result as Record<string, unknown>) : ev;
+            resultDict = buildResultFromRaw(raw, liveEvents);
             yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
             break;
           }
-          if (Date.now() - lastPingAt >= 15_000) {
-            lastPingAt = Date.now();
-            yield 'data: {"type":"ping"}\n\n';
+
+          if (t === "task_progress") {
+            deadline.touch();
+            yield `data: ${JSON.stringify({
+              type: "task_progress",
+              task_id: taskId,
+              tool_call_id: callId,
+              device_name: deviceName,
+              device_id: deviceId,
+              action,
+              status: ev.status ?? "running",
+            })}\n\n`;
+            continue;
           }
-          continue;
-        }
 
-        const t = String(ev.type ?? "");
-        if (typeof ev.session_id === "string" && cleanSessionId(ev.session_id, binary)) {
-          sessionId = cleanSessionId(ev.session_id, binary);
-          yield `data: ${JSON.stringify({ type: "checkpoint", data: { task_id: taskId, session_id: sessionId } })}\n\n`;
-        }
-
-        if (t === "task_chunk") {
-          const streamName = String(ev.stream || "stdout");
-          const chunkText = typeof ev.text === "string" ? ev.text : "";
-          if (!chunkText) continue;
-          deadline.touch();
-          if (streamName !== "stderr") streamedText += chunkText;
-          if (pendingChunk && pendingChunk.stream === streamName && pendingChunk.text.length + chunkText.length < MAX_COALESCE_CHARS) {
-            pendingChunk.text += chunkText;
-          } else {
-            const flushed = flushChunk();
-            if (flushed) yield flushed;
-            pendingChunk = { stream: streamName, text: chunkText };
-            lastChunkFlush = Date.now();
+          if (t === "task_alert") {
+            deadline.touch();
+            yield `data: ${JSON.stringify({
+              type: "task_alert",
+              task_id: taskId,
+              tool_call_id: callId,
+              device_name: deviceName,
+              alert: ev.alert,
+            })}\n\n`;
+            continue;
           }
-          if (Date.now() - lastChunkFlush >= CHUNK_COALESCE_MS) {
-            const flushed = flushChunk();
-            if (flushed) yield flushed;
+
+          if (t === "task_event" && ev.event && typeof ev.event === "object") {
+            deadline.touch();
+            const inner = ev.event as Record<string, unknown>;
+            mergeLiveEvent(liveEvents, inner);
+            if (inner.kind === "worktree" && (inner.status === "created" || inner.status === "reused" || inner.status === "kept")) {
+              activeWorktree = {
+                path: typeof inner.path === "string" ? inner.path : activeWorktree?.path,
+                branch: typeof inner.branch === "string" ? inner.branch : activeWorktree?.branch,
+                repo: typeof inner.repo === "string" ? inner.repo : activeWorktree?.repo,
+              };
+            }
+            if (inner.kind === "session" && typeof inner.session_id === "string" && cleanSessionId(inner.session_id, binary)) {
+              sessionId = cleanSessionId(inner.session_id, binary);
+              yield `data: ${JSON.stringify({ type: "checkpoint", data: { task_id: taskId, session_id: sessionId } })}\n\n`;
+            }
+            if (inner.kind === "thinking" && typeof inner.text === "string" && inner.text) {
+              thinkingBuf.push(inner.text);
+              yield `data: ${JSON.stringify({ type: "thinking", text: inner.text })}\n\n`;
+            }
+            yield `data: ${JSON.stringify({ type: "task_event", task_id: taskId, tool_call_id: callId, event: inner })}\n\n`;
+            continue;
           }
-          continue;
+
+          if (t === "thinking" && typeof ev.text === "string" && ev.text) {
+            deadline.touch();
+            thinkingBuf.push(ev.text);
+            yield `data: ${JSON.stringify({ type: "thinking", text: ev.text })}\n\n`;
+            continue;
+          }
         }
+        const tailFlushed = flushChunk();
+        if (tailFlushed) yield tailFlushed;
+      } finally {
+        if (taskId) await wsManager.unsubscribeTask(taskId);
+      }
 
-        const flushed = flushChunk();
-        if (flushed) yield flushed;
-
-        if (t === "task_finished" || t === "task_result") {
-          const raw = t === "task_finished" && ev.result && typeof ev.result === "object" ? (ev.result as Record<string, unknown>) : ev;
-          resultDict = buildResultFromRaw(raw, liveEvents);
+      if (!resultDict && !cancelled && !detached && !streamError && taskId) {
+        const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
+        if (fresh?.finishedAt) {
+          resultDict = buildResultFromRaw(
+            {
+              status: fresh.status,
+              exit_code: fresh.exitCode,
+              stdout: fresh.stdout || "",
+              stderr: fresh.stderr || "",
+              error: fresh.error,
+              session_id: fresh.sessionId,
+              alerts: fresh.alerts,
+              events: fresh.events,
+            },
+            liveEvents,
+          );
           yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
-          break;
-        }
-
-        if (t === "task_progress") {
-          deadline.touch();
-          yield `data: ${JSON.stringify({
-            type: "task_progress",
-            task_id: taskId,
-            tool_call_id: callId,
-            device_name: deviceName,
-            device_id: deviceId,
-            action,
-            status: ev.status ?? "running",
-          })}\n\n`;
-          continue;
-        }
-
-        if (t === "task_alert") {
-          deadline.touch();
-          yield `data: ${JSON.stringify({
-            type: "task_alert",
-            task_id: taskId,
-            tool_call_id: callId,
-            device_name: deviceName,
-            alert: ev.alert,
-          })}\n\n`;
-          continue;
-        }
-
-        if (t === "task_event" && ev.event && typeof ev.event === "object") {
-          deadline.touch();
-          const inner = ev.event as Record<string, unknown>;
-          mergeLiveEvent(liveEvents, inner);
-          if (inner.kind === "worktree" && (inner.status === "created" || inner.status === "reused" || inner.status === "kept")) {
-            activeWorktree = {
-              path: typeof inner.path === "string" ? inner.path : activeWorktree?.path,
-              branch: typeof inner.branch === "string" ? inner.branch : activeWorktree?.branch,
-              repo: typeof inner.repo === "string" ? inner.repo : activeWorktree?.repo,
-            };
-          }
-          if (inner.kind === "session" && typeof inner.session_id === "string" && cleanSessionId(inner.session_id, binary)) {
-            sessionId = cleanSessionId(inner.session_id, binary);
-            yield `data: ${JSON.stringify({ type: "checkpoint", data: { task_id: taskId, session_id: sessionId } })}\n\n`;
-          }
-          if (inner.kind === "thinking" && typeof inner.text === "string" && inner.text) {
-            thinkingBuf.push(inner.text);
-            yield `data: ${JSON.stringify({ type: "thinking", text: inner.text })}\n\n`;
-          }
-          yield `data: ${JSON.stringify({ type: "task_event", task_id: taskId, tool_call_id: callId, event: inner })}\n\n`;
-          continue;
-        }
-
-        if (t === "thinking" && typeof ev.text === "string" && ev.text) {
-          deadline.touch();
-          thinkingBuf.push(ev.text);
-          yield `data: ${JSON.stringify({ type: "thinking", text: ev.text })}\n\n`;
-          continue;
         }
       }
-      const tailFlushed = flushChunk();
-      if (tailFlushed) yield tailFlushed;
-    } finally {
-      if (taskId) await wsManager.unsubscribeTask(taskId);
-    }
 
-    if (!resultDict && !cancelled && !detached && !streamError) {
-      const hitWallCap = deadline.hitWallCap();
-      const timeoutMsg = hitWallCap
-        ? `智能体持续运行已达 ${Math.round(deadline.wallCapMs / 3600_000)} 小时跟踪上限，服务端已暂停跟踪；若设备仍在执行，完成后会自动补写结果。`
-        : action === "agent"
-          ? `超过 ${Math.max(1, Math.round(timeoutMs / 60_000))} 分钟未收到设备任何新进展，服务端已暂停跟踪；请发送“继续”查看最新状态。`
-          : `命令执行超过 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒未返回结果，已超时。`;
-      streamError = timeoutMsg;
-      resultDict = buildResultFromRaw(
-        {
-          status: "timeout",
-          stdout: streamedText,
-          error: timeoutMsg,
-          session_id: sessionId,
-          events: liveEvents,
-        },
-        liveEvents,
-      );
-      yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
+      if (!resultDict && !cancelled && !detached && !streamError) {
+        const hitWallCap = deadline.hitWallCap();
+        const timeoutMsg = hitWallCap
+          ? `智能体持续运行已达 ${Math.round(deadline.wallCapMs / 3600_000)} 小时跟踪上限，服务端已暂停跟踪；若设备仍在执行，完成后会自动补写结果。`
+          : action === "agent"
+            ? `超过 ${Math.max(1, Math.round(timeoutMs / 60_000))} 分钟未收到设备任何新进展，服务端已暂停跟踪；请发送“继续”查看最新状态。`
+            : `命令执行超过 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒未返回结果，已超时。`;
+        streamError = timeoutMsg;
+        resultDict = buildResultFromRaw(
+          {
+            status: "timeout",
+            stdout: streamedText,
+            error: timeoutMsg,
+            session_id: sessionId,
+            events: liveEvents,
+          },
+          liveEvents,
+        );
+        yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
+      }
     }
 
     const finalSid = nextSession(resultDict, sessionId, origSessionId, binary);

@@ -220,5 +220,54 @@ describe("long-running agent activity-based timeouts & stale reaper protection",
     const savedCall = appendSpy.mock.calls[0]?.[2]?.toolCalls?.[0] as { status?: string; result?: { status?: string } } | undefined;
     expect(savedCall?.status).toBe("timeout");
     expect(savedCall?.result?.status).toBe("timeout");
+
+    // Case 3: Resuming a task that already finished during handover returns its finished result even with old started_at
+    const finishedTaskId = "55555555-5555-4555-8555-555555555555";
+    const finishedDeps = {
+      db: {
+        select: () => ({
+          from: (table: unknown) => {
+            const rows =
+              table && typeof table === "object" && "finishedAt" in table
+                ? [
+                    {
+                      id: finishedTaskId,
+                      userId: user.id,
+                      status: "succeeded",
+                      exitCode: 0,
+                      stdout: "全部通过",
+                      stderr: "",
+                      error: null,
+                      sessionId: null,
+                      alerts: [],
+                      events: [],
+                      finishedAt: new Date().toISOString(),
+                    },
+                  ]
+                : [];
+            const query = Object.assign(Promise.resolve(rows), { limit: async () => rows });
+            return { where: () => query, limit: async () => rows };
+          },
+        }),
+      } as unknown as Deps["db"],
+      settings: { remoteExec: true } as unknown as Deps["settings"],
+      redis: () => null,
+    } as unknown as Deps;
+
+    const finishedFrames: string[] = [];
+    for await (const frame of directAgentStream(finishedDeps, user, {
+      convId: "conv-finished-handover",
+      question: "跑测试",
+      device: "mac-mini",
+      executionMode: "claude",
+      resume: true,
+      checkpoint: { task_id: finishedTaskId, started_at: 1000 },
+    })) {
+      finishedFrames.push(frame);
+    }
+    const finishedOutput = finishedFrames.join("");
+    expect(finishedOutput).toContain('"status":"succeeded"');
+    expect(finishedOutput).toContain("全部通过");
+    expect(finishedOutput).not.toContain('"status":"timeout"');
   });
 });

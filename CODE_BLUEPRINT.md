@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `953590b5` · Updated: `2026-12-15`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4a7948af` · Updated: `2026-12-15`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 417 个接口 · 39 个前端页面 · 43 个数据模型 · 97 个服务模块 · 315 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `1cb024c8` (2026-12-15): fix(web): 彻底修复 iOS 手机端认知记忆三页布局溢出、顶栏占屏过半与个人画像无法上滑
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PERSONA-ONBOARD`, `F-ASK`, `F-DELETE`, `F-CLIENT-UPGRADE`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PANEL-TRUE`
+- 最近改动 (Latest): `7d589711` (2026-12-15): refactor(ui): 统一全站矢量图标与自定义下拉框并清理冗余原生提示（v1.0.213）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-BIG-UNTRACKED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L722-L739 |
 | 9. Recent Architectural Evolutions | L741-L748 |
 | 10. Key Environment Variables & Configuration | L750-L762 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L764-L773 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L764-L772 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -709,15 +709,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (11 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (8 commits)
+- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (7 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
-- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (6 commits)
+- [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
 - [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
 - [`apps/desktop/src/preload.ts`](apps/desktop/src/preload.ts) (5 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (5 commits)
 - [`apps/web/src/app/client-layout.tsx`](apps/web/src/app/client-layout.tsx) (5 commits)
-- [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -740,12 +740,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `7d589711` (2026-12-15): refactor(ui): 统一全站矢量图标与自定义下拉框并清理冗余原生提示（v1.0.213）
 - `1cb024c8` (2026-12-15): fix(web): 彻底修复 iOS 手机端认知记忆三页布局溢出、顶栏占屏过半与个人画像无法上滑
 - `12bcaada` (2026-12-15): feat(ui): 全站 Web、桌面端与移动端 UI 视觉质感与响应式深度重构（v1.0.212）
 - `ab064c6c` (2026-12-15): fix(web): 禁止问答页单按 Esc 误停运行中任务并补齐上层弹窗与输入法拦截
 - `85e553de` (2026-12-15): chore(release): 同步 web 与 mobile 版本号至 1.0.211
 - `a14c7450` (2026-12-15): fix(daemon,desktop): 消除 Windows 后台 agy 自更新与 codex 孙进程黑窗闪烁（v1.0.211）
-- `ecab66ae` (2026-12-15): chore(studio): 升级 filmkit 线上镜像至 a4b1cc09f549（全链路工程化优化）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -768,9 +768,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `7d589711` refactor(ui): 统一全站矢量图标与自定义下拉框并清理冗余原生提示（v1.0.213） → `R-WS-BIG-UNTRACKED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-STUDIO-PUBLISH-PULL`, `R-THREE-COL-SPACING`, `R-ASK-ESC-NO-STOP`
 - `1cb024c8` fix(web): 彻底修复 iOS 手机端认知记忆三页布局溢出、顶栏占屏过半与个人画像无法上滑 → `R-PERSONA-ONBOARD`
-- `12bcaada` feat(ui): 全站 Web、桌面端与移动端 UI 视觉质感与响应式深度重构（v1.0.212） → `F-ASK`, `F-DELETE`, `F-CLIENT-UPGRADE`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PANEL-TRUE`, `R-MODELS-DYNAMIC`, `R-SESSION-TIMELINE`, `R-SHOW-TIMES`, `R-UPGRADE-SAFE`, `R-CLIENT-VERSION-REAL`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-LINT-EVERYWHERE`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-LLM-IN-PROFILE`, `R-PERSONA-ONBOARD`, `R-WECHAT-DRAFT`, `R-STUDIO-INLINE-PLAY`, `R-STUDIO-SMOOTH-PLAY`, `R-STUDIO-PUBLISH-PULL`, `R-PLUGIN-MARKETPLACE`, `R-THREE-COL-SPACING`, `R-TOPBAR-WIN-CLEARANCE`, `R-OFFLINE-RECOVERY`, `R-CLIENT-HARDENING-20261209`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-ESC-NO-STOP`, `S-RUN-STATE`, `S-CLIENT-VERSION`
-- `ab064c6c` fix(web): 禁止问答页单按 Esc 误停运行中任务并补齐上层弹窗与输入法拦截 → `F-ASK`, `F-STOP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ESC-NO-STOP`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

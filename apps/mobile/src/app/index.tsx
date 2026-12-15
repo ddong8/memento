@@ -956,9 +956,9 @@ export default function WebShell() {
     );
   }, [standaloneProfile, signOut, clearReconnectTimer]);
 
-  // Respect the real OS bottom safe area inset so the floating tab bar never overlaps
-  // Android navigation bars (24~48dp) or iOS Home Indicator, and publish exact inset to Web.
-  const tabBarBottom = computeTabBarBottom(insets.bottom);
+  // Hug the bottom bezel concentrically on iOS while honoring OS nav bar insets on Android,
+  // and publish exact inset (+ top clearance) to Web so the Ask composer never collides with the pill.
+  const tabBarBottom = computeTabBarBottom(insets.bottom, Platform.OS);
   const tabBarHidden = keyboardVisible || webViewErrored;
   const tabBarLayout = useMemo<TabBarLayout>(
     () => ({
@@ -967,6 +967,7 @@ export default function WebShell() {
         keyboardVisible,
         hidden: webViewErrored,
         tabBarHeight: FULL_TAB_HEIGHT,
+        platform: Platform.OS,
       }),
       compact: false,
       side: 0,
@@ -1196,7 +1197,7 @@ export default function WebShell() {
               {
                 borderRadius: FULL_TAB_RADIUS,
                 shadowColor: dark ? "#000000" : "#18142B",
-                shadowOpacity: dark ? 0.42 : 0.12,
+                shadowOpacity: dark ? 0.42 : 0.10,
               },
             ]}
           >
@@ -1290,8 +1291,8 @@ const styles = StyleSheet.create({
   tabBarShadow: {
     borderRadius: FULL_TAB_RADIUS,
     backgroundColor: "transparent",
-    shadowOffset: { width: 0, height: 6 },
-    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 12,
     elevation: 10,
   },
   tabBarDock: {

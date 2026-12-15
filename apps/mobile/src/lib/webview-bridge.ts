@@ -71,27 +71,37 @@ export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
 /** Full floating tab bar height (60pt), matching iOS floating dock geometry with 50pt touch targets. */
 export const FULL_TAB_BAR_HEIGHT = 60;
 
+/** Breathing gap (8pt) reserved above the floating tab bar; Web Ask footer subtracts 2px to keep a crisp 6px visual gap. */
+export const TAB_BAR_TOP_CLEARANCE = 8;
+
 /**
- * Compute floating tab bar bottom offset using the real OS bottom safe area inset
- * so Android gesture/3-button navigation bars (24~48dp) and iOS Home Indicators never overlap tabs.
+ * Compute floating tab bar bottom offset per platform:
+ * - iOS: hug the screen bezel concentrically (8pt on Face ID iPhones where iOS 26 auto-hides the home indicator, 6pt otherwise),
+ *   preventing an awkward 34pt empty dead-zone underneath the floating pill.
+ * - Android: honor the real OS bottom safe area inset (24~48dp) so system gesture/3-button navigation bars never overlap tabs.
  */
-export function computeTabBarBottom(insetBottom: number): number {
+export function computeTabBarBottom(insetBottom: number, platform: string = "ios"): number {
+  if (platform === "ios") {
+    return insetBottom > 0 ? 8 : 6;
+  }
   return insetBottom > 0 ? Math.max(insetBottom, 10) : 8;
 }
 
 /**
  * Compute the exact bottom inset (`--memento-tabbar-inset`) injected into the WebView:
- * 0 when hidden (keyboard open or offline error screen), otherwise exactly `tabBarHeight + tabBarBottom`.
+ * 0 when hidden (keyboard open or offline error screen), otherwise `tabBarHeight + tabBarBottom + TAB_BAR_TOP_CLEARANCE`
+ * so the Ask composer (`padding-bottom: inset - 2px`) always sits cleanly 6px above the floating tab bar.
  */
 export function computeTabBarInset(opts: {
   insetBottom: number;
   keyboardVisible: boolean;
   hidden?: boolean;
   tabBarHeight?: number;
+  platform?: string;
 }): number {
   if (opts.keyboardVisible || opts.hidden) return 0;
   const height = opts.tabBarHeight ?? FULL_TAB_BAR_HEIGHT;
-  return height + computeTabBarBottom(opts.insetBottom);
+  return height + computeTabBarBottom(opts.insetBottom, opts.platform) + TAB_BAR_TOP_CLEARANCE;
 }
 
 /**

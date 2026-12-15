@@ -18,6 +18,7 @@ import {
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
   resolveNotifyFeedPollIntervalMs,
+  TAB_BAR_TOP_CLEARANCE,
 } from "../src/lib/webview-bridge";
 
 const require = createRequire(import.meta.url);
@@ -253,18 +254,27 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
   });
 
   it("computes safe-area tab bar insets accurately and dims overlay status-bar colors", () => {
-    expect(computeTabBarBottom(0)).toBe(8);
-    expect(computeTabBarBottom(6)).toBe(10);
-    expect(computeTabBarBottom(24)).toBe(24);
-    expect(computeTabBarBottom(34)).toBe(34);
-    expect(computeTabBarBottom(48)).toBe(48);
+    // iOS: hugs bottom bezel concentrically (8pt Face ID / 6pt non-bezel) with no 34pt dead zone
+    expect(computeTabBarBottom(0, "ios")).toBe(6);
+    expect(computeTabBarBottom(34, "ios")).toBe(8);
+    // Android: clears OS gesture / 3-button navigation bars
+    expect(computeTabBarBottom(0, "android")).toBe(8);
+    expect(computeTabBarBottom(6, "android")).toBe(10);
+    expect(computeTabBarBottom(24, "android")).toBe(24);
+    expect(computeTabBarBottom(48, "android")).toBe(48);
 
-    // Non-hidden inset strictly equals tabBarHeight + tabBarBottom
-    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false })).toBe(FULL_TAB_BAR_HEIGHT + 34);
-    expect(computeTabBarInset({ insetBottom: 48, keyboardVisible: false })).toBe(FULL_TAB_BAR_HEIGHT + 48);
-    expect(computeTabBarInset({ insetBottom: 0, keyboardVisible: false })).toBe(FULL_TAB_BAR_HEIGHT + 8);
-    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: true })).toBe(0);
-    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false, hidden: true })).toBe(0);
+    // Non-hidden inset includes TAB_BAR_TOP_CLEARANCE (8pt) so Web composer (inset - 2px) keeps a crisp 6px gap
+    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false, platform: "ios" })).toBe(
+      FULL_TAB_BAR_HEIGHT + 8 + TAB_BAR_TOP_CLEARANCE,
+    );
+    expect(computeTabBarInset({ insetBottom: 48, keyboardVisible: false, platform: "android" })).toBe(
+      FULL_TAB_BAR_HEIGHT + 48 + TAB_BAR_TOP_CLEARANCE,
+    );
+    expect(computeTabBarInset({ insetBottom: 0, keyboardVisible: false, platform: "android" })).toBe(
+      FULL_TAB_BAR_HEIGHT + 8 + TAB_BAR_TOP_CLEARANCE,
+    );
+    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: true, platform: "ios" })).toBe(0);
+    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false, hidden: true, platform: "ios" })).toBe(0);
 
     expect(blendColorWithBlack("#FFFFFF", 0.55)).toBe("#737373");
     expect(blendColorWithBlack("#15131F", 0.5)).toBe("#0b0a10");

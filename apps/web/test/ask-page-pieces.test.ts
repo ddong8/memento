@@ -4,14 +4,20 @@ import { describe, expect, it } from "vitest";
 
 import { agentBrandColor, effectiveConversationMode, inferAgentFromTurns } from "../src/lib/ask/conversation-agent";
 import { inferConfigFromTurns } from "../src/lib/ask/infer-turn-config";
-import { resolveAskShortcut } from "../src/lib/ask/shortcuts";
+import { hasBlockingAskOverlay, resolveAskShortcut } from "../src/lib/ask/shortcuts";
 import type { Turn } from "../src/lib/ask/turns";
 
-const key = (k: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}) => ({
+const key = (
+  k: string,
+  mods: { meta?: boolean; ctrl?: boolean; shift?: boolean; isComposing?: boolean; defaultPrevented?: boolean; keyCode?: number } = {},
+) => ({
   key: k,
   metaKey: Boolean(mods.meta),
   ctrlKey: Boolean(mods.ctrl),
   shiftKey: Boolean(mods.shift),
+  isComposing: mods.isComposing,
+  defaultPrevented: mods.defaultPrevented,
+  keyCode: mods.keyCode,
 });
 const idle = { historyOpen: false, canStop: false, permissionModes: false };
 
@@ -39,18 +45,37 @@ describe("ask page shortcuts", () => {
     expect(resolveAskShortcut(key("a", { meta: true, shift: true }), { ...idle, permissionModes: true })).toBe("cycle-permission-mode");
   });
 
-  it("stops a running reply with Cmd+. or Escape, and only then", () => {
+  it("stops a running reply only with explicit Cmd/Ctrl+. and never bare Escape", () => {
     expect(resolveAskShortcut(key(".", { meta: true }), idle)).toBeNull();
     expect(resolveAskShortcut(key(".", { meta: true }), { ...idle, canStop: true })).toBe("stop-run");
-    expect(resolveAskShortcut(key("Escape"), { ...idle, canStop: true })).toBe("stop-run");
+    expect(resolveAskShortcut(key(".", { ctrl: true }), { ...idle, canStop: true })).toBe("stop-run");
+    // Bare Escape must never cancel a running agent task (dismissing quota/git/share modals or IME would kill it).
+    expect(resolveAskShortcut(key("Escape"), { ...idle, canStop: true })).toBeNull();
+    expect(resolveAskShortcut(key("Escape"), { ...idle, canStop: true, hasOpenOverlay: true })).toBeNull();
   });
 
-  it("Escape closes the history first; Cmd+K focuses its search while it is open", () => {
+  it("ignores IME composition and already-handled key events", () => {
+    expect(resolveAskShortcut(key(".", { meta: true, isComposing: true }), { ...idle, canStop: true })).toBeNull();
+    expect(resolveAskShortcut(key(".", { meta: true, keyCode: 229 }), { ...idle, canStop: true })).toBeNull();
+    expect(resolveAskShortcut(key("Escape", { defaultPrevented: true }), { historyOpen: true, canStop: true, permissionModes: false })).toBeNull();
+  });
+
+  it("Escape closes history only when no higher overlay is open; Cmd+K focuses its search while open", () => {
     const open = { historyOpen: true, canStop: true, permissionModes: false };
     expect(resolveAskShortcut(key("Escape"), open)).toBe("close-history");
+    expect(resolveAskShortcut(key("Escape"), { ...open, hasOpenOverlay: true })).toBeNull();
     expect(resolveAskShortcut(key("k", { meta: true }), open)).toBe("focus-search");
     expect(resolveAskShortcut(key("k", { meta: true }), idle)).toBe("focus-input");
     expect(resolveAskShortcut(key("k", { meta: true, shift: true }), idle)).toBe("focus-input");
+  });
+
+  it("detects blocking overlays while excluding the history drawer itself", () => {
+    const mockDoc = (matched: boolean, fullscreen = false) =>
+      ({ fullscreenElement: fullscreen ? {} : null, querySelector: () => (matched ? {} : null) }) as unknown as Document;
+    expect(hasBlockingAskOverlay(mockDoc(false, false))).toBe(false);
+    expect(hasBlockingAskOverlay(mockDoc(true, false))).toBe(true);
+    expect(hasBlockingAskOverlay(mockDoc(false, true))).toBe(true);
+    expect(hasBlockingAskOverlay(null)).toBe(false);
   });
 });
 

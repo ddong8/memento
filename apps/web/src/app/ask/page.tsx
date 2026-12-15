@@ -95,7 +95,7 @@ import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt"
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
 import { inferConfigFromTurns } from "@/lib/ask/infer-turn-config";
-import { resolveAskShortcut } from "@/lib/ask/shortcuts";
+import { hasBlockingAskOverlay, resolveAskShortcut } from "@/lib/ask/shortcuts";
 import { parseRunFrame, splitRunFrames, withTaskChunk, withTaskEvent, withTaskProgress, withToolCall, withToolResult } from "@/lib/ask/run-events";
 import { cleanProjectPath, homeDeviceOf, isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
 import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
@@ -277,6 +277,10 @@ function AskPageContent() {
   // When the agent must ask before commands / edits (Claude Code for now); new conversations start from the last choice
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(() => defaultPermissionMode());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Git Diff Reviewer, Hidden Turn Checkpoints & Cross-Agent Handoff state
+  const [gitDiffOpen, setGitDiffOpen] = useState(false);
+  const [gitDiffInit, setGitDiffInit] = useState<OpenGitDiffEventDetail | null>(null);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [capabilities, setCapabilities] = useState<AgentCapabilities | null>(
     () => askCache?.capabilities || getImmediateCapabilities(initSnap?.executionMode || "ai", initSnap?.selectedDevice)
   );
@@ -3676,10 +3680,20 @@ function AskPageContent() {
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (!askShown()) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const hasOpenOverlay =
+        quotaOpen ||
+        shareModalOpen ||
+        shortcutsOpen ||
+        gitDiffOpen ||
+        handoffOpen ||
+        sourcesOpen ||
+        hasBlockingAskOverlay();
       const action = resolveAskShortcut(e, {
         historyOpen,
         canStop: streaming && Boolean(abortRef.current),
         permissionModes: supportsPermissionModes(executionModeRef.current),
+        hasOpenOverlay,
       });
       if (!action) return;
       e.preventDefault();
@@ -3738,7 +3752,7 @@ function AskPageContent() {
       window.removeEventListener("keydown", handleGlobalKeyDown);
       window.removeEventListener("memento_fill_input", handleFillInput);
     };
-  }, [historyOpen, streaming, sendWithText, startNewChat, handleExportMarkdown, stopRun, persistCurrentConfig, isZh, setInput]);
+  }, [historyOpen, quotaOpen, shareModalOpen, shortcutsOpen, gitDiffOpen, handoffOpen, sourcesOpen, streaming, sendWithText, startNewChat, handleExportMarkdown, stopRun, persistCurrentConfig, isZh, setInput]);
 
   // Expose global task cancellation for Native App / Live Activity bridge
   useEffect(() => {
@@ -4611,10 +4625,7 @@ function AskPageContent() {
     }
   }, []);
 
-  // Git Diff Reviewer, Hidden Turn Checkpoints & Cross-Agent Handoff state
-  const [gitDiffOpen, setGitDiffOpen] = useState(false);
-  const [gitDiffInit, setGitDiffInit] = useState<OpenGitDiffEventDetail | null>(null);
-  const [handoffOpen, setHandoffOpen] = useState(false);
+  // Git Diff Reviewer, Hidden Turn Checkpoints & Cross-Agent Handoff derived state
 
   const gitTarget = useMemo(
     () => gitReviewTarget({ codeDevice, selectedDevice, cwd, conversation: activeConversation, devices }),

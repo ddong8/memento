@@ -15,12 +15,18 @@ describe("keyboard shortcuts on the AI 执事 page", () => {
         expect(action, s.keys.join("+")).not.toBeNull();
       }
     }
-    // and the page wires the actions up
+    // and the page wires the actions up and guards overlays + IME
     const ask = fs.readFileSync(path.join(__dirname, "../src/app/ask/page.tsx"), "utf8");
     expect(ask).toContain("resolveAskShortcut(e, {");
+    expect(ask).toContain("hasOpenOverlay");
+    expect(ask).toContain("hasBlockingAskOverlay()");
+    expect(ask).toContain("e.defaultPrevented || e.isComposing || e.keyCode === 229");
     expect(ask).toContain('setGitDiffInit({ tab: "terminal" })');
     expect(ask).toContain("permissionModes: supportsPermissionModes(executionModeRef.current)");
     expect(ASK_SHORTCUTS.length).toBeGreaterThanOrEqual(9);
+    const stopItem = ASK_SHORTCUTS.find((s) => s.keys.includes("."));
+    expect(stopItem?.zh).not.toContain("Esc");
+    expect(stopItem?.en).not.toContain("Esc");
     expect(keyLabel("Mod", true)).toBe("⌘");
     expect(keyLabel("Mod", false)).toBe("Ctrl");
     expect(keyLabel("Shift", true)).toBe("⇧");

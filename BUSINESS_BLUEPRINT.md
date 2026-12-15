@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 127（✅ 127 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L967 |
-| 4. 状态归属 | L969-L1019 |
-| 自动核对 (Auto Check) | L1022-L1191 |
+| 3. 业务规则 | L130-L974 |
+| 4. 状态归属 | L976-L1026 |
+| 自动核对 (Auto Check) | L1029-L1199 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -959,6 +959,13 @@
 - 测试: `packages/daemon/test/prepare-command.test.ts#resolves Windows @openai/codex wrapper directly to native codex.exe to prevent console-flashing grandchild spawns`, `packages/daemon/test/prepare-command.test.ts#withAgySilentEnv injects AGY_CLI_DISABLE_AUTO_UPDATE=1 without mutating caller env`, `apps/desktop/test/frontmost-app.test.ts#spawns a single hidden PowerShell worker and reuses it across many queries`
 - 要求: `AGY_CLI_DISABLE_AUTO_UPDATE` @ `packages/daemon/src/exec-env.ts`; `withAgySilentEnv(` @ `packages/daemon/src/agy-models.ts`; `withAgySilentEnv(` @ `packages/daemon/src/quotas.ts`; `resolveWindowsNativeCodexBinary(` @ `packages/daemon/src/exec-env.ts`; `-WindowStyle` @ `apps/desktop/src/frontmost-app.ts`
 
+### R-ASK-ESC-NO-STOP 问答页按单键 Esc 严禁停止运行中的智能体任务，且上层弹窗打开时不穿透底层抽屉
+- 来源: 用户 2026-12-15「怎么又被停止了，不是我手动停的啊」（线上日志实查：宣传视频任务的 Playwright 脚本打开 `/ask` 展开额度弹窗后按 `Escape` 关弹窗，因 `resolveAskShortcut` 将裸 `Escape` 映射为 `stop-run` 且 `AskPage` 未感知上层弹窗，直接调用 `/cancel` 连续两次杀掉自身运行）
+- 说明: 问答页停止运行中的智能体任务只能通过界面停止按钮或显式组合快捷键 `Cmd/Ctrl+.`，裸 `Escape` 绝不触发 `stop-run`，避免关闭额度弹窗、Git 抽屉、快捷键弹窗、分享弹窗、图片预览或取消中文输入法候选词时误杀远程任务。`handleGlobalKeyDown` 必须忽略 `defaultPrevented` 与 IME 组合态（`isComposing` / `keyCode === 229`），并将所有弹窗/抽屉状态与 `hasBlockingAskOverlay()` DOM 检测结果传入 `hasOpenOverlay`，保证有上层浮层时 `Escape` 只关最顶层而不穿透关闭历史抽屉。
+- 代码: `apps/web/src/lib/ask/shortcuts.ts#resolveAskShortcut`, `apps/web/src/lib/ask/shortcuts.ts#hasBlockingAskOverlay`, `apps/web/src/app/ask/page.tsx#AskPageContent`, `apps/web/src/components/ask/HistoryDrawer.tsx#HistoryDrawer`
+- 测试: `apps/web/test/ask-page-pieces.test.ts#stops a running reply only with explicit Cmd/Ctrl+. and never bare Escape`, `apps/web/test/ask-page-pieces.test.ts#ignores IME composition and already-handled key events`, `apps/web/test/ask-page-pieces.test.ts#Escape closes history only when no higher overlay is open; Cmd+K focuses its search while open`, `apps/web/test/shortcuts.test.ts#lists every shortcut the page handles, with the platform's modifier`
+- 要求: `hasBlockingAskOverlay(` @ `apps/web/src/app/ask/page.tsx`; `hasBlockingAskOverlay(` @ `apps/web/src/components/ask/HistoryDrawer.tsx`; `e.defaultPrevented || e.isComposing || e.keyCode === 229` @ `apps/web/src/lib/ask/shortcuts.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1023,7 +1030,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 127（✅ 127 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1174,6 +1181,7 @@
 | `R-FULLSTACK-HARDENING-20261213` | 全栈鉴权隔离、工作台流式防 OOM、存储孤儿 GC 与多端核心交互加固 | 9/9 | 5/5 | 5/5 | ✅ |
 | `R-LONG-AGENT-ACTIVITY-TIMEOUT` | 活跃多小时智能体任务按活动续期超时，不在 2 小时/3 小时被服务端误掐断 | 5/5 | 4/4 | 3/3 | ✅ |
 | `R-WIN-NO-CONSOLE-FLASH` | Windows 后台探测与智能体调用严禁触发孙进程或外壳黑窗闪烁 | 6/6 | 3/3 | 5/5 | ✅ |
+| `R-ASK-ESC-NO-STOP` | 问答页按单键 Esc 严禁停止运行中的智能体任务，且上层弹窗打开时不穿透底层抽屉 | 4/4 | 4/4 | 3/3 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

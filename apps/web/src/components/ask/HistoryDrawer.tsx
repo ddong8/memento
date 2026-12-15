@@ -9,6 +9,7 @@ import { api, type AskConversationSummary, type DeviceSummary, type ProjectSumma
 import { triggerHapticFeedback } from "@/lib/native-notify";
 import { isLiveConnected, onLiveEvent } from "@/lib/live-events";
 import { cancelPrefetchConversationTurns, resolveSafeProjectName } from "@/lib/ask/cache";
+import { hasBlockingAskOverlay } from "@/lib/ask/shortcuts";
 import {
   resolveConversationAgent,
   safeParseConversationTime,
@@ -316,6 +317,7 @@ const ConversationItem = memo(function ConversationItem({
                 handleSaveRename();
               } else if (e.key === "Escape") {
                 e.preventDefault();
+                e.stopPropagation();
                 setEditing(false);
               }
             }}
@@ -1122,6 +1124,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
     const handleKeyDown = (e: KeyboardEvent) => {
       // Left open on the ask page, which goes on while another menu is open: that menu's Escape
       if (!window.location.pathname.startsWith("/ask")) return;
+      if (e.defaultPrevented || e.isComposing || hasBlockingAskOverlay()) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
@@ -1149,6 +1152,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
     <div
       role="dialog"
       aria-modal="true"
+      data-ask-history-drawer="true"
       aria-label={isZh ? "历史对话" : "Conversation History"}
       style={{
         position: "fixed",

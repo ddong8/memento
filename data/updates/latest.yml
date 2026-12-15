@@ -1,8 +1,8 @@
-version: 1.0.212
+version: 1.0.213
 files:
-  - url: Memento-1.0.212-win-x64.exe
-    sha512: n0ZbyEx45Ph3IdHnGQhc1we7HYFDLI6grqGAwZ6zqmNrEqnmfF4z/VYxExht7yDihCdZNGPO0sAS2+GEErvEWA==
-    size: 170047643
-path: Memento-1.0.212-win-x64.exe
-sha512: n0ZbyEx45Ph3IdHnGQhc1we7HYFDLI6grqGAwZ6zqmNrEqnmfF4z/VYxExht7yDihCdZNGPO0sAS2+GEErvEWA==
-releaseDate: '2026-12-15T10:49:59.088Z'
+  - url: Memento-1.0.213-win-x64.exe
+    sha512: i1W59pJUJu1ztyzOtbRs5rIhPHn3v6TkcYSRyycSQNKoKufK6ldT0P7U2thB/rrIq+3qhK+DzCkwJ5bGVPLKGw==
+    size: 170072929
+path: Memento-1.0.213-win-x64.exe
+sha512: i1W59pJUJu1ztyzOtbRs5rIhPHn3v6TkcYSRyycSQNKoKufK6ldT0P7U2thB/rrIq+3qhK+DzCkwJ5bGVPLKGw==
+releaseDate: '2026-12-15T15:00:47.572Z'

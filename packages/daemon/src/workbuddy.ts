@@ -431,7 +431,7 @@ function queryPsWorkbuddyInstallHints(): Promise<string[]> {
   return new Promise((resolve) => {
     execFile(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
       { timeout: 5000, windowsHide: true, maxBuffer: 512 * 1024 },
       (err, stdout) => resolve(err ? [] : parseWindowsWorkbuddyHints(String(stdout || "").split(/\r?\n/))),
     );
@@ -843,7 +843,7 @@ function processCommandLine(pid: number): Promise<string> {
     if (process.platform === "win32") {
       execFile(
         "powershell",
-        ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`],
+        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`],
         { windowsHide: true, timeout: 8000 },
         done,
       );

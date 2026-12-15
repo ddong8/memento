@@ -589,8 +589,8 @@ export async function antigravityCapabilities(
     }
   }
 
-  // 2.5 Antigravity 2.34+ 无 CSRF 或无桌面缓存时，异步后台通过官方 agy CLI 刷新模型列表并落盘缓存
-  if (!fetchCliModels && (lsWithoutCsrf || discoveredOptions.length === 0) && cacheAgeMs > 10 * 60_000) {
+  // 2.5 Antigravity 2.34+ 无 CSRF 或无桌面缓存时，异步后台通过官方 agy CLI 刷新模型列表并落盘缓存（每小时最多一次）
+  if (!fetchCliModels && (lsWithoutCsrf || discoveredOptions.length === 0) && cacheAgeMs > 60 * 60_000) {
     const hasAgyHome = existsSync(join(home, ".gemini", "antigravity-cli")) || existsSync(join(home, ".gemini", "antigravity"));
     if (hasAgyHome) {
       void loadFromOfficialCli();

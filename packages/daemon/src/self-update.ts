@@ -33,6 +33,7 @@ const defaultRun: Run = (cmd, args, opts) =>
         cwd: opts?.cwd,
         timeout: opts?.timeout ?? 120_000,
         maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
         // npm and git from this daemon's own Node, which a service's PATH may lack
         env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`, npm_config_update_notifier: "false" },
       },

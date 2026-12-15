@@ -139,7 +139,7 @@ export class WindowsFrontmostAppWatcher {
     try {
       proc = this.spawnFn(
         "powershell.exe",
-        ["-NoProfile", "-NoLogo", "-NonInteractive", "-EncodedCommand", encoded],
+        ["-NoProfile", "-NoLogo", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
         { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] },
       );
     } catch {

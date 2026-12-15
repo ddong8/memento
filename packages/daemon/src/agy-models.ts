@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 
+import { withAgySilentEnv } from "./exec-env.js";
 import { modelFamily as familyOf, isModelLimited, nextModel, noteDefaultModel as noteDefault, noteModelLimit, resetModelLimits } from "./model-limits.js";
 
 /**
@@ -76,11 +77,13 @@ export function nextAgyModel(models: AgyModel[], failed: string, effort = "", no
 
 let listed: { at: number; models: AgyModel[] } | undefined;
 
-/** The models this account can use, from `agy models` (cached ten minutes; empty when it fails). */
+/** The models this account can use, from `agy models` (cached one hour; empty when it fails). */
 export async function listAgyModels(cli: string, env: NodeJS.ProcessEnv): Promise<AgyModel[]> {
-  if (listed && Date.now() - listed.at < 600_000 && listed.models.length) return listed.models;
+  if (listed && Date.now() - listed.at < 3_600_000 && listed.models.length) return listed.models;
   const text = await new Promise<string>((resolve) => {
-    execFile(cli, ["models"], { env, timeout: 30_000, windowsHide: true, maxBuffer: 1 << 20 }, (_e, stdout) => resolve(String(stdout ?? "")));
+    execFile(cli, ["models"], { env: withAgySilentEnv(env), timeout: 30_000, windowsHide: true, maxBuffer: 1 << 20 }, (_e, stdout) =>
+      resolve(String(stdout ?? "")),
+    );
   });
   const models = parseAgyModels(text);
   if (models.length) listed = { at: Date.now(), models };

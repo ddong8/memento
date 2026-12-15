@@ -111,9 +111,10 @@ const TIMER_WAKE_GRACE_MS = 120_000;
 
 const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.agy);
 const acpFlags = buildAgyAcpFlags({ permission: args.permission, appDataDir: safeAppDataDir });
+const agyEnv: NodeJS.ProcessEnv = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
 const server = viaShell
-  ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true })
-  : spawn(args.agy, acpFlags, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || undefined, env: agyEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true })
+  : spawn(args.agy, acpFlags, { cwd: args.cwd || undefined, env: agyEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 
 // Prevent unhandled EPIPE error events if the child exits while a JSON-RPC write is in flight.
 server.stdin.on("error", () => {});

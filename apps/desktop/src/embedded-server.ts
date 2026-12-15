@@ -385,6 +385,7 @@ function defaultSpawnServer(entry: string, env: NodeJS.ProcessEnv, onLog: (line:
   const child: ChildProcess = fork(entry, [], {
     cwd,
     env,
+    windowsHide: true,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
   const forward = (buf: Buffer) => {

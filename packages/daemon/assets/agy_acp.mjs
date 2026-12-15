@@ -806,7 +806,8 @@ var KEEPALIVE_INTERVAL_MS = Number(process.env.MEMENTO_AGY_KEEPALIVE_MS) || 3e4;
 var TIMER_WAKE_GRACE_MS = 12e4;
 var viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.agy);
 var acpFlags = buildAgyAcpFlags({ permission: args.permission, appDataDir: safeAppDataDir });
-var server = viaShell ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || void 0, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true }) : spawn(args.agy, acpFlags, { cwd: args.cwd || void 0, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+var agyEnv = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
+var server = viaShell ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || void 0, env: agyEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true }) : spawn(args.agy, acpFlags, { cwd: args.cwd || void 0, env: agyEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 server.stdin.on("error", () => {
 });
 var exiting = false;

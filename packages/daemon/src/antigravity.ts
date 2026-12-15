@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { homeDir, mementoDir } from "./config.js";
-import { executionEnvironment, findExecutable } from "./exec-env.js";
+import { executionEnvironment, findExecutable, withAgySilentEnv } from "./exec-env.js";
 import { sqliteRows, sqliteRun } from "./sqlite.js";
 import { stripMementoContext } from "./memento-context.js";
 
@@ -1042,7 +1042,7 @@ export async function officialAgySupportsAcp(cli: string, env?: NodeJS.ProcessEn
 
   const supported = await new Promise<boolean>((resolve) => {
     const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(cli);
-    const opts = { env: env ?? process.env, timeout: 4000, windowsHide: true, maxBuffer: 512 * 1024 };
+    const opts = { env: withAgySilentEnv(env ?? process.env), timeout: 4000, windowsHide: true, maxBuffer: 512 * 1024 };
     const cb = (err: Error | null, stdout: string | Buffer, stderr: string | Buffer) => {
       if (err) {
         resolve(false);
@@ -1238,7 +1238,7 @@ export async function ensureOfficialAgyCli(home = homeDir()): Promise<string | u
         if (process.platform === "win32") {
           execFile(
             "powershell",
-            ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "irm https://antigravity.google/cli/install.ps1 | iex"],
+            ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", "irm https://antigravity.google/cli/install.ps1 | iex"],
             { env, timeout: 300_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
             done,
           );
@@ -1359,7 +1359,7 @@ export function parseNetstatListeningPorts(stdout: string, pid: string): number[
 
 async function languageServerProcess(launch: boolean): Promise<LanguageServerProcess> {
   if (process.platform === "win32") {
-    const ls = parseWindowsLanguageServer((await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_LS_QUERY], 15_000)).stdout);
+    const ls = parseWindowsLanguageServer((await run("powershell", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_LS_QUERY], 15_000)).stdout);
     if (ls.pid && !ls.ports.length) ls.ports = parseNetstatListeningPorts((await run("netstat", ["-ano", "-p", "TCP"], 10_000)).stdout, ls.pid);
     return ls;
   }
@@ -1402,6 +1402,9 @@ async function probePorts(ports: number[], csrf: string | undefined): Promise<{ 
 }
 
 let located: AntigravityLanguageServer | undefined;
+let locatedMissedAt = 0;
+let locateInFlight: Promise<AntigravityLanguageServer | undefined> | undefined;
+const LS_MISS_CACHE_MS = 30_000;
 
 /**
  * Where the running Antigravity app's language server listens, on every OS;
@@ -1417,13 +1420,35 @@ export async function findAntigravityLanguageServer(
     const again = await probePorts([located.port], located.csrf);
     if (again.port !== undefined) return (located = { ...located, csrf: again.csrf });
   }
-  located = undefined;
-  const ls = await languageServerProcess(options.launch ?? false);
-  if (!ls.pid) return undefined;
-  const found = await probePorts(ls.ports, ls.csrf);
-  if (found.port === undefined) return undefined;
-  located = { port: found.port, csrf: found.csrf, binary: ls.binary };
-  return located;
+  if (!located && !options.forceRefresh && !options.launch && Date.now() - locatedMissedAt < LS_MISS_CACHE_MS) {
+    return undefined;
+  }
+  if (!options.forceRefresh && !options.launch && locateInFlight) {
+    return locateInFlight;
+  }
+  const runLookup = (async (): Promise<AntigravityLanguageServer | undefined> => {
+    located = undefined;
+    const ls = await languageServerProcess(options.launch ?? false);
+    if (!ls.pid) {
+      locatedMissedAt = Date.now();
+      return undefined;
+    }
+    const found = await probePorts(ls.ports, ls.csrf);
+    if (found.port === undefined) {
+      locatedMissedAt = Date.now();
+      return undefined;
+    }
+    locatedMissedAt = 0;
+    located = { port: found.port, csrf: found.csrf, binary: ls.binary };
+    return located;
+  })();
+  if (!options.forceRefresh && !options.launch) {
+    locateInFlight = runLookup.finally(() => {
+      if (locateInFlight === runLookup) locateInFlight = undefined;
+    });
+    return locateInFlight;
+  }
+  return runLookup;
 }
 
 /**

@@ -5,6 +5,8 @@ import {
   parseShellExports,
   prepareCommand,
   prependPathDirs,
+  resolveWindowsNativeCodexBinary,
+  withAgySilentEnv,
   withExeDirOnPath,
 } from "../src/exec-env.js";
 
@@ -35,11 +37,44 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node
     const res = await prepareCommand("C:\\Program Files\\nodejs\\codex.cmd", ["exec", "--skip-git-repo-check", "hello"], {
       isWindows: true,
       readText: async () => npmCmd,
-      exists: () => true,
+      exists: (p) => !p.toLowerCase().endsWith("codex.exe"),
     });
     expect(res.executable).toContain("node.exe");
     expect(res.args[0]).toContain("node_modules\\@openai\\codex\\bin\\codex.js");
     expect(res.args.slice(1)).toEqual(["exec", "--skip-git-repo-check", "hello"]);
+  });
+
+  it("resolves Windows @openai/codex wrapper directly to native codex.exe to prevent console-flashing grandchild spawns", async () => {
+    const npmCmd = `@ECHO off\r\n"%_prog%" "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`;
+    const nestedExe =
+      "C:\\Users\\Admin\\AppData\\Roaming\\nvm\\v22.18.0\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe";
+    const res = await prepareCommand("C:\\Users\\Admin\\AppData\\Roaming\\nvm\\v22.18.0\\codex.cmd", ["app-server"], {
+      isWindows: true,
+      arch: "x64",
+      readText: async () => npmCmd,
+      exists: (p) =>
+        p.endsWith("codex.cmd") ||
+        p.endsWith("codex.js") ||
+        p.toLowerCase() === nestedExe.toLowerCase(),
+    });
+    expect(res).toEqual({ executable: nestedExe, args: ["app-server"] });
+
+    // Also resolves hoisted sibling @openai/codex-win32-arm64 directly from codex.js
+    const hoistedArm64 = "C:\\npm\\node_modules\\@openai\\codex-win32-arm64\\vendor\\aarch64-pc-windows-msvc\\bin\\codex.exe";
+    expect(
+      resolveWindowsNativeCodexBinary("C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js", {
+        arch: "arm64",
+        exists: (p) => p.toLowerCase() === hoistedArm64.toLowerCase(),
+      }),
+    ).toBe(hoistedArm64);
+  });
+
+  it("withAgySilentEnv injects AGY_CLI_DISABLE_AUTO_UPDATE=1 without mutating caller env", () => {
+    const base: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
+    const next = withAgySilentEnv(base);
+    expect(next.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("1");
+    expect(next.PATH).toBe("C:\\Windows");
+    expect(base.AGY_CLI_DISABLE_AUTO_UPDATE).toBeUndefined();
   });
 
   it("resolves a python batch wrapper to python and its script", async () => {
@@ -92,7 +127,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node
     });
     expect(res).toEqual({
       executable: "powershell.exe",
-      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\admin\\AppData\\Roaming\\npm\\claude.ps1", "-p", "hi"],
+      args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\admin\\AppData\\Roaming\\npm\\claude.ps1", "-p", "hi"],
     });
   });
 

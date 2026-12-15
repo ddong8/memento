@@ -478,6 +478,40 @@ export async function findPython(env?: NodeJS.ProcessEnv): Promise<string | unde
   return undefined;
 }
 
+/**
+ * Environment patch for invoking Google's official `agy` CLI from background daemon probes/runners:
+ * disables `agy.exe --bg-updater`, which on Windows 11 spawns a detached console grandchild that
+ * launches `OpenConsole.exe` + `WindowsTerminal.exe` and flashes a black window every ~10 minutes.
+ */
+export function withAgySilentEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
+}
+
+/**
+ * Resolves `@openai/codex`'s Windows npm wrapper (`...\@openai\codex\bin\codex.js`) directly to its
+ * native Rust binary (`codex.exe`). Running `codex.js` under Node spawns `codex.exe` with
+ * `{ stdio: "inherit" }` and without `windowsHide: true`, which can flash a console window when
+ * launched from a console-less Electron/GUI daemon host.
+ */
+export function resolveWindowsNativeCodexBinary(
+  jsScriptPath: string,
+  options: { exists?: (path: string) => boolean; arch?: string } = {},
+): string | undefined {
+  const norm = win32.normalize(jsScriptPath.replaceAll("/", "\\"));
+  if (!/[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js$/i.test(norm)) return undefined;
+  const exists = options.exists ?? existsSync;
+  const arch = options.arch ?? process.arch;
+  const pkgName = arch === "arm64" ? "codex-win32-arm64" : "codex-win32-x64";
+  const triple = arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+  const pkgRoot = win32.dirname(win32.dirname(norm)); // ...\node_modules\@openai\codex
+  const candidates = [
+    win32.join(pkgRoot, "node_modules", "@openai", pkgName, "vendor", triple, "bin", "codex.exe"),
+    win32.join(win32.dirname(pkgRoot), pkgName, "vendor", triple, "bin", "codex.exe"),
+    win32.join(pkgRoot, "vendor", triple, "bin", "codex.exe"),
+  ];
+  return candidates.find((p) => exists(p));
+}
+
 export interface ResolvedExecution {
   executable: string;
   args: string[];
@@ -497,26 +531,29 @@ export async function prepareCommand(
     readText?: (path: string) => Promise<string | undefined>;
     exists?: (path: string) => boolean;
     python?: string;
+    arch?: string;
   } = {},
 ): Promise<ResolvedExecution> {
   const isWindows = options.isWindows ?? process.platform === "win32";
   const python = async () => options.python ?? (await findPython()) ?? (isWindows ? "python" : "python3");
+  const exists = options.exists ?? existsSync;
   const lower = exe.toLowerCase();
   // Not left to the shebang: the script may have lost its exec bit, and Windows has none.
   if (lower.endsWith(".py")) return { executable: await python(), args: [exe, ...args] };
   if (!isWindows) return { executable: exe, args };
   if (lower.endsWith(".mjs") || lower.endsWith(".js") || lower.endsWith(".cjs")) {
+    const nativeCodex = resolveWindowsNativeCodexBinary(exe, { exists, arch: options.arch });
+    if (nativeCodex) return { executable: nativeCodex, args };
     return { executable: "node", args: [exe, ...args] };
   }
   if (lower.endsWith(".ps1")) {
     return {
       executable: "powershell.exe",
-      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", exe, ...args],
+      args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", exe, ...args],
     };
   }
   if (!lower.endsWith(".cmd") && !lower.endsWith(".bat")) return { executable: exe, args };
 
-  const exists = options.exists ?? existsSync;
   const readText = options.readText ?? ((p: string) => readFile(p, "utf8").catch(() => undefined));
   try {
     if (exists(exe)) {
@@ -526,6 +563,8 @@ export async function prepareCommand(
       if (node) {
         const js = win32.normalize(win32.join(dir, node[1]!.replaceAll("/", "\\")));
         if (exists(js)) {
+          const nativeCodex = resolveWindowsNativeCodexBinary(js, { exists, arch: options.arch });
+          if (nativeCodex) return { executable: nativeCodex, args };
           const localNode = win32.join(dir, "node.exe");
           return { executable: exists(localNode) ? localNode : "node", args: [js, ...args] };
         }
@@ -533,7 +572,11 @@ export async function prepareCommand(
       const py = /python(?:\.exe)?\s+["']?([^"\r\n']+\.py)["']?/.exec(content);
       if (py && exists(py[1]!)) return { executable: await python(), args: [py[1]!, ...args] };
       const mjs = /node(?:\.exe)?\s+["']?([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
-      if (mjs && exists(mjs[1]!)) return { executable: "node", args: [mjs[1]!, ...args] };
+      if (mjs && exists(mjs[1]!)) {
+        const nativeCodex = resolveWindowsNativeCodexBinary(mjs[1]!, { exists, arch: options.arch });
+        if (nativeCodex) return { executable: nativeCodex, args };
+        return { executable: "node", args: [mjs[1]!, ...args] };
+      }
     }
   } catch {
     // fall through to cmd
@@ -619,10 +662,44 @@ function collectDescendants(rootPid: number, parentToChildren: Map<number, numbe
   return result;
 }
 
+let wmicUnavailable = false;
+
 /** Recursively collect all descendant PIDs of a process on Windows using single-pass process query. */
 export function getWindowsDescendantPids(rootPid: number): Promise<number[]> {
   if (!rootPid || rootPid <= 0) return Promise.resolve([]);
+  const queryPowerShell = (resolve: (pids: number[]) => void) => {
+    const psCmd = `Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId)" }`;
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
+      { windowsHide: true, timeout: 5000 },
+      (psErr, psStdout) => {
+        if (psErr || !psStdout) {
+          resolve([]);
+          return;
+        }
+        const map = new Map<number, number[]>();
+        for (const line of psStdout.split(/\r?\n/)) {
+          const parts = line.trim().split(/\s+/);
+          if (parts.length >= 2 && parts[0] && parts[1]) {
+            const ppid = parseInt(parts[0], 10);
+            const pid = parseInt(parts[1], 10);
+            if (!isNaN(ppid) && !isNaN(pid) && pid > 0) {
+              const list = map.get(ppid) || [];
+              list.push(pid);
+              map.set(ppid, list);
+            }
+          }
+        }
+        resolve(collectDescendants(rootPid, map));
+      },
+    );
+  };
   return new Promise((resolve) => {
+    if (wmicUnavailable) {
+      queryPowerShell(resolve);
+      return;
+    }
     // 1. Try wmic to get all (ProcessId, ParentProcessId) pairs in one shot
     execFile(
       "wmic",
@@ -646,34 +723,11 @@ export function getWindowsDescendantPids(rootPid: number): Promise<number[]> {
           resolve(collectDescendants(rootPid, map));
           return;
         }
-
+        if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+          wmicUnavailable = true;
+        }
         // 2. Fallback to PowerShell Get-CimInstance in one shot
-        const psCmd = `Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId)" }`;
-        execFile(
-          "powershell.exe",
-          ["-NoProfile", "-NonInteractive", "-Command", psCmd],
-          { windowsHide: true, timeout: 5000 },
-          (psErr, psStdout) => {
-            if (psErr || !psStdout) {
-              resolve([]);
-              return;
-            }
-            const map = new Map<number, number[]>();
-            for (const line of psStdout.split(/\r?\n/)) {
-              const parts = line.trim().split(/\s+/);
-              if (parts.length >= 2 && parts[0] && parts[1]) {
-                const ppid = parseInt(parts[0], 10);
-                const pid = parseInt(parts[1], 10);
-                if (!isNaN(ppid) && !isNaN(pid) && pid > 0) {
-                  const list = map.get(ppid) || [];
-                  list.push(pid);
-                  map.set(ppid, list);
-                }
-              }
-            }
-            resolve(collectDescendants(rootPid, map));
-          },
-        );
+        queryPowerShell(resolve);
       },
     );
   });

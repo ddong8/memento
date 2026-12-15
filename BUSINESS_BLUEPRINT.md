@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 126（✅ 126 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 127（✅ 127 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L960 |
-| 4. 状态归属 | L962-L1012 |
-| 自动核对 (Auto Check) | L1015-L1183 |
+| 3. 业务规则 | L130-L967 |
+| 4. 状态归属 | L969-L1019 |
+| 自动核对 (Auto Check) | L1022-L1191 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -952,6 +952,13 @@
 - 测试: `packages/server/test/long-agent-timeout.test.ts#createTaskDeadline extends agent deadline on activity past 2h budget up to 24h wall cap, while shell stays fixed`, `packages/server/test/long-agent-timeout.test.ts#overdueTaskReason spares actively watched multi-hour tasks until 24h while still reaping unwatched stale tasks`, `packages/server/test/long-agent-timeout.test.ts#runCloseStaleTasks skips running tasks watched via wsManager and closes unwatched stale ones`, `packages/server/test/long-agent-timeout.test.ts#directAgentStream survives past initial timeoutSeconds when task_progress/task_chunk keep arriving, and reports explicit timeout when silent`
 - 要求: `createTaskDeadline(` @ `packages/server/src/services/ask-stream.ts`; `createTaskDeadline(` @ `packages/server/src/services/orchestrator.ts`; `wsManager.isWatched(` @ `packages/server/src/services/scheduler.ts`
 
+### R-WIN-NO-CONSOLE-FLASH Windows 后台探测与智能体调用严禁触发孙进程或外壳黑窗闪烁
+- 来源: 用户 2026-12-15「memento客户端在Windows上怎么隔一段时间会弹出一个黑窗啊」（Windows 11 实机捕捉到 `agy.exe models` 拉起独立 `agy.exe --bg-updater` 导致 `OpenConsole.exe` + `WindowsTerminal.exe` 每 10 分钟闪烁黑窗，且 `codex.js` 无 `windowsHide` 启动 `codex.exe`）
+- 说明: 1) 所有 Memento 发起的官方 `agy` 调用（`agy-models.ts`、`quotas.ts`、`antigravity.ts`、`agy-acp-runner/main.ts`、`agent-login.ts`、`task-runner.ts`）统一经 `withAgySilentEnv` 注入 `AGY_CLI_DISABLE_AUTO_UPDATE=1`，彻底阻断 `agy.exe --bg-updater` 拉起脱离控制台的终端窗口；后台模型刷新间隔放宽至 60 分钟。2) Windows 上 `prepareCommand` 经 `resolveWindowsNativeCodexBinary` 将 `@openai/codex` 包装脚本直连至原生 `codex.exe`，绕开 `codex.js` `stdio: "inherit"` 无 `windowsHide` 的孙进程弹窗，并在直连 `codex.exe` 时免去 `wmic`/`powershell` 树清理。3) 全量 Windows 后台 `powershell`/`execFile`/`fork` 统一补齐 `windowsHide: true` 与 `-WindowStyle Hidden`，并发 `findAntigravityLanguageServer` 合并并缓存未运行结果 30 秒。
+- 代码: `packages/daemon/src/exec-env.ts#withAgySilentEnv`, `packages/daemon/src/exec-env.ts#resolveWindowsNativeCodexBinary`, `packages/daemon/src/agy-models.ts#listAgyModels`, `packages/daemon/src/quotas.ts#probeAntigravityCliQuota`, `packages/daemon/src/antigravity.ts#findAntigravityLanguageServer`, `apps/desktop/src/frontmost-app.ts#WindowsFrontmostAppWatcher`
+- 测试: `packages/daemon/test/prepare-command.test.ts#resolves Windows @openai/codex wrapper directly to native codex.exe to prevent console-flashing grandchild spawns`, `packages/daemon/test/prepare-command.test.ts#withAgySilentEnv injects AGY_CLI_DISABLE_AUTO_UPDATE=1 without mutating caller env`, `apps/desktop/test/frontmost-app.test.ts#spawns a single hidden PowerShell worker and reuses it across many queries`
+- 要求: `AGY_CLI_DISABLE_AUTO_UPDATE` @ `packages/daemon/src/exec-env.ts`; `withAgySilentEnv(` @ `packages/daemon/src/agy-models.ts`; `withAgySilentEnv(` @ `packages/daemon/src/quotas.ts`; `resolveWindowsNativeCodexBinary(` @ `packages/daemon/src/exec-env.ts`; `-WindowStyle` @ `apps/desktop/src/frontmost-app.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1016,7 +1023,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 126（✅ 126 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 127（✅ 127 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1166,6 +1173,7 @@
 | `R-ASK-TURNS-TABLE` | 对话轮次拆出独立表 ask_conversation_turns，零停机迁移并实现 O(1) 分页与追加 | 6/6 | 4/4 | 2/2 | ✅ |
 | `R-FULLSTACK-HARDENING-20261213` | 全栈鉴权隔离、工作台流式防 OOM、存储孤儿 GC 与多端核心交互加固 | 9/9 | 5/5 | 5/5 | ✅ |
 | `R-LONG-AGENT-ACTIVITY-TIMEOUT` | 活跃多小时智能体任务按活动续期超时，不在 2 小时/3 小时被服务端误掐断 | 5/5 | 4/4 | 3/3 | ✅ |
+| `R-WIN-NO-CONSOLE-FLASH` | Windows 后台探测与智能体调用严禁触发孙进程或外壳黑窗闪烁 | 6/6 | 3/3 | 5/5 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

@@ -13,7 +13,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 
 import { officialAgyCli } from "./antigravity.js";
-import { executionEnvironment, findExecutable, prepareCommand } from "./exec-env.js";
+import { executionEnvironment, findExecutable, prepareCommand, withAgySilentEnv } from "./exec-env.js";
 
 export const LOGIN_AGENTS = ["claude", "codex", "agy"] as const;
 export type LoginAgent = (typeof LOGIN_AGENTS)[number];
@@ -57,7 +57,7 @@ export function parseLoginPrompt(agent: LoginAgent, text: string): { url?: strin
 async function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeout = 20_000): Promise<{ code: number; out: string }> {
   const resolved = await prepareCommand(file, args);
   return new Promise((resolve) => {
-    execFile(resolved.executable, resolved.args, { env, timeout, windowsHide: true, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+    execFile(resolved.executable, resolved.args, { env: withAgySilentEnv(env), timeout, windowsHide: true, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === "number" ? Number((err as { code: number }).code) : 1) : 0;
       resolve({ code, out: plainText(`${stdout}\n${stderr}`) });
     }).stdin?.on("error", () => {}).end();

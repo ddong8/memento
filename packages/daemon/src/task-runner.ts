@@ -1386,6 +1386,7 @@ export class TaskRunner {
             model = next.id;
           }
         }
+        env.AGY_CLI_DISABLE_AUTO_UPDATE = "1";
         const useAcp = await officialAgySupportsAcp(cli, env);
         if (useAcp) {
           // Google's `agy acp --stdio --app-data-dir antigravity` natively reads & writes the Desktop app's

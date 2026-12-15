@@ -10,7 +10,7 @@ import { type AgyModel, listAgyModels } from "./agy-models.js";
 import { type AntigravityLanguageServer, findAntigravityLanguageServer, officialAgyCli } from "./antigravity.js";
 import { homeDir } from "./config.js";
 import { clearModelLimit, defaultModel, limitedModels, modelFamily, noteModelLimit, type LimitAgent, type LimitedModel } from "./model-limits.js";
-import { executionEnvironment, findExecutable, killProcessTree, prepareCommand } from "./exec-env.js";
+import { executionEnvironment, findExecutable, killProcessTree, prepareCommand, withAgySilentEnv } from "./exec-env.js";
 import { discoverWorkbuddyGateway, isWorkbuddyInstalled, workbuddyAuthDir, workbuddyGatewayLoginSaved } from "./workbuddy.js";
 import { workbuddyProductModels } from "./workbuddy-models.js";
 
@@ -370,7 +370,7 @@ let agyModelsInFlight: Promise<AgyModel[] | undefined> | undefined;
  */
 async function agyCliModelList(home: string, force = false): Promise<AgyModel[] | undefined> {
   const now = Date.now();
-  const minTtl = force ? 5_000 : 10 * 60_000;
+  const minTtl = force ? 5_000 : 60 * 60_000;
   if (agyModelsCache && agyModelsCache.home === home && now - agyModelsCache.at < minTtl) {
     return agyModelsCache.models;
   }
@@ -446,7 +446,12 @@ async function agyCliUsage(home: string, force = false): Promise<AgyQuotaSummary
       if (!bin) return agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.summary : undefined;
       const env = await executionEnvironment();
       const stdout = await new Promise<string>((resolve) => {
-        execFile(bin, ["-p", "/usage", "--output-format", "json"], { env, timeout: 30_000, windowsHide: true, maxBuffer: 1 << 20 }, (_e, out) => resolve(String(out ?? "")));
+        execFile(
+          bin,
+          ["-p", "/usage", "--output-format", "json"],
+          { env: withAgySilentEnv(env), timeout: 30_000, windowsHide: true, maxBuffer: 1 << 20 },
+          (_e, out) => resolve(String(out ?? "")),
+        );
       });
       const summary = agyUsageSummary(stdout);
       if (summary) {
@@ -923,6 +928,13 @@ export function agedClaudeUsage(usage: ClaudeUsage, now = Date.now()): ClaudeUsa
 
 function fetchAnthropicLiveUsage(token: string): Promise<ClaudeUsage | undefined> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: ClaudeUsage | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hardTimer);
+      resolve(val);
+    };
     const req = https.request(
       "https://api.anthropic.com/api/oauth/usage",
       {
@@ -939,23 +951,31 @@ function fetchAnthropicLiveUsage(token: string): Promise<ClaudeUsage | undefined
       (res) => {
         let buf = "";
         res.on("data", (c) => (buf += c));
+        res.on("error", () => finish(undefined));
+        res.on("close", () => finish(undefined));
         res.on("end", () => {
           if (res.statusCode === 401 || res.statusCode === 403) {
-            resolve({ error: "unauthorized", statusCode: res.statusCode });
+            finish({ error: "unauthorized", statusCode: res.statusCode });
             return;
           }
           try {
-            resolve(JSON.parse(buf));
+            finish(JSON.parse(buf));
           } catch {
-            resolve(undefined);
+            finish(undefined);
           }
         });
       },
     );
-    req.on("error", () => resolve(undefined));
+    const hardTimer = setTimeout(() => {
+      req.destroy();
+      finish(undefined);
+    }, 6000);
+    hardTimer.unref?.();
+    req.on("error", () => finish(undefined));
+    req.on("close", () => finish(undefined));
     req.on("timeout", () => {
       req.destroy();
-      resolve(undefined);
+      finish(undefined);
     });
     req.end();
   });
@@ -1345,7 +1365,8 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Pro
         } catch {
           // gone already
         }
-        if (process.platform === "win32") {
+        const isDirectNativeCodex = process.platform === "win32" && /[\\/]codex\.exe$/i.test(resolved.executable);
+        if (process.platform === "win32" && !isDirectNativeCodex) {
           killProcessTree(child);
         } else {
           try {

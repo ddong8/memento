@@ -800,7 +800,7 @@ var CONFIRMED_DB_SETTLE_MS = 150;
 var CONFIRMED_NODB_SETTLE_MS = 500;
 var POLL_INTERVAL_MS = 200;
 var DB_READ_CACHE_MS = 380;
-var STARTUP_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_AGY_STARTUP_TIMEOUT_MS) || 3e4;
+var STARTUP_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_AGY_STARTUP_TIMEOUT_MS) || 6e4;
 var FALLBACK_WAKEUP_QUIET_MS = Number(process.env.MEMENTO_AGY_WAKEUP_FALLBACK_MS) || 12e4;
 var KEEPALIVE_INTERVAL_MS = Number(process.env.MEMENTO_AGY_KEEPALIVE_MS) || 3e4;
 var TIMER_WAKE_GRACE_MS = 12e4;
@@ -1967,20 +1967,28 @@ async function main() {
       sessionRes = await request("session/resume", { sessionId: args.conversation, ...baseParams }, STARTUP_RPC_TIMEOUT_MS);
     } catch (resumeErr) {
       const msg = resumeErr instanceof Error ? resumeErr.message : String(resumeErr);
-      if (/session\/load/i.test(msg)) {
+      const sessionMissing = /\b(?:session|conversation|trajectory)\b.*\b(?:not found|does not exist|missing|unknown)\b|\bno (?:such )?(?:session|conversation)\b/i.test(msg);
+      if (/session\/load/i.test(msg) && !sessionMissing) {
         try {
           replayingHistory = true;
           sessionRes = await request("session/load", { sessionId: args.conversation, ...baseParams }, STARTUP_RPC_TIMEOUT_MS);
         } catch (loadErr) {
           replayingHistory = false;
           const lm = loadErr instanceof Error ? loadErr.message : String(loadErr);
-          fail(`Error: failed to resume conversation ${args.conversation}: session not found (${lm})`, 1);
+          const loadMissing = /\b(?:session|conversation|trajectory)\b.*\b(?:not found|does not exist|missing|unknown)\b|\bno (?:such )?(?:session|conversation)\b/i.test(lm);
+          fail(
+            loadMissing ? `Error: failed to resume conversation ${args.conversation}: session not found (${lm})` : `Error: Antigravity ACP startup error on session/load (${args.conversation}): ${lm}`,
+            1
+          );
           return;
         } finally {
           replayingHistory = false;
         }
       } else {
-        fail(`Error: failed to resume conversation ${args.conversation}: session not found (${msg})`, 1);
+        fail(
+          sessionMissing ? `Error: failed to resume conversation ${args.conversation}: session not found (${msg})` : `Error: Antigravity ACP startup error on session/resume (${args.conversation}): ${msg}`,
+          1
+        );
         return;
       }
     }

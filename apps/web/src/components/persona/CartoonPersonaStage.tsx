@@ -62,7 +62,7 @@ export default function CartoonPersonaStage({
       className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[#0B0D18] shadow-2xl flex flex-col justify-between ${className}`}
     >
       {/* 顶部状态栏与模式控制 Dock */}
-      <div className="relative z-10 p-3 sm:p-4 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap pointer-events-auto">
+      <div className="relative z-10 p-2.5 sm:p-4 flex items-center justify-between gap-1.5 sm:gap-2 flex-nowrap overflow-hidden pointer-events-auto">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -76,7 +76,7 @@ export default function CartoonPersonaStage({
         </div>
 
         {/* 右侧功能控制集群 */}
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
+        <div className="flex items-center gap-1 sm:gap-2 flex-nowrap justify-end shrink-0">
           {/* 3D / 2D 极速渲染模式切换开关 */}
           <button
             type="button"
@@ -104,10 +104,11 @@ export default function CartoonPersonaStage({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
+              className="h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
               aria-label={isPanelCollapsed ? "打开右侧管理面板" : "铺满整屏"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={13} />
+              <span className="sm:hidden">{isPanelCollapsed ? "规则" : "全屏"}</span>
               <span className="hidden sm:inline">{isPanelCollapsed ? "打开侧边面板" : "铺满整屏"}</span>
             </button>
           )}
@@ -116,7 +117,7 @@ export default function CartoonPersonaStage({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
+              className="hidden sm:inline-flex p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
               aria-label="物理全屏"
             >
               <Icon name="command" size={12} />
@@ -166,7 +167,7 @@ export default function CartoonPersonaStage({
       </div>
 
       {/* 底部五维心智神经特征快捷锚点 (点击下钻至对应心智分类) */}
-      <div className="relative z-10 p-2 sm:p-3 flex items-center justify-center gap-1.5 sm:gap-2 flex-wrap bg-black/40 backdrop-blur-md border-t border-white/10">
+      <div className="relative z-10 p-2 sm:p-3 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none bg-black/40 backdrop-blur-md border-t border-white/10">
         {[
           { id: "brain", label: "铁律", count: ruleStats.ironLaws, color: "#EF4444" },
           { id: "communication", label: "沟通风格", count: ruleStats.communication, color: "#06B6D4" },

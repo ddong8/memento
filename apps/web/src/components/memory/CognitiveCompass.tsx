@@ -82,9 +82,9 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
 
   if (variant === "compact") {
     return (
-      <div className="w-full flex items-center justify-between gap-3 px-3 py-1.5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] shadow-2xs">
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-          <span className="text-[10px] font-bold text-[var(--aurora-fg4)] uppercase tracking-wider font-mono mr-1 shrink-0">
+      <div className="w-full flex items-center justify-between gap-2 sm:gap-3 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] shadow-2xs">
+        <div className="grid grid-cols-3 w-full sm:w-auto sm:flex items-center gap-1 sm:gap-1.5 sm:overflow-x-auto scrollbar-none py-0.5">
+          <span className="hidden sm:inline text-[10px] font-bold text-[var(--aurora-fg4)] uppercase tracking-wider font-mono mr-1 shrink-0">
             认知大脑
           </span>
           {pillars.map((p) => {
@@ -95,15 +95,15 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
                 href={p.href}
                 onMouseEnter={() => preloadPillar(p.id)}
                 onFocus={() => preloadPillar(p.id)}
-                className={`px-3 py-1 rounded-xl text-xs font-medium transition-all flex items-center gap-1.5 shrink-0 ${
+                className={`px-2 sm:px-3 py-1.5 sm:py-1 rounded-xl text-xs font-medium transition-all flex items-center justify-center sm:justify-start gap-1.5 shrink-0 min-w-0 ${
                   isActive
                     ? "bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] shadow-xs font-semibold border border-[var(--aurora-border-strong)]"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
                 }`}
               >
-                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: p.color }} />
-                <span>{p.title}</span>
-                <span className="text-[10px] text-[var(--aurora-fg4)] font-normal hidden sm:inline">
+                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
+                <span className="truncate">{p.title}</span>
+                <span className="text-[10px] text-[var(--aurora-fg4)] font-normal hidden sm:inline shrink-0">
                   · {p.tagline}
                 </span>
               </Link>

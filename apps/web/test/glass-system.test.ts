@@ -93,10 +93,24 @@ describe("frosted glass architecture", () => {
     expect(read("components/viewers/MediaInspectorPanel.tsx")).toContain("max-lg:pb-[calc(env(safe-area-inset-bottom,0px)+var(--memento-tabbar-inset,0px))]");
     // Full-screen consoles hide the running-agents chip that would cover their back button / title
     expect(read("app/memory/page.tsx")).toContain("memento-fullscreen-panel");
+    expect(read("app/memory/persona/page.tsx")).toContain("memento-fullscreen-panel");
     expect(read("app/skills/page.tsx")).toContain("memento-fullscreen-panel");
     // ...and are opaque on phones, so the page underneath doesn't bleed through their tabs
     expect(read("app/memory/page.tsx")).toContain("memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)]");
+    expect(read("app/memory/persona/page.tsx")).toContain("memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)]");
     expect(read("app/skills/page.tsx")).toContain("max-lg:bg-[var(--aurora-surface-solid)]");
+    // ...and clear the floating tab bar + safe area inside their touch scroll viewports
+    for (const p of ["app/memory/page.tsx", "app/memory/persona/page.tsx", "app/skills/page.tsx"]) {
+      const src = read(p);
+      expect(src).toContain("max-lg:pb-[calc(var(--memento-tabbar-inset,0px)+env(safe-area-inset-bottom,0px)+28px)]");
+      expect(src).toContain("overscroll-contain");
+    }
+    // ...and keep KPI tiles out of the sticky phone header so lists aren't squeezed into half the screen
+    expect(read("app/memory/page.tsx")).toContain("hidden lg:grid lg:grid-cols-3");
+    expect(read("app/memory/persona/page.tsx")).toContain("hidden lg:grid lg:grid-cols-3");
+    expect(read("app/skills/page.tsx")).toContain("hidden lg:grid lg:grid-cols-3");
+    // ...and never let long rule keys overflow across the focus button
+    expect(read("app/memory/page.tsx")).not.toMatch(/shrink-0">\s*\{child\.key\}/);
     expect(read("components/agent/ActiveRunsMonitor.tsx")).toContain("memento-active-runs-dock");
     expect(read("app/globals.css")).toContain("body:has(.memento-fullscreen-panel) .memento-active-runs-dock");
   });

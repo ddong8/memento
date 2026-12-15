@@ -367,42 +367,42 @@ export default function SkillsPage() {
       <div
         key={id}
         onClick={() => setSelectedSkillSlug(slug)}
-        className={`p-4 rounded-2xl border transition-all flex flex-col justify-between cursor-pointer ${
+        className={`p-3.5 sm:p-4 rounded-2xl border transition-all flex flex-col justify-between cursor-pointer overflow-hidden min-w-0 ${
           isSelectedIn3D
             ? "bg-[var(--aurora-surface-solid)] border-[var(--aurora-accent)] shadow-md ring-1 ring-[var(--aurora-accent)]/30"
             : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)]"
         }`}
       >
-        <div>
+        <div className="min-w-0">
           {/* Card Header */}
-          <div className="flex items-start justify-between gap-3 pb-2.5 mb-2.5 border-b border-[var(--aurora-border)]">
-            <div className="flex items-center gap-2">
+          <div className="flex items-start justify-between gap-2.5 pb-2.5 mb-2.5 border-b border-[var(--aurora-border)] min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[rgba(245,158,11,0.12)] text-[#F59E0B] shrink-0">
                 <Icon name="zap" size={15} />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)] truncate">
                   {str(skill.title)}
                 </h3>
-                <span className="text-[10px] font-mono text-[var(--aurora-fg4)] truncate block">
+                <span className="text-[11px] font-mono text-[var(--aurora-fg4)] truncate block">
                   /{slug}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] font-semibold">
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] font-semibold">
                 {status === "published" ? `v${str(skill.version || "1.0")}` : "草稿"}
               </span>
               {isSelectedIn3D && (
-                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-accent)]/15 text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/30">
-                  3D 对焦中
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-accent)]/15 text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/30">
+                  3D 对焦
                 </span>
               )}
             </div>
           </div>
 
-          <p className="text-xs text-[var(--aurora-fg2)] leading-relaxed mb-3">
+          <p className="text-xs text-[var(--aurora-fg2)] leading-relaxed mb-3 break-words">
             {str(skill.description)}
           </p>
 
@@ -442,7 +442,7 @@ export default function SkillsPage() {
         </div>
 
         {/* Card Footer Actions */}
-        <div className="pt-2.5 border-t border-[var(--aurora-border)] flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
+        <div className="pt-2.5 border-t border-[var(--aurora-border)] flex items-center justify-between gap-2 flex-wrap" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={() => toggle(id)}
@@ -518,8 +518,8 @@ export default function SkillsPage() {
       {/* ─────────────────────────────────────────────────────────────
           1. 统一顶栏 (Ultra-Refined Single-Row Cockpit Header)
           ───────────────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--aurora-border)] shrink-0 flex-wrap sm:flex-nowrap">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--aurora-border)] shrink-0">
+        <div className="hidden sm:flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[rgba(245,158,11,0.12)] text-[#F59E0B] shadow-xs shrink-0">
             <Icon name="zap" size={16} />
           </div>
@@ -532,6 +532,10 @@ export default function SkillsPage() {
               已同步到 5 个工具
             </span>
           </div>
+        </div>
+        <div className="flex sm:hidden items-center gap-1.5 text-[11px] font-mono text-[var(--aurora-fg3)] min-w-0 truncate">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" />
+          <span className="truncate">{published.length} 活跃 · {drafts.length} 草稿</span>
         </div>
 
         {/* Action Controls */}
@@ -628,7 +632,7 @@ export default function SkillsPage() {
                     <span className="text-[11px] font-mono text-[var(--aurora-fg3)] px-1.5 py-0.5 rounded bg-[var(--aurora-chip)]">
                       v{selectedSkillObj.version}
                     </span>
-                    <span className="text-[11px] font-mono font-bold truncate" style={{ color: "var(--aurora-warn)" }}>
+                    <span className="text-[11px] font-mono font-bold truncate max-w-full" style={{ color: "var(--aurora-warn)" }}>
                       /{selectedSkillObj.slug}
                     </span>
                   </div>
@@ -680,7 +684,7 @@ export default function SkillsPage() {
               </div>
 
               {/* Scrollable SOP Markdown Instructions Content */}
-              <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 custom-scrollbar text-xs leading-relaxed text-[var(--aurora-fg1)]">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-3 custom-scrollbar text-xs leading-relaxed text-[var(--aurora-fg1)]" style={{ WebkitOverflowScrolling: "touch" }}>
                 <div className="text-[11px] font-mono text-[var(--aurora-fg3)] flex items-center justify-between">
                   <span>标准作业程序 (SOP) 执行指令</span>
                   <span>{selectedSkillObj.body?.length || 0} 字符</span>
@@ -740,10 +744,9 @@ export default function SkillsPage() {
 
           {/* 3D 悬浮底部小指示器 (未选中时提示) */}
           {!selectedSkillObj && (
-            // Above the terminals dock (it sat right on top of it; two rows on a phone), touch wording on a phone
-            <div className="absolute bottom-[76px] sm:bottom-[52px] left-3 right-3 pointer-events-none text-center">
-              <span className="inline-block max-w-full truncate align-bottom text-[11px] font-mono text-[var(--aurora-fg2)] bg-[var(--aurora-surface-solid)]/85 backdrop-blur-md px-3 py-1.5 rounded-full border border-[var(--aurora-border)] pointer-events-auto shadow-md">
-                <span className="sm:hidden">点击技能查看说明 · 双指缩放 · 单指拖动旋转</span>
+            <div className="absolute bottom-[52px] left-3 right-3 pointer-events-none text-center">
+              <span className="inline-block max-w-full truncate align-bottom text-[11px] font-mono text-[var(--aurora-fg2)] bg-[var(--aurora-surface-solid)]/85 backdrop-blur-md px-3 py-1 rounded-full border border-[var(--aurora-border)] pointer-events-auto shadow-md">
+                <span className="sm:hidden">点击技能查看说明 · 双指缩放 · 单指旋转</span>
                 <span className="hidden sm:inline">点击技能查看说明 · 滚轮缩放 · 左键拖动旋转</span>
               </span>
             </div>
@@ -752,11 +755,11 @@ export default function SkillsPage() {
 
         {/* ── 右翼 (7 列 / 58%): 技能列表、演进草稿与审查动态 (移动端自适应全屏抽屉，桌面端双翼分屏) ── */}
         {!isPanelCollapsed && (
-          <div className="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:rounded-none max-lg:border-none max-lg:pb-[var(--memento-tabbar-inset,0px)] memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in max-lg:slide-in-from-bottom-6 duration-300">
-            {/* A. 顶部仪表盘概览与 Tab 导航区 (Sticky Header) */}
-            <div className="p-3 bg-[var(--aurora-thinking-header)] border-b border-[var(--aurora-border)] shrink-0 space-y-2.5">
+          <div className="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:rounded-none max-lg:border-none memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in max-lg:slide-in-from-bottom-6 duration-300">
+            {/* A. 顶部仪表盘概览与 Tab 导航区 (Sticky Header — compact on phones) */}
+            <div className="px-3 py-2.5 sm:p-3 bg-[var(--aurora-thinking-header)] border-b border-[var(--aurora-border)] shrink-0 space-y-2">
               {/* Mobile Back Button to 3D */}
-              <div className="flex items-center justify-between lg:hidden pb-1.5 border-b border-[var(--aurora-border)]">
+              <div className="flex items-center justify-between gap-2 lg:hidden pb-1.5 border-b border-[var(--aurora-border)]">
                 <button
                   type="button"
                   onClick={() => setIsPanelCollapsed(true)}
@@ -765,10 +768,12 @@ export default function SkillsPage() {
                   <Icon name="arrow_left" size={14} />
                   <span>返回技能图谱</span>
                 </button>
-                <span className="text-[11px] font-mono text-[var(--aurora-fg3)]">技能管理中枢</span>
+                <span className="text-[11px] font-mono text-[var(--aurora-fg3)] truncate tabular-nums">
+                  {published.length} 活跃 · {drafts.length} 草稿
+                </span>
               </div>
-              {/* 三列高级 KPI 态势磁贴 */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {/* 三列高级 KPI 态势磁贴（桌面端常驻顶部，手机端放滚动区顶部避免吞掉半屏） */}
+              <div className="hidden lg:grid lg:grid-cols-3 gap-2">
                 {/* Tile 1: 活跃上线技能 */}
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
@@ -852,34 +857,54 @@ export default function SkillsPage() {
                   </button>
                 </div>
 
-                {/* Search input on its own row */}
-                <div className="relative w-full sm:w-64">
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="过滤技能..."
-                    className="w-full pl-7 pr-7 py-1.5 text-[12px] rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
-                  />
-                  <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] pointer-events-none">
-                    <Icon name="search" size={12} />
-                  </span>
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      aria-label="清除搜索"
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] cursor-pointer"
-                    >
-                      <Icon name="close" size={11} />
-                    </button>
-                  )}
-                </div>
+                {/* Search input only on filterable tabs, 16px on mobile to prevent iOS zoom */}
+                {(activeTab === "published" || activeTab === "drafts") && (
+                  <div className="relative w-full sm:w-64">
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="过滤技能..."
+                      className="w-full pl-7 pr-8 py-1.5 text-[16px] sm:text-xs rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
+                    />
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] pointer-events-none">
+                      <Icon name="search" size={13} />
+                    </span>
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="清除搜索"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] cursor-pointer"
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
           </div>
 
-          {/* B. 内容滚动主视口 (Smooth Inner Scroll Container) */}
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3 min-h-0 scrollbar-thin">
+          {/* B. 内容滚动主视口 (Smooth Inner Scroll Container with full iOS tabbar clearance) */}
+          <div
+            className="flex-1 overflow-y-auto overscroll-contain px-3 pt-3 pb-4 max-lg:pb-[calc(var(--memento-tabbar-inset,0px)+env(safe-area-inset-bottom,0px)+28px)] sm:p-3.5 space-y-3 min-h-0 scrollbar-thin"
+            style={{ WebkitOverflowScrolling: "touch" }}
+          >
+            {/* Mobile compact single-row 3-column KPI strip inside scroll flow */}
+            <div className="grid grid-cols-3 gap-1.5 lg:hidden">
+              <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
+                <div className="text-sm font-bold text-[#10B981] font-mono tabular-nums leading-tight">{published.length}</div>
+                <div className="text-[11px] text-[var(--aurora-fg3)] truncate mt-0.5">活跃技能</div>
+              </div>
+              <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
+                <div className="text-sm font-bold text-[#F59E0B] font-mono tabular-nums leading-tight">{drafts.length}</div>
+                <div className="text-[11px] text-[var(--aurora-fg3)] truncate mt-0.5">演进草稿</div>
+              </div>
+              <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
+                <div className="text-sm font-bold text-[var(--aurora-accent)] font-mono tabular-nums leading-tight">5 端</div>
+                <div className="text-[11px] text-[var(--aurora-fg3)] truncate mt-0.5">在线同步</div>
+              </div>
+            </div>
             {/* ── TAB 1: 活跃上线技能 (Published) ── */}
             {activeTab === "published" && (
               <div className="space-y-2.5 animate-in fade-in">
@@ -952,8 +977,8 @@ export default function SkillsPage() {
             {activeTab === "reviews" && (
               <div className="space-y-3 animate-in fade-in">
                 {job && (
-                  <div className="p-3.5 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
-                    <div>
+                  <div className="p-3.5 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between gap-2 flex-wrap">
+                    <div className="min-w-0 flex-1">
                       <div className="text-xs font-bold text-[var(--aurora-fg1)] flex items-center gap-1.5">
                         {reviewRunning && (
                           <span className="w-2 h-2 rounded-full bg-[var(--aurora-accent)] animate-pulse" />
@@ -1046,12 +1071,12 @@ export default function SkillsPage() {
         </div>
       )}
 
-        {/* 当处于全屏铺满模式时，右侧边缘浮动的展开技能中枢悬浮岛 */}
+        {/* 当处于全屏铺满模式时，桌面端右侧边缘浮动的展开技能中枢悬浮岛（手机端用 3D 顶栏「技能库」按钮，不遮挡 3D 画面） */}
         {isPanelCollapsed && (
           <button
             type="button"
             onClick={() => setIsPanelCollapsed(false)}
-            className="absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-all flex items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105 cursor-pointer"
+            className="hidden lg:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-all items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105 cursor-pointer"
             aria-label="展开右侧技能与 SOP 中枢"
           >
             <Icon name="chevron_left" size={14} className="text-[#F59E0B] group-hover:-translate-x-0.5 transition-transform" />

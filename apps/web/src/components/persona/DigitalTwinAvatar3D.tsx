@@ -1495,7 +1495,7 @@ export default function DigitalTwinAvatar3D({
       </div>
 
       {/* Top Floating Holographic Growth & Level HUD */}
-      <div className="relative z-20 p-2 sm:p-3.5 flex items-center justify-between pointer-events-none gap-1.5 flex-wrap sm:flex-nowrap">
+      <div className="relative z-20 p-2 sm:p-3.5 flex items-center justify-between pointer-events-none gap-1.5 flex-nowrap overflow-hidden">
         {/* Left Side: Avatar Identity Pill & Evolution Level Pill */}
         <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto min-w-0 shrink">
           {/* Avatar Identity Hologram Pill */}
@@ -1535,7 +1535,7 @@ export default function DigitalTwinAvatar3D({
         </div>
 
         {/* Action Controls: Voice, Spark Evolution, Avatar & Rotation */}
-        <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto flex-wrap justify-end">
+        <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto flex-nowrap justify-end shrink-0">
           {onOpenAvatarCustomizer && (
             <button
               type="button"
@@ -1635,10 +1635,11 @@ export default function DigitalTwinAvatar3D({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
+              className="h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
               aria-label={isPanelCollapsed ? "打开右侧管理面板" : "3D 铺满整屏"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={12} />
+              <span className="sm:hidden">{isPanelCollapsed ? "规则" : "全屏"}</span>
               <span className="hidden xl:inline">{isPanelCollapsed ? "打开侧边面板" : "3D 铺满整屏"}</span>
             </button>
           )}
@@ -1647,7 +1648,7 @@ export default function DigitalTwinAvatar3D({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
+              className="hidden sm:inline-flex p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
               aria-label="物理全屏"
             >
               <Icon name="command" size={12} />

@@ -1064,27 +1064,29 @@ export default function SkillMatrix3D({
         {/* Right: Unified Action Controls (Never overlapping) */}
         <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto shrink-0">
           <button
+            type="button"
             onClick={() => setIsRotating((v) => !v)}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 ${
+            className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
                 ? "bg-[#3B82F6]/30 text-[#93C5FD] border-[#3B82F6]/50 shadow-xs"
                 : "bg-black/50 text-white/70 border-white/10 hover:text-white"
             }`}
-            title="切换科技树自转"
+            aria-label={isRotating ? "暂停科技树自转" : "开启科技树自转"}
           >
             <Icon name="refresh" size={12} />
             <span className="hidden sm:inline">{isRotating ? "自转中" : "已暂停"}</span>
           </button>
 
           <button
+            type="button"
             onClick={() => {
               if (onSelectSkillRef.current) {
                 onSelectSkillRef.current(null);
               }
               resetCameraRef.current?.();
             }}
-            className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium backdrop-blur-md border bg-black/50 text-white/70 border-white/10 hover:text-white flex items-center gap-1"
-            title="重置技能对焦"
+            className="h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium backdrop-blur-md border bg-black/50 text-white/70 border-white/10 hover:text-white flex items-center gap-1 cursor-pointer"
+            aria-label="重置技能对焦"
           >
             <Icon name="target" size={12} />
             <span className="hidden sm:inline">重置对焦</span>
@@ -1092,20 +1094,23 @@ export default function SkillMatrix3D({
 
           {onToggleCollapse && (
             <button
+              type="button"
               onClick={onToggleCollapse}
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95"
-              title={isPanelCollapsed ? "打开管理面板" : "让技能图谱铺满"}
+              className="h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
+              aria-label={isPanelCollapsed ? "打开技能管理面板" : "让技能图谱铺满"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={12} />
+              <span className="sm:hidden">{isPanelCollapsed ? "技能库" : "全屏"}</span>
               <span className="hidden sm:inline">{isPanelCollapsed ? "侧边面板" : "铺满整屏"}</span>
             </button>
           )}
 
           {onToggleFullscreen && (
             <button
+              type="button"
               onClick={onToggleFullscreen}
-              className="p-1 sm:p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all"
-              title="显示器物理全屏"
+              className="hidden sm:inline-flex p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
+              aria-label="显示器物理全屏"
             >
               <Icon name="command" size={12} />
             </button>
@@ -1151,10 +1156,9 @@ export default function SkillMatrix3D({
       )}
 
       {/* Bottom Floating Terminals & Legend Dock */}
-      <div className="relative z-10 pb-3 px-3 flex justify-center pointer-events-auto">
-        {/* Names never break (on a phone "Claude Code" went over two lines): six don't fit a phone's width, so
-            there they wrap into two even rows; wider screens keep one row */}
-        <div className="max-w-full bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl p-1 sm:p-1.5 shadow-2xl flex flex-wrap sm:flex-nowrap justify-center items-center gap-1 sm:gap-2 sm:overflow-x-auto scrollbar-none text-[10px] font-medium whitespace-nowrap">
+      <div className="relative z-10 pb-2.5 sm:pb-3 px-2.5 sm:px-3 flex justify-center pointer-events-auto">
+        {/* Single-row horizontal scroll on phones keeps height constant so the floating hint never collides */}
+        <div className="max-w-full bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl p-1 sm:p-1.5 shadow-2xl flex flex-nowrap items-center gap-1 sm:gap-2 overflow-x-auto scrollbar-none text-[10px] font-medium whitespace-nowrap">
           <span className="text-white/40 px-1 shrink-0 hidden sm:inline">已接入：</span>
           {TERMINAL_TARGETS.map((t) => (
             <div

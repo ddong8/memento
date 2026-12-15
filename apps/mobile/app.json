@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.ihasy.memento",
-      "buildNumber": "32",
+      "buildNumber": "33",
       "appleTeamId": "WHNZV34GK4",
       "icon": {
         "light": "./assets/icon.png",

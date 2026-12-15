@@ -206,7 +206,7 @@ export function PullRequestsPanel({
                 disabled={busy !== ""}
                 onClick={() => void merge("rebase")}
                 className="px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-60 cursor-pointer"
-                title={isZh ? "变基合并，保持历史线性" : "Rebase and merge (linear history)"}
+                aria-label={isZh ? "变基合并，保持历史线性" : "Rebase and merge (linear history)"}
               >
                 {busy === "merge" ? (isZh ? "合并中…" : "Merging…") : isZh ? "变基合并" : "Rebase & merge"}
               </button>
@@ -392,7 +392,7 @@ export function PullRequestsPanel({
             {isZh ? { open: "进行中", merged: "已合并", closed: "已关闭" }[s] : s}
           </button>
         ))}
-        <button type="button" onClick={() => void load()} className="ml-auto p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] cursor-pointer" title={isZh ? "刷新" : "Refresh"}>
+        <button type="button" onClick={() => void load()} className="ml-auto p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] cursor-pointer" aria-label={isZh ? "刷新" : "Refresh"}>
           <Icon name="refresh" size={14} />
         </button>
       </div>

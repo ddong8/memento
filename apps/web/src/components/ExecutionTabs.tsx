@@ -244,7 +244,7 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
               {/* Status indicator badge */}
               {tb.isRunning ? (
                 <span
-                  title={t.ask.statusStreaming || "运行中"}
+                  aria-label={t.ask.statusStreaming || "运行中"}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -266,7 +266,7 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
                 </span>
               ) : tb.isFailed ? (
                 <span
-                  title={t.ask.statusFailed || "失败"}
+                  aria-label={t.ask.statusFailed || "失败"}
                   style={{
                     color: "#ef4444",
                     fontSize: 11,
@@ -278,7 +278,7 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
                 </span>
               ) : tb.isSuccess ? (
                 <span
-                  title={t.ask.statusSucceeded || "完成"}
+                  aria-label={t.ask.statusSucceeded || "完成"}
                   style={{
                     color: "#10b981",
                     fontSize: 11,

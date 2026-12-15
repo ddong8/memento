@@ -236,7 +236,7 @@ function PptxView({ deck, images, className }: { deck: PptxModel; images: Record
             <span className="shrink-0 font-mono">
               {i + 1} / {deck.slides.length}
             </span>
-            {s.notes && <span className="text-right whitespace-pre-wrap line-clamp-3" title={s.notes}>备注：{s.notes}</span>}
+            {s.notes && <span className="text-right whitespace-pre-wrap line-clamp-3">备注：{s.notes}</span>}
           </div>
         </div>
       ))}

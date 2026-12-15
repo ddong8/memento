@@ -116,7 +116,7 @@ export default function ProjectDetailPage() {
               size="sm"
               icon="arrow_down"
               onClick={() => handleExportMarkdown(projectId, project.slug || project.title || "project")}
-              title={t.projects_page.exportMdHint}
+              aria-label={t.projects_page.exportMdHint}
             >
               {t.projects_page.exportMd}
             </Btn>
@@ -126,7 +126,7 @@ export default function ProjectDetailPage() {
             <Link href={`/projects/${projectId}/timeline`} style={{ textDecoration: "none" }}>
               <Btn size="sm" icon="target">{t.timeline.title}</Btn>
             </Link>
-            <Btn variant="ghost" size="sm" icon="eye" onClick={() => setExcluding(true)} title="测试用、临时的项目可以不采集">
+            <Btn variant="ghost" size="sm" icon="eye" onClick={() => setExcluding(true)} aria-label="测试用、临时的项目可以不采集">
               不再采集
             </Btn>
           </>

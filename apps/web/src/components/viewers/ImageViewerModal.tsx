@@ -3,16 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
-import {
-  FiZoomIn,
-  FiZoomOut,
-  FiRotateCw,
-  FiDownload,
-  FiX,
-  FiChevronLeft,
-  FiChevronRight,
-  FiMaximize2,
-} from "react-icons/fi";
 import { SiWechat } from "react-icons/si";
 import { resolveMediaUrl, getFilenameFromUrl } from "./media-utils";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
@@ -382,7 +372,7 @@ export function ImageViewerModal({
             className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
             aria-label="放大"
           >
-            <FiZoomIn className="w-4 h-4" />
+            <Icon name="zoom_in" size={16} />
           </button>
           <button
             type="button"
@@ -390,7 +380,7 @@ export function ImageViewerModal({
             className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
             aria-label="缩小"
           >
-            <FiZoomOut className="w-4 h-4" />
+            <Icon name="zoom_out" size={16} />
           </button>
           <button
             type="button"
@@ -398,7 +388,7 @@ export function ImageViewerModal({
             className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
             aria-label="原图比例复位"
           >
-            <FiMaximize2 className="w-4 h-4" />
+            <Icon name="maximize" size={16} />
           </button>
           <button
             type="button"
@@ -406,7 +396,7 @@ export function ImageViewerModal({
             className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
             aria-label="顺时针旋转 90 度"
           >
-            <FiRotateCw className="w-4 h-4" />
+            <Icon name="rotate" size={16} />
           </button>
           <button
             type="button"
@@ -430,7 +420,7 @@ export function ImageViewerModal({
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
             aria-label="下载原图"
           >
-            <FiDownload className="w-4 h-4" />
+            <Icon name="download" size={16} />
           </button>
           <div className="w-px h-4 bg-white/20 mx-0.5" />
           <button
@@ -439,7 +429,7 @@ export function ImageViewerModal({
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/90 hover:text-white hover:bg-red-500/80 transition-all active:scale-95"
             aria-label="关闭预览"
           >
-            <FiX className="w-4 h-4" />
+            <Icon name="close" size={16} />
           </button>
         </div>
       </div>
@@ -465,7 +455,7 @@ export function ImageViewerModal({
           className="absolute left-2 sm:left-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-all active:scale-90 shadow-xl"
           aria-label="上一张"
         >
-          <FiChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" />
+          <Icon name="chevron_left" size={20} className="w-5 h-5 sm:w-6 sm:h-6" />
         </button>
       )}
 
@@ -480,7 +470,7 @@ export function ImageViewerModal({
           className="absolute right-2 sm:right-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-all active:scale-90 shadow-xl"
           aria-label="下一张"
         >
-          <FiChevronRight className="w-5 h-5 sm:w-6 sm:h-6" />
+          <Icon name="chevron_right" size={20} className="w-5 h-5 sm:w-6 sm:h-6" />
         </button>
       )}
 

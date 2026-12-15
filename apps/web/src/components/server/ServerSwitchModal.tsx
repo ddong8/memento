@@ -645,7 +645,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                       <button
                         type="button"
                         onClick={() => handleDeleteHistory(item.url)}
-                        title={s.remove}
+                        aria-label={s.remove}
                         style={{
                           background: "none",
                           border: "none",

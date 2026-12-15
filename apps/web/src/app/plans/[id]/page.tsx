@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { api, AgentPlan, PlanExcludedModel, PlanStep } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { AGENTS, agentName, duration, OPEN_PLAN, PLAN_STATUS, planProgress, planStages, STEP_STATUS, workspaceNote } from "@/lib/plans/display";
 
@@ -69,14 +70,19 @@ function StepCard({
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8, fontSize: 11.5, color: "var(--aurora-fg3)" }}>
         {editing && step.kind !== "review" ? (
-          <select value={step.agent} onChange={(e) => onEdit({ agent: e.target.value, model: "" })} style={{ ...field, width: "auto" }}>
-            <option value="">自动分配智能体</option>
-            {AGENTS.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            value={step.agent}
+            onChange={(v) => onEdit({ agent: v, model: "" })}
+            options={[
+              { value: "", label: "自动分配智能体" },
+              ...AGENTS.map((a) => ({ value: a.id, label: a.name })),
+            ]}
+            variant="field"
+            size="xs"
+            maxWidthClass="w-auto min-w-[130px]"
+            ariaLabel="选择执行智能体"
+            menuTitle="选择执行智能体"
+          />
         ) : (
           <span>{agentName(step.agent)}</span>
         )}

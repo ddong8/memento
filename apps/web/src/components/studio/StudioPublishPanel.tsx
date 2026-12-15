@@ -13,6 +13,7 @@ import {
 } from "@/lib/studio-api";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { parseDownloadProgress } from "@/lib/publish-progress";
 
 interface Props {
@@ -483,15 +484,20 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
             <span className="text-xs font-semibold" style={{ color: "var(--aurora-fg2)" }}>
               选择目标分发平台（支持一键本机扫码登录）
             </span>
-            <select
+            <CustomSelect
               value={defaultMode}
-              onChange={(e) => setDefaultMode(e.target.value as "draft" | "publish")}
-              style={{ ...fieldStyle, width: "auto", maxWidth: "100%", minWidth: 0, padding: "6px 10px" }}
-              aria-label="默认推送模式"
-            >
-              <option value="draft">默认模式：自动填表存草稿（推荐最稳）</option>
-              <option value="publish">默认模式：自动提交/定时发布</option>
-            </select>
+              onChange={(v) => setDefaultMode(v as "draft" | "publish")}
+              options={[
+                { value: "draft", label: "默认模式：自动填表存草稿（推荐最稳）" },
+                { value: "publish", label: "默认模式：自动提交/定时发布" },
+              ]}
+              variant="field"
+              size="sm"
+              maxWidthClass="w-auto max-w-full"
+              style={{ padding: "6px 10px", borderRadius: 10, fontSize: 13 }}
+              ariaLabel="默认推送模式"
+              menuTitle="默认推送模式"
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -729,19 +735,24 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
                         <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
                           推送模式
                         </label>
-                        <select
+                        <CustomSelect
                           value={ed.mode}
-                          onChange={(e) =>
+                          onChange={(v) =>
                             setDraftEdits((prev) => ({
                               ...prev,
-                              [job.id]: { ...ed, mode: e.target.value as "draft" | "publish" },
+                              [job.id]: { ...ed, mode: v as "draft" | "publish" },
                             }))
                           }
-                          style={fieldStyle}
-                        >
-                          <option value="draft">存草稿箱/预览确认</option>
-                          <option value="publish">直接/定时发布</option>
-                        </select>
+                          options={[
+                            { value: "draft", label: "存草稿箱/预览确认" },
+                            { value: "publish", label: "直接/定时发布" },
+                          ]}
+                          variant="field"
+                          size="sm"
+                          style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                          ariaLabel="推送模式"
+                          menuTitle="推送模式"
+                        />
                       </div>
                     </div>
 

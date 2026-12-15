@@ -181,7 +181,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
                 <button
                   type="button"
                   onClick={handleZoomOut}
-                  title="缩小"
+                  aria-label="缩小"
                   className="px-1.5 py-1 rounded-lg hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] transition-colors"
                 >
                   <Icon name="minus" size={12} />
@@ -189,7 +189,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
                 <button
                   type="button"
                   onClick={handleResetZoom}
-                  title="重置缩放"
+                  aria-label="重置缩放"
                   className="px-1.5 py-0.5 text-[10px] font-mono rounded hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
                 >
                   {Math.round(zoom * 100)}%
@@ -197,7 +197,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
                 <button
                   type="button"
                   onClick={handleZoomIn}
-                  title="放大"
+                  aria-label="放大"
                   className="px-1.5 py-1 rounded-lg hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] transition-colors"
                 >
                   <Icon name="plus" size={12} />
@@ -206,7 +206,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
                 <button
                   type="button"
                   onClick={() => setIsFullscreen(true)}
-                  title="全屏沉浸查看"
+                  aria-label="全屏沉浸查看"
                   className="px-2 py-1 rounded-lg hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] transition-colors flex items-center gap-1 text-[11px]"
                 >
                   <Icon name="maximize" size={12} />
@@ -215,7 +215,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
                 <button
                   type="button"
                   onClick={handleCopySvg}
-                  title="复制 SVG 代码"
+                  aria-label="复制 SVG 代码"
                   className="px-2 py-1 rounded-lg hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] transition-colors flex items-center gap-1 text-[11px]"
                 >
                   <Icon name={copied ? "check" : "copy"} size={12} />
@@ -227,7 +227,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
             <button
               type="button"
               onClick={handleCopyCode}
-              title="复制 Mermaid 源代码"
+              aria-label="复制 Mermaid 源代码"
               className="px-2 py-1 rounded-lg hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] transition-colors flex items-center gap-1 text-[11px]"
             >
               <Icon name={copied ? "check" : "copy"} size={12} />
@@ -313,7 +313,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
                 type="button"
                 onClick={() => setIsFullscreen(false)}
                 className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs ml-2"
-                title="关闭全屏"
+                aria-label="关闭全屏"
               >
                 <Icon name="close" size={16} />
               </button>

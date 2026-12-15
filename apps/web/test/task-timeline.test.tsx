@@ -84,9 +84,9 @@ describe("TaskTimeline", () => {
     expect(text).toContain("a.ts, b.ts");
     expect(text).toContain("notes.md:10-40");
     expect(text).toContain("Writing the summary");
-    const title = Array.from(container.querySelectorAll("span[title]")).map((el) => el.getAttribute("title"));
-    expect(title).toContain("/Users/me/dev/app/src/main.ts");
-    expect(title).toContain("src/a.ts\nsrc/b.ts");
+    const fullPaths = Array.from(container.querySelectorAll("span[data-full-path]")).map((el) => el.getAttribute("data-full-path"));
+    expect(fullPaths).toContain("/Users/me/dev/app/src/main.ts");
+    expect(fullPaths).toContain("src/a.ts\nsrc/b.ts");
     // Without the workbench around, file names aren't links.
     expect(container.querySelectorAll('[role="link"]').length).toBe(0);
   });

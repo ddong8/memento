@@ -6,6 +6,9 @@
 // 5. Zero invalid non-0.25-step Tailwind decimal spacing classes and dead @tailwindcss/typography classes.
 // 6. Zero native window.confirm / alert / prompt calls in UI code (use ConfirmDialog).
 // 7. Zero decorative CSS gradients (allowlist covers only functional readability scrims, fold masks & progress fills).
+// 8. Single vector icon system (zero react-icons/fi imports; use internal <Icon>).
+// 9. Zero native <select> elements (use CustomSelect for consistent desktop/mobile styling).
+// 10. Zero redundant native DOM title= hover tooltips (use aria-label for icon buttons; iframe title allowed for a11y).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -118,6 +121,53 @@ describe("UI polish guard", () => {
         const t = line.trim();
         if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
         if (gradRe.test(line)) hits.push(`${rel}:${i + 1}: ${t.slice(0, 90)}`);
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("uses the single internal Icon system instead of react-icons/fi", () => {
+    const hits: string[] = [];
+    for (const f of files(SRC)) {
+      const rel = f.slice(SRC.length + 1);
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        if (/react-icons\/fi/.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim()}`);
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("uses CustomSelect instead of native <select> elements", () => {
+    const hits: string[] = [];
+    for (const f of files(SRC)) {
+      const rel = f.slice(SRC.length + 1);
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        const t = line.trim();
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
+        if (/<select[\s>]/.test(line)) hits.push(`${rel}:${i + 1}: ${t.slice(0, 90)}`);
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("avoids redundant native DOM title= hover tooltips on UI elements", () => {
+    const hits: string[] = [];
+    const allowFiles = new Set(["lib/rehype-katex-local.ts"]);
+    for (const f of files(SRC)) {
+      const rel = f.slice(SRC.length + 1);
+      if (allowFiles.has(rel)) continue;
+      const lines = readFileSync(f, "utf8").split("\n");
+      lines.forEach((line, i) => {
+        const t = line.trim();
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
+        if (!/\btitle=/.test(line)) return;
+        // Identify the opening JSX tag this attribute belongs to
+        const ctx = lines.slice(Math.max(0, i - 14), i + 1).join("\n");
+        const matches = [...ctx.matchAll(/<([A-Za-z][A-Za-z0-9._-]*)\b/g)];
+        const tag = matches.length ? matches[matches.length - 1][1] : "";
+        if ((/^[a-z]/.test(tag) && tag !== "iframe") || tag === "Btn") {
+          hits.push(`${rel}:${i + 1} <${tag}>: ${t.slice(0, 90)}`);
+        }
       });
     }
     expect(hits, hits.join("\n")).toEqual([]);

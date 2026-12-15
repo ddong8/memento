@@ -73,7 +73,7 @@ function LazyVideoPlayer({ src, title }: { src: string; title?: string }) {
         <div className="my-4 rounded-2xl border border-[var(--aurora-border-strong)] bg-black/90 overflow-hidden">
           <video
             src={resolved.playUrl}
-            title={title}
+            aria-label={title}
             controls
             playsInline
             preload="metadata"

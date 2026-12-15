@@ -417,7 +417,6 @@ const ExecutionCard = memo(function ExecutionCard({
 
           {machineName && (
             <span
-              title={machineName}
               className="hidden sm:inline-flex"
               style={{
                 fontSize: 11.5,
@@ -458,7 +457,6 @@ const ExecutionCard = memo(function ExecutionCard({
           {/* Agents: the working folder sits in the header (full path on hover) instead of its own row */}
           {isAgent && cwd && (
             <span
-              title={cwd}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -768,7 +766,6 @@ const ExecutionCard = memo(function ExecutionCard({
                     alignItems: "center",
                     gap: 4,
                   }}
-                  title={cwd}
                 >
                   <Icon name="folder" size={11.5} style={{ color: "var(--aurora-accent)", flexShrink: 0 }} />
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{formatShortPath(cwd)}</span>
@@ -1146,7 +1143,7 @@ const ExecutionCard = memo(function ExecutionCard({
                   cursor: "pointer",
                   transition: "opacity 0.15s ease",
                 }}
-                title="自动将此报错交给执事分析并尝试自动修复"
+                aria-label="自动将此报错交给执事分析并尝试自动修复"
               >
                 <Icon name="sparkles" size={12} />
                 <span>请求执事分析并修复</span>

@@ -405,7 +405,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
               type="button"
               disabled={disabled || submitting || !customText.trim()}
               onClick={() => sendAnswer(customText)}
-              title={isZh ? "发送回答" : "Send answer"}
+              aria-label={isZh ? "发送回答" : "Send answer"}
               style={{
                 display: "flex",
                 alignItems: "center",

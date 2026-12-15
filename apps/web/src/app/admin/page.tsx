@@ -9,6 +9,7 @@ import { ToolGlyph, PlatformGlyph } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
 import { TokenDisplay } from "@/components/TokenDisplay";
 import { confirmDialog } from "@/components/ui/ConfirmDialog";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Shared types
@@ -230,21 +231,20 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               {/* Role dropdown — disabled for self and for owner role (unless isOwner) */}
               {u.status !== "pending" && (
-                <select
+                <CustomSelect
                   value={u.role}
                   disabled={u.id === selfId}
-                  onChange={(e) => update(u, { role: e.target.value })}
-                  style={{
-                    fontSize: 11, padding: "4px 8px", borderRadius: 8,
-                    border: "1px solid var(--aurora-border)",
-                    background: "var(--aurora-chip)", color: "var(--aurora-fg2)",
-                    cursor: u.id === selfId ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {/* Always include current role for correct display */}
-                  {!roles.includes(u.role) && <option value={u.role}>{u.role}</option>}
-                  {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-                </select>
+                  onChange={(v) => update(u, { role: v })}
+                  options={[
+                    ...(!roles.includes(u.role) ? [{ value: u.role, label: u.role }] : []),
+                    ...roles.map((r) => ({ value: r, label: r })),
+                  ]}
+                  variant="field"
+                  size="xs"
+                  maxWidthClass="w-[96px]"
+                  ariaLabel="选择用户角色"
+                  menuTitle="选择用户角色"
+                />
               )}
 
               {/* Status chip — click to toggle active/disabled (only if not self) */}
@@ -254,7 +254,7 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
                 <button
                   disabled={u.id === selfId}
                   onClick={() => update(u, { status: u.status === "active" ? "disabled" : "active" })}
-                  title={u.status === "active" ? "Disable" : "Re-enable"}
+                  aria-label={u.status === "active" ? "Disable" : "Re-enable"}
                   style={{
                     fontSize: 10, padding: "2px 8px", borderRadius: 9999, border: 0,
                     cursor: u.id === selfId ? "not-allowed" : "pointer",
@@ -475,12 +475,19 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
                    style={fieldInputStyle(100)} />
           </Field>
           <Field label={t.admin.inviteRoleOnAccept}>
-            <select value={form.role_on_accept}
-                    onChange={(e) => setForm({ ...form, role_on_accept: e.target.value })}
-                    style={fieldInputStyle(100)}>
-              <option value="viewer">viewer</option>
-              <option value="admin">admin</option>
-            </select>
+            <CustomSelect
+              value={form.role_on_accept}
+              onChange={(v) => setForm({ ...form, role_on_accept: v })}
+              options={[
+                { value: "viewer", label: "viewer" },
+                { value: "admin", label: "admin" },
+              ]}
+              variant="field"
+              size="sm"
+              maxWidthClass="w-[108px]"
+              ariaLabel={t.admin.inviteRoleOnAccept}
+              menuTitle={t.admin.inviteRoleOnAccept}
+            />
           </Field>
           <Field label={t.admin.inviteNote} grow>
             <input type="text" value={form.note}
@@ -604,12 +611,19 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
                    style={fieldInputStyle(140)} />
           </Field>
           <Field label={t.admin.permsPermission}>
-            <select value={form.permission}
-                    onChange={(e) => setForm({ ...form, permission: e.target.value })}
-                    style={fieldInputStyle(100)}>
-              <option value="read">read</option>
-              <option value="write">write</option>
-            </select>
+            <CustomSelect
+              value={form.permission}
+              onChange={(v) => setForm({ ...form, permission: v })}
+              options={[
+                { value: "read", label: "read" },
+                { value: "write", label: "write" },
+              ]}
+              variant="field"
+              size="sm"
+              maxWidthClass="w-[108px]"
+              ariaLabel={t.admin.permsPermission}
+              menuTitle={t.admin.permsPermission}
+            />
           </Field>
           <Btn icon="plus" onClick={grant}>{t.admin.permsGrant}</Btn>
         </div>
@@ -715,16 +729,14 @@ function AuditTab({ headers }: { headers: Headers }) {
               fontSize: 12,
             }}
           >
-            <span style={{ color: "var(--aurora-fg4)" }} title={row.created_at}>
+            <span style={{ color: "var(--aurora-fg4)" }}>
               {new Date(row.created_at).toLocaleString(dateFmt)}
             </span>
-            <span style={{ color: "var(--aurora-fg2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  title={row.user_id || ""}>
+            <span style={{ color: "var(--aurora-fg2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {(row.metadata?.actor_email as string) || (row.user_id ? row.user_id.slice(0, 8) + "…" : "—")}
             </span>
-            <span title={row.action}><Chip>{AUDIT_ACTION_LABELS[row.action] || row.action}</Chip></span>
-            <span style={{ color: "var(--aurora-fg3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  title={auditSummary(row.metadata)}>
+            <span><Chip>{AUDIT_ACTION_LABELS[row.action] || row.action}</Chip></span>
+            <span style={{ color: "var(--aurora-fg3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {auditSummary(row.metadata) || (row.document_id ? `文档 ${row.document_id.slice(0, 8)}…` : "—")}
             </span>
             <span style={{ color: "var(--aurora-fg4)", fontFamily: "var(--font-mono)" }}>{row.ip_address || "—"}</span>

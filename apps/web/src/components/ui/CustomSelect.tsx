@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 
@@ -20,11 +20,17 @@ interface CustomSelectProps {
   options: CustomSelectOption[];
   placeholder?: string;
   ariaLabel?: string;
+  id?: string;
   disabled?: boolean;
   className?: string;
+  style?: CSSProperties;
   menuTitle?: string;
   searchable?: boolean;
   maxWidthClass?: string;
+  /** "inline": 透明嵌入工具栏；"field": 标准表单下拉框样式 */
+  variant?: "inline" | "field";
+  /** 仅在 variant="field" 时生效 */
+  size?: "xs" | "sm" | "md";
 }
 
 const DOT_COLORS: Record<NonNullable<CustomSelectOption["dot"]>, string> = {
@@ -40,12 +46,23 @@ export function CustomSelect({
   options,
   placeholder = "请选择",
   ariaLabel,
+  id,
   disabled = false,
   className = "",
+  style,
   menuTitle,
   searchable = false,
-  maxWidthClass = "max-w-[180px]",
+  maxWidthClass,
+  variant = "inline",
+  size = "sm",
 }: CustomSelectProps) {
+  const effectiveMaxWidth = maxWidthClass ?? (variant === "field" ? "w-full max-w-none" : "max-w-[180px]");
+  const fieldSizeClass =
+    size === "xs"
+      ? "px-2.5 py-1 text-[12px] rounded-lg"
+      : size === "md"
+      ? "px-3 py-2 text-[13.5px] rounded-xl"
+      : "px-3 py-1.5 text-[12.5px] rounded-lg";
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [isMobile, setIsMobile] = useState(false);
@@ -222,14 +239,26 @@ export function CustomSelect({
     <>
       <button
         ref={triggerRef}
+        id={id}
         type="button"
         disabled={disabled}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={toggleOpen}
-        className={`inline-flex items-center gap-1.5 bg-transparent text-left outline-none min-w-0 disabled:opacity-50 ${maxWidthClass} ${className}`}
-        style={{ color: "var(--aurora-fg1)" }}
+        className={`inline-flex items-center justify-between gap-1.5 text-left outline-none min-w-0 transition-colors disabled:opacity-50 ${
+          variant === "field" ? `border ${fieldSizeClass}` : "bg-transparent"
+        } ${effectiveMaxWidth} ${className}`}
+        style={
+          variant === "field"
+            ? {
+                background: "var(--aurora-surface-mute)",
+                borderColor: open ? "var(--aurora-accent)" : "var(--aurora-border)",
+                color: selected ? "var(--aurora-fg1)" : "var(--aurora-fg4)",
+                ...style,
+              }
+            : { color: "var(--aurora-fg1)", ...style }
+        }
       >
         {selected?.dot && (
           <span

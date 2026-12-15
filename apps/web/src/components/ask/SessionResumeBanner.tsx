@@ -129,7 +129,7 @@ export function SessionResumeBanner({
               borderRadius: 6,
               fontWeight: 600,
             }}
-            title={showContext ? (isZh ? "收起历史上下文" : "Collapse context") : (isZh ? "展开历史上下文" : "Expand context")}
+            aria-label={showContext ? (isZh ? "收起历史上下文" : "Collapse context") : (isZh ? "展开历史上下文" : "Expand context")}
           >
             <Icon name={showContext ? "chevron_up" : "chevron_down"} size={12} />
             <span>{showContext ? (isZh ? "收起上下文" : "Hide Context") : (isZh ? "预览上下文" : "Preview Context")}</span>
@@ -151,7 +151,7 @@ export function SessionResumeBanner({
                 borderRadius: 6,
                 flexShrink: 0,
               }}
-              title={isZh ? "退出续接，开启新会话" : "Cancel resume, start new"}
+              aria-label={isZh ? "退出续接，开启新会话" : "Cancel resume, start new"}
             >
               <Icon name="close" size={12} />
               <span>{isZh ? "退出" : "Exit"}</span>

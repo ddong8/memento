@@ -3,17 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import React, { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import {
-  FiCheck,
-  FiCopy,
-  FiEdit3,
-  FiEye,
-  FiFileText,
-  FiFilm,
-  FiRefreshCw,
-  FiShare2,
-  FiSmartphone,
-} from "react-icons/fi";
+import { Icon } from "@/components/aurora/Icon";
 import { authFetch, getApiBase, isOwnUrl } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { deviceRelayUrl, fileDevice, onThisDevice } from "@/lib/file-devices";
@@ -454,7 +444,7 @@ export function MarkdownDocViewer({
                   : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
               }`}
             >
-              <FiEye className="w-3.5 h-3.5" />
+              <Icon name="eye" size={14} />
               <span>排版</span>
             </button>
             <button
@@ -466,7 +456,7 @@ export function MarkdownDocViewer({
                   : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
               }`}
             >
-              <FiSmartphone className="w-3.5 h-3.5" />
+              <Icon name="smartphone" size={14} />
               <span>真机</span>
             </button>
             <button
@@ -478,10 +468,10 @@ export function MarkdownDocViewer({
                   : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
               }`}
             >
-              <FiEdit3 className="w-3.5 h-3.5" />
+              <Icon name="edit" size={14} />
               <span>润色</span>
               {isModified && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="文本已调整" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
               )}
             </button>
           </div>
@@ -494,19 +484,19 @@ export function MarkdownDocViewer({
                 setReloadTick((t) => t + 1);
                 showInAppToast("已刷新", "已从磁盘重新加载最新文件");
               }}
-              title="重新读取磁盘文件"
+              aria-label="重新读取磁盘文件"
               className="p-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
             >
-              <FiRefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-[var(--aurora-accent)]" : ""}`} />
+              <Icon name="refresh" size={14} className={loading ? "animate-spin text-[var(--aurora-accent)]" : undefined} />
             </button>
 
             <button
               type="button"
               onClick={handleCopyContent}
-              title="复制 Markdown 全文源码"
+              aria-label="复制 Markdown 全文源码"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer text-[11.5px] font-medium whitespace-nowrap"
             >
-              {copied ? <FiCheck className="w-3.5 h-3.5 text-emerald-500" /> : <FiFileText className="w-3.5 h-3.5" />}
+              {copied ? <Icon name="check" size={14} className="text-emerald-500" /> : <Icon name="file_text" size={14} />}
               <span>{copied ? "已复制" : "源码"}</span>
             </button>
 
@@ -516,10 +506,10 @@ export function MarkdownDocViewer({
                   type="button"
                   onClick={handleCopyRichText}
                   disabled={copyingRich}
-                  title="复制微信富文本"
+                  aria-label="复制微信富文本"
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-600/30 bg-emerald-600/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600/15 transition-colors cursor-pointer text-[11.5px] font-medium disabled:opacity-50 whitespace-nowrap"
                 >
-                  <FiCopy className={`w-3.5 h-3.5 ${copyingRich ? "animate-spin" : ""}`} />
+                  <Icon name="copy" size={14} className={copyingRich ? "animate-spin" : undefined} />
                   <span>{copyingRich ? "编译中" : "富文本"}</span>
                 </button>
 
@@ -528,7 +518,7 @@ export function MarkdownDocViewer({
                   onClick={() => setShowWechatModal(true)}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11.5px] shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <FiShare2 className="w-3.5 h-3.5" />
+                  <Icon name="share" size={14} />
                   <span>分发</span>
                 </button>
               </>
@@ -540,7 +530,7 @@ export function MarkdownDocViewer({
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] hover:bg-[var(--aurora-accent)]/18 font-semibold text-[11.5px] transition-colors whitespace-nowrap"
                 style={{ textDecoration: "none" }}
               >
-                <FiFilm className="w-3.5 h-3.5" />
+                <Icon name="film" size={14} />
                 <span>演播台</span>
               </Link>
             )}
@@ -561,7 +551,6 @@ export function MarkdownDocViewer({
                     onClick={() => setThemeId(th.id)}
                     aria-label={th.name}
                     aria-pressed={selected}
-                    title={`${th.name} (${th.desc})`}
                     className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer border ${
                       selected
                         ? "border-[var(--aurora-accent)] bg-[var(--aurora-surface-solid)]"
@@ -586,7 +575,7 @@ export function MarkdownDocViewer({
               <button
                 type="button"
                 onClick={handleReset}
-                title="放弃修改"
+                aria-label="放弃修改"
                 className="text-amber-500 hover:text-red-500 hover:underline cursor-pointer"
               >
                 已修改 · 重置

@@ -131,7 +131,6 @@ export function AskConfigSummaryBar({
               flexShrink: 0,
               cursor: "pointer",
             }}
-            title={isAgentMode ? (isZh ? "点击查看 AI 订阅与额度详情" : "Click to view AI quota details") : (isZh ? "点击展开配置或切换智能体" : "Click to expand configuration")}
           >
             {currentMode.brandId ? (
               <BrandMark id={currentMode.brandId} size={12} colored />
@@ -162,7 +161,6 @@ export function AskConfigSummaryBar({
       {/* Target Device Badge: phones keep just the online dot (the name truncated to "haix…" said nothing);
           an offline device still shows its name in red */}
       <span
-        title={currentDev?.name || selectedDevice}
         className={
           !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only"
             ? "min-w-[54px] shrink max-w-[104px] sm:max-w-[220px] sm:shrink-0"
@@ -266,7 +264,6 @@ export function AskConfigSummaryBar({
               overflow: "hidden",
               textOverflow: "ellipsis",
             }}
-            title={cwd}
           >
             <Icon name="folder" size={11} style={{ color: "var(--aurora-accent)", flexShrink: 0 }} />
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{safeFolder}</span>
@@ -300,7 +297,6 @@ export function AskConfigSummaryBar({
       {/* Asks before acting: worth seeing at a glance, phones too */}
       {supportsPermissionModes(executionMode) && permissionMode !== "full" && (
         <span
-          title={permissionModeLabel(permissionMode, isZh)}
           style={{
             display: "inline-flex",
             alignItems: "center",

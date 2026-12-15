@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { api, AgentPlan, DeviceSummary } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar, Skeleton } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { OPEN_PLAN, PLAN_STATUS, planProgress } from "@/lib/plans/display";
 
 // Collaborative tasks: a big task split into sub-tasks that several agents on several devices do at once.
@@ -95,15 +96,26 @@ export default function PlansPage() {
         />
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_200px] gap-2" style={{ marginTop: 10 }}>
           <input type="text" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="代码目录（可选），如 /Users/me/dev/memento" style={fieldStyle} />
-          <select value={source} onChange={(e) => setSource(e.target.value)} style={fieldStyle} disabled={!cwd.trim()}>
-            <option value="">代码所在设备</option>
-            {devices.map((d) => (
-              <option key={d.id} value={d.device_id}>
-                {d.name}
-                {d.online === false ? "（离线）" : ""}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            value={source}
+            onChange={setSource}
+            disabled={!cwd.trim()}
+            options={[
+              { value: "", label: "代码所在设备" },
+              ...devices.map((d) => ({
+                value: d.device_id,
+                label: `${d.name}${d.online === false ? "（离线）" : ""}`,
+                dot: d.online === false ? ("offline" as const) : d.online === true ? ("online" as const) : undefined,
+              })),
+            ]}
+            variant="field"
+            size="sm"
+            searchable={devices.length > 8}
+            maxWidthClass="w-full"
+            style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+            ariaLabel="选择代码所在设备"
+            menuTitle="选择代码所在设备"
+          />
         </div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--aurora-fg3)", cursor: "pointer" }}>

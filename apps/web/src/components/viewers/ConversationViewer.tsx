@@ -568,7 +568,7 @@ export const ChatBubble = memo(function ChatBubble({
             <button
               type="button"
               onClick={(e) => handleCopy(content || displayInput || "", e)}
-              title={copied ? (locale.startsWith("zh") ? "已复制" : "Copied") : (locale.startsWith("zh") ? "复制内容" : "Copy content")}
+              aria-label={copied ? (locale.startsWith("zh") ? "已复制" : "Copied") : (locale.startsWith("zh") ? "复制内容" : "Copy content")}
               style={{
                 marginLeft: "auto",
                 background: "transparent",

@@ -5235,7 +5235,7 @@ function AskPageContent() {
                       flexShrink: 0,
                       transition: "all 0.15s ease",
                     }}
-                    title={isZh ? "收起配置面板，释放聊天区域" : "Collapse configuration panel"}
+                    aria-label={isZh ? "收起配置面板，释放聊天区域" : "Collapse configuration panel"}
                   >
                     <Icon name="chevron_up" size={12} />
                     <span>{isZh ? "收起" : "Collapse"}</span>

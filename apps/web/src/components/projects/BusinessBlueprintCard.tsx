@@ -4,6 +4,7 @@ import { useState } from "react";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, SectionLabel } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 
 export interface BusinessCheck {
@@ -92,19 +93,18 @@ export function BusinessBlueprintCard({
           <SectionLabel style={{ margin: 0 }}>{isZh ? "业务蓝图 (BUSINESS_BLUEPRINT.md)" : "Business Blueprint (BUSINESS_BLUEPRINT.md)"}</SectionLabel>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <select
+          <CustomSelect
             value={agent}
-            onChange={(e) => setAgent(e.target.value)}
-            aria-label={isZh ? "用哪个智能体写" : "Agent"}
-            style={{ fontSize: 12, padding: "4px 6px", borderRadius: 8, border: "1px solid var(--aurora-border)", background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}
-          >
-            {AGENTS.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
-          <Btn size="sm" icon="sparkles" onClick={generate} disabled={sending} title={isZh ? "派智能体到这个仓库所在的设备，按你的项目规则写或更新业务蓝图，并核对全部通过" : "Send an agent to write or update it"}>
+            onChange={setAgent}
+            options={AGENTS.map((a) => ({ value: a.id, label: a.label }))}
+            variant="field"
+            size="xs"
+            maxWidthClass="w-auto min-w-[120px]"
+            style={{ background: "var(--aurora-surface-solid)" }}
+            ariaLabel={isZh ? "用哪个智能体写" : "Agent"}
+            menuTitle={isZh ? "选择执行智能体" : "Select agent"}
+          />
+          <Btn size="sm" icon="sparkles" onClick={generate} disabled={sending} aria-label={isZh ? "派智能体到这个仓库所在的设备，按你的项目规则写或更新业务蓝图，并核对全部通过" : "Send an agent to write or update it"}>
             {sending ? (isZh ? "派发中…" : "Sending…") : blueprint ? (isZh ? "派智能体更新" : "Update with an agent") : isZh ? "派智能体生成" : "Generate with an agent"}
           </Btn>
           {blueprint && (

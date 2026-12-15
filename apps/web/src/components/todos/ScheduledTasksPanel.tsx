@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { Glass } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { api, authFetch, getApiBase, type DeviceSummary } from "@/lib/api-client";
 import { showInAppToast } from "@/lib/native-notify";
 
@@ -134,31 +135,61 @@ export default function ScheduledTasksPanel() {
             <input className={input} placeholder="名称，如「每日依赖检查」" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
             <textarea className={input} rows={3} placeholder="要做的事，如「检查依赖有没有安全更新，有就列出来」" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <select className={input} value={form.device} onChange={(e) => setForm({ ...form, device: e.target.value })}>
-                <option value="">选择设备</option>
-                {devices.map((d) => (
-                  <option key={d.id} value={d.name}>{d.name.replace(/\.local\b/, "")}</option>
-                ))}
-              </select>
-              <select className={input} value={form.agent} onChange={(e) => setForm({ ...form, agent: e.target.value })}>
-                {AGENTS.map(([id, label]) => (
-                  <option key={id} value={id}>{label}</option>
-                ))}
-              </select>
+              <CustomSelect
+                value={form.device}
+                onChange={(v) => setForm({ ...form, device: v })}
+                options={[
+                  { value: "", label: "选择设备" },
+                  ...devices.map((d) => ({ value: d.name, label: d.name.replace(/\.local\b/, "") })),
+                ]}
+                variant="field"
+                size="md"
+                searchable={devices.length > 8}
+                className="text-[13px]"
+                ariaLabel="选择执行设备"
+                menuTitle="选择执行设备"
+              />
+              <CustomSelect
+                value={form.agent}
+                onChange={(v) => setForm({ ...form, agent: v })}
+                options={AGENTS.map(([id, label]) => ({ value: id, label }))}
+                variant="field"
+                size="md"
+                searchable
+                className="text-[13px]"
+                ariaLabel="选择智能体"
+                menuTitle="选择智能体"
+              />
               <input className={input} placeholder="项目目录（可选）" value={form.cwd} onChange={(e) => setForm({ ...form, cwd: e.target.value })} />
             </div>
             <div className="flex items-center gap-2 flex-wrap">
-              <select className={`${input} !w-auto`} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as "hourly" | "daily" | "weekly" })}>
-                <option value="hourly">每小时</option>
-                <option value="daily">每天</option>
-                <option value="weekly">每周</option>
-              </select>
+              <CustomSelect
+                value={form.kind}
+                onChange={(v) => setForm({ ...form, kind: v as "hourly" | "daily" | "weekly" })}
+                options={[
+                  { value: "hourly", label: "每小时" },
+                  { value: "daily", label: "每天" },
+                  { value: "weekly", label: "每周" },
+                ]}
+                variant="field"
+                size="md"
+                maxWidthClass="w-auto min-w-[96px]"
+                className="text-[13px]"
+                ariaLabel="选择执行频率"
+                menuTitle="选择执行频率"
+              />
               {form.kind === "weekly" && (
-                <select className={`${input} !w-auto`} value={form.weekday} onChange={(e) => setForm({ ...form, weekday: Number(e.target.value) })}>
-                  {WEEKDAYS.map((w, i) => (
-                    <option key={w} value={i}>{w}</option>
-                  ))}
-                </select>
+                <CustomSelect
+                  value={String(form.weekday)}
+                  onChange={(v) => setForm({ ...form, weekday: Number(v) })}
+                  options={WEEKDAYS.map((w, i) => ({ value: String(i), label: w }))}
+                  variant="field"
+                  size="md"
+                  maxWidthClass="w-auto min-w-[84px]"
+                  className="text-[13px]"
+                  ariaLabel="选择星期"
+                  menuTitle="选择星期"
+                />
               )}
               <input type="time" className={`${input} !w-auto`} value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} />
               <button type="button" onClick={() => void save()} className="ml-auto px-4 py-2 rounded-xl text-[13px] font-semibold text-white bg-[var(--aurora-primary-grad)] cursor-pointer">

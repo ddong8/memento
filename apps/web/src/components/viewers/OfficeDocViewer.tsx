@@ -3,19 +3,6 @@
 import dynamic from "next/dynamic";
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  FiCheck,
-  FiChevronLeft,
-  FiChevronRight,
-  FiCopy,
-  FiDownload,
-  FiExternalLink,
-  FiFolder,
-  FiMaximize2,
-  FiMinimize2,
-  FiRotateCw,
-  FiSearch,
-} from "react-icons/fi";
 import { Icon } from "@/components/aurora/Icon";
 import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
 import { authFetch, isOwnUrl } from "@/lib/api-client";
@@ -316,7 +303,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             className="p-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
             aria-label="上一页"
           >
-            <FiChevronLeft className="w-3.5 h-3.5" />
+            <Icon name="chevron_left" size={14} />
           </button>
           <span className="px-1.5 font-mono text-[var(--aurora-fg1)] font-medium">
             {currentPage} / {totalPages}
@@ -331,7 +318,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             className="p-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
             aria-label="下一页"
           >
-            <FiChevronRight className="w-3.5 h-3.5" />
+            <Icon name="chevron_right" size={14} />
           </button>
           <button
             type="button"
@@ -369,7 +356,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               }}
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 active:bg-white/35 text-white text-xs font-semibold transition-all shrink-0 cursor-pointer"
             >
-              <FiMinimize2 className="w-4 h-4" />
+              <Icon name="minimize" size={16} />
               <span>退出全屏</span>
             </button>
             <span className="text-xs font-semibold truncate max-w-[180px] sm:max-w-md">
@@ -418,7 +405,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                   : "bg-white/15 hover:bg-white/25 text-white"
               }`}
             >
-              <FiRotateCw className={`w-3.5 h-3.5 transition-transform duration-300 ${isDocLandscape ? "rotate-90" : ""}`} />
+              <Icon name="rotate" size={14} className={`transition-transform duration-300 ${isDocLandscape ? "rotate-90" : ""}`} />
               <span className="hidden xs:inline">{isDocLandscape ? "竖屏" : "横屏放映"}</span>
             </button>
 
@@ -427,7 +414,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               download={displayTitle}
               className="px-2.5 py-1.5 rounded-lg bg-[var(--aurora-accent)] text-white text-xs font-semibold flex items-center gap-1 hover:opacity-90 transition-opacity cursor-pointer"
             >
-              <FiDownload className="w-3.5 h-3.5" />
+              <Icon name="download" size={14} />
               <span className="hidden sm:inline">下载</span>
             </a>
           </div>
@@ -445,7 +432,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           ) : ["csv", "tsv"].includes(ext) && parsedTable ? (
             <div className="w-full h-full overflow-hidden bg-[var(--aurora-surface-solid)] p-3 text-xs flex flex-col">
               <div className="relative mb-2 shrink-0">
-                <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--aurora-fg3)]" />
+                <Icon name="search" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--aurora-fg3)]" />
                 <input
                   type="text"
                   value={search}
@@ -510,7 +497,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               onClick={handleOpenNative}
               className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium cursor-pointer"
             >
-              <FiExternalLink className="w-3 h-3" />
+              <Icon name="external_link" size={12} />
               <span>系统应用打开</span>
             </button>
           )}
@@ -541,7 +528,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               aria-label="全屏沉浸阅读"
               className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer"
             >
-              <FiMaximize2 className="w-3 h-3" />
+              <Icon name="maximize" size={12} />
               <span>全屏</span>
             </button>
             <button
@@ -554,7 +541,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               aria-label="横屏满屏阅读"
               className="px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
             >
-              <FiRotateCw className="w-3 h-3" />
+              <Icon name="rotate" size={12} />
               <span>横屏</span>
             </button>
             {resolved.localPath && (
@@ -563,7 +550,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 onClick={handleOpenNative}
                 className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium"
               >
-                <FiExternalLink className="w-3 h-3" />
+                <Icon name="external_link" size={12} />
                 <span className="hidden sm:inline">系统预览打开</span>
               </button>
             )}
@@ -572,7 +559,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               download={displayTitle}
               className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)] text-white text-[11px] font-medium flex items-center gap-1 hover:opacity-90 transition-opacity"
             >
-              <FiDownload className="w-3 h-3" />
+              <Icon name="download" size={12} />
               <span>下载</span>
             </a>
           </div>
@@ -586,7 +573,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
         ) : (
           <div className="w-full h-[280px] rounded-xl border border-[var(--aurora-border)] bg-black/60 flex flex-col items-center justify-center text-white gap-2 text-xs">
             <span className="p-2.5 rounded-full bg-white/10 text-rose-400 animate-pulse">
-              <FiMaximize2 className="w-5 h-5" />
+              <Icon name="maximize" size={20} />
             </span>
             <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏放映视窗中查看</span>
             <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
@@ -629,7 +616,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               aria-label="全屏数据看板"
               className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer"
             >
-              <FiMaximize2 className="w-3 h-3" />
+              <Icon name="maximize" size={12} />
               <span>全屏</span>
             </button>
             <button
@@ -642,7 +629,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               aria-label="横屏满屏查看"
               className="px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
             >
-              <FiRotateCw className="w-3 h-3" />
+              <Icon name="rotate" size={12} />
               <span>横屏</span>
             </button>
             {resolved.localPath && (
@@ -651,7 +638,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 onClick={handleOpenNative}
                 className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium"
               >
-                <FiExternalLink className="w-3 h-3" />
+                <Icon name="external_link" size={12} />
                 <span className="hidden sm:inline">用 Excel 打开</span>
               </button>
             )}
@@ -660,7 +647,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               download={displayTitle}
               className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)] text-white text-[11px] font-medium flex items-center gap-1 hover:opacity-90 transition-opacity"
             >
-              <FiDownload className="w-3 h-3" />
+              <Icon name="download" size={12} />
               <span>导出</span>
             </a>
           </div>
@@ -670,7 +657,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           <>
             {/* Search Filter */}
             <div className="relative">
-              <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--aurora-fg3)]" />
+              <Icon name="search" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--aurora-fg3)]" />
               <input
                 type="text"
                 value={search}
@@ -721,7 +708,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
         ) : (
           <div className="w-full h-[280px] rounded-xl border border-[var(--aurora-border)] bg-black/60 flex flex-col items-center justify-center text-white gap-2 text-xs">
             <span className="p-2.5 rounded-full bg-white/10 text-emerald-400 animate-pulse">
-              <FiMaximize2 className="w-5 h-5" />
+              <Icon name="maximize" size={20} />
             </span>
             <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏数据看板中查看</span>
             <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与算力</span>
@@ -764,7 +751,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer"
               style={{ border: "none", background: "transparent" }}
             >
-              <FiCopy className="w-3 h-3" />
+              <Icon name="copy" size={12} />
               <span>复制内容</span>
             </button>
           )}
@@ -911,7 +898,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               aria-label="全屏沉浸放映"
               className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold transition-all cursor-pointer"
             >
-              <FiMaximize2 className="w-3.5 h-3.5" />
+              <Icon name="maximize" size={14} />
               <span>全屏放映</span>
             </button>
             <button
@@ -924,7 +911,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               aria-label="横屏满屏放映"
               className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium transition-all cursor-pointer"
             >
-              <FiRotateCw className="w-3.5 h-3.5" />
+              <Icon name="rotate" size={14} />
               <span>横屏</span>
             </button>
           </div>
@@ -941,7 +928,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           ) : (
             <div className="w-full h-[280px] flex flex-col items-center justify-center bg-black/60 text-white gap-2 text-xs">
               <span className="p-2.5 rounded-full bg-white/10 text-[var(--aurora-accent)] animate-pulse">
-                <FiMaximize2 className="w-5 h-5" />
+                <Icon name="maximize" size={20} />
               </span>
               <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏沉浸放映视窗中呈现</span>
               <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
@@ -968,7 +955,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 }}
                 className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-semibold cursor-pointer"
               >
-                <FiMaximize2 className="w-3.5 h-3.5" />
+                <Icon name="maximize" size={14} />
                 <span>全屏沉浸放映</span>
               </button>
               <button
@@ -980,7 +967,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 }}
                 className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium cursor-pointer"
               >
-                <FiRotateCw className="w-3.5 h-3.5" />
+                <Icon name="rotate" size={14} />
                 <span>横屏</span>
               </button>
             </div>
@@ -1001,7 +988,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           ) : (
             <div className="w-full h-[280px] flex flex-col items-center justify-center bg-black/60 text-white gap-2 text-xs">
               <span className="p-2.5 rounded-full bg-white/10 text-[var(--aurora-accent)] animate-pulse">
-                <FiMaximize2 className="w-5 h-5" />
+                <Icon name="maximize" size={20} />
               </span>
               <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏沉浸放映视窗中呈现</span>
               <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
@@ -1028,7 +1015,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 }}
                 className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-semibold cursor-pointer"
               >
-                <FiMaximize2 className="w-3.5 h-3.5" />
+                <Icon name="maximize" size={14} />
                 <span>全屏放映</span>
               </button>
               <button
@@ -1040,7 +1027,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 }}
                 className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium cursor-pointer"
               >
-                <FiRotateCw className="w-3.5 h-3.5" />
+                <Icon name="rotate" size={14} />
                 <span>横屏</span>
               </button>
             </div>
@@ -1063,7 +1050,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                   onClick={handleCopyPath}
                   className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 text-[11px]"
                 >
-                  {copied ? <FiCheck className="w-3 h-3 text-emerald-400" /> : <FiCopy className="w-3 h-3" />}
+                  {copied ? <Icon name="check" size={12} className="text-emerald-400" /> : <Icon name="copy" size={12} />}
                   <span>{copied ? "已复制" : "复制绝对路径"}</span>
                 </button>
               </div>
@@ -1086,7 +1073,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           onClick={handleOpenNative}
           className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--aurora-accent)] hover:opacity-90 active:scale-[0.98] text-white text-xs font-semibold shadow-md transition-all cursor-pointer"
         >
-          <FiExternalLink className="w-4 h-4" />
+          <Icon name="external_link" size={16} />
           <span>在系统默认应用中打开</span>
         </button>
 
@@ -1096,7 +1083,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             onClick={handleRevealFolder}
             className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] active:scale-[0.98] text-[var(--aurora-fg1)] text-xs font-medium transition-all cursor-pointer"
           >
-            <FiFolder className="w-4 h-4 text-amber-400" />
+            <Icon name="folder" size={16} className="text-amber-400" />
             <span>在访达/资源管理器中显示</span>
           </button>
         )}
@@ -1106,7 +1093,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           download={displayTitle}
           className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] active:scale-[0.98] text-[var(--aurora-fg1)] text-xs font-medium transition-all cursor-pointer col-span-1 sm:col-span-2"
         >
-          <FiDownload className="w-4 h-4" />
+          <Icon name="download" size={16} />
           <span>下载原件并在手机 Office/WPS 打开</span>
         </a>
       </div>

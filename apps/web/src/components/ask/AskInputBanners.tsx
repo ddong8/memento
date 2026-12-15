@@ -126,7 +126,6 @@ export const BackgroundTasksBanner = memo(function BackgroundTasksBanner({
         fontSize: 12.5,
         color: "var(--aurora-fg2)",
       }}
-      title={backgroundTasks.map((b) => b.description || b.id).join("\n")}
     >
       <Icon name="refresh" size={12} className="animate-spin" />
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -363,7 +362,7 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
           <button
             type="button"
             onClick={() => onRemove(img.id)}
-            title={isZh ? "移除图片" : "Remove image"}
+            aria-label={isZh ? "移除图片" : "Remove image"}
             style={{
               position: "absolute",
               top: 2,
@@ -408,7 +407,6 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
               background: isErr ? "rgba(239, 68, 68, 0.08)" : "var(--aurora-surface-solid)",
               boxSizing: "border-box",
             }}
-            title={isErr && file.error ? `${file.name} — ${file.error}` : `${file.name}${sizeText ? ` (${sizeText})` : ""}`}
           >
             {isUp && pct !== null && pct > 0 && (
               <div
@@ -481,7 +479,7 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
               <button
                 type="button"
                 onClick={() => onRetryFile(file.id)}
-                title={isZh ? "重试上传" : "Retry upload"}
+                aria-label={isZh ? "重试上传" : "Retry upload"}
                 style={{
                   padding: "2px 6px",
                   borderRadius: 6,
@@ -501,7 +499,7 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
               <button
                 type="button"
                 onClick={() => onRemoveFile(file.id)}
-                title={isZh ? "移除附件" : "Remove attachment"}
+                aria-label={isZh ? "移除附件" : "Remove attachment"}
                 style={{
                   width: 20,
                   height: 20,
@@ -563,7 +561,6 @@ export const WaitingQuestionBanner = memo(function WaitingQuestionBanner({
         cursor: "pointer",
       }}
       className="animate-pulse"
-      title={isZh ? "点击定位到提问并进行回复" : "Click to view and answer the question"}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
         <span style={{ color: "#D97706", display: "flex", flexShrink: 0 }}>

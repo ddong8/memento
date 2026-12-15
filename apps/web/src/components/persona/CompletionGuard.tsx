@@ -154,7 +154,7 @@ export default function CompletionGuard() {
               <span className="shrink-0" style={{ color: e.followup ? (e.outcome === "verified" ? "#10B981" : "var(--aurora-fg3)") : "#B45309" }}>
                 {e.followup ? OUTCOME_TEXT[e.outcome] ?? e.outcome : "退回"}
               </span>
-              <span className="text-[var(--aurora-fg2)] truncate" title={e.check ? `${e.claim ?? ""}\n验证：${e.check}` : e.claim ?? ""}>
+              <span className="text-[var(--aurora-fg2)] truncate">
                 {e.claim}
                 {e.followup && e.check ? <span className="text-[var(--aurora-fg4)] font-mono"> · {e.check}</span> : null}
               </span>

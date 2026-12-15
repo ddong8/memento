@@ -11,6 +11,7 @@ import { timeAgo } from "@/lib/constants";
 import { Icon, ToolGlyph, PlatformGlyph, TOOL_HUE } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { Glass, Chip, TopBar, SectionLabel, StatCard, Skeleton } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 
 const QUICK_PROMPTS: { icon: Parameters<typeof Icon>[0]["name"]; label: string; prompt: string }[] = [
   { icon: "calendar", label: "总结昨天开发进展", prompt: "总结一下我昨天在各个设备和工具上的开发工作与对话" },
@@ -210,20 +211,25 @@ export default function Dashboard() {
                     }}
                   >
                     <Icon name="devices" size={12} style={{ color: "var(--aurora-fg3)" }} />
-                    <select
+                    <CustomSelect
                       value={askDevice}
-                      onChange={(e) => setAskDevice(e.target.value)}
-                      className="bg-transparent border-0 outline-none text-xs cursor-pointer"
+                      onChange={setAskDevice}
+                      options={[
+                        { value: "auto", label: "自动调度" },
+                        ...devices.map((d) => ({
+                          value: d.device_id,
+                          label: d.name.replace(/ \(\w+\)$/, ""),
+                        })),
+                        { value: "ask_only", label: "仅查资料" },
+                      ]}
+                      variant="inline"
+                      searchable={devices.length > 6}
+                      maxWidthClass="max-w-[140px]"
+                      className="text-xs"
                       style={{ color: "var(--aurora-fg2)" }}
-                    >
-                      <option value="auto">自动调度</option>
-                      {devices.map((d) => (
-                        <option key={d.device_id} value={d.device_id}>
-                          {d.name.replace(/ \(\w+\)$/, "")}
-                        </option>
-                      ))}
-                      <option value="ask_only">仅查资料</option>
-                    </select>
+                      ariaLabel="选择执行设备"
+                      menuTitle="选择执行设备"
+                    />
                   </div>
                 )}
 

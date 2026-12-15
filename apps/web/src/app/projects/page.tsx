@@ -8,6 +8,7 @@ import { onLiveEvent } from "@/lib/live-events";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { Glass, TopBar, SectionLabel, Skeleton } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { timeAgo } from "@/lib/constants";
 
 interface ProjectItem {
@@ -128,32 +129,48 @@ export default function ProjectsPage() {
               <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索项目名或路径" />
             </label>
             <div className="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">
-              <label className="aurora-input w-full sm:w-[160px]" style={{ padding: "8px 12px" }}>
+              <div className="aurora-input w-full sm:w-[160px]" style={{ padding: "8px 12px" }}>
                 <Icon name="devices" size={14} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-                <select value={filterDevice} onChange={(e) => setFilterDevice(e.target.value)}>
-                  <option value="">全部设备</option>
-                  {devices.map((d) => (
-                    <option key={d.device_id} value={d.device_id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="aurora-input w-full sm:w-[150px]" style={{ padding: "8px 12px" }}>
+                <CustomSelect
+                  value={filterDevice}
+                  onChange={setFilterDevice}
+                  options={[
+                    { value: "", label: "全部设备" },
+                    ...devices.map((d) => ({ value: d.device_id, label: d.name })),
+                  ]}
+                  variant="inline"
+                  searchable={devices.length > 8}
+                  maxWidthClass="flex-1 w-full max-w-none"
+                  className="text-[13.5px]"
+                  ariaLabel="按设备筛选"
+                  menuTitle="按设备筛选"
+                />
+              </div>
+              <div className="aurora-input w-full sm:w-[150px]" style={{ padding: "8px 12px" }}>
                 <Icon name="grid" size={14} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-                <select value={filterTool} onChange={(e) => setFilterTool(e.target.value)}>
-                  <option value="">{t.all}</option>
-                  <option value="claude_code">Claude Code</option>
-                  <option value="openclaw">OpenClaw</option>
-                  <option value="codex">Codex</option>
-                  <option value="antigravity">Antigravity</option>
-                  <option value="workbuddy">WorkBuddy</option>
-                  <option value="obsidian">Obsidian</option>
-                  <option value="cursor">Cursor</option>
-                  <option value="vscode">VS Code</option>
-                  <option value="workspace">本地项目</option>
-                </select>
-              </label>
+                <CustomSelect
+                  value={filterTool}
+                  onChange={setFilterTool}
+                  options={[
+                    { value: "", label: t.all },
+                    { value: "claude_code", label: "Claude Code" },
+                    { value: "openclaw", label: "OpenClaw" },
+                    { value: "codex", label: "Codex" },
+                    { value: "antigravity", label: "Antigravity" },
+                    { value: "workbuddy", label: "WorkBuddy" },
+                    { value: "obsidian", label: "Obsidian" },
+                    { value: "cursor", label: "Cursor" },
+                    { value: "vscode", label: "VS Code" },
+                    { value: "workspace", label: "本地项目" },
+                  ]}
+                  variant="inline"
+                  searchable
+                  maxWidthClass="flex-1 w-full max-w-none"
+                  className="text-[13.5px]"
+                  ariaLabel="按工具筛选"
+                  menuTitle="按工具筛选"
+                />
+              </div>
             </div>
           </div>
         }

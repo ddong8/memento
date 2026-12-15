@@ -182,7 +182,7 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
     <div className="flex flex-col min-h-0 h-full" data-testid="terminal-panel">
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-[var(--aurora-border)] text-[11.5px] text-[var(--aurora-fg3)] min-w-0">
         <Icon name="terminal" size={13} style={{ color: "var(--aurora-accent)", flexShrink: 0 }} />
-        <span className="font-mono truncate flex-1 min-w-0" title={cwd}>{cwd || "~"}</span>
+        <span className="font-mono truncate flex-1 min-w-0">{cwd || "~"}</span>
         <span className="shrink-0">
           {status === "connecting" ? (isZh ? "连接中…" : "Connecting…") : status === "ready" ? (isZh ? "已连接" : "Connected") : status === "exited" ? (isZh ? "已退出" : "Exited") : (isZh ? "出错" : "Error")}
         </span>

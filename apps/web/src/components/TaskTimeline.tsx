@@ -231,7 +231,7 @@ export default function TaskTimeline({
     const error = str(ev.error) || null;
     const patch = str(ev.patch_path);
     const fileList = files.length > 0 && (
-      <div title={files.map((f) => `${f.status || "M"} ${f.path}`).join("\n")} style={{ ...mono, fontSize: 11.5, color: "var(--aurora-fg3)", margin: "0 0 2px 21px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+      <div style={{ ...mono, fontSize: 11.5, color: "var(--aurora-fg3)", margin: "0 0 2px 21px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
         {files.slice(0, 6).map((f) => f.path).join(", ")}
         {files.length > 6 && `  ${fmt(tl.wsMoreFiles, { n: files.length - 6 })}`}
       </div>
@@ -401,7 +401,10 @@ export default function TaskTimeline({
             {label}
           </span>
           {files.length > 0 && (
-            <span title={files.map((f) => f.path).join("\n")} style={{ ...mono, flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            <span
+              data-full-path={files.map((f) => f.path).join("\n")}
+              style={{ ...mono, flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+            >
               {files.map((f, n) => {
                 const openable = !!inspector && isLocalFilePath(f.path) && detectMediaType(f.path) !== "unknown";
                 const openFile = () => inspector?.openMediaByUrl(f.path, f.name, null, device);
@@ -644,7 +647,6 @@ export default function TaskTimeline({
               )}
               {detail && (
                 <span
-                  title={detail}
                   style={{
                     ...mono,
                     fontSize: 11.5,
@@ -983,7 +985,7 @@ export default function TaskTimeline({
             <span style={{ flex: 1, fontSize: 12, color: "var(--aurora-fg2)" }}>{fmt(tl.mergeHint, { cmd: merge })}</span>
             <button
               type="button"
-              title={tl.copyMerge}
+              aria-label={tl.copyMerge}
               onClick={() => {
                 navigator.clipboard?.writeText(merge).then(() => {
                   setCopied(true);

@@ -6,6 +6,7 @@ import { useI18n } from "@/lib/i18n";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { Btn, Chip, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import { useMediaInspector, extractMediaFromMarkdown } from "./viewers/MediaInspectorContext";
 import {
@@ -15,7 +16,6 @@ import {
 } from "@/lib/media-share";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "react-icons/si";
-import { FiCheck, FiCopy, FiShare2 } from "react-icons/fi";
 
 interface CreatedShare {
   token: string;
@@ -411,7 +411,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
             <div className="flex items-center gap-2">
               <div className="w-6 h-6 rounded-lg bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] flex items-center justify-center shrink-0">
-                <FiShare2 size={13} />
+                <Icon name="share" size={13} />
               </div>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: "var(--aurora-fg1)" }}>
                 {content ? "分享与多平台分发" : t.share.title}
@@ -433,7 +433,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
             <span className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/20 shrink-0">
               {targetDescription}
             </span>
-            <span className="text-xs text-[var(--aurora-fg2)] truncate font-medium" title={title || targetId}>
+            <span className="text-xs text-[var(--aurora-fg2)] truncate font-medium">
               {title || targetId}
             </span>
           </div>
@@ -485,7 +485,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#07C160]/12 text-[#07C160] border border-[#07C160]/25 shadow-sm shadow-[#07C160]/10">
-                      {shareCaps.useUnifiedSystemShare ? <FiShare2 size={18} /> : <SiWechat size={20} />}
+                      {shareCaps.useUnifiedSystemShare ? <Icon name="share" size={18} /> : <SiWechat size={20} />}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
@@ -509,7 +509,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                         }}
                         className="px-3 py-1.5 rounded-xl bg-[#07C160] hover:bg-[#06ad56] text-white font-semibold text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-60"
                       >
-                        <FiShare2 size={13} />
+                        <Icon name="share" size={13} />
                         <span>{loading ? "生成中..." : "系统分享"}</span>
                       </button>
                     ) : (
@@ -536,7 +536,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                             }}
                             className="px-2.5 py-1.5 rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)] font-medium text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1 active:scale-95 disabled:opacity-60"
                           >
-                            <FiShare2 size={12} />
+                            <Icon name="share" size={12} />
                             <span>系统分享</span>
                           </button>
                         )}
@@ -625,12 +625,12 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                   >
                     {copiedPlatform === "zhihu" ? (
                       <>
-                        <FiCheck className="text-emerald-400" size={13} />
+                        <Icon name="check" className="text-emerald-400" size={13} />
                         <span>已复制</span>
                       </>
                     ) : (
                       <>
-                        <FiCopy size={12} className="opacity-70" />
+                        <Icon name="copy" size={12} className="opacity-70" />
                         <span>复制知乎排版</span>
                       </>
                     )}
@@ -676,12 +676,12 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                   >
                     {copiedPlatform === "weibo" ? (
                       <>
-                        <FiCheck className="text-emerald-400" size={13} />
+                        <Icon name="check" className="text-emerald-400" size={13} />
                         <span>已复制</span>
                       </>
                     ) : (
                       <>
-                        <FiCopy size={12} className="opacity-70" />
+                        <Icon name="copy" size={12} className="opacity-70" />
                         <span>复制微博文案</span>
                       </>
                     )}
@@ -727,12 +727,12 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                   >
                     {copiedPlatform === "redbook" ? (
                       <>
-                        <FiCheck className="text-emerald-400" size={13} />
+                        <Icon name="check" className="text-emerald-400" size={13} />
                         <span>已复制</span>
                       </>
                     ) : (
                       <>
-                        <FiCopy size={12} className="opacity-70" />
+                        <Icon name="copy" size={12} className="opacity-70" />
                         <span>复制小红书笔记</span>
                       </>
                     )}
@@ -762,23 +762,24 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                   <label style={{ fontSize: 12, color: "var(--aurora-fg3)", display: "block", marginBottom: 6 }}>
                     {t.share.recipient}
                   </label>
-                  <select
+                  <CustomSelect
+                    variant="field"
+                    size="sm"
                     value={targetUserId}
-                    onChange={(e) => setTargetUserId(e.target.value)}
-                    style={{
-                      width: "100%", padding: "8px 10px", fontSize: 13,
-                      background: "var(--aurora-surface)",
-                      border: "1px solid var(--aurora-border)",
-                      borderRadius: 8, color: "var(--aurora-fg1)",
-                    }}
-                  >
-                    {recipients.length === 0 && <option value="">{t.share.noRecipients}</option>}
-                    {recipients.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.label} ({u.email}) · {u.role}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setTargetUserId}
+                    placeholder={t.share.noRecipients}
+                    searchable={recipients.length > 8}
+                    ariaLabel={t.share.recipient}
+                    menuTitle={t.share.recipient}
+                    options={
+                      recipients.length === 0
+                        ? [{ value: "", label: t.share.noRecipients }]
+                        : recipients.map((u) => ({
+                            value: u.id,
+                            label: `${u.label} (${u.email}) · ${u.role}`,
+                          }))
+                    }
+                  />
                   <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginTop: 6 }}>
                     {t.share.recipientHint}
                   </div>
@@ -933,7 +934,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                             <td style={{ padding: "6px 10px", fontFamily: "var(--font-mono)", color: "var(--aurora-fg3)" }}>
                               {v.ip || "—"}
                             </td>
-                            <td style={{ padding: "6px 10px", color: "var(--aurora-fg4)", maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={v.user_agent}>
+                            <td style={{ padding: "6px 10px", color: "var(--aurora-fg4)", maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                               {v.user_agent}
                             </td>
                           </tr>

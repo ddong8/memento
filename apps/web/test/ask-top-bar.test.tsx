@@ -53,12 +53,12 @@ describe("AskTopBar button placement", () => {
 
     // Check history button is present with count 12
     const buttons = Array.from(host.querySelectorAll("button"));
-    const historyBtn = buttons.find((b) => b.getAttribute("title")?.includes("历史对话"));
+    const historyBtn = buttons.find((b) => b.getAttribute("aria-label")?.includes("历史对话"));
     expect(historyBtn).toBeDefined();
     expect(historyBtn?.textContent).toContain("12");
 
     // Check new chat button is present
-    const newChatBtn = buttons.find((b) => b.getAttribute("title")?.includes("新建") || b.getAttribute("title")?.includes("New"));
+    const newChatBtn = buttons.find((b) => b.getAttribute("aria-label")?.includes("新建") || b.getAttribute("aria-label")?.includes("New"));
     expect(newChatBtn).toBeDefined();
 
     // Verify historyBtn is placed next to newChatBtn (same parent container)
@@ -71,7 +71,7 @@ describe("AskTopBar button placement", () => {
     expect(onOpenHistory).toHaveBeenCalledTimes(1);
 
     // Open more menu
-    const moreBtn = buttons.find((b) => b.getAttribute("title")?.includes("更多"));
+    const moreBtn = buttons.find((b) => b.getAttribute("aria-label")?.includes("更多"));
     expect(moreBtn).toBeDefined();
     await act(async () => {
       moreBtn?.click();

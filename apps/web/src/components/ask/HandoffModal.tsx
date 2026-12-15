@@ -11,6 +11,7 @@ import {
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { formatApiError, HANDOFF_MODE_OPTIONS, handoffModeLabel, type HandoffModeOption } from "@/lib/ask/git-review";
 import { showInAppToast } from "@/lib/native-notify";
 
@@ -306,56 +307,58 @@ export function HandoffModal({
               <label className="text-[11.5px] font-medium text-[var(--aurora-fg2)]">
                 {isZh ? "目标设备" : "Device"}
               </label>
-              <select
+              <CustomSelect
                 value={targetDevice}
-                onChange={(e) => setTargetDevice(e.target.value)}
-                className="rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 py-1.5 text-[12px] text-[var(--aurora-fg1)] outline-none"
-              >
-                <option value="auto">{isZh ? "沿用当前设备" : "Keep current"}</option>
-                {devices.map((d) => (
-                  <option key={d.device_id} value={d.device_id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setTargetDevice}
+                options={[
+                  { value: "auto", label: isZh ? "沿用当前设备" : "Keep current" },
+                  ...devices.map((d) => ({ value: d.device_id, label: d.name })),
+                ]}
+                variant="field"
+                size="sm"
+                searchable={devices.length > 8}
+                ariaLabel={isZh ? "目标设备" : "Target device"}
+                menuTitle={isZh ? "目标设备" : "Target device"}
+              />
             </div>
 
             <div className="flex flex-col gap-1">
               <label className="text-[11.5px] font-medium text-[var(--aurora-fg2)]">
                 {isZh ? "模型（可选）" : "Model (optional)"}
               </label>
-              <select
+              <CustomSelect
                 value={targetModel}
-                onChange={(e) => setTargetModel(e.target.value)}
+                onChange={setTargetModel}
                 disabled={models.length === 0}
-                className="rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 py-1.5 text-[12px] text-[var(--aurora-fg1)] outline-none disabled:opacity-60"
-              >
-                <option value="">{isZh ? "智能体默认模型" : "Agent default"}</option>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name || m.id}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: isZh ? "智能体默认模型" : "Agent default" },
+                  ...models.map((m) => ({ value: m.id, label: m.name || m.id })),
+                ]}
+                variant="field"
+                size="sm"
+                searchable={models.length > 8}
+                ariaLabel={isZh ? "选择模型" : "Select model"}
+                menuTitle={isZh ? "选择模型" : "Select model"}
+              />
             </div>
 
             <div className="flex flex-col gap-1">
               <label className="text-[11.5px] font-medium text-[var(--aurora-fg2)]">
                 {isZh ? "思考深度（可选）" : "Effort (optional)"}
               </label>
-              <select
+              <CustomSelect
                 value={targetEffort}
-                onChange={(e) => setTargetEffort(e.target.value)}
+                onChange={setTargetEffort}
                 disabled={efforts.length === 0}
-                className="rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 py-1.5 text-[12px] text-[var(--aurora-fg1)] outline-none disabled:opacity-60"
-              >
-                <option value="">{isZh ? "默认" : "Default"}</option>
-                {efforts.map((ef) => (
-                  <option key={ef.id} value={ef.id}>
-                    {ef.name || ef.id}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: isZh ? "默认" : "Default" },
+                  ...efforts.map((ef) => ({ value: ef.id, label: ef.name || ef.id })),
+                ]}
+                variant="field"
+                size="sm"
+                ariaLabel={isZh ? "思考深度" : "Select effort"}
+                menuTitle={isZh ? "思考深度" : "Select effort"}
+              />
             </div>
           </div>
 

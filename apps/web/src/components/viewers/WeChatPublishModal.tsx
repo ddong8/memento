@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiX, FiCheck, FiSend, FiAlertCircle, FiImage, FiExternalLink, FiCopy, FiUpload, FiTrash2, FiCheckCircle } from "react-icons/fi";
+import { Icon } from "@/components/aurora/Icon";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "react-icons/si";
 
 export interface WeChatPluginConfig {
@@ -387,7 +387,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
             aria-label="关闭"
             className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0"
           >
-            <FiX className="w-4 h-4" />
+            <Icon name="close" size={16} />
           </button>
         </div>
 
@@ -535,7 +535,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
           ) : successMediaId ? (
             <div className="py-6 px-4 text-center space-y-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20">
               <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xl shadow-inner">
-                <FiCheck className="w-6 h-6" />
+                <Icon name="check" size={24} />
               </div>
               <h4 className="text-base font-semibold text-emerald-400">已成功推送到微信公众号草稿箱！</h4>
               <p className="text-xs text-[var(--aurora-fg2)] leading-relaxed">
@@ -553,7 +553,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs transition-colors cursor-pointer shadow-sm"
                 >
                   <span>打开微信公众平台草稿箱</span>
-                  <FiExternalLink className="w-3.5 h-3.5" />
+                  <Icon name="external_link" size={14} />
                 </a>
               </div>
             </div>
@@ -561,7 +561,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
             <>
               {error && (
                 <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 flex items-start gap-2">
-                  <FiAlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-400" />
+                  <Icon name="alert_circle" size={16} className="mt-0.5 shrink-0 text-red-400" />
                   <div className="flex-1 break-all text-[11.5px] leading-relaxed">{error}</div>
                 </div>
               )}
@@ -640,7 +640,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                 />
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-[var(--aurora-fg2)] font-medium text-xs">
-                    <FiImage className="w-3.5 h-3.5 text-emerald-400" />
+                    <Icon name="image" size={14} className="text-emerald-400" />
                     <span>公众号封面图设置</span>
                   </div>
                   <button
@@ -662,7 +662,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                       />
                     </div>
                     <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-emerald-500/90 text-white text-[10px] font-medium flex items-center gap-1 shadow-md">
-                      <FiCheckCircle className="w-3 h-3" />
+                      <Icon name="check_circle" size={12} />
                       <span>已同步至微信永久素材库 (2.35:1 官方比例)</span>
                     </div>
                     <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
@@ -672,7 +672,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                         disabled={coverUploading}
                         className="px-2.5 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white text-[11px] font-medium backdrop-blur-md border border-white/20 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
                       >
-                        <FiUpload className="w-3 h-3" />
+                        <Icon name="upload" size={12} />
                         <span>更换</span>
                       </button>
                       <button
@@ -680,9 +680,9 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                         onClick={handleResetCover}
                         disabled={coverUploading}
                         className="px-2 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white/80 hover:text-rose-400 text-[11px] backdrop-blur-md border border-white/20 active:scale-95 transition-all cursor-pointer"
-                        title="还原为默认官方封面"
+                        aria-label="还原为默认官方封面"
                       >
-                        <FiTrash2 className="w-3 h-3" />
+                        <Icon name="trash" size={12} />
                       </button>
                     </div>
                   </div>
@@ -695,7 +695,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                         disabled={coverUploading}
                         className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 text-xs font-medium flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
                       >
-                        <FiUpload className="w-3.5 h-3.5" />
+                        <Icon name="upload" size={14} />
                         <span>上传本地封面图片</span>
                       </button>
 
@@ -706,7 +706,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                           disabled={coverUploading}
                           className="px-3 py-1.5 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)]/80 border border-[var(--aurora-border)] text-[var(--aurora-fg1)] text-xs font-medium flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
                         >
-                          <FiImage className="w-3.5 h-3.5 text-blue-400" />
+                          <Icon name="image" size={14} className="text-blue-400" />
                           <span>一键采用正文首图</span>
                         </button>
                       )}
@@ -784,7 +784,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                   disabled={loading}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-all shadow-md active:scale-95 cursor-pointer disabled:opacity-50"
                 >
-                  <FiSend className="w-3.5 h-3.5" />
+                  <Icon name="send" size={14} />
                   <span>{loading ? "正在推送..." : "确认推送到草稿箱"}</span>
                 </button>
               )
@@ -794,7 +794,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                 onClick={handleCopyZhihu}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition-all shadow-md active:scale-95 cursor-pointer"
               >
-                <FiCopy className="w-3.5 h-3.5" />
+                <Icon name="copy" size={14} />
                 <span>{copiedPlatform === "zhihu" ? "已复制知乎排版" : "复制知乎专栏排版"}</span>
               </button>
             ) : platform === "weibo" ? (
@@ -803,7 +803,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                 onClick={handleCopyWeibo}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition-all shadow-md active:scale-95 cursor-pointer"
               >
-                <FiCopy className="w-3.5 h-3.5" />
+                <Icon name="copy" size={14} />
                 <span>{copiedPlatform === "weibo" ? "已复制微博文案" : "复制微博长文文案"}</span>
               </button>
             ) : (
@@ -812,7 +812,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                 onClick={handleCopyRedbook}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs transition-all shadow-md active:scale-95 cursor-pointer"
               >
-                <FiCopy className="w-3.5 h-3.5" />
+                <Icon name="copy" size={14} />
                 <span>{copiedPlatform === "redbook" ? "已复制小红书文案" : "复制小红书爆款文案"}</span>
               </button>
             )}

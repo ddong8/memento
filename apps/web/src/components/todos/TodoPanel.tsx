@@ -153,7 +153,6 @@ export default function TodoPanel() {
     const id = str(todo.id);
     const dueValue = str(todo.due) || null;
     const ds = dueState(dueValue);
-    const evidence = str(isClosed ? todo.close_evidence : todo.evidence);
     const meta = [
       sources[str(todo.source)] ?? str(todo.source),
       str(todo.project),
@@ -174,7 +173,6 @@ export default function TodoPanel() {
         />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div
-            title={evidence || undefined}
             style={{
               fontSize: 13.5,
               lineHeight: 1.4,

@@ -404,7 +404,6 @@ node packages/daemon/dist/cli.js install-service`}
                           {versionBehind(d.collector_version, latestVersion) && (
                             <span
                               data-testid="device-update-pending"
-                              title={`最新版本 v${latestVersion}：桌面客户端会在没有任务运行、电脑空闲时自动安装`}
                               style={{ fontSize: 11, padding: "1px 6px", borderRadius: 4, background: "rgba(217,119,6,0.12)", color: "#D97706", fontWeight: 600 }}
                             >
                               待升级 v{latestVersion}
@@ -439,7 +438,7 @@ node packages/daemon/dist/cli.js install-service`}
                       </Btn>
                     )}
                     {d.agent_login && isOnline && (
-                      <Btn size="sm" variant="glass" icon="lock" onClick={() => setLoginTarget(d)} title={t.devices.loginTitle}>
+                      <Btn size="sm" variant="glass" icon="lock" onClick={() => setLoginTarget(d)} aria-label={t.devices.loginTitle}>
                         {t.devices.loginBtn}
                       </Btn>
                     )}
@@ -449,7 +448,7 @@ node packages/daemon/dist/cli.js install-service`}
                       icon="trash"
                       onClick={() => setModalTarget(d)}
                       disabled={isBusy}
-                      title={t.devices.deleteHint}
+                      aria-label={t.devices.deleteHint}
                     >
                       {isBusy ? "…" : t.devices.delete}
                     </Btn>
@@ -687,7 +686,7 @@ function McpStatusLine({ results, t }: { results: Record<string, string>; t: Ret
   const label = (r: string) => (r === "added" ? t.devices.mcpAdded : r === "repaired" ? t.devices.mcpRepaired : r === "unchanged" ? t.devices.mcpOk : t.devices.mcpError);
   return (
     <>
-      <span title={t.devices.mcpHint}>
+      <span>
         {t.devices.mcpTitle}
         {shown.map(([tool, r], i) => (
           <span key={tool} style={r.startsWith("error") ? { color: "#EF4444" } : undefined}>

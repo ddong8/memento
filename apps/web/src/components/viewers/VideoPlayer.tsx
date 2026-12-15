@@ -5,7 +5,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { useIsClient } from "@/hooks/useClientEnv";
 import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
-import { FiPlay, FiPause, FiVolume2, FiVolumeX, FiMaximize2, FiMinimize2, FiDownload, FiExternalLink, FiCopy, FiCheck, FiAlertCircle, FiVideo, FiFileText, FiRotateCw, FiX, FiFolder, FiSidebar, FiShare2, FiRepeat, FiLayers, FiCamera, FiLock, FiUnlock, FiSearch, FiSliders, FiSmartphone } from "react-icons/fi";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { desktop } from "@/lib/desktop";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
@@ -1457,12 +1456,12 @@ export function VideoPlayer({
               aria-label="退出全屏"
               className="flex items-center gap-1 min-h-[32px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 active:bg-white/30 text-white text-xs backdrop-blur-md transition-all shrink-0"
             >
-              <FiMinimize2 className="w-3.5 h-3.5" />
+              <Icon name="minimize" size={14} />
               <span className="text-[11px] font-medium hidden xs:inline">返回</span>
             </button>
           )}
           <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-[var(--aurora-accent)]/20 text-[var(--aurora-accent)] text-xs shrink-0">
-            <FiVideo className="w-3.5 h-3.5" />
+            <Icon name="video" size={14} />
           </span>
           <span className="text-xs font-medium text-white/90 truncate tracking-wide min-w-0 flex-1">
             {displayTitle}
@@ -1480,7 +1479,7 @@ export function VideoPlayer({
               aria-label="放大全屏播放"
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 active:bg-white/40 text-white text-xs backdrop-blur-md transition-all shadow-sm font-medium shrink-0"
             >
-              <FiMaximize2 className="w-3.5 h-3.5 text-white" />
+              <Icon name="maximize" size={14} className="text-white" />
               <span className="text-[11px] whitespace-nowrap">放大全屏</span>
             </button>
           )}
@@ -1494,7 +1493,7 @@ export function VideoPlayer({
                 aria-label="在访达或资源管理器中定位文件"
                 className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs"
               >
-                <FiFolder className="w-3.5 h-3.5" />
+                <Icon name="folder" size={14} />
               </button>
             )}
             <button
@@ -1503,7 +1502,7 @@ export function VideoPlayer({
               aria-label="截取当前原画帧"
               className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs flex items-center gap-1"
             >
-              <FiCamera className="w-3.5 h-3.5" />
+              <Icon name="camera" size={14} />
               <span className="hidden md:inline text-[11px]">截图</span>
             </button>
             <button
@@ -1512,7 +1511,7 @@ export function VideoPlayer({
               aria-label={copied ? "已复制" : localPath ? "复制本地路径" : "复制视频链接"}
               className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs"
             >
-              {copied ? <FiCheck className="w-3.5 h-3.5 text-emerald-400" /> : <FiCopy className="w-3.5 h-3.5" />}
+              {copied ? <Icon name="check" size={14} className="text-emerald-400" /> : <Icon name="copy" size={14} />}
             </button>
             <button
               type="button"
@@ -1520,7 +1519,7 @@ export function VideoPlayer({
               aria-label="分享视频"
               className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs flex items-center gap-1"
             >
-              <FiShare2 className="w-3.5 h-3.5" />
+              <Icon name="share" size={14} />
               <span className="hidden md:inline text-[11px]">分享</span>
             </button>
             {inspector && (
@@ -1534,7 +1533,7 @@ export function VideoPlayer({
                     : "text-white/80 hover:text-white hover:bg-white/10"
                 }`}
               >
-                <FiSidebar className="w-3.5 h-3.5 text-sky-300" />
+                <Icon name="sidebar" size={14} className="text-sky-300" />
                 <span className="text-[11px]">独立窗</span>
               </button>
             )}
@@ -1544,7 +1543,7 @@ export function VideoPlayer({
               aria-label={localPath ? "在系统本地播放器打开" : "外部打开"}
               className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs"
             >
-              <FiExternalLink className="w-3.5 h-3.5" />
+              <Icon name="external_link" size={14} />
             </button>
             {hasSubtitles && (
               <button
@@ -1560,7 +1559,7 @@ export function VideoPlayer({
                     : "text-white/70 hover:text-white hover:bg-white/10"
                 }`}
               >
-                <FiFileText className="w-3.5 h-3.5" />
+                <Icon name="file_text" size={14} />
                 <span className="hidden md:inline text-[11px]">文稿</span>
               </button>
             )}
@@ -1726,7 +1725,7 @@ export function VideoPlayer({
             aria-label="下载原片"
             className="flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)] hover:bg-[var(--aurora-accent-hover,var(--aurora-accent))] text-white text-[11px] font-medium transition-all shadow-sm shrink-0"
           >
-            <FiDownload className="w-3.5 h-3.5" />
+            <Icon name="download" size={14} />
             <span className="hidden xs:inline">下载原片</span>
           </a>
         </div>
@@ -1926,7 +1925,7 @@ export function VideoPlayer({
               className="p-1 text-white/60 hover:text-white transition-colors"
               aria-label="关闭恢复提示"
             >
-              <FiX className="w-3.5 h-3.5" />
+              <Icon name="close" size={14} />
             </button>
           </div>
         )}
@@ -2004,7 +2003,7 @@ export function VideoPlayer({
           <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
             {effectiveFullscreen ? (
               <div className="w-16 h-16 rounded-full bg-white/15 backdrop-blur-md border border-white/20 flex items-center justify-center text-white shadow-2xl transition-transform group-hover:scale-110">
-                <FiPlay className="w-7 h-7 ml-1 fill-white" />
+                <Icon name="play" size={28} className="ml-1 fill-white" />
               </div>
             ) : (
               <div
@@ -2015,7 +2014,7 @@ export function VideoPlayer({
                 }}
               >
                 <div className="w-7 h-7 rounded-full bg-[var(--aurora-accent)] flex items-center justify-center text-white shadow-sm shrink-0">
-                  <FiPlay className="w-3.5 h-3.5 ml-0.5 fill-white" />
+                  <Icon name="play" size={14} className="ml-0.5 fill-white" />
                 </div>
                 <span className="text-xs font-semibold tracking-wide select-none whitespace-nowrap">点击放大全屏播放</span>
               </div>
@@ -2026,7 +2025,7 @@ export function VideoPlayer({
         {/* Fallback Error Overlay */}
         {hasError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-black/90 z-10 backdrop-blur-xs">
-            <FiAlertCircle className="w-12 h-12 text-amber-400 mb-3" />
+            <Icon name="alert_circle" size={48} className="text-amber-400 mb-3" />
             <h4 className="text-white font-medium text-sm mb-1">
               {localPath ? "当前环境无法直接解码播放此视频" : "无法在此环境直接内嵌解码播放"}
             </h4>
@@ -2042,7 +2041,7 @@ export function VideoPlayer({
                   onClick={handleExternalOpen}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--aurora-accent)] text-white text-xs font-medium hover:opacity-90 transition-opacity shadow-sm"
                 >
-                  <FiPlay className="w-4 h-4 fill-white" />
+                  <Icon name="play" size={16} className="fill-white" />
                   <span>在系统播放器中打开</span>
                 </button>
               )}
@@ -2052,7 +2051,7 @@ export function VideoPlayer({
                   onClick={handleRevealFolder}
                   className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-medium transition-colors"
                 >
-                  <FiFolder className="w-4 h-4" />
+                  <Icon name="folder" size={16} />
                   <span>在访达中定位</span>
                 </button>
               )}
@@ -2063,7 +2062,7 @@ export function VideoPlayer({
                 rel="noopener noreferrer"
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-medium transition-colors"
               >
-                <FiDownload className="w-4 h-4" />
+                <Icon name="download" size={16} />
                 <span>下载原片</span>
               </a>
               <button
@@ -2071,7 +2070,7 @@ export function VideoPlayer({
                 onClick={handleExternalOpen}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-medium transition-colors"
               >
-                <FiExternalLink className="w-4 h-4" />
+                <Icon name="external_link" size={16} />
                 <span>系统外部打开</span>
               </button>
             </div>
@@ -2100,7 +2099,7 @@ export function VideoPlayer({
               : "opacity-0 pointer-events-none"
           }`}
         >
-          {isScreenLocked ? <FiLock className="w-4 h-4" /> : <FiUnlock className="w-4 h-4" />}
+          {isScreenLocked ? <Icon name="lock" size={16} /> : <Icon name="unlock" size={16} />}
         </button>
 
         {/* Interactive Subtitles Transcript Drawer */}
@@ -2111,7 +2110,7 @@ export function VideoPlayer({
           >
             <div className="flex items-center justify-between px-3.5 py-3 border-b border-white/10 shrink-0">
               <div className="flex items-center gap-2 text-white">
-                <FiFileText className="w-4 h-4 text-[var(--aurora-accent)]" />
+                <Icon name="file_text" size={16} className="text-[var(--aurora-accent)]" />
                 <span className="text-xs font-semibold">字幕与发言速览</span>
                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white/60">
                   {filteredCues.length} 句
@@ -2123,13 +2122,13 @@ export function VideoPlayer({
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-white/60 hover:text-white transition-colors"
                 aria-label="关闭字幕文稿"
               >
-                <FiX className="w-4 h-4" />
+                <Icon name="close" size={16} />
               </button>
             </div>
 
             <div className="p-2.5 border-b border-white/10 shrink-0">
               <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs">
-                <FiSearch className="w-3.5 h-3.5 text-white/40 shrink-0" />
+                <Icon name="search" size={14} className="text-white/40 shrink-0" />
                 <input
                   type="text"
                   placeholder="搜索对白关键词快速跳跃..."
@@ -2143,7 +2142,7 @@ export function VideoPlayer({
                     onClick={() => setTranscriptSearch("")}
                     className="text-white/40 hover:text-white text-xs"
                   >
-                    <FiX className="w-3 h-3" />
+                    <Icon name="close" size={12} />
                   </button>
                 )}
               </div>
@@ -2274,7 +2273,7 @@ export function VideoPlayer({
               className="flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-white hover:text-[var(--aurora-accent)] hover:bg-white/10 transition-colors shrink-0"
               aria-label={isPlaying ? "暂停" : "播放"}
             >
-              {isPlaying ? <FiPause className="w-4 h-4" /> : <FiPlay className="w-4 h-4" />}
+              {isPlaying ? <Icon name="pause" size={16} /> : <Icon name="play" size={16} />}
             </button>
 
             {/* Frame Stepping */}
@@ -2305,7 +2304,7 @@ export function VideoPlayer({
                 className="p-1 rounded text-white/80 hover:text-white hover:bg-white/10 transition-colors"
                 aria-label={isMuted ? "取消静音" : "静音"}
               >
-                {isMuted || volume === 0 ? <FiVolumeX className="w-4 h-4" /> : <FiVolume2 className="w-4 h-4" />}
+                {isMuted || volume === 0 ? <Icon name="volume_off" size={16} /> : <Icon name="volume" size={16} />}
               </button>
               <input
                 type="range"
@@ -2462,7 +2461,7 @@ export function VideoPlayer({
                   : "text-white/80 hover:text-white hover:bg-white/10"
               }`}
             >
-              <FiRepeat className="w-3.5 h-3.5" />
+              <Icon name="repeat" size={14} />
               {abLoop.a !== null && (
                 <span className="text-[10px] font-mono">
                   {abLoop.b !== null ? "A-B" : "A-"}
@@ -2481,7 +2480,7 @@ export function VideoPlayer({
                   : "text-white/80 hover:text-white hover:bg-white/10"
               }`}
             >
-              <FiSliders className="w-4 h-4" />
+              <Icon name="sliders" size={16} />
               {filterMode !== "normal" && (
                 <span className="text-[9px] font-mono uppercase">
                   {filterMode === "vivid" ? "Code" : "Eye"}
@@ -2498,7 +2497,7 @@ export function VideoPlayer({
                 fitMode !== "contain" ? "text-[var(--aurora-accent)] bg-white/10" : "text-white/80 hover:text-white hover:bg-white/10"
               }`}
             >
-              <FiLayers className="w-4 h-4" />
+              <Icon name="layers" size={16} />
             </button>
 
             {/* iOS Native Fullscreen Button (if supported) */}
@@ -2509,7 +2508,7 @@ export function VideoPlayer({
                 aria-label="系统原生播放器全屏"
                 className="hidden sm:flex p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors items-center gap-1"
               >
-                <FiSmartphone className="w-4 h-4" />
+                <Icon name="smartphone" size={16} />
                 <span className="text-[10px] hidden sm:inline">原生</span>
               </button>
             )}
@@ -2526,7 +2525,7 @@ export function VideoPlayer({
                     : "text-white/85 hover:text-white hover:bg-white/10"
                 }`}
               >
-                <FiRotateCw className={`w-4 h-4 transition-transform duration-300 ${isLandscapeRotated ? "rotate-90 text-[var(--aurora-accent)]" : ""}`} />
+                <Icon name="rotate" size={16} className={`transition-transform duration-300 ${isLandscapeRotated ? "rotate-90 text-[var(--aurora-accent)]" : ""}`} />
                 <span className="text-[10px] hidden sm:inline">{isLandscapeRotated ? "竖屏" : "横屏"}</span>
               </button>
             )}
@@ -2538,7 +2537,7 @@ export function VideoPlayer({
               aria-label={effectiveFullscreen ? "退出全屏" : "全屏播放"}
               className="flex min-h-[36px] min-w-[36px] sm:min-h-[32px] items-center justify-center gap-1 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 active:bg-white/35 text-white transition-colors shrink-0"
             >
-              {effectiveFullscreen ? <FiMinimize2 className="w-4 h-4" /> : <FiMaximize2 className="w-4 h-4" />}
+              {effectiveFullscreen ? <Icon name="minimize" size={16} /> : <Icon name="maximize" size={16} />}
               <span className="text-[11px] font-medium hidden xs:inline">{effectiveFullscreen ? "退出全屏" : "全屏"}</span>
             </button>
           </div>

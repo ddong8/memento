@@ -125,9 +125,8 @@ function HourlyBars({ hourly }: { hourly: Obj[] }) {
         {hourly.map((x, i) => {
           const ok = num(x.ok) + num(x.fallback);
           const failed = num(x.failed);
-          const hour = typeof x.hour === "string" ? new Date(x.hour).getHours() : "";
           return (
-            <div key={i} title={fmt(h.hourTip, { hour, ok, failed })} style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "flex-end", height: "100%" }}>
+            <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "flex-end", height: "100%" }}>
               {failed > 0 && <div style={{ height: Math.max(2, (usable * failed) / Math.max(peak, 1)), background: DANGER, borderRadius: "2px 2px 0 0" }} />}
               <div
                 style={{
@@ -200,7 +199,6 @@ function EvalTrend({ trend }: { trend: Obj[] }) {
       {trend.map((x, i) => (
         <div
           key={i}
-          title={`v${x.set_version} · ${percent(x.hit5)}`}
           style={{
             flex: 1,
             height: 4 + 48 * num(x.hit5),
@@ -698,7 +696,7 @@ function OutcomeBars({ trend }: { trend: Obj[] }) {
         const all = num(w.corrections_per_100);
         const learned = num(w.learned_per_100);
         return (
-          <div key={i} style={{ flex: 1, textAlign: "center", minWidth: 0 }} title={`${all} / ${learned}`}>
+          <div key={i} style={{ flex: 1, textAlign: "center", minWidth: 0 }}>
             <div style={{ height: 56, position: "relative" }}>
               <div
                 style={{

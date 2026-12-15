@@ -30,6 +30,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { SiWechat } from "react-icons/si";
 import { getShareToWeChatLabel, shareMediaFile } from "@/lib/media-share";
 import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 
 const StudioComputePanel = dynamic(
@@ -850,45 +851,45 @@ function StudioInner() {
             <div className="flex flex-col gap-3">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_1fr_auto]">
                 <div className="flex items-center gap-2 min-w-0">
-                  <select
+                  <CustomSelect
                     value={selectedProjectId}
-                    onChange={(e) => {
-                      const pid = e.target.value;
+                    onChange={(pid) => {
                       setSelectedProjectId(pid);
                       setPublishedVideoUrl("");
                       void loadProject(pid);
                     }}
-                    style={fieldStyle}
-                    aria-label="选择项目"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        项目：{p.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={projects.map((p) => ({ value: p.id, label: `项目：${p.name}` }))}
+                    variant="field"
+                    size="sm"
+                    searchable={projects.length > 8}
+                    maxWidthClass="flex-1 min-w-0 max-w-none"
+                    style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                    ariaLabel="选择项目"
+                    menuTitle="选择项目"
+                  />
                   <Btn icon="plus" variant="ghost" onClick={() => setShowNewProject((v) => !v)}>
                     新建
                   </Btn>
                 </div>
 
-                <select
+                <CustomSelect
                   value={selectedEpisodeId}
-                  onChange={(e) => {
-                    const eid = e.target.value;
+                  onChange={(eid) => {
                     setSelectedEpisodeId(eid);
                     setPublishedVideoUrl("");
                     void loadEpisode(eid);
                   }}
-                  style={fieldStyle}
-                  aria-label="选择剧集"
-                >
-                  {episodes.map((ep) => (
-                    <option key={ep.id} value={ep.id}>
-                      剧集：{ep.title} ({ep.shot_count ?? 0} 镜)
-                    </option>
-                  ))}
-                </select>
+                  options={episodes.map((ep) => ({
+                    value: ep.id,
+                    label: `剧集：${ep.title} (${ep.shot_count ?? 0} 镜)`,
+                  }))}
+                  variant="field"
+                  size="sm"
+                  searchable={episodes.length > 8}
+                  style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                  ariaLabel="选择剧集"
+                  menuTitle="选择剧集"
+                />
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Btn
@@ -923,24 +924,24 @@ function StudioInner() {
                   className="grid grid-cols-1 gap-2 pt-3 sm:grid-cols-[180px_190px_1fr_auto]"
                   style={{ borderTop: "1px solid var(--aurora-border)" }}
                 >
-                  <select
+                  <CustomSelect
                     value={newProjPreset}
-                    onChange={(e) => {
-                      const key = e.target.value;
+                    onChange={(key) => {
                       setNewProjPreset(key);
                       if (presets[key]?.style) {
                         setNewProjStyle(presets[key].style);
                       }
                     }}
-                    style={fieldStyle}
-                    aria-label="项目类型预设"
-                  >
-                    {Object.entries(presets).map(([key, meta]) => (
-                      <option key={key} value={key}>
-                        {meta.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={Object.entries(presets).map(([key, meta]) => ({
+                      value: key,
+                      label: meta.label,
+                    }))}
+                    variant="field"
+                    size="sm"
+                    style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                    ariaLabel="项目类型预设"
+                    menuTitle="项目类型预设"
+                  />
                   <input
                     value={newProjName}
                     onChange={(e) => setNewProjName(e.target.value)}
@@ -1100,17 +1101,17 @@ function StudioInner() {
                     故事大纲 AI 拆镜
                   </span>
                   <div className="flex items-center gap-2">
-                    <select
-                      value={breakdownCount}
-                      onChange={(e) => setBreakdownCount(Number(e.target.value))}
-                      style={{ ...fieldStyle, width: 100, padding: "5px 8px" }}
-                    >
-                      {[6, 8, 10, 12].map((n) => (
-                        <option key={n} value={n}>
-                          {n} 镜
-                        </option>
-                      ))}
-                    </select>
+                    <CustomSelect
+                      value={String(breakdownCount)}
+                      onChange={(v) => setBreakdownCount(Number(v))}
+                      options={[6, 8, 10, 12].map((n) => ({ value: String(n), label: `${n} 镜` }))}
+                      variant="field"
+                      size="xs"
+                      maxWidthClass="w-[96px]"
+                      style={{ padding: "5px 8px", borderRadius: 10, fontSize: 13 }}
+                      ariaLabel="拆镜数量"
+                      menuTitle="拆镜数量"
+                    />
                     <Btn
                       icon="sparkles"
                       onClick={handleBreakdown}
@@ -1442,31 +1443,27 @@ function StudioInner() {
 
                           {/* 短剧多机位/景别/口型/首尾帧衔接导演栏 */}
                           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 items-center">
-                            <select
+                            <CustomSelect
                               value={shot.shot_scale || ""}
-                              onChange={(e) => void handleShotPatch(shot.id, { shot_scale: e.target.value })}
-                              style={fieldStyle}
-                              aria-label="景别（正反打）"
-                            >
-                              {SHOT_SCALE_OPTIONS.map((o) => (
-                                <option key={o.id} value={o.id}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(v) => void handleShotPatch(shot.id, { shot_scale: v })}
+                              options={SHOT_SCALE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              variant="field"
+                              size="sm"
+                              style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                              ariaLabel="景别（正反打）"
+                              menuTitle="景别（正反打）"
+                            />
 
-                            <select
+                            <CustomSelect
                               value={shot.camera_angle || ""}
-                              onChange={(e) => void handleShotPatch(shot.id, { camera_angle: e.target.value })}
-                              style={fieldStyle}
-                              aria-label="机位角度"
-                            >
-                              {CAMERA_ANGLE_OPTIONS.map((o) => (
-                                <option key={o.id} value={o.id}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(v) => void handleShotPatch(shot.id, { camera_angle: v })}
+                              options={CAMERA_ANGLE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              variant="field"
+                              size="sm"
+                              style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                              ariaLabel="机位角度"
+                              menuTitle="机位角度"
+                            />
 
                             <label
                               className="inline-flex items-center gap-1.5 text-xs cursor-pointer px-2"
@@ -1495,70 +1492,61 @@ function StudioInner() {
                           </div>
 
                           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                            <select
+                            <CustomSelect
                               value={shot.motion || "zoom_in"}
-                              onChange={(e) => void handleShotPatch(shot.id, { motion: e.target.value })}
-                              style={fieldStyle}
-                              aria-label="运镜"
-                            >
-                              {MOTION_OPTIONS.map((o) => (
-                                <option key={o.id} value={o.id}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(v) => void handleShotPatch(shot.id, { motion: v })}
+                              options={MOTION_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              variant="field"
+                              size="sm"
+                              style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                              ariaLabel="运镜"
+                              menuTitle="运镜"
+                            />
 
-                            <select
+                            <CustomSelect
                               value={shot.voice_space || "indoor_room"}
-                              onChange={(e) => void handleShotPatch(shot.id, { voice_space: e.target.value })}
-                              style={fieldStyle}
-                              aria-label="空间声学"
-                            >
-                              {VOICE_SPACE_OPTIONS.map((o) => (
-                                <option key={o.id} value={o.id}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(v) => void handleShotPatch(shot.id, { voice_space: v })}
+                              options={VOICE_SPACE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              variant="field"
+                              size="sm"
+                              style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                              ariaLabel="空间声学"
+                              menuTitle="空间声学"
+                            />
 
-                            <select
+                            <CustomSelect
                               value={shot.fx || ""}
-                              onChange={(e) => void handleShotPatch(shot.id, { fx: e.target.value })}
-                              style={fieldStyle}
-                              aria-label="微特效"
-                            >
-                              {FX_OPTIONS.map((o) => (
-                                <option key={o.id} value={o.id}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(v) => void handleShotPatch(shot.id, { fx: v })}
+                              options={FX_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              variant="field"
+                              size="sm"
+                              style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                              ariaLabel="微特效"
+                              menuTitle="微特效"
+                            />
 
-                            <select
+                            <CustomSelect
                               value={shot.sfx || ""}
-                              onChange={(e) => void handleShotPatch(shot.id, { sfx: e.target.value })}
-                              style={fieldStyle}
-                              aria-label="点状音效"
-                            >
-                              {SFX_OPTIONS.map((o) => (
-                                <option key={o.id} value={o.id}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(v) => void handleShotPatch(shot.id, { sfx: v })}
+                              options={SFX_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              variant="field"
+                              size="sm"
+                              searchable
+                              style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                              ariaLabel="点状音效"
+                              menuTitle="点状音效"
+                            />
 
-                            <select
+                            <CustomSelect
                               value={shot.transition || ""}
-                              onChange={(e) => void handleShotPatch(shot.id, { transition: e.target.value })}
-                              style={fieldStyle}
-                              aria-label="转场"
-                            >
-                              {TRANSITION_OPTIONS.map((o) => (
-                                <option key={o.id} value={o.id}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(v) => void handleShotPatch(shot.id, { transition: v })}
+                              options={TRANSITION_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              variant="field"
+                              size="sm"
+                              style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                              ariaLabel="转场"
+                              menuTitle="转场"
+                            />
                           </div>
                         </div>
                       </div>
@@ -1611,21 +1599,21 @@ function StudioInner() {
                           </div>
                         </div>
                       </div>
-                      <select
+                      <CustomSelect
                         value={ch.voice}
-                        onChange={async (e) => {
-                          await studioApi.updateCharacter(ch.id, { voice: e.target.value });
+                        onChange={async (v) => {
+                          await studioApi.updateCharacter(ch.id, { voice: v });
                           await loadEpisode(detail.episode.id);
-                          notify(true, `已更新 ${ch.name} 音色为 ${e.target.value}`);
+                          notify(true, `已更新 ${ch.name} 音色为 ${v}`);
                         }}
-                        style={fieldStyle}
-                      >
-                        {voices.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.label}
-                          </option>
-                        ))}
-                      </select>
+                        options={voices.map((v) => ({ value: v.id, label: v.label }))}
+                        variant="field"
+                        size="sm"
+                        searchable={voices.length > 8}
+                        style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                        ariaLabel={`选择 ${ch.name} 音色`}
+                        menuTitle={`选择 ${ch.name} 音色`}
+                      />
                     </div>
                   ))}
                 </div>
@@ -1657,21 +1645,23 @@ function StudioInner() {
                     <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
                       当前绑定配乐
                     </label>
-                    <select
+                    <CustomSelect
                       value={detail.episode.bgm_path || ""}
-                      onChange={async (e) => {
-                        await studioApi.updateEpisode(detail.episode.id, { bgm_path: e.target.value });
+                      onChange={async (v) => {
+                        await studioApi.updateEpisode(detail.episode.id, { bgm_path: v });
                         await loadEpisode(detail.episode.id);
                       }}
-                      style={fieldStyle}
-                    >
-                      <option value="">无背景配乐</option>
-                      {bgmList.map((b) => (
-                        <option key={b.path} value={b.path}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
+                      options={[
+                        { value: "", label: "无背景配乐" },
+                        ...bgmList.map((b) => ({ value: b.path, label: b.name })),
+                      ]}
+                      variant="field"
+                      size="sm"
+                      searchable={bgmList.length > 8}
+                      style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                      ariaLabel="当前绑定配乐"
+                      menuTitle="当前绑定配乐"
+                    />
                   </div>
 
                   <div>
@@ -1761,21 +1751,23 @@ function StudioInner() {
                   <label className="block text-xs mb-1.5" style={{ color: "var(--aurora-fg2)" }}>
                     目标对话
                   </label>
-                  <select
+                  <CustomSelect
                     value={targetConvId}
-                    onChange={(e) => {
+                    onChange={(v) => {
                       targetConvManuallyPickedRef.current = true;
-                      setTargetConvId(e.target.value);
+                      setTargetConvId(v);
                     }}
-                    style={fieldStyle}
-                  >
-                    <option value="">新建专属对话（自动命名为：演播台成片 · {detail.project.name}）</option>
-                    {conversations.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.title || "未命名对话"}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: `新建专属对话（自动命名为：演播台成片 · ${detail.project.name}）` },
+                      ...conversations.map((c) => ({ value: c.id, label: c.title || "未命名对话" })),
+                    ]}
+                    variant="field"
+                    size="sm"
+                    searchable={conversations.length > 8}
+                    style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
+                    ariaLabel="目标对话"
+                    menuTitle="目标对话"
+                  />
                 </div>
 
                 <div>

@@ -11,6 +11,7 @@ import {
 } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Skeleton } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import {
   formatApiError,
   formatInlineReviewPrompt,
@@ -602,21 +603,27 @@ export function GitDiffDrawer({
                 )}
               </div>
               {repos.length > 1 ? (
-                <select
-                  data-testid="git-repo-picker"
-                  value={effectiveCwd}
-                  onChange={(e) => {
-                    setRepoPick(e.target.value);
-                    setBaseRef("");
-                    setTargetRef("");
-                  }}
-                  className="max-w-full text-[11px] font-mono text-[var(--aurora-fg2)] bg-transparent border border-[var(--aurora-border)] rounded-md px-1.5 py-0.5 outline-none cursor-pointer"
-                  title={isZh ? "这个项目有多个仓库，选一个" : "This project has several repositories"}
-                >
-                  {repos.map((r) => (
-                    <option key={r} value={r}>{r.replace(cwd.replace(/[\\/]+$/, ""), "") || (isZh ? "（项目根目录）" : "(project root)")}</option>
-                  ))}
-                </select>
+                <div data-testid="git-repo-picker" className="max-w-full mt-0.5">
+                  <CustomSelect
+                    value={effectiveCwd}
+                    onChange={(v) => {
+                      setRepoPick(v);
+                      setBaseRef("");
+                      setTargetRef("");
+                    }}
+                    options={repos.map((r) => ({
+                      value: r,
+                      label: r.replace(cwd.replace(/[\\/]+$/, ""), "") || (isZh ? "（项目根目录）" : "(project root)"),
+                    }))}
+                    variant="field"
+                    size="xs"
+                    searchable={repos.length > 8}
+                    maxWidthClass="w-auto max-w-full"
+                    className="text-[11px] font-mono"
+                    ariaLabel={isZh ? "选择代码仓库" : "Select repository"}
+                    menuTitle={isZh ? "选择代码仓库" : "Select repository"}
+                  />
+                </div>
               ) : (
                 <div className="text-[11px] text-[var(--aurora-fg3)] truncate font-mono">
                   {[deviceName, diffData?.repo_root || effectiveCwd].filter(Boolean).join(" · ")}
@@ -751,36 +758,37 @@ export function GitDiffDrawer({
         >
           <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
             <Icon name="clock" size={13} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-            <select
+            <CustomSelect
               value={selectedScopeValue}
-              onChange={(e) => handleScopeChange(e.target.value)}
+              onChange={handleScopeChange}
               disabled={loading || activeTab === "deliver"}
-              className="text-[12px] font-medium rounded-lg px-2 py-1 border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] outline-none w-full sm:w-auto max-w-full min-w-0 truncate"
-            >
-              <option value="">
-                {isZh ? "当前工作区全部改动（HEAD → 工作区）" : "Working Tree (HEAD → Working Tree)"}
-              </option>
-              {checkpoints.length > 0 && (
-                <optgroup label={isZh ? "回合检查点（支持回滚）" : "Turn Checkpoints (Revertible)"}>
-                  {checkpoints.map((cp, idx) => (
-                    <option key={cp.id} value={`cp:${cp.id}`}>
-                      {isZh
-                        ? `回合检查点 #${idx + 1} · ${cp.id.slice(0, 14)}${cp.created_at ? ` (${cp.created_at.slice(5, 16).replace("T", " ")})` : ""}`
-                        : `Checkpoint #${idx + 1} · ${cp.id.slice(0, 14)}`}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {recentCommits.length > 0 && (
-                <optgroup label={isZh ? "最近提交记录" : "Recent Commits"}>
-                  {recentCommits.map((cm) => (
-                    <option key={cm.sha} value={`commit:${cm.sha}`}>
-                      {`${cm.short_sha} · ${cm.subject.length > 44 ? `${cm.subject.slice(0, 44)}…` : cm.subject}`}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+              options={[
+                {
+                  value: "",
+                  label: isZh ? "当前工作区全部改动（HEAD → 工作区）" : "Working Tree (HEAD → Working Tree)",
+                },
+                ...checkpoints.map((cp, idx) => ({
+                  value: `cp:${cp.id}`,
+                  label: isZh
+                    ? `回合检查点 #${idx + 1} · ${cp.id.slice(0, 14)}${cp.created_at ? ` (${cp.created_at.slice(5, 16).replace("T", " ")})` : ""}`
+                    : `Checkpoint #${idx + 1} · ${cp.id.slice(0, 14)}`,
+                  group: isZh ? "回合检查点（支持回滚）" : "Turn Checkpoints (Revertible)",
+                })),
+                ...recentCommits.map((cm) => ({
+                  value: `commit:${cm.sha}`,
+                  label: `${cm.short_sha} · ${cm.subject.length > 44 ? `${cm.subject.slice(0, 44)}…` : cm.subject}`,
+                  group: isZh ? "最近提交记录" : "Recent Commits",
+                })),
+              ]}
+              variant="field"
+              size="xs"
+              searchable={checkpoints.length + recentCommits.length > 8}
+              maxWidthClass="w-full sm:w-auto sm:max-w-[360px]"
+              className="font-medium"
+              style={{ background: "var(--aurora-surface-solid)" }}
+              ariaLabel={isZh ? "选择对比范围" : "Select diff scope"}
+              menuTitle={isZh ? "选择对比范围" : "Select diff scope"}
+            />
 
             {isCheckpointScope && activeTab === "diff" && (
               <button
@@ -851,16 +859,22 @@ export function GitDiffDrawer({
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-              <select
+              <CustomSelect
                 value={wtStrategy}
-                onChange={(e) => setWtStrategy(e.target.value as "merge" | "squash" | "rebase")}
+                onChange={(v) => setWtStrategy(v as "merge" | "squash" | "rebase")}
                 disabled={wtBusy !== ""}
-                className="text-[11.5px] rounded-md px-1.5 py-1 border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] outline-none"
-              >
-                <option value="merge">{isZh ? "普通合并" : "Merge"}</option>
-                <option value="squash">{isZh ? "压缩合并" : "Squash"}</option>
-                <option value="rebase">{isZh ? "变基合并" : "Rebase"}</option>
-              </select>
+                options={[
+                  { value: "merge", label: isZh ? "普通合并" : "Merge" },
+                  { value: "squash", label: isZh ? "压缩合并" : "Squash" },
+                  { value: "rebase", label: isZh ? "变基合并" : "Rebase" },
+                ]}
+                variant="field"
+                size="xs"
+                maxWidthClass="w-auto min-w-[96px]"
+                style={{ background: "var(--aurora-surface-solid)" }}
+                ariaLabel={isZh ? "选择合并方式" : "Select merge strategy"}
+                menuTitle={isZh ? "选择合并方式" : "Select merge strategy"}
+              />
               <button
                 type="button"
                 disabled={wtBusy !== ""}

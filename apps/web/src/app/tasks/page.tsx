@@ -6,6 +6,7 @@ import { api, DeviceTask, DeviceSummary, getApiBase, authFetch } from "@/lib/api
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, GhostInput, TopBar } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 
 const TERMINAL = new Set(["succeeded", "failed", "timeout", "cancelled"]);
@@ -118,29 +119,42 @@ export default function TasksPage() {
 
       <Glass padding={18} radius={18} style={{ marginBottom: 18 }}>
         <div className="grid grid-cols-1 sm:flex gap-2.5 mb-2.5">
-          <label className="aurora-input w-full sm:flex-1 sm:min-w-[200px]">
+          <div className="aurora-input w-full sm:flex-1 sm:min-w-[200px]">
             <Icon name="devices" size={15} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-            <select value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>
-              {devices.length === 0 && <option value="">{t.tasks.noDevices}</option>}
-              {devices.map((d) => (
-                <option key={d.device_id} value={d.device_id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            <CustomSelect
+              value={deviceId}
+              onChange={setDeviceId}
+              options={
+                devices.length === 0
+                  ? [{ value: "", label: t.tasks.noDevices }]
+                  : devices.map((d) => ({ value: d.device_id, label: d.name }))
+              }
+              variant="inline"
+              searchable={devices.length > 8}
+              maxWidthClass="flex-1 w-full max-w-none"
+              className="text-[14px]"
+              ariaLabel="选择目标设备"
+              menuTitle="选择目标设备"
+            />
+          </div>
 
           <div className="grid grid-cols-2 sm:flex gap-2.5">
-            <label className="aurora-input w-full sm:min-w-[140px]">
+            <div className="aurora-input w-full sm:min-w-[140px]">
               <Icon name="command" size={15} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-              <select
+              <CustomSelect
                 value={action}
-                onChange={(e) => setAction(e.target.value as "shell" | "agent")}
-              >
-                <option value="shell">{t.tasks.shell}</option>
-                <option value="agent">{t.tasks.agent}</option>
-              </select>
-            </label>
+                onChange={(v) => setAction(v as "shell" | "agent")}
+                options={[
+                  { value: "shell", label: t.tasks.shell },
+                  { value: "agent", label: t.tasks.agent },
+                ]}
+                variant="inline"
+                maxWidthClass="flex-1 w-full max-w-none"
+                className="text-[14px]"
+                ariaLabel="选择执行模式"
+                menuTitle="选择执行模式"
+              />
+            </div>
 
             <label className="aurora-input w-full sm:w-[130px]">
               <Icon name="clock" size={15} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />

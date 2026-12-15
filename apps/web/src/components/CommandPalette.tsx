@@ -814,7 +814,6 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                     </div>
                     {h.matched_semantically && (
                       <span
-                        title={isZh ? "向量语义召回" : "Semantic vector match"}
                         style={{
                           display: "inline-flex",
                           alignItems: "center",

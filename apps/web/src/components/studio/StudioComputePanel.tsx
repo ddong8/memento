@@ -10,6 +10,7 @@ import {
 } from "@/lib/studio-api";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 
 interface Props {
   compute: StudioComputeState | null;
@@ -553,17 +554,16 @@ export function StudioComputePanel({
             <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
               本次拉取模型套装
             </label>
-            <select
+            <CustomSelect
               value={config.compute_models}
-              onChange={(e) => setConfig({ ...config, compute_models: e.target.value })}
-              style={fieldStyle}
-            >
-              {MODEL_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setConfig({ ...config, compute_models: v })}
+              options={MODEL_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+              variant="field"
+              size="sm"
+              style={{ padding: "9px 10px", borderRadius: 10, fontSize: 13 }}
+              ariaLabel="本次拉取模型套装"
+              menuTitle="本次拉取模型套装"
+            />
           </div>
 
           <div>
@@ -600,16 +600,21 @@ export function StudioComputePanel({
             <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
               调度方式
             </label>
-            <select
+            <CustomSelect
               value={config.compute_provider}
-              onChange={(e) => setConfig({ ...config, compute_provider: e.target.value })}
-              style={fieldStyle}
-            >
-              <option value="auto">自动（优先官方 Colab CLI，无人值守）</option>
-              <option value="colab_cli">强制官方 Colab CLI（直接申请 GPU）</option>
-              <option value="colab_mcp">本机 Chrome 浏览器 MCP</option>
-              <option value="manual">手动固定 ComfyUI 地址</option>
-            </select>
+              onChange={(v) => setConfig({ ...config, compute_provider: v })}
+              options={[
+                { value: "auto", label: "自动（优先官方 Colab CLI，无人值守）" },
+                { value: "colab_cli", label: "强制官方 Colab CLI（直接申请 GPU）" },
+                { value: "colab_mcp", label: "本机 Chrome 浏览器 MCP" },
+                { value: "manual", label: "手动固定 ComfyUI 地址" },
+              ]}
+              variant="field"
+              size="sm"
+              style={{ padding: "9px 10px", borderRadius: 10, fontSize: 13 }}
+              ariaLabel="调度方式"
+              menuTitle="调度方式"
+            />
           </div>
 
           <div>
@@ -630,14 +635,19 @@ export function StudioComputePanel({
             <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
               MiniMax-H3 权重精度
             </label>
-            <select
+            <CustomSelect
               value={config.h3_precision || "bf16"}
-              onChange={(e) => setConfig({ ...config, h3_precision: e.target.value })}
-              style={fieldStyle}
-            >
-              <option value="bf16">BF16 高精无量化（40G + Qwen3-VL INT8，推荐）</option>
-              <option value="int8">INT8 轻量提速（21G + NVFP4，24G/双路）</option>
-            </select>
+              onChange={(v) => setConfig({ ...config, h3_precision: v })}
+              options={[
+                { value: "bf16", label: "BF16 高精无量化（40G + Qwen3-VL INT8，推荐）" },
+                { value: "int8", label: "INT8 轻量提速（21G + NVFP4，24G/双路）" },
+              ]}
+              variant="field"
+              size="sm"
+              style={{ padding: "9px 10px", borderRadius: 10, fontSize: 13 }}
+              ariaLabel="MiniMax-H3 权重精度"
+              menuTitle="MiniMax-H3 权重精度"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -645,14 +655,19 @@ export function StudioComputePanel({
               <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
                 H3 原生画质
               </label>
-              <select
+              <CustomSelect
                 value={config.h3_resolution || "768p"}
-                onChange={(e) => setConfig({ ...config, h3_resolution: e.target.value })}
-                style={fieldStyle}
-              >
-                <option value="768p">768P 原生高清（768x1344）</option>
-                <option value="576p">576P 剧情速出（576x1024）</option>
-              </select>
+                onChange={(v) => setConfig({ ...config, h3_resolution: v })}
+                options={[
+                  { value: "768p", label: "768P 原生高清（768x1344）" },
+                  { value: "576p", label: "576P 剧情速出（576x1024）" },
+                ]}
+                variant="field"
+                size="sm"
+                style={{ padding: "9px 10px", borderRadius: 10, fontSize: 13 }}
+                ariaLabel="H3 原生画质"
+                menuTitle="H3 原生画质"
+              />
             </div>
             <div>
               <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>

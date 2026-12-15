@@ -133,7 +133,7 @@ export function PreviewPanel({
               setOpen(null);
             }}
             className="p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] cursor-pointer"
-            title={isZh ? "返回端口列表" : "Back"}
+            aria-label={isZh ? "返回端口列表" : "Back"}
           >
             <Icon name="arrow_left" size={13} />
           </button>
@@ -170,7 +170,7 @@ export function PreviewPanel({
                 color: designMode ? "#fff" : "var(--aurora-fg2)",
                 borderColor: designMode ? "var(--aurora-accent)" : "var(--aurora-border)",
               }}
-              title={isZh ? "开启后点击页面任意元素，自动提取选择器与样式发给智能体" : "Click any element to send its DOM/CSS to the agent"}
+              aria-label={isZh ? "开启后点击页面任意元素，自动提取选择器与样式发给智能体" : "Click any element to send its DOM/CSS to the agent"}
             >
               <Icon name="sparkles" size={11.5} />
               <span>{designMode ? (isZh ? "点选元素中" : "Picking…") : isZh ? "元素拾取" : "Design"}</span>
@@ -181,7 +181,7 @@ export function PreviewPanel({
             type="button"
             onClick={() => setFrameKey((k) => k + 1)}
             className="p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] cursor-pointer"
-            title={isZh ? "刷新" : "Reload"}
+            aria-label={isZh ? "刷新" : "Reload"}
           >
             <Icon name="refresh" size={13} />
           </button>
@@ -190,7 +190,7 @@ export function PreviewPanel({
             target="_blank"
             rel="noreferrer"
             className="p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)]"
-            title={isZh ? "在新标签页打开" : "Open in a new tab"}
+            aria-label={isZh ? "在新标签页打开" : "Open in a new tab"}
           >
             <Icon name="external_link" size={13} />
           </a>
@@ -279,7 +279,7 @@ export function PreviewPanel({
           type="button"
           onClick={() => void load()}
           className="p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] cursor-pointer"
-          title={isZh ? "刷新" : "Refresh"}
+          aria-label={isZh ? "刷新" : "Refresh"}
         >
           <Icon name="refresh" size={14} className={loading ? "animate-spin" : ""} />
         </button>

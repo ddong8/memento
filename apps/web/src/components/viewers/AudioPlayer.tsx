@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { FiPlay, FiPause, FiDownload, FiCopy, FiCheck, FiSidebar } from "react-icons/fi";
+import { Icon } from "@/components/aurora/Icon";
 import { SiWechat } from "react-icons/si";
 import { showInAppToast } from "@/lib/native-notify";
 import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/lib/media-share";
@@ -144,12 +144,12 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
             type="button"
             onClick={togglePlay}
             className="w-10 h-10 rounded-full bg-[var(--aurora-accent)] hover:opacity-90 flex items-center justify-center text-white shrink-0 shadow-md transition-all active:scale-95"
-            title={isPlaying ? "暂停" : "播放"}
+            aria-label={isPlaying ? "暂停" : "播放"}
           >
-            {isPlaying ? <FiPause className="w-4 h-4" /> : <FiPlay className="w-4 h-4 ml-0.5" />}
+            {isPlaying ? <Icon name="pause" size={16} /> : <Icon name="play" size={16} className="ml-0.5" />}
           </button>
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-[var(--aurora-fg1)] truncate" title={displayTitle}>
+            <div className="text-xs font-semibold text-[var(--aurora-fg1)] truncate">
               {displayTitle}
             </div>
             <div className="text-[11px] font-mono text-[var(--aurora-fg3)] flex items-center gap-2 mt-0.5">
@@ -165,7 +165,7 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
             type="button"
             onClick={toggleRate}
             className="px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] text-[var(--aurora-fg2)] text-[11px] font-mono transition-colors"
-            title="切换播放倍速"
+            aria-label="切换播放倍速"
           >
             {playbackRate}x
           </button>
@@ -173,17 +173,17 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
             <button
               type="button"
               onClick={() => inspector.openMediaByUrl(src, displayTitle)}
-              title="在右侧独立窗播放"
+              aria-label="在右侧独立窗播放"
               className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] transition-colors"
             >
-              <FiSidebar className="w-3.5 h-3.5" />
+              <Icon name="sidebar" size={14} />
             </button>
           )}
           <button
             type="button"
             onClick={handleShare}
             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] text-[11px] font-medium transition-colors cursor-pointer"
-            title={localPath ? "发给微信（桌面端也可直接拖拽卡片到微信聊天框）" : "发给微信 / 分享音频文件"}
+            aria-label={localPath ? "发给微信（桌面端也可直接拖拽卡片到微信聊天框）" : "发给微信 / 分享音频文件"}
           >
             <SiWechat className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{getShareToWeChatLabel()}</span>
@@ -192,9 +192,9 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
             type="button"
             onClick={handleCopy}
             className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors"
-            title="复制链接"
+            aria-label="复制链接"
           >
-            {copied ? <FiCheck className="w-3.5 h-3.5 text-emerald-500" /> : <FiCopy className="w-3.5 h-3.5" />}
+            {copied ? <Icon name="check" size={14} className="text-emerald-500" /> : <Icon name="copy" size={14} />}
           </button>
           <a
             href={finalDownloadUrl}
@@ -202,9 +202,9 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
             target="_blank"
             rel="noopener noreferrer"
             className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors"
-            title="下载音频文件"
+            aria-label="下载音频文件"
           >
-            <FiDownload className="w-3.5 h-3.5" />
+            <Icon name="download" size={14} />
           </a>
         </div>
       </div>

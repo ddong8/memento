@@ -371,7 +371,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             className={`flex items-center gap-2.5 min-w-0 app-region-no-drag ${
               collapsed ? "w-full justify-center" : "flex-1"
             }`}
-            title={collapsed ? "Memento · 展开侧边栏 (⌘B)" : undefined}
+            aria-label={collapsed ? "Memento · 展开侧边栏 (⌘B)" : undefined}
           >
             <MementoMark size={28} radius={8} />
             {!collapsed && (
@@ -402,7 +402,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             <button
               type="button"
               onClick={toggleCollapsed}
-              title="折叠侧边栏 (⌘B)"
+              aria-label="折叠侧边栏 (⌘B)"
               className="hidden lg:flex items-center justify-center w-7 h-7 rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
               style={{ border: "none", background: "transparent", cursor: "pointer" }}
             >
@@ -650,7 +650,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             <button
               type="button"
               onClick={toggleCollapsed}
-              title="展开侧边栏 (⌘B)"
+              aria-label="展开侧边栏 (⌘B)"
               className="w-full flex items-center justify-center pt-2 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] transition-colors"
               style={{ background: "transparent", border: "none", cursor: "pointer" }}
             >
@@ -861,7 +861,7 @@ const NavRow = memo(function NavRow({
       onClick={handleClick}
       onMouseEnter={handleMouseEnter}
       onTouchStart={handleMouseEnter}
-      title={collapsed ? label + (badge ? ` (${badge})` : "") : undefined}
+      aria-label={collapsed ? label + (badge ? ` (${badge})` : "") : undefined}
       className={`group flex items-center relative select-none transition-colors duration-150 ${
         collapsed ? "justify-center py-2 px-0 mx-2 my-0.5" : "justify-start py-1.5 px-3 mx-2 my-0.5"
       } rounded-lg ${

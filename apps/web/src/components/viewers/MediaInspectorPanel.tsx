@@ -3,28 +3,7 @@
 import Link from "next/link";
 import React, { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import {
-  FiCheck,
-  FiChevronLeft,
-  FiChevronRight,
-  FiCopy,
-  FiExternalLink,
-  FiFileText,
-  FiFilm,
-  FiFolder,
-  FiImage,
-  FiLayers,
-  FiMaximize2,
-  FiMinimize2,
-  FiMoreHorizontal,
-  FiMusic,
-  FiRefreshCw,
-  FiRotateCw,
-  FiShare2,
-  FiSliders,
-  FiVideo,
-  FiX,
-} from "react-icons/fi";
+import { Icon } from "@/components/aurora/Icon";
 import { SiWechat } from "react-icons/si";
 import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
 import {
@@ -404,25 +383,25 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   const getItemIcon = (type: MediaItem["type"]) => {
     switch (type) {
       case "video":
-        return <FiVideo className="w-3.5 h-3.5 text-sky-400" />;
+        return <Icon name="video" size={14} className="text-sky-400" />;
       case "audio":
-        return <FiMusic className="w-3.5 h-3.5 text-emerald-400" />;
+        return <Icon name="music" size={14} className="text-emerald-400" />;
       case "image":
-        return <FiImage className="w-3.5 h-3.5 text-purple-400" />;
+        return <Icon name="image" size={14} className="text-purple-400" />;
       case "markdown":
-        return <FiFileText className="w-3.5 h-3.5 text-amber-400" />;
+        return <Icon name="file_text" size={14} className="text-amber-400" />;
       case "subtitle":
-        return <FiFileText className="w-3.5 h-3.5 text-indigo-400" />;
+        return <Icon name="file_text" size={14} className="text-indigo-400" />;
       case "presentation":
-        return <FiSliders className="w-3.5 h-3.5 text-orange-400" />;
+        return <Icon name="sliders" size={14} className="text-orange-400" />;
       case "spreadsheet":
-        return <FiLayers className="w-3.5 h-3.5 text-emerald-400" />;
+        return <Icon name="layers" size={14} className="text-emerald-400" />;
       case "document":
-        return <FiFileText className="w-3.5 h-3.5 text-blue-400" />;
+        return <Icon name="file_text" size={14} className="text-blue-400" />;
       case "pdf":
-        return <FiFileText className="w-3.5 h-3.5 text-rose-400" />;
+        return <Icon name="file_text" size={14} className="text-rose-400" />;
       default:
-        return <FiFileText className="w-3.5 h-3.5 text-amber-400" />;
+        return <Icon name="file_text" size={14} className="text-amber-400" />;
     }
   };
 
@@ -467,7 +446,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         {!isExpandedFull && (
           <div
             onMouseDown={handleMouseDown}
-            title="拖拽调节独立窗宽度"
+            aria-label="拖拽调节独立窗宽度"
             className="hidden lg:block absolute left-0 top-0 bottom-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-[var(--aurora-accent)]/60 active:bg-[var(--aurora-accent)] transition-colors z-30"
           />
         )}
@@ -487,7 +466,6 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 }
               }}
               className={`flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden ${resolved.localPath ? "app-region-no-drag cursor-grab" : ""}`}
-              title={resolved.localPath ? `${displayTitle}（按住可直接拖进微信聊天窗口）` : displayTitle}
             >
               <span className="flex items-center justify-center w-6 h-6 rounded-md bg-[var(--aurora-accent-soft)] border border-[var(--aurora-border)] text-[var(--aurora-accent)] shrink-0">
                 {getItemIcon(activeMedia.type)}
@@ -512,7 +490,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     aria-label="上一个媒体"
                     className="h-9 w-9 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
                   >
-                    <FiChevronLeft className="w-4 h-4" />
+                    <Icon name="chevron_left" size={16} />
                   </button>
                   <span className="px-0.5 text-[11px] font-medium text-[var(--aurora-fg2)] tabular-nums select-none">
                     {currentIndex + 1}/{mediaList.length}
@@ -523,7 +501,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     aria-label="下一个媒体"
                     className="h-9 w-9 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
                   >
-                    <FiChevronRight className="w-4 h-4" />
+                    <Icon name="chevron_right" size={16} />
                   </button>
                 </div>
               )}
@@ -532,7 +510,6 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={() => void handleShare()}
                 aria-label={wechatShareLabel}
-                title={resolved.localPath ? "发给微信（复制真实文件并打开微信）" : wechatShareLabel}
                 className="inspectorbar-show-340 h-8 w-8 items-center justify-center rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
               >
                 <SiWechat className="w-4 h-4" />
@@ -552,7 +529,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
                 }`}
               >
-                <FiMoreHorizontal className="w-4 h-4" />
+                <Icon name="more" size={16} />
               </button>
 
               {/* 手机/横屏满屏旋转 */}
@@ -566,7 +543,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
                 }`}
               >
-                <FiRotateCw className={`w-3.5 h-3.5 transition-transform duration-300 ${isLandscape ? "rotate-90 text-[var(--aurora-accent)]" : ""}`} />
+                <Icon name="rotate" size={14} className={`transition-transform duration-300 ${isLandscape ? "rotate-90 text-[var(--aurora-accent)]" : ""}`} />
               </button>
 
               <button
@@ -587,7 +564,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
                 }`}
               >
-                {isExpandedFull ? <FiMinimize2 className="w-3.5 h-3.5" /> : <FiMaximize2 className="w-3.5 h-3.5" />}
+                {isExpandedFull ? <Icon name="minimize" size={14} /> : <Icon name="maximize" size={14} />}
               </button>
 
               <button
@@ -596,7 +573,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 aria-label="关闭工作台视窗"
                 className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0 cursor-pointer"
               >
-                <FiX className="w-4 h-4" />
+                <Icon name="close" size={16} />
               </button>
             </div>
           </div>
@@ -629,7 +606,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 }}
                 className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
-                <FiRefreshCw className="w-3.5 h-3.5 text-[var(--aurora-fg3)] shrink-0" />
+                <Icon name="refresh" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                 <span>刷新最新内容</span>
               </button>
 
@@ -643,9 +620,9 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
                 {copied ? (
-                  <FiCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <Icon name="check" size={14} className="text-emerald-500 shrink-0" />
                 ) : (
-                  <FiCopy className="w-3.5 h-3.5 text-[var(--aurora-fg3)] shrink-0" />
+                  <Icon name="copy" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                 )}
                 <span>{copied ? "已复制" : resolved.localPath ? "复制本地路径" : "复制访问链接"}</span>
               </button>
@@ -660,7 +637,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   }}
                   className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
                 >
-                  <FiFolder className="w-3.5 h-3.5 text-[var(--aurora-fg3)] shrink-0" />
+                  <Icon name="folder" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                   <span>{activeMedia.type === "markdown" ? "在文件夹中定位" : "在文件夹中定位原片"}</span>
                 </button>
               )}
@@ -694,7 +671,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   }}
                   className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
                 >
-                  <FiShare2 className="w-3.5 h-3.5 text-[var(--aurora-fg3)] shrink-0" />
+                  <Icon name="share" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                   <span>系统分享（隔空投送等）</span>
                 </button>
               )}
@@ -708,7 +685,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 }}
                 className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
-                <FiExternalLink className="w-3.5 h-3.5 text-[var(--aurora-fg3)] shrink-0" />
+                <Icon name="external_link" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                 <span>{resolved.localPath ? "在系统应用中打开" : "新标签独立打开"}</span>
               </button>
 
@@ -726,7 +703,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     style={{ textDecoration: "none" }}
                   >
                     <span className="flex items-center gap-2.5">
-                      <FiFilm className="w-3.5 h-3.5 shrink-0" />
+                      <Icon name="film" size={14} className="shrink-0" />
                       <span>打开 AI 演播台</span>
                     </span>
                   </Link>

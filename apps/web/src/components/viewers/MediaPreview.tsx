@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { FiDownload, FiVideo, FiFileText, FiSidebar } from "react-icons/fi";
+import { Icon } from "@/components/aurora/Icon";
 import { SiWechat } from "react-icons/si";
 import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/lib/media-share";
 import { useMediaInspector } from "./MediaInspectorContext";
@@ -62,7 +62,7 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
       <div className="my-3">
         <div className="flex items-center justify-between text-xs text-[var(--aurora-fg3)] mb-1 px-1">
           <div className="flex items-center gap-1.5 font-medium text-[var(--aurora-fg2)]">
-            <FiVideo className="w-3.5 h-3.5 text-[var(--aurora-accent)]" />
+            <Icon name="video" size={14} className="text-[var(--aurora-accent)]" />
             <span>视频产物：{displayTitle}</span>
           </div>
           <div className="flex items-center gap-2.5">
@@ -72,7 +72,7 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
                 onClick={() => inspector.openMediaByUrl(url, displayTitle)}
                 className="text-[var(--aurora-accent)] hover:underline text-[11px] flex items-center gap-1 font-medium"
               >
-                <FiSidebar className="w-3 h-3" />
+                <Icon name="sidebar" size={12} />
                 <span>独立窗播放</span>
               </button>
             )}
@@ -111,10 +111,10 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
     >
       <div className="flex items-center gap-2.5 min-w-0">
         <span className="p-2 rounded-lg bg-[var(--aurora-accent)]/10 text-[var(--aurora-accent)] shrink-0">
-          <FiFileText className="w-4 h-4" />
+          <Icon name="file_text" size={16} />
         </span>
         <div className="min-w-0">
-          <div className="text-xs font-medium text-[var(--aurora-fg1)] truncate" title={displayTitle}>
+          <div className="text-xs font-medium text-[var(--aurora-fg1)] truncate">
             {displayTitle}
           </div>
           <div className="text-[10px] text-[var(--aurora-fg3)] uppercase">
@@ -135,7 +135,7 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
             })
           }
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] border border-[#07C160]/25 text-xs font-medium transition-all cursor-pointer shrink-0"
-          title={resolved.localPath ? "发给微信（复制真实文件，也可直接拖进微信）" : "发给微信 / 分享文件"}
+          aria-label={resolved.localPath ? "发给微信（复制真实文件，也可直接拖进微信）" : "发给微信 / 分享文件"}
         >
           <SiWechat className="w-3.5 h-3.5" />
           <span>{getShareToWeChatLabel()}</span>
@@ -147,7 +147,7 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
           rel="noopener noreferrer"
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--aurora-accent)] hover:opacity-90 text-white text-xs font-medium transition-all shrink-0"
         >
-          <FiDownload className="w-3.5 h-3.5" />
+          <Icon name="download" size={14} />
           <span>下载</span>
         </a>
       </div>

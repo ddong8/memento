@@ -363,14 +363,12 @@ export function LifeRhythmView() {
                       width: `${(currentDay.productive_minutes / currentDay.total_screen_minutes) * 100}%`,
                       background: "var(--aurora-accent)",
                     }}
-                    title="工作专注时长"
                   />
                   <div
                     style={{
                       width: `${(currentDay.distraction_minutes / currentDay.total_screen_minutes) * 100}%`,
                       background: "#F59E0B",
                     }}
-                    title="娱乐与分心时长"
                   />
                 </div>
               )}

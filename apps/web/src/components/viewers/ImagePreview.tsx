@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FiImage, FiZoomIn } from "react-icons/fi";
+import { Icon } from "@/components/aurora/Icon";
 import { ImageViewerModal } from "./ImageViewerModal";
 import { resolveMediaUrl, useDirectSrc } from "./media-utils";
 
@@ -37,8 +37,8 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
   if (loadError) {
     const errorCard = (
       <div className={`${isStage ? "" : "my-2"} inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 text-xs text-[var(--aurora-fg2)] ${className}`}>
-        <span className="text-amber-400 shrink-0"><FiImage className="w-3.5 h-3.5" /></span>
-        <span className="font-mono text-xs truncate max-w-[240px] text-[var(--aurora-fg1)]" title={displayTitle}>
+        <span className="text-amber-400 shrink-0"><Icon name="image" size={14} /></span>
+        <span className="font-mono text-xs truncate max-w-[240px] text-[var(--aurora-fg1)]">
           {displayTitle}
         </span>
         <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-medium shrink-0">
@@ -82,7 +82,7 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
       />
       <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white pointer-events-none">
         <span className="p-2.5 rounded-full bg-black/70 backdrop-blur-md shadow-lg transform scale-90 group-hover:scale-100 transition-transform">
-          <FiZoomIn className="w-4 h-4" />
+          <Icon name="zoom_in" size={16} />
         </span>
       </div>
     </div>

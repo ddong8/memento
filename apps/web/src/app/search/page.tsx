@@ -8,6 +8,7 @@ import { useI18n, fmt } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, GhostInput, TopBar, Skeleton } from "@/components/aurora/primitives";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 
 /** Escape regex metacharacters before building a highlight pattern.
  *  Without this, searching "c++" or "foo(" throws inside the RegExp
@@ -101,19 +102,28 @@ function SearchPageInner() {
           wrapClassName="w-full sm:flex-1"
         />
         <div className="flex items-center gap-2.5 w-full sm:w-auto">
-          <label className="aurora-input flex-1 sm:w-[160px]">
+          <div className="aurora-input flex-1 sm:w-[160px]">
             <Icon name="grid" size={15} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-            <select value={toolFilter} onChange={(e) => setToolFilter(e.target.value)}>
-              <option value="">{t.searchPage.allTools}</option>
-              <option value="claude_code">Claude Code</option>
-              <option value="openclaw">OpenClaw</option>
-              <option value="codex">Codex</option>
-              <option value="antigravity">Antigravity</option>
-              <option value="workbuddy">WorkBuddy</option>
-              <option value="obsidian">Obsidian</option>
-              <option value="cursor">Cursor</option>
-            </select>
-          </label>
+            <CustomSelect
+              value={toolFilter}
+              onChange={setToolFilter}
+              options={[
+                { value: "", label: t.searchPage.allTools },
+                { value: "claude_code", label: "Claude Code" },
+                { value: "openclaw", label: "OpenClaw" },
+                { value: "codex", label: "Codex" },
+                { value: "antigravity", label: "Antigravity" },
+                { value: "workbuddy", label: "WorkBuddy" },
+                { value: "obsidian", label: "Obsidian" },
+                { value: "cursor", label: "Cursor" },
+              ]}
+              variant="inline"
+              maxWidthClass="flex-1 w-full max-w-none"
+              className="text-[14px]"
+              ariaLabel="按工具筛选"
+              menuTitle="按工具筛选"
+            />
+          </div>
           <Btn type="submit" disabled={loading} icon={loading ? undefined : "search"}>
             {loading ? "…" : t.search}
           </Btn>
@@ -148,7 +158,7 @@ function SearchPageInner() {
                 <span style={{ color: "var(--aurora-accent)" }}>{t.searchPage.semanticOn}</span>
               </>
             ) : (
-              <span style={{ color: "var(--aurora-fg4)" }} title={t.searchPage.semanticHint}>
+              <span style={{ color: "var(--aurora-fg4)" }}>
                 {t.searchPage.semanticOff}
               </span>
             )}

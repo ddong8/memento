@@ -381,7 +381,7 @@ export const AskTopBar = memo(function AskTopBar({
           size="sm"
           icon="clock"
           onClick={onOpenHistory}
-          title={isZh ? "查看历史对话" : "View history"}
+          aria-label={isZh ? "查看历史对话" : "View history"}
           className="shrink-0"
         >
           <span className="askbar-show-860">{t.ask.historyTitle}</span>
@@ -408,7 +408,7 @@ export const AskTopBar = memo(function AskTopBar({
           size="sm"
           icon="plus"
           onClick={onNewChat}
-          title={t.ask.newChat}
+          aria-label={t.ask.newChat}
           className="shrink-0 askbar-icon-1020"
         >
           <span className="askbar-show-1020">{t.ask.newChat}</span>
@@ -470,7 +470,7 @@ export const AskTopBar = memo(function AskTopBar({
             size="sm"
             icon="more"
             onClick={() => void openMoreMenu()}
-            title={isZh ? "更多会话操作" : "More actions"}
+            aria-label={isZh ? "更多会话操作" : "More actions"}
             className="shrink-0"
             style={{ width: 32, padding: 0 }}
           />

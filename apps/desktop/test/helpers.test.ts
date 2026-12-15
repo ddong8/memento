@@ -1,16 +1,27 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  buildContextMenuItems,
   classifyWillNavigate,
   normalizeMenuItems,
   createNotificationDeduper,
   getMediaMimeType,
   getTodayKey,
+  loadDesktopPrefs,
   normalizeDesktopAppName,
+  normalizeDesktopTheme,
   parseByteRange,
   mediaRemoteUrl,
   parseMementoMediaFilePath,
+  resolveEffectiveDarkTheme,
   resolveSameOriginAppPath,
+  resolveWindowBackgroundColor,
+  saveDesktopPrefs,
+  shouldPromptNativeServerSwitchConfirm,
+  validateSwitchServerUrl,
 } from "../src/helpers";
 
 describe("media byte ranges", () => {
@@ -286,5 +297,68 @@ describe("will-navigate classification & server-switch browser loop protection",
         switchingServer: false,
       }),
     ).toBe("ignore");
+  });
+});
+
+describe("desktop theme persistence, context menu dedup, and server switch helpers", () => {
+  it("persists desktop theme preference and resolves solid startup background colors", () => {
+    const dir = mkdtempSync(join(tmpdir(), "memento-prefs-"));
+    try {
+      const prefsFile = join(dir, "desktop-prefs.json");
+      expect(loadDesktopPrefs(prefsFile)).toEqual({ themeSource: "system" });
+
+      saveDesktopPrefs(prefsFile, { themeSource: "dark" });
+      expect(loadDesktopPrefs(prefsFile)).toEqual({ themeSource: "dark" });
+
+      saveDesktopPrefs(prefsFile, { themeSource: "light" });
+      expect(loadDesktopPrefs(prefsFile)).toEqual({ themeSource: "light" });
+
+      expect(normalizeDesktopTheme("dark")).toBe("dark");
+      expect(normalizeDesktopTheme("light")).toBe("light");
+      expect(normalizeDesktopTheme("invalid")).toBe("system");
+
+      expect(resolveEffectiveDarkTheme("dark", false)).toBe(true);
+      expect(resolveEffectiveDarkTheme("light", true)).toBe(false);
+      expect(resolveEffectiveDarkTheme("system", true)).toBe(true);
+      expect(resolveEffectiveDarkTheme("system", false)).toBe(false);
+
+      expect(resolveWindowBackgroundColor(true)).toBe("#0B0A12");
+      expect(resolveWindowBackgroundColor(false)).toBe("#F6F5FA");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("never duplicates the copy item when text is selected inside an editable input", () => {
+    const editableSelected = buildContextMenuItems({ selectionText: "hello", isEditable: true });
+    const copyCount = editableSelected.filter((item) => "role" in item && item.role === "copy").length;
+    expect(copyCount).toBe(1);
+    expect(editableSelected.some((item) => "role" in item && item.role === "paste")).toBe(true);
+
+    const readOnlySelected = buildContextMenuItems({ selectionText: "hello", isEditable: false });
+    expect(readOnlySelected.filter((item) => "role" in item && item.role === "copy")).toHaveLength(1);
+    expect(readOnlySelected.some((item) => "role" in item && item.role === "paste")).toBe(false);
+
+    const readOnlyEmpty = buildContextMenuItems({ selectionText: "", isEditable: false });
+    expect(readOnlyEmpty).toEqual([{ label: "全选", role: "selectAll" }]);
+  });
+
+  it("handles server switch confirmation policy and URL validation consistently", () => {
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true })).toBe(false);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: false })).toBe(true);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: false, confirmed: true })).toBe(false);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: false, skipConfirm: true })).toBe(false);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true, confirmed: false })).toBe(true);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true, skipConfirm: false })).toBe(true);
+
+    expect(validateSwitchServerUrl("https://mem.ihasy.com/")).toEqual({ ok: true, url: "https://mem.ihasy.com" });
+    expect(validateSwitchServerUrl("ftp://bad.example")).toEqual({
+      ok: false,
+      error: "服务器地址必须以 http:// 或 https:// 开头",
+    });
+    expect(validateSwitchServerUrl("https://other.example", "https://corp.example")).toEqual({
+      ok: false,
+      error: "这台电脑的管理员已指定服务器 https://corp.example，不能切换",
+    });
   });
 });

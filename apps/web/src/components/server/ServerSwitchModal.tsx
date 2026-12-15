@@ -38,6 +38,9 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
   const { t } = useI18n();
   const s = t.serverSwitch;
   const isDesktop = Boolean(desktop());
+  const isMobileApp =
+    typeof window !== "undefined" &&
+    (Boolean(window.ReactNativeWebView) || /MementoMobile/i.test(navigator.userAgent || ""));
 
   const [internalOpen, setInternalOpen] = useState(initialOpen);
   const isOpen = externalOpen !== undefined ? externalOpen : internalOpen;
@@ -246,22 +249,22 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
         backdropFilter: "blur(12px)",
         WebkitBackdropFilter: "blur(12px)",
         display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "16px 16px calc(16px + var(--memento-tabbar-inset, 0px))",
+        paddingBottom: "var(--memento-tabbar-inset, 0px)",
       }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={s.title}
-        onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: 540, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 32px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}
-      >
+      <div className="flex flex-1 items-end sm:items-center justify-center p-0 sm:p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={s.title}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full sm:max-w-[540px] flex flex-col"
+          style={{ maxHeight: "min(90dvh, calc(100dvh - 16px - var(--memento-tabbar-inset, 0px)))" }}
+        >
         <Glass
-          padding={26}
+          padding="clamp(16px, 3.5vw, 26px)"
           radius={22}
-          className="memento-popover-solid"
+          className="memento-popover-solid rounded-t-2xl rounded-b-none sm:rounded-[22px]"
           style={{
             display: "flex",
             flexDirection: "column",
@@ -269,11 +272,15 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
             overflowY: "auto",
             background: "var(--aurora-surface-solid)",
             border: "1px solid var(--aurora-border-strong)",
+            paddingBottom: "max(20px, env(safe-area-inset-bottom, 0px))",
           }}
         >
+          <div className="sm:hidden flex justify-center -mt-1.5 -mb-2">
+            <div className="h-1 w-9 rounded-full bg-[var(--aurora-border-strong)]" />
+          </div>
           {/* Header */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
               <div
                 style={{
                   width: 38,
@@ -290,7 +297,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
               >
                 <Icon name="server" size={19} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.02em" }}>
                   {s.title}
                 </h3>
@@ -301,28 +308,11 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
             </div>
 
             <button
+              type="button"
               onClick={close}
-              aria-label="Close"
-              style={{
-                background: "transparent",
-                border: 0,
-                cursor: "pointer",
-                padding: 6,
-                borderRadius: 8,
-                color: "var(--aurora-fg4)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                transition: "all .15s",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.color = "var(--aurora-fg1)";
-                e.currentTarget.style.background = "var(--aurora-chip)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.color = "var(--aurora-fg4)";
-                e.currentTarget.style.background = "transparent";
-              }}
+              aria-label="关闭"
+              className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+              style={{ background: "transparent", border: 0 }}
             >
               <Icon name="close" size={18} />
             </button>
@@ -364,12 +354,12 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
             style={{
               padding: "14px 16px",
               borderRadius: 14,
-              background: "var(--aurora-card-bg)",
+              background: "var(--aurora-surface-mute)",
               border: "1px solid var(--aurora-border)",
               boxShadow: "0 2px 10px rgba(0,0,0,0.04)",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                 <span
                   style={{
@@ -385,7 +375,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                 </span>
               </div>
               <Chip tone="accent">
-                {isDesktop ? (isStandaloneLocal ? "单机模式（本机）" : "服务端模式 (Electron)") : "网页模式 (Web)"}
+                {isDesktop ? (isStandaloneLocal ? "单机模式（本机）" : "服务端模式 (Electron)") : isMobileApp ? "移动端 App" : "网页模式 (Web)"}
               </Chip>
             </div>
 
@@ -452,7 +442,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
             <div style={{ fontSize: 12, fontWeight: 600, color: "var(--aurora-fg3)", marginBottom: 8, letterSpacing: "0.02em" }}>
               {isDesktop ? "切换到服务端模式" : "快捷预设"}
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {/* Official Cloud */}
               <div
                 data-testid="preset-official-cloud"
@@ -460,7 +450,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                 style={{
                   padding: "12px 14px",
                   borderRadius: 14,
-                  background: currentServer === DEFAULT_OFFICIAL_SERVER ? "var(--aurora-accent-soft)" : "var(--aurora-card-bg)",
+                  background: currentServer === DEFAULT_OFFICIAL_SERVER ? "var(--aurora-accent-soft)" : "var(--aurora-surface-mute)",
                   border: `1px solid ${currentServer === DEFAULT_OFFICIAL_SERVER ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
                   cursor: switching ? "not-allowed" : "pointer",
                   transition: "all .15s",
@@ -495,7 +485,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                 style={{
                   padding: "12px 14px",
                   borderRadius: 14,
-                  background: currentServer === DEFAULT_LOCAL_SERVER ? "var(--aurora-accent-soft)" : "var(--aurora-card-bg)",
+                  background: currentServer === DEFAULT_LOCAL_SERVER ? "var(--aurora-accent-soft)" : "var(--aurora-surface-mute)",
                   border: `1px solid ${currentServer === DEFAULT_LOCAL_SERVER ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
                   cursor: switching ? "not-allowed" : "pointer",
                   transition: "all .15s",
@@ -531,8 +521,8 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
             <div style={{ fontSize: 12, fontWeight: 600, color: "var(--aurora-fg3)", letterSpacing: "0.02em" }}>
               {s.customServer}
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <div style={{ flex: 1 }}>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex-1 min-w-0">
                 <GhostInput
                   icon="server"
                   type="text"
@@ -542,25 +532,29 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                   style={{ fontSize: 13, width: "100%" }}
                 />
               </div>
-              <Btn
-                type="button"
-                variant="glass"
-                size="md"
-                disabled={!customInput.trim() || latencies[customInput.trim()]?.loading}
-                onClick={() => ping(customInput)}
-                icon="refresh"
-              >
-                {latencies[customInput.trim()]?.loading ? s.pinging : s.ping}
-              </Btn>
-              <Btn
-                type="submit"
-                variant="primary"
-                size="md"
-                disabled={!customInput.trim() || switching}
-                iconRight="arrow_right"
-              >
-                {switching ? s.switching : s.switchToThis}
-              </Btn>
+              <div className="flex gap-2 shrink-0">
+                <Btn
+                  type="button"
+                  variant="glass"
+                  size="md"
+                  className="flex-1 sm:flex-none justify-center"
+                  disabled={!customInput.trim() || latencies[customInput.trim()]?.loading}
+                  onClick={() => ping(customInput)}
+                  icon="refresh"
+                >
+                  {latencies[customInput.trim()]?.loading ? s.pinging : s.ping}
+                </Btn>
+                <Btn
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  className="flex-1 sm:flex-none justify-center"
+                  disabled={!customInput.trim() || switching}
+                  iconRight="arrow_right"
+                >
+                  {switching ? s.switching : s.switchToThis}
+                </Btn>
+              </div>
             </div>
 
             {/* Custom input test result */}
@@ -616,7 +610,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                       justifyContent: "space-between",
                       padding: "8px 12px",
                       borderRadius: 10,
-                      background: "var(--aurora-card-bg)",
+                      background: "var(--aurora-surface-mute)",
                       border: "1px solid var(--aurora-border)",
                     }}
                   >
@@ -696,6 +690,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
             </label>
           </div>
         </Glass>
+        </div>
       </div>
     </div>,
     document.body,

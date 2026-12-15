@@ -39,7 +39,7 @@ describe("frosted glass architecture", () => {
 
     expect(desktopMain).not.toContain('setVibrancy("sidebar")');
     expect(desktopMain).toContain("w.setVibrancy(null)");
-    expect(desktopMain).toContain('setBackgroundMaterial("mica")');
+    expect(desktopMain).toMatch(/setBackgroundMaterial\(\s*(?:glass\s*\?\s*)?"mica"/);
     expect(desktopMain).toContain('handle("app:set-glass"');
     expect(desktopPreload).toContain('setGlass:');
     expect(desktopPreload).toContain("nativeGlass");
@@ -63,7 +63,7 @@ describe("frosted glass architecture", () => {
     );
     expect(deviceBadgeSlice).toContain("Mac-mini");
     expect(composer).toContain("compactPlaceholderText");
-    expect(composer).toContain("w-9 h-9 sm:w-10 sm:h-10");
+    expect(composer).toContain("w-9 h-9 sm:w-[42px] sm:h-[42px]");
   });
 
   it("adapts 3D cognitive stage pages (/memory, /memory/persona, /skills) to --memento-tabbar-inset", () => {

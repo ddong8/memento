@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   setGlass: (on: boolean) => ipcRenderer.invoke("app:set-glass", on),
   popupMenu: (items: unknown[], pos?: { x: number; y: number }) => ipcRenderer.invoke("app:popup-menu", items, pos),
   checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),
+  onUpdateProgress: subscribe("app:update-progress"),
   captureSnapshot: () => ipcRenderer.invoke("desktop:capture-snapshot"),
   notify: (options: { title: string; body: string; url?: string }) =>
     ipcRenderer.invoke("app:notify", options),
@@ -55,7 +56,8 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   mediaFallback: true,
   server: {
     get: () => ipcRenderer.invoke("server:get"),
-    set: (options: { url: string; resetAuth?: boolean }) => ipcRenderer.invoke("server:set", options),
+    set: (options: { url: string; resetAuth?: boolean; confirmed?: boolean; skipConfirm?: boolean }) =>
+      ipcRenderer.invoke("server:set", options),
     test: (url: string) => ipcRenderer.invoke("server:test", url),
     onOpenSwitch: (cb: () => void) => {
       const listener = () => cb();
@@ -73,7 +75,7 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
     migrate: (options: { direction: "to-remote" | "to-local"; remoteUrl: string; remoteEmail?: string; remotePassword?: string; remoteToken?: string }) =>
       ipcRenderer.invoke("local-server:migrate", options),
     bootRetry: () => ipcRenderer.invoke("boot:retry"),
-    bootUseCloud: () => ipcRenderer.invoke("boot:use-cloud"),
+    bootUseCloud: (url?: string) => ipcRenderer.invoke("boot:use-cloud", url),
     offlineRetry: () => ipcRenderer.invoke("offline:retry"),
     offlineUseStandalone: () => ipcRenderer.invoke("offline:use-standalone"),
     offlineSwitchServer: (url: string) => ipcRenderer.invoke("offline:switch-server", url),

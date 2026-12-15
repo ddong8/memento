@@ -369,28 +369,31 @@ export default function DigitalTwinAvatar3D({
     // 1. Responsive Camera Setup (默认全景放小尺寸：人物比例适中，保留充裕留白与精致底座展示)
     let currentCamMode: "full" | "close" = "full";
     const getCameraConfig = (w: number, h: number, mode: "full" | "close" = "full") => {
-      const aspect = w / h;
+      const aspect = Math.max(w / Math.max(h, 1), 0.35);
       if (mode === "close") {
+        const closeZoom = aspect < 1.0 ? Math.max(1.0, 0.82 / aspect) : 1.0;
+        const closeDist = Math.min(3.1, 1.95 * closeZoom);
         return {
           fov: 34,
-          pos: [0, 1.45, 1.95] as [number, number, number],
-          targetY: 1.38,
+          pos: [0, 1.42, closeDist] as [number, number, number],
+          targetY: 1.36,
         };
       }
       if (aspect < 1.0) {
-        // 手机竖屏自适应：将相机拉远以缩小显示
-        const zoomFactor = Math.max(1.0, 0.72 / Math.max(aspect, 0.35));
-        const dist = Math.min(5.6, 4.2 * zoomFactor);
+        // 手机竖屏自适应：将相机拉远以缩小显示，确保全身完整
+        const zoomFactor = Math.max(1.0, 0.74 / aspect);
+        const dist = Math.min(5.8, 4.2 * zoomFactor);
         return {
           fov: 36,
           pos: [0, 1.08, dist] as [number, number, number],
           targetY: 0.98,
         };
       } else {
-        // PC 桌面端宽屏：默认放小全身尺寸（人物占比约 65%，四周留有呼吸感）
+        // PC 桌面端或低矮横屏容器：适当根据扁平比例拉远避免头脚被裁
+        const flatBoost = aspect > 1.8 ? Math.min(1.22, 1 + (aspect - 1.8) * 0.14) : 1.0;
         return {
           fov: 36,
-          pos: [0, 1.08, 4.2] as [number, number, number],
+          pos: [0, 1.08, 4.2 * flatBoost] as [number, number, number],
           targetY: 0.98,
         };
       }
@@ -1413,7 +1416,7 @@ export default function DigitalTwinAvatar3D({
 
   return (
     <div
-      className={`relative w-full h-full min-h-[340px] sm:min-h-[460px] rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[radial-gradient(ellipse_at_50%_0%,#181a36_0%,#080912_55%,#030308_100%)] shadow-2xl flex flex-col justify-between ${className}`}
+      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[#0B0D18] shadow-2xl flex flex-col justify-between ${className}`}
     >
       {/* 3D WebGL Canvas */}
       <div ref={containerRef} className="absolute inset-0 cursor-grab active:cursor-grabbing z-0 touch-none" />
@@ -1421,83 +1424,89 @@ export default function DigitalTwinAvatar3D({
       {/* 身体各部位「特点神经突触热点」(仅在桌面端显示，手机端通过底部精致 Dock 掌控，彻底消除小屏重叠) */}
       <div className="hidden sm:block absolute inset-0 pointer-events-none z-15 overflow-hidden">
         <button
+          type="button"
           onClick={() => onSelectDimension("brain")}
-          className={`absolute top-[16%] left-[16%] pointer-events-auto px-2 py-0.8 rounded-full border text-[10px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 ${
+          className={`absolute top-[16%] left-[16%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "brain"
               ? "bg-[#EF4444]/30 border-[#EF4444] text-[#EF4444] ring-2 ring-[#EF4444]/40 font-bold scale-105"
-              : "bg-black/50 border-white/10 text-white/70 hover:text-white hover:border-[#EF4444]/60"
+              : "bg-black/55 border-white/10 text-white/75 hover:text-white hover:border-[#EF4444]/60"
           }`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444] animate-ping" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
           <span>铁律</span>
-          <span className="opacity-60">({ruleStats.ironLaws})</span>
+          <span className="opacity-65">({ruleStats.ironLaws})</span>
         </button>
 
         <button
+          type="button"
           onClick={() => onSelectDimension("communication")}
-          className={`absolute top-[28%] right-[16%] pointer-events-auto px-2 py-0.8 rounded-full border text-[10px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 ${
+          className={`absolute top-[28%] right-[16%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "communication"
               ? "bg-[#06B6D4]/30 border-[#06B6D4] text-[#06B6D4] ring-2 ring-[#06B6D4]/40 font-bold scale-105"
-              : "bg-black/50 border-white/10 text-white/70 hover:text-white hover:border-[#06B6D4]/60"
+              : "bg-black/55 border-white/10 text-white/75 hover:text-white hover:border-[#06B6D4]/60"
           }`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#06B6D4] animate-ping" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#06B6D4]" />
           <span>沟通风格</span>
-          <span className="opacity-60">({ruleStats.communication})</span>
+          <span className="opacity-65">({ruleStats.communication})</span>
         </button>
 
         <button
+          type="button"
           onClick={() => onSelectDimension("tech")}
-          className={`absolute top-[44%] left-[12%] pointer-events-auto px-2 py-0.8 rounded-full border text-[10px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 ${
+          className={`absolute top-[44%] left-[12%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "tech"
               ? "bg-[#F59E0B]/30 border-[#F59E0B] text-[#F59E0B] ring-2 ring-[#F59E0B]/40 font-bold scale-105"
-              : "bg-black/50 border-white/10 text-white/70 hover:text-white hover:border-[#F59E0B]/60"
+              : "bg-black/55 border-white/10 text-white/75 hover:text-white hover:border-[#F59E0B]/60"
           }`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-ping" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
           <span>架构心核</span>
-          <span className="opacity-60">({ruleStats.tech})</span>
+          <span className="opacity-65">({ruleStats.tech})</span>
         </button>
 
         <button
+          type="button"
           onClick={() => onSelectDimension("execution")}
-          className={`absolute top-[58%] right-[14%] pointer-events-auto px-2 py-0.8 rounded-full border text-[10px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 ${
+          className={`absolute top-[58%] right-[14%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "execution"
               ? "bg-[#10B981]/30 border-[#10B981] text-[#10B981] ring-2 ring-[#10B981]/40 font-bold scale-105"
-              : "bg-black/50 border-white/10 text-white/70 hover:text-white hover:border-[#10B981]/60"
+              : "bg-black/55 border-white/10 text-white/75 hover:text-white hover:border-[#10B981]/60"
           }`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-ping" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
           <span>工作习惯</span>
-          <span className="opacity-60">({ruleStats.execution})</span>
+          <span className="opacity-65">({ruleStats.execution})</span>
         </button>
 
         <button
+          type="button"
           onClick={() => onSelectDimension("project")}
-          className={`absolute top-[72%] left-[14%] pointer-events-auto px-2 py-0.8 rounded-full border text-[10px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 ${
+          className={`absolute top-[72%] left-[14%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "project"
               ? "bg-[#8B5CF6]/30 border-[#8B5CF6] text-[#8B5CF6] ring-2 ring-[#8B5CF6]/40 font-bold scale-105"
-              : "bg-black/50 border-white/10 text-white/70 hover:text-white hover:border-[#8B5CF6]/60"
+              : "bg-black/55 border-white/10 text-white/75 hover:text-white hover:border-[#8B5CF6]/60"
           }`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#8B5CF6] animate-ping" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#8B5CF6]" />
           <span>项目专属</span>
-          <span className="opacity-60">({ruleStats.project})</span>
+          <span className="opacity-65">({ruleStats.project})</span>
         </button>
       </div>
 
       {/* Top Floating Holographic Growth & Level HUD */}
-      <div className="relative z-20 p-2 sm:p-3.5 flex items-center justify-between pointer-events-none gap-1 sm:gap-2 flex-nowrap overflow-hidden">
+      <div className="relative z-20 p-2 sm:p-3.5 flex items-center justify-between pointer-events-none gap-1.5 flex-wrap sm:flex-nowrap">
         {/* Left Side: Avatar Identity Pill & Evolution Level Pill */}
-        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto min-w-0 shrink">
           {/* Avatar Identity Hologram Pill */}
           <button
+            type="button"
             onClick={onOpenAvatarCustomizer}
-            className="flex items-center gap-1.5 sm:gap-2 bg-black/70 hover:bg-black/90 backdrop-blur-xl px-2 sm:px-3 py-1 rounded-full border border-white/20 shadow-xl cursor-pointer transition-all hover:scale-102 group text-left"
+            className="flex items-center gap-1.5 sm:gap-2 bg-black/70 hover:bg-black/90 backdrop-blur-xl px-2 sm:px-3 py-1 rounded-full border border-white/20 shadow-xl cursor-pointer transition-all hover:scale-102 group text-left min-w-0"
             style={{
               borderColor: avatarSettings?.theme_color ? `${avatarSettings.theme_color}60` : undefined,
             }}
-            title="点击定制或重塑数字孪生形象"
+            aria-label="定制数字孪生形象"
           >
             <CartoonAvatarGraphic
               presetId={avatarSettings?.preset_id || "geek_male"}
@@ -1506,19 +1515,19 @@ export default function DigitalTwinAvatar3D({
               themeColor={avatarSettings?.theme_color || "#8B5CF6"}
               showGlow={false}
             />
-            <div className="flex items-center gap-1 text-[11px]">
-              <span className="font-bold text-white tracking-tight truncate max-w-[80px] sm:max-w-[120px]">
+            <div className="flex items-center gap-1 text-[11px] min-w-0">
+              <span className="font-bold text-white tracking-tight truncate max-w-[72px] sm:max-w-[120px]">
                 {avatarSettings?.nickname || "极客孪生"}
               </span>
-              <Icon name="edit" size={11} style={{ opacity: 0.5 }} />
+              <Icon name="edit" size={11} style={{ opacity: 0.6 }} />
             </div>
           </button>
 
           {/* Level & Evolution Status Pill */}
-          <div className="hidden sm:flex items-center gap-1.5 sm:gap-2.5 bg-black/65 backdrop-blur-xl px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full border border-white/15 shadow-xl shrink-0">
-            <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#10B981] animate-ping" />
-            <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
-              <span className="font-bold text-transparent bg-clip-text bg-gradient-to-r from-[#F59E0B] via-[#EC4899] to-[#8B5CF6] font-mono tracking-wide">
+          <div className="hidden sm:flex items-center gap-1.5 sm:gap-2 bg-black/65 backdrop-blur-xl px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full border border-white/15 shadow-xl shrink-0">
+            <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#10B981]" />
+            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs">
+              <span className="font-bold text-[#F59E0B] font-mono tracking-wide">
                 <span className="hidden sm:inline">{evolutionStage}</span>
               </span>
             </div>
@@ -1526,12 +1535,13 @@ export default function DigitalTwinAvatar3D({
         </div>
 
         {/* Action Controls: Voice, Spark Evolution, Avatar & Rotation */}
-        <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto flex-wrap justify-end">
           {onOpenAvatarCustomizer && (
             <button
+              type="button"
               onClick={onOpenAvatarCustomizer}
-              className="hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium transition-all backdrop-blur-md border bg-purple-950/40 border-purple-500/40 text-purple-300 hover:bg-purple-900/60 hover:text-white items-center gap-1 shadow-md"
-              title="定制或重塑数字孪生形象"
+              className="hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium transition-all backdrop-blur-md border bg-purple-950/40 border-purple-500/40 text-purple-300 hover:bg-purple-900/60 hover:text-white items-center gap-1 shadow-md cursor-pointer"
+              aria-label="定制或重塑数字孪生形象"
             >
               <Icon name="edit" size={12} />
               <span className="hidden xl:inline">重塑形象</span>
@@ -1540,17 +1550,18 @@ export default function DigitalTwinAvatar3D({
 
           {/* Voice Toggle */}
           <button
+            type="button"
             onClick={() => {
               const next = !isVoiceEnabled;
               setIsVoiceEnabled(next);
               if (next) speakPhrase("数字孪生拟态语音已激活");
             }}
-            className={`hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 ${
+            className={`hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 cursor-pointer ${
               isVoiceEnabled
                 ? "bg-[#10B981]/25 text-[#10B981] border-[#10B981]/40 shadow-xs"
                 : "bg-black/50 text-white/50 border-white/10 hover:text-white"
             }`}
-            title="切换 3D 数字人语音播报"
+            aria-label={isVoiceEnabled ? "关闭语音播报" : "开启语音播报"}
           >
             <Icon name="microphone" size={12} style={{ opacity: isVoiceEnabled ? 1 : 0.45 }} />
             <span className="hidden xl:inline">{isVoiceEnabled ? "语音" : "静音"}</span>
@@ -1558,13 +1569,14 @@ export default function DigitalTwinAvatar3D({
 
           {onSparkEvolution && (
             <button
+              type="button"
               onClick={() => {
                 pulseIntensityRef.current = 2.8;
                 nodProgressRef.current = 1.0;
                 onSparkEvolution();
               }}
-              title="激发今日心智进化共鸣"
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border bg-gradient-to-r from-[#F59E0B]/20 to-[#EC4899]/20 hover:from-[#F59E0B]/35 hover:to-[#EC4899]/35 text-[#F59E0B] border-[#F59E0B]/40 hover:scale-102 flex items-center gap-1 shadow-md"
+              aria-label="激发今日心智进化共鸣"
+              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border bg-[#F59E0B]/18 hover:bg-[#F59E0B]/28 text-[#F59E0B] border-[#F59E0B]/40 flex items-center gap-1 shadow-md cursor-pointer"
             >
               <Icon name="lightning" size={12} />
               <span className="hidden xl:inline">共鸣</span>
@@ -1572,13 +1584,14 @@ export default function DigitalTwinAvatar3D({
           )}
 
           <button
+            type="button"
             onClick={() => setIsRotating((v) => !v)}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 ${
+            className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
                 ? "bg-[#A855F7]/30 text-[#C084FC] border-[#A855F7]/50"
                 : "bg-black/50 text-white/70 border-white/10 hover:bg-black/70 hover:text-white"
             }`}
-            title="切换视角自转"
+            aria-label={isRotating ? "暂停自转" : "开启自转"}
           >
             <Icon name="refresh" size={12} />
             <span className="hidden xl:inline">{isRotating ? "自转中" : "自转"}</span>
@@ -1586,6 +1599,7 @@ export default function DigitalTwinAvatar3D({
 
           {/* 视角切换按钮：默认全身全貌 / 半身特写 */}
           <button
+            type="button"
             onClick={() => {
               const nextMode = viewMode === "full" ? "close" : "full";
               setViewMode(nextMode);
@@ -1593,12 +1607,12 @@ export default function DigitalTwinAvatar3D({
                 window.dispatchEvent(new CustomEvent("memento:set-cam-view", { detail: nextMode }));
               }
             }}
-            className={`hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 ${
+            className={`hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 cursor-pointer ${
               viewMode === "close"
                 ? "bg-[#3B82F6]/30 text-[#93C5FD] border-[#3B82F6]/50 shadow-xs"
                 : "bg-black/50 text-white/70 border-white/10 hover:bg-black/70 hover:text-white"
             }`}
-            title={viewMode === "full" ? "切换为半身近景特写" : "切换回默认全身全貌（双击画面亦可快速切换）"}
+            aria-label={viewMode === "full" ? "切换为半身特写" : "切换为全身全貌"}
           >
             <Icon name="user" size={12} />
             <span className="hidden xl:inline">{viewMode === "full" ? "全身" : "特写"}</span>
@@ -1607,9 +1621,10 @@ export default function DigitalTwinAvatar3D({
           {/* 3D / 2D 极速渲染模式切换开关 */}
           {onToggle3D && (
             <button
+              type="button"
               onClick={onToggle3D}
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all backdrop-blur-md border bg-white/10 hover:bg-white/20 text-white/90 border-white/20 flex items-center gap-1 shadow-md active:scale-95"
-              title="切换为 2D 极速轻量立绘（省电、低发热）"
+              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all backdrop-blur-md border bg-white/10 hover:bg-white/20 text-white/90 border-white/20 flex items-center gap-1 shadow-md active:scale-95 cursor-pointer"
+              aria-label="切换为 2D 轻量立绘"
             >
               <Icon name="image" size={12} />
               <span className="hidden xl:inline">2D 立绘</span>
@@ -1618,9 +1633,10 @@ export default function DigitalTwinAvatar3D({
 
           {onToggleCollapse && (
             <button
+              type="button"
               onClick={onToggleCollapse}
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95"
-              title={isPanelCollapsed ? "打开右侧管理面板" : "让 3D 数字人铺满整屏"}
+              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
+              aria-label={isPanelCollapsed ? "打开右侧管理面板" : "3D 铺满整屏"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={12} />
               <span className="hidden xl:inline">{isPanelCollapsed ? "打开侧边面板" : "3D 铺满整屏"}</span>
@@ -1629,9 +1645,10 @@ export default function DigitalTwinAvatar3D({
 
           {onToggleFullscreen && (
             <button
+              type="button"
               onClick={onToggleFullscreen}
-              className="p-1 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all"
-              title="显示器物理全屏"
+              className="p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
+              aria-label="物理全屏"
             >
               <Icon name="command" size={12} />
             </button>
@@ -1650,13 +1667,13 @@ export default function DigitalTwinAvatar3D({
             }`}
           >
             <span
-              className={`w-2.5 h-2.5 rounded-full animate-ping shrink-0 ${
+              className={`w-2.5 h-2.5 rounded-full animate-pulse shrink-0 ${
                 hudSynapse.complianceStatus === "intercepted" ? "bg-[#EF4444]" : "bg-[var(--aurora-accent)]"
               }`}
             />
             <div className="flex flex-col min-w-0">
               <span
-                className={`text-[10px] font-bold tracking-wider flex items-center gap-1.5 ${
+                className={`text-[11px] font-bold tracking-wider flex items-center gap-1.5 ${
                   hudSynapse.complianceStatus === "intercepted" ? "text-[#EF4444]" : "text-[var(--aurora-accent)]"
                 }`}
               >
@@ -1679,8 +1696,9 @@ export default function DigitalTwinAvatar3D({
       <div className="relative z-20 pb-3 px-3 flex justify-center pointer-events-auto">
         <div className="bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl p-1 shadow-2xl flex items-center gap-1 overflow-x-auto scrollbar-none max-w-full">
           <button
+            type="button"
             onClick={() => onSelectDimension("all")}
-            className={`px-3 py-1.2 rounded-xl text-xs font-medium transition-all shrink-0 border ${
+            className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border cursor-pointer ${
               activeDimension === "all"
                 ? "bg-[#8B5CF6] text-white border-[#8B5CF6] shadow-md font-semibold"
                 : "border-transparent text-white/70 hover:text-white hover:bg-white/10"
@@ -1694,10 +1712,11 @@ export default function DigitalTwinAvatar3D({
             return (
               <button
                 key={dim.id}
+                type="button"
                 onClick={() => onSelectDimension(dim.id)}
-                className={`px-2.5 py-1.2 rounded-xl text-xs font-medium transition-all shrink-0 border flex items-center gap-1.5 ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border flex items-center gap-1.5 cursor-pointer ${
                   isSelected
-                    ? "text-white shadow-md font-semibold scale-102"
+                    ? "text-white shadow-md font-semibold"
                     : "border-transparent text-white/70 hover:text-white hover:bg-white/10"
                 }`}
                 style={{
@@ -1706,11 +1725,11 @@ export default function DigitalTwinAvatar3D({
                 }}
               >
                 <span>{dim.shortLabel}</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/35 font-mono font-bold">
+                <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-black/35 font-mono font-bold leading-none">
                   {dim.count}
                 </span>
                 {isSelected && (
-                  <span className="text-[9px] font-medium opacity-80 border-l border-white/20 pl-1 hidden sm:inline">
+                  <span className="text-[11px] font-medium opacity-85 border-l border-white/20 pl-1.5 hidden sm:inline">
                     {dim.gestureHint}
                   </span>
                 )}

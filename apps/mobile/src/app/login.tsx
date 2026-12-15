@@ -1,36 +1,20 @@
 import * as Clipboard from "expo-clipboard";
 import { Redirect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, KeyboardAvoidingView, Linking, Platform, Pressable, Text, TextInput, View } from "react-native";
+import { AppState, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 
+import { Icon } from "../components/Icon";
 import { PairScanner } from "../components/PairScanner";
-import { Button, Note } from "../components/ui";
+import { Button, MementoMark, Note } from "../components/ui";
 import { describeError, fetchWithTimeout } from "../lib/api";
 import { DEFAULT_SERVER, useSession } from "../lib/session";
 import { radius, useTheme } from "../lib/theme";
 
-function Mark() {
-  return (
-    <Svg width={60} height={60} viewBox="0 0 64 64">
-      <Defs>
-        <LinearGradient id="memento-app-g" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor="#7C3AED" />
-          <Stop offset="0.55" stopColor="#EC4899" />
-          <Stop offset="1" stopColor="#06B6D4" />
-        </LinearGradient>
-      </Defs>
-      <Rect x={0} y={0} width={64} height={64} rx={14.4} fill="url(#memento-app-g)" />
-      <G transform="translate(32, 32) scale(1.45) translate(-14, -11.5)" fill="none" stroke="#FFFFFF" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <Path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5z" />
-        <Path d="M19 14l.7 2.3L22 17l-2.3.7L19 20l-.7-2.3L16 17l2.3-.7z" />
-      </G>
-    </Svg>
-  );
-}
+const PASSCODE_FONT_FAMILY = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
 
-function WechatMark({ size = 18, color = "#07C160" }: { size?: number; color?: string }) {
+function WechatMark({ size = 18, color }: { size?: number; color: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
       <Path d="M8.5 2C4.36 2 1 4.91 1 8.5c0 2.03 1.05 3.86 2.69 5.09-.13.56-.63 1.95-.69 2.15-.08.26.1.25.21.18.9-.55 2.1-1.32 2.65-1.68.85.25 1.76.38 2.64.38.16 0 .32 0 .48-.01-.29-.75-.48-1.57-.48-2.43 0-3.69 3.58-6.68 8-6.68.27 0 .54.01.81.04C16.32 4.3 12.72 2 8.5 2zm-2.25 4.5c.69 0 1.25.56 1.25 1.25S6.94 9 6.25 9 5 8.44 5 7.75 5.56 6.5 6.25 6.5zm5 0c.69 0 1.25.56 1.25 1.25S11.94 9 11.25 9 10 8.44 10 7.75s.56-1.25 1.25-1.25zM16 9.5c-3.59 0-6.5 2.46-6.5 5.5s2.91 5.5 6.5 5.5c.74 0 1.45-.11 2.11-.31.45.31 1.45.94 2.18 1.39.09.05.24.06.17-.15-.05-.16-.46-1.3-.56-1.76 1.36-1.02 2.1-2.45 2.1-4.17 0-3.04-2.91-5.5-6.5-5.5zm-2 3.5c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm4 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1z" />
@@ -148,6 +132,12 @@ export default function LoginScreen() {
   const [copied, setCopied] = useState<boolean>(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const copyToClipboard = useCallback(async (textToCopy: string, andOpenWeChat = false) => {
     if (!textToCopy) return;
     try {
@@ -220,234 +210,245 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-      <KeyboardAvoidingView style={{ flex: 1, justifyContent: "center", padding: 24 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <View style={{ alignItems: "center", marginBottom: 24, gap: 8 }}>
-          <Mark />
-          <Text style={{ fontSize: 24, fontWeight: "700", color: t.fg1, letterSpacing: -0.5 }}>Memento</Text>
-          <Text style={{ fontSize: 14, color: t.fg3 }}>你的 AI 外脑，随身带着</Text>
-        </View>
-
-        {(error || pairingError) && <Note>{error || pairingError}</Note>}
-        {standaloneProfile && !error && !pairingError && (
-          <Note>已保留「{standaloneProfile.deviceName}」的单机配对信息，登录凭据已过期，请重新扫码配对或切换账号登录</Note>
-        )}
-
-        <View style={{ width: "100%", maxWidth: 400, alignSelf: "center", gap: 14 }}>
-          {/* Tab Switcher */}
-          <View style={{ flexDirection: "row", backgroundColor: t.surfaceMute, borderRadius: radius.control, padding: 3, borderWidth: 1, borderColor: t.border }}>
-            <Pressable
-              onPress={() => setAuthTab("wechat")}
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 5,
-                paddingVertical: 9,
-                borderRadius: radius.control - 2,
-                backgroundColor: authTab === "wechat" ? t.surface : "transparent",
-              }}
-            >
-              <WechatMark size={15} color={authTab === "wechat" ? "#07C160" : t.fg3} />
-              <Text style={{ fontSize: 13, fontWeight: authTab === "wechat" ? "600" : "500", color: authTab === "wechat" ? t.fg1 : t.fg3 }}>
-                微信登录
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setAuthTab("desktop")}
-              style={{
-                flex: 1,
-                alignItems: "center",
-                justifyContent: "center",
-                paddingVertical: 9,
-                borderRadius: radius.control - 2,
-                backgroundColor: authTab === "desktop" ? t.surface : "transparent",
-              }}
-            >
-              <Text style={{ fontSize: 13, fontWeight: authTab === "desktop" ? "600" : "500", color: authTab === "desktop" ? t.fg1 : t.fg3 }}>
-                连单机桌面
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setAuthTab("password")}
-              style={{
-                flex: 1,
-                alignItems: "center",
-                justifyContent: "center",
-                paddingVertical: 9,
-                borderRadius: radius.control - 2,
-                backgroundColor: authTab === "password" ? t.surface : "transparent",
-              }}
-            >
-              <Text style={{ fontSize: 13, fontWeight: authTab === "password" ? "600" : "500", color: authTab === "password" ? t.fg1 : t.fg3 }}>
-                密码登录
-              </Text>
-            </Pressable>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 24 }}
+        >
+          <View style={{ alignItems: "center", marginBottom: 24, gap: 8 }}>
+            <MementoMark size={60} />
+            <Text style={{ fontSize: 24, fontWeight: "700", color: t.fg1, letterSpacing: -0.5 }}>Memento</Text>
+            <Text style={{ fontSize: 14, color: t.fg3 }}>你的 AI 外脑，随身带着</Text>
           </View>
 
-          {/* WeChat Login Tab Content */}
-          {authTab === "wechat" ? (
-            <View style={{ gap: 12 }}>
-              {/* Passcode Box */}
+          <View style={{ width: "100%", maxWidth: 400, alignSelf: "center" }}>
+            {(error || pairingError) && <Note>{error || pairingError}</Note>}
+            {standaloneProfile && !error && !pairingError && (
+              <Note tone="info">已保留「{standaloneProfile.deviceName}」的单机配对信息，登录凭据已过期，请重新扫码配对或切换账号登录</Note>
+            )}
+          </View>
+
+          <View style={{ width: "100%", maxWidth: 400, alignSelf: "center", gap: 14 }}>
+            {/* Tab Switcher */}
+            <View style={{ flexDirection: "row", backgroundColor: t.surfaceMute, borderRadius: radius.control, padding: 3, borderWidth: 1, borderColor: t.border }}>
               <Pressable
-                onPress={() => void copyToClipboard(ticket)}
-                style={({ pressed }) => ({
-                  backgroundColor: t.surface,
-                  borderWidth: 1,
-                  borderColor: copied ? "#07C160" : t.borderStrong,
-                  borderRadius: radius.card,
-                  padding: 18,
+                onPress={() => setAuthTab("wechat")}
+                style={{
+                  flex: 1,
+                  flexDirection: "row",
                   alignItems: "center",
-                  gap: 8,
-                  opacity: pressed ? 0.85 : 1,
-                })}
+                  justifyContent: "center",
+                  gap: 5,
+                  paddingVertical: 9,
+                  borderRadius: radius.control - 2,
+                  backgroundColor: authTab === "wechat" ? t.surface : "transparent",
+                }}
               >
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
-                  <Text style={{ fontSize: 12.5, color: t.fg3, fontWeight: "600" }}>登录口令</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    {copied ? (
-                      <Text style={{ fontSize: 12, color: "#07C160", fontWeight: "600" }}>✓ 已复制到剪贴板</Text>
-                    ) : (
-                      <Text style={{ fontSize: 12, color: t.accent }}>轻触可直接复制</Text>
-                    )}
-                    <Text style={{ fontSize: 12, color: t.fg3, fontVariant: ["tabular-nums"] }}>
-                      {ticketStatus === "pending" && !ticketLoading ? ` · ${timeFormatted}` : ""}
-                    </Text>
+                <WechatMark size={15} color={authTab === "wechat" ? t.wechat : t.fg3} />
+                <Text style={{ fontSize: 13, fontWeight: authTab === "wechat" ? "600" : "500", color: authTab === "wechat" ? t.fg1 : t.fg3 }}>
+                  微信登录
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setAuthTab("desktop")}
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  paddingVertical: 9,
+                  borderRadius: radius.control - 2,
+                  backgroundColor: authTab === "desktop" ? t.surface : "transparent",
+                }}
+              >
+                <Text style={{ fontSize: 13, fontWeight: authTab === "desktop" ? "600" : "500", color: authTab === "desktop" ? t.fg1 : t.fg3 }}>
+                  连单机桌面
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setAuthTab("password")}
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  paddingVertical: 9,
+                  borderRadius: radius.control - 2,
+                  backgroundColor: authTab === "password" ? t.surface : "transparent",
+                }}
+              >
+                <Text style={{ fontSize: 13, fontWeight: authTab === "password" ? "600" : "500", color: authTab === "password" ? t.fg1 : t.fg3 }}>
+                  密码登录
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* WeChat Login Tab Content */}
+            {authTab === "wechat" ? (
+              <View style={{ gap: 12 }}>
+                {/* Passcode Box */}
+                <Pressable
+                  onPress={() => void copyToClipboard(ticket)}
+                  style={({ pressed }) => ({
+                    backgroundColor: t.surface,
+                    borderWidth: 1,
+                    borderColor: copied ? t.wechatBorder : t.borderStrong,
+                    borderRadius: radius.card,
+                    padding: 18,
+                    alignItems: "center",
+                    gap: 8,
+                    opacity: pressed ? 0.85 : 1,
+                  })}
+                >
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
+                    <Text style={{ fontSize: 12.5, color: t.fg3, fontWeight: "600" }}>登录口令</Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      {copied ? (
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                          <Icon name="check" size={13} color={t.wechatFg} strokeWidth={2.4} />
+                          <Text style={{ fontSize: 12, color: t.wechatFg, fontWeight: "600" }}>已复制到剪贴板</Text>
+                        </View>
+                      ) : (
+                        <Text style={{ fontSize: 12, color: t.accent }}>轻触可直接复制</Text>
+                      )}
+                      <Text style={{ fontSize: 12, color: t.fg3, fontVariant: ["tabular-nums"] }}>
+                        {ticketStatus === "pending" && !ticketLoading ? ` · ${timeFormatted}` : ""}
+                      </Text>
+                    </View>
                   </View>
+
+                  <Text
+                    selectable
+                    style={{
+                      fontSize: 34,
+                      fontWeight: "700",
+                      fontFamily: PASSCODE_FONT_FAMILY,
+                      fontVariant: ["tabular-nums"],
+                      color: ticketStatus === "expired" ? t.fg4 : copied ? t.wechatFg : t.accent,
+                      letterSpacing: 5,
+                      paddingVertical: 4,
+                    }}
+                  >
+                    {ticketLoading ? "••••••" : ticket ? ticket.split("").join(" ") : "------"}
+                  </Text>
+
+                  {ticketStatus === "expired" && (
+                    <Button variant="ghost" small onPress={fetchNewTicket}>
+                      口令已过期，点击刷新
+                    </Button>
+                  )}
+                </Pressable>
+
+                {/* Action Buttons: Copy & Open WeChat */}
+                {ticketStatus === "pending" && (
+                  <View style={{ gap: 8 }}>
+                    <Pressable
+                      onPress={handleOpenWeChat}
+                      style={({ pressed }) => ({
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 8,
+                        backgroundColor: t.wechat,
+                        borderRadius: radius.control,
+                        paddingVertical: 13,
+                        opacity: pressed ? 0.85 : 1,
+                      })}
+                    >
+                      <WechatMark size={20} color={t.onWechat} />
+                      <Text style={{ color: t.onWechat, fontSize: 15, fontWeight: "600" }}>
+                        {copied ? "口令已复制，前往微信粘贴" : "复制口令并打开微信"}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => void copyToClipboard(ticket)}
+                      style={({ pressed }) => ({
+                        alignItems: "center",
+                        justifyContent: "center",
+                        paddingVertical: 6,
+                        opacity: pressed ? 0.6 : 1,
+                      })}
+                    >
+                      <Text style={{ fontSize: 12.5, color: copied ? t.wechatFg : t.fg3 }}>
+                        {copied ? "口令已就绪，直接在公众号粘贴发送即可" : "不想跳转？点击仅复制 6 位口令"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+
+                {/* Guide steps */}
+                <View style={{ backgroundColor: t.surface, borderRadius: radius.control, padding: 14, borderWidth: 1, borderColor: t.border, gap: 8 }}>
+                  <Text style={{ fontSize: 12, color: t.fg2, lineHeight: 18 }}>
+                    1) 微信关注公众号「<Text style={{ fontWeight: "700", color: t.fg1 }}>深度部署</Text>」
+                  </Text>
+                  <Text style={{ fontSize: 12, color: t.fg2, lineHeight: 18 }}>
+                    2) 点击上方按钮前往微信，<Text style={{ fontWeight: "700", color: t.wechatFg }}>口令已自动写入剪贴板</Text>，在公众号中直接<Text style={{ fontWeight: "600", color: t.fg1 }}>长按粘贴发送</Text>
+                  </Text>
+                  <Text style={{ fontSize: 12, color: t.fg2, lineHeight: 18 }}>
+                    3) 发送后切回本应用，系统将<Text style={{ fontWeight: "700", color: t.accent }}>自动秒级完成登录</Text>
+                  </Text>
+                </View>
+              </View>
+            ) : authTab === "desktop" ? (
+              /* Standalone Desktop Pairing Tab */
+              <View style={{ gap: 12 }}>
+                <View style={{ backgroundColor: t.surface, borderRadius: radius.card, padding: 16, borderWidth: 1, borderColor: t.borderStrong, gap: 8 }}>
+                  <Text style={{ fontSize: 14, fontWeight: "700", color: t.fg1 }}>免建服直连你的电脑</Text>
+                  <Text style={{ fontSize: 12.5, color: t.fg2, lineHeight: 19 }}>
+                    1) 电脑端 Memento 点头像打开用户菜单，选「连接手机 App」，屏幕上会出现二维码{"\n"}
+                    2) 点下面「扫码连接电脑」对准二维码，自动完成配对和登录{"\n"}
+                    3) 同 Wi-Fi 自动局域网直连，出门 4G/5G 自动走无状态盲隧道
+                  </Text>
                 </View>
 
-                <Text
-                  selectable
-                  style={{
-                    fontSize: 34,
-                    fontWeight: "700",
-                    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
-                    fontVariant: ["tabular-nums"],
-                    color: ticketStatus === "expired" ? t.fg4 : copied ? "#07C160" : t.accent,
-                    letterSpacing: 5,
-                    paddingVertical: 4,
-                  }}
-                >
-                  {ticketLoading ? "••••••" : ticket ? ticket.split("").join(" ") : "------"}
-                </Text>
+                <Button icon="scan" onPress={() => setScanning(true)} busy={busy || pairingBusy}>
+                  扫码连接电脑
+                </Button>
 
-                {ticketStatus === "expired" && (
-                  <Button variant="ghost" small onPress={fetchNewTicket}>
-                    口令已过期，点击刷新
+                <Button variant="soft" onPress={() => void pasteAndPair()} disabled={busy || pairingBusy}>
+                  从剪贴板粘贴配对链接
+                </Button>
+
+                <TextInput
+                  value={pairInput}
+                  onChangeText={setPairInput}
+                  placeholder="或手动粘贴 memento://pair?v=1&..."
+                  placeholderTextColor={t.fg4}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={field}
+                />
+                {pairInput.trim().length > 0 && (
+                  <Button variant="ghost" onPress={() => void submitPair()} busy={busy || pairingBusy}>
+                    使用上方链接连接桌面
                   </Button>
                 )}
-              </Pressable>
-
-              {/* Action Buttons: Copy & Open WeChat */}
-              {ticketStatus === "pending" && (
-                <View style={{ gap: 8 }}>
-                  <Pressable
-                    onPress={handleOpenWeChat}
-                    style={({ pressed }) => ({
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 8,
-                      backgroundColor: "#07C160",
-                      borderRadius: radius.control,
-                      paddingVertical: 13,
-                      opacity: pressed ? 0.85 : 1,
-                    })}
-                  >
-                    <WechatMark size={20} color="#ffffff" />
-                    <Text style={{ color: "#ffffff", fontSize: 15, fontWeight: "600" }}>
-                      {copied ? "口令已复制，前往微信粘贴" : "复制口令并打开微信"}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => void copyToClipboard(ticket)}
-                    style={({ pressed }) => ({
-                      alignItems: "center",
-                      justifyContent: "center",
-                      paddingVertical: 6,
-                      opacity: pressed ? 0.6 : 1,
-                    })}
-                  >
-                    <Text style={{ fontSize: 12.5, color: copied ? "#07C160" : t.fg3 }}>
-                      {copied ? "口令已就绪，直接在公众号粘贴发送即可" : "不想跳转？点击仅复制 6 位口令"}
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
-
-              {/* Guide steps */}
-              <View style={{ backgroundColor: t.surface, borderRadius: radius.control, padding: 14, borderWidth: 1, borderColor: t.border, gap: 8 }}>
-                <Text style={{ fontSize: 12, color: t.fg2, lineHeight: 18 }}>
-                  1. 微信关注公众号「<Text style={{ fontWeight: "700", color: t.fg1 }}>深度部署</Text>」
-                </Text>
-                <Text style={{ fontSize: 12, color: t.fg2, lineHeight: 18 }}>
-                  2. 点击上方按钮前往微信，<Text style={{ fontWeight: "700", color: "#07C160" }}>口令已自动写入剪贴板</Text>，在公众号中直接<Text style={{ fontWeight: "600", color: t.fg1 }}>长按粘贴发送</Text>
-                </Text>
-                <Text style={{ fontSize: 12, color: t.fg2, lineHeight: 18 }}>
-                  3. 发送后切回本应用，系统将<Text style={{ fontWeight: "700", color: t.accent }}>自动秒级完成登录</Text>
-                </Text>
               </View>
-            </View>
-          ) : authTab === "desktop" ? (
-            /* Standalone Desktop Pairing Tab */
-            <View style={{ gap: 12 }}>
-              <View style={{ backgroundColor: t.surface, borderRadius: radius.card, padding: 16, borderWidth: 1, borderColor: t.borderStrong, gap: 8 }}>
-                <Text style={{ fontSize: 14, fontWeight: "700", color: t.fg1 }}>免建服直连你的电脑</Text>
-                <Text style={{ fontSize: 12.5, color: t.fg2, lineHeight: 19 }}>
-                  1) 电脑端 Memento 点头像打开用户菜单，选「连接手机 App」，屏幕上会出现二维码{"\n"}
-                  2) 点下面「扫码连接电脑」对准二维码，自动完成配对和登录{"\n"}
-                  3) 同 Wi-Fi 自动局域网直连，出门 4G/5G 自动走无状态盲隧道
-                </Text>
-              </View>
-
-              <Button icon="scan" onPress={() => setScanning(true)} busy={busy || pairingBusy}>
-                扫码连接电脑
-              </Button>
-
-              <Button variant="soft" onPress={() => void pasteAndPair()} disabled={busy || pairingBusy}>
-                从剪贴板粘贴配对链接
-              </Button>
-
-              <TextInput
-                value={pairInput}
-                onChangeText={setPairInput}
-                placeholder="或手动粘贴 memento://pair?v=1&..."
-                placeholderTextColor={t.fg4}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={field}
-              />
-              {pairInput.trim().length > 0 && (
-                <Button variant="ghost" onPress={() => void submitPair()} busy={busy || pairingBusy}>
-                  使用上方链接连接桌面
+            ) : (
+              /* Password Login Tab Content */
+              <View style={{ gap: 10 }}>
+                <TextInput value={email} onChangeText={setEmail} placeholder="邮箱" placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="email-address" autoComplete="email" style={field} />
+                <TextInput value={password} onChangeText={setPassword} placeholder="密码" placeholderTextColor={t.fg4} secureTextEntry autoComplete="password" onSubmitEditing={submit} style={field} />
+                <Button onPress={submit} busy={busy} disabled={!email.trim() || !password}>
+                  登录
                 </Button>
-              )}
-            </View>
-          ) : (
-            /* Password Login Tab Content */
-            <View style={{ gap: 10 }}>
-              <TextInput value={email} onChangeText={setEmail} placeholder="邮箱" placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="email-address" autoComplete="email" style={field} />
-              <TextInput value={password} onChangeText={setPassword} placeholder="密码" placeholderTextColor={t.fg4} secureTextEntry autoComplete="password" onSubmitEditing={submit} style={field} />
-              <Button onPress={submit} busy={busy} disabled={!email.trim() || !password}>
-                登录
-              </Button>
-            </View>
-          )}
+              </View>
+            )}
 
-          {showServer && (
-            <TextInput value={server} onChangeText={setServer} placeholder={DEFAULT_SERVER} placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="url" style={field} />
-          )}
+            {showServer && (
+              <TextInput value={server} onChangeText={setServer} placeholder={DEFAULT_SERVER} placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="url" style={field} />
+            )}
 
-          <View style={{ flexDirection: "row", justifyContent: "center", gap: 20, marginTop: 4 }}>
-            <Text onPress={() => void Linking.openURL(`${baseServer}/auth/register`)} style={{ fontSize: 13, color: t.accent }}>
-              注册账号
-            </Text>
-            <Text onPress={() => setShowServer((v) => !v)} style={{ fontSize: 13, color: t.fg3 }}>
-              {showServer ? "收起服务器地址" : "自建服务器？"}
-            </Text>
+            <View style={{ flexDirection: "row", justifyContent: "center", gap: 20, marginTop: 4 }}>
+              <Text onPress={() => void Linking.openURL(`${baseServer}/auth/register`)} style={{ fontSize: 13, color: t.accent }}>
+                注册账号
+              </Text>
+              <Text onPress={() => setShowServer((v) => !v)} style={{ fontSize: 13, color: t.fg3 }}>
+                {showServer ? "收起服务器地址" : "自建服务器？"}
+              </Text>
+            </View>
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
       <PairScanner
         visible={scanning}

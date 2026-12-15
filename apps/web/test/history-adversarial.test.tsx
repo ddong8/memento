@@ -164,9 +164,9 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       expect(text).not.toContain("项目代码库");
 
       // Verify no tag chip elements rendered for project or device
-      const projectChips = host.querySelectorAll("span[title*='所属工程']");
+      const projectChips = host.querySelectorAll("span[data-chip='project']");
       expect(projectChips.length).toBe(0);
-      const deviceChips = host.querySelectorAll("span[title*='来源设备']");
+      const deviceChips = host.querySelectorAll("span[data-chip='device']");
       expect(deviceChips.length).toBe(0);
     });
 
@@ -212,7 +212,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       expect(text).not.toContain("memento-");
       expect(text).not.toContain("7b39f1c2");
       // Must not render device chip
-      const deviceChips = host.querySelectorAll("span[title*='来源设备']");
+      const deviceChips = host.querySelectorAll("span[data-chip='device']");
       expect(deviceChips.length).toBe(0);
     });
 
@@ -260,7 +260,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       // Must NOT render "memento-"
       expect(text).not.toContain("memento-");
 
-      const devChip = host.querySelector("span[title*='来源设备']");
+      const devChip = host.querySelector("span[data-chip='device']");
       expect(devChip?.textContent).toBe("MacBook Pro");
     });
 
@@ -303,7 +303,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       expect(text).toContain("DESKTOP-KR9IPP4");
       expect(text).not.toContain("DESKTOP-KR9IPP4.local");
 
-      const devChip = host.querySelector("span[title*='来源设备']");
+      const devChip = host.querySelector("span[data-chip='device']");
       expect(devChip?.textContent).toBe("DESKTOP-KR9IPP4");
     });
 
@@ -353,7 +353,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       });
       await tick();
 
-      const projectChips = host.querySelectorAll("span[title*='所属工程']");
+      const projectChips = host.querySelectorAll("span[data-chip='project']");
       expect(projectChips.length).toBe(2);
       expect(projectChips[0].textContent).toContain("memento");
       expect(projectChips[1].textContent).toContain("pubchem");
@@ -451,7 +451,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
 
       const text = host.textContent || "";
       expect(text).not.toContain("memento-");
-      const deviceChips = host.querySelectorAll("span[title*='来源设备']");
+      const deviceChips = host.querySelectorAll("span[data-chip='device']");
       expect(deviceChips.length).toBe(0);
     });
 
@@ -495,7 +495,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       const text = host.textContent || "";
       expect(text).not.toContain("memento-");
       // Finding F-1: Note that HistoryDrawer L190 passes "   " into resolveSafeProjectName which returns "   "
-      const projectChips = host.querySelectorAll("span[title*='所属工程']");
+      const projectChips = host.querySelectorAll("span[data-chip='project']");
       expect(projectChips.length).toBeLessThanOrEqual(1);
     });
 
@@ -539,7 +539,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       const text = host.textContent || "";
       expect(text).not.toContain("memento-");
       // Finding F-2: Note that HistoryDrawer L190 returns raw UUID before resolveSafeProjectName check
-      const projectChips = host.querySelectorAll("span[title*='所属工程']");
+      const projectChips = host.querySelectorAll("span[data-chip='project']");
       expect(projectChips.length).toBeLessThanOrEqual(1);
     });
   });
@@ -762,7 +762,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
 
       // Verify rendered conversation items count equals INITIAL_RENDER_LIMIT (64)
       // Each rendered ConversationItem has a unique delete button with title t.ask.deleteConfirm
-      const deleteButtons = host.querySelectorAll(`button[title="${mockI18n.ask.deleteConfirm}"]`);
+      const deleteButtons = host.querySelectorAll(`button[aria-label="${mockI18n.ask.deleteConfirm}"]`);
       expect(deleteButtons.length).toBe(64);
 
       // Verify no React exceptions were logged
@@ -801,7 +801,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       expect(host.textContent).toContain("Scale Session 80");
 
       // Rendered count should be at least 92
-      const deleteButtons = host.querySelectorAll(`button[title="${mockI18n.ask.deleteConfirm}"]`);
+      const deleteButtons = host.querySelectorAll(`button[aria-label="${mockI18n.ask.deleteConfirm}"]`);
       expect(deleteButtons.length).toBeGreaterThanOrEqual(92);
     });
 
@@ -845,7 +845,7 @@ describe("Adversarial Verification: HistoryDrawer, Tag Decoupling and Scalabilit
       await tick();
 
       // Should now render all 120 items (64 + 64 >= 120)
-      const deleteButtons = host.querySelectorAll(`button[title="${mockI18n.ask.deleteConfirm}"]`);
+      const deleteButtons = host.querySelectorAll(`button[aria-label="${mockI18n.ask.deleteConfirm}"]`);
       expect(deleteButtons.length).toBe(120);
     });
   });

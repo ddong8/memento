@@ -174,7 +174,7 @@ describe("3-column CSS & layout structural guards", () => {
     expect(dockedHtml).toContain('data-workbench-image-stage="true"');
     expect(dockedHtml).toContain("flex items-center justify-center");
     expect(dockedHtml).toContain("mx-auto");
-    expect(dockedHtml).toContain("max-h-[65vh]");
+    expect(dockedHtml).toContain("max-h-[65dvh]");
 
     const fullHtml = renderToString(
       createElement(ImagePreview, { src: "https://example.com/demo.webp", alt: "demo", variant: "stage", fullScreen: true }),

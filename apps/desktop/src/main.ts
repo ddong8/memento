@@ -31,6 +31,7 @@ import { DesktopNotificationController } from "./notification-controller";
 import { normalizeServerProfileKey, ServerProfileStore } from "./server-profiles";
 import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type DownloadedUpdateInfo } from "./updater";
 import {
+  buildContextMenuItems,
   classifyWillNavigate,
   createNotificationDeduper,
   describeServerConfigSource,
@@ -38,13 +39,21 @@ import {
   hasConfiguredServer,
   isBundledStaticPage,
   isSameLocalOrigin,
+  loadDesktopPrefs,
   mediaRemoteUrl,
+  normalizeDesktopTheme,
   normalizeMenuItems,
   parseByteRange,
   parseMementoMediaFilePath,
   resolveDefaultDesktopRoute,
+  resolveEffectiveDarkTheme,
   resolveSameOriginAppPath,
   resolveStartupMode,
+  resolveWindowBackgroundColor,
+  saveDesktopPrefs,
+  shouldPromptNativeServerSwitchConfirm,
+  validateSwitchServerUrl,
+  type DesktopThemePreference,
 } from "./helpers";
 
 const UPDATE_CHECK_MS = 6 * 60 * 60_000;
@@ -162,6 +171,17 @@ async function loadOfflinePage(): Promise<void> {
   });
 }
 
+async function loadBootingPage(extraQuery: Record<string, string> = {}): Promise<void> {
+  if (!win || win.isDestroyed()) return;
+  await win.loadFile(join(staticDir, "booting.html"), {
+    query: {
+      defaultUrl: defaultServerUrl(),
+      locked: managedPolicy().serverUrl ? "1" : "0",
+      ...extraQuery,
+    },
+  });
+}
+
 async function detachWindowForSwitch(targetUrl: string, switchingToEmbedded: boolean): Promise<void> {
   if (!win || win.isDestroyed()) return;
   // Unload the previous origin FIRST so:
@@ -173,11 +193,11 @@ async function detachWindowForSwitch(targetUrl: string, switchingToEmbedded: boo
     /* ignore */
   }
   const loadBoot = () =>
-    win!.loadFile(join(staticDir, "booting.html"), {
-      query: switchingToEmbedded
+    loadBootingPage(
+      switchingToEmbedded
         ? { mode: "standalone", target: targetUrl }
         : { mode: "switch", target: targetUrl },
-    });
+    );
   for (let attempt = 0; attempt < 3; attempt++) {
     if (!win || win.isDestroyed()) return;
     try {
@@ -469,14 +489,42 @@ const IS_WIN11_PLUS = process.platform === "win32" && Number(osRelease().split("
 // macOS sidebar vibrancy paints an OS grey tint that clashes with the light/dark main canvas (tried in 1.0.127 & 1.0.156).
 // Keep macOS unified solid matching the app theme; native window material stays opt-in for Windows 11 Mica only.
 const NATIVE_GLASS_SUPPORTED = IS_WIN11_PLUS;
+const SHOW_WINDOW_FALLBACK_MS = 1_200;
 let themeListenerInstalled = false;
+let desktopThemePreference: DesktopThemePreference = "system";
+
+function desktopPrefsPath(): string {
+  return join(app.getPath("userData"), "desktop-prefs.json");
+}
 
 function isGlassEnabled(): boolean {
   return config?.glassEnabled !== false;
 }
 
+function isDarkWindowTheme(): boolean {
+  return resolveEffectiveDarkTheme(desktopThemePreference, nativeTheme.shouldUseDarkColors);
+}
+
 function solidWindowBg(): string {
-  return nativeTheme.shouldUseDarkColors ? "#0b0a12" : "#f6f5fa";
+  return resolveWindowBackgroundColor(isDarkWindowTheme());
+}
+
+function showAppMessageBox(
+  options: Electron.MessageBoxOptions,
+  parentWindow?: BrowserWindow | null,
+): Promise<Electron.MessageBoxReturnValue> {
+  const owner =
+    parentWindow && !parentWindow.isDestroyed()
+      ? parentWindow
+      : win && !win.isDestroyed()
+        ? win
+        : undefined;
+  const normalized: Electron.MessageBoxOptions = {
+    type: options.type ?? "info",
+    buttons: options.buttons && options.buttons.length > 0 ? options.buttons : ["好"],
+    ...options,
+  };
+  return owner ? dialog.showMessageBox(owner, normalized) : dialog.showMessageBox(normalized);
 }
 
 function applyWindowMaterial(target?: BrowserWindow): void {
@@ -492,13 +540,10 @@ function applyWindowMaterial(target?: BrowserWindow): void {
   }
   if (IS_WIN11_PLUS) {
     try {
-      if (glass) {
-        w.setBackgroundColor("#00000000");
-        w.setBackgroundMaterial("mica");
-      } else {
-        w.setBackgroundMaterial("none");
-        w.setBackgroundColor(solidWindowBg());
-      }
+      // Keep a theme-matched solid backdrop instead of "#00000000" so the client area
+      // never flashes a transparent black rectangle before first paint.
+      w.setBackgroundColor(solidWindowBg());
+      w.setBackgroundMaterial(glass ? "mica" : "none");
     } catch {}
     return;
   }
@@ -508,7 +553,7 @@ function applyWindowMaterial(target?: BrowserWindow): void {
 }
 
 function titleBarOverlay(width?: number): Electron.TitleBarOverlay {
-  const dark = nativeTheme.shouldUseDarkColors;
+  const dark = isDarkWindowTheme();
   return {
     color: "#00000000",
     symbolColor: dark ? "#F5F4FA" : "#14121E",
@@ -526,17 +571,17 @@ function updateTitleBarOverlay(): void {
 
 function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   const useNativeGlass = NATIVE_GLASS_SUPPORTED && isGlassEnabled();
-  win = new BrowserWindow({
+  const created = new BrowserWindow({
     width: 1280,
     height: 860,
     minWidth: 380,
     minHeight: 520,
-    show,
+    // Always construct hidden and reveal on ready-to-show (+ safety fallback) to eliminate white/dark flash.
+    show: false,
     title: "Memento",
     icon: getWindowIcon(),
-    // Unified solid canvas on macOS (matches web --aurora-bg so left sidebar and right pane share one exact color);
-    // Windows 11 keeps optional Mica material when enabled.
-    backgroundColor: useNativeGlass ? "#00000000" : solidWindowBg(),
+    // Solid theme-matched canvas across macOS, Windows 11 and Linux (eliminates Windows 11 transparent black frame before paint).
+    backgroundColor: solidWindowBg(),
     ...(IS_WIN11_PLUS
       ? {
           backgroundMaterial: useNativeGlass ? "mica" : "none",
@@ -556,6 +601,34 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
       nodeIntegration: false,
     },
   });
+  win = created;
+
+  if (show) {
+    let revealed = false;
+    let fallbackTimer: NodeJS.Timeout | null = null;
+    const clearFallback = () => {
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+    const reveal = () => {
+      if (revealed) return;
+      revealed = true;
+      clearFallback();
+      if (!created.isDestroyed() && !created.isVisible()) {
+        created.show();
+      }
+    };
+    created.once("ready-to-show", reveal);
+    created.once("show", () => {
+      revealed = true;
+      clearFallback();
+    });
+    created.once("closed", clearFallback);
+    fallbackTimer = setTimeout(reveal, SHOW_WINDOW_FALLBACK_MS);
+    fallbackTimer.unref?.();
+  }
 
   // The page's scripts are content-hashed and cached for a year, so a start reuses them like a native app
   // instead of downloading ~1.4 MB again; only the first start of a new version clears the cache once.
@@ -584,20 +657,13 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   // Native context menu for text copying, pasting, and selection in Desktop app
   win.webContents.on("context-menu", (_e, params) => {
     const menu = new Menu();
-    if (params.selectionText) {
-      menu.append(new MenuItem({ label: "复制", role: "copy" }));
-      menu.append(new MenuItem({ type: "separator" }));
+    for (const entry of buildContextMenuItems(params)) {
+      if ("type" in entry) {
+        menu.append(new MenuItem({ type: "separator" }));
+      } else {
+        menu.append(new MenuItem({ label: entry.label, role: entry.role }));
+      }
     }
-    if (params.isEditable) {
-      menu.append(new MenuItem({ label: "撤销", role: "undo" }));
-      menu.append(new MenuItem({ label: "重做", role: "redo" }));
-      menu.append(new MenuItem({ type: "separator" }));
-      menu.append(new MenuItem({ label: "剪切", role: "cut" }));
-      menu.append(new MenuItem({ label: "复制", role: "copy" }));
-      menu.append(new MenuItem({ label: "粘贴", role: "paste" }));
-      menu.append(new MenuItem({ type: "separator" }));
-    }
-    menu.append(new MenuItem({ label: "全选", role: "selectAll" }));
     if (menu.items.length > 0) {
       menu.popup({ window: win });
     }
@@ -678,7 +744,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
 
   if (opts.deferLoad) {
-    void win.loadFile(join(__dirname, "static", "booting.html"));
+    void loadBootingPage();
   } else {
     void loadApp();
   }
@@ -847,11 +913,64 @@ function startActiveAppTracker(): void {
   } catch {}
 }
 
+function openServerSwitchFromChrome(): void {
+  if (!win || win.isDestroyed()) {
+    showWindow();
+    return;
+  }
+  showWindow();
+  win.webContents.send("server:open-switch");
+}
+
+async function openMobileConnectFromTray(): Promise<void> {
+  if (!win || win.isDestroyed()) {
+    showWindow();
+    await showAppMessageBox({
+      type: "info",
+      buttons: ["好"],
+      message: "请等待窗口加载完成后再连接手机",
+      detail: "待本机单机服务就绪并完成登录后，即可在托盘或页面中打开「连接手机 App」生成扫码配对码。",
+    });
+    return;
+  }
+  showWindow();
+  const curUrl = win.webContents.getURL();
+  if (isBundledStaticPage(curUrl, staticDir)) {
+    const onBooting = curUrl.includes("booting.html");
+    await showAppMessageBox({
+      type: "info",
+      buttons: ["好"],
+      message: onBooting ? "请等待本机服务启动完成后再连接手机" : "当前尚未连接到本机服务",
+      detail: onBooting
+        ? "当前正在启动或切换服务，待服务就绪并登录本机单机账号后，即可生成手机扫码配对码。"
+        : "请先重新连接或启动本机单机服务并登录账号后，再打开手机配对。",
+    });
+    return;
+  }
+  let isAuthPage = false;
+  try {
+    isAuthPage = new URL(curUrl).pathname.startsWith("/auth/");
+  } catch {
+    isAuthPage = false;
+  }
+  const hasWebJwt = Boolean(await webToken());
+  if (!isCurrentServerUrl(curUrl) || isAuthPage || (!hasWebJwt && !config?.token)) {
+    await showAppMessageBox({
+      type: "info",
+      buttons: ["好"],
+      message: "请先登录本机单机账号",
+      detail: "在当前窗口完成登录后，即可在单机模式下打开「连接手机 App」生成扫码配对码。",
+    });
+    return;
+  }
+  win.webContents.send("mobile-connect:open");
+}
+
 function setupDockMenu(): void {
   if (process.platform === "darwin" && app.dock) {
     const dockMenu = Menu.buildFromTemplate([
       { label: "AI 执事", click: () => void navigateApp("/ask") },
-      { label: "认知大脑", click: () => void navigateApp("/memory") },
+      { label: "长期记忆", click: () => void navigateApp("/memory") },
       { label: "作息节律", click: () => void navigateApp("/daily") },
       { label: "工作待办", click: () => void navigateApp("/inbox") },
       { type: "separator" },
@@ -880,14 +999,9 @@ function setupAppMenu(): void {
               { type: "separator" as const },
               { label: "首选项 / 个人设置", accelerator: "CmdOrCtrl+,", click: () => void navigateApp("/profile") },
               {
-                label: "切换运行模式 / 服务器...",
+                label: "切换运行模式 / 服务器…",
                 accelerator: "CmdOrCtrl+Alt+S",
-                click: () => {
-                  if (win && !win.isDestroyed()) {
-                    showWindow();
-                    win.webContents.send("server:open-switch");
-                  }
-                },
+                click: () => openServerSwitchFromChrome(),
               },
               { type: "separator" as const },
               { role: "services" as const, label: "服务" },
@@ -913,14 +1027,9 @@ function setupAppMenu(): void {
             submenu: [
               { label: "首选项 / 个人设置", accelerator: "Ctrl+,", click: () => void navigateApp("/profile") },
               {
-                label: "切换运行模式 / 服务器...",
+                label: "切换运行模式 / 服务器…",
                 accelerator: "Ctrl+Alt+S",
-                click: () => {
-                  if (win && !win.isDestroyed()) {
-                    showWindow();
-                    win.webContents.send("server:open-switch");
-                  }
-                },
+                click: () => openServerSwitchFromChrome(),
               },
               { type: "separator" as const },
               {
@@ -955,7 +1064,7 @@ function setupAppMenu(): void {
           click: () => void navigateApp("/ask"),
         },
         {
-          label: "认知大脑",
+          label: "长期记忆",
           accelerator: "CmdOrCtrl+2",
           click: () => void navigateApp("/memory"),
         },
@@ -970,13 +1079,13 @@ function setupAppMenu(): void {
           click: () => void navigateApp("/inbox"),
         },
         {
-          label: "运行看板",
+          label: "全景总览",
           accelerator: "CmdOrCtrl+5",
           click: () => void navigateApp("/app"),
         },
         { type: "separator" as const },
         {
-          label: "呼出 / 隐藏 AI 执事 (全局快捷键)",
+          label: "呼出 / 隐藏 AI 执事（全局快捷键）",
           accelerator: "CmdOrCtrl+Shift+A",
           click: () => toggleButlerWindow(),
         },
@@ -987,7 +1096,7 @@ function setupAppMenu(): void {
       submenu: [
         { role: "reload" as const, label: "重新载入" },
         {
-          label: "强制重新载入 (清空缓存)",
+          label: "强制重新载入（清空缓存）",
           accelerator: "CmdOrCtrl+Shift+R",
           click: async () => {
             if (win && !win.isDestroyed()) {
@@ -996,7 +1105,6 @@ function setupAppMenu(): void {
             }
           },
         },
-        { role: "forceReload" as const, label: "强制重新载入" },
         { role: "toggleDevTools" as const, label: "开发者工具" },
         { type: "separator" as const },
         { role: "resetZoom" as const, label: "实际大小" },
@@ -1086,17 +1194,17 @@ function refreshTray(): void {
     Menu.buildFromTemplate([
       { label: "打开 Memento", click: () => showWindow() },
       {
-        label: "AI 执事",
+        label: "呼出 / 隐藏 AI 执事",
         accelerator: "CmdOrCtrl+Shift+A",
-        click: () => void navigateApp("/ask"),
+        click: () => toggleButlerWindow(),
       },
       {
-        label: "抓取当前窗口到对话 (SnapShot)",
+        label: "抓取当前窗口到对话（Snapshot）",
         accelerator: "CmdOrCtrl+Shift+9",
         click: () => void captureDesktopSnapshotAndAttach(),
       },
       {
-        label: "认知大脑",
+        label: "长期记忆",
         click: () => void navigateApp("/memory"),
       },
       {
@@ -1123,13 +1231,8 @@ function refreshTray(): void {
       ...(onLocal
         ? [
             {
-              label: "连接手机 App（扫码直连 / 远程）...",
-              click: () => {
-                if (win && !win.isDestroyed()) {
-                  showWindow();
-                  win.webContents.send("mobile-connect:open");
-                }
-              },
+              label: "连接手机 App（扫码直连 / 远程）…",
+              click: () => void openMobileConnectFromTray(),
             },
           ]
         : []),
@@ -1145,13 +1248,8 @@ function refreshTray(): void {
           ]
         : []),
       {
-        label: "切换运行模式 / 服务器...",
-        click: () => {
-          if (win && !win.isDestroyed()) {
-            showWindow();
-            win.webContents.send("server:open-switch");
-          }
-        },
+        label: "切换运行模式 / 服务器…",
+        click: () => openServerSwitchFromChrome(),
       },
       ...(process.platform !== "linux"
         ? [
@@ -1269,7 +1367,7 @@ function setupUpdater(): void {
     getServerUrl: () => config?.serverUrl,
     getOfficialServerUrl: () => defaultServerUrl(),
     autoUpdater,
-    showMessageBox: (opts) => dialog.showMessageBox(opts),
+    showMessageBox: (opts) => showAppMessageBox(opts),
     showNotification: (title, body) => showNotification(title, body),
     openExternal: (url) => shell.openExternal(url),
     setProgressBar: (progress) => {
@@ -1291,6 +1389,11 @@ function setupUpdater(): void {
     installMac: (info) => installMacUpdate(info),
     onPendingUpdateChange: (next) => {
       pendingUpdate = next;
+    },
+    onProgress: (progress) => {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send("app:update-progress", progress);
+      }
     },
   });
   updateController.init(UPDATE_CHECK_MS);
@@ -1486,7 +1589,14 @@ function setupIpc(): void {
   }));
   // The page's light/dark choice for what the system draws: the title bar (Windows), scroll bars, menus, dialogs
   handle("app:set-theme", (_e, theme: unknown) => {
-    nativeTheme.themeSource = theme === "dark" || theme === "light" ? theme : "system";
+    const next = normalizeDesktopTheme(theme);
+    desktopThemePreference = next;
+    nativeTheme.themeSource = next;
+    try {
+      saveDesktopPrefs(desktopPrefsPath(), { themeSource: next });
+    } catch {
+      /* ignore write errors in read-only env */
+    }
     updateTitleBarOverlay();
     applyWindowMaterial();
     return nativeTheme.themeSource;
@@ -1566,34 +1676,30 @@ function setupIpc(): void {
     }
   });
   handle("server:set", async (e, options: unknown) => {
-    const opt = options as { url?: string; resetAuth?: boolean } | undefined;
-    if (!opt?.url || typeof opt.url !== "string") {
-      return { ok: false, error: "无效的服务器地址" };
+    const opt = options as { url?: string; resetAuth?: boolean; confirmed?: boolean; skipConfirm?: boolean } | undefined;
+    const checked = validateSwitchServerUrl(opt?.url, managedPolicy().serverUrl);
+    if (!checked.ok) {
+      return { ok: false, error: checked.error };
     }
-    const cleanUrl = opt.url.trim().replace(/\/+$/, "");
-    const fixed = managedPolicy().serverUrl;
-    if (fixed && cleanUrl !== fixed) {
-      return { ok: false, error: `这台电脑的管理员已指定服务器 ${fixed}，不能切换` };
-    }
-    if (!/^https?:\/\/[^/]/.test(cleanUrl) || !URL.canParse(cleanUrl)) {
-      return { ok: false, error: "服务器地址必须以 http:// 或 https:// 开头" };
-    }
-    // The page asks; the user confirms here, where a script on the page can't click for them.
-    const parent = BrowserWindow.fromWebContents(e.sender) ?? win;
-    const ask = {
-      type: "question" as const,
-      buttons: ["切换", "取消"],
-      defaultId: 1,
-      cancelId: 1,
-      message: `切换到 ${cleanUrl}？`,
-      detail: opt.resetAuth
-        ? "切换后需要在新服务器上重新登录，这台设备也会改为连接新服务器。"
-        : "将保留当前登录：登录凭据会发给新服务器。只有新地址是同一台服务器的另一个地址时才应这样做。",
-    };
-    const { response } = parent ? await dialog.showMessageBox(parent, ask) : await dialog.showMessageBox(ask);
-    if (response !== 0) return { ok: false, error: "已取消切换" };
+    const cleanUrl = checked.url;
 
-    await switchServer(cleanUrl, !!opt.resetAuth);
+    if (shouldPromptNativeServerSwitchConfirm(opt ?? {})) {
+      const parent = BrowserWindow.fromWebContents(e.sender) ?? win;
+      const ask: Electron.MessageBoxOptions = {
+        type: "question",
+        buttons: ["切换", "取消"],
+        defaultId: 1,
+        cancelId: 1,
+        message: `切换到 ${cleanUrl}？`,
+        detail: opt?.resetAuth
+          ? "切换后需要在新服务器上重新登录，这台设备也会改为连接新服务器。"
+          : "将保留当前登录：登录凭据会发给新服务器。只有新地址是同一台服务器的另一个地址时才应这样做。",
+      };
+      const { response } = await showAppMessageBox(ask, parent);
+      if (response !== 0) return { ok: false, error: "已取消切换" };
+    }
+
+    await switchServer(cleanUrl, Boolean(opt?.resetAuth));
     return { ok: true };
   });
   ipcMain.handle("boot:retry", async (e) => {
@@ -1601,15 +1707,21 @@ function setupIpc(): void {
     void bootEmbeddedAndLoad();
     return { ok: true };
   });
-  ipcMain.handle("boot:use-cloud", async (e) => {
-    if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false };
+  ipcMain.handle("boot:use-cloud", async (e, rawUrl: unknown) => {
+    if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false, error: "not allowed" };
+    if (typeof rawUrl === "string" && rawUrl.trim().length > 0) {
+      const checked = validateSwitchServerUrl(rawUrl, managedPolicy().serverUrl);
+      if (!checked.ok) return { ok: false, error: checked.error };
+      await switchServer(checked.url, true);
+      return { ok: true };
+    }
     await switchServer(defaultServerUrl(), true);
     return { ok: true };
   });
   ipcMain.handle("offline:retry", async (e) => {
     if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false };
     if (localServer.embedded.isAvailable() && isSameLocalOrigin(config?.serverUrl, localServer.embedded.url())) {
-      if (win && !win.isDestroyed()) await win.loadFile(join(staticDir, "booting.html"));
+      await loadBootingPage({ mode: "standalone" });
       void bootEmbeddedAndLoad();
       return { ok: true };
     }
@@ -1622,16 +1734,9 @@ function setupIpc(): void {
   });
   ipcMain.handle("offline:switch-server", async (e, rawUrl: unknown) => {
     if (!isBundledStaticPage(e.senderFrame?.url, staticDir)) return { ok: false, error: "not allowed" };
-    if (typeof rawUrl !== "string") return { ok: false, error: "无效的服务器地址" };
-    const cleanUrl = rawUrl.trim().replace(/\/+$/, "");
-    const fixed = managedPolicy().serverUrl;
-    if (fixed && cleanUrl !== fixed) {
-      return { ok: false, error: `这台电脑的管理员已指定服务器 ${fixed}，不能切换` };
-    }
-    if (!/^https?:\/\/[^/]/.test(cleanUrl) || !URL.canParse(cleanUrl)) {
-      return { ok: false, error: "服务器地址必须以 http:// 或 https:// 开头" };
-    }
-    await switchServer(cleanUrl, true);
+    const checked = validateSwitchServerUrl(rawUrl, managedPolicy().serverUrl);
+    if (!checked.ok) return { ok: false, error: checked.error };
+    await switchServer(checked.url, true);
     return { ok: true };
   });
 
@@ -1655,7 +1760,7 @@ function setupIpc(): void {
           : "会用 Docker 在本机启动一套只给你用的 Memento（数据库、对象存储、接口和网页），第一次要下载约 1.5 GB，占用约 1 GB 内存。\n" +
             `数据都存在这台电脑上，只有本机能打开（${status.url}）。启动后切换到它，第一个注册的账号就是你。`,
       };
-      const { response } = parent ? await dialog.showMessageBox(parent, ask) : await dialog.showMessageBox(ask);
+      const { response } = await showAppMessageBox(ask, parent);
       if (response !== 0) return { ok: false, code: "cancelled", error: "已取消" };
     }
     const sender = e.sender;
@@ -1679,7 +1784,7 @@ function setupIpc(): void {
       message: "停止这台电脑上的 Memento 服务？",
       detail: "数据保留，下次点「在这台电脑上运行」会接着用。停止期间连着它的网页和设备会断开。",
     };
-    const { response } = parent ? await dialog.showMessageBox(parent, ask) : await dialog.showMessageBox(ask);
+    const { response } = await showAppMessageBox(ask, parent);
     if (response !== 0) return { ok: false, error: "已取消" };
     await mobileConnect.stop().catch(() => {});
     return localServer.stop();
@@ -2200,6 +2305,11 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform === "win32") {
       app.setAppUserModelId("com.ihasy.memento.desktop");
     }
+    // Restore persisted theme preference BEFORE creating BrowserWindow so initial backgroundColor matches with zero flash.
+    const savedPrefs = loadDesktopPrefs(desktopPrefsPath());
+    desktopThemePreference = savedPrefs.themeSource;
+    nativeTheme.themeSource = desktopThemePreference;
+
     config = await loadConfig();
     if (config.serverUrl && config.token) {
       serverProfiles.save(config.serverUrl, { token: config.token, lastRoute: config.lastRoute });

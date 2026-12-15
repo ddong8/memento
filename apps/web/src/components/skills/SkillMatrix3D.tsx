@@ -1036,7 +1036,7 @@ export default function SkillMatrix3D({
 
   return (
     <div
-      className={`relative w-full h-full min-h-[340px] sm:min-h-[460px] rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[radial-gradient(ellipse_at_50%_0%,#181a32_0%,#090a16_60%,#04050a_100%)] shadow-2xl flex flex-col justify-between ${className}`}
+      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[#0B0D18] shadow-2xl flex flex-col justify-between ${className}`}
     >
       {/* 3D WebGL Canvas */}
       <div ref={containerRef} className="absolute inset-0 cursor-grab active:cursor-grabbing z-0 touch-none" />
@@ -1118,7 +1118,7 @@ export default function SkillMatrix3D({
         <div className="relative z-20 self-center pointer-events-none px-4 mb-2 animate-in fade-in zoom-in-95 duration-150">
           <div className="backdrop-blur-xl px-4 py-2 rounded-2xl border border-[var(--aurora-accent)] bg-black/85 text-white shadow-[0_0_25px_rgba(59,130,246,0.4)] flex items-center gap-2.5 max-w-[420px]">
             <span
-              className={`w-2.5 h-2.5 rounded-full shrink-0 animate-ping ${
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                 hoveredSkill.status === "published" ? "bg-[#10B981]" : "bg-[#F59E0B]"
               }`}
             />
@@ -1128,7 +1128,7 @@ export default function SkillMatrix3D({
                   {hoveredSkill.title || hoveredSkill.slug}
                 </span>
                 <span
-                  className={`text-[9px] font-mono px-1.5 py-0.2 rounded-md font-bold ${
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md font-bold leading-none ${
                     hoveredSkill.status === "published"
                       ? "bg-[#10B981]/25 text-[#10B981]"
                       : "bg-[#F59E0B]/25 text-[#F59E0B]"

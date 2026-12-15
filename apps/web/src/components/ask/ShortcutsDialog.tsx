@@ -39,19 +39,30 @@ export function ShortcutsDialog({ open, onClose, isZh }: { open: boolean; onClos
   if (!open) return null;
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const dialogNode = (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 app-region-no-drag" role="dialog" aria-modal="true" data-testid="shortcuts-dialog">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shadow-2xl p-4">
-        <div className="flex items-center gap-2 mb-3">
+    <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center sm:p-4 app-region-no-drag" role="dialog" aria-modal="true" data-testid="shortcuts-dialog">
+      <div className="absolute inset-0 bg-black/45 backdrop-blur-sm" onClick={onClose} />
+      <div
+        className="relative w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shadow-2xl px-4 pt-3 pb-4 sm:p-4 max-h-[85dvh] flex flex-col"
+        style={{ paddingBottom: "calc(16px + env(safe-area-inset-bottom, 0px))" }}
+      >
+        <div className="sm:hidden flex justify-center pb-2">
+          <div className="h-1 w-9 rounded-full bg-[var(--aurora-border-strong)]" />
+        </div>
+        <div className="flex items-center gap-2 mb-2.5">
           <Icon name="command" size={15} style={{ color: "var(--aurora-accent)" }} />
           <div className="text-[14px] font-semibold text-[var(--aurora-fg1)] flex-1">{isZh ? "快捷键" : "Keyboard shortcuts"}</div>
-          <button type="button" onClick={onClose} className="p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] cursor-pointer" aria-label={isZh ? "关闭" : "Close"}>
-            <Icon name="close" size={14} />
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+            aria-label={isZh ? "关闭" : "Close"}
+          >
+            <Icon name="close" size={16} />
           </button>
         </div>
-        <div className="flex flex-col divide-y divide-[var(--aurora-border)]">
+        <div className="flex flex-col divide-y divide-[var(--aurora-border)] overflow-y-auto overscroll-contain">
           {ASK_SHORTCUTS.map((s) => (
-            <div key={s.keys.join("+")} className="flex items-center gap-3 py-2">
+            <div key={s.keys.join("+")} className="flex items-center gap-3 py-2.5 sm:py-2">
               <span className="flex-1 text-[12.5px] text-[var(--aurora-fg2)]">{isZh ? s.zh : s.en}</span>
               <span className="flex items-center gap-1 shrink-0">
                 {s.keys.map((k) => (

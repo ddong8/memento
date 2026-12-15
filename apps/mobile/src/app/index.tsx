@@ -10,13 +10,16 @@ import {
   BackHandler,
   Keyboard,
   type KeyboardEvent,
+  LayoutAnimation,
   Linking,
   Platform,
   Pressable,
+  ScrollView,
   Settings,
   Share,
   StyleSheet,
   Text,
+  UIManager,
   View,
 } from "react-native";
 import * as Haptics from "expo-haptics";
@@ -27,18 +30,22 @@ import { WebView, type WebViewMessageEvent, type WebViewNavigation, type WebView
 
 import { GlassSurface } from "../components/GlassSurface";
 import { Icon, type IconName } from "../components/Icon";
-import { Button } from "../components/ui";
+import { Button, MementoMark } from "../components/ui";
 import { fetchWithTimeout } from "../lib/api";
 import { isPairingDeepLink, parseDeepLinkAction, subscribeDeepLinkTarget } from "../lib/deeplink";
 import { shareRemoteFileNatively } from "../lib/file-share";
 import { isRecentlyNotified, markAsNotified, triggerLocalNotification } from "../lib/notifications";
 import { loadLocalSnapshot, saveLocalSnapshot, SNAPSHOT_CONVOS_KEY, useSession } from "../lib/session";
 import { routeModeLabel } from "../lib/standalone-route";
-import { useTheme } from "../lib/theme";
+import { getTheme, useTheme } from "../lib/theme";
 import {
   advanceFeedCursor,
+  blendColorWithBlack,
   buildSinglePathNavigationScript,
+  computeTabBarBottom,
+  computeTabBarInset,
   extractNotificationTargetUrl,
+  FULL_TAB_BAR_HEIGHT,
   isTrustedWebViewOrigin,
   nextMonotonicLiveActivitySeq,
   parseDeepLinkNavigation,
@@ -48,6 +55,10 @@ import {
   type ServerFeedItem,
   type WebViewBridgeMessage,
 } from "../lib/webview-bridge";
+
+if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 type TabId = "ask" | "memory" | "daily" | "inbox" | "profile";
 
@@ -88,7 +99,22 @@ const INJECTED_CLIENT_HELPERS = `(() => {
     }
   };
   postTheme();
-  new MutationObserver(postTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass"] });
+  let lastOverlayActive = false;
+  const syncOverlay = () => {
+    const root = document.documentElement;
+    const val = (root.getAttribute("data-overlay") || "").trim().toLowerCase();
+    const active = val === "1" || val === "true" || val === "dim" || val === "dark";
+    if (active === lastOverlayActive) return;
+    lastOverlayActive = active;
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "overlay", active, dark: active ? true : undefined }));
+    }
+  };
+  syncOverlay();
+  new MutationObserver(() => {
+    postTheme();
+    syncOverlay();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-overlay"] });
 
   // 2. Apple Taptic Engine Native Haptics Bridge
   window.__memento_haptic = function(style) {
@@ -167,16 +193,18 @@ const INJECTED_CLIENT_HELPERS = `(() => {
     html {
       overscroll-behavior-y: none !important;
     }
-    input:not(.ask-footer-extras input), textarea, select:not(.ask-footer-extras select) {
-      font-size: 16px !important;
-      max-width: 100% !important;
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([data-compact-input]):not([data-compact-input] *):not([data-compact-filter]):not([data-compact-filter] *):not(.ask-footer-extras input),
+    textarea:not([data-compact-input]):not([data-compact-input] *),
+    select:not([data-compact-input]):not([data-compact-input] *):not([data-compact-filter]):not([data-compact-filter] *):not(.ask-footer-extras select) {
+      font-size: 16px;
+      max-width: 100%;
     }
     .ask-footer-extras {
       overflow-x: hidden !important;
     }
     .ask-footer-extras select, .ask-footer-extras input {
-      font-size: 12px !important;
-      min-width: 0 !important;
+      font-size: 12px;
+      min-width: 0;
     }
     body {
       -webkit-user-select: none !important;
@@ -188,11 +216,8 @@ const INJECTED_CLIENT_HELPERS = `(() => {
       -webkit-touch-callout: default !important;
     }
     pre {
-      white-space: pre-wrap !important;
-      word-break: break-word !important;
-      padding: 16px !important;
-      font-size: 13.5px !important;
-      line-height: 1.6 !important;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
     button:active:not(:disabled),
     [role="button"]:active,
@@ -238,11 +263,11 @@ const INJECTED_CLIENT_HELPERS = `(() => {
   history.pushState = wrapHistory("pushState");
   history.replaceState = wrapHistory("replaceState");
   window.addEventListener("popstate", postRoute);
-  // 8. Robust Alert Fallback Bridge: never let alert() get silently swallowed
+  // 8. Robust Alert Fallback Bridge: forward to native Alert directly so original message is never swallowed when notification permission is off
   window.alert = function(msg) {
     try {
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "notify", title: "Memento 提示", body: String(msg) }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "alert", title: "Memento 提示", body: String(msg ?? "") }));
       }
     } catch (e) {}
   };
@@ -274,7 +299,7 @@ export function tabBarInsetScript(l: TabBarLayout): string {
 }
 
 /** Full bar height: close to iOS 26's own floating tab bar, with 50pt touch targets inside. */
-const FULL_TAB_HEIGHT = 60;
+const FULL_TAB_HEIGHT = FULL_TAB_BAR_HEIGHT;
 const FULL_TAB_RADIUS = FULL_TAB_HEIGHT / 2;
 
 type ShouldStartLoadRequest = Parameters<NonNullable<WebViewProps["onShouldStartLoadWithRequest"]>>[0];
@@ -311,6 +336,7 @@ export default function WebShell() {
     routeMode,
     standaloneProfile,
     token,
+    signOut,
     expireAuthSession,
     switchServer,
     reprobeRoute,
@@ -324,6 +350,8 @@ export default function WebShell() {
   const liveActivityQueueRef = useRef<Array<Record<string, unknown>>>([]);
   const initialLoadedRef = useRef(false);
   const webViewErroredRef = useRef(false);
+  const loadHadErrorRef = useRef(false);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const webSseHealthyRef = useRef(true);
   const pendingProcessRecoveryRef = useRef(false);
   const recoveringWebViewRef = useRef(false);
@@ -332,18 +360,35 @@ export default function WebShell() {
     bg: string;
     pageBg?: string;
     surface?: string;
+    topBarBg?: string;
     border?: string;
     accent?: string;
     accentSoft?: string;
     fg?: string;
     dark: boolean;
   } | null>(null);
+  const [overlayState, setOverlayState] = useState<{ active: boolean; bg?: string; dark?: boolean } | null>(null);
   const [glassEnabled, setGlassEnabled] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId | null>("ask");
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [initialLoaded, setInitialLoaded] = useState(false);
+  const [webViewErrored, setWebViewErrored] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineSnapshotItem[] | null>(null);
+
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearReconnectTimer();
+    };
+  }, [clearReconnectTimer]);
 
   useEffect(() => {
     void (async () => {
@@ -358,10 +403,12 @@ export default function WebShell() {
     const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
     const showSub = Keyboard.addListener(showEvt, (e: KeyboardEvent) => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setKeyboardVisible(true);
       setKeyboardHeight(e.endCoordinates.height);
     });
     const hideSub = Keyboard.addListener(hideEvt, () => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setKeyboardVisible(false);
       setKeyboardHeight(0);
     });
@@ -396,13 +443,19 @@ export default function WebShell() {
     return `(function(){try{localStorage.removeItem("memento_custom_server");}catch(e){}})();`;
   }, [customApiBase]);
 
-  // Reset loaded state whenever the WebView truly remounts for a different origin
+  // Reset loaded, error, and theme state whenever the WebView truly remounts for a different origin
   useEffect(() => {
     initialLoadedRef.current = false;
     webViewErroredRef.current = false;
+    loadHadErrorRef.current = false;
     webSseHealthyRef.current = true;
+    clearReconnectTimer();
     setInitialLoaded(false);
-  }, [origin]);
+    setWebViewErrored(false);
+    setReconnecting(false);
+    setPage(null);
+    setOverlayState(null);
+  }, [origin, clearReconnectTimer]);
 
   // Smoothly propagate customApiBase changes into an already-mounted WebView without tearing down active streams
   useEffect(() => {
@@ -424,6 +477,8 @@ export default function WebShell() {
     initialLoadedRef.current = false;
     webViewErroredRef.current = true;
     setInitialLoaded(false);
+    setWebViewErrored(true);
+    setOverlayState(null);
     // Defer process recovery if the OS killed WebView while app is backgrounded; resume immediately on foreground.
     if (AppState.currentState !== "active") {
       pendingProcessRecoveryRef.current = true;
@@ -702,10 +757,13 @@ export default function WebShell() {
         }
 
         if (msg.type === "theme" && msg.bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(msg.bg)) {
+          const validTopBarBg =
+            typeof msg.topBarBg === "string" && !/rgba\(0, 0, 0, 0\)|transparent/.test(msg.topBarBg) ? msg.topBarBg : undefined;
           setPage({
             bg: msg.bg,
             pageBg: msg.pageBg,
             surface: msg.surface || msg.bg,
+            topBarBg: validTopBarBg,
             border: msg.border,
             accent: msg.accent,
             accentSoft: msg.accentSoft,
@@ -713,6 +771,27 @@ export default function WebShell() {
             dark: !!msg.dark,
           });
           if (typeof msg.glass === "boolean") setGlassEnabled(msg.glass);
+        } else if (msg.type === "overlay") {
+          const active = Boolean(msg.active ?? msg.dimmed ?? msg.visible ?? msg.open);
+          if (active) {
+            const rawBg = typeof msg.bg === "string" ? msg.bg : typeof msg.backdrop === "string" ? msg.backdrop : undefined;
+            const bg = rawBg && !/rgba\(0, 0, 0, 0\)|transparent/.test(rawBg) ? rawBg : undefined;
+            const darkOverlay =
+              typeof msg.dark === "boolean"
+                ? msg.dark
+                : msg.statusBarStyle === "light"
+                  ? true
+                  : msg.statusBarStyle === "dark"
+                    ? false
+                    : true;
+            setOverlayState({ active: true, bg, dark: darkOverlay });
+          } else {
+            setOverlayState(null);
+          }
+        } else if (msg.type === "alert") {
+          const title = typeof msg.title === "string" && msg.title.trim() ? msg.title.trim() : "Memento 提示";
+          const body = typeof msg.body === "string" ? msg.body : "";
+          Alert.alert(title, body);
         } else if (msg.type === "glass" && typeof msg.enabled === "boolean") {
           setGlassEnabled(msg.enabled);
         } else if (msg.type === "route") {
@@ -826,17 +905,74 @@ export default function WebShell() {
     [activeApiBase, origin, switchServer],
   );
 
-  // Hug the bottom screen bezel concentrically (left/right 10pt, bottom 8pt on Face ID iPhones
-  // where iOS 26 auto-hides the home indicator), keeping the bottom tab bar full-width while scrolling.
-  const tabBarBottom = insets.bottom > 0 ? 8 : 6;
+  const handleReconnect = useCallback(() => {
+    if (reconnecting) return;
+    setReconnecting(true);
+    loadHadErrorRef.current = false;
+    clearReconnectTimer();
+    reconnectTimerRef.current = setTimeout(() => {
+      reconnectTimerRef.current = null;
+      setReconnecting(false);
+    }, 15_000);
+    const beforeOrigin = originRef.current;
+    void (async () => {
+      try {
+        if (standaloneProfile) {
+          const resolved = await reprobeRoute();
+          const nextOrigin = resolved?.webOrigin
+            ? (resolved.webOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? resolved.webOrigin)
+            : beforeOrigin;
+          if (nextOrigin === beforeOrigin) {
+            web.current?.reload();
+          }
+        } else {
+          web.current?.reload();
+        }
+      } catch {
+        clearReconnectTimer();
+        setReconnecting(false);
+      }
+    })();
+  }, [reconnecting, standaloneProfile, reprobeRoute, clearReconnectTimer]);
+
+  const handleEscapeToLogin = useCallback(() => {
+    Alert.alert(
+      "切换服务器或退出登录",
+      standaloneProfile
+        ? `将断开「${standaloneProfile.deviceName}」并返回登录页，你可以重新扫码配对或切换服务器。`
+        : "将退出当前账号并返回登录页，你可以重新配置服务器或切换账号登录。",
+      [
+        { text: "取消", style: "cancel" },
+        {
+          text: "退出并返回登录页",
+          style: "destructive",
+          onPress: () => {
+            clearReconnectTimer();
+            setReconnecting(false);
+            void signOut();
+          },
+        },
+      ],
+    );
+  }, [standaloneProfile, signOut, clearReconnectTimer]);
+
+  // Respect the real OS bottom safe area inset so the floating tab bar never overlaps
+  // Android navigation bars (24~48dp) or iOS Home Indicator, and publish exact inset to Web.
+  const tabBarBottom = computeTabBarBottom(insets.bottom);
+  const tabBarHidden = keyboardVisible || webViewErrored;
   const tabBarLayout = useMemo<TabBarLayout>(
     () => ({
-      inset: keyboardVisible ? 0 : FULL_TAB_HEIGHT + tabBarBottom + 8,
+      inset: computeTabBarInset({
+        insetBottom: insets.bottom,
+        keyboardVisible,
+        hidden: webViewErrored,
+        tabBarHeight: FULL_TAB_HEIGHT,
+      }),
       compact: false,
       side: 0,
       bottom: tabBarBottom,
     }),
-    [keyboardVisible, tabBarBottom],
+    [insets.bottom, keyboardVisible, webViewErrored, tabBarBottom],
   );
 
   useEffect(() => {
@@ -844,27 +980,45 @@ export default function WebShell() {
     web.current.injectJavaScript(tabBarInsetScript(tabBarLayout));
   }, [initialLoaded, tabBarLayout]);
 
-  if (!ready) return <View style={{ flex: 1, backgroundColor: t.bg }} />;
+  if (!ready) {
+    return (
+      <View style={[styles.centerScreen, { backgroundColor: t.bg }]}>
+        <StatusBar style={t.scheme === "dark" ? "light" : "dark"} />
+        <MementoMark size={56} />
+        <View style={styles.loadingRow}>
+          <ActivityIndicator size="small" color={t.accent} />
+          <Text style={[styles.loadingText, { color: t.fg3 }]}>正在连接…</Text>
+        </View>
+      </View>
+    );
+  }
   if (!token || !start) return <Redirect href="/login" />;
 
   const dark = page ? page.dark : t.scheme === "dark";
-  const surface = page?.surface ?? page?.bg ?? (dark ? "#15131F" : "#FFFFFF");
-  const pageBg = page?.pageBg ?? (dark ? "#0B0A12" : "#F6F5FA");
-  const tabBorder = page?.border ?? (dark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 18, 42, 0.14)");
-  const tabActiveColor = page?.accent ?? (dark ? "#A78BFA" : "#7C3AED");
-  const tabActiveBg = page?.accentSoft ?? (dark ? "rgba(167, 139, 250, 0.15)" : "rgba(124, 58, 237, 0.10)");
-  const tabInactiveColor = page?.fg ?? (dark ? "#CBC7DB" : "#3A354B");
+  const effectiveTheme = getTheme(dark ? "dark" : "light");
+  const surface = page?.surface ?? page?.bg ?? effectiveTheme.surface;
+  const pageBg = page?.pageBg ?? effectiveTheme.bg;
+  const tabBorder = page?.border ?? effectiveTheme.borderStrong;
+  const tabActiveColor = page?.accent ?? effectiveTheme.accent;
+  const tabActiveBg = page?.accentSoft ?? effectiveTheme.accentSoft;
+  const tabInactiveColor = page?.fg ?? effectiveTheme.fg2;
+  const baseTopBarBg = webViewErrored ? pageBg : (page?.topBarBg ?? surface);
+  const topBarBg = overlayState?.active
+    ? (overlayState.bg ?? blendColorWithBlack(baseTopBarBg, dark ? 0.45 : 0.55))
+    : baseTopBarBg;
+  const statusBarIsLight = overlayState?.active ? (overlayState.dark ?? true) : dark;
 
   return (
     <View style={{ flex: 1, backgroundColor: pageBg }}>
-      <StatusBar style={dark ? "light" : "dark"} />
-      <View style={{ height: insets.top, backgroundColor: surface }} />
+      <StatusBar style={statusBarIsLight ? "light" : "dark"} />
+      <View style={{ height: insets.top, backgroundColor: topBarBg }} />
       <BlurTargetView ref={blurTargetRef} style={{ flex: 1, marginBottom: Platform.OS === "ios" ? keyboardHeight : 0 }}>
         <WebView
           key={origin}
           ref={web}
           source={{ uri: start }}
           style={{ flex: 1, backgroundColor: pageBg }}
+          startInLoadingState={true}
           applicationNameForUserAgent={USER_AGENT_SUFFIX}
           injectedJavaScriptBeforeContentLoaded={`${customApiBootstrapScript}\n${INJECTED_CLIENT_HELPERS}\n${tabBarInsetScript(tabBarLayout)}`}
           onMessage={onMessage}
@@ -873,8 +1027,16 @@ export default function WebShell() {
           onOpenWindow={(e) => onOpenWindow(e.nativeEvent.targetUrl)}
           onContentProcessDidTerminate={recoverWebViewProcess}
           onRenderProcessGone={recoverWebViewProcess}
+          onLoadStart={() => {
+            loadHadErrorRef.current = false;
+          }}
           onError={() => {
+            loadHadErrorRef.current = true;
             webViewErroredRef.current = true;
+            setWebViewErrored(true);
+            clearReconnectTimer();
+            setReconnecting(false);
+            setOverlayState(null);
             rescheduleFeedPollRef.current?.();
           }}
           onHttpError={(e) => {
@@ -902,10 +1064,18 @@ export default function WebShell() {
           mediaCapturePermissionGrantType="grant"
           webviewDebuggingEnabled={__DEV__}
           onLoadEnd={(e) => {
+            if (loadHadErrorRef.current) {
+              clearReconnectTimer();
+              setReconnecting(false);
+              return;
+            }
             const loadedUrl = e.nativeEvent?.url || "";
             if (loadedUrl.includes("/auth/handoff")) return;
             initialLoadedRef.current = true;
             webViewErroredRef.current = false;
+            setWebViewErrored(false);
+            clearReconnectTimer();
+            setReconnecting(false);
             setInitialLoaded(true);
             rescheduleFeedPollRef.current?.();
             web.current?.injectJavaScript(
@@ -934,17 +1104,32 @@ export default function WebShell() {
             }
           }}
           renderLoading={() => (
-            <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", backgroundColor: pageBg }]}>
-              <ActivityIndicator color={t.accent} />
+            <View style={[StyleSheet.absoluteFill, styles.centerScreen, { backgroundColor: pageBg }]}>
+              <MementoMark size={56} />
+              <View style={styles.loadingRow}>
+                <ActivityIndicator size="small" color={tabActiveColor} />
+                <Text style={[styles.loadingText, { color: effectiveTheme.fg3 }]}>正在连接…</Text>
+              </View>
             </View>
           )}
           renderError={() => (
-            <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", gap: 14, padding: 24, backgroundColor: t.bg }]}>
-              <View style={{ alignItems: "center", gap: 6, marginBottom: 4 }}>
-                <Text style={{ fontSize: 16, fontWeight: "600", color: t.fg1 }}>
+            <ScrollView
+              style={[StyleSheet.absoluteFill, { backgroundColor: pageBg }]}
+              contentContainerStyle={{
+                flexGrow: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 16,
+                padding: 24,
+                paddingBottom: Math.max(insets.bottom, 24),
+              }}
+            >
+              <View style={{ alignItems: "center", gap: 8, maxWidth: 340 }}>
+                <MementoMark size={48} />
+                <Text style={{ fontSize: 17, fontWeight: "600", color: effectiveTheme.fg1, marginTop: 4 }}>
                   {offlineSnapshot && offlineSnapshot.length > 0 ? "连不上 Memento（离线状态）" : "连不上 Memento"}
                 </Text>
-                <Text style={{ fontSize: 13, color: t.fg3, textAlign: "center" }}>
+                <Text style={{ fontSize: 13.5, lineHeight: 20, color: effectiveTheme.fg3, textAlign: "center" }}>
                   {offlineSnapshot && offlineSnapshot.length > 0
                     ? "网络暂时断开，已载入最近本地快照："
                     : standaloneProfile
@@ -961,33 +1146,40 @@ export default function WebShell() {
                   borderColor={tabBorder}
                   blurTarget={blurTargetRef}
                   variant="card"
-                  style={{ width: "100%", maxHeight: 220, borderRadius: 16, padding: 8, gap: 6 }}
+                  style={{ width: "100%", maxWidth: 380, maxHeight: 240, borderRadius: 16, padding: 8, gap: 6 }}
                 >
                   {offlineSnapshot.slice(0, 5).map((item, idx) => (
-                    <View key={item.id || idx} style={{ paddingVertical: 6, paddingHorizontal: 8, borderBottomWidth: idx < Math.min(offlineSnapshot.length - 1, 4) ? StyleSheet.hairlineWidth : 0, borderBottomColor: t.border }}>
-                      <Text style={{ fontSize: 13, color: t.fg1, fontWeight: "500" }} numberOfLines={1}>{item.title || "未命名会话"}</Text>
-                      {item.time ? <Text style={{ fontSize: 11, color: t.fg3, marginTop: 2 }}>{item.time}</Text> : null}
+                    <View
+                      key={item.id || idx}
+                      style={{
+                        paddingVertical: 7,
+                        paddingHorizontal: 8,
+                        borderBottomWidth: idx < Math.min(offlineSnapshot.length - 1, 4) ? StyleSheet.hairlineWidth : 0,
+                        borderBottomColor: effectiveTheme.border,
+                      }}
+                    >
+                      <Text style={{ fontSize: 13.5, color: effectiveTheme.fg1, fontWeight: "500" }} numberOfLines={1}>
+                        {item.title || "未命名会话"}
+                      </Text>
+                      {item.time ? <Text style={{ fontSize: 11.5, color: effectiveTheme.fg3, marginTop: 2 }}>{item.time}</Text> : null}
                     </View>
                   ))}
                 </GlassSurface>
               ) : null}
 
-              <Button
-                onPress={() => {
-                  if (standaloneProfile) {
-                    void reprobeRoute().finally(() => web.current?.reload());
-                  } else {
-                    web.current?.reload();
-                  }
-                }}
-              >
-                {standaloneProfile ? "切换通道并重连" : "重新连接"}
-              </Button>
-            </View>
+              <View style={{ width: "100%", maxWidth: 320, gap: 10 }}>
+                <Button theme={effectiveTheme} onPress={handleReconnect} busy={reconnecting} disabled={reconnecting}>
+                  {reconnecting ? "正在重连…" : standaloneProfile ? "切换通道并重连" : "重新连接"}
+                </Button>
+                <Button theme={effectiveTheme} variant="ghost" onPress={handleEscapeToLogin} disabled={reconnecting}>
+                  切换服务器 / 退出登录
+                </Button>
+              </View>
+            </ScrollView>
           )}
         />
       </BlurTargetView>
-      {!keyboardVisible ? (
+      {!tabBarHidden ? (
         <View
           pointerEvents="box-none"
           style={[
@@ -1074,6 +1266,21 @@ export default function WebShell() {
 }
 
 const styles = StyleSheet.create({
+  centerScreen: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+  },
+  loadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  loadingText: {
+    fontSize: 14,
+    fontWeight: "500",
+  },
   tabBarDockWrapFull: {
     position: "absolute",
     left: 10,

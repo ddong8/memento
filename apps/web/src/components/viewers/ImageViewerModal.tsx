@@ -359,56 +359,54 @@ export function ImageViewerModal({
       {/* Top Floating Control Bar */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="absolute top-3 sm:top-5 inset-x-3 sm:inset-x-6 flex items-center justify-between z-20 pointer-events-auto"
+        className="absolute inset-x-3 sm:inset-x-6 flex items-center justify-between gap-2 z-20 pointer-events-auto"
+        style={{ top: "max(0.75rem, env(safe-area-inset-top, 0px))" }}
       >
         {/* Left: Title & Index Badge */}
-        <div className="flex items-center gap-2.5 max-w-[60%] sm:max-w-md bg-white/10 hover:bg-white/15 backdrop-blur-xl border border-white/15 px-3 py-1.5 rounded-2xl shadow-lg transition-colors">
+        <div className="flex items-center gap-2 min-w-0 flex-1 max-w-[calc(100%-136px)] sm:max-w-md bg-white/10 hover:bg-white/15 backdrop-blur-xl border border-white/15 px-3 py-1.5 rounded-2xl shadow-lg transition-colors">
           {normalizedList.length > 1 && (
             <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-[var(--aurora-accent)] text-white shrink-0 shadow-xs">
               {currentIndex + 1} / {normalizedList.length}
             </span>
           )}
-          <span
-            className="text-xs sm:text-sm font-medium text-white/95 truncate tracking-wide"
-            title={currentItem.title}
-          >
+          <span className="text-xs sm:text-sm font-medium text-white/95 truncate tracking-wide min-w-0">
             {currentItem.title}
           </span>
         </div>
 
-        {/* Right: Actions (Zoom In, Zoom Out, 1:1 Reset, Rotate, Download, Close) */}
-        <div className="flex items-center gap-1 sm:gap-1.5 bg-black/50 backdrop-blur-xl border border-white/15 p-1 sm:p-1.5 rounded-2xl shadow-2xl">
+        {/* Right: Actions (Zoom/Reset/Rotate on sm+, WeChat Share / Download / Close always reachable >= 36x36px) */}
+        <div className="flex items-center gap-1 bg-black/55 backdrop-blur-xl border border-white/15 p-1 rounded-2xl shadow-2xl shrink-0">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(5, Number((z + 0.25).toFixed(2))))}
-            className="p-1.5 sm:p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
-            title="放大 (+)"
+            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            aria-label="放大"
           >
-            <FiZoomIn className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+            <FiZoomIn className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-            className="p-1.5 sm:p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
-            title="缩小 (-)"
+            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            aria-label="缩小"
           >
-            <FiZoomOut className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+            <FiZoomOut className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={resetTransform}
-            className="p-1.5 sm:p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
-            title="1:1 原图复位 (0 / R)"
+            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            aria-label="原图比例复位"
           >
-            <FiMaximize2 className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+            <FiMaximize2 className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={() => setRotation((r) => (r + 90) % 360)}
-            className="p-1.5 sm:p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
-            title="顺时针旋转 90°"
+            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            aria-label="顺时针旋转 90 度"
           >
-            <FiRotateCw className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+            <FiRotateCw className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -421,34 +419,37 @@ export function ImageViewerModal({
                 preferWeChat: true,
               })
             }
-            className="p-1.5 sm:p-2 rounded-xl text-[#07C160] hover:bg-[#07C160]/20 transition-all active:scale-95"
-            title="发给微信 / 分享图片"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[#07C160] hover:bg-[#07C160]/20 transition-all active:scale-95"
+            aria-label="分享图片"
           >
-            <SiWechat className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+            <SiWechat className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={handleDownload}
-            className="p-1.5 sm:p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
-            title="下载原图"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            aria-label="下载原图"
           >
-            <FiDownload className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+            <FiDownload className="w-4 h-4" />
           </button>
           <div className="w-px h-4 bg-white/20 mx-0.5" />
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 sm:p-2 rounded-xl text-white/90 hover:text-white hover:bg-red-500/80 transition-all active:scale-95"
-            title="关闭 (Esc)"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/90 hover:text-white hover:bg-red-500/80 transition-all active:scale-95"
+            aria-label="关闭预览"
           >
-            <FiX className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+            <FiX className="w-4 h-4" />
           </button>
         </div>
       </div>
 
       {/* Zoom Ratio Floating Badge */}
       {zoomBadge !== null && (
-        <div className="absolute top-16 sm:top-20 z-30 pointer-events-none px-3 py-1 rounded-full bg-black/80 border border-white/20 backdrop-blur-xl text-white text-xs font-mono font-semibold shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+        <div
+          className="absolute z-30 pointer-events-none px-3 py-1 rounded-full bg-black/80 border border-white/20 backdrop-blur-xl text-white text-xs font-mono font-semibold shadow-2xl animate-in fade-in zoom-in-95 duration-150"
+          style={{ top: "calc(4rem + env(safe-area-inset-top, 0px))" }}
+        >
           {zoomBadge}%
         </div>
       )}
@@ -461,8 +462,8 @@ export function ImageViewerModal({
             e.stopPropagation();
             handlePrev();
           }}
-          className="absolute left-2 sm:left-6 z-20 p-2 sm:p-3 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-all active:scale-90 shadow-xl"
-          title="上一张 (←)"
+          className="absolute left-2 sm:left-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-all active:scale-90 shadow-xl"
+          aria-label="上一张"
         >
           <FiChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" />
         </button>
@@ -476,8 +477,8 @@ export function ImageViewerModal({
             e.stopPropagation();
             handleNext();
           }}
-          className="absolute right-2 sm:right-6 z-20 p-2 sm:p-3 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-all active:scale-90 shadow-xl"
-          title="下一张 (→)"
+          className="absolute right-2 sm:right-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-all active:scale-90 shadow-xl"
+          aria-label="下一张"
         >
           <FiChevronRight className="w-5 h-5 sm:w-6 sm:h-6" />
         </button>
@@ -492,6 +493,7 @@ export function ImageViewerModal({
         onTouchEnd={handleTouchEnd}
         style={{
           cursor: zoom > 1 ? (isDragging ? "grabbing" : "grab") : "zoom-out",
+          touchAction: "none",
         }}
       >
         {loadError ? (
@@ -521,7 +523,7 @@ export function ImageViewerModal({
             style={{
               transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom}) rotate(${rotation}deg)`,
               transition: isDragging ? "none" : "transform 0.22s cubic-bezier(0.16, 1, 0.3, 1)",
-              maxHeight: "88vh",
+              maxHeight: "88dvh",
               maxWidth: "90vw",
             }}
             className="object-contain rounded-xl shadow-2xl select-none will-change-transform"
@@ -533,7 +535,8 @@ export function ImageViewerModal({
       {normalizedList.length > 1 && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-4 inset-x-0 flex justify-center z-20 pointer-events-none"
+          className="absolute inset-x-0 flex justify-center z-20 pointer-events-none"
+          style={{ bottom: "max(1rem, env(safe-area-inset-bottom, 0px))" }}
         >
           <div className="flex items-center gap-2 max-w-[92vw] overflow-x-auto py-1.5 px-3 rounded-2xl bg-black/60 backdrop-blur-xl border border-white/15 shadow-2xl pointer-events-auto scrollbar-none">
             {normalizedList.map((item, idx) => {

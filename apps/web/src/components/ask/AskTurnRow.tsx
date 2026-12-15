@@ -1,10 +1,47 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useSyncExternalStore } from "react";
 
 import { Icon } from "@/components/aurora/Icon";
 import { AssistantBubble, UserBubble, type AssistantBubbleProps } from "@/components/ask/bubbles";
 import type { Turn } from "@/lib/ask/turns";
+
+/** External store so toggling multi-select checkboxes only re-renders the toggled turn row. */
+export class TurnSelectionStore {
+  private selectMode = false;
+  private selected = new Set<number>();
+  private listeners = new Set<() => void>();
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  update(selectMode: boolean, indices: readonly number[]) {
+    const next = selectMode ? new Set(indices) : new Set<number>();
+    if (this.selectMode === selectMode && next.size === this.selected.size) {
+      let same = true;
+      for (const n of next) {
+        if (!this.selected.has(n)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return;
+    }
+    this.selectMode = selectMode;
+    this.selected = next;
+    for (const l of this.listeners) l();
+  }
+
+  /** 0 = not in select mode, 1 = select mode unselected, 2 = select mode selected */
+  rowState(index: number): 0 | 1 | 2 {
+    if (!this.selectMode) return 0;
+    return this.selected.has(index) ? 2 : 1;
+  }
+}
 
 export interface AskTurnRowProps {
   turn: Turn;
@@ -53,13 +90,13 @@ export const AskTurnRow = memo(function AskTurnRow({
       {selectMode && (
         <div
           onClick={() => onToggleSelect(index)}
-          className="pt-2 sm:pt-3 shrink-0 cursor-pointer select-none flex items-center justify-center"
-          title={selected ? "取消选择" : "选择此条消息"}
+          className="pt-2 sm:pt-3 shrink-0 cursor-pointer select-none flex items-center justify-center min-h-[32px] min-w-[32px]"
+          aria-label={selected ? "取消选择" : "选择此条消息"}
         >
           <div
             className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
               selected
-                ? "bg-[var(--aurora-primary-grad)] border-[var(--aurora-primary-grad)] text-white shadow-sm"
+                ? "bg-[var(--aurora-accent)] border-[var(--aurora-accent)] text-white shadow-sm"
                 : "border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] text-transparent"
             }`}
           >
@@ -96,4 +133,21 @@ export const AskTurnRow = memo(function AskTurnRow({
       </div>
     </div>
   );
+});
+
+export type ConnectedAskTurnRowProps = Omit<AskTurnRowProps, "selectMode" | "selected"> & {
+  selectionStore: TurnSelectionStore;
+};
+
+/** Connects an AskTurnRow to TurnSelectionStore so only the row whose checkbox changed re-renders. */
+export const ConnectedAskTurnRow = memo(function ConnectedAskTurnRow({
+  selectionStore,
+  ...rest
+}: ConnectedAskTurnRowProps) {
+  const state = useSyncExternalStore(
+    selectionStore.subscribe,
+    () => selectionStore.rowState(rest.index),
+    () => 0 as const,
+  );
+  return <AskTurnRow {...rest} selectMode={state !== 0} selected={state === 2} />;
 });

@@ -63,25 +63,28 @@ export default function HandoffPage() {
 
   return (
     <div
+      className="app-region-no-drag"
       style={{
-        minHeight: "100vh",
+        minHeight: "100dvh",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: 20,
+        padding: "calc(56px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px))",
         color: "var(--aurora-fg3)",
         fontSize: 14,
+        position: "relative",
       }}
     >
+      <div className="app-region-drag" aria-hidden="true" style={{ position: "fixed", top: 0, left: 0, right: 0, height: 48, zIndex: 10 }} />
       {failed ? (
         <span>
-          Sign-in hand-off failed.{" "}
-          <a href="/auth/login" style={{ color: "var(--aurora-accent)" }}>
-            Log in
+          登录交接失败，
+          <a href="/auth/login" className="app-region-no-drag" style={{ color: "var(--aurora-accent)" }}>
+            返回登录页
           </a>
         </span>
       ) : (
-        <span>Signing you in…</span>
+        <span>正在为你登录…</span>
       )}
     </div>
   );

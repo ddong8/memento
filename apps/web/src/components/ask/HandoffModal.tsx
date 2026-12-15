@@ -285,7 +285,7 @@ export function HandoffModal({
                           {isZh ? opt.label : opt.enLabel}
                         </span>
                         {isSame && (
-                          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
                             {isZh ? "当前" : "Current"}
                           </span>
                         )}

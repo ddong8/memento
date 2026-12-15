@@ -113,15 +113,15 @@ export default function LoginPage() {
     <div
       className="app-region-no-drag"
       style={{
-        minHeight: "100vh",
+        minHeight: "100dvh",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: 20,
+        padding: "calc(56px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px))",
         position: "relative",
       }}
     >
-      <div className="app-region-drag" aria-hidden="true" style={{ position: "fixed", top: 0, left: 0, right: 0, height: 44, zIndex: 10 }} />
+      <div className="app-region-drag" aria-hidden="true" style={{ position: "fixed", top: 0, left: 0, right: 0, height: 48, zIndex: 10 }} />
       <Glass padding={32} radius={18} style={{ width: "100%", maxWidth: 388, position: "relative", zIndex: 20 }}>
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 16 }}>
           <MementoMark size={50} radius={14} />

@@ -44,7 +44,7 @@ export default function DocumentPage() {
       {doc.ai_summary && (
         <Glass padding={18} radius={18} style={{ marginBottom: 18, border: "1px solid var(--aurora-accent-soft)", background: "var(--aurora-accent-soft)" }}>
           <Chip tone="accent" icon="sparkles" style={{ marginBottom: 8 }}>{t.document.aiSummary}</Chip>
-          <div className="prose prose-sm max-w-none">
+          <div className="prose max-w-none">
             <MarkdownViewer content={doc.ai_summary} />
           </div>
         </Glass>

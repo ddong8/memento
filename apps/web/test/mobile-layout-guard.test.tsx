@@ -75,7 +75,7 @@ describe("mobile 375px layout & overflow guard", () => {
     const chip = container.querySelector('[data-testid="active-runs-chip"]') as HTMLElement | null;
     expect(chip).not.toBeNull();
     expect(chip!.textContent).toContain("智能体运行中");
-    expect(chip!.getAttribute("style") || "").toContain("rgba(15, 23, 42, 0.97)");
+    expect(chip!.getAttribute("style") || "").toContain("var(--aurora-surface-solid)");
   });
 
   it("MermaidBlock enforces strict securityLevel to block XSS regressions", () => {

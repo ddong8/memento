@@ -8,8 +8,10 @@ import {
   type LLMSettingsData,
   type LLMTestResponse,
 } from "@/lib/api-client";
-import { Glass, Btn, SectionLabel } from "@/components/aurora/primitives";
+import { Glass, Btn, SectionLabel, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
+import { SmoothToggle } from "@/components/aurora/SmoothToggle";
+import { alertDialog } from "@/components/ui/ConfirmDialog";
 import { AgentQuotaCard } from "@/components/quota/AgentQuotaCard";
 import { AgentRunSettingsCard } from "@/components/profile/AgentRunSettingsCard";
 import { RetrievalSettingsCard } from "@/components/profile/RetrievalSettingsCard";
@@ -116,7 +118,7 @@ export function LLMSettingsView() {
       setTimeout(() => setSaveSuccess(false), 2500);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
-      alert(`保存失败: ${msg}`);
+      await alertDialog({ title: "保存失败", message: msg, tone: "danger" });
     } finally {
       setSaving(false);
     }
@@ -164,8 +166,30 @@ export function LLMSettingsView() {
 
   if (loading) {
     return (
-      <div className="py-20 text-center text-xs text-[var(--aurora-fg4)]">
-        正在获取个人大模型配置...
+      <div className="space-y-6">
+        <Glass className="p-6 space-y-3">
+          <div className="flex items-center gap-4">
+            <Skeleton width={48} height={48} radius={16} />
+            <div className="flex-1 space-y-2">
+              <Skeleton width="42%" height={18} />
+              <Skeleton width="76%" height={12} />
+            </div>
+          </div>
+        </Glass>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} width="100%" height={68} radius={12} />
+          ))}
+        </div>
+        <Glass className="p-6 space-y-4">
+          <Skeleton width={160} height={14} />
+          <Skeleton width="100%" height={42} radius={12} />
+          <Skeleton width="100%" height={42} radius={12} />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Skeleton width="100%" height={42} radius={12} />
+            <Skeleton width="100%" height={42} radius={12} />
+          </div>
+        </Glass>
       </div>
     );
   }
@@ -181,16 +205,14 @@ export function LLMSettingsView() {
                 width: 48,
                 height: 48,
                 borderRadius: 16,
-                background: enabled
-                  ? "linear-gradient(135deg, #8B5CF6 0%, #3B82F6 100%)"
-                  : "var(--aurora-chip)",
+                background: enabled ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
+                border: enabled
+                  ? "1px solid color-mix(in srgb, var(--aurora-accent) 28%, transparent)"
+                  : "1px solid var(--aurora-border)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                color: "#fff",
-                boxShadow: enabled
-                  ? "0 4px 16px -2px rgba(139,92,246,0.4)"
-                  : "none",
+                color: enabled ? "var(--aurora-accent)" : "var(--aurora-fg3)",
                 flexShrink: 0,
               }}
             >
@@ -226,34 +248,7 @@ export function LLMSettingsView() {
           </div>
 
           <div className="flex items-center gap-3 self-end md:self-center">
-            <button
-              type="button"
-              onClick={() => setEnabled(!enabled)}
-              style={{
-                width: 50,
-                height: 28,
-                borderRadius: 9999,
-                background: enabled ? "var(--aurora-accent)" : "var(--aurora-border)",
-                position: "relative",
-                transition: "background .2s",
-                cursor: "pointer",
-                border: 0,
-              }}
-            >
-              <span
-                style={{
-                  position: "absolute",
-                  top: 3,
-                  left: enabled ? 25 : 3,
-                  width: 22,
-                  height: 22,
-                  borderRadius: 9999,
-                  background: "#fff",
-                  boxShadow: "0 1px 3px rgba(0,0,0,0.3)",
-                  transition: "left .2s",
-                }}
-              />
-            </button>
+            <SmoothToggle checked={enabled} onChange={setEnabled} size="md" />
           </div>
         </div>
       </Glass>
@@ -285,7 +280,7 @@ export function LLMSettingsView() {
                 onClick={() => handleSelectPreset(p)}
                 className="p-3 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between"
                 style={{
-                  background: isSelected ? "var(--aurora-accent-soft)" : "var(--aurora-card)",
+                  background: isSelected ? "var(--aurora-accent-soft)" : "var(--aurora-surface-solid)",
                   border: isSelected
                     ? "1px solid var(--aurora-accent)"
                     : "1px solid var(--aurora-border)",
@@ -369,8 +364,8 @@ export function LLMSettingsView() {
                 <button
                   type="button"
                   onClick={() => setShowKey(!showKey)}
-                  className="p-1.5 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] cursor-pointer"
-                  title={showKey ? "隐藏密钥" : "显示密钥"}
+                  className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] cursor-pointer"
+                  aria-label={showKey ? "隐藏密钥" : "显示密钥"}
                 >
                   <Icon name="eye" size={14} />
                 </button>
@@ -378,8 +373,8 @@ export function LLMSettingsView() {
                   <button
                     type="button"
                     onClick={() => setApiKey("")}
-                    className="p-1.5 text-[var(--aurora-fg4)] hover:text-red-500 cursor-pointer"
-                    title="清空"
+                    className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center text-[var(--aurora-fg4)] hover:text-red-500 cursor-pointer"
+                    aria-label="清空密钥"
                   >
                     <Icon name="close" size={14} />
                   </button>

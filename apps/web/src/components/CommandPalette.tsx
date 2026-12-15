@@ -13,6 +13,21 @@ const RECENT_KEY = "dr_recent_searches";
 const MAX_RECENT = 6;
 const DEBOUNCE_MS = 220;
 
+function stripMarkdownForSnippet(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(^|\s)#{1,6}\s+/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/(^|\n)>\s?/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function loadRecent(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_KEY);
@@ -450,9 +465,8 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           )}
           {!loading && semanticUsed && (
             <span
-              title={t.searchPage.semanticOn}
+              className="hidden sm:inline-flex"
               style={{
-                display: "inline-flex",
                 alignItems: "center",
                 gap: 4,
                 fontSize: 11,
@@ -467,6 +481,15 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
               {isZh ? "语义向量激活" : "Semantic"}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label={isZh ? "关闭命令面板" : "Close command palette"}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
+            style={{ background: "transparent", border: "none" }}
+          >
+            <Icon name="close" size={16} />
+          </button>
         </div>
 
         {/* Scrollable Command & Result List */}
@@ -703,7 +726,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13.5, color: "var(--aurora-fg1)", fontWeight: 500 }} className="truncate">
                         {isZh ? "向 AI 执事提问：" : "Ask AI Deacon: "}
-                        <span style={{ color: "var(--aurora-brand-from)" }}>“{query.trim()}”</span>
+                        <span style={{ color: "var(--aurora-accent)" }}>“{query.trim()}”</span>
                       </div>
                       <div style={{ fontSize: 11.5, color: "var(--aurora-fg4)" }}>
                         {isZh ? "结合多智能体与记忆库进行心领神会与深度推理" : "Reason with core memories and multi-agent context"}
@@ -785,7 +808,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                             overflow: "hidden",
                           }}
                         >
-                          {h.snippet.slice(0, 160)}
+                          {stripMarkdownForSnippet(h.snippet).slice(0, 160)}
                         </div>
                       )}
                     </div>
@@ -861,10 +884,24 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
+            gap: 8,
           }}
         >
-          <span>{t.palette.hint}</span>
-          <span style={{ opacity: 0.7 }}>Raycast 风格分层指令中心 · Esc 关闭</span>
+          <span className="truncate">{t.palette.hint}</span>
+          <span className="hidden sm:inline shrink-0" style={{ opacity: 0.75 }}>分层指令中心 · Esc 关闭</span>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="sm:hidden shrink-0 px-2.5 py-1 rounded-lg text-[11.5px] font-medium"
+            style={{
+              background: "var(--aurora-chip)",
+              color: "var(--aurora-fg1)",
+              border: "1px solid var(--aurora-border)",
+              cursor: "pointer",
+            }}
+          >
+            {isZh ? "关闭" : "Close"}
+          </button>
         </div>
       </div>
     </div>

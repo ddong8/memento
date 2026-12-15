@@ -9,7 +9,7 @@ import type {
   RerankTestResponse,
   RetrievalSettingsResponse,
 } from "@/lib/api-types";
-import { Btn, Glass, SectionLabel } from "@/components/aurora/primitives";
+import { Btn, Glass, SectionLabel, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 
 function Switch({
@@ -234,8 +234,18 @@ export function RetrievalSettingsCard() {
 
   if (loading) {
     return (
-      <Glass className="p-6">
-        <div className="text-xs text-[var(--aurora-fg4)]">正在加载记忆检索增强配置...</div>
+      <Glass className="p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-3.5">
+          <Skeleton width={44} height={44} radius={16} />
+          <div className="flex-1 space-y-2">
+            <Skeleton width="48%" height={16} />
+            <Skeleton width="72%" height={12} />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-3 border-t border-[var(--aurora-border)]">
+          <Skeleton width="100%" height={40} radius={12} />
+          <Skeleton width="100%" height={40} radius={12} />
+        </div>
       </Glass>
     );
   }

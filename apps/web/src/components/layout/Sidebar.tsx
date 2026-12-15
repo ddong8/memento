@@ -14,7 +14,7 @@ import {
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { UserMenu } from "@/components/UserMenu";
-import { desktop } from "@/lib/desktop";
+import { desktop, type DesktopUpdateProgress } from "@/lib/desktop";
 import { useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { useSidebar } from "@/lib/sidebar-context";
 import pkg from "../../../package.json";
@@ -52,6 +52,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   const isDesktopApp = useIsDesktopApp();
   const [appVersion, setAppVersion] = useState(WEB_VERSION);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<DesktopUpdateProgress | null>(null);
 
   useEffect(() => {
     const d = desktop();
@@ -180,6 +181,18 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
       } catch {}
     };
     void check();
+  }, []);
+
+  // Subscribe to live desktop updater progress (downloading percentage, ready-to-install, error)
+  useEffect(() => {
+    const d = desktop();
+    if (!d?.onUpdateProgress) return;
+    return d.onUpdateProgress((progress) => {
+      setUpdateProgress(progress);
+      if (progress.version && (progress.status === "available" || progress.status === "downloading" || progress.status === "downloaded")) {
+        setUpdateAvailable(formatVersionTag(progress.version));
+      }
+    });
   }, []);
 
   const [optimisticNav, setOptimisticNav] = useState<{ from: string; to: string } | null>(null);
@@ -332,6 +345,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           WebkitBackdropFilter: "var(--aurora-blur)",
           borderRight: "1px solid var(--aurora-border)",
           color: "var(--aurora-fg2)",
+          paddingTop: "env(safe-area-inset-top, 0px)",
         }}
       >
         {/* Brand & Collapse Header — locked to 48px (h-12) on standard layouts so its bottom hairline aligns 1:1 with the center & right column headers */}
@@ -398,10 +412,11 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
           {/* Mobile close button */}
           <button
+            type="button"
             onClick={onClose}
-            aria-label="Close"
-            className="lg:hidden app-region-no-drag"
-            style={{ color: "var(--aurora-fg3)", padding: 4 }}
+            aria-label="关闭侧边栏"
+            className="lg:hidden flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] active:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
+            style={{ color: "var(--aurora-fg3)" }}
           >
             <Icon name="close" size={18} />
           </button>
@@ -642,55 +657,111 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
               <Icon name="sidebar" size={14} />
             </button>
           ) : (
-            <div
-              style={{
-                fontSize: 10.5,
-                color: "var(--aurora-fg4)",
-                textAlign: "center",
-                paddingTop: 6,
-                fontFamily: "var(--font-mono)",
-                letterSpacing: "0.03em",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 5,
-              }}
-            >
-              <span>{appVersion}</span>
-              {updateAvailable && (
-                <button
-                  type="button"
-                  title={`发现新版本 ${updateAvailable}，点击检查更新`}
-                  onClick={() => {
-                    const d = desktop();
-                    if (d?.checkForUpdates) {
-                      void d.checkForUpdates();
-                    }
-                  }}
+            <div className="pt-2 flex flex-col items-center gap-1.5">
+              {updateProgress && (updateProgress.status === "downloading" || updateProgress.status === "checking" || updateProgress.status === "downloaded" || updateProgress.status === "installing" || updateProgress.status === "error") ? (
+                <div
+                  className="w-full rounded-xl border px-2.5 py-2"
                   style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 2,
-                    padding: "1px 5px",
-                    borderRadius: 9999,
-                    fontSize: 9,
-                    background: "rgba(124, 58, 237, 0.15)",
-                    color: "var(--aurora-accent, #7C3AED)",
-                    border: "none",
-                    cursor: "pointer",
+                    background: "var(--aurora-chip)",
+                    borderColor: updateProgress.status === "error" ? "color-mix(in srgb, var(--aurora-danger) 35%, transparent)" : "var(--aurora-border)",
                   }}
                 >
-                  <span
-                    style={{
-                      width: 5,
-                      height: 5,
-                      borderRadius: "50%",
-                      backgroundColor: "var(--aurora-accent, #7C3AED)",
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium">
+                    <span
+                      className="truncate"
+                      style={{
+                        color: updateProgress.status === "error" ? "var(--aurora-danger)" : "var(--aurora-fg1)",
+                      }}
+                    >
+                      {updateProgress.status === "checking" && "正在检查更新…"}
+                      {updateProgress.status === "downloading" &&
+                        `正在下载${updateProgress.version ? ` ${formatVersionTag(updateProgress.version)}` : "更新"}`}
+                      {updateProgress.status === "downloaded" && "新版本已就绪"}
+                      {updateProgress.status === "installing" && "正在安装更新…"}
+                      {updateProgress.status === "error" && (updateProgress.message || "更新失败")}
+                    </span>
+                    {updateProgress.status === "downloading" && typeof updateProgress.percent === "number" && (
+                      <span
+                        className="shrink-0 font-mono tabular-nums text-[10.5px]"
+                        style={{ color: "var(--aurora-accent)" }}
+                      >
+                        {Math.max(0, Math.min(100, Math.round(updateProgress.percent)))}%
+                      </span>
+                    )}
+                    {updateProgress.status === "error" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const d = desktop();
+                          if (d?.checkForUpdates) {
+                            setUpdateProgress({ status: "checking", version: updateAvailable ?? undefined });
+                            void d.checkForUpdates();
+                          }
+                        }}
+                        className="shrink-0 text-[10.5px] font-semibold"
+                        style={{ color: "var(--aurora-accent)", background: "transparent", border: "none", cursor: "pointer" }}
+                      >
+                        重试
+                      </button>
+                    )}
+                  </div>
+                  {updateProgress.status === "downloading" && (
+                    <div
+                      className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
+                      style={{ background: "var(--aurora-border)" }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-[width] duration-200"
+                        style={{
+                          width: `${Math.max(4, Math.min(100, Math.round(updateProgress.percent ?? 0)))}%`,
+                          background: "var(--aurora-accent)",
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : null}
+              <div
+                style={{
+                  fontSize: 10.5,
+                  color: "var(--aurora-fg4)",
+                  textAlign: "center",
+                  fontFamily: "var(--font-mono)",
+                  letterSpacing: "0.03em",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                }}
+              >
+                <span>{appVersion}</span>
+                {updateAvailable && (!updateProgress || updateProgress.status === "idle" || updateProgress.status === "available") && (
+                  <button
+                    type="button"
+                    aria-label={`升级至 ${updateAvailable}`}
+                    onClick={() => {
+                      const d = desktop();
+                      if (d?.checkForUpdates) {
+                        setUpdateProgress({ status: "checking", version: updateAvailable });
+                        void d.checkForUpdates().catch(() => {
+                          setUpdateProgress({ status: "error", message: "检查更新失败" });
+                        });
+                      }
                     }}
-                  />
-                  <span>↑</span>
-                </button>
-              )}
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors"
+                    style={{
+                      background: "var(--aurora-accent-soft)",
+                      color: "var(--aurora-accent)",
+                      border: "1px solid var(--aurora-accent-border)",
+                      cursor: "pointer",
+                      fontFamily: "var(--font-sans)",
+                    }}
+                  >
+                    <Icon name="arrow_up" size={10} />
+                    <span>更新 {updateAvailable}</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

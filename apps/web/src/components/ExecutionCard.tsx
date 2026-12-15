@@ -682,7 +682,8 @@ const ExecutionCard = memo(function ExecutionCard({
                 whiteSpace: "nowrap",
               }}
             >
-              ⏱️ {t.ask.statusTimeout || "超时"}
+              <Icon name="clock" size={11} strokeWidth={2.2} />
+              {t.ask.statusTimeout || "超时"}
             </span>
           )}
 
@@ -783,30 +784,8 @@ const ExecutionCard = memo(function ExecutionCard({
                   e.stopPropagation();
                   copyText();
                 }}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4,
-                  background: "var(--aurora-chip)",
-                  border: "1px solid var(--aurora-border-strong)",
-                  borderRadius: 6,
-                  padding: "2px 7px",
-                  color: "var(--aurora-fg2)",
-                  fontSize: 10.5,
-                  fontWeight: 500,
-                  cursor: "pointer",
-                  transition: "all 0.15s ease",
-                  whiteSpace: "nowrap",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = "var(--aurora-accent)";
-                  e.currentTarget.style.color = "var(--aurora-accent)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = "var(--aurora-border-strong)";
-                  e.currentTarget.style.color = "var(--aurora-fg2)";
-                }}
-                title={t.ask.copyOutput || "复制输出"}
+                className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] px-[7px] py-[2px] text-[10.5px] font-medium text-[var(--aurora-fg2)] hover:border-[var(--aurora-accent)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer whitespace-nowrap"
+                aria-label={t.ask.copyOutput || "复制输出"}
               >
                 <Icon name={copied ? "check" : "copy"} size={11} />
                 <span>{copied ? (t.ask.copied || "已复制") : "复制"}</span>
@@ -828,10 +807,10 @@ const ExecutionCard = memo(function ExecutionCard({
           {/* Follow-ups go in from the main input below: it steers the running agent or queues for the next message */}
 
           <div
-              className="prose prose-sm max-w-none w-full"
+              className="max-w-none w-full"
               style={{
                 color: "var(--aurora-fg1)",
-                fontSize: 13.5,
+                fontSize: 14,
               }}
             >
               {/* 生成产物快速唤起横幅 */}
@@ -935,10 +914,9 @@ const ExecutionCard = memo(function ExecutionCard({
               )}
 
               {isNonDevice && nonDeviceResultMarkdown && (
-                <div style={{ fontSize: 13, lineHeight: 1.55 }}>
+                <div style={{ fontSize: 14, lineHeight: 1.6 }}>
                   <MarkdownViewer
                     content={nonDeviceResultMarkdown.length > 20_000 && !showAllLogs ? nonDeviceResultMarkdown.slice(0, 20_000) : nonDeviceResultMarkdown}
-                    compactText={true}
                   />
                   {nonDeviceResultMarkdown.length > 20_000 && !showAllLogs && (
                     <button
@@ -964,7 +942,7 @@ const ExecutionCard = memo(function ExecutionCard({
                       justifyContent: "space-between",
                       padding: "6px 10px",
                       borderRadius: 7,
-                      background: "var(--aurora-chip-soft, rgba(255, 255, 255, 0.04))",
+                      background: "var(--aurora-chip)",
                       border: "1px solid var(--aurora-border)",
                       fontSize: 11.5,
                       color: "var(--aurora-fg3)",
@@ -1020,8 +998,9 @@ const ExecutionCard = memo(function ExecutionCard({
               )}
 
               {result?.note && (
-                <div style={{ color: "#fbbf24", marginTop: 8, fontSize: 12 }}>
-                  ℹ️ {result.note}
+                <div className="mt-2 flex items-start gap-1.5 text-[12px]" style={{ color: "var(--aurora-warn)" }}>
+                  <Icon name="info" size={13} className="shrink-0 mt-0.5" />
+                  <span>{result.note}</span>
                 </div>
               )}
             </div>

@@ -214,7 +214,7 @@ export default function DreamingPanel({
               {d.close}
             </Btn>
           </div>
-          <div className="prose prose-sm max-w-none">
+          <div className="prose max-w-none">
             <MarkdownViewer content={report} />
           </div>
         </Glass>
@@ -260,7 +260,7 @@ export default function DreamingPanel({
                 )}
               </button>
               {openJournal === id && (
-                <div className="prose prose-sm max-w-none" style={{ marginTop: 8 }}>
+                <div className="prose max-w-none" style={{ marginTop: 8 }}>
                   {journalDetail ? (
                     <MarkdownViewer
                       content={

@@ -145,7 +145,7 @@ export function LocalServerCard({
       style={{
         padding: "14px 16px",
         borderRadius: 14,
-        background: using ? "var(--aurora-accent-soft)" : "var(--aurora-card-bg)",
+        background: using ? "var(--aurora-accent-soft)" : "var(--aurora-surface-mute)",
         border: `1px solid ${using ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
         display: "flex",
         flexDirection: "column",
@@ -297,7 +297,7 @@ const inputStyle: React.CSSProperties = {
   borderRadius: 8,
   fontSize: 12,
   border: "1px solid var(--aurora-border)",
-  background: "var(--aurora-card-bg)",
+  background: "var(--aurora-surface-solid)",
   color: "var(--aurora-fg1)",
   outline: "none",
 };

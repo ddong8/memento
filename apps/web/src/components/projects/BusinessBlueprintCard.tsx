@@ -104,7 +104,7 @@ export function BusinessBlueprintCard({
               </option>
             ))}
           </select>
-          <Btn size="sm" icon="sparkles" onClick={generate} disabled={sending} title={isZh ? "派智能体到这个仓库所在的设备，按你的项目规则写或更新业务蓝图，并核对到没有 ❌" : "Send an agent to write or update it"}>
+          <Btn size="sm" icon="sparkles" onClick={generate} disabled={sending} title={isZh ? "派智能体到这个仓库所在的设备，按你的项目规则写或更新业务蓝图，并核对全部通过" : "Send an agent to write or update it"}>
             {sending ? (isZh ? "派发中…" : "Sending…") : blueprint ? (isZh ? "派智能体更新" : "Update with an agent") : isZh ? "派智能体生成" : "Generate with an agent"}
           </Btn>
           {blueprint && (

@@ -115,15 +115,25 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
 
 function readInitialTheme(): Theme {
   if (typeof window === "undefined") return "light";
-  const saved = localStorage.getItem("dr_theme") as Theme | null;
-  if (saved === "light" || saved === "dark") return saved;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  try {
+    const saved = localStorage.getItem("dr_theme") as Theme | null;
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {}
+  try {
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  } catch {
+    return "light";
+  }
 }
 
 function readInitialSkin(): Skin {
   if (typeof window === "undefined") return "aurora";
-  const saved = localStorage.getItem("dr_skin") as Skin | null;
-  return saved && SKINS.includes(saved) ? saved : "aurora";
+  try {
+    const saved = localStorage.getItem("dr_skin") as Skin | null;
+    return saved && SKINS.includes(saved) ? saved : "aurora";
+  } catch {
+    return "aurora";
+  }
 }
 
 function readInitialGlass(): boolean {

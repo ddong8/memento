@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, AgentPlan, DeviceSummary } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, TopBar, Skeleton } from "@/components/aurora/primitives";
 import { OPEN_PLAN, PLAN_STATUS, planProgress } from "@/lib/plans/display";
 
 // Collaborative tasks: a big task split into sub-tasks that several agents on several devices do at once.
@@ -121,7 +121,19 @@ export default function PlansPage() {
           {error}
         </Glass>
       )}
-      {plans === null && !error && <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 40 }}>加载中…</div>}
+      {plans === null && !error && (
+        <div className="space-y-2.5 mt-2">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Glass key={i} padding="14px 16px" radius={14} className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <Skeleton width="52%" height={16} />
+                <Skeleton width={64} height={22} radius={999} />
+              </div>
+              <Skeleton width="100%" height={6} radius={4} />
+            </Glass>
+          ))}
+        </div>
+      )}
       {plans && plans.length === 0 && (
         <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 40, fontSize: 13 }}>
           还没有协作任务。也可以在 AI 执事里直接说「拆开做」。

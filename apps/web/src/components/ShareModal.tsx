@@ -6,6 +6,7 @@ import { useI18n } from "@/lib/i18n";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { Btn, Chip, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
+import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import { useMediaInspector, extractMediaFromMarkdown } from "./viewers/MediaInspectorContext";
 import {
   getConversationShareCapabilities,
@@ -196,7 +197,13 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
 
   const handleRevoke = async () => {
     if (!existing) return;
-    if (!confirm(t.share.revokeConfirm)) return;
+    const ok = await confirmDialog({
+      title: t.share.revoke || "撤销分享链接",
+      message: t.share.revokeConfirm,
+      confirmLabel: t.share.revoke || "确认撤销",
+      tone: "danger",
+    });
+    if (!ok) return;
     setLoading(true);
     try {
       await authFetch(`${getApiBase()}/api/share/${existing.token}`, { method: "DELETE" });
@@ -342,7 +349,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     if (!content) return;
     triggerHapticFeedback(10);
     const lines = content.split("\n").filter((l) => l.trim().length > 3);
-    const keyPoints = lines.slice(0, 4).map((l) => `✨ ${l.replace(/^[#\-*\d\.\s]+/, "").slice(0, 42)}`).join("\n");
+    const keyPoints = lines.slice(0, 4).map((l, idx) => `${idx + 1}) ${l.replace(/^[#\-*\d\.\s]+/, "").slice(0, 42)}`).join("\n");
     const redText = `告别信息碎片！${title || "数字心智进化指南"}\n\n` +
       `为什么你需要一个具备生命节律的数字外脑？\n\n` +
       `核心要点速览：\n${keyPoints}\n\n` +
@@ -367,14 +374,12 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   const modalNode = (
     <div
       onClick={onClose}
-      className="app-region-no-drag"
+      className="app-region-no-drag fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-5"
       style={{
-        position: "fixed", inset: 0, zIndex: 120,
         background: "rgba(10,8,20,0.65)",
         backdropFilter: "blur(6px)",
         WebkitBackdropFilter: "blur(6px)",
-        display: "flex", alignItems: "center", justifyContent: "center",
-        padding: "clamp(12px, 3vw, 20px) clamp(12px, 3vw, 20px) calc(clamp(12px, 3vw, 20px) + var(--memento-tabbar-inset, 0px))",
+        paddingBottom: "var(--memento-tabbar-inset, 0px)",
       }}
     >
       <div
@@ -382,21 +387,26 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
         aria-modal="true"
         aria-label={content ? "分享与多平台分发" : t.share.title}
         onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: 540, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 24px - var(--memento-tabbar-inset, 0px)))", display: "flex", flexDirection: "column" }}
+        className="w-full sm:max-w-[540px] flex flex-col"
+        style={{ maxHeight: "min(90dvh, calc(100dvh - 16px - var(--memento-tabbar-inset, 0px)))" }}
       >
         <Glass
           padding="clamp(16px, 3vw, 24px)"
           radius={22}
-          className="memento-popover-solid"
+          className="memento-popover-solid rounded-t-2xl rounded-b-none sm:rounded-[22px]"
           style={{
             overflowY: "auto",
-            maxHeight: "min(90dvh, calc(100dvh - 24px - var(--memento-tabbar-inset, 0px)))",
+            maxHeight: "min(90dvh, calc(100dvh - 16px - var(--memento-tabbar-inset, 0px)))",
             display: "flex",
             flexDirection: "column",
             background: "var(--aurora-surface-solid)",
             border: "1px solid var(--aurora-border-strong)",
+            paddingBottom: "max(16px, env(safe-area-inset-bottom, 0px))",
           }}
         >
+          <div className="sm:hidden flex justify-center -mt-1.5 mb-2">
+            <div className="h-1 w-9 rounded-full bg-[var(--aurora-border-strong)]" />
+          </div>
           {/* Header */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
             <div className="flex items-center gap-2">
@@ -408,9 +418,10 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               </h3>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              aria-label="Close"
-              className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+              aria-label="关闭"
+              className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
               style={{ background: "transparent", border: 0 }}
             >
               <Icon name="close" size={17} />
@@ -444,7 +455,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               >
                 <Icon name="sparkles" size={12.5} className="text-[var(--aurora-accent)]" />
                 <span>多平台分发</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] font-mono font-bold">5</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] font-mono font-bold">5</span>
               </button>
               <button
                 type="button"

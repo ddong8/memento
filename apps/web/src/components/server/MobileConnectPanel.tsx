@@ -140,7 +140,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
       style={{
         padding: 14,
         borderRadius: 12,
-        background: "var(--aurora-surface-solid, var(--aurora-card-bg))",
+        background: "var(--aurora-surface-solid)",
         border: "1px solid var(--aurora-border)",
         display: "flex",
         flexDirection: "column",

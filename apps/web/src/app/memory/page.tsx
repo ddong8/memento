@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { getApiBase, authFetch, api, type ProfileState } from "@/lib/api-client";
 import { type EntityDetail, fetchEntityDetail, findEntityDetail, type MemoryGet, parseScenario } from "@/lib/memory-entity";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Glass } from "@/components/aurora/primitives";
+import { Btn, Glass, Skeleton } from "@/components/aurora/primitives";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import DreamingPanel from "@/components/memory/DreamingPanel";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
@@ -131,6 +131,7 @@ export default function MemoryPage() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [entitySearchQuery, setEntitySearchQuery] = useState("");
+  const [entityVisibleCount, setEntityVisibleCount] = useState(60);
 
   const filteredEntityNodes = useMemo(() => {
     return nodes.filter((n) => {
@@ -144,6 +145,10 @@ export default function MemoryPage() {
       );
     });
   }, [nodes, filterType, entitySearchQuery]);
+  const visibleEntityNodes = useMemo(
+    () => filteredEntityNodes.slice(0, entityVisibleCount),
+    [filteredEntityNodes, entityVisibleCount],
+  );
 
   // Share & Notice
   const [shareOpen, setShareOpen] = useState(false);
@@ -434,7 +439,7 @@ export default function MemoryPage() {
   };
 
   return (
-    <div className="memento-stage-shell h-[calc(100dvh-4.5rem)] sm:h-[calc(100vh-6rem)] max-h-[calc(100dvh-4.5rem)] sm:max-h-[calc(100vh-6rem)] flex flex-col gap-2 overflow-hidden">
+    <div className="memento-stage-shell h-[calc(100dvh-4.5rem)] sm:h-[calc(100dvh-6rem)] max-h-[calc(100dvh-4.5rem)] sm:max-h-[calc(100dvh-6rem)] flex flex-col gap-2 overflow-hidden">
       {/* ─────────────────────────────────────────────────────────────
           1. 统一顶栏 (Ultra-Refined Single-Row Cockpit Header)
           ───────────────────────────────────────────────────────────── */}
@@ -457,24 +462,26 @@ export default function MemoryPage() {
         {/* Action Controls */}
         <div className="flex items-center gap-1.5 flex-wrap justify-end">
           <button
+            type="button"
             onClick={() => {
               setIsPanelCollapsed(false);
               setActiveTab("dreaming");
               setNotice("已就绪夜间梦境控制台，可手动唤醒记忆深度蒸馏提炼");
             }}
-            className="px-2.5 py-1 rounded-lg text-xs font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] flex items-center gap-1.5 transition-all"
+            className="h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] flex items-center gap-1.5 transition-all cursor-pointer"
           >
-            <Icon name="moon" size={12} style={{ color: "var(--aurora-accent)" }} />
+            <Icon name="moon" size={13} style={{ color: "var(--aurora-accent)" }} />
             <span>梦境提炼</span>
           </button>
           <button
+            type="button"
             onClick={() => {
               setIsPanelCollapsed(false);
               setActiveTab("markdown");
             }}
-            className="px-2.5 py-1 rounded-lg text-xs font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] flex items-center gap-1.5 transition-all"
+            className="h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] flex items-center gap-1.5 transition-all cursor-pointer"
           >
-            <Icon name="file_text" size={12} />
+            <Icon name="file_text" size={13} />
             <span>MEMORY.md</span>
           </button>
           <Btn
@@ -482,6 +489,7 @@ export default function MemoryPage() {
             size="sm"
             icon="external_link"
             onClick={() => setShareOpen(true)}
+            className="!h-8"
           >
             分享图谱
           </Btn>
@@ -542,36 +550,37 @@ export default function MemoryPage() {
               {/* Mobile Backdrop to prevent touch bleed */}
               <div
                 onClick={() => handleSelectNode(null)}
-                className="sm:hidden absolute inset-0 z-25 bg-black/60 backdrop-blur-xs animate-in fade-in"
+                className="sm:hidden absolute inset-0 z-25 bg-black/50 backdrop-blur-xs animate-in fade-in"
               />
               <div
                 onTouchStart={(e) => e.stopPropagation()}
-                className="absolute z-30 max-sm:inset-x-2 max-sm:bottom-2 max-sm:max-h-[70dvh] sm:top-14 sm:right-3 sm:bottom-3 sm:w-[380px] xl:w-[440px] rounded-2xl bg-black/90 backdrop-blur-2xl border border-white/20 shadow-2xl flex flex-col overflow-hidden animate-in fade-in max-sm:slide-in-from-bottom-6 sm:slide-in-from-right-4 duration-300 pointer-events-auto"
+                className="absolute z-30 max-sm:inset-x-2 max-sm:bottom-2 max-sm:max-h-[70dvh] sm:top-14 sm:right-3 sm:bottom-3 sm:w-[380px] xl:w-[440px] rounded-2xl bg-[var(--aurora-surface-solid)]/96 backdrop-blur-xl border border-[var(--aurora-border-strong)] shadow-2xl flex flex-col overflow-hidden animate-in fade-in max-sm:slide-in-from-bottom-6 sm:slide-in-from-right-4 duration-300 pointer-events-auto"
               >
                 {/* Mobile Drag Handle */}
-                <div className="w-10 h-1 rounded-full bg-white/25 mx-auto my-1.5 sm:hidden shrink-0" />
+                <div className="w-10 h-1 rounded-full bg-[var(--aurora-border-strong)] mx-auto my-1.5 sm:hidden shrink-0" />
 
               {/* 视窗 Header */}
-              <div className="p-3 bg-white/5 border-b border-white/10 flex items-center justify-between shrink-0">
+              <div className="p-3 bg-[var(--aurora-surface-mute)] border-b border-[var(--aurora-border)] flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2 min-w-0 pr-2">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs"
                     style={{ backgroundColor: TYPE_COLORS[selectedEntity.type] || "#38BDF8" }}
                   />
-                  <h3 className="text-xs sm:text-sm font-bold text-white font-mono truncate">
+                  <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)] font-mono truncate">
                     {selectedEntity.name}
                   </h3>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-white/80 shrink-0">
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] shrink-0">
                     {selectedEntity.type}
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
+                    type="button"
                     onClick={() => handleSelectNode(null)}
-                    className="p-1 rounded-xl bg-white/10 text-white/60 hover:text-white hover:bg-white/20 transition-all"
-                    title="关闭全息详情"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-border)] transition-all cursor-pointer"
+                    aria-label="关闭全息详情"
                   >
-                    <Icon name="close" size={12} />
+                    <Icon name="close" size={14} />
                   </button>
                 </div>
               </div>
@@ -580,14 +589,14 @@ export default function MemoryPage() {
               <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0 scrollbar-thin text-xs">
                 {/* 知识摘要 */}
                 {selectedEntity.summary && (
-                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-white/80 leading-relaxed text-xs space-y-1.5">
+                  <div className="p-2.5 rounded-xl bg-[var(--aurora-surface)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] leading-relaxed text-xs space-y-1.5">
                     {selectedEntity.stale_at && (
-                      <div className="text-[10px] text-amber-300/90">
+                      <div className="text-[11px]" style={{ color: "var(--aurora-warn)" }}>
                         描述可能已过时，不再注入给 AI：{selectedEntity.stale_reason || "之后的对话与它矛盾"}
                       </div>
                     )}
-                    <div className={selectedEntity.stale_at ? "line-through decoration-white/30 text-white/50" : undefined}>
-                      {selectedEntity.summary}
+                    <div className={selectedEntity.stale_at ? "line-through opacity-60" : undefined}>
+                      <MarkdownViewer content={selectedEntity.summary} compactText />
                     </div>
                   </div>
                 )}
@@ -597,13 +606,13 @@ export default function MemoryPage() {
                   const merged = (selectedEntity.aliases ?? []).filter((a) => a.merged_at);
                   if (merged.length === 0) return null;
                   return (
-                    <div className="text-[10px] text-white/50 leading-relaxed">
-                      <span className="text-white/60 font-bold">合并自 </span>
+                    <div className="text-[11px] text-[var(--aurora-fg3)] leading-relaxed">
+                      <span className="text-[var(--aurora-fg2)] font-bold">合并自 </span>
                       {merged.map((a, idx) => (
-                        <span key={`${a.name}-${a.type}-${idx}`} title={a.summary || undefined}>
+                        <span key={`${a.name}-${a.type}-${idx}`}>
                           {idx > 0 && "、"}
                           <span className="font-mono">{a.name}</span>
-                          <span className="text-white/35">（{a.type}）</span>
+                          <span className="text-[var(--aurora-fg4)]">（{a.type}）</span>
                         </span>
                       ))}
                     </div>
@@ -612,32 +621,31 @@ export default function MemoryPage() {
 
                 {/* 突触拓扑互联 (Outgoing) */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-white/70">
+                  <div className="flex items-center justify-between text-[11.5px] font-bold text-[var(--aurora-fg2)]">
                     <span>指向的实体</span>
-                    <span className="text-[10px] font-mono text-white/40">
+                    <span className="text-[11px] font-mono text-[var(--aurora-fg4)]">
                       {selectedEntity.outgoing_relations.length} 条
                     </span>
                   </div>
                   {selectedEntity.outgoing_relations.length === 0 ? (
-                    <div className="text-[10px] text-white/40 py-1 pl-1">暂无</div>
+                    <div className="text-[11px] text-[var(--aurora-fg4)] py-1 pl-1">暂无</div>
                   ) : (
                     <div className="space-y-1">
                       {selectedEntity.outgoing_relations.map((rel, idx) => (
                         <div
                           key={idx}
                           onClick={() => handleJumpToEntity(rel.target_name)}
-                          className="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 cursor-pointer transition-all flex items-center justify-between group"
-                          title="在 3D 场景中飞跃对焦该星晶"
+                          className="p-2 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-all flex items-center justify-between group"
                         >
                           <div className="flex items-center gap-1.5 truncate">
-                            <span className="text-[10px] font-mono text-[#38BDF8] shrink-0">
+                            <span className="text-[11px] font-mono text-[var(--aurora-accent)] shrink-0">
                               --[{rel.relation}]--&gt;
                             </span>
-                            <span className="font-semibold text-white group-hover:text-[#38BDF8] truncate">
+                            <span className="font-semibold text-[var(--aurora-fg1)] group-hover:text-[var(--aurora-accent)] truncate">
                               {rel.target_name}
                             </span>
                           </div>
-                          <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-white/10 text-white/60 shrink-0">
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] shrink-0">
                             {rel.target_type}
                           </span>
                         </div>
@@ -648,32 +656,31 @@ export default function MemoryPage() {
 
                 {/* 突触拓扑互联 (Incoming) */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-white/70">
+                  <div className="flex items-center justify-between text-[11.5px] font-bold text-[var(--aurora-fg2)]">
                     <span>被指向自</span>
-                    <span className="text-[10px] font-mono text-white/40">
+                    <span className="text-[11px] font-mono text-[var(--aurora-fg4)]">
                       {selectedEntity.incoming_relations.length} 条
                     </span>
                   </div>
                   {selectedEntity.incoming_relations.length === 0 ? (
-                    <div className="text-[10px] text-white/40 py-1 pl-1">暂无</div>
+                    <div className="text-[11px] text-[var(--aurora-fg4)] py-1 pl-1">暂无</div>
                   ) : (
                     <div className="space-y-1">
                       {selectedEntity.incoming_relations.map((rel, idx) => (
                         <div
                           key={idx}
                           onClick={() => handleJumpToEntity(rel.source_name)}
-                          className="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 cursor-pointer transition-all flex items-center justify-between group"
-                          title="在 3D 场景中飞跃对焦该星晶"
+                          className="p-2 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-all flex items-center justify-between group"
                         >
                           <div className="flex items-center gap-1.5 truncate">
-                            <span className="font-semibold text-white group-hover:text-[#38BDF8] truncate">
+                            <span className="font-semibold text-[var(--aurora-fg1)] group-hover:text-[var(--aurora-accent)] truncate">
                               {rel.source_name}
                             </span>
-                            <span className="text-[10px] font-mono text-[#38BDF8] shrink-0">
+                            <span className="text-[11px] font-mono text-[var(--aurora-accent)] shrink-0">
                               --[{rel.relation}]--&gt;
                             </span>
                           </div>
-                          <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-white/10 text-white/60 shrink-0">
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] shrink-0">
                             {rel.source_type}
                           </span>
                         </div>
@@ -684,14 +691,14 @@ export default function MemoryPage() {
 
                 {/* 历史会话真实观察记录 */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-white/70">
+                  <div className="flex items-center justify-between text-[11.5px] font-bold text-[var(--aurora-fg2)]">
                     <span>历史会话真实观察记录</span>
-                    <span className="text-[10px] font-mono text-white/40">
+                    <span className="text-[11px] font-mono text-[var(--aurora-fg4)]">
                       {selectedEntity.observations.length} 条
                     </span>
                   </div>
                   {selectedEntity.observations.length === 0 ? (
-                    <div className="text-[10px] text-white/40 py-1 pl-1">
+                    <div className="text-[11px] text-[var(--aurora-fg4)] py-1 pl-1">
                       暂无底层观察沉淀，该星晶由准则系统直接定义
                     </div>
                   ) : (
@@ -699,11 +706,11 @@ export default function MemoryPage() {
                       {selectedEntity.observations.map((obs, i) => (
                         <div
                           key={i}
-                          className="p-2 rounded-xl bg-white/5 border border-white/10 text-[11px] text-white/80 leading-relaxed space-y-1"
+                          className="p-2.5 rounded-xl bg-[var(--aurora-surface)] border border-[var(--aurora-border)] text-[12px] text-[var(--aurora-fg1)] leading-relaxed space-y-1"
                         >
-                          <p>{obs.content}</p>
+                          <MarkdownViewer content={obs.content} compactText />
                           {obs.observed_at && (
-                            <div className="text-[9px] font-mono text-white/40 text-right">
+                            <div className="text-[11px] font-mono text-[var(--aurora-fg4)] text-right">
                               {new Date(obs.observed_at).toLocaleString()}
                             </div>
                           )}
@@ -715,29 +722,31 @@ export default function MemoryPage() {
               </div>
 
               {/* 视窗 Footer 操作栏 */}
-              <div className="p-2.5 bg-white/5 border-t border-white/10 flex items-center justify-between shrink-0 text-[11px] font-mono">
-                <span className="text-white/40">已选中</span>
+              <div className="p-2.5 bg-[var(--aurora-surface-mute)] border-t border-[var(--aurora-border)] flex items-center justify-between shrink-0 text-[11px] font-mono">
+                <span className="text-[var(--aurora-fg3)]">已选中</span>
                 <div className="flex items-center gap-1.5">
                   <button
+                    type="button"
                     onClick={() => {
                       navigator.clipboard.writeText(selectedEntity.name);
                       setNotice(`已复制实体名称「${selectedEntity.name}」到剪贴板`);
                     }}
-                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 transition-all flex items-center gap-1"
-                    title="复制实体名称"
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] text-[var(--aurora-fg1)] transition-all flex items-center gap-1 cursor-pointer"
+                    aria-label="复制实体名称"
                   >
-                    <Icon name="copy" size={10} />
+                    <Icon name="copy" size={11} />
                     <span>复制</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       setIsPanelCollapsed(false);
                       setActiveTab("entity");
                     }}
-                    className="px-2 py-1 rounded-lg bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1 shadow-sm"
-                    title="展开右侧完整管理面板"
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1 shadow-sm cursor-pointer"
+                    aria-label="展开右侧完整管理面板"
                   >
-                    <Icon name="edit" size={10} />
+                    <Icon name="edit" size={11} />
                     <span>侧边面板</span>
                   </button>
                 </div>
@@ -747,7 +756,7 @@ export default function MemoryPage() {
           ) : (
             // Above the galaxy's legend dock (it sat right on top of it), touch wording on a phone
             <div className="absolute bottom-[52px] left-3 right-3 pointer-events-none text-center">
-              <span className="inline-block max-w-full truncate align-bottom text-[10px] font-mono text-white/50 bg-black/40 backdrop-blur-xs px-3 py-1 rounded-full border border-white/10 pointer-events-auto">
+              <span className="inline-block max-w-full truncate align-bottom text-[11px] font-mono text-[var(--aurora-fg2)] bg-[var(--aurora-surface-solid)]/85 backdrop-blur-md px-3 py-1 rounded-full border border-[var(--aurora-border)] pointer-events-auto">
                 <span className="sm:hidden">单指拖动旋转 · 双指缩放 · 点击星晶展开详情</span>
                 <span className="hidden sm:inline">按住左键 360° 旋转 · 滚轮缩放 · 点击星晶在 3D 页面直接展开全息详情</span>
               </span>
@@ -757,14 +766,15 @@ export default function MemoryPage() {
 
         {/* ── 右翼 (7 列 / 58%): 知识准则树、拓扑与梦境提炼中枢 (移动端自适应全屏抽屉，桌面端双翼分屏) ── */}
         {!isPanelCollapsed && (
-          <div className="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:rounded-none max-lg:border-none max-lg:pb-[var(--memento-tabbar-inset,0px)] memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in max-lg:slide-in-from-bottom-6 duration-300">
+          <div className="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:rounded-none max-lg:border-none max-lg:pb-[var(--memento-tabbar-inset,0px)] memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in max-lg:slide-in-from-bottom-6 duration-300">
             {/* A. 顶部仪表盘概览与 Tab 导航区 (Sticky Header) */}
             <div className="p-3 bg-[var(--aurora-thinking-header)] border-b border-[var(--aurora-border)] shrink-0 space-y-2.5">
               {/* Mobile Back Button to 3D */}
               <div className="flex items-center justify-between lg:hidden pb-1.5 border-b border-[var(--aurora-border)]">
                 <button
+                  type="button"
                   onClick={() => setIsPanelCollapsed(true)}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-accent-soft)] text-xs font-semibold flex items-center gap-1.5 shrink-0 text-[var(--aurora-fg1)] border border-[var(--aurora-border)]"
+                  className="px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-accent-soft)] text-xs font-semibold flex items-center gap-1.5 shrink-0 text-[var(--aurora-fg1)] border border-[var(--aurora-border)] cursor-pointer"
                 >
                   <Icon name="arrow_left" size={14} />
                   <span>返回 3D 认知舞台</span>
@@ -772,17 +782,17 @@ export default function MemoryPage() {
                 <span className="text-[11px] font-mono text-[var(--aurora-fg3)]">知识准则管理中枢</span>
               </div>
               {/* 三列高级 KPI 态势磁贴 */}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {/* Tile 1: 知识准则条数 */}
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
-                    <div className="text-[10px] text-[var(--aurora-fg3)]">长效准则库</div>
+                    <div className="text-[11px] text-[var(--aurora-fg3)]">长效准则库</div>
                     <div className="text-xs font-bold text-[#10B981] font-mono mt-0.5 tabular-nums">
-                      {totalLeaves || 0} <span className="text-[10px] font-normal text-[var(--aurora-fg3)]">条</span>
+                      {totalLeaves || 0} <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">条</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[rgba(16,185,129,0.1)] text-[#10B981]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[rgba(16,185,129,0.1)] text-[#10B981]">
                       分层索引
                     </span>
                   </div>
@@ -791,13 +801,13 @@ export default function MemoryPage() {
                 {/* Tile 2: 星云实体规模 */}
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
-                    <div className="text-[10px] text-[var(--aurora-fg3)]">知识星晶实体</div>
+                    <div className="text-[11px] text-[var(--aurora-fg3)]">知识星晶实体</div>
                     <div className="text-xs font-bold text-[#38BDF8] font-mono mt-0.5 tabular-nums">
-                      {nodes.length || stats?.entities || 0} <span className="text-[10px] font-normal text-[var(--aurora-fg3)]">星晶</span>
+                      {nodes.length || stats?.entities || 0} <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">星晶</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[rgba(56,189,248,0.1)] text-[#38BDF8]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[rgba(56,189,248,0.1)] text-[#38BDF8]">
                       {edges.length || stats?.relations || 0} 关联
                     </span>
                   </div>
@@ -806,13 +816,13 @@ export default function MemoryPage() {
                 {/* Tile 3: 梦境蒸馏进化 */}
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
-                    <div className="text-[10px] text-[var(--aurora-fg3)]">夜间梦境提炼</div>
+                    <div className="text-[11px] text-[var(--aurora-fg3)]">夜间梦境提炼</div>
                     <div className="text-xs font-bold text-[var(--aurora-accent)] font-mono mt-0.5">
-                      持续蒸馏 <span className="text-[10px] font-normal text-[var(--aurora-fg3)]">就绪</span>
+                      持续蒸馏 <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">就绪</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
                       去重合并
                     </span>
                   </div>
@@ -820,64 +830,68 @@ export default function MemoryPage() {
               </div>
 
               {/* Navigation Tabs Bar with Collapse Action */}
-              <div className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
-                <div className="flex items-center gap-1">
-                  {([
-                    { id: "tree", icon: "layers" as const, label: `知识准则树 (${totalLeaves || 0})` },
-                    { id: "entity", icon: "target" as const, label: `实体拓扑${selectedEntity ? ` · ${selectedEntity.name}` : ""}` },
-                    { id: "dreaming", icon: "moon" as const, label: "梦境提炼" },
-                    { id: "search", icon: "search" as const, label: "认知检索" },
-                    { id: "markdown", icon: "file_text" as const, label: "MEMORY.md" },
-                  ] as const).map((tb) => (
-                    <button
-                      key={tb.id}
-                      onClick={() => setActiveTab(tb.id)}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all border flex items-center gap-1.5 cursor-pointer ${
-                        activeTab === tb.id
-                          ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border-[var(--aurora-accent)]/30 font-semibold"
-                          : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
-                      }`}
-                    >
-                      <Icon name={tb.icon} size={12.5} />
-                      <span>{tb.label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {/* Sub Search or Action */}
-                  {activeTab === "tree" && (
-                    <div className="relative w-36 shrink-0">
-                      <input
-                        type="text"
-                        value={treeFilter}
-                        onChange={(e) => setTreeFilter(e.target.value)}
-                        placeholder="过滤准则分支..."
-                        className="w-full pl-6 pr-2 py-0.8 text-[11px] rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
-                      />
-                      <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)]">
-                        <Icon name="search" size={10} />
-                      </span>
-                      {treeFilter && (
-                        <button
-                          onClick={() => setTreeFilter("")}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)]"
-                        >
-                          <Icon name="close" size={9} />
-                        </button>
-                      )}
-                    </div>
-                  )}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5 min-w-0 flex-1">
+                    {([
+                      { id: "tree", icon: "layers" as const, label: `知识准则树 (${totalLeaves || 0})` },
+                      { id: "entity", icon: "target" as const, label: `实体拓扑${selectedEntity ? ` · ${selectedEntity.name}` : ""}` },
+                      { id: "dreaming", icon: "moon" as const, label: "梦境提炼" },
+                      { id: "search", icon: "search" as const, label: "认知检索" },
+                      { id: "markdown", icon: "file_text" as const, label: "MEMORY.md" },
+                    ] as const).map((tb) => (
+                      <button
+                        key={tb.id}
+                        type="button"
+                        onClick={() => setActiveTab(tb.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all border flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                          activeTab === tb.id
+                            ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border-[var(--aurora-accent)]/30 font-semibold"
+                            : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+                        }`}
+                      >
+                        <Icon name={tb.icon} size={12.5} />
+                        <span>{tb.label}</span>
+                      </button>
+                    ))}
+                  </div>
 
                   {/* 收起面板让 3D 铺满全屏按钮 */}
                   <button
+                    type="button"
                     onClick={() => setIsPanelCollapsed(true)}
-                    className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-all shadow-2xs"
-                    title="收起右侧面板，3D 星云铺满全屏"
+                    className="hidden lg:inline-flex items-center justify-center h-8 w-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-all shadow-2xs shrink-0 cursor-pointer"
+                    aria-label="收起右侧面板"
                   >
-                    <Icon name="sidebar" size={13} />
+                    <Icon name="sidebar" size={14} />
                   </button>
                 </div>
+
+                {/* Filter search input on its own row so it never hides behind horizontal tab scroll */}
+                {activeTab === "tree" && (
+                  <div className="relative w-full sm:w-64">
+                    <input
+                      type="text"
+                      value={treeFilter}
+                      onChange={(e) => setTreeFilter(e.target.value)}
+                      placeholder="过滤准则分支..."
+                      className="w-full pl-7 pr-7 py-1.5 text-[12px] rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
+                    />
+                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] pointer-events-none">
+                      <Icon name="search" size={12} />
+                    </span>
+                    {treeFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setTreeFilter("")}
+                        aria-label="清除搜索"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] cursor-pointer"
+                      >
+                        <Icon name="close" size={11} />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
             {/* Tree Dimension HUD Filter Bar */}
@@ -919,9 +933,14 @@ export default function MemoryPage() {
             {activeTab === "tree" && (
               <div className="space-y-2 animate-in fade-in">
                 {isTreeLoading ? (
-                  <div className="p-8 text-center text-xs text-[var(--aurora-fg3)] flex flex-col items-center justify-center gap-2">
-                    <div className="w-5 h-5 rounded-full border-2 border-transparent border-t-[var(--aurora-accent)] animate-spin" />
-                    <span>正在索引知识准则分层树...</span>
+                  <div className="space-y-2.5 p-2">
+                    {Array.from({ length: 4 }).map((_, idx) => (
+                      <div key={idx} className="p-3.5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] space-y-2">
+                        <Skeleton width="38%" height={16} />
+                        <Skeleton width="88%" height={13} />
+                        <Skeleton width="72%" height={13} />
+                      </div>
+                    ))}
                   </div>
                 ) : effectiveTree.length === 0 ? (
                   <div className="p-8 text-center text-xs text-[var(--aurora-fg4)] bg-[var(--aurora-surface-solid)] rounded-2xl border border-[var(--aurora-border)]">
@@ -951,23 +970,24 @@ export default function MemoryPage() {
                           <span className="text-xs font-bold text-[var(--aurora-fg1)] font-mono">
                             {rootNode.title || rootNode.name}
                           </span>
-                          <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] font-mono">
+                          <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] font-mono">
                             {rootNode.tree_path}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-mono text-[var(--aurora-fg4)]">
+                          <span className="text-[11px] font-mono text-[var(--aurora-fg4)]">
                             {countLeaves(rootNode)} 条准则
                           </span>
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               copyPath(rootNode.tree_path);
                             }}
-                            className="text-[10px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)]"
-                            title="复制路径"
+                            className="p-1 rounded-md text-[11px] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] cursor-pointer"
+                            aria-label="复制路径"
                           >
-                            {copyFeedback === rootNode.tree_path ? "已复制" : <Icon name="copy" size={10} />}
+                            {copyFeedback === rootNode.tree_path ? "已复制" : <Icon name="copy" size={11} />}
                           </button>
                         </div>
                       </div>
@@ -994,45 +1014,45 @@ export default function MemoryPage() {
                                     {scenario?.name || child.title || child.name}
                                   </span>
                                   {scenario?.project ? (
-                                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] shrink-0">
+                                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] shrink-0">
                                       {scenario.project}
                                     </span>
                                   ) : !scenario && child.key && (
-                                    <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] shrink-0">
+                                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] shrink-0">
                                       {child.key}
                                     </span>
                                   )}
                                 </div>
-                                <span className="text-[9px] font-mono text-[var(--aurora-fg4)] group-hover:text-[var(--aurora-accent)] shrink-0 flex items-center gap-0.5">
+                                <span className="text-[11px] font-mono text-[var(--aurora-fg4)] group-hover:text-[var(--aurora-accent)] shrink-0 flex items-center gap-0.5">
                                   <span>对焦星晶</span>
-                                  <Icon name="chevron_right" size={9} />
+                                  <Icon name="chevron_right" size={10} />
                                 </span>
                               </div>
 
                               {scenario ? (
                                 <>
                                   {scenario.mindset && (
-                                    <p className="text-[11px] text-[var(--aurora-fg2)] leading-relaxed pl-3 line-clamp-2">
-                                      {scenario.mindset}
-                                    </p>
+                                    <div className="text-[11.5px] text-[var(--aurora-fg2)] leading-relaxed pl-3 line-clamp-3">
+                                      <MarkdownViewer content={scenario.mindset} compactText />
+                                    </div>
                                   )}
                                   {scenario.keywords.length > 0 && (
                                     <div className="flex flex-wrap gap-1 pl-3">
                                       {scenario.keywords.slice(0, 5).map((k, ki) => (
-                                        <span key={`${k}-${ki}`} className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
+                                        <span key={`${k}-${ki}`} className="text-[11px] px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
                                           {k}
                                         </span>
                                       ))}
                                       {scenario.keywords.length > 5 && (
-                                        <span className="text-[10px] px-1 py-0.5 text-[var(--aurora-fg4)]">+{scenario.keywords.length - 5}</span>
+                                        <span className="text-[11px] px-1 py-0.5 text-[var(--aurora-fg4)]">+{scenario.keywords.length - 5}</span>
                                       )}
                                     </div>
                                   )}
                                 </>
                               ) : child.content && (
-                                <p className="text-[11px] text-[var(--aurora-fg3)] leading-relaxed pl-3 line-clamp-2">
-                                  {child.content}
-                                </p>
+                                <div className="text-[11.5px] text-[var(--aurora-fg2)] leading-relaxed pl-3 line-clamp-3">
+                                  <MarkdownViewer content={child.content} compactText />
+                                </div>
                               )}
                             </div>
                             );
@@ -1065,9 +1085,13 @@ export default function MemoryPage() {
                             {selectedEntity.type}
                           </span>
                         </div>
-                        <p className="text-xs text-[var(--aurora-fg3)] leading-relaxed">
-                          {selectedEntity.summary || "暂无摘要，已建立跨终端记忆索引"}
-                        </p>
+                        <div className="text-xs text-[var(--aurora-fg2)] leading-relaxed">
+                          {selectedEntity.summary ? (
+                            <MarkdownViewer content={selectedEntity.summary} compactText />
+                          ) : (
+                            "暂无摘要，已建立跨终端记忆索引"
+                          )}
+                        </div>
                       </div>
                       <button
                         onClick={() => handleSelectNode(null)}
@@ -1106,7 +1130,7 @@ export default function MemoryPage() {
                                     {rel.target_name}
                                   </span>
                                 </div>
-                                <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] shrink-0">
+                                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] shrink-0">
                                   {rel.target_type}
                                 </span>
                               </div>
@@ -1141,7 +1165,7 @@ export default function MemoryPage() {
                                     --[{rel.relation}]--&gt;
                                   </span>
                                 </div>
-                                <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] shrink-0">
+                                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] shrink-0">
                                   {rel.source_type}
                                 </span>
                               </div>
@@ -1173,9 +1197,9 @@ export default function MemoryPage() {
                               key={i}
                               className="p-2.5 rounded-xl bg-[var(--aurora-surface)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg2)] leading-relaxed space-y-1"
                             >
-                              <p>{obs.content}</p>
+                              <MarkdownViewer content={obs.content} compactText />
                               {obs.observed_at && (
-                                <div className="text-[10px] font-mono text-[var(--aurora-fg4)] text-right">
+                                <div className="text-[11px] font-mono text-[var(--aurora-fg4)] text-right">
                                   {new Date(obs.observed_at).toLocaleString()}
                                 </div>
                               )}
@@ -1203,7 +1227,10 @@ export default function MemoryPage() {
                         <input
                           type="text"
                           value={entitySearchQuery}
-                          onChange={(e) => setEntitySearchQuery(e.target.value)}
+                          onChange={(e) => {
+                            setEntitySearchQuery(e.target.value);
+                            setEntityVisibleCount(60);
+                          }}
                           placeholder="搜索实体名称、类型或摘要..."
                           className="w-full bg-[var(--aurora-surface)] border border-[var(--aurora-border)] rounded-xl py-1.5 pl-8 pr-7 text-xs text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)] transition-all"
                         />
@@ -1253,34 +1280,47 @@ export default function MemoryPage() {
                         未找到与 “{entitySearchQuery || filterType}” 匹配的实体星晶
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[520px] overflow-y-auto pr-1">
-                        {filteredEntityNodes.map((node) => (
-                          <div
-                            key={node.id}
-                            onClick={() => handleSelectNode(node)}
-                            className="p-2.5 rounded-xl bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] cursor-pointer transition-all flex flex-col justify-between gap-1 group"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 truncate">
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: TYPE_COLORS[node.type] || "#38BDF8" }}
-                                />
-                                <span className="text-xs font-bold text-[var(--aurora-fg1)] group-hover:text-[var(--aurora-accent)] truncate">
-                                  {node.name}
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[520px] overflow-y-auto pr-1">
+                          {visibleEntityNodes.map((node) => (
+                            <div
+                              key={node.id}
+                              onClick={() => handleSelectNode(node)}
+                              className="p-2.5 rounded-xl bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] cursor-pointer transition-all flex flex-col justify-between gap-1 group"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 truncate">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: TYPE_COLORS[node.type] || "#38BDF8" }}
+                                  />
+                                  <span className="text-xs font-bold text-[var(--aurora-fg1)] group-hover:text-[var(--aurora-accent)] truncate">
+                                    {node.name}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] shrink-0">
+                                  {node.type}
                                 </span>
                               </div>
-                              <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] shrink-0">
-                                {node.type}
-                              </span>
+                              {node.summary && (
+                                <p className="text-[11.5px] text-[var(--aurora-fg3)] line-clamp-1 leading-normal">
+                                  {node.summary.replace(/[#*`>_~[\]]+/g, "")}
+                                </p>
+                              )}
                             </div>
-                            {node.summary && (
-                              <p className="text-[11px] text-[var(--aurora-fg4)] line-clamp-1 leading-normal">
-                                {node.summary}
-                              </p>
-                            )}
+                          ))}
+                        </div>
+                        {filteredEntityNodes.length > entityVisibleCount && (
+                          <div className="text-center pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setEntityVisibleCount((c) => c + 60)}
+                              className="px-3.5 py-1.5 rounded-lg border border-dashed border-[var(--aurora-border)] text-xs text-[var(--aurora-fg2)] hover:border-[var(--aurora-accent)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer"
+                            >
+                              显示更多（已加载 {entityVisibleCount} / {filteredEntityNodes.length} 个实体）
+                            </button>
                           </div>
-                        ))}
+                        )}
                       </div>
                     )}
                   </div>
@@ -1348,19 +1388,19 @@ export default function MemoryPage() {
                           <span className="text-xs font-bold text-[var(--aurora-fg1)] group-hover:text-[var(--aurora-accent)]">
                             {r.name}
                           </span>
-                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
                             {r.entity_type || r.type || "entity"}
                           </span>
                         </div>
                         {r.summary && (
-                          <p className="text-[11px] text-[var(--aurora-fg3)] leading-relaxed">
-                            {r.summary}
-                          </p>
+                          <div className="text-[11.5px] text-[var(--aurora-fg2)] leading-relaxed">
+                            <MarkdownViewer content={r.summary} compactText />
+                          </div>
                         )}
                         {r.content && (
-                          <p className="text-[11px] text-[var(--aurora-fg4)] font-mono leading-relaxed bg-[var(--aurora-surface)] p-2 rounded-lg">
-                            {r.content}
-                          </p>
+                          <div className="text-[11.5px] text-[var(--aurora-fg3)] leading-relaxed bg-[var(--aurora-surface)] p-2 rounded-lg">
+                            <MarkdownViewer content={r.content} compactText />
+                          </div>
                         )}
                       </div>
                     ))}
@@ -1398,9 +1438,14 @@ export default function MemoryPage() {
 
                 <div className="p-4 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
                   {isMarkdownLoading ? (
-                    <div className="p-8 text-center text-xs text-[var(--aurora-fg3)]">正在读取 MEMORY.md...</div>
+                    <div className="space-y-2.5">
+                      <Skeleton width="34%" height={18} />
+                      <Skeleton width="92%" height={13} />
+                      <Skeleton width="84%" height={13} />
+                      <Skeleton width="68%" height={13} />
+                    </div>
                   ) : (
-                    <div className="prose prose-sm max-w-none text-xs leading-relaxed">
+                    <div className="max-w-none text-xs leading-relaxed">
                       <MarkdownViewer content={markdownContent} />
                     </div>
                   )}
@@ -1414,9 +1459,10 @@ export default function MemoryPage() {
         {/* 当处于全屏铺满模式时，右侧边缘浮动的展开业务中枢悬浮岛 */}
         {isPanelCollapsed && (
           <button
+            type="button"
             onClick={() => setIsPanelCollapsed(false)}
-            className="absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-black/80 hover:bg-black/95 backdrop-blur-2xl border border-white/25 text-white shadow-2xl transition-all flex items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105"
-            title="展开右侧知识准则中枢"
+            className="absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-all flex items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105 cursor-pointer"
+            aria-label="展开右侧知识准则中枢"
           >
             <Icon name="chevron_left" size={14} className="text-[#38BDF8] group-hover:-translate-x-0.5 transition-transform" />
             <span className="font-semibold tracking-wide">展开控制台</span>

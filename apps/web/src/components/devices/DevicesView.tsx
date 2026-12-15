@@ -9,6 +9,7 @@ import { onLiveEvent } from "@/lib/live-events";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { ToolGlyph, PlatformGlyph, Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, TopBar } from "@/components/aurora/primitives";
+import { alertDialog } from "@/components/ui/ConfirmDialog";
 import { ExecutorGuide } from "./ExecutorGuide";
 import { AgentLoginModal } from "./AgentLogin";
 
@@ -204,7 +205,11 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
       }
       setModalTarget(null);
     } catch (e: unknown) {
-      alert(t.devices.deleteFailed + ": " + (e instanceof Error ? e.message : String(e)));
+      await alertDialog({
+        title: t.devices.deleteFailed,
+        message: e instanceof Error ? e.message : String(e),
+        tone: "danger",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -221,7 +226,11 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
       setDevices((prev) => prev.filter((x) => x.id !== d.id));
       setModalTarget(null);
     } catch (e: unknown) {
-      alert(t.devices.deleteFailed + ": " + (e instanceof Error ? e.message : String(e)));
+      await alertDialog({
+        title: t.devices.deleteFailed,
+        message: e instanceof Error ? e.message : String(e),
+        tone: "danger",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -237,7 +246,11 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
       }
       setDevices((prev) => prev.map((x) => (x.id === d.id ? { ...x, is_archived: false } : x)));
     } catch (e: unknown) {
-      alert(t.devices.deleteFailed + ": " + (e instanceof Error ? e.message : String(e)));
+      await alertDialog({
+        title: t.devices.deleteFailed,
+        message: e instanceof Error ? e.message : String(e),
+        tone: "danger",
+      });
     } finally {
       setBusyDeviceId(null);
     }
@@ -266,14 +279,14 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
               height: 56,
               borderRadius: 16,
               margin: "0 auto 16px",
-              background: "var(--aurora-brand-grad)",
+              background: "var(--aurora-accent-soft)",
+              border: "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              boxShadow: "0 12px 40px -10px rgba(124,58,237,0.5)",
             }}
           >
-            <Icon name="devices" size={26} style={{ color: "#fff" }} strokeWidth={2} />
+            <Icon name="devices" size={26} style={{ color: "var(--aurora-accent)" }} strokeWidth={2} />
           </div>
           <p style={{ fontSize: 15, fontWeight: 500, color: "var(--aurora-fg1)", marginBottom: 4 }}>
             {t.devices.noDevices}
@@ -593,7 +606,7 @@ node packages/daemon/dist/cli.js install-service`}
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 14, color: "var(--aurora-brand)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 14, color: "var(--aurora-accent)" }}>
                       <Icon name="sparkles" size={16} />
                       <span>{t.devices.unbindKeepData}</span>
                     </div>

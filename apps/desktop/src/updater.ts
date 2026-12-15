@@ -15,10 +15,164 @@ export interface UpdateReleaseNoteEntry {
   note?: string | null;
 }
 
+export interface DesktopUpdateProgress {
+  status: "idle" | "checking" | "available" | "downloading" | "downloaded" | "installing" | "error";
+  version?: string;
+  percent?: number;
+  message?: string;
+}
+
 export interface DownloadedUpdateInfo {
   version: string;
   downloadedFile?: string;
   releaseNotes?: string | UpdateReleaseNoteEntry[] | null;
+}
+
+const MAX_RELEASE_NOTES_LENGTH = 1_200;
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    });
+}
+
+/**
+ * Strip HTML tags and raw Markdown syntax from GitHub / electron-updater release notes
+ * so native OS message boxes display crisp, readable plain text.
+ */
+export function formatReleaseNotesPlainText(notes: string | UpdateReleaseNoteEntry[] | null | undefined): string {
+  const raw =
+    typeof notes === "string"
+      ? notes
+      : Array.isArray(notes)
+        ? notes
+            .map((entry) => (typeof entry?.note === "string" ? entry.note : ""))
+            .filter(Boolean)
+            .join("\n\n")
+        : "";
+  if (!raw.trim()) return "";
+
+  let text = raw.replace(/\r\n?/g, "\n");
+
+  // 1) Strip HTML structure into clean line breaks and bullets before decoding entities
+  text = text
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<hr\s*\/?>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "\n• ")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<\/(p|div|section|article|h[1-6]|blockquote|tr|ul|ol|pre)>/gi, "\n\n")
+    .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, "$1")
+    .replace(/<[^>]+>/g, "");
+
+  text = decodeHtmlEntities(text);
+
+  // 2) Strip raw Markdown syntax line by line
+  const lines = text.split("\n").map((line) => {
+    const trimmed = line.trim();
+    if (/^```/.test(trimmed)) return "";
+    if (/^([-*_])\1{2,}$/.test(trimmed)) return "";
+    let out = line;
+    out = out.replace(/^\s*#{1,6}\s+/, "");
+    out = out.replace(/^\s*>\s?/, "");
+    out = out.replace(/^\s*[-*+]\s+/, "• ");
+    out = out.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+    out = out.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+    out = out.replace(/`([^`]+)`/g, "$1");
+    out = out.replace(/\*\*([^*]+)\*\*/g, "$1");
+    out = out.replace(/__([^_]+)__/g, "$1");
+    out = out.replace(/~~([^~]+)~~/g, "$1");
+    out = out.replace(/(^|[\s(（])\*([^*\n]+)\*(?=[\s.,!?;:)）]|$)/g, "$1$2");
+    out = out.replace(/\*\*|###+|`/g, "");
+    return out.replace(/[ \t]+$/g, "");
+  });
+
+  let cleaned = lines
+    .join("\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  if (cleaned.length > MAX_RELEASE_NOTES_LENGTH) {
+    cleaned = `${cleaned.slice(0, MAX_RELEASE_NOTES_LENGTH).trimEnd()}…`;
+  }
+  return cleaned;
+}
+
+/**
+ * Translate raw electron-updater / Node / Chromium network errors into friendly Chinese copy,
+ * keeping a concise technical code inside full-width parentheses for troubleshooting.
+ */
+export function formatUpdaterError(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err || "")).trim();
+  const firstLine = raw.split(/\r?\n/)[0]?.trim() || "";
+  const upper = raw.toUpperCase();
+
+  const netCodeMatch = raw.match(/\b(?:net::)?(ERR_[A-Z0-9_]+)\b/);
+  const sysCodeMatch = raw.match(/\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENOSPC|EACCES|EPERM|EPIPE|ESOCKETTIMEDOUT)\b/);
+  const httpCodeMatch = raw.match(/\b(?:HTTP|HttpError:?|status(?: code)?)\s*[:=]?\s*([45]\d{2})\b/i);
+
+  const code = netCodeMatch?.[1] || sysCodeMatch?.[1] || (httpCodeMatch?.[1] ? `HTTP ${httpCodeMatch[1]}` : "");
+
+  if (upper.includes("ERR_INTERNET_DISCONNECTED") || upper.includes("ENETUNREACH") || upper.includes("EHOSTUNREACH")) {
+    return `网络未连接，请检查网络后重试（${code || "OFFLINE"}）`;
+  }
+  if (upper.includes("ERR_NAME_NOT_RESOLVED") || upper.includes("ENOTFOUND") || upper.includes("EAI_AGAIN")) {
+    return `无法解析更新服务器域名，请检查网络或 DNS 设置（${code || "DNS"}）`;
+  }
+  if (upper.includes("ERR_PROXY_CONNECTION_FAILED") || upper.includes("ERR_TUNNEL_CONNECTION_FAILED")) {
+    return `代理连接失败，请检查系统网络代理设置（${code || "PROXY"}）`;
+  }
+  if (upper.includes("ETIMEDOUT") || upper.includes("ERR_TIMED_OUT") || upper.includes("ERR_CONNECTION_TIMED_OUT") || upper.includes("ESOCKETTIMEDOUT") || /\btimeout\b|timed out/i.test(raw)) {
+    return `连接更新服务器超时，请稍后重试（${code || "TIMEOUT"}）`;
+  }
+  if (upper.includes("ECONNRESET") || upper.includes("ERR_CONNECTION_RESET") || upper.includes("ERR_CONNECTION_CLOSED") || upper.includes("ERR_CONNECTION_ABORTED")) {
+    return `网络连接意外中断，请稍后重试（${code || "ECONNRESET"}）`;
+  }
+  if (upper.includes("ECONNREFUSED") || upper.includes("ERR_CONNECTION_REFUSED")) {
+    return `更新服务器拒绝连接，请检查网络或代理设置（${code || "ECONNREFUSED"}）`;
+  }
+  if (upper.includes("ERR_CERT_") || upper.includes("CERT_") || upper.includes("UNABLE_TO_VERIFY_LEAF_SIGNATURE") || upper.includes("SELF_SIGNED_CERT") || upper.includes("ERR_SSL_")) {
+    return `安全证书校验失败，请检查系统时间或网络环境（${code || "TLS"}）`;
+  }
+  if (httpCodeMatch?.[1] === "404" || /cannot find latest/i.test(raw)) {
+    return "更新清单暂不可用，可能正在发布中，请稍后重试（HTTP 404）";
+  }
+  if (httpCodeMatch?.[1] === "403" || httpCodeMatch?.[1] === "429" || /rate limit/i.test(raw)) {
+    return `请求更新过于频繁或暂时受限，请稍后重试（${code || "RATE_LIMIT"}）`;
+  }
+  if (httpCodeMatch?.[1] && /^5\d{2}$/.test(httpCodeMatch[1])) {
+    return `更新服务器暂时不可用，请稍后重试（HTTP ${httpCodeMatch[1]}）`;
+  }
+  if (/sha512|checksum|integrity|mismatch/i.test(raw)) {
+    return "更新包完整性校验未通过，建议重新下载（CHECKSUM）";
+  }
+  if (upper.includes("ENOSPC") || /no space left/i.test(raw)) {
+    return "磁盘空间不足，请清理空间后重试（ENOSPC）";
+  }
+  if (upper.includes("EACCES") || upper.includes("EPERM")) {
+    return `缺少写入更新目录的权限，请检查系统权限设置（${code || "EACCES"}）`;
+  }
+  if (netCodeMatch?.[1]) {
+    return `网络连接异常，请检查网络或代理设置（${netCodeMatch[1]}）`;
+  }
+  if (/[\u4e00-\u9fa5]/.test(firstLine) && !/HttpError:|Error:|at\s+\S+\s+\(/.test(firstLine)) {
+    return firstLine.length > 140 ? `${firstLine.slice(0, 140)}…` : firstLine;
+  }
+  return code ? `检查或下载更新遇到异常，请稍后重试（${code}）` : "检查或下载更新遇到异常，请稍后重试";
 }
 
 export type UpdateFeedOption =
@@ -287,6 +441,7 @@ export interface UpdateControllerDeps {
   prepareForExit: () => Promise<void>;
   installMac: (info: DownloadedUpdateInfo) => Promise<void>;
   onPendingUpdateChange: (pending: { version: string; install: () => Promise<void> } | null) => void;
+  onProgress?: (progress: DesktopUpdateProgress) => void;
 }
 
 /**
@@ -296,6 +451,8 @@ export interface UpdateControllerDeps {
 export class DesktopUpdateController {
   private downloadedInfo: DownloadedUpdateInfo | null = null;
   private downloadingVersion: string | null = null;
+  private lastDownloadPercent = 0;
+  private checkingFeeds = false;
   private manualUpdateCheck = false;
   private downloadAsked = false;
   private installInProgress = false;
@@ -303,6 +460,10 @@ export class DesktopUpdateController {
   private periodicCheckTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly deps: UpdateControllerDeps) {}
+
+  private emitProgress(progress: DesktopUpdateProgress): void {
+    this.deps.onProgress?.(progress);
+  }
 
   get hasDownloadedUpdate(): boolean {
     return Boolean(this.downloadedInfo);
@@ -322,15 +483,31 @@ export class DesktopUpdateController {
     });
 
     autoUpdater.on("download-progress", (progress) => {
-      this.deps.setProgressBar(Math.max(0, Math.min(1, (progress?.percent || 0) / 100)));
-      this.deps.setTrayTooltip(`Memento - 正在下载更新 ${Math.round(progress?.percent || 0)}%`);
+      const percent = Math.max(0, Math.min(100, Math.round(progress?.percent || 0)));
+      this.lastDownloadPercent = percent;
+      this.deps.setProgressBar(percent / 100);
+      this.deps.setTrayTooltip(`Memento · 正在下载更新 ${percent}%`);
+      this.emitProgress({
+        status: "downloading",
+        ...(this.downloadingVersion ? { version: this.downloadingVersion } : {}),
+        percent,
+      });
     });
 
     autoUpdater.on("error", (err) => {
       console.error("autoUpdater error:", err);
+      const failedVersion = this.downloadingVersion ?? undefined;
       this.downloadingVersion = null;
+      this.lastDownloadPercent = 0;
       this.deps.setProgressBar(-1);
       this.deps.refreshTray();
+      if (!this.checkingFeeds) {
+        this.emitProgress({
+          status: "error",
+          ...(failedVersion ? { version: failedVersion } : {}),
+          message: formatUpdaterError(err),
+        });
+      }
     });
 
     autoUpdater.on("update-downloaded", (info) => {
@@ -356,17 +533,24 @@ export class DesktopUpdateController {
   }
 
   async checkForUpdates(manual: boolean): Promise<void> {
-    if (!this.deps.isPackaged()) return;
+    if (!this.deps.isPackaged()) {
+      this.emitProgress({ status: "idle" });
+      return;
+    }
 
     // If an update was already downloaded and the user previously chose "Later", re-prompt immediately.
     if (manual && this.downloadedInfo) {
+      this.emitProgress({ status: "downloaded", version: String(this.downloadedInfo.version), percent: 100 });
       await this.promptInstallDownloaded(this.downloadedInfo);
       return;
     }
 
     if (manual && this.downloadingVersion) {
+      this.emitProgress({ status: "downloading", version: this.downloadingVersion, percent: this.lastDownloadPercent });
       await this.deps.showMessageBox({
         type: "info",
+        buttons: ["好"],
+        defaultId: 0,
         message: `正在下载 Memento ${this.downloadingVersion}`,
         detail: "更新包正在后台下载中，完成后会自动提醒你安装。",
       });
@@ -374,31 +558,49 @@ export class DesktopUpdateController {
     }
 
     this.manualUpdateCheck = manual;
+    this.emitProgress({ status: "checking" });
     const feeds = resolveUpdateFeeds(this.deps.getServerUrl(), this.deps.getOfficialServerUrl());
     let lastError: unknown = null;
 
-    for (const feed of feeds) {
-      try {
-        this.deps.autoUpdater.setFeedURL(feed);
-        const result = await this.deps.autoUpdater.checkForUpdates();
-        if (manual && !result?.isUpdateAvailable) {
-          await this.deps.showMessageBox({
-            message: "已是最新版本",
-            detail: `Memento ${this.deps.getVersion()}`,
-          });
+    this.checkingFeeds = true;
+    try {
+      for (const feed of feeds) {
+        try {
+          this.deps.autoUpdater.setFeedURL(feed);
+          const result = await this.deps.autoUpdater.checkForUpdates();
+          if (!result?.isUpdateAvailable) {
+            this.emitProgress({ status: "idle" });
+            if (manual) {
+              await this.deps.showMessageBox({
+                type: "info",
+                buttons: ["好"],
+                defaultId: 0,
+                message: "已是最新版本",
+                detail: `当前已是最新版 Memento ${this.deps.getVersion()}。`,
+              });
+            }
+          }
+          return;
+        } catch (err) {
+          lastError = err;
         }
-        return;
-      } catch (err) {
-        lastError = err;
       }
+    } finally {
+      this.checkingFeeds = false;
     }
 
-    if (manual && lastError) {
-      await this.deps.showMessageBox({
-        type: "warning",
-        message: "检查更新失败",
-        detail: lastError instanceof Error ? lastError.message : String(lastError),
-      });
+    if (lastError) {
+      const friendly = formatUpdaterError(lastError);
+      this.emitProgress({ status: "error", message: friendly });
+      if (manual) {
+        await this.deps.showMessageBox({
+          type: "warning",
+          buttons: ["好"],
+          defaultId: 0,
+          message: "检查更新失败",
+          detail: friendly,
+        });
+      }
     }
   }
 
@@ -408,6 +610,7 @@ export class DesktopUpdateController {
     this.clearIdleTimer();
     this.deps.markQuitting();
     const info = this.downloadedInfo;
+    this.emitProgress({ status: "installing", version: String(info.version) });
     if (this.deps.platform === "darwin") {
       await this.deps.installMac(info);
     } else {
@@ -437,36 +640,38 @@ export class DesktopUpdateController {
   }
 
   private async handleUpdateAvailable(info: DownloadedUpdateInfo): Promise<void> {
+    const version = String(info.version);
     if (this.downloadedInfo?.version === info.version) {
+      this.emitProgress({ status: "downloaded", version, percent: 100 });
       if (this.manualUpdateCheck) {
         await this.promptInstallDownloaded(this.downloadedInfo);
       }
       return;
     }
-    if (this.downloadingVersion === info.version) {
+    if (this.downloadingVersion === version) {
       return;
     }
 
+    this.emitProgress({ status: "available", version });
+
     if (!this.manualUpdateCheck) {
-      this.downloadingVersion = info.version;
+      this.downloadingVersion = version;
+      this.lastDownloadPercent = 0;
       this.downloadAsked = false;
+      this.emitProgress({ status: "downloading", version, percent: 0 });
       void this.deps.autoUpdater.downloadUpdate().catch((err) => {
         this.downloadingVersion = null;
+        this.lastDownloadPercent = 0;
+        this.deps.setProgressBar(-1);
+        this.deps.refreshTray();
+        this.emitProgress({ status: "error", version, message: formatUpdaterError(err) });
         console.warn("Background update download failed; the next check tries again:", err);
       });
       return;
     }
 
     this.downloadAsked = true;
-    const releaseNotesText =
-      typeof info.releaseNotes === "string"
-        ? info.releaseNotes
-        : Array.isArray(info.releaseNotes)
-          ? info.releaseNotes
-              .map((n) => n?.note || "")
-              .filter(Boolean)
-              .join("\n")
-          : "";
+    const releaseNotesText = formatReleaseNotesPlainText(info.releaseNotes);
     const detailMsg = releaseNotesText
       ? `${releaseNotesText}\n\n是否立即开始下载更新？`
       : "点击立即下载以获取最新功能与稳定性修复。";
@@ -476,40 +681,50 @@ export class DesktopUpdateController {
       buttons: ["立即下载", "稍后提醒"],
       defaultId: 0,
       cancelId: 1,
-      message: `发现新版本 Memento ${info.version}`,
+      message: `发现新版本 Memento ${version}`,
       detail: detailMsg,
     });
 
     if (response === 0) {
-      this.downloadingVersion = info.version;
-      this.deps.showNotification("开始下载更新", `正在下载 Memento ${info.version}...`);
+      this.downloadingVersion = version;
+      this.lastDownloadPercent = 0;
+      this.emitProgress({ status: "downloading", version, percent: 0 });
+      this.deps.showNotification("开始下载更新", `正在下载 Memento ${version}…`);
       void this.deps.autoUpdater.downloadUpdate().catch(async (err) => {
         this.downloadingVersion = null;
+        this.lastDownloadPercent = 0;
         this.deps.setProgressBar(-1);
         this.deps.refreshTray();
+        const friendly = formatUpdaterError(err);
+        this.emitProgress({ status: "error", version, message: friendly });
         const { response: errResp } = await this.deps.showMessageBox({
           type: "warning",
           buttons: ["在浏览器中下载", "稍后重试"],
           defaultId: 0,
           cancelId: 1,
           message: "更新包下载未完成",
-          detail: `下载遇到网络阻断或超时：${err instanceof Error ? err.message : String(err)}\n建议直接通过官网或 GitHub Releases 下载完整安装包。`,
+          detail: `${friendly}\n建议直接通过官网或 GitHub Releases 下载完整安装包。`,
         });
         if (errResp === 0) {
           const fallbackUrl = resolveFallbackDownloadUrl(this.deps.getServerUrl(), this.deps.getOfficialServerUrl());
           void this.deps.openExternal(fallbackUrl);
         }
       });
+    } else {
+      this.emitProgress({ status: "available", version });
     }
   }
 
   private async handleUpdateDownloaded(info: DownloadedUpdateInfo): Promise<void> {
+    const version = String(info.version);
     this.downloadedInfo = info;
     this.downloadingVersion = null;
+    this.lastDownloadPercent = 100;
     this.deps.setProgressBar(-1);
     const install = () => this.installDownloadedUpdate();
-    this.deps.onPendingUpdateChange({ version: String(info.version), install });
+    this.deps.onPendingUpdateChange({ version, install });
     this.deps.refreshTray();
+    this.emitProgress({ status: "downloaded", version, percent: 100 });
 
     if (!this.downloadAsked) {
       this.deps.showNotification(

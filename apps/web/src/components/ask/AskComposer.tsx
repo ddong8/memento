@@ -336,16 +336,25 @@ export const AskComposer = memo(
           onSwitch={onDeviceSwitch}
         />
 
+        {isReconnecting && (
+          <div
+            className="mb-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium animate-pulse"
+            style={{
+              background: "var(--aurora-warn-soft)",
+              border: "1px solid color-mix(in srgb, var(--aurora-warn) 35%, transparent)",
+              color: "var(--aurora-warn)",
+            }}
+          >
+            <Icon name="refresh" size={11.5} className="animate-spin shrink-0" />
+            <span>{isZh ? "正在恢复流式同步…" : "Reconnecting stream…"}</span>
+          </div>
+        )}
+
         <div className="flex items-end gap-1.5 sm:gap-2 w-full min-w-0 box-border">
           <button
             type="button"
             onClick={onOpenFilePicker}
             aria-label={isZh ? "上传附件（图片、音频、视频、文档等）" : "Attach files (images, audio, video, documents)"}
-            title={
-              isZh
-                ? "上传附件：图片、音频、视频、文档、代码等（支持拖拽与 Ctrl+V / Cmd+V 粘贴）"
-                : "Attach files: images, audio, video, documents, code (supports drag & drop and paste)"
-            }
             style={{
               position: "relative",
               borderRadius: 11,
@@ -360,7 +369,7 @@ export const AskComposer = memo(
               flexShrink: 0,
               boxSizing: "border-box",
             }}
-            className="w-9 h-9 sm:w-10 sm:h-10 hover:text-[var(--aurora-fg1)] hover:border-[var(--aurora-border-strong)] active:scale-95 !rounded-xl"
+            className="w-9 h-9 sm:w-[42px] sm:h-[42px] hover:text-[var(--aurora-fg1)] hover:border-[var(--aurora-border-strong)] active:scale-95 !rounded-xl"
           >
             <Icon name="paperclip" size={16} />
             {totalAttachments > 0 && (
@@ -466,7 +475,7 @@ export const AskComposer = memo(
           <button
             type="button"
             onClick={onToggleVoice}
-            title={isRecordingVoice ? (isZh ? "停止倾听" : "Stop listening") : (isZh ? "语音吩咐 (按键说话)" : "Voice input")}
+            aria-label={isRecordingVoice ? (isZh ? "停止倾听" : "Stop listening") : (isZh ? "语音输入" : "Voice input")}
             style={{
               borderRadius: 11,
               display: "flex",
@@ -480,41 +489,18 @@ export const AskComposer = memo(
               flexShrink: 0,
               boxSizing: "border-box",
             }}
-            className={`w-9 h-9 sm:w-10 sm:h-10 active:scale-95 !rounded-xl ${isRecordingVoice ? "animate-pulse shadow-sm" : "hover:text-[var(--aurora-fg1)]"}`}
+            className={`w-9 h-9 sm:w-[42px] sm:h-[42px] active:scale-95 !rounded-xl ${isRecordingVoice ? "animate-pulse shadow-sm" : "hover:text-[var(--aurora-fg1)]"}`}
           >
             <Icon name="microphone" size={16} />
           </button>
-
-          {isReconnecting && (
-            <div
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "0 10px",
-                height: 36,
-                borderRadius: 11,
-                background: "rgba(245, 158, 11, 0.15)",
-                border: "1px solid rgba(245, 158, 11, 0.35)",
-                color: "#f59e0b",
-                fontSize: 12,
-                fontWeight: 500,
-                flexShrink: 0,
-              }}
-              className="animate-pulse"
-            >
-              <Icon name="refresh" size={12} className="animate-spin" />
-              <span>正在恢复流式同步...</span>
-            </div>
-          )}
 
           {streaming && (
             <Btn
               onClick={handleSend}
               disabled={!canSend}
               icon="message"
-              title={isZh ? "追问：正在运行的智能体会在下一步读到，读不了的等这轮结束后接着发" : "Follow up"}
-              className="!h-[36px] sm:!h-[42px] !w-[36px] sm:!w-auto !px-0 sm:!px-4 !justify-center !rounded-xl"
+              aria-label={isZh ? "追问" : "Follow up"}
+              className="!h-9 sm:!h-[42px] !w-9 sm:!w-auto !px-0 sm:!px-4 !justify-center !rounded-xl"
               style={{ flexShrink: 0 }}
             >
               <span className="hidden sm:inline font-semibold text-sm">{isZh ? "追问" : "Follow up"}</span>
@@ -525,8 +511,8 @@ export const AskComposer = memo(
               variant="danger"
               icon="close"
               onClick={onStop}
-              title={stopLabel}
-              className="!h-[36px] sm:!h-[42px] !w-[36px] sm:!w-auto !px-0 sm:!px-4 !justify-center !rounded-xl"
+              aria-label={stopLabel}
+              className="!h-9 sm:!h-[42px] !w-9 sm:!w-auto !px-0 sm:!px-4 !justify-center !rounded-xl"
               style={{
                 flexShrink: 0,
                 background: "rgba(239, 68, 68, 0.18)",
@@ -541,7 +527,7 @@ export const AskComposer = memo(
               onClick={handleSend}
               disabled={!canSend}
               icon={isUploadingAttachments ? "refresh" : executionMode === "shell" ? "terminal" : executionMode !== "ai" ? "rocket" : selectedDevice === "ask_only" ? "search" : "rocket"}
-              className="!h-[36px] sm:!h-[42px] !px-2.5 sm:!px-4 !gap-1 sm:!gap-1.5 !rounded-xl"
+              className="!h-9 sm:!h-[42px] !px-2.5 sm:!px-4 !gap-1 sm:!gap-1.5 !rounded-xl"
               style={{ flexShrink: 0 }}
             >
               <span className="font-semibold text-xs sm:text-sm">

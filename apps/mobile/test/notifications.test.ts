@@ -82,4 +82,29 @@ describe("mobile notifications (entitlement safety & real push tokens only)", ()
     expect(await syncPushTokenToServer("https://mem.ihasy.com", "jwt", "ExponentPushToken[real123]", fetchMock)).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("prompts at most once per session when OS notification permission is denied", async () => {
+    const { Alert } = await import("react-native");
+    const { triggerLocalNotification, resetNotificationPermissionPromptForTest } = await import("../src/lib/notifications");
+    resetNotificationPermissionPromptForTest();
+    getPermissionsAsync.mockResolvedValue({ status: "denied" });
+    requestPermissionsAsync.mockResolvedValue({ status: "denied" });
+
+    await triggerLocalNotification("新消息 1", "第一条内容");
+    await triggerLocalNotification("新消息 2", "第二条内容");
+    await triggerLocalNotification("新消息 3", "第三条内容");
+
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "未开启通知权限",
+      expect.stringContaining("允许通知"),
+      expect.any(Array),
+    );
+    expect(scheduleNotificationAsync).not.toHaveBeenCalled();
+
+    // Once user grants permission later in the session, local notifications deliver normally
+    getPermissionsAsync.mockResolvedValue({ status: "granted" });
+    await triggerLocalNotification("新消息 4", "权限开启后的消息");
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+  });
 });

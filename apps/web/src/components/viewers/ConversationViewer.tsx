@@ -143,8 +143,8 @@ function ConversationViewerContent({
                       padding: "4px 12px",
                       borderRadius: 9999,
                       border: "1px solid var(--aurora-border)",
-                      background: "rgba(251,191,36,0.12)",
-                      color: "#A16207",
+                      background: "var(--aurora-warn-soft)",
+                      color: "var(--aurora-warn)",
                       fontSize: 11,
                       fontWeight: 600,
                     }}
@@ -253,8 +253,7 @@ export const ChatBubble = memo(function ChatBubble({
     const isSubagentDispatch = msg.content.startsWith("[Subagent Context]")
       || msg.content.includes("\n[Subagent Context]");
     if (isSubagentDispatch) {
-      const isLong = msg.content.length > 300;
-      const displayContent = isLong && !expanded ? msg.content.slice(0, 300) + "..." : msg.content;
+      const isLong = msg.content.length > 360 || msg.content.split("\n").length > 8;
       return (
         <div style={{ display: "flex", justifyContent: "center", margin: "6px 0" }}>
           <div
@@ -265,10 +264,9 @@ export const ChatBubble = memo(function ChatBubble({
               borderRadius: 12,
               background: "var(--aurora-chip)",
               border: "1px dashed var(--aurora-border)",
-              fontSize: 12,
+              fontSize: 12.5,
               lineHeight: 1.5,
-              color: "var(--aurora-fg3)",
-              whiteSpace: "pre-wrap",
+              color: "var(--aurora-fg2)",
               wordBreak: "break-word",
               overflowWrap: "anywhere",
             }}
@@ -291,19 +289,27 @@ export const ChatBubble = memo(function ChatBubble({
                 </span>
               )}
             </div>
-            {displayContent}
+            <div className={isLong && !expanded ? "max-h-[220px] overflow-hidden" : ""}>
+              <MarkdownViewer content={msg.content} compactText />
+            </div>
             {isLong && (
               <button
+                type="button"
                 onClick={() => setExpanded(!expanded)}
                 style={{
                   display: "block",
-                  marginTop: 6,
-                  fontSize: 11,
+                  marginTop: 8,
+                  paddingTop: 6,
+                  width: "100%",
+                  textAlign: "left",
+                  borderTop: expanded ? "none" : "1px solid var(--aurora-border)",
+                  fontSize: 11.5,
                   color: "var(--aurora-accent)",
                   background: "transparent",
-                  border: 0,
+                  borderLeft: 0,
+                  borderRight: 0,
+                  borderBottom: 0,
                   cursor: "pointer",
-                  padding: 0,
                 }}
               >
                 {expanded ? t.conversation.collapse : t.conversation.expandAll}
@@ -314,11 +320,10 @@ export const ChatBubble = memo(function ChatBubble({
       );
     }
 
-    const isLong = msg.content.length > 500;
-    const displayContent = isLong && !expanded ? msg.content.slice(0, 500) + "..." : msg.content;
+    const isLong = msg.content.length > 500 || msg.content.split("\n").length > 10;
     return (
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
-        <div style={{ maxWidth: "78%", minWidth: 0 }}>
+        <div className="max-w-[92%] sm:max-w-[78%] min-w-0">
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 5, alignItems: "center", padding: "0 4px" }}>
             {msg.timestamp && (
               <span style={{ fontSize: 10.5, color: "var(--aurora-fg4)" }}>
@@ -336,23 +341,41 @@ export const ChatBubble = memo(function ChatBubble({
               fontSize: 13.5,
               lineHeight: 1.55,
               letterSpacing: "-0.005em",
-              whiteSpace: "pre-wrap",
               wordBreak: "break-word",
               overflowWrap: "anywhere",
               boxShadow: "0 6px 18px -6px color-mix(in srgb, var(--aurora-accent) 50%, transparent)",
+              ...({
+                "--aurora-fg1": "#FFFFFF",
+                "--aurora-fg2": "rgba(255,255,255,0.92)",
+                "--aurora-fg3": "rgba(255,255,255,0.8)",
+                "--aurora-fg4": "rgba(255,255,255,0.72)",
+                "--aurora-accent": "#FFFFFF",
+                "--aurora-chip": "rgba(255,255,255,0.16)",
+                "--aurora-border": "rgba(255,255,255,0.26)",
+                "--aurora-border-strong": "rgba(255,255,255,0.36)",
+              } as React.CSSProperties),
             }}
           >
-            {displayContent}
+            <div className={isLong && !expanded ? "max-h-[260px] overflow-hidden" : ""}>
+              <MarkdownViewer content={msg.content} compactText />
+            </div>
             {isLong && (
               <button
+                type="button"
                 onClick={() => setExpanded(!expanded)}
                 style={{
                   display: "block",
-                  marginTop: 6,
-                  fontSize: 11,
-                  color: "rgba(255,255,255,0.85)",
+                  marginTop: 8,
+                  paddingTop: 6,
+                  width: "100%",
+                  textAlign: "left",
+                  borderTop: expanded ? "none" : "1px solid rgba(255,255,255,0.25)",
+                  fontSize: 11.5,
+                  color: "rgba(255,255,255,0.9)",
                   background: "transparent",
-                  border: 0,
+                  borderLeft: 0,
+                  borderRight: 0,
+                  borderBottom: 0,
                   cursor: "pointer",
                 }}
               >
@@ -365,11 +388,10 @@ export const ChatBubble = memo(function ChatBubble({
     );
   }
 
-  // Assistant — left aligned, glass white
+  // Assistant — left aligned, clean solid surface
   if (role === "assistant") {
     const cleanAssistant = stripHallucinatedSystemMessages(msg.content);
-    const isLong = cleanAssistant.length > 500;
-    const displayContent = isLong && !expanded ? cleanAssistant.slice(0, 500) + "..." : cleanAssistant;
+    const isLong = cleanAssistant.length > 600 || cleanAssistant.split("\n").length > 14;
     const hasSeparateThinking = Boolean(thinking && thinking !== cleanAssistant.trim());
     let durText: string | null = null;
     if (prevUserTimestamp && msg.timestamp) {
@@ -388,9 +410,9 @@ export const ChatBubble = memo(function ChatBubble({
 
     return (
       <div style={{ display: "flex", justifyContent: "flex-start" }}>
-        <div style={{ maxWidth: "78%", minWidth: 0 }}>
+        <div className="max-w-[92%] sm:max-w-[78%] min-w-0">
           <div style={{ display: "flex", gap: 8, marginBottom: 5, alignItems: "center", padding: "0 4px" }}>
-            <span style={{ fontSize: 10.5, fontWeight: 600, color: "#10B981" }}>Assistant</span>
+            <span style={{ fontSize: 10.5, fontWeight: 600, color: "var(--aurora-success)" }}>Assistant</span>
             {msg.timestamp && (
               <span style={{ fontSize: 10.5, color: "var(--aurora-fg4)", fontVariantNumeric: "tabular-nums" }}>
                 {new Date(msg.timestamp).toLocaleString(locale)}
@@ -421,25 +443,36 @@ export const ChatBubble = memo(function ChatBubble({
               lineHeight: 1.55,
               letterSpacing: "-0.005em",
               border: "1px solid var(--aurora-border)",
-              boxShadow: "0 1px 0 rgba(255,255,255,0.5) inset",
+              boxShadow: "var(--aurora-bubble-bevel)",
             }}
           >
-            <div className="prose prose-sm max-w-none">
-              <MarkdownViewer content={displayContent} />
+            <div className={isLong && !expanded ? "max-h-[320px] overflow-hidden" : ""}>
+              <MarkdownViewer content={cleanAssistant} />
             </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 8 }}>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 12,
+                marginTop: 8,
+                paddingTop: isLong && !expanded ? 8 : 0,
+                borderTop: isLong && !expanded ? "1px solid var(--aurora-border)" : "none",
+              }}
+            >
               {isLong && (
                 <button
+                  type="button"
                   onClick={() => setExpanded(!expanded)}
-                  style={{ fontSize: 11, color: "var(--aurora-accent)", background: "transparent", border: 0, cursor: "pointer", textDecoration: "underline" }}
+                  style={{ fontSize: 11.5, color: "var(--aurora-accent)", background: "transparent", border: 0, cursor: "pointer", textDecoration: "underline" }}
                 >
                   {expanded ? t.conversation.collapse : t.conversation.expandAll}
                 </button>
               )}
               {hasSeparateThinking && (
                 <button
+                  type="button"
                   onClick={() => setShowThinking((v) => !v)}
-                  style={{ fontSize: 11, color: "#D97706", background: "transparent", border: 0, cursor: "pointer", textDecoration: "underline" }}
+                  style={{ fontSize: 11.5, color: "var(--aurora-warn)", background: "transparent", border: 0, cursor: "pointer", textDecoration: "underline" }}
                 >
                   {showThinking ? t.conversation.hideThinking : t.conversation.showThinking}
                 </button>
@@ -450,16 +483,21 @@ export const ChatBubble = memo(function ChatBubble({
                 style={{
                   marginTop: 12,
                   borderRadius: 12,
-                  border: "1px solid var(--aurora-border)",
-                  background: "rgba(251,191,36,0.08)",
+                  border: "1px solid color-mix(in srgb, var(--aurora-warn) 28%, var(--aurora-border))",
+                  background: "var(--aurora-warn-soft)",
                   padding: "10px 12px",
+                  color: "var(--aurora-warn)",
+                  ...({
+                    "--aurora-fg1": "var(--aurora-warn)",
+                    "--aurora-fg2": "var(--aurora-warn)",
+                  } as React.CSSProperties),
                 }}
               >
-                <div style={{ marginBottom: 6, fontSize: 10.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", color: "#D97706" }}>
+                <div style={{ marginBottom: 6, fontSize: 10.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--aurora-warn)" }}>
                   {t.conversation.thinking}
                 </div>
-                <div className="prose prose-sm max-w-none" style={{ color: "#78350F" }}>
-                  <MarkdownViewer content={thinking} />
+                <div className="max-w-none">
+                  <MarkdownViewer content={thinking} compactText />
                 </div>
               </div>
             )}
@@ -639,13 +677,13 @@ export const ChatBubble = memo(function ChatBubble({
     <div style={{ display: "flex", justifyContent: "center" }}>
       <div
         style={{
-          background: "rgba(251,191,36,0.08)",
+          background: "var(--aurora-warn-soft)",
           border: "1px solid var(--aurora-border)",
           borderRadius: 12,
           padding: "6px 12px",
           fontSize: 12,
-          color: "#A16207",
-          maxWidth: "80%",
+          color: "var(--aurora-warn)",
+          maxWidth: "85%",
         }}
       >
         <span style={{ fontWeight: 600 }}>System: </span>

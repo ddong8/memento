@@ -86,7 +86,7 @@ export function GlassSurface({
   const baseSurface = surfaceColor || (dark ? "#15131F" : "#FFFFFF");
   const borderColor = borderProp || (dark ? "rgba(255, 255, 255, 0.14)" : "rgba(24, 18, 42, 0.145)");
   const specularTop = dark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.85)";
-  const veilAlpha = dense ? 0.98 : 0.96;
+  const veilAlpha = dense ? 0.88 : dark ? 0.76 : 0.78;
   const surfaceVeil = withAlpha(baseSurface, veilAlpha);
 
   if (mode === "solid") {
@@ -117,7 +117,7 @@ export function GlassSurface({
         glassEffectStyle="clear"
         colorScheme={dark ? "dark" : "light"}
         isInteractive={variant === "tabbar"}
-        tintColor={withAlpha(baseSurface, 0.92)}
+        tintColor={withAlpha(baseSurface, dense ? 0.42 : dark ? 0.30 : 0.36)}
         style={[styles.base, { borderColor }, style]}
       >
         <View
@@ -185,9 +185,6 @@ export function GlassSurface({
 }
 
 const styles = StyleSheet.create({
-  liquidBase: {
-    overflow: "hidden",
-  },
   base: {
     overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth,

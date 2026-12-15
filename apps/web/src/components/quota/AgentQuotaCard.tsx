@@ -98,7 +98,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
       border: isCurrentActive
         ? "1.5px solid var(--aurora-accent)"
         : "1px solid var(--aurora-border)",
-      background: "var(--aurora-card)",
+      background: "var(--aurora-surface-solid)",
       boxShadow: isCurrentActive
         ? "0 0 0 1px color-mix(in srgb, var(--aurora-accent) 22%, transparent), 0 4px 16px -2px color-mix(in srgb, var(--aurora-accent) 16%, transparent)"
         : undefined,
@@ -119,7 +119,6 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
           color: "var(--aurora-accent)",
           border: "1px solid var(--aurora-accent-border)",
         }}
-        title="当前会话使用的智能体"
       >
         <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-accent)] animate-pulse shrink-0" />
         当前使用
@@ -602,7 +601,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
                 padding: "16px",
                 borderRadius: 14,
                 border: "1px solid var(--aurora-border)",
-                background: "var(--aurora-card)",
+                background: "var(--aurora-surface-solid)",
                 display: "flex",
                 flexDirection: "column",
                 gap: 12,

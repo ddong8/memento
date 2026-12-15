@@ -9,7 +9,7 @@ import type { ToolCallItem } from "@/components/ExecutionCard";
 
 export const FALLBACK_AGENT_MODELS: Record<string, Array<{ id: string; name: string; desc?: string }>> = {
   codex: [
-    { id: "", name: "⚡ 默认模型 (跟随客户端/CLI配置)", desc: "使用本地 Codex 客户端配置的默认模型" },
+    { id: "", name: "默认模型（跟随客户端/CLI 配置）", desc: "使用本地 Codex 客户端配置的默认模型" },
     { id: "gpt-reserve", name: "GPT-Reserve (极速主力)", desc: "高性价比快速编码与日常任务" },
     { id: "gpt-6-astra", name: "GPT-6-Astra (前沿旗舰)", desc: "最新前沿多步推理模型，复杂编码首选" },
     { id: "gpt-5.6-sol", name: "GPT-5.6-Sol (日常主力)", desc: "可靠的主力 Agent 编码模型" },
@@ -20,7 +20,7 @@ export const FALLBACK_AGENT_MODELS: Record<string, Array<{ id: string; name: str
     { id: "o4-mini", name: "o4-mini", desc: "极速响应" },
   ],
   claude: [
-    { id: "", name: "⚡ 默认模型 (跟随客户端/CLI配置)", desc: "使用本地 Claude 客户端配置的默认模型" },
+    { id: "", name: "默认模型（跟随客户端/CLI 配置）", desc: "使用本地 Claude 客户端配置的默认模型" },
     { id: "opus", name: "opus (官方动态最新 Opus 别名)", desc: "官方推荐别名，极高智能与超长上下文 (当前自动映射 Claude Opus 5.5)" },
     { id: "sonnet", name: "sonnet (官方动态最新 Sonnet 别名)", desc: "官方推荐别名，自动指向最新主力 (当前自动映射 Claude Sonnet 5.5)" },
     { id: "fable", name: "fable (官方动态最新 Fable 别名)", desc: "官方推荐别名，最强智能体与高阶科学推理 (当前为 Claude Fable 5.1)" },
@@ -45,7 +45,7 @@ export const FALLBACK_AGENT_MODELS: Record<string, Array<{ id: string; name: str
     { id: "claude-3-5-haiku-20241022", name: "claude-3-5-haiku-20241022 (Claude 3.5 Haiku)", desc: "极速轻量日常模型" },
   ],
   antigravity: [
-    { id: "", name: "⚡ 默认模型 (跟随客户端配置: Gemini 4 Argon)", desc: "使用当前 Antigravity 客户端配置的默认模型" },
+    { id: "", name: "默认模型（自动选择）", desc: "使用当前 Antigravity 客户端配置的默认模型" },
     { id: "gemini-4-argon-medium", name: "Gemini 4 Argon (Medium) · New", desc: "最新 Gemini 4 Argon 主力模型 (Antigravity 默认推荐)" },
     { id: "gemini-4-argon-high", name: "Gemini 4 Argon (High) · New", desc: "Gemini 4 Argon 高思考量深度推理模型" },
     { id: "gemini-4-argon-low", name: "Gemini 4 Argon (Low) · New", desc: "Gemini 4 Argon 轻量极速响应模型" },
@@ -65,7 +65,7 @@ export const FALLBACK_AGENT_MODELS: Record<string, Array<{ id: string; name: str
   ],
   // Only until the device reports its own list (read from WorkBuddy's cached product config); WorkBuddy 5.8.3, 2026-10
   workbuddy: [
-    { id: "", name: "⚡ 默认模型 (跟随 WorkBuddy 配置)", desc: "使用当前 WorkBuddy 客户端配置的默认模型" },
+    { id: "", name: "默认模型（跟随 WorkBuddy 配置）", desc: "使用当前 WorkBuddy 客户端配置的默认模型" },
     { id: "fast-model", name: "快速", desc: "优先响应速度，适合简单任务与快速问答" },
     { id: "balanced-model", name: "均衡", desc: "兼顾速度与质量，适合大多数日常工作" },
     { id: "deep-model", name: "极致", desc: "优先深度与准确性，适合复杂分析和高要求任务" },

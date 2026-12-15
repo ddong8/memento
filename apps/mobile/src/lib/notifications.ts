@@ -25,6 +25,14 @@ Notifications.setNotificationHandler({
 // Sliding-window deduplication across remote APNs, Expo pushes, feed polling, and bridge (60 seconds)
 export const { isRecentlyNotified, markAsNotified } = createNotifyDedupe();
 
+// Only prompt once per app session when OS notification permission is denied so users are never spammed by repeated Alerts.
+let hasPromptedForNotificationPermission = false;
+
+/** @internal Exposed for unit tests to reset per-session notification permission prompt state. */
+export function resetNotificationPermissionPromptForTest(): void {
+  hasPromptedForNotificationPermission = false;
+}
+
 // Automatically record any incoming remote (APNs / Expo) notification
 // so that local foreground polling or webview bridge will NEVER double-notify the same content.
 if (Platform.OS !== "web") {
@@ -74,16 +82,20 @@ export async function triggerLocalNotification(
       finalStatus = status;
     }
     if (finalStatus !== "granted") {
-      Alert.alert(
-        "未开启通知权限",
-        "Memento 需要系统通知权限才能在手机顶部弹出提醒横幅。请前往系统设置开启「允许通知」。",
-        [
-          { text: "去设置", onPress: () => void Linking.openSettings() },
-          { text: "取消", style: "cancel" },
-        ],
-      );
+      if (!hasPromptedForNotificationPermission) {
+        hasPromptedForNotificationPermission = true;
+        Alert.alert(
+          "未开启通知权限",
+          "Memento 需要系统通知权限才能在手机顶部弹出提醒横幅。请前往系统设置开启「允许通知」。",
+          [
+            { text: "去设置", onPress: () => void Linking.openSettings() },
+            { text: "知道了", style: "cancel" },
+          ],
+        );
+      }
       return;
     }
+    hasPromptedForNotificationPermission = false;
 
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync("default", {

@@ -8,6 +8,7 @@ import { getApiBase, authFetch } from "@/lib/api-client";
 import { ToolGlyph, PlatformGlyph } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
 import { TokenDisplay } from "@/components/TokenDisplay";
+import { confirmDialog } from "@/components/ui/ConfirmDialog";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Shared types
@@ -146,7 +147,12 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
   };
 
   const resetToken = async (u: AdminUser) => {
-    if (!confirm(fmt(t.admin.userResetTokenConfirm, { email: u.email }))) return;
+    const ok = await confirmDialog({
+      title: t.admin.userResetToken,
+      message: fmt(t.admin.userResetTokenConfirm, { email: u.email }),
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}/rotate-collector-token`, { method: "POST", headers });
       if (!res.ok) throw new Error(await res.text());
@@ -159,7 +165,12 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
   };
 
   const del = async (u: AdminUser) => {
-    if (!confirm(fmt(t.admin.userDeleteConfirm, { email: u.email }))) return;
+    const ok = await confirmDialog({
+      title: t.admin.userDelete,
+      message: fmt(t.admin.userDeleteConfirm, { email: u.email }),
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}`, { method: "DELETE", headers });
       if (!res.ok) throw new Error(await res.text());
@@ -171,7 +182,12 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
   };
 
   const transferOwner = async (u: AdminUser) => {
-    if (!confirm(fmt(t.admin.userTransferOwnerConfirm, { email: u.email }))) return;
+    const ok = await confirmDialog({
+      title: t.admin.userTransferOwner,
+      message: fmt(t.admin.userTransferOwnerConfirm, { email: u.email }),
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}/transfer-ownership`, { method: "POST", headers });
       if (!res.ok) throw new Error(await res.text());
@@ -196,7 +212,7 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <div style={{
                 width: 32, height: 32, borderRadius: 9999,
-                background: "var(--aurora-primary-grad)",
+                background: "var(--aurora-accent)",
                 display: "flex", alignItems: "center", justifyContent: "center",
                 color: "#fff", fontSize: 12, fontWeight: 700,
               }}>
@@ -303,7 +319,12 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
 
   const del = async (d: DeviceInfo) => {
-    if (!confirm(fmt(t.admin.deleteConfirm, { name: d.name }))) return;
+    const ok = await confirmDialog({
+      title: t.admin.deleteDevice,
+      message: fmt(t.admin.deleteConfirm, { name: d.name }),
+      tone: "danger",
+    });
+    if (!ok) return;
     setBusy(d.id);
     try {
       const res = await authFetch(`${getApiBase()}/api/devices/${d.id}`, { method: "DELETE", headers });
@@ -317,7 +338,12 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   };
 
   const resync = async (d: DeviceInfo) => {
-    if (!confirm(t.admin.resyncConfirm)) return;
+    const ok = await confirmDialog({
+      title: t.admin.resync,
+      message: t.admin.resyncConfirm,
+      tone: "danger",
+    });
+    if (!ok) return;
     setBusy(d.id);
     try {
       await authFetch(`${getApiBase()}/api/devices/${d.id}/purge`, { method: "DELETE", headers });
@@ -415,7 +441,12 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   };
 
   const revoke = async (id: string) => {
-    if (!confirm(t.admin.inviteRevokeConfirm)) return;
+    const ok = await confirmDialog({
+      title: t.admin.inviteRevoke,
+      message: t.admin.inviteRevokeConfirm,
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       const res = await authFetch(`${getApiBase()}/api/admin/invites/${id}`, { method: "DELETE", headers });
       if (!res.ok) throw new Error(await res.text());
@@ -536,7 +567,12 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
   };
 
   const revoke = async (id: string) => {
-    if (!confirm(t.admin.permsRevokeConfirm)) return;
+    const ok = await confirmDialog({
+      title: t.admin.permsRevoke,
+      message: t.admin.permsRevokeConfirm,
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       const res = await authFetch(`${getApiBase()}/api/admin/permissions/${id}`, { method: "DELETE", headers });
       if (!res.ok) throw new Error(await res.text());
@@ -721,7 +757,12 @@ function SyncStatusTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   }, [headers]);
 
   const handleVacuum = async () => {
-    if (!confirm(t.admin.memoryVacuumConfirm)) return;
+    const ok = await confirmDialog({
+      title: t.admin.memoryVacuum,
+      message: t.admin.memoryVacuumConfirm,
+      tone: "danger",
+    });
+    if (!ok) return;
     setVacuuming(true);
     try {
       const r = await authFetch(`${getApiBase()}/api/memory/vacuum`, { method: "POST", headers });

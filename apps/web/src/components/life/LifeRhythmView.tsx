@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type DailyLifeRhythm } from "@/lib/api-client";
-import { Glass, Btn, SectionLabel } from "@/components/aurora/primitives";
+import { Glass, Btn, SectionLabel, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+import { alertDialog, confirmDialog } from "@/components/ui/ConfirmDialog";
 
 export function LifeRhythmView() {
   const [rhythms, setRhythms] = useState<DailyLifeRhythm[]>([]);
@@ -58,7 +59,7 @@ export function LifeRhythmView() {
       await api.getLifeAdvice(dateStr);
       await loadData();
     } catch {
-      alert("AI 决策建议生成失败，请确认后端 AI 服务配置");
+      await alertDialog({ title: "生成建议失败", message: "AI 决策建议生成失败，请确认后端 AI 服务配置。", tone: "danger" });
     } finally {
       setGeneratingAdvice(false);
     }
@@ -72,14 +73,20 @@ export function LifeRhythmView() {
       setFeedback({ text: "已载入示例作息与时间分配数据！" });
       setTimeout(() => setFeedback(null), 3000);
     } catch {
-      alert("生成示例数据失败");
+      await alertDialog({ title: "生成失败", message: "生成示例数据失败，请稍后重试。", tone: "danger" });
     } finally {
       setPopulating(false);
     }
   };
 
   const handleClearData = async () => {
-    if (!confirm("确定要清空当前的作息与 App 耗时数据吗？清空后将从真实设备全新采集。")) return;
+    const ok = await confirmDialog({
+      title: "清空作息数据",
+      message: "确定要清空当前的作息与 App 耗时数据吗？清空后将从真实设备全新采集。",
+      tone: "danger",
+      confirmLabel: "确认清空",
+    });
+    if (!ok) return;
     try {
       setClearing(true);
       await api.clearLifeRhythms();
@@ -87,7 +94,7 @@ export function LifeRhythmView() {
       setFeedback({ text: "已清空作息数据，等待设备真实数据同步..." });
       setTimeout(() => setFeedback(null), 3000);
     } catch {
-      alert("清空数据失败");
+      await alertDialog({ title: "清空失败", message: "清空数据失败，请稍后重试。", tone: "danger" });
     } finally {
       setClearing(false);
     }
@@ -127,8 +134,29 @@ export function LifeRhythmView() {
 
   if (loading) {
     return (
-      <div className="py-12 text-center text-sm text-[var(--aurora-fg4)]">
-        加载作息与时间分配数据...
+      <div className="space-y-6">
+        <Glass className="p-6 space-y-3">
+          <div className="flex items-center gap-3.5">
+            <Skeleton width={44} height={44} radius={14} />
+            <div className="flex-1 space-y-2">
+              <Skeleton width="40%" height={18} />
+              <Skeleton width="76%" height={12} />
+            </div>
+          </div>
+        </Glass>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} width="100%" height={72} radius={16} />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7">
+            <Skeleton width="100%" height={240} radius={18} />
+          </div>
+          <div className="lg:col-span-5">
+            <Skeleton width="100%" height={240} radius={18} />
+          </div>
+        </div>
       </div>
     );
   }
@@ -146,12 +174,12 @@ export function LifeRhythmView() {
                 width: 44,
                 height: 44,
                 borderRadius: 14,
-                background: "var(--aurora-primary-grad)",
+                background: "var(--aurora-accent-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                color: "#fff",
-                boxShadow: "0 4px 16px -2px color-mix(in srgb, var(--aurora-accent) 36%, transparent)",
+                color: "var(--aurora-accent)",
                 flexShrink: 0,
               }}
             >
@@ -282,28 +310,28 @@ export function LifeRhythmView() {
           <div className="lg:col-span-7 space-y-6">
             {/* Sleep Rhythm Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3.5 rounded-2xl bg-[var(--aurora-card)] border border-[var(--aurora-border)]">
+              <div className="p-3.5 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
                 <div className="text-[11px] text-[var(--aurora-fg4)] mb-1">起床时间</div>
                 <div className="text-base font-bold text-[var(--aurora-fg1)] font-mono">
                   {currentDay.wakeup_time || "未记录"}
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-[var(--aurora-card)] border border-[var(--aurora-border)]">
+              <div className="p-3.5 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
                 <div className="text-[11px] text-[var(--aurora-fg4)] mb-1">入睡时间</div>
                 <div className="text-base font-bold text-[var(--aurora-fg1)] font-mono">
                   {currentDay.bedtime || "未记录"}
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-[var(--aurora-card)] border border-[var(--aurora-border)]">
+              <div className="p-3.5 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
                 <div className="text-[11px] text-[var(--aurora-fg4)] mb-1">睡眠时长</div>
-                <div className="text-base font-bold text-indigo-400 font-mono">
+                <div className="text-base font-bold text-indigo-500 dark:text-indigo-400 font-mono">
                   {currentDay.sleep_hours ? `${currentDay.sleep_hours} 小时` : "未知"}
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-[var(--aurora-card)] border border-[var(--aurora-border)]">
+              <div className="p-3.5 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
                 <div className="text-[11px] text-[var(--aurora-fg4)] mb-1">总屏幕时长</div>
                 <div className="text-base font-bold text-[var(--aurora-accent)] font-mono">
                   {Math.floor(currentDay.total_screen_minutes / 60)}h {currentDay.total_screen_minutes % 60}m
@@ -333,7 +361,7 @@ export function LifeRhythmView() {
                   <div
                     style={{
                       width: `${(currentDay.productive_minutes / currentDay.total_screen_minutes) * 100}%`,
-                      background: "var(--aurora-primary-grad)",
+                      background: "var(--aurora-accent)",
                     }}
                     title="工作专注时长"
                   />

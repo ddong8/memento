@@ -7,7 +7,7 @@ import "katex/dist/katex.min.css";
 import { Children, cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { MermaidBlock } from "./MermaidBlock";
-import { Icon } from "@/components/aurora/Icon";
+import { Icon, type IconName } from "@/components/aurora/Icon";
 import { ImagePreview } from "./ImagePreview";
 import {
   detectMediaType,
@@ -90,6 +90,8 @@ interface MarkdownViewerProps {
   className?: string;
   compactMedia?: boolean;
   compactText?: boolean;
+  /** Inherit font-size from parent container instead of forcing 14px/13px. */
+  inheritFontSize?: boolean;
   isStreaming?: boolean;
   /** The folder of the file this Markdown is from: its relative links and pictures are resolved against it. */
   baseDir?: string | null;
@@ -184,7 +186,7 @@ function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
             <span className="font-semibold">{lang ? lang.toUpperCase() : "CODE"}</span>
           )}
           {lineCount > 1 && (
-            <span className="text-[10px] px-1.5 py-0.2 rounded bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg4)]">
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg4)]">
               {lineCount} lines
             </span>
           )}
@@ -194,8 +196,8 @@ function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
             <button
               type="button"
               onClick={handleCopyApply}
+              aria-label="复制 git apply 命令"
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/20 transition-colors cursor-pointer"
-              title="复制 git apply 命令，可直接在终端粘贴执行应用改动"
             >
               <Icon name={copiedApply ? "check" : "zap"} size={11} />
               <span>{copiedApply ? "已复制命令" : "复制 git apply"}</span>
@@ -204,18 +206,20 @@ function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
           <button
             type="button"
             onClick={() => setIsWrap((w) => !w)}
+            aria-label={isWrap ? "切换为单行横向滚动" : "切换为自动换行"}
             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] hover:bg-[var(--aurora-surface-mute)] transition-colors cursor-pointer"
-            title={isWrap ? "切换为横向滚动" : "自动换行"}
           >
-            {isWrap ? "↩ 换行" : "↔ 单行"}
+            <Icon name={isWrap ? "layers" : "arrow_right"} size={11} />
+            <span>{isWrap ? "换行" : "单行"}</span>
           </button>
           <button
             type="button"
             onClick={handleCopy}
+            aria-label="复制代码"
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-mute)] transition-colors cursor-pointer"
-            title="复制代码"
           >
-            {copied ? "✓ 已复制" : "复制"}
+            <Icon name={copied ? "check" : "copy"} size={11} />
+            <span>{copied ? "已复制" : "复制"}</span>
           </button>
         </div>
       </div>
@@ -233,33 +237,59 @@ function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
 }
 
 function StatusStepItem({ icon, text }: { icon: string; text: string }) {
-  let badgeStyle = "border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg2)]";
-  let iconStyle = "text-[var(--aurora-fg3)]";
+  let iconName: IconName = "info";
+  let fgColor = "var(--aurora-fg2)";
+  let bgColor = "var(--aurora-chip)";
+  let borderColor = "var(--aurora-border)";
+  let iconColor = "var(--aurora-fg3)";
+  let pulse = false;
 
   if (icon === "⚡") {
-    badgeStyle = "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300";
-    iconStyle = "text-amber-500 dark:text-amber-400";
+    iconName = "zap";
+    fgColor = "var(--aurora-warn)";
+    bgColor = "var(--aurora-warn-soft)";
+    borderColor = "color-mix(in srgb, var(--aurora-warn) 30%, transparent)";
+    iconColor = "var(--aurora-warn)";
   } else if (icon === "⏳") {
-    badgeStyle = "border-cyan-500/30 bg-cyan-500/10 text-cyan-900 dark:text-cyan-300";
-    iconStyle = "text-cyan-500 dark:text-cyan-400 animate-pulse";
+    iconName = "clock";
+    fgColor = "var(--aurora-info)";
+    bgColor = "var(--aurora-info-soft)";
+    borderColor = "color-mix(in srgb, var(--aurora-info) 30%, transparent)";
+    iconColor = "var(--aurora-info)";
+    pulse = true;
   } else if (icon === "✅") {
-    badgeStyle = "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300";
-    iconStyle = "text-emerald-500 dark:text-emerald-400";
+    iconName = "check";
+    fgColor = "var(--aurora-success)";
+    bgColor = "var(--aurora-success-soft)";
+    borderColor = "color-mix(in srgb, var(--aurora-success) 30%, transparent)";
+    iconColor = "var(--aurora-success)";
   } else if (icon.startsWith("⏹") || icon === "🈳") {
-    badgeStyle = "border-slate-500/30 bg-slate-500/10 text-slate-700 dark:text-slate-300";
-    iconStyle = "text-slate-400";
+    iconName = "stop";
+    fgColor = "var(--aurora-fg2)";
+    bgColor = "var(--aurora-chip)";
+    borderColor = "var(--aurora-border-strong)";
+    iconColor = "var(--aurora-fg3)";
   } else if (icon === "❌") {
-    badgeStyle = "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300";
-    iconStyle = "text-rose-500 dark:text-rose-400";
+    iconName = "alert";
+    fgColor = "var(--aurora-danger)";
+    bgColor = "var(--aurora-danger-soft)";
+    borderColor = "color-mix(in srgb, var(--aurora-danger) 30%, transparent)";
+    iconColor = "var(--aurora-danger)";
   }
 
   return (
     <div className="not-prose my-1.5 flex items-center">
       <div
-        className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-md border text-xs font-mono max-w-full ${badgeStyle} shadow-xs select-none`}
-        title={text}
+        className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md border text-xs font-mono max-w-full shadow-xs select-none"
+        style={{
+          color: fgColor,
+          background: bgColor,
+          borderColor,
+        }}
       >
-        <span className={`shrink-0 text-[13px] ${iconStyle} leading-none`}>{icon}</span>
+        <span className={`shrink-0 inline-flex items-center ${pulse ? "animate-pulse" : ""}`} style={{ color: iconColor }}>
+          <Icon name={iconName} size={13} />
+        </span>
         <span className="truncate max-w-[620px] font-medium leading-relaxed">{text}</span>
       </div>
     </div>
@@ -429,7 +459,7 @@ function VideoInspectorCard({
   return (
     <div className="not-prose my-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-xs text-[var(--aurora-fg1)] transition-colors hover:border-[var(--aurora-accent)]">
       <Icon name="film" size={14} className="text-[var(--aurora-accent)] shrink-0" />
-      <span className="font-medium truncate max-w-[240px]" title={label}>{label}</span>
+      <span className="font-medium truncate max-w-[240px]">{label}</span>
       {isCurrentlyInspected && (
         <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium">
           {activeBadgeText}
@@ -581,6 +611,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
   className = "",
   compactMedia = false,
   compactText = false,
+  inheritFontSize = false,
   isStreaming = false,
   baseDir = null,
 }: MarkdownViewerProps) {
@@ -662,6 +693,16 @@ const MarkdownViewer = memo(function MarkdownViewer({
   const components = useMemo<Components>(
     () => ({
           pre: PreBlock,
+          table: ({ node, children, className: tableClassName, ...props }) => (
+            <div
+              className="prose-table-wrap my-3 w-full max-w-full overflow-x-auto rounded-xl border"
+              style={{ borderColor: "var(--aurora-border)" }}
+            >
+              <table className={tableClassName} {...props}>
+                {children}
+              </table>
+            </div>
+          ),
           img: ({ src: rawSrc, alt }) => {
             const src = rawSrc ? resolveRelativeLink(String(rawSrc), baseDir) : null;
             if (!src) return null;
@@ -785,14 +826,14 @@ const MarkdownViewer = memo(function MarkdownViewer({
                     e.stopPropagation();
                     inspectorActions.openMediaByUrl(href, label);
                   }}
+                  aria-label={`在工作台查看${typeDesc}：${label}`}
                   className="not-prose my-2 inline-flex items-center gap-2.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-xs text-[var(--aurora-fg1)] transition-all hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] cursor-pointer select-none group/doc max-w-full text-left"
-                  title={`点击在工作台独立视窗中查看${typeDesc}`}
                 >
                   <Icon name={docIconName} size={15} className="text-[var(--aurora-accent)] shrink-0" />
-                  <span className="font-semibold truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/doc:text-[var(--aurora-accent)] transition-colors" title={label}>
+                  <span className="font-semibold truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/doc:text-[var(--aurora-accent)] transition-colors">
                     {label}
                   </span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/5 text-[var(--aurora-fg3)] uppercase shrink-0">
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] uppercase shrink-0">
                     {href.split(".").pop() || type}
                   </span>
                   <InspectorStatusBadge
@@ -809,8 +850,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
               return (
                 <div className="not-prose my-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 text-xs text-[var(--aurora-fg2)]">
                   <span className="font-bold text-indigo-400">CC</span>
-                  <span className="font-mono text-[11px] truncate max-w-[200px]" title={label}>{label}</span>
-                  <span className="text-[10px] px-1 py-0.2 rounded bg-indigo-500/15 text-indigo-400">同步伴随字幕</span>
+                  <span className="font-mono text-[11px] truncate max-w-[200px]">{label}</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded bg-indigo-500/15 text-indigo-400">同步伴随字幕</span>
                 </div>
               );
             }
@@ -841,11 +882,11 @@ const MarkdownViewer = memo(function MarkdownViewer({
                     e.stopPropagation();
                     inspectorActions.openMediaByUrl(href, label);
                   }}
+                  aria-label={`在工作台预览：${label}`}
                   className="not-prose my-2 inline-flex items-center gap-2.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-xs text-[var(--aurora-fg1)] transition-all hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] cursor-pointer select-none group/doc max-w-full text-left"
-                  title="点击在工作台独立视窗中打开预览"
                 >
                   <Icon name="file_text" size={14} className="text-amber-500 shrink-0" />
-                  <span className="font-semibold truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/doc:text-[var(--aurora-accent)] transition-colors" title={label}>
+                  <span className="font-semibold truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/doc:text-[var(--aurora-accent)] transition-colors">
                     {label}
                   </span>
                   <InspectorStatusBadge
@@ -974,7 +1015,9 @@ const MarkdownViewer = memo(function MarkdownViewer({
               return (
                 <div
                   role="note"
-                  className="not-prose w-full box-border my-3 rounded-xl px-3.5 py-2.5 text-[var(--aurora-fg2)] text-[13.5px] leading-relaxed"
+                  className={`not-prose w-full box-border my-3 rounded-xl px-3.5 py-2.5 text-[var(--aurora-fg2)] ${
+                    inheritFontSize ? "text-[1em]" : compactText ? "text-[13px]" : "text-[14px]"
+                  } leading-relaxed`}
                   style={{
                     background: cfg.bg,
                     border: `1px solid ${cfg.border}`,
@@ -1058,14 +1101,14 @@ const MarkdownViewer = memo(function MarkdownViewer({
                     e.stopPropagation();
                     inspectorActions.openMediaByUrl(rawText, label);
                   }}
+                  aria-label={`在工作台打开${typeDesc}：${label}`}
                   className="not-prose my-1.5 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] transition-all cursor-pointer select-none group/code max-w-full text-left"
-                  title={`点击在 Memento 应用内打开${typeDesc}视窗：${label}`}
                 >
                   <Icon name={codeIconName} size={14} className="text-[var(--aurora-accent)] shrink-0" />
-                  <span className="font-semibold text-xs truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/code:text-[var(--aurora-accent)] transition-colors" title={label}>
+                  <span className="font-semibold text-xs truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/code:text-[var(--aurora-accent)] transition-colors">
                     {label}
                   </span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/5 text-[var(--aurora-fg3)] uppercase shrink-0">
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] uppercase shrink-0">
                     {label.split(".").pop() || mediaType}
                   </span>
                   <InspectorStatusBadge
@@ -1128,7 +1171,9 @@ const MarkdownViewer = memo(function MarkdownViewer({
               }
             }
 
-            const paragraphClass = compactText
+            const paragraphClass = inheritFontSize
+              ? "text-[1em] leading-[1.7] my-1.5 first:mt-0 last:mb-0 text-[var(--aurora-fg1)]"
+              : compactText
               ? "text-[13px] leading-[1.5] my-1 first:mt-0 last:mb-0 text-[var(--aurora-fg1)]"
               : "text-[14px] leading-[1.625] my-1.5 first:mt-0 last:mb-0 text-[var(--aurora-fg1)]";
             if (paragraphHasBlockMedia(node as HastLike | undefined)) {
@@ -1145,17 +1190,44 @@ const MarkdownViewer = memo(function MarkdownViewer({
             );
           },
           ul: ({ node, children, ...props }) => (
-            <ul className={compactText ? "list-disc pl-4 my-1 space-y-0.5 text-[13px] leading-[1.5]" : "list-disc pl-5 my-1.5 space-y-1 text-[14px] leading-[1.625]"} {...props}>
+            <ul
+              className={
+                inheritFontSize
+                  ? "list-disc pl-5 my-1.5 space-y-1 text-[1em] leading-[1.7]"
+                  : compactText
+                  ? "list-disc pl-4 my-1 space-y-0.5 text-[13px] leading-[1.5]"
+                  : "list-disc pl-5 my-1.5 space-y-1 text-[14px] leading-[1.625]"
+              }
+              {...props}
+            >
               {children}
             </ul>
           ),
           ol: ({ node, children, ...props }) => (
-            <ol className={compactText ? "list-decimal pl-4 my-1 space-y-0.5 text-[13px] leading-[1.5]" : "list-decimal pl-5 my-1.5 space-y-1 text-[14px] leading-[1.625]"} {...props}>
+            <ol
+              className={
+                inheritFontSize
+                  ? "list-decimal pl-5 my-1.5 space-y-1 text-[1em] leading-[1.7]"
+                  : compactText
+                  ? "list-decimal pl-4 my-1 space-y-0.5 text-[13px] leading-[1.5]"
+                  : "list-decimal pl-5 my-1.5 space-y-1 text-[14px] leading-[1.625]"
+              }
+              {...props}
+            >
               {children}
             </ol>
           ),
           li: ({ node, children, ...props }) => (
-            <li className={compactText ? "text-[13px] leading-[1.5] break-words" : "text-[14px] leading-[1.625] break-words"} {...props}>
+            <li
+              className={
+                inheritFontSize
+                  ? "text-[1em] leading-[1.7] break-words"
+                  : compactText
+                  ? "text-[13px] leading-[1.5] break-words"
+                  : "text-[14px] leading-[1.625] break-words"
+              }
+              {...props}
+            >
               {children}
             </li>
           ),
@@ -1209,16 +1281,19 @@ const MarkdownViewer = memo(function MarkdownViewer({
             </summary>
           ),
           kbd: ({ node, children, className, ...props }) => (
-            <kbd className={`px-1.5 py-0.5 text-[11px] font-mono rounded bg-white/10 border border-white/10 text-[var(--aurora-fg2)] shadow-sm ${className || ""}`} {...props}>
+            <kbd className={`px-1.5 py-0.5 text-[11px] font-mono rounded bg-[var(--aurora-chip)] border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xs ${className || ""}`} {...props}>
               {children}
             </kbd>
           ),
     }),
-    [compactMedia, compactText, inspectorActions, baseDir, math]
+    [compactMedia, compactText, inheritFontSize, inspectorActions, baseDir, math]
   );
 
   return (
-    <div className={`${baseProse} max-w-full min-w-0 break-words overflow-wrap-anywhere overflow-hidden ${className}`}>
+    <div
+      className={`${baseProse} max-w-full min-w-0 break-words overflow-wrap-anywhere overflow-hidden ${className}`}
+      style={inheritFontSize ? { fontSize: "inherit" } : undefined}
+    >
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}

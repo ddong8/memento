@@ -241,6 +241,48 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
       }
       return next;
     });
+
+    // 3. Gentle idle WebGL release when away from 3D heavy routes:
+    // Preserves instant switching on quick back-and-forth navigation, but releases dormant
+    // WebGL contexts after an idle window (45s on mobile, 5m on desktop) or when mobile enters background.
+    if (WEBGL_HEAVY_ROUTES.has(currentKey)) return;
+    const hasDormantWebGL = updatedKeys.some((k) => k !== currentKey && WEBGL_HEAVY_ROUTES.has(k));
+    if (!hasDormantWebGL) return;
+
+    const evictDormantWebGL = () => {
+      if (activeKeyRef.current && WEBGL_HEAVY_ROUTES.has(activeKeyRef.current)) return;
+      const keep = lruOrderRef.current.filter(
+        (k) => k === activeKeyRef.current || !WEBGL_HEAVY_ROUTES.has(k),
+      );
+      if (keep.length === lruOrderRef.current.length) return;
+      lruOrderRef.current = keep;
+      for (const key of Object.keys(viewsCacheRef.current)) {
+        if (key !== activeKeyRef.current && WEBGL_HEAVY_ROUTES.has(key)) {
+          delete viewsCacheRef.current[key];
+          delete routerViewsRef.current[key];
+          delete keptViewsRef.current[key];
+          shownKeysRef.current.delete(key);
+          delete scrollMapRef.current[key];
+        }
+      }
+      setMountedKeys((prev) => {
+        const next = prev.filter((k) => k === activeKeyRef.current || !WEBGL_HEAVY_ROUTES.has(k));
+        return next.length === prev.length ? prev : next;
+      });
+    };
+
+    const idleMs = isMobile ? 45_000 : 300_000;
+    const timer = window.setTimeout(evictDormantWebGL, idleMs);
+    const onVisChange = () => {
+      if (isMobile && document.visibilityState === "hidden") {
+        evictDormantWebGL();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisChange);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisChange);
+    };
   }, [currentKey]);
 
   // Track window-level scroll position across route switches

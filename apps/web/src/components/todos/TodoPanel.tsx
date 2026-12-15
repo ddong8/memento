@@ -194,25 +194,31 @@ export default function TodoPanel() {
         </div>
         {!isClosed && (
           <div style={{ display: "flex", gap: 4, alignItems: "center", flexShrink: 0 }}>
-            <label title={d.setDue} style={{ position: "relative", cursor: "pointer", color: "var(--aurora-fg3)", display: "flex", padding: 4 }}>
+            <label
+              aria-label={d.setDue}
+              className="relative inline-flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg cursor-pointer transition-colors hover:bg-[var(--aurora-chip)]"
+              style={{ color: "var(--aurora-fg3)" }}
+            >
               <Icon name="calendar" size={14} />
               <input
                 type="date"
                 value={dueValue ?? ""}
                 disabled={busy !== null}
                 onChange={(e) => update(todo, { due: e.target.value })}
+                aria-label={d.setDue}
                 style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }}
               />
             </label>
             <button
               type="button"
-              title={d.drop}
+              aria-label={d.drop}
               disabled={busy !== null}
               onClick={() => {
                 triggerHapticFeedback(10);
                 update(todo, { status: "dropped" });
               }}
-              style={{ background: "none", border: 0, cursor: "pointer", color: "var(--aurora-fg3)", padding: 4, display: "flex" }}
+              className="inline-flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg cursor-pointer transition-colors hover:bg-[var(--aurora-chip)]"
+              style={{ background: "none", border: 0, color: "var(--aurora-fg3)" }}
             >
               <Icon name="close" size={14} />
             </button>

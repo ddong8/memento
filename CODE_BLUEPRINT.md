@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f1c7cc87` · Updated: `2026-12-15`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `82a1eca7` · Updated: `2026-12-15`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 417 个接口 · 39 个前端页面 · 43 个数据模型 · 97 个服务模块 · 314 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 417 个接口 · 39 个前端页面 · 43 个数据模型 · 97 个服务模块 · 315 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `85e553de` (2026-12-15): chore(release): 同步 web 与 mobile 版本号至 1.0.211
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-LINT-EVERYWHERE`, `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-AGY-GROUPS`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-ALL-TYPESCRIPT`, `R-CLIENT-HARDENING-20261209`
+- 最近改动 (Latest): `ab064c6c` (2026-12-15): fix(web): 禁止问答页单按 Esc 误停运行中任务并补齐上层弹窗与输入法拦截
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-STOP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ESC-NO-STOP`, `R-LINT-EVERYWHERE`, `R-AGY-APP-CSRF`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -700,7 +700,7 @@ flowchart TD
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 101 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 100 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 80 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 14 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 15 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 4 | `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts`, `tools-and-compat.test.ts` |
 | scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
@@ -709,8 +709,8 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (8 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
 - [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (5 commits)
@@ -740,12 +740,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `ab064c6c` (2026-12-15): fix(web): 禁止问答页单按 Esc 误停运行中任务并补齐上层弹窗与输入法拦截
 - `85e553de` (2026-12-15): chore(release): 同步 web 与 mobile 版本号至 1.0.211
 - `a14c7450` (2026-12-15): fix(daemon,desktop): 消除 Windows 后台 agy 自更新与 codex 孙进程黑窗闪烁（v1.0.211）
 - `ecab66ae` (2026-12-15): chore(studio): 升级 filmkit 线上镜像至 a4b1cc09f549（全链路工程化优化）
 - `fcc78197` (2026-12-15): fix(server): 交接续看时立即拾取已终态任务并防异常起始时间误触发上限
 - `2a80d3a8` (2026-12-15): fix(server): 长任务改按活动看门狗续期超时，消除 2 小时误断与 3 小时误杀
-- `eca095d3` (2026-12-14): chore(deploy): 更新 filmkit 镜像至 e49b67c1d387（集成并加固火山方舟 Seedance 2.0/2.5）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -768,9 +768,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `ab064c6c` fix(web): 禁止问答页单按 Esc 误停运行中任务并补齐上层弹窗与输入法拦截 → `F-ASK`, `F-STOP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ESC-NO-STOP`
 - `85e553de` chore(release): 同步 web 与 mobile 版本号至 1.0.211 → `R-LINT-EVERYWHERE`
 - `a14c7450` fix(daemon,desktop): 消除 Windows 后台 agy 自更新与 codex 孙进程黑窗闪烁（v1.0.211） → `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-AGY-GROUPS`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-ALL-TYPESCRIPT`, `R-CLIENT-HARDENING-20261209`, `R-WIN-NO-CONSOLE-FLASH`
-- `fcc78197` fix(server): 交接续看时立即拾取已终态任务并防异常起始时间误触发上限 → `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-LONG-AGENT-ACTIVITY-TIMEOUT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

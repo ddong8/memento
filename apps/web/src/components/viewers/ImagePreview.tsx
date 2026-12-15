@@ -59,9 +59,10 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
       className={
         isStage
           ? `relative group inline-flex items-center justify-center max-w-full overflow-hidden rounded-lg cursor-zoom-in ${className}`
-          : `relative group my-3 inline-block overflow-hidden rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 shadow-xs cursor-zoom-in transition-all hover:border-[var(--aurora-accent)] hover:shadow-md ${className}`
+          : `relative group my-3 inline-block max-w-full overflow-hidden rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 shadow-xs cursor-zoom-in transition-all hover:border-[var(--aurora-accent)] hover:shadow-md ${className}`
       }
-      title="点击放大查看图片"
+      role="button"
+      aria-label={`放大查看 ${displayTitle}`}
     >
       <img
         src={playUrl ?? undefined}
@@ -75,8 +76,8 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
         }}
         className={
           isStage
-            ? `block mx-auto max-w-full ${fullScreen ? "max-h-[calc(100dvh-56px)]" : "max-h-[65vh]"} w-auto h-auto object-contain transition-transform duration-300 group-hover:scale-[1.01]`
-            : "max-h-96 w-auto object-contain rounded-xl transition-transform duration-300 group-hover:scale-[1.01]"
+            ? `block mx-auto max-w-full ${fullScreen ? "max-h-[calc(100dvh-56px)]" : "max-h-[65dvh]"} w-auto h-auto object-contain transition-transform duration-300 group-hover:scale-[1.01]`
+            : "block max-w-full max-h-96 w-auto h-auto object-contain rounded-xl transition-transform duration-300 group-hover:scale-[1.01]"
         }
       />
       <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white pointer-events-none">

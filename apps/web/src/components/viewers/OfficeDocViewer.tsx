@@ -314,7 +314,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               triggerHapticFeedback();
             }}
             className="p-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
-            title="上一页"
+            aria-label="上一页"
           >
             <FiChevronLeft className="w-3.5 h-3.5" />
           </button>
@@ -329,7 +329,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               triggerHapticFeedback();
             }}
             className="p-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
-            title="下一页"
+            aria-label="下一页"
           >
             <FiChevronRight className="w-3.5 h-3.5" />
           </button>
@@ -372,7 +372,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               <FiMinimize2 className="w-4 h-4" />
               <span>退出全屏</span>
             </button>
-            <span className="text-xs font-semibold truncate max-w-[180px] sm:max-w-md" title={displayTitle}>
+            <span className="text-xs font-semibold truncate max-w-[180px] sm:max-w-md">
               {displayTitle}
             </span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white/70 uppercase shrink-0">
@@ -411,7 +411,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <button
               type="button"
               onClick={toggleDocLandscape}
-              title={isDocLandscape ? "切换回竖屏" : "横屏满屏放映"}
+              aria-label={isDocLandscape ? "切换回竖屏" : "横屏满屏放映"}
               className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-all cursor-pointer ${
                 isDocLandscape
                   ? "bg-[var(--aurora-accent)] text-white font-semibold shadow-xs"
@@ -529,7 +529,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           <div className="flex items-center gap-2">
             <Icon name="book" size={15} />
             <span className="font-semibold text-[var(--aurora-fg1)]">PDF 文档视窗</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-300">PREVIEW</span>
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">PREVIEW</span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -538,7 +538,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 setIsDocFullscreen(true);
                 triggerHapticFeedback();
               }}
-              title="全屏沉浸阅读"
+              aria-label="全屏沉浸阅读"
               className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer"
             >
               <FiMaximize2 className="w-3 h-3" />
@@ -551,7 +551,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 setDocLandscape(true);
                 triggerHapticFeedback();
               }}
-              title="横屏满屏阅读"
+              aria-label="横屏满屏阅读"
               className="px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
             >
               <FiRotateCw className="w-3 h-3" />
@@ -615,7 +615,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           <div className="flex items-center gap-2">
             <Icon name="grid" size={15} />
             <span className="font-semibold text-[var(--aurora-fg1)]">电子表格数据视窗</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
               {parsedTable.totalRows} 行数据
             </span>
           </div>
@@ -626,7 +626,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 setIsDocFullscreen(true);
                 triggerHapticFeedback();
               }}
-              title="全屏数据看板"
+              aria-label="全屏数据看板"
               className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer"
             >
               <FiMaximize2 className="w-3 h-3" />
@@ -639,7 +639,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 setDocLandscape(true);
                 triggerHapticFeedback();
               }}
-              title="横屏满屏查看"
+              aria-label="横屏满屏查看"
               className="px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
             >
               <FiRotateCw className="w-3 h-3" />
@@ -845,7 +845,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               </span>
               <span className="text-xs font-semibold text-[var(--aurora-fg1)] truncate">{formatMeta.name}</span>
             </div>
-            <h3 className="text-sm sm:text-base font-bold text-[var(--aurora-fg1)] mt-1.5 break-all" title={displayTitle}>
+            <h3 className="text-sm sm:text-base font-bold text-[var(--aurora-fg1)] mt-1.5 break-all">
               {displayTitle}
             </h3>
             <p className="text-[11px] text-[var(--aurora-fg3)] mt-1 truncate">
@@ -908,7 +908,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 setIsDocFullscreen(true);
                 triggerHapticFeedback();
               }}
-              title="全屏沉浸放映"
+              aria-label="全屏沉浸放映"
               className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold transition-all cursor-pointer"
             >
               <FiMaximize2 className="w-3.5 h-3.5" />
@@ -921,7 +921,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 setDocLandscape(true);
                 triggerHapticFeedback();
               }}
-              title="横屏满屏放映"
+              aria-label="横屏满屏放映"
               className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium transition-all cursor-pointer"
             >
               <FiRotateCw className="w-3.5 h-3.5" />

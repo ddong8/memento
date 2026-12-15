@@ -265,7 +265,7 @@ export function AgentQuotaPopover({
       border: isCurrentActive
         ? "1.5px solid var(--aurora-accent)"
         : "1px solid var(--aurora-border)",
-      background: "var(--aurora-card)",
+      background: "var(--aurora-surface-solid)",
       boxShadow: isCurrentActive
         ? "0 0 0 1px color-mix(in srgb, var(--aurora-accent) 22%, transparent), 0 4px 16px -2px color-mix(in srgb, var(--aurora-accent) 16%, transparent)"
         : undefined,
@@ -286,7 +286,6 @@ export function AgentQuotaPopover({
           color: "var(--aurora-accent)",
           border: "1px solid var(--aurora-accent-border)",
         }}
-        title="当前会话正在使用的智能体工具"
       >
         <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-accent)] animate-pulse shrink-0" />
         当前会话使用
@@ -332,20 +331,20 @@ export function AgentQuotaPopover({
           {renderActiveBadge("antigravity")}
           {agy?.available ? (
             deviceOffline ? (
-              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="设备当前离线，数据为离线前缓存">
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 <span>{agy?.plan_name || "Google AI Pro"}</span>
                 <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
               </span>
             ) : (
-              <span className="quota-badge-blue px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title={isStaleLive ? "数据已过期" : "本地服务在线"}>
+              <span className="quota-badge-blue px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
                 <span>{agy?.plan_name || "Google AI Pro"}</span>
                 <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 在线"}</span>
               </span>
             )
           ) : (
-            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500" title={agy?.error || "服务未启动"}>
+            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
               未启动
             </span>
@@ -429,7 +428,7 @@ export function AgentQuotaPopover({
               }}
             >
               <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--aurora-fg2)", marginBottom: 6 }}>{group.name}</div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {group.buckets.map((bucket) => {
                   const used = Math.max(0, Math.min(100, Math.round(100 - bucket.remaining_percent)));
                   return (
@@ -454,10 +453,8 @@ export function AgentQuotaPopover({
       {/* Antigravity Credits details (the app reports them; Google's CLI doesn't) */}
       {agy?.available && agy?.details && [agy.details.available_prompt_credits, agy.details.monthly_prompt_credits, agy.details.available_flow_credits, agy.details.monthly_flow_credits].some((v) => v != null) && (
         <div
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2"
           style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 8,
             padding: "8px 10px",
             borderRadius: 8,
             background: "var(--aurora-chip)",
@@ -591,20 +588,20 @@ export function AgentQuotaPopover({
           {renderActiveBadge("claude_code")}
           {claude?.available ? (
             deviceOffline ? (
-              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="设备当前离线，数据为离线前缓存">
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 <span>{claude?.plan_name || "Claude Pro"}</span>
                 <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
               </span>
             ) : (
-              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title={isStaleLive ? "数据已过期" : "已完成授权"}>
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
                 <span>{claude?.plan_name || "Claude Pro"}</span>
                 <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已授权"}</span>
               </span>
             )
           ) : (
-            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500" title={claude?.error || "未检测到凭证"}>
+            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
               未检测到
             </span>
@@ -666,10 +663,8 @@ export function AgentQuotaPopover({
 
                 {/* Dual Sliding Windows */}
                 <div
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2"
                   style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: 8,
                     padding: "10px 12px",
                     borderRadius: 10,
                     background: "var(--aurora-chip)",
@@ -881,20 +876,20 @@ export function AgentQuotaPopover({
           {renderActiveBadge("codex")}
           {codex?.available ? (
             deviceOffline ? (
-              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="设备当前离线，数据为离线前缓存">
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 <span>{codex?.plan_name || "ChatGPT Plus"}</span>
                 <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
               </span>
             ) : (
-              <span className="quota-badge-emerald px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title={isStaleLive ? "数据已过期" : "已完成授权"}>
+              <span className="quota-badge-emerald px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
                 <span>{codex?.plan_name || "ChatGPT Plus"}</span>
                 <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已授权"}</span>
               </span>
             )
           ) : (
-            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500" title={codex?.error || "未配置凭据"}>
+            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
               未配置
             </span>
@@ -1048,20 +1043,20 @@ export function AgentQuotaPopover({
           {renderActiveBadge("workbuddy")}
           {workbuddy?.available ? (
             deviceOffline ? (
-              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title="设备当前离线，数据为离线前缓存">
+              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
                 <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
               </span>
             ) : (
-              <span className="quota-badge-teal px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0" title={isStaleLive ? "数据已过期" : "已成功连接"}>
+              <span className="quota-badge-teal px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-teal-500"} shrink-0`} />
                 <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
                 <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已连接"}</span>
               </span>
             )
           ) : (
-            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500" title={workbuddy?.error || "未运行"}>
+            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
               未运行
             </span>
@@ -1186,15 +1181,8 @@ export function AgentQuotaPopover({
       role="dialog"
       aria-modal="true"
       aria-label="智能体实时额度面板"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 9999,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "16px 16px calc(16px + var(--memento-tabbar-inset, 0px))",
-      }}
+      className="app-region-no-drag fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4"
+      style={{ paddingBottom: "var(--memento-tabbar-inset, 0px)" }}
     >
       {/* Backdrop */}
       <div
@@ -1212,12 +1200,12 @@ export function AgentQuotaPopover({
       <Glass
         padding="0"
         radius={20}
-        className="memento-popover-solid"
+        className="memento-popover-solid rounded-t-2xl rounded-b-none sm:rounded-[20px]"
         style={{
           position: "relative",
           width: "100%",
           maxWidth: "540px",
-          maxHeight: "min(88dvh, calc(100dvh - 32px - var(--memento-tabbar-inset, 0px)))",
+          maxHeight: "min(88dvh, calc(100dvh - 16px - var(--memento-tabbar-inset, 0px)))",
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
@@ -1227,6 +1215,9 @@ export function AgentQuotaPopover({
           zIndex: 10,
         }}
       >
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+          <div className="h-1 w-9 rounded-full bg-[var(--aurora-border-strong)]" />
+        </div>
         {/* Header */}
         <div
           style={{
@@ -1235,7 +1226,7 @@ export function AgentQuotaPopover({
             justifyContent: "space-between",
             padding: "14px 18px",
             borderBottom: "1px solid var(--aurora-border)",
-            background: "rgba(255, 255, 255, 0.03)",
+            background: "var(--aurora-surface-solid)",
             gap: 8,
           }}
         >
@@ -1290,7 +1281,6 @@ export function AgentQuotaPopover({
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                 }}
-                title={data?.device_name ? `探测设备: ${data.device_name}` : "实时监控各智能体额度与滑动窗口"}
               >
                 {data?.device_name ? `探测设备: ${data.device_name}` : "实时监控各智能体额度与滑动窗口"}
               </div>
@@ -1301,6 +1291,7 @@ export function AgentQuotaPopover({
             <button
               type="button"
               onClick={toggleAll}
+              aria-label={allExpanded ? "全部收起" : "展开全部"}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -1318,7 +1309,6 @@ export function AgentQuotaPopover({
                 flexShrink: 0,
                 userSelect: "none",
               }}
-              title={allExpanded ? "收起所有模型的子配额明细" : "展开所有模型的子配额明细"}
             >
               <Icon name={allExpanded ? "chevron_up" : "chevron_down"} size={13} style={{ flexShrink: 0 }} />
               <span className="hidden min-[440px]:inline">{allExpanded ? "全部收起" : "展开全部"}</span>
@@ -1328,6 +1318,7 @@ export function AgentQuotaPopover({
               type="button"
               onClick={() => loadQuotas(true)}
               disabled={refreshing || loading}
+              aria-label="刷新配额"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -1346,7 +1337,6 @@ export function AgentQuotaPopover({
                 userSelect: "none",
                 opacity: refreshing ? 0.8 : 1,
               }}
-              title="重新探测并刷新各工具配额"
             >
               <Icon
                 name="refresh"
@@ -1363,20 +1353,9 @@ export function AgentQuotaPopover({
             <button
               type="button"
               onClick={onClose}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: 30,
-                height: 30,
-                borderRadius: 8,
-                background: "transparent",
-                border: "none",
-                color: "var(--aurora-fg3)",
-                cursor: "pointer",
-                flexShrink: 0,
-              }}
-              title="关闭"
+              aria-label="关闭"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+              style={{ background: "transparent", border: "none" }}
             >
               <Icon name="close" size={16} />
             </button>
@@ -1397,7 +1376,7 @@ export function AgentQuotaPopover({
                   padding: "16px",
                   borderRadius: 14,
                   border: "1px solid var(--aurora-border)",
-                  background: "var(--aurora-card)",
+                  background: "var(--aurora-surface-solid)",
                   display: "flex",
                   flexDirection: "column",
                   gap: 12,
@@ -1450,7 +1429,7 @@ export function AgentQuotaPopover({
         {/* Footer info */}
         <div
           style={{
-            padding: "10px 20px",
+            padding: "10px 20px max(10px, env(safe-area-inset-bottom, 0px))",
             background: "var(--aurora-chip)",
             borderTop: "1px solid var(--aurora-border)",
             display: "flex",

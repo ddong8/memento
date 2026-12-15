@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { FiX, FiCheck, FiSend, FiAlertCircle, FiImage, FiExternalLink, FiCopy, FiUpload, FiTrash2, FiCheckCircle } from "react-icons/fi";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "react-icons/si";
 
@@ -318,7 +319,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
 
   const handleCopyRedbook = async () => {
     const lines = markdown.split("\n").filter((l) => l.trim().length > 3);
-    const keyPoints = lines.slice(0, 4).map((l) => `✨ ${l.replace(/^[#\-*\d\.\s]+/, "").slice(0, 42)}`).join("\n");
+    const keyPoints = lines.slice(0, 4).map((l, idx) => `${idx + 1}) ${l.replace(/^[#\-*\d\.\s]+/, "").slice(0, 42)}`).join("\n");
     const redText = `告别信息碎片！${title || "数字心智进化指南"}\n\n` +
       `为什么你需要一个具备生命节律的数字外脑？\n\n` +
       `核心要点速览：\n${keyPoints}\n\n` +
@@ -329,9 +330,11 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
     setTimeout(() => setCopiedPlatform(null), 2000);
   };
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-[1150] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150 app-region-no-drag"
       onClick={() => {
         if (!loading) onClose();
       }}
@@ -340,27 +343,31 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
         role="dialog"
         aria-modal="true"
         aria-label="多平台内容分发"
-        className="w-full max-w-xl bg-[var(--aurora-surface-solid,#0f172a)] border border-[var(--aurora-border-strong)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="w-full max-w-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
+        style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">
+          <div className="h-1 w-9 rounded-full bg-[var(--aurora-border-strong)]" />
+        </div>
         {/* Header */}
-        <div className="px-5 py-3 border-b border-[var(--aurora-border)] flex items-center justify-between bg-[var(--aurora-chip)]/40 shrink-0">
-          <div className="flex items-center gap-2.5">
+        <div className="px-4 sm:px-5 py-3 border-b border-[var(--aurora-border)] flex items-center justify-between bg-[var(--aurora-chip)]/40 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <span
-              className={`flex items-center justify-center w-7 h-7 rounded-lg font-bold text-sm ${
+              className={`flex items-center justify-center w-7 h-7 rounded-lg font-bold text-sm shrink-0 ${
                 platform === "wechat"
-                  ? "bg-emerald-500/15 text-emerald-400"
+                  ? "bg-emerald-500/15 text-emerald-500"
                   : platform === "zhihu"
-                  ? "bg-blue-500/15 text-blue-400"
+                  ? "bg-blue-500/15 text-blue-500"
                   : platform === "weibo"
-                  ? "bg-amber-500/15 text-amber-400"
-                  : "bg-rose-500/15 text-rose-400"
+                  ? "bg-amber-500/15 text-amber-500"
+                  : "bg-rose-500/15 text-rose-500"
               }`}
             >
               {platform === "wechat" ? <SiWechat size={16} /> : platform === "zhihu" ? <SiZhihu size={15} /> : platform === "weibo" ? <SiSinaweibo size={16} /> : <SiXiaohongshu size={16} />}
             </span>
-            <div>
-              <h3 className="text-sm font-semibold text-[var(--aurora-fg1)]">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-[var(--aurora-fg1)] truncate">
                 {platform === "wechat"
                   ? "推送到微信公众号草稿箱"
                   : platform === "zhihu"
@@ -369,7 +376,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                   ? "微博动态与长微博分发"
                   : "小红书图文笔记分发"}
               </h3>
-              <p className="text-[11px] text-[var(--aurora-fg3)]">
+              <p className="text-[11px] text-[var(--aurora-fg3)] truncate">
                 多平台内容创作与分发中心 · 支持格式化转译与一键直发
               </p>
             </div>
@@ -377,7 +384,8 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors"
+            aria-label="关闭"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0"
           >
             <FiX className="w-4 h-4" />
           </button>
@@ -811,6 +819,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 });

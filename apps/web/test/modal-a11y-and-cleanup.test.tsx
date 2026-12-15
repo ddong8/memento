@@ -65,10 +65,10 @@ describe("Modal a11y, Blob URL cleanup, landscape hook, and bundle isolation gua
         );
       });
 
-      const dialog = host.querySelector('[role="dialog"]');
+      const dialog = document.body.querySelector('[role="dialog"]');
       expect(dialog?.getAttribute("aria-modal")).toBe("true");
 
-      const fileInput = host.querySelector('input[type="file"]') as HTMLInputElement;
+      const fileInput = document.body.querySelector('input[type="file"]') as HTMLInputElement;
       const fireUpload = async (name: string) => {
         const file = new File(["img"], name, { type: "image/png" });
         Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });

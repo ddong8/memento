@@ -14,6 +14,7 @@ import Header from "@/components/layout/Header";
 import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { AuroraBackdrop } from "@/components/aurora/AuroraBackdrop";
 import ActiveRunsMonitor from "@/components/agent/ActiveRunsMonitor";
+import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
 import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
 import { isTrustedMessageOrigin, resolveSafeInternalUrl } from "@/lib/navigation-security";
@@ -83,6 +84,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
         <AuthProvider>
           <PluginProvider>
             <AuroraBackdrop />
+            <GlobalDialogHost />
             <AppShell>{children}</AppShell>
           </PluginProvider>
         </AuthProvider>
@@ -119,7 +121,7 @@ function AppShellInner({
   }, [setSidebarOpen]);
 
   return (
-    <div className={`min-h-screen ${isAskRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
+    <div className={`min-h-dvh ${isAskRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[68px]" : "lg:ml-60"} relative z-0 ${isAskRoute ? "h-full overflow-hidden" : ""}`}>
         <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isAskRoute ? "hidden" : "flex"} />
@@ -128,8 +130,8 @@ function AppShellInner({
             isAskRoute
               ? "p-0 h-full overflow-hidden"
               : isStageRoute
-                ? "memento-scroll-main memento-stage-main pt-14 px-3 pb-2 sm:pt-16 sm:px-5 sm:pb-5 md:pt-16 md:px-7 md:pb-6"
-                : "memento-scroll-main pt-14 px-3 pb-4 sm:pt-16 sm:px-5 sm:pb-5 md:pt-16 md:px-7 md:pb-6"
+                ? "memento-scroll-main memento-stage-main pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-2 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"
+                : "memento-scroll-main pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-4 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"
           }
         >
           <RouteKeepAlive>{children}</RouteKeepAlive>
@@ -298,7 +300,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       {serverSwitchMounted && <ServerSwitchModal initialOpen />}
       {mobileConnectMounted && <MobileConnectModal initialOpen />}
       {!isAuthedApp ? (
-        <main className="min-h-screen">{children}</main>
+        <main className="min-h-dvh">{children}</main>
       ) : (
         <SidebarProvider>
           <DeviceProvider>

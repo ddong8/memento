@@ -8,56 +8,60 @@
   :root {
     color-scheme: light dark;
     --bg: #f6f5fa;
-    --card: rgba(255, 255, 255, 0.78);
-    --surface-mute: rgba(244, 241, 251, 0.78);
+    --card: #ffffff;
+    --surface-mute: #f4f1fb;
+    --surface-mute-hover: #ebe6f7;
     --fg: #14121e;
     --fg2: #3a354b;
     --muted: #625c75;
     --border: rgba(24, 18, 42, 0.09);
     --border-strong: rgba(24, 18, 42, 0.15);
     --accent: #7c3aed;
-    --accent-hover: #6d28d9;
+    --accent-bg: #7c3aed;
+    --accent-bg-hover: #6d28d9;
     --danger: #dc2626;
     --danger-soft: rgba(220, 38, 38, 0.09);
-    --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 0 0 1px rgba(255, 255, 255, 0.48), 0 24px 56px -22px rgba(32, 20, 64, 0.18), 0 4px 12px -2px rgba(20, 16, 36, 0.06);
-    --orb1: rgba(124, 58, 237, 0.11);
-    --orb2: rgba(236, 72, 153, 0.075);
-    --orb3: rgba(6, 182, 212, 0.075);
+    --shadow: 0 18px 42px -20px rgba(32, 20, 64, 0.14), 0 2px 8px -2px rgba(20, 16, 36, 0.06);
+    --btn-shadow: 0 1px 2px rgba(20, 16, 36, 0.06);
+    --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 8px -2px rgba(124, 58, 237, 0.36);
+    --primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 6px 16px -4px rgba(124, 58, 237, 0.44);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #0b0a12;
-      --card: rgba(24, 21, 36, 0.74);
-      --surface-mute: rgba(31, 27, 46, 0.68);
+      --card: #15131f;
+      --surface-mute: #1f1b2e;
+      --surface-mute-hover: #28233a;
       --fg: #f5f4fa;
       --fg2: #cbc7db;
       --muted: #9993ad;
       --border: rgba(255, 255, 255, 0.10);
       --border-strong: rgba(255, 255, 255, 0.16);
-      --accent: #7c3aed;
-      --accent-hover: #8b5cf6;
+      --accent: #a78bfa;
+      --accent-bg: #7c3aed;
+      --accent-bg-hover: #8b5cf6;
       --danger: #f87171;
       --danger-soft: rgba(248, 113, 113, 0.14);
-      --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13), inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 28px 64px -20px rgba(0, 0, 0, 0.76);
-      --orb1: rgba(124, 58, 237, 0.22);
-      --orb2: rgba(236, 72, 153, 0.14);
-      --orb3: rgba(6, 182, 212, 0.13);
+      --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 56px -20px rgba(0, 0, 0, 0.72);
+      --btn-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 10px -2px rgba(124, 58, 237, 0.45);
+      --primary-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px -4px rgba(139, 92, 246, 0.52);
     }
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     min-height: 100vh;
-    display: grid;
-    place-items: center;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
     padding: 20px;
     background: var(--bg);
     color: var(--fg);
-    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Adwaita Sans", Cantarell, Ubuntu, Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Adwaita Sans", Cantarell, Ubuntu, Roboto, "Noto Sans", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Heiti SC", "Microsoft YaHei UI", "Microsoft YaHei", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Source Han Sans SC", "Noto Sans SC", "WenQuanYi Micro Hei", "Liberation Sans", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     -webkit-app-region: no-drag;
     user-select: none;
-    overflow: hidden;
     position: relative;
   }
   .titlebar-drag {
@@ -65,34 +69,18 @@
     top: 0;
     left: 0;
     right: 0;
-    height: 48px;
+    height: 44px;
     -webkit-app-region: drag;
-    z-index: 2;
-  }
-  .ambient {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    overflow: hidden;
     z-index: 0;
   }
-  .ambient span {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(95px);
-  }
-  .ambient .a1 { width: 420px; height: 420px; top: -140px; left: -90px; background: var(--orb1); }
-  .ambient .a2 { width: 360px; height: 360px; top: 10%; right: -110px; background: var(--orb2); }
-  .ambient .a3 { width: 380px; height: 380px; bottom: -160px; left: 25%; background: var(--orb3); }
   main {
     position: relative;
     z-index: 1;
-    width: min(460px, 92vw);
+    margin: auto;
+    width: min(460px, 100%);
     padding: 34px 28px 30px;
     border-radius: 20px;
     background: var(--card);
-    backdrop-filter: blur(30px) saturate(185%);
-    -webkit-backdrop-filter: blur(30px) saturate(185%);
     border: 1px solid var(--border);
     box-shadow: var(--shadow);
     text-align: center;
@@ -123,7 +111,7 @@
     background: var(--surface-mute);
     border: 1px solid var(--border-strong);
     color: var(--fg);
-    font-family: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei UI", monospace;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", "Cascadia Code", Consolas, "Adwaita Mono", "Ubuntu Sans Mono", "Ubuntu Mono", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace;
     font-size: 12.5px;
     margin: 0 0 8px;
     overflow: hidden;
@@ -151,24 +139,31 @@
   button {
     -webkit-app-region: no-drag;
     border: 1px solid var(--border-strong);
-    border-radius: 9px;
+    border-radius: 10px;
     padding: 9px 16px;
     font: 500 13.5px/1.2 inherit;
     background: var(--surface-mute);
     color: var(--fg);
+    box-shadow: var(--btn-shadow);
     cursor: pointer;
-    transition: background-color 160ms ease, border-color 160ms ease, opacity 140ms ease;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, opacity 140ms ease;
   }
-  button:hover:not(:disabled) { opacity: 0.92; }
+  button:hover:not(:disabled) {
+    background: var(--surface-mute-hover);
+  }
   button:disabled { opacity: 0.55; cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button.primary {
     border-color: transparent;
-    background: var(--accent);
+    background: var(--accent-bg);
     color: #ffffff;
     font-weight: 600;
+    box-shadow: var(--primary-shadow);
   }
-  button.primary:hover:not(:disabled) { background: var(--accent-hover); opacity: 1; }
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-bg-hover);
+    box-shadow: var(--primary-shadow-hover);
+  }
   .switch-box {
     display: none;
     margin-top: 18px;
@@ -189,14 +184,19 @@
   }
   .link-btn {
     border: 0;
+    border-radius: 6px;
+    box-shadow: none;
     background: transparent;
     color: var(--accent);
-    padding: 0;
+    padding: 2px 4px;
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
   }
-  .link-btn:hover { text-decoration: underline; opacity: 1; }
+  .link-btn:hover:not(:disabled) {
+    background: transparent;
+    text-decoration: underline;
+  }
   .switch-row {
     display: flex;
     gap: 8px;
@@ -206,26 +206,33 @@
     flex: 1;
     min-width: 0;
     padding: 8px 11px;
-    border-radius: 8px;
+    border-radius: 10px;
     border: 1px solid var(--border-strong);
     background: var(--surface-mute);
     color: var(--fg);
-    font: 13px/1.3 ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei UI", monospace;
+    font: 13px/1.3 ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", "Cascadia Code", Consolas, "Adwaita Mono", "Ubuntu Sans Mono", "Ubuntu Mono", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace;
     outline: none;
     user-select: text;
     -webkit-app-region: no-drag;
   }
-  input[type="url"]:focus { border-color: var(--accent); }
+  input[type="url"]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.18);
+  }
   .err {
     display: none;
+    max-height: 140px;
+    overflow-y: auto;
     margin-top: 12px;
     padding: 9px 12px;
-    border-radius: 8px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
     background: var(--danger-soft);
     color: var(--danger);
     font-size: 12.5px;
     line-height: 1.5;
     text-align: left;
+    white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
   }
@@ -237,7 +244,6 @@
 </head>
 <body>
 <div class="titlebar-drag" aria-hidden="true"></div>
-<div class="ambient" aria-hidden="true"><span class="a1"></span><span class="a2"></span><span class="a3"></span></div>
 <main>
   <svg class="brand" viewBox="0 0 64 64" aria-hidden="true">
     <defs>
@@ -258,9 +264,9 @@
   <div class="server-pill" id="server"></div>
   <div class="source-hint" id="source-hint"></div>
   <div class="actions">
-    <button id="standalone" class="primary" style="display:none;">改用单机模式（本机运行）</button>
-    <button id="retry" class="primary">重新连接</button>
-    <button id="toggle-switch" style="display:none;">切换服务器</button>
+    <button id="standalone" type="button" class="primary" style="display:none;">改用单机模式（本机运行）</button>
+    <button id="retry" type="button" class="primary">重新连接</button>
+    <button id="toggle-switch" type="button" style="display:none;">切换服务器</button>
   </div>
   <div id="switch-box" class="switch-box">
     <div class="switch-label">
@@ -272,7 +278,7 @@
       <button type="button" id="apply-switch" class="primary">切换</button>
     </div>
   </div>
-  <div id="err" class="err"></div>
+  <div id="err" class="err" role="alert"></div>
 </main>
 <script>
   const params = new URLSearchParams(location.search);
@@ -309,6 +315,16 @@
     errEl.classList.remove("show");
     errEl.textContent = "";
   }
+  function setBusy(busy, active) {
+    standaloneBtn.disabled = busy;
+    retryBtn.disabled = busy;
+    toggleSwitchBtn.disabled = busy;
+    applySwitchBtn.disabled = busy;
+    serverInput.disabled = busy;
+    standaloneBtn.textContent = busy && active === "standalone" ? "正在启动单机模式…" : "改用单机模式（本机运行）";
+    retryBtn.textContent = busy && active === "retry" ? "正在重连…" : "重新连接";
+    applySwitchBtn.textContent = busy && active === "switch" ? "切换中…" : "切换";
+  }
 
   if (embeddedAvailable && !locked && !isLocal) {
     descEl.textContent = "当前配置的远程地址暂时无法访问。你可以重新连接，或直接切换为本机单机模式运行。";
@@ -328,7 +344,10 @@
   }
 
   function openSwitchPanel() {
-    if (locked) return;
+    if (locked) {
+      showError("这台电脑的管理员已指定服务器，不能切换。");
+      return;
+    }
     clearError();
     switchBox.classList.add("show");
     if (!serverInput.value) serverInput.value = defaultUrl;
@@ -344,38 +363,35 @@
     }
   };
 
-  // System tray "切换运行模式 / 服务器..." works even while the window is on offline.html
+  // System tray "切换运行模式 / 服务器…" works even while the window is on offline.html
   window.addEventListener("memento:open-server-switch", openSwitchPanel);
 
   standaloneBtn.onclick = async () => {
     clearError();
     if (!api || typeof api.offlineUseStandalone !== "function") return;
-    standaloneBtn.disabled = true;
-    standaloneBtn.textContent = "正在启动单机模式…";
+    setBusy(true, "standalone");
     try {
       const res = await api.offlineUseStandalone();
       if (res && res.ok === false) {
         showError(res.error || "切换单机模式失败");
-        standaloneBtn.disabled = false;
-        standaloneBtn.textContent = "改用单机模式（本机运行）";
+        setBusy(false);
       }
     } catch (e) {
       showError(e && e.message ? e.message : String(e));
-      standaloneBtn.disabled = false;
-      standaloneBtn.textContent = "改用单机模式（本机运行）";
+      setBusy(false);
     }
   };
 
   retryBtn.onclick = async () => {
     clearError();
     if (api && typeof api.offlineRetry === "function") {
-      retryBtn.disabled = true;
+      setBusy(true, "retry");
       try {
         await api.offlineRetry();
       } catch (e) {
         showError(e && e.message ? e.message : String(e));
       } finally {
-        retryBtn.disabled = false;
+        setBusy(false);
       }
       return;
     }
@@ -391,19 +407,16 @@
       return;
     }
     if (!api || typeof api.offlineSwitchServer !== "function") return;
-    applySwitchBtn.disabled = true;
-    applySwitchBtn.textContent = "切换中…";
+    setBusy(true, "switch");
     try {
       const res = await api.offlineSwitchServer(nextUrl);
       if (res && res.ok === false) {
         showError(res.error || "切换服务器失败");
-        applySwitchBtn.disabled = false;
-        applySwitchBtn.textContent = "切换";
+        setBusy(false);
       }
     } catch (e) {
       showError(e && e.message ? e.message : String(e));
-      applySwitchBtn.disabled = false;
-      applySwitchBtn.textContent = "切换";
+      setBusy(false);
     }
   }
 

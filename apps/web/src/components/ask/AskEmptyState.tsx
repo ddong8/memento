@@ -9,19 +9,19 @@ import { useI18n } from "@/lib/i18n";
 export function AskEmptyState({ onPick }: { onPick: (question: string) => void }) {
   const { t } = useI18n();
   return (
-    <Glass padding="clamp(22px, 4vw, 34px)" radius={16} style={{ textAlign: "center", marginBottom: 20, maxWidth: "100%", minWidth: 0 }}>
-      <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
+    <Glass padding="clamp(24px, 4vw, 38px)" radius={18} style={{ textAlign: "center", marginBottom: 20, maxWidth: "100%", minWidth: 0 }}>
+      <div className="flex justify-center mb-3.5">
         <MementoMark size={44} radius={12} />
       </div>
-      <h3 style={{ fontSize: 16, fontWeight: 600, color: "var(--aurora-fg1)", margin: "0 0 6px", letterSpacing: "-0.02em" }}>
+      <h3 className="text-[16.5px] font-semibold text-[var(--aurora-fg1)] m-0 mb-1.5 tracking-[-0.02em]">
         {t.ask.title}
       </h3>
-      <p style={{ color: "var(--aurora-fg3)", fontSize: 13.5, margin: "0 auto 20px", lineHeight: 1.6, maxWidth: 460 }}>
+      <p className="text-[var(--aurora-fg3)] text-[13.5px] mx-auto mb-5 leading-relaxed max-w-[460px]">
         {t.ask.empty}
       </p>
 
       {/* Quick command actions */}
-      <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+      <div className="flex gap-2 justify-center flex-wrap">
         {[
           { label: t.ask.sugGitStatus, icon: "code" as const },
           { label: t.ask.sugPorts, icon: "activity" as const },
@@ -32,32 +32,9 @@ export function AskEmptyState({ onPick }: { onPick: (question: string) => void }
             key={idx}
             type="button"
             onClick={() => onPick(s.label)}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "7px 13px",
-              borderRadius: 9,
-              background: "var(--aurora-chip)",
-              border: "1px solid var(--aurora-border)",
-              color: "var(--aurora-fg2)",
-              fontSize: 12.5,
-              fontWeight: 500,
-              cursor: "pointer",
-              transition: "background-color 150ms ease, border-color 150ms ease, color 150ms ease",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = "var(--aurora-accent)";
-              e.currentTarget.style.color = "var(--aurora-fg1)";
-              e.currentTarget.style.background = "var(--aurora-accent-soft)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = "var(--aurora-border)";
-              e.currentTarget.style.color = "var(--aurora-fg2)";
-              e.currentTarget.style.background = "var(--aurora-chip)";
-            }}
+            className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 py-1.5 rounded-[10px] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[var(--aurora-fg2)] text-[12.5px] font-medium cursor-pointer transition-colors hover:border-[var(--aurora-accent)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-accent-soft)] active:scale-[0.99]"
           >
-            <Icon name={s.icon} size={13} style={{ color: "var(--aurora-accent)" }} />
+            <Icon name={s.icon} size={13.5} style={{ color: "var(--aurora-accent)" }} />
             <span>{s.label}</span>
           </button>
         ))}

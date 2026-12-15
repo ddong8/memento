@@ -5,10 +5,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   advanceFeedCursor,
+  blendColorWithBlack,
   buildSinglePathNavigationScript,
+  computeTabBarBottom,
+  computeTabBarInset,
   extractNotificationTargetUrl,
   FOREGROUND_FEED_POLL_FALLBACK_MS,
   FOREGROUND_FEED_POLL_HEALTHY_MS,
+  FULL_TAB_BAR_HEIGHT,
   isTrustedWebViewOrigin,
   nextMonotonicLiveActivitySeq,
   parseDeepLinkNavigation,
@@ -20,7 +24,7 @@ const require = createRequire(import.meta.url);
 
 describe("mobile WebView bridge security, deep links, and native contracts", () => {
   it("enforces same-origin / bundled local page check across all sensitive bridge message types", () => {
-    for (const type of ["notify", "share", "live_activity", "route", "server:switch", "haptic", "theme"]) {
+    for (const type of ["alert", "notify", "share", "live_activity", "route", "server:switch", "haptic", "theme", "overlay"]) {
       expect(PRIVILEGED_BRIDGE_TYPES.has(type)).toBe(true);
     }
 
@@ -246,5 +250,95 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(pluginSrc).toContain("startupGraceWindowSec");
     expect(pluginSrc).toContain("beginBackgroundTask(");
     expect(pluginSrc).not.toContain('currentStep.contains("完成")');
+  });
+
+  it("computes safe-area tab bar insets accurately and dims overlay status-bar colors", () => {
+    expect(computeTabBarBottom(0)).toBe(8);
+    expect(computeTabBarBottom(6)).toBe(10);
+    expect(computeTabBarBottom(24)).toBe(24);
+    expect(computeTabBarBottom(34)).toBe(34);
+    expect(computeTabBarBottom(48)).toBe(48);
+
+    // Non-hidden inset strictly equals tabBarHeight + tabBarBottom
+    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false })).toBe(FULL_TAB_BAR_HEIGHT + 34);
+    expect(computeTabBarInset({ insetBottom: 48, keyboardVisible: false })).toBe(FULL_TAB_BAR_HEIGHT + 48);
+    expect(computeTabBarInset({ insetBottom: 0, keyboardVisible: false })).toBe(FULL_TAB_BAR_HEIGHT + 8);
+    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: true })).toBe(0);
+    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false, hidden: true })).toBe(0);
+
+    expect(blendColorWithBlack("#FFFFFF", 0.55)).toBe("#737373");
+    expect(blendColorWithBlack("#15131F", 0.5)).toBe("#0b0a10");
+    expect(blendColorWithBlack("rgb(200, 100, 50)", 0.5)).toBe("#643219");
+    expect(blendColorWithBlack("invalid", 0.55)).toBe("#09080E");
+  });
+
+  it("verifies mobile native UI polish across login, shell, scanner, glass, splash, and Live Activity", () => {
+    const loginSrc = readFileSync(join(__dirname, "../src/app/login.tsx"), "utf8");
+    expect(loginSrc).toContain("ScrollView");
+    expect(loginSrc).toContain('keyboardShouldPersistTaps="handled"');
+    expect(loginSrc).toContain('Platform.OS === "ios" ? "padding" : "height"');
+    expect(loginSrc).toContain('<Note tone="info">');
+    expect(loginSrc).not.toContain("#07C160");
+    expect(loginSrc).not.toContain("✓");
+    expect(loginSrc).toContain('<Icon name="check"');
+    expect(loginSrc).toContain("Platform.select");
+    expect(loginSrc).not.toMatch(/^\s*[123]\.\s/m);
+
+    const layoutSrc = readFileSync(join(__dirname, "../src/app/_layout.tsx"), "utf8");
+    expect(layoutSrc).toContain("backgroundColor: t.bg");
+    expect(layoutSrc).not.toContain("#15151F");
+
+    const shellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
+    expect(shellSrc).toContain("startInLoadingState={true}");
+    expect(shellSrc).toContain("LayoutAnimation.configureNext");
+    expect(shellSrc).toContain("正在连接…");
+    expect(shellSrc).toContain("正在重连…");
+    expect(shellSrc).toContain("切换服务器 / 退出登录");
+    expect(shellSrc).toContain("setPage(null)");
+    expect(shellSrc).toContain("!tabBarHidden");
+
+    const scannerSrc = readFileSync(join(__dirname, "../src/components/PairScanner.tsx"), "utf8");
+    expect(scannerSrc).toContain('<StatusBar style="light" />');
+
+    const glassSrc = readFileSync(join(__dirname, "../src/components/GlassSurface.tsx"), "utf8");
+    expect(glassSrc).not.toContain("liquidBase");
+    expect(glassSrc).not.toContain("0.98");
+    expect(glassSrc).not.toContain("0.96");
+
+    const appJsonSrc = readFileSync(join(__dirname, "../app.json"), "utf8");
+    expect(appJsonSrc).toContain('"#F6F5FA"');
+    expect(appJsonSrc).toContain('"#0B0A12"');
+    expect(appJsonSrc).toContain('"primaryColor": "#7C3AED"');
+    expect(appJsonSrc).toContain("用于通过面容 ID 快速解锁 Memento");
+    expect(appJsonSrc).not.toContain("#F6F5FB");
+    expect(appJsonSrc).not.toContain("#0B0B12");
+
+    const androidColorsPath = join(__dirname, "../android/app/src/main/res/values/colors.xml");
+    if (existsSync(androidColorsPath)) {
+      const colorsXml = readFileSync(androidColorsPath, "utf8");
+      expect(colorsXml).toContain("#F6F5FA");
+      expect(colorsXml).toContain('<color name="colorPrimary">#7C3AED</color>');
+    }
+    const androidNightColorsPath = join(__dirname, "../android/app/src/main/res/values-night/colors.xml");
+    if (existsSync(androidNightColorsPath)) {
+      const nightColorsXml = readFileSync(androidNightColorsPath, "utf8");
+      expect(nightColorsXml).toContain("#0B0A12");
+    }
+
+    const infoPlistPath = join(__dirname, "../ios/Memento/Info.plist");
+    if (existsSync(infoPlistPath)) {
+      const infoPlist = readFileSync(infoPlistPath, "utf8");
+      expect(infoPlist).toContain("用于通过面容 ID 快速解锁 Memento");
+    }
+
+    const liveActivitySrc = readFileSync(
+      join(__dirname, "../targets/MementoLiveActivity/MementoLiveActivity.swift"),
+      "utf8",
+    );
+    expect(liveActivitySrc).not.toMatch(/URL\(string:[^)]+\)!/);
+    expect(liveActivitySrc).toContain("addingPercentEncoding");
+    expect(liveActivitySrc).toContain("@Environment(\\.colorScheme)");
+    expect(liveActivitySrc).toContain("formatElapsed");
+    expect(liveActivitySrc).not.toContain("width: 42");
   });
 });

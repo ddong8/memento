@@ -1,6 +1,11 @@
-// Guards the 11-16 UI cleanup: emoji used as icons in visible text read as cheap next to the line icon set,
-// and the language / skin switchers belong in the avatar menu, not every page's top bar. Markers the agents
-// write into their own output (⏳ [后台任务…] and the like) are matched by regexes and are not UI text.
+// Guards the UI polish & design-system invariants:
+// 1. Visible text doesn't use emoji as icons (line vector icons only).
+// 2. Top bar has no language/skin switcher (belongs in avatar menu).
+// 3. globals.css binds Tailwind v4 dark: to [data-theme="dark"] and defines --breakpoint-xs.
+// 4. Zero undefined var(--aurora-*) ghost CSS variables.
+// 5. Zero invalid non-0.25-step Tailwind decimal spacing classes and dead @tailwindcss/typography classes.
+// 6. Zero native window.confirm / alert / prompt calls in UI code (use ConfirmDialog).
+// 7. Zero decorative CSS gradients (allowlist covers only functional readability scrims, fold masks & progress fills).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,14 +16,22 @@ const EMOJI = /(["`>]|^\s+)([\u{1F300}-\u{1FAFF}☀-➿⭐✅❌]️?)\s?(?=[\w�
 const EMOJI_ALONE = /(>\s*[\u{1F300}-\u{1FAFF}☀-➿⭐✅❌]️?\s*<)|(\?\s*"[\u{1F300}-\u{1FAFF}☀-➿⭐]️?"\s*:)/u;
 // Lines that match or strip markers in agent output, not text shown as a label
 const SKIP = /\\s|\\\[|RegExp|\.test\(|\.match\(|\.replace\(|startsWith|includes\(/;
-// Files that render agent output / markdown, where emoji come from the content itself; the video
-// player's on-screen volume / brightness / lock flashes (a media HUD, like a TV's)
-const ALLOW = new Set(["components/viewers/MarkdownViewer.tsx", "lib/ask/cache.ts", "components/viewers/MediaPreview.tsx", "components/viewers/VideoPlayer.tsx"]);
+// Only MarkdownViewer renders agent markdown content where emoji can appear in parser matchers
+const ALLOW_EMOJI = new Set(["components/viewers/MarkdownViewer.tsx"]);
 
-function files(dir: string): string[] {
+// Functional-only gradient allowlist: text fold masks, media control dark scrims, audio seekbar fill
+const ALLOW_GRADIENT_FILES = new Set([
+  "app/projects/[id]/page.tsx",
+  "components/projects/BusinessBlueprintCard.tsx",
+  "components/viewers/AudioPlayer.tsx",
+  "components/viewers/MarkdownDocViewer.tsx",
+  "components/viewers/VideoPlayer.tsx",
+]);
+
+function files(dir: string, exts = /\.(tsx|ts)$/): string[] {
   return readdirSync(dir).flatMap((n) => {
     const p = join(dir, n);
-    return statSync(p).isDirectory() ? files(p) : /\.(tsx|ts)$/.test(n) ? [p] : [];
+    return statSync(p).isDirectory() ? files(p, exts) : exts.test(n) ? [p] : [];
   });
 }
 
@@ -27,7 +40,7 @@ describe("UI polish guard", () => {
     const hits: string[] = [];
     for (const f of files(SRC)) {
       const rel = f.slice(SRC.length + 1);
-      if (ALLOW.has(rel) || rel.startsWith("lib/i18n/en-US")) continue;
+      if (ALLOW_EMOJI.has(rel) || rel.startsWith("lib/i18n/en-US")) continue;
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();
         if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*") || t.startsWith("{/*") || SKIP.test(line)) return;
@@ -40,5 +53,73 @@ describe("UI polish guard", () => {
   it("the top bar has no language or skin switcher", () => {
     const header = readFileSync(join(SRC, "components/layout/Header.tsx"), "utf8");
     expect(header).not.toMatch(/SkinPicker|setLocale/);
+  });
+
+  it("globals.css binds Tailwind dark variant to [data-theme=dark] and defines xs breakpoint", () => {
+    const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
+    expect(css).toContain("@custom-variant dark");
+    expect(css).toContain('[data-theme="dark"]');
+    expect(css).toContain("--breakpoint-xs:");
+  });
+
+  it("references no undefined --aurora-* CSS variables", () => {
+    const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
+    const definedVars = new Set([...css.matchAll(/(--aurora-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+    const hits: string[] = [];
+    for (const f of files(SRC, /\.(tsx|ts|css)$/)) {
+      const rel = f.slice(SRC.length + 1);
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        for (const m of line.matchAll(/var\((--aurora-[a-z0-9-]+)/g)) {
+          if (!definedVars.has(m[1])) hits.push(`${rel}:${i + 1}: ${m[1]}`);
+        }
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("uses no dead Tailwind v4 decimal spacing or uninstalled typography plugin classes", () => {
+    const hits: string[] = [];
+    const badSpace = /(?:^|[\s"'`])(?:p[xytrbl]?|m[xytrbl]?|gap)-(?:0\.[12346789]|1\.[12346789])(?=[\s"'`]|$)/;
+    const deadProse = /\bprose-(?:sm|slate|gray|zinc|neutral|invert)\b/;
+    for (const f of files(SRC)) {
+      const rel = f.slice(SRC.length + 1);
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        const t = line.trim();
+        if (t.startsWith("//") || t.startsWith("*")) return;
+        if (badSpace.test(line)) hits.push(`spacing ${rel}:${i + 1}: ${t.slice(0, 80)}`);
+        if (deadProse.test(line)) hits.push(`prose ${rel}:${i + 1}: ${t.slice(0, 80)}`);
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("avoids native browser window.confirm / window.alert / window.prompt dialogs", () => {
+    const hits: string[] = [];
+    const callRe = /(?:^|[^.\w"'`])(?:window\.)?(?:confirm|alert|prompt)\s*\(/;
+    for (const f of files(SRC)) {
+      const rel = f.slice(SRC.length + 1);
+      if (rel.startsWith("lib/i18n/") || rel === "components/ui/ConfirmDialog.tsx") continue;
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        const t = line.trim();
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
+        if (callRe.test(line)) hits.push(`${rel}:${i + 1}: ${t.slice(0, 90)}`);
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("avoids decorative CSS gradients outside functional readability scrims", () => {
+    const hits: string[] = [];
+    const gradRe = /(?:bg-gradient-to-|linear-gradient\(|radial-gradient\(|conic-gradient\()/;
+    for (const f of files(SRC, /\.(tsx|ts|css)$/)) {
+      const rel = f.slice(SRC.length + 1);
+      if (ALLOW_GRADIENT_FILES.has(rel)) continue;
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        const t = line.trim();
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
+        if (gradRe.test(line)) hits.push(`${rel}:${i + 1}: ${t.slice(0, 90)}`);
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
   });
 });

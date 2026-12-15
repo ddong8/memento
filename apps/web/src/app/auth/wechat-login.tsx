@@ -280,7 +280,7 @@ export function WechatLoginSection() {
               backdropFilter: "blur(4px)",
             }}
           >
-            <span style={{ fontSize: 13, fontWeight: 500, color: "var(--aurora-fg2)" }}>
+            <span style={{ fontSize: 13, fontWeight: 500, color: "#3A354B" }}>
               口令已过期
             </span>
             <Btn size="sm" variant="glass" onClick={fetchNewTicket}>
@@ -347,7 +347,7 @@ export function WechatLoginSection() {
         {/* Code Display */}
         <div
           onClick={copyCode}
-          title="点击复制"
+          aria-label="点击复制登录口令"
           style={{
             cursor: "pointer",
             display: "flex",

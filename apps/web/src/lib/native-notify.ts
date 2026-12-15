@@ -71,8 +71,9 @@ export function showInAppToast(title: string, body: string, url?: string): void 
     container = document.createElement("div");
     container.id = id;
     container.style.position = "fixed";
-    container.style.top = "20px";
-    container.style.right = "20px";
+    container.style.top = "calc(16px + env(safe-area-inset-top, 0px))";
+    container.style.right = "12px";
+    container.style.width = "min(360px, calc(100vw - 24px))";
     container.style.zIndex = "999999";
     container.style.display = "flex";
     container.style.flexDirection = "column";
@@ -83,19 +84,17 @@ export function showInAppToast(title: string, body: string, url?: string): void 
 
   const toast = document.createElement("div");
   toast.style.pointerEvents = "auto";
-  toast.style.minWidth = "280px";
-  toast.style.maxWidth = "400px";
-  toast.style.padding = "14px 18px";
-  toast.style.borderRadius = "16px";
-  toast.style.background = "rgba(18, 18, 28, 0.92)";
-  toast.style.backdropFilter = "blur(20px)";
-  toast.style.setProperty("-webkit-backdrop-filter", "blur(20px)");
-  toast.style.border = "1px solid rgba(255, 255, 255, 0.18)";
-  toast.style.boxShadow = "0 12px 36px -4px rgba(0, 0, 0, 0.55)";
-  toast.style.color = "#fff";
-  toast.style.fontFamily = "system-ui, -apple-system, sans-serif";
-  toast.style.transition = "all 0.3s cubic-bezier(0.16, 1, 0.3, 1)";
-  toast.style.transform = "translateX(50px)";
+  toast.style.width = "100%";
+  toast.style.boxSizing = "border-box";
+  toast.style.padding = "13px 15px";
+  toast.style.borderRadius = "14px";
+  toast.style.background = "var(--aurora-surface-solid)";
+  toast.style.border = "1px solid var(--aurora-border-strong)";
+  toast.style.boxShadow = "var(--aurora-card-shadow-hover)";
+  toast.style.color = "var(--aurora-fg1)";
+  toast.style.fontFamily = "var(--font-sans)";
+  toast.style.transition = "all 0.28s cubic-bezier(0.16, 1, 0.3, 1)";
+  toast.style.transform = "translateX(36px)";
   toast.style.opacity = "0";
 
   if (url) {
@@ -107,7 +106,7 @@ export function showInAppToast(title: string, body: string, url?: string): void 
 
   const badge = document.createElement("div");
   badge.style.cssText =
-    "width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#7C3AED,#3B82F6);color:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0;";
+    "width:28px;height:28px;border-radius:8px;background:var(--aurora-accent);color:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0;";
   badge.innerHTML =
     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
 
@@ -115,11 +114,11 @@ export function showInAppToast(title: string, body: string, url?: string): void 
   content.style.cssText = "flex:1;min-width:0;";
 
   const titleEl = document.createElement("div");
-  titleEl.style.cssText = "font-size:13px;font-weight:600;margin-bottom:3px;color:#fff;";
+  titleEl.style.cssText = "font-size:13px;font-weight:600;margin-bottom:3px;color:var(--aurora-fg1);overflow-wrap:anywhere;";
   titleEl.textContent = title;
 
   const bodyEl = document.createElement("div");
-  bodyEl.style.cssText = "font-size:12px;color:rgba(255,255,255,0.75);line-height:1.4;";
+  bodyEl.style.cssText = "font-size:12px;color:var(--aurora-fg2);line-height:1.45;overflow-wrap:anywhere;";
   bodyEl.textContent = body;
 
   content.appendChild(titleEl);
@@ -128,7 +127,7 @@ export function showInAppToast(title: string, body: string, url?: string): void 
   if (url) {
     const linkEl = document.createElement("div");
     linkEl.style.cssText =
-      "font-size:11px;color:#34d399;font-weight:600;margin-top:6px;display:flex;align-items:center;gap:4px;";
+      "font-size:11.5px;color:var(--aurora-accent);font-weight:600;margin-top:6px;display:flex;align-items:center;gap:4px;";
     linkEl.textContent = "点击查看详情 →";
     content.appendChild(linkEl);
   }

@@ -16,8 +16,18 @@ import { GithubLoginSection, SsoLoginButton } from "../github-login";
 // re-creates the component type and React remounts the subtree, stealing focus.
 function Wrap({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className="app-region-no-drag" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, position: "relative" }}>
-      <div className="app-region-drag" aria-hidden="true" style={{ position: "fixed", top: 0, left: 0, right: 0, height: 44, zIndex: 10 }} />
+    <div
+      className="app-region-no-drag"
+      style={{
+        minHeight: "100dvh",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "calc(56px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px))",
+        position: "relative",
+      }}
+    >
+      <div className="app-region-drag" aria-hidden="true" style={{ position: "fixed", top: 0, left: 0, right: 0, height: 48, zIndex: 10 }} />
       <Glass padding={32} radius={18} style={{ width: "100%", maxWidth: wide ? 520 : 388, position: "relative", zIndex: 20 }}>
         {children}
       </Glass>
@@ -199,7 +209,7 @@ export default function RegisterPage() {
       {mode?.mode === "closed" && mode.has_any_user && (
         <div style={{
           padding: 10, borderRadius: 10, marginBottom: 12,
-          background: "rgba(239,68,68,0.10)", color: "#B91C1C", fontSize: 13,
+          background: "var(--aurora-danger-soft)", color: "var(--aurora-danger)", fontSize: 13,
         }}>
           {t.auth.registrationClosed}
         </div>
@@ -210,8 +220,8 @@ export default function RegisterPage() {
             style={{
               padding: 10,
               borderRadius: 10,
-              background: "rgba(239,68,68,0.10)",
-              color: "#B91C1C",
+              background: "var(--aurora-danger-soft)",
+              color: "var(--aurora-danger)",
               fontSize: 13,
             }}
           >

@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, type ProactiveSettings, type AgentMissionItem } from "@/lib/api-client";
-import { Glass, SectionLabel } from "@/components/aurora/primitives";
+import { Glass, SectionLabel, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { SmoothToggle } from "@/components/aurora/SmoothToggle";
+import { alertDialog } from "@/components/ui/ConfirmDialog";
 import { sendLocalNotification } from "@/lib/native-notify";
 
 // Module-level in-memory cache to ensure zero-latency tab switching
@@ -205,7 +206,7 @@ export function ProactiveAgentView() {
       await api.approveMission(id);
       await loadData();
     } catch {
-      alert("审批失败");
+      await alertDialog({ title: "审批失败", message: "无法放行该后台任务，请稍后重试。", tone: "danger" });
     } finally {
       setApprovingId(null);
     }
@@ -216,14 +217,43 @@ export function ProactiveAgentView() {
       await api.rejectMission(id, "用户在控制台驳回");
       await loadData();
     } catch {
-      alert("驳回失败");
+      await alertDialog({ title: "驳回失败", message: "无法驳回该后台任务，请稍后重试。", tone: "danger" });
     }
   };
 
   if (loading || !settings) {
     return (
-      <div className="py-12 text-center text-sm text-[var(--aurora-fg4)]">
-        加载全天候助手配置...
+      <div className="space-y-6">
+        <Glass className="p-6 space-y-4" style={{ borderRadius: 22 }}>
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 flex-1">
+              <Skeleton width={48} height={48} radius={16} />
+              <div className="space-y-2 flex-1">
+                <Skeleton width="45%" height={18} />
+                <Skeleton width="30%" height={12} />
+              </div>
+            </div>
+            <Skeleton width={46} height={26} radius={999} />
+          </div>
+          <Skeleton width="85%" height={13} />
+          <div className="flex gap-2">
+            <Skeleton width={96} height={28} radius={8} />
+            <Skeleton width={96} height={28} radius={8} />
+            <Skeleton width={96} height={28} radius={8} />
+          </div>
+        </Glass>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Glass className="p-5 space-y-3" style={{ borderRadius: 18 }}>
+            <Skeleton width="55%" height={16} />
+            <Skeleton width="100%" height={36} radius={10} />
+            <Skeleton width="100%" height={44} radius={12} />
+          </Glass>
+          <Glass className="p-5 space-y-3" style={{ borderRadius: 18 }}>
+            <Skeleton width="55%" height={16} />
+            <Skeleton width="100%" height={36} radius={10} />
+            <Skeleton width="100%" height={44} radius={12} />
+          </Glass>
+        </div>
       </div>
     );
   }
@@ -252,16 +282,14 @@ export function ProactiveAgentView() {
                   width: 48,
                   height: 48,
                   borderRadius: 16,
-                  background: settings.enabled
-                    ? "linear-gradient(135deg, #6D28D9 0%, #EC4899 50%, #06B6D4 100%)"
-                    : "var(--aurora-chip)",
+                  background: settings.enabled ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
+                  border: settings.enabled
+                    ? "1px solid color-mix(in srgb, var(--aurora-accent) 28%, transparent)"
+                    : "1px solid var(--aurora-border)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  color: "#fff",
-                  boxShadow: settings.enabled
-                    ? "0 6px 20px -3px rgba(124, 58, 237, 0.42), inset 0 1px 1px rgba(255, 255, 255, 0.4)"
-                    : "none",
+                  color: settings.enabled ? "var(--aurora-accent)" : "var(--aurora-fg3)",
                   flexShrink: 0,
                   transition: "all 0.3s ease",
                 }}
@@ -457,12 +485,12 @@ export function ProactiveAgentView() {
                     width: 34,
                     height: 34,
                     borderRadius: 10,
-                    background: "var(--aurora-primary-grad)",
+                    background: "var(--aurora-accent-soft)",
+                    border: "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    boxShadow: "0 3px 10px -2px color-mix(in srgb, var(--aurora-accent) 32%, transparent)",
-                    color: "#fff",
+                    color: "var(--aurora-accent)",
                   }}
                 >
                   <Icon name="moon" size={17} />
@@ -622,8 +650,8 @@ export function ProactiveAgentView() {
             disabled={saving}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white transition-all duration-200 cursor-pointer shadow-sm disabled:opacity-50"
             style={{
-              background: "var(--aurora-primary-grad)",
-              boxShadow: "0 4px 14px -3px color-mix(in srgb, var(--aurora-accent) 40%, transparent)",
+              background: "var(--aurora-accent)",
+              boxShadow: "0 4px 12px -3px color-mix(in srgb, var(--aurora-accent) 38%, transparent)",
             }}
           >
             <Icon name={saving ? "refresh" : "check"} size={13} className={saving ? "animate-spin" : ""} />
@@ -645,7 +673,10 @@ export function ProactiveAgentView() {
         </div>
 
         {missionsLoading ? (
-          <div className="py-8 text-center text-xs text-[var(--aurora-fg4)]">加载任务列表中...</div>
+          <div className="space-y-2.5 py-2">
+            <Skeleton width="100%" height={64} radius={12} />
+            <Skeleton width="100%" height={64} radius={12} />
+          </div>
         ) : missions.length === 0 ? (
           <div
             className="py-10 px-4 text-center rounded-2xl flex flex-col items-center justify-center gap-2"

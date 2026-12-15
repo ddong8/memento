@@ -186,7 +186,7 @@ export default function TaskPage() {
               </div>
             </div>
             {output ? (
-              <div className="prose prose-sm max-w-none" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
+              <div className="prose max-w-none" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
                 <MarkdownViewer content={output.slice(-OUTPUT_TAIL)} />
               </div>
             ) : (

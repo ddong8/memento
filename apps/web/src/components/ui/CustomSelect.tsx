@@ -1,0 +1,347 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Icon } from "@/components/aurora/Icon";
+
+export interface CustomSelectOption {
+  value: string;
+  label: string;
+  sublabel?: string;
+  group?: string;
+  disabled?: boolean;
+  /** Optional semantic dot indicator (e.g. online / offline / accent). */
+  dot?: "online" | "offline" | "accent" | "warn";
+}
+
+interface CustomSelectProps {
+  value: string;
+  onChange: (value: string) => void;
+  options: CustomSelectOption[];
+  placeholder?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
+  className?: string;
+  menuTitle?: string;
+  searchable?: boolean;
+  maxWidthClass?: string;
+}
+
+const DOT_COLORS: Record<NonNullable<CustomSelectOption["dot"]>, string> = {
+  online: "var(--aurora-success)",
+  offline: "var(--aurora-fg4)",
+  accent: "var(--aurora-accent)",
+  warn: "var(--aurora-warn)",
+};
+
+export function CustomSelect({
+  value,
+  onChange,
+  options,
+  placeholder = "请选择",
+  ariaLabel,
+  disabled = false,
+  className = "",
+  menuTitle,
+  searchable = false,
+  maxWidthClass = "max-w-[180px]",
+}: CustomSelectProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [isMobile, setIsMobile] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; minWidth: number; openUp: boolean } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  const selected = useMemo(
+    () => options.find((o) => o.value === value) ?? null,
+    [options, value]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        (o.sublabel && o.sublabel.toLowerCase().includes(q)) ||
+        (o.group && o.group.toLowerCase().includes(q))
+    );
+  }, [options, query]);
+
+  const grouped = useMemo(() => {
+    const groups: { name: string | null; items: CustomSelectOption[] }[] = [];
+    const map = new Map<string | null, CustomSelectOption[]>();
+    for (const item of filtered) {
+      const key = item.group ?? null;
+      let list = map.get(key);
+      if (!list) {
+        list = [];
+        map.set(key, list);
+        groups.push({ name: key, items: list });
+      }
+      list.push(item);
+    }
+    return groups;
+  }, [filtered]);
+
+  const computePosition = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const mobile = window.innerWidth < 640;
+    setIsMobile(mobile);
+    if (mobile) {
+      setMenuPos(null);
+      return;
+    }
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const estimatedHeight = Math.min(320, options.length * 38 + (searchable ? 52 : 16));
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+    const minWidth = Math.max(rect.width, 200);
+    const maxLeft = Math.max(12, window.innerWidth - Math.max(minWidth, 260) - 12);
+    const left = Math.min(Math.max(12, rect.left), maxLeft);
+    const top = openUp ? Math.max(12, rect.top - 6) : Math.min(window.innerHeight - 12, rect.bottom + 6);
+    setMenuPos({ top, left, minWidth, openUp });
+  }, [options.length, searchable]);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+  }, []);
+
+  const toggleOpen = () => {
+    if (disabled) return;
+    if (open) {
+      closeMenu();
+    } else {
+      setQuery("");
+      computePosition();
+      setOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    window.addEventListener("resize", computePosition);
+    window.addEventListener("scroll", computePosition, true);
+    return () => {
+      window.removeEventListener("resize", computePosition);
+      window.removeEventListener("scroll", computePosition, true);
+    };
+  }, [open, computePosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (searchable) {
+      window.setTimeout(() => searchRef.current?.focus(), 30);
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeMenu();
+        triggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      closeMenu();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [open, searchable, closeMenu]);
+
+  const handleSelect = (opt: CustomSelectOption) => {
+    if (opt.disabled) return;
+    onChange(opt.value);
+    closeMenu();
+  };
+
+  const listContent = (
+    <div className="overflow-y-auto overscroll-contain py-1" style={{ maxHeight: isMobile ? "55dvh" : "280px" }}>
+      {grouped.length === 0 ? (
+        <div className="px-3.5 py-6 text-center text-[12.5px]" style={{ color: "var(--aurora-fg4)" }}>
+          无匹配选项
+        </div>
+      ) : (
+        grouped.map((g, gi) => (
+          <div key={g.name ?? `g-${gi}`} className={gi > 0 ? "mt-1 pt-1 border-t" : ""} style={{ borderColor: "var(--aurora-border)" }}>
+            {g.name && (
+              <div className="px-3 py-1 text-[11px] font-medium" style={{ color: "var(--aurora-fg4)" }}>
+                {g.name}
+              </div>
+            )}
+            {g.items.map((opt) => {
+              const isSelected = opt.value === value;
+              return (
+                <button
+                  key={`${opt.group ?? ""}:${opt.value}`}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  disabled={opt.disabled}
+                  onClick={() => handleSelect(opt)}
+                  className="w-full flex items-center gap-2 px-3 py-2 sm:py-1.5 text-left text-[13px] transition-colors disabled:opacity-40"
+                  style={{
+                    background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
+                    color: isSelected ? "var(--aurora-accent)" : "var(--aurora-fg1)",
+                  }}
+                >
+                  {opt.dot && (
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{ background: DOT_COLORS[opt.dot] }}
+                    />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{opt.label}</span>
+                    {opt.sublabel && (
+                      <span className="block truncate text-[11px]" style={{ color: "var(--aurora-fg4)" }}>
+                        {opt.sublabel}
+                      </span>
+                    )}
+                  </span>
+                  {isSelected && <Icon name="check" size={14} className="shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        ))
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={toggleOpen}
+        className={`inline-flex items-center gap-1.5 bg-transparent text-left outline-none min-w-0 disabled:opacity-50 ${maxWidthClass} ${className}`}
+        style={{ color: "var(--aurora-fg1)" }}
+      >
+        {selected?.dot && (
+          <span
+            className="h-1.5 w-1.5 rounded-full shrink-0"
+            style={{ background: DOT_COLORS[selected.dot] }}
+          />
+        )}
+        <span className="truncate flex-1 min-w-0">{selected ? selected.label : placeholder}</span>
+        <Icon name="chevron_down" size={12} className={`shrink-0 opacity-60 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          isMobile ? (
+            <div
+              className="fixed inset-0 z-[1150] flex items-end justify-center app-region-no-drag"
+              style={{ background: "rgba(11, 10, 18, 0.52)", backdropFilter: "blur(4px)" }}
+              onClick={closeMenu}
+            >
+              <div
+                ref={menuRef}
+                role="listbox"
+                aria-label={ariaLabel || menuTitle}
+                className="w-full rounded-t-2xl border-t shadow-2xl overflow-hidden"
+                style={{
+                  background: "var(--aurora-surface-solid)",
+                  borderColor: "var(--aurora-border-strong)",
+                  color: "var(--aurora-fg1)",
+                  paddingBottom: "env(safe-area-inset-bottom, 0px)",
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex justify-center pt-2.5 pb-1">
+                  <div className="h-1 w-9 rounded-full" style={{ background: "var(--aurora-border-strong)" }} />
+                </div>
+                <div
+                  className="flex items-center justify-between px-4 py-2 border-b"
+                  style={{ borderColor: "var(--aurora-border)" }}
+                >
+                  <span className="text-[14px] font-semibold" style={{ color: "var(--aurora-fg1)" }}>
+                    {menuTitle || ariaLabel || placeholder}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={closeMenu}
+                    aria-label="关闭"
+                    className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg"
+                    style={{ color: "var(--aurora-fg3)" }}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+                {searchable && (
+                  <div className="px-3 py-2 border-b" style={{ borderColor: "var(--aurora-border)" }}>
+                    <input
+                      ref={searchRef}
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="搜索选项..."
+                      className="w-full rounded-lg border px-3 py-2 text-[16px] outline-none"
+                      style={{
+                        background: "var(--aurora-surface-mute)",
+                        borderColor: "var(--aurora-border)",
+                        color: "var(--aurora-fg1)",
+                      }}
+                    />
+                  </div>
+                )}
+                {listContent}
+              </div>
+            </div>
+          ) : menuPos ? (
+            <div
+              ref={menuRef}
+              role="listbox"
+              aria-label={ariaLabel || menuTitle}
+              className="fixed z-[1150] rounded-xl border shadow-xl overflow-hidden app-region-no-drag"
+              style={{
+                top: menuPos.top,
+                left: menuPos.left,
+                minWidth: menuPos.minWidth,
+                maxWidth: 320,
+                transform: menuPos.openUp ? "translateY(-100%)" : undefined,
+                background: "var(--aurora-surface-solid)",
+                borderColor: "var(--aurora-border-strong)",
+                color: "var(--aurora-fg1)",
+              }}
+            >
+              {searchable && (
+                <div className="p-2 border-b" style={{ borderColor: "var(--aurora-border)" }}>
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="搜索..."
+                    className="w-full rounded-lg border px-2.5 py-1.5 text-[12.5px] outline-none"
+                    style={{
+                      background: "var(--aurora-surface-mute)",
+                      borderColor: "var(--aurora-border)",
+                      color: "var(--aurora-fg1)",
+                    }}
+                  />
+                </div>
+              )}
+              {listContent}
+            </div>
+          ) : null,
+          document.body
+        )}
+    </>
+  );
+}

@@ -412,7 +412,7 @@ export default function SkillsPage() {
               <div className="font-semibold text-[#B45309] mb-1">发现新版技能演进建议：</div>
               <p className="text-[var(--aurora-fg3)]">{str(update.reason)}</p>
               {showUpdate === id && (
-                <div className="mt-2 pt-2 border-t border-[rgba(217,119,6,0.2)] prose prose-sm max-w-none text-xs">
+                <div className="mt-2 pt-2 border-t border-[rgba(217,119,6,0.2)] prose max-w-none text-xs">
                   <MarkdownViewer content={str(update.body)} />
                 </div>
               )}
@@ -429,7 +429,7 @@ export default function SkillsPage() {
           {/* Expanded Step Body */}
           {isExpanded && (
             <div className="mb-3 p-3 rounded-xl bg-[var(--aurora-surface)] border border-[var(--aurora-border)]">
-              <div className="prose prose-sm max-w-none text-xs leading-relaxed">
+              <div className="prose max-w-none text-xs leading-relaxed">
                 <MarkdownViewer content={str(skill.body)} />
               </div>
               {evidence.length > 0 && (
@@ -514,7 +514,7 @@ export default function SkillsPage() {
   }, [drafts, searchQuery]);
 
   return (
-    <div className="memento-stage-shell h-[calc(100dvh-4.5rem)] sm:h-[calc(100vh-6rem)] max-h-[calc(100dvh-4.5rem)] sm:max-h-[calc(100vh-6rem)] flex flex-col gap-2 overflow-hidden">
+    <div className="memento-stage-shell h-[calc(100dvh-4.5rem)] sm:h-[calc(100dvh-6rem)] max-h-[calc(100dvh-4.5rem)] sm:max-h-[calc(100dvh-6rem)] flex flex-col gap-2 overflow-hidden">
       {/* ─────────────────────────────────────────────────────────────
           1. 统一顶栏 (Ultra-Refined Single-Row Cockpit Header)
           ───────────────────────────────────────────────────────────── */}
@@ -527,8 +527,8 @@ export default function SkillsPage() {
             <h1 className="text-xs sm:text-base font-bold text-[var(--aurora-fg1)] tracking-tight truncate">
               技能进化
             </h1>
-            <span className="text-[10px] px-2 py-0.2 rounded-full font-medium bg-[rgba(16,185,129,0.12)] text-[#10B981] hidden md:flex items-center gap-1 font-mono shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] breathing-glow-emerald" />
+            <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-[rgba(16,185,129,0.12)] text-[#10B981] hidden md:flex items-center gap-1 font-mono shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
               已同步到 5 个工具
             </span>
           </div>
@@ -603,74 +603,76 @@ export default function SkillsPage() {
               {/* Mobile Backdrop to prevent gesture leakage */}
               <div
                 onClick={() => handleSelectSkillFrom3D(null)}
-                className="sm:hidden absolute inset-0 z-25 bg-black/60 backdrop-blur-xs animate-in fade-in"
+                className="sm:hidden absolute inset-0 z-25 bg-black/50 backdrop-blur-xs animate-in fade-in"
               />
               <div
                 onTouchStart={(e) => e.stopPropagation()}
-                className="absolute z-30 max-sm:inset-x-2 max-sm:bottom-2 max-sm:max-h-[72dvh] sm:top-14 sm:right-3 sm:bottom-3 sm:w-[380px] xl:w-[440px] flex flex-col pointer-events-auto bg-black/90 backdrop-blur-2xl border border-white/20 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in max-sm:slide-in-from-bottom-6 sm:slide-in-from-right-4 duration-200"
+                className="absolute z-30 max-sm:inset-x-2 max-sm:bottom-2 max-sm:max-h-[72dvh] sm:top-14 sm:right-3 sm:bottom-3 sm:w-[380px] xl:w-[440px] flex flex-col pointer-events-auto bg-[var(--aurora-surface-solid)]/96 backdrop-blur-xl border border-[var(--aurora-border-strong)] rounded-2xl shadow-2xl overflow-hidden animate-in fade-in max-sm:slide-in-from-bottom-6 sm:slide-in-from-right-4 duration-200"
               >
                 {/* Mobile Drag Handle */}
-                <div className="w-10 h-1 rounded-full bg-white/25 mx-auto my-1.5 sm:hidden shrink-0" />
+                <div className="w-10 h-1 rounded-full bg-[var(--aurora-border-strong)] mx-auto my-1.5 sm:hidden shrink-0" />
 
               {/* Top Title & Quick Actions */}
-              <div className="p-3.5 border-b border-white/10 bg-white/5 flex items-start justify-between gap-2 shrink-0">
+              <div className="p-3.5 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] flex items-start justify-between gap-2 shrink-0">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span
-                      className={`text-[9px] font-mono px-2 py-0.5 rounded-full font-bold uppercase ${
+                      className={`text-[11px] font-mono px-2 py-0.5 rounded-full font-bold uppercase ${
                         selectedSkillObj.status === "published"
-                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                          : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                          ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[var(--aurora-success)]/30"
+                          : "bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border border-[var(--aurora-warn)]/30"
                       }`}
                     >
                       {selectedSkillObj.status === "published" ? "生产运行中" : "演进草稿"}
                     </span>
-                    <span className="text-[10px] font-mono text-white/50 px-1.5 py-0.5 rounded bg-white/10">
+                    <span className="text-[11px] font-mono text-[var(--aurora-fg3)] px-1.5 py-0.5 rounded bg-[var(--aurora-chip)]">
                       v{selectedSkillObj.version}
                     </span>
-                    <span className="text-[10px] font-mono text-amber-400 font-bold truncate">
+                    <span className="text-[11px] font-mono font-bold truncate" style={{ color: "var(--aurora-warn)" }}>
                       /{selectedSkillObj.slug}
                     </span>
                   </div>
-                  <h3 className="text-sm font-bold text-white truncate tracking-tight">
+                  <h3 className="text-sm font-bold text-[var(--aurora-fg1)] truncate tracking-tight">
                     {selectedSkillObj.title || selectedSkillObj.slug}
                   </h3>
                   {selectedSkillObj.description && (
-                    <p className="text-[11px] text-white/70 line-clamp-2 leading-relaxed">
+                    <p className="text-[11.5px] text-[var(--aurora-fg2)] line-clamp-2 leading-relaxed">
                       {selectedSkillObj.description}
                     </p>
                   )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
+                    type="button"
                     onClick={() => handleCopySkillBody(selectedSkillObj.body || "", selectedSkillObj.slug || "")}
-                    className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition-all text-xs flex items-center gap-1"
-                    title="复制 SOP 完整指令"
+                    className="px-2 py-1.5 min-h-[32px] rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] text-[var(--aurora-fg1)] transition-all text-xs flex items-center gap-1 cursor-pointer"
+                    aria-label="复制 SOP 完整指令"
                   >
                     <Icon name="copy" size={13} />
-                    <span className="text-[10px] font-mono">
-                      {copiedSkillSlug === selectedSkillObj.slug ? "已复制" : "复制代码"}
+                    <span className="text-[11px] font-mono">
+                      {copiedSkillSlug === selectedSkillObj.slug ? "已复制" : "复制"}
                     </span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => setSelectedSkillSlug(null)}
-                    className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/60 hover:text-white transition-all"
-                    title="关闭视窗"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] transition-all cursor-pointer"
+                    aria-label="关闭视窗"
                   >
-                    <Icon name="close" size={13} />
+                    <Icon name="close" size={14} />
                   </button>
                 </div>
               </div>
 
               {/* 5 端全息实时注入基座状态指示 */}
-              <div className="px-3.5 py-2 bg-black/40 border-b border-white/5 flex items-center justify-between text-[10px] font-mono shrink-0">
-                <span className="text-white/60 flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 breathing-glow-emerald" />
+              <div className="px-3.5 py-2 bg-[var(--aurora-surface)] border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono shrink-0">
+                <span className="text-[var(--aurora-fg2)] flex items-center gap-1.5 shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   5 端热注入就绪
                 </span>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {["Claude", "Cursor", "OpenCode", "VSCode", "Windsurf"].map((c) => (
-                    <span key={c} className="px-1.5 py-0.2 rounded bg-white/10 text-white/80 text-[9px]">
+                    <span key={c} className="px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] text-[11px] leading-none">
                       {c}
                     </span>
                   ))}
@@ -678,29 +680,29 @@ export default function SkillsPage() {
               </div>
 
               {/* Scrollable SOP Markdown Instructions Content */}
-              <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 custom-scrollbar text-xs leading-relaxed text-white/90">
-                <div className="text-[11px] font-mono text-white/50 flex items-center justify-between">
+              <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 custom-scrollbar text-xs leading-relaxed text-[var(--aurora-fg1)]">
+                <div className="text-[11px] font-mono text-[var(--aurora-fg3)] flex items-center justify-between">
                   <span>标准作业程序 (SOP) 执行指令</span>
                   <span>{selectedSkillObj.body?.length || 0} 字符</span>
                 </div>
                 {selectedSkillObj.body ? (
-                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 font-mono text-[11px] text-white/90 overflow-x-auto">
-                    <MarkdownViewer content={selectedSkillObj.body} />
+                  <div className="p-3 rounded-xl bg-[var(--aurora-surface)] border border-[var(--aurora-border)] text-[12px] text-[var(--aurora-fg1)] overflow-x-auto">
+                    <MarkdownViewer content={selectedSkillObj.body} compactText />
                   </div>
                 ) : (
-                  <div className="text-white/40 text-center py-6 text-xs font-mono">
+                  <div className="text-[var(--aurora-fg4)] text-center py-6 text-xs font-mono">
                     该技能暂未定义正文指令
                   </div>
                 )}
 
                 {/* 演化复盘分析元数据 (若有) */}
                 {selectedSkillObj.results && Object.keys(selectedSkillObj.results).length > 0 && (
-                  <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-[10px] space-y-1">
-                    <div className="font-bold text-purple-300 font-mono flex items-center gap-1">
+                  <div className="p-2.5 rounded-xl bg-[var(--aurora-accent-soft)] border border-[var(--aurora-accent)]/25 text-[11px] space-y-1">
+                    <div className="font-bold text-[var(--aurora-accent)] font-mono flex items-center gap-1">
                       <Icon name="sparkles" size={12} />
                       <span>自进化复盘元数据</span>
                     </div>
-                    <pre className="text-white/70 overflow-x-auto whitespace-pre-wrap font-mono">
+                    <pre className="text-[var(--aurora-fg2)] overflow-x-auto whitespace-pre-wrap font-mono">
                       {JSON.stringify(selectedSkillObj.results, null, 2)}
                     </pre>
                   </div>
@@ -708,12 +710,13 @@ export default function SkillsPage() {
               </div>
 
               {/* Bottom Quick Action Footer */}
-              <div className="p-2.5 bg-white/5 border-t border-white/10 flex items-center justify-between gap-2 shrink-0">
-                <div className="text-[10px] font-mono text-white/50">
+              <div className="p-2.5 bg-[var(--aurora-surface-mute)] border-t border-[var(--aurora-border)] flex items-center justify-between gap-2 shrink-0">
+                <div className="text-[11px] font-mono text-[var(--aurora-fg3)]">
                   点击 3D 外部空白可取消对焦
                 </div>
                 {activeRawSkill && (
                   <button
+                    type="button"
                     onClick={() => {
                       if (selectedSkillObj.status === "draft") {
                         setActiveTab("drafts");
@@ -724,7 +727,7 @@ export default function SkillsPage() {
                       }
                       setIsPanelCollapsed(false);
                     }}
-                    className="px-3 py-1 rounded-xl text-xs font-semibold bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1 shadow-md"
+                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1 shadow-sm cursor-pointer"
                   >
                     <Icon name="edit" size={12} />
                     <span>在编辑台打开</span>
@@ -739,7 +742,7 @@ export default function SkillsPage() {
           {!selectedSkillObj && (
             // Above the terminals dock (it sat right on top of it; two rows on a phone), touch wording on a phone
             <div className="absolute bottom-[76px] sm:bottom-[52px] left-3 right-3 pointer-events-none text-center">
-              <span className="inline-block max-w-full truncate align-bottom text-[10px] font-mono text-white/70 bg-black/60 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/15 pointer-events-auto shadow-lg">
+              <span className="inline-block max-w-full truncate align-bottom text-[11px] font-mono text-[var(--aurora-fg2)] bg-[var(--aurora-surface-solid)]/85 backdrop-blur-md px-3 py-1.5 rounded-full border border-[var(--aurora-border)] pointer-events-auto shadow-md">
                 <span className="sm:hidden">点击技能查看说明 · 双指缩放 · 单指拖动旋转</span>
                 <span className="hidden sm:inline">点击技能查看说明 · 滚轮缩放 · 左键拖动旋转</span>
               </span>
@@ -749,14 +752,15 @@ export default function SkillsPage() {
 
         {/* ── 右翼 (7 列 / 58%): 技能列表、演进草稿与审查动态 (移动端自适应全屏抽屉，桌面端双翼分屏) ── */}
         {!isPanelCollapsed && (
-          <div className="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:rounded-none max-lg:border-none max-lg:pb-[var(--memento-tabbar-inset,0px)] memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in max-lg:slide-in-from-bottom-6 duration-300">
+          <div className="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:rounded-none max-lg:border-none max-lg:pb-[var(--memento-tabbar-inset,0px)] memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in max-lg:slide-in-from-bottom-6 duration-300">
             {/* A. 顶部仪表盘概览与 Tab 导航区 (Sticky Header) */}
             <div className="p-3 bg-[var(--aurora-thinking-header)] border-b border-[var(--aurora-border)] shrink-0 space-y-2.5">
               {/* Mobile Back Button to 3D */}
               <div className="flex items-center justify-between lg:hidden pb-1.5 border-b border-[var(--aurora-border)]">
                 <button
+                  type="button"
                   onClick={() => setIsPanelCollapsed(true)}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-accent-soft)] text-xs font-semibold flex items-center gap-1.5 shrink-0 text-[var(--aurora-fg1)] border border-[var(--aurora-border)]"
+                  className="px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-accent-soft)] text-xs font-semibold flex items-center gap-1.5 shrink-0 text-[var(--aurora-fg1)] border border-[var(--aurora-border)] cursor-pointer"
                 >
                   <Icon name="arrow_left" size={14} />
                   <span>返回技能图谱</span>
@@ -764,18 +768,18 @@ export default function SkillsPage() {
                 <span className="text-[11px] font-mono text-[var(--aurora-fg3)]">技能管理中枢</span>
               </div>
               {/* 三列高级 KPI 态势磁贴 */}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {/* Tile 1: 活跃上线技能 */}
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
-                    <div className="text-[10px] text-[var(--aurora-fg3)]">活跃上线技能</div>
+                    <div className="text-[11px] text-[var(--aurora-fg3)]">活跃上线技能</div>
                     <div className="text-xs font-bold text-[#10B981] font-mono mt-0.5 tabular-nums">
-                      {published.length} <span className="text-[10px] font-normal text-[var(--aurora-fg3)]">个</span>
+                      {published.length} <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">个</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[rgba(16,185,129,0.1)] text-[#10B981]">
-                      Agent Skill 协议
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[rgba(16,185,129,0.1)] text-[#10B981]">
+                      Agent Skill
                     </span>
                   </div>
                 </div>
@@ -783,13 +787,13 @@ export default function SkillsPage() {
                 {/* Tile 2: 待审草稿与演进 */}
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
-                    <div className="text-[10px] text-[var(--aurora-fg3)]">待审草稿与演进</div>
+                    <div className="text-[11px] text-[var(--aurora-fg3)]">待审草稿与演进</div>
                     <div className="text-xs font-bold text-[#F59E0B] font-mono mt-0.5 tabular-nums">
-                      {drafts.length} <span className="text-[10px] font-normal text-[var(--aurora-fg3)]">个</span>
+                      {drafts.length} <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">个</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[rgba(245,158,11,0.1)] text-[#F59E0B]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[rgba(245,158,11,0.1)] text-[#F59E0B]">
                       会话挖掘
                     </span>
                   </div>
@@ -798,13 +802,13 @@ export default function SkillsPage() {
                 {/* Tile 3: 5 端受护运行时 */}
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
-                    <div className="text-[10px] text-[var(--aurora-fg3)]">已同步的工具</div>
+                    <div className="text-[11px] text-[var(--aurora-fg3)]">已同步的工具</div>
                     <div className="text-xs font-bold text-[var(--aurora-accent)] font-mono mt-0.5 tabular-nums">
-                      5 <span className="text-[10px] font-normal text-[var(--aurora-fg3)]">端在线</span>
+                      5 <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">端在线</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
                       全部激活
                     </span>
                   </div>
@@ -812,60 +816,64 @@ export default function SkillsPage() {
               </div>
 
               {/* Navigation Tabs Bar */}
-              <div className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
-                <div className="flex items-center gap-1">
-                  {([
-                    { id: "published", icon: "zap" as const, label: `活跃技能 (${published.length})` },
-                    { id: "drafts", icon: "edit" as const, label: `演进草稿 (${drafts.length})` },
-                    { id: "reviews", icon: "refresh" as const, label: `审查动态${reviewRunning ? " · 进行中" : ""}` },
-                    { id: "archived", icon: "box" as const, label: `历史归档 (${archived.length})` },
-                  ] as const).map((tb) => (
-                    <button
-                      key={tb.id}
-                      onClick={() => setActiveTab(tb.id)}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all border flex items-center gap-1.5 cursor-pointer ${
-                        activeTab === tb.id
-                          ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border-[var(--aurora-accent)]/30 font-semibold"
-                          : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
-                      }`}
-                    >
-                      <Icon name={tb.icon} size={12.5} />
-                      <span>{tb.label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {/* Search input */}
-                  <div className="relative w-32 shrink-0">
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="过滤技能..."
-                      className="w-full pl-6 pr-2 py-0.8 text-[11px] rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
-                    />
-                    <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)]">
-                      <Icon name="search" size={10} />
-                    </span>
-                    {searchQuery && (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5 min-w-0 flex-1">
+                    {([
+                      { id: "published", icon: "zap" as const, label: `活跃技能 (${published.length})` },
+                      { id: "drafts", icon: "edit" as const, label: `演进草稿 (${drafts.length})` },
+                      { id: "reviews", icon: "refresh" as const, label: `审查动态${reviewRunning ? " · 进行中" : ""}` },
+                      { id: "archived", icon: "box" as const, label: `历史归档 (${archived.length})` },
+                    ] as const).map((tb) => (
                       <button
-                        onClick={() => setSearchQuery("")}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)]"
+                        key={tb.id}
+                        type="button"
+                        onClick={() => setActiveTab(tb.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all border flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                          activeTab === tb.id
+                            ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border-[var(--aurora-accent)]/30 font-semibold"
+                            : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+                        }`}
                       >
-                        <Icon name="close" size={9} />
+                        <Icon name={tb.icon} size={12.5} />
+                        <span>{tb.label}</span>
                       </button>
-                    )}
+                    ))}
                   </div>
 
                   {/* 收起面板让 3D 铺满全屏按钮 */}
                   <button
+                    type="button"
                     onClick={() => setIsPanelCollapsed(true)}
-                    className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-all shadow-2xs"
-                    title="收起右侧面板，图谱铺满"
+                    className="hidden lg:inline-flex items-center justify-center h-8 w-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-all shadow-2xs shrink-0 cursor-pointer"
+                    aria-label="收起右侧面板"
                   >
-                    <Icon name="sidebar" size={13} />
+                    <Icon name="sidebar" size={14} />
                   </button>
+                </div>
+
+                {/* Search input on its own row */}
+                <div className="relative w-full sm:w-64">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="过滤技能..."
+                    className="w-full pl-7 pr-7 py-1.5 text-[12px] rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
+                  />
+                  <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] pointer-events-none">
+                    <Icon name="search" size={12} />
+                  </span>
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      aria-label="清除搜索"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] cursor-pointer"
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                  )}
                 </div>
               </div>
           </div>
@@ -948,7 +956,7 @@ export default function SkillsPage() {
                     <div>
                       <div className="text-xs font-bold text-[var(--aurora-fg1)] flex items-center gap-1.5">
                         {reviewRunning && (
-                          <span className="w-2 h-2 rounded-full bg-[var(--aurora-accent)] animate-ping" />
+                          <span className="w-2 h-2 rounded-full bg-[var(--aurora-accent)] animate-pulse" />
                         )}
                         <span>审查任务状态：{str(job.status)}</span>
                       </div>
@@ -1041,9 +1049,10 @@ export default function SkillsPage() {
         {/* 当处于全屏铺满模式时，右侧边缘浮动的展开技能中枢悬浮岛 */}
         {isPanelCollapsed && (
           <button
+            type="button"
             onClick={() => setIsPanelCollapsed(false)}
-            className="absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-black/80 hover:bg-black/95 backdrop-blur-2xl border border-white/25 text-white shadow-2xl transition-all flex items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105"
-            title="展开右侧技能与 SOP 中枢"
+            className="absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-all flex items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105 cursor-pointer"
+            aria-label="展开右侧技能与 SOP 中枢"
           >
             <Icon name="chevron_left" size={14} className="text-[#F59E0B] group-hover:-translate-x-0.5 transition-transform" />
             <span className="font-semibold tracking-wide">展开控制台</span>

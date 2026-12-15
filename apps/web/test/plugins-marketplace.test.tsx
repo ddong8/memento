@@ -63,7 +63,7 @@ describe("Plugin Marketplace gating and dynamic WeChat publisher config", () => 
       );
     });
 
-    const buttons = Array.from(container.querySelectorAll("button"));
+    const buttons = Array.from(document.body.querySelectorAll("button"));
     const publishBtn = buttons.find((b) => b.textContent?.includes("确认推送到草稿箱"));
     expect(publishBtn).toBeDefined();
 

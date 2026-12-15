@@ -444,7 +444,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         } select-none overflow-hidden
           ${
             isExpandedFull
-              ? "fixed inset-0 z-[99999] w-screen h-[100dvh] max-w-none max-h-none p-0 m-0 rounded-none border-0 bg-black flex flex-col"
+              ? "fixed inset-0 z-[99999] w-screen h-[100dvh] max-w-none max-h-none pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] m-0 rounded-none border-0 bg-black flex flex-col"
               : "max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:bottom-0 max-lg:z-50 max-lg:flex max-lg:flex-col max-lg:w-full max-lg:sm:w-[460px] max-lg:max-w-full max-lg:shadow-2xl max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] max-lg:pb-[calc(env(safe-area-inset-bottom,0px)+var(--memento-tabbar-inset,0px))] memento-fullscreen-panel lg:relative lg:flex lg:flex-col lg:h-full lg:shrink-0 lg:z-20 lg:w-[var(--panel-dock-width)]"
           }
           ${className}`}
@@ -505,14 +505,14 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
             {/* Action Tools — 统一 32px (h-8) 控件高度，与主顶栏对齐；窄分栏时确保文件名始终可读 */}
             <div className="flex items-center gap-1 shrink-0 app-region-no-drag">
               {mediaList.length > 1 && (
-                <div className="h-8 flex items-center gap-0.5 px-1 bg-[var(--aurora-chip)] rounded-lg border border-[var(--aurora-border)] shrink-0">
+                <div className="min-h-9 flex items-center gap-0.5 px-0.5 bg-[var(--aurora-chip)] rounded-lg border border-[var(--aurora-border)] shrink-0">
                   <button
                     type="button"
                     onClick={prevMedia}
                     aria-label="上一个媒体"
-                    className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
+                    className="h-9 w-9 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
                   >
-                    <FiChevronLeft className="w-3.5 h-3.5" />
+                    <FiChevronLeft className="w-4 h-4" />
                   </button>
                   <span className="px-0.5 text-[11px] font-medium text-[var(--aurora-fg2)] tabular-nums select-none">
                     {currentIndex + 1}/{mediaList.length}
@@ -521,9 +521,9 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     type="button"
                     onClick={nextMedia}
                     aria-label="下一个媒体"
-                    className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
+                    className="h-9 w-9 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
                   >
-                    <FiChevronRight className="w-3.5 h-3.5" />
+                    <FiChevronRight className="w-4 h-4" />
                   </button>
                 </div>
               )}
@@ -761,7 +761,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
               <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--aurora-fg1)]">
                   <span>本次对话媒体清单</span>
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-[var(--aurora-accent)]/20 text-[var(--aurora-accent)] font-mono">
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--aurora-accent)]/20 text-[var(--aurora-accent)] font-mono">
                     {mediaList.length}
                   </span>
                 </div>

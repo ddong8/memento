@@ -489,7 +489,7 @@ export default function PersonaPage() {
     { id: "project", label: "项目专属", count: ruleStats.project, color: "#8B5CF6" },
     { id: "sandbox", label: "规则测试", count: 4, color: "#EC4899" },
     { id: "privileges", label: "成长等级", count: 10, color: "#3B82F6" },
-    { id: "evolution", label: "每日进化", count: dailyHistory.length, color: "#FACC15" },
+    { id: "evolution", label: "每日进化", count: dailyHistory.length, color: "var(--aurora-warn)" },
     { id: "all", label: "全景总览", count: totalRulesCount, color: "#A855F7" },
     { id: "matrix", label: "已同步工具", count: 5, color: "#10B981" },
     { id: "learned", label: "避坑纠偏", count: pending.length, color: "#EC4899" },
@@ -497,7 +497,7 @@ export default function PersonaPage() {
   ];
 
   return (
-    <div className="memento-stage-shell h-[calc(100dvh-4.5rem)] sm:h-[calc(100vh-6rem)] max-h-[calc(100dvh-4.5rem)] sm:max-h-[calc(100vh-6rem)] flex flex-col gap-2 overflow-hidden">
+    <div className="memento-stage-shell h-[calc(100dvh-4.5rem)] sm:h-[calc(100dvh-6rem)] max-h-[calc(100dvh-4.5rem)] sm:max-h-[calc(100dvh-6rem)] flex flex-col gap-2 overflow-hidden">
       {/* ─────────────────────────────────────────────────────────────
           1. 统一顶栏 (Ultra-Refined Single-Row Cockpit Header)
           ───────────────────────────────────────────────────────────── */}
@@ -510,7 +510,7 @@ export default function PersonaPage() {
             <h1 className="text-xs sm:text-base font-bold text-[var(--aurora-fg1)] tracking-tight truncate">
               个人画像
             </h1>
-            <span className="text-[10px] px-2 py-0.2 rounded-full font-medium bg-[rgba(16,185,129,0.12)] text-[#10B981] hidden md:flex items-center gap-1 font-mono shrink-0">
+            <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-[rgba(16,185,129,0.12)] text-[#10B981] hidden md:flex items-center gap-1 font-mono shrink-0">
               <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] breathing-glow-emerald" />
               v{published?.version || 9} · 已同步到 5 个工具
             </span>
@@ -524,7 +524,7 @@ export default function PersonaPage() {
             size="sm"
             onClick={() => setIsPanelCollapsed(!isPanelCollapsed)}
             icon={isPanelCollapsed ? "book" : "maximize"}
-            title={isPanelCollapsed ? "展开画像特征管理面板" : "3D 数字人铺满全屏"}
+            aria-label={isPanelCollapsed ? "展开画像特征管理面板" : "3D 数字人铺满全屏"}
           >
             {/* Phones: icons only for the secondary actions, so the four fit one row */}
             <span className="hidden sm:inline">{isPanelCollapsed ? "画像规则" : "3D 满屏"}</span>
@@ -537,7 +537,7 @@ export default function PersonaPage() {
               setIsAvatarFirstTime(false);
               setIsAvatarModalOpen(true);
             }}
-            title="定制与重塑数字孪生形象：设置性别、卡通人物形象，或上传照片制作"
+            aria-label="定制数字孪生形象"
           >
             <span className="hidden sm:inline">形象定制</span>
           </Btn>
@@ -618,7 +618,7 @@ export default function PersonaPage() {
                 setIsAvatarModalOpen(true);
               }}
               onToggle3D={() => setIs3DMode(false)}
-              className="w-full h-full"
+              className="w-full h-full min-h-0"
             />
           ) : (
             <CartoonPersonaStage
@@ -639,7 +639,7 @@ export default function PersonaPage() {
                 setIsAvatarModalOpen(true);
               }}
               onToggle3D={() => setIs3DMode(true)}
-              className="w-full h-full"
+              className="w-full h-full min-h-0"
             />
           )}
 
@@ -649,34 +649,34 @@ export default function PersonaPage() {
               {/* Mobile Backdrop to prevent touch bleed */}
               <div
                 onClick={() => setActiveDimension("all")}
-                className="sm:hidden absolute inset-0 z-25 bg-black/60 backdrop-blur-xs animate-in fade-in"
+                className="sm:hidden absolute inset-0 z-25 bg-black/50 backdrop-blur-xs animate-in fade-in"
               />
               <div
                 onTouchStart={(e) => e.stopPropagation()}
-                className="absolute z-30 max-sm:inset-x-2 max-sm:bottom-14 max-sm:max-h-[66dvh] sm:top-14 sm:right-3 sm:bottom-14 sm:w-[380px] xl:w-[440px] flex flex-col pointer-events-auto bg-black/90 backdrop-blur-2xl border border-white/20 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in max-sm:slide-in-from-bottom-6 sm:slide-in-from-right-4 duration-200"
+                className="absolute z-30 max-sm:inset-x-2 max-sm:bottom-14 max-sm:max-h-[66dvh] sm:top-14 sm:right-3 sm:bottom-14 sm:w-[380px] xl:w-[440px] flex flex-col pointer-events-auto bg-[var(--aurora-surface-solid)]/96 backdrop-blur-xl border border-[var(--aurora-border-strong)] rounded-2xl shadow-2xl overflow-hidden animate-in fade-in max-sm:slide-in-from-bottom-6 sm:slide-in-from-right-4 duration-200"
               >
                 {/* Mobile Drag Handle */}
-                <div className="w-10 h-1 rounded-full bg-white/25 mx-auto my-1.5 sm:hidden shrink-0" />
+                <div className="w-10 h-1 rounded-full bg-[var(--aurora-border-strong)] mx-auto my-1.5 sm:hidden shrink-0" />
 
               {/* Header */}
-              <div className="p-3.5 border-b border-white/10 bg-white/5 flex items-start justify-between gap-2 shrink-0">
+              <div className="p-3.5 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] flex items-start justify-between gap-2 shrink-0">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span
-                      className="text-[9px] font-mono px-2 py-0.5 rounded-full font-bold uppercase"
+                      className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold uppercase"
                       style={{
-                        backgroundColor: activeDimension === "brain" ? "rgba(239,68,68,0.2)" : "rgba(139,92,246,0.2)",
-                        color: activeDimension === "brain" ? "#EF4444" : "#A78BFA",
-                        border: `1px solid ${activeDimension === "brain" ? "rgba(239,68,68,0.4)" : "rgba(139,92,246,0.4)"}`,
+                        backgroundColor: activeDimension === "brain" ? "var(--aurora-danger-soft)" : "var(--aurora-accent-soft)",
+                        color: activeDimension === "brain" ? "var(--aurora-danger)" : "var(--aurora-accent)",
+                        border: `1px solid ${activeDimension === "brain" ? "color-mix(in srgb, var(--aurora-danger) 35%, transparent)" : "color-mix(in srgb, var(--aurora-accent) 35%, transparent)"}`,
                       }}
                     >
                       {activeDimension === "brain" ? "P0 绝对红线" : "心智基线准则"}
                     </span>
-                    <span className="text-[10px] font-mono text-white/50 px-1.5 py-0.5 rounded bg-white/10">
+                    <span className="text-[11px] font-mono text-[var(--aurora-fg3)] px-1.5 py-0.5 rounded bg-[var(--aurora-chip)]">
                       {activeInSceneSection ? `${activeInSceneSection.items.length} 条准则` : activeDimension === "evolution" ? `${dailyHistory.length} 轮进化` : ""}
                     </span>
                   </div>
-                  <h3 className="text-sm font-bold text-white truncate tracking-tight flex items-center gap-1.5">
+                  <h3 className="text-sm font-bold text-[var(--aurora-fg1)] truncate tracking-tight flex items-center gap-1.5">
                     <span>
                       {activeDimension === "brain" && "脑核绝对铁律"}
                       {activeDimension === "communication" && "沟通风格准则"}
@@ -686,26 +686,27 @@ export default function PersonaPage() {
                       {activeDimension === "evolution" && "每日自进化记录"}
                     </span>
                   </h3>
-                  <p className="text-[11px] text-white/70 truncate">
+                  <p className="text-[11.5px] text-[var(--aurora-fg3)] truncate">
                     点击任意准则可在 3D 场景内直接触发数字人微姿态与拟态宣导
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setActiveDimension("all")}
-                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/60 hover:text-white transition-all shrink-0"
-                  title="关闭全息视窗"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] transition-all shrink-0 cursor-pointer"
+                  aria-label="关闭全息视窗"
                 >
-                  <Icon name="close" size={13} />
+                  <Icon name="close" size={14} />
                 </button>
               </div>
 
               {/* 5 端实时热守护状态指示 */}
-              <div className="px-3.5 py-1.5 bg-black/40 border-b border-white/5 flex items-center justify-between text-[10px] font-mono shrink-0">
-                <span className="text-white/60 flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 breathing-glow-emerald" />
+              <div className="px-3.5 py-1.5 bg-[var(--aurora-surface)] border-b border-[var(--aurora-border)] flex items-center justify-between text-[11px] font-mono shrink-0">
+                <span className="text-[var(--aurora-fg2)] flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   已同步到 5 个工具
                 </span>
-                <span className="text-white/40">点击条目联动 3D 动作</span>
+                <span className="text-[var(--aurora-fg4)]">点击条目联动 3D 动作</span>
               </div>
 
               {/* 规则清单列表 (Scrollable) */}
@@ -716,31 +717,32 @@ export default function PersonaPage() {
                     onClick={() => {
                       triggerSynapse(rule, activeDimension);
                     }}
-                    className="group p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 hover:border-[var(--aurora-accent)] cursor-pointer transition-all active:scale-[0.99] space-y-1"
+                    className="group p-2.5 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-accent)] cursor-pointer transition-all active:scale-[0.99] space-y-1"
                   >
-                    <div className="flex items-center justify-between text-[10px] font-mono text-white/50">
+                    <div className="flex items-center justify-between text-[11px] font-mono text-[var(--aurora-fg3)]">
                       <span className="flex items-center gap-1.5">
                         <span className={`w-1.5 h-1.5 rounded-full ${
-                          activeDimension === "brain" ? "bg-red-500 animate-pulse" : "bg-[var(--aurora-accent)]"
+                          activeDimension === "brain" ? "bg-[var(--aurora-danger)]" : "bg-[var(--aurora-accent)]"
                         }`} />
-                        <span className="font-semibold text-white/70">
+                        <span className="font-semibold text-[var(--aurora-fg2)]">
                           {activeDimension === "brain" ? `P0-${idx + 1}` : `RULE-${idx + 1}`}
                         </span>
                       </span>
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleCopyRule(rule, idx);
                         }}
-                        className="opacity-0 group-hover:opacity-100 hover:text-white p-0.5 rounded transition-all"
-                        title="复制此条准则"
+                        className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[var(--aurora-accent)] px-2 py-1 min-h-[28px] rounded-md hover:bg-[var(--aurora-surface-solid)] transition-all cursor-pointer"
+                        aria-label="复制此条准则"
                       >
-                        <span className="text-[9px] font-mono text-white/60 hover:text-white">
+                        <span className="text-[11px] font-mono text-[var(--aurora-fg2)]">
                           {copiedRuleIndex === idx ? "已复制" : "复制"}
                         </span>
                       </button>
                     </div>
-                    <p className="text-xs text-white/90 leading-relaxed group-hover:text-white">
+                    <p className="text-xs text-[var(--aurora-fg1)] leading-relaxed">
                       {rule}
                     </p>
                   </div>
@@ -755,13 +757,13 @@ export default function PersonaPage() {
                         onClick={() => {
                           triggerSynapse(`心智进化回顾（${item.date}）：沉淀 ${item.document_count} 篇文档`, "evolution");
                         }}
-                        className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 cursor-pointer transition-all"
+                        className="p-2.5 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-all"
                       >
-                        <div className="flex items-center justify-between text-[10px] font-mono text-amber-300">
+                        <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: "var(--aurora-warn)" }}>
                           <span>{item.date}</span>
                           <span>+{item.document_count} EXP</span>
                         </div>
-                        <p className="text-xs text-white/90 mt-1">
+                        <p className="text-xs text-[var(--aurora-fg1)] mt-1">
                           {item.tools && item.tools.length > 0
                             ? `已协同端：${item.tools.join(" · ")}`
                             : `心智自进化吸收与反思沉淀 (${item.document_count} 条记录)`}
@@ -773,15 +775,16 @@ export default function PersonaPage() {
               </div>
 
               {/* Footer */}
-              <div className="p-2.5 bg-white/5 border-t border-white/10 flex items-center justify-between gap-2 shrink-0">
-                <div className="text-[10px] font-mono text-white/50">
+              <div className="p-2.5 bg-[var(--aurora-surface-mute)] border-t border-[var(--aurora-border)] flex items-center justify-between gap-2 shrink-0">
+                <div className="text-[11px] font-mono text-[var(--aurora-fg3)]">
                   点击准则驱动 3D 虚拟人姿态
                 </div>
                 <button
+                  type="button"
                   onClick={() => {
                     setIsPanelCollapsed(false);
                   }}
-                  className="px-3 py-1 rounded-xl text-xs font-semibold bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1 shadow-md"
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1 shadow-sm cursor-pointer"
                 >
                   <Icon name="edit" size={12} />
                   <span>在编辑台打开</span>
@@ -794,22 +797,23 @@ export default function PersonaPage() {
 
         {/* ── 右翼 (7 列 / 58%): 特征矩阵与每日进化成长中枢 (移动端自然流式承接，桌面端双翼分屏) ── */}
         {!isPanelCollapsed && (
-          <div className="lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in duration-300 max-lg:min-h-[500px]">
+          <div className="lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in duration-300 max-lg:min-h-[500px] max-lg:pt-[env(safe-area-inset-top,0px)]">
           {/* A. 顶部仪表盘概览与 Tab 导航区 (Sticky Header) */}
           <div className="p-3 bg-[var(--aurora-surface-solid)] border-b border-[var(--aurora-border)] shrink-0 space-y-2.5">
             {/* Mobile View Toggle */}
-            <div className="flex items-center justify-between lg:hidden pb-1 border-b border-white/10">
+            <div className="flex items-center justify-between lg:hidden pb-2 border-b border-[var(--aurora-border)]">
               <button
+                type="button"
                 onClick={() => setIsPanelCollapsed(true)}
-                className="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 shrink-0 text-white"
+                className="px-3 py-1.5 min-h-[34px] rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] border border-[var(--aurora-border)] text-xs font-semibold flex items-center gap-1.5 shrink-0 text-[var(--aurora-fg1)] transition-colors cursor-pointer"
               >
-                <Icon name="cube" size={14} />
+                <Icon name="cube" size={14} style={{ color: "var(--aurora-accent)" }} />
                 <span>3D 铺满全屏</span>
               </button>
-              <span className="text-[11px] font-mono text-white/50">心智画像管理台</span>
+              <span className="text-[11.5px] font-mono text-[var(--aurora-fg3)]">心智画像管理台</span>
             </div>
             {/* 三列高级 KPI 态势磁贴 */}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {/* Tile 1: 进化等级与 EXP */}
               <div className="p-2 rounded-xl bg-[var(--aurora-surface)]/80 border border-[var(--aurora-border)] flex flex-col justify-between">
                 <div className="flex items-center justify-between text-[11px]">
@@ -853,9 +857,14 @@ export default function PersonaPage() {
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={handleSparkEvolution}
-                  className="px-2 py-1 rounded-lg text-[10px] font-medium bg-[#FACC15]/15 hover:bg-[#FACC15]/25 text-[#FACC15] border border-[#FACC15]/30 flex items-center gap-1 transition-all"
-                  title="激发今日共鸣"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
+                  style={{
+                    background: "var(--aurora-warn-soft)",
+                    color: "var(--aurora-warn)",
+                    border: "1px solid color-mix(in srgb, var(--aurora-warn) 35%, transparent)",
+                  }}
                 >
                   <span>共鸣</span>
                 </button>
@@ -863,38 +872,40 @@ export default function PersonaPage() {
             </div>
 
             {/* Tab Navigation & Search Bar */}
-            <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
-              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5 max-w-full">
+            <div className="flex flex-col gap-2 pt-0.5">
+              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5 min-w-0 flex-1">
                 {CHAPTER_TABS.map((tab) => {
                   const isSelected = activeTab === tab.id;
                   return (
                     <button
                       key={tab.id}
+                      type="button"
                       onClick={() => {
                         setActiveTab(tab.id);
                         if (["brain", "communication", "tech", "execution", "project"].includes(tab.id)) {
                           triggerSynapse(`聚焦维度：${tab.label}`, tab.id);
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all shrink-0 flex items-center gap-1.5 border ${
+                      className={`px-2.5 py-1 rounded-xl text-[11.5px] font-medium transition-all shrink-0 flex items-center gap-1.5 border cursor-pointer ${
                         isSelected
-                          ? "shadow-xs font-semibold scale-102"
+                          ? "shadow-xs font-semibold"
                           : "border-transparent text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/70"
                       }`}
                       style={{
-                        backgroundColor: isSelected ? `${tab.color}18` : undefined,
-                        borderColor: isSelected ? `${tab.color}50` : undefined,
+                        backgroundColor: isSelected ? `color-mix(in srgb, ${tab.color} 14%, transparent)` : undefined,
+                        borderColor: isSelected ? `color-mix(in srgb, ${tab.color} 38%, transparent)` : undefined,
                         color: isSelected ? tab.color : undefined,
                       }}
                     >
                       <span className="font-sans">{tab.label}</span>
                       {tab.count !== undefined && (
                         <span
-                          className="text-[9px] font-mono px-1.5 py-0.2 rounded-full font-bold transition-colors"
+                          className="text-[11px] font-mono px-1.5 py-0.5 rounded-full font-bold transition-colors leading-none"
                           style={{
-                            backgroundColor: isSelected ? `${tab.color}25` : "var(--aurora-chip)",
+                            backgroundColor: isSelected ? `color-mix(in srgb, ${tab.color} 18%, transparent)` : "var(--aurora-chip)",
                             color: isSelected ? tab.color : "var(--aurora-fg3)",
-                            border: isSelected ? `1px solid ${tab.color}40` : "1px solid var(--aurora-border)",
+                            border: isSelected ? `1px solid color-mix(in srgb, ${tab.color} 32%, transparent)` : "1px solid var(--aurora-border)",
                           }}
                         >
                           {tab.count}
@@ -905,48 +916,53 @@ export default function PersonaPage() {
                 })}
               </div>
 
-              {/* Quick Search Input */}
+              {/* 收起面板让 3D 铺满全屏按钮 */}
+              <button
+                type="button"
+                onClick={() => setIsPanelCollapsed(true)}
+                className="hidden lg:inline-flex items-center justify-center h-8 w-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-all shadow-2xs shrink-0 cursor-pointer"
+                aria-label="收起右侧面板"
+              >
+                <Icon name="sidebar" size={14} />
+              </button>
+              </div>
+
+              {/* Quick Search Input — own full row so it never hides at end of scrolling tabs */}
               {["brain", "communication", "tech", "execution", "project", "all"].includes(activeTab) && (
-                <div className="relative w-36 shrink-0">
+                <div className="relative w-full sm:w-64">
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="过滤准则..."
-                    className="w-full pl-6 pr-2 py-0.8 text-[11px] rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
+                    className="w-full pl-7 pr-7 py-1.5 text-[12px] rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
                   />
-                  <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)]">
-                    <Icon name="search" size={10} />
+                  <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] pointer-events-none">
+                    <Icon name="search" size={12} />
                   </span>
                   {searchQuery && (
                     <button
+                      type="button"
                       onClick={() => setSearchQuery("")}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)]"
+                      aria-label="清除搜索"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] cursor-pointer"
                     >
-                      <Icon name="close" size={9} />
+                      <Icon name="close" size={11} />
                     </button>
                   )}
                 </div>
               )}
-
-              {/* 收起面板让 3D 铺满全屏按钮 */}
-              <button
-                onClick={() => setIsPanelCollapsed(true)}
-                className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-all shadow-2xs shrink-0"
-                title="收起右侧面板，3D 数字人铺满全屏"
-              >
-                <Icon name="sidebar" size={13} />
-              </button>
             </div>
 
             {/* Industrial-Grade Priority Filter Bar */}
             {["brain", "communication", "tech", "execution", "project", "all"].includes(activeTab) && (
               <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--aurora-border)]/60 flex-wrap">
-                <div className="flex items-center gap-1.5 text-[10px]">
+                <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
                   <span className="text-[var(--aurora-fg4)] font-mono font-medium mr-0.5">重要度:</span>
                   <button
+                    type="button"
                     onClick={() => setPriorityFilter("ALL")}
-                    className={`px-2.5 py-0.8 rounded-lg font-mono transition-all border ${
+                    className={`px-2.5 py-1 rounded-lg font-mono transition-all border cursor-pointer ${
                       priorityFilter === "ALL"
                         ? "bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] border-[var(--aurora-border-strong)] font-bold shadow-2xs"
                         : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/50"
@@ -955,32 +971,35 @@ export default function PersonaPage() {
                     全部 ({priorityCounts.total})
                   </button>
                   <button
+                    type="button"
                     onClick={() => setPriorityFilter("P0")}
-                    className={`px-2.5 py-0.8 rounded-lg font-mono transition-all flex items-center gap-1.5 border ${
+                    className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border cursor-pointer ${
                       priorityFilter === "P0"
                         ? "bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/50 font-bold shadow-2xs"
-                        : "border-transparent text-[#EF4444]/80 hover:bg-[#EF4444]/10 hover:text-[#EF4444]"
+                        : "border-transparent text-[#EF4444]/85 hover:bg-[#EF4444]/10 hover:text-[#EF4444]"
                     }`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444] animate-ping" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
                     <span>P0 绝对红线 ({priorityCounts.p0})</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => setPriorityFilter("P1")}
-                    className={`px-2.5 py-0.8 rounded-lg font-mono transition-all flex items-center gap-1.5 border ${
+                    className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border cursor-pointer ${
                       priorityFilter === "P1"
                         ? "bg-[#F59E0B]/15 text-[#D97706] border-[#F59E0B]/50 font-bold shadow-2xs"
-                        : "border-transparent text-[#D97706]/80 hover:bg-[#F59E0B]/10 hover:text-[#D97706]"
+                        : "border-transparent text-[#D97706]/85 hover:bg-[#F59E0B]/10 hover:text-[#D97706]"
                     }`}
                   >
                     <span>P1 工程基线 ({priorityCounts.p1})</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => setPriorityFilter("P2")}
-                    className={`px-2.5 py-0.8 rounded-lg font-mono transition-all flex items-center gap-1.5 border ${
+                    className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border cursor-pointer ${
                       priorityFilter === "P2"
                         ? "bg-[#10B981]/15 text-[#059669] border-[#10B981]/50 font-bold shadow-2xs"
-                        : "border-transparent text-[#059669]/80 hover:bg-[#10B981]/10 hover:text-[#059669]"
+                        : "border-transparent text-[#059669]/85 hover:bg-[#10B981]/10 hover:text-[#059669]"
                     }`}
                   >
                     <span>P2 协作偏好 ({priorityCounts.p2})</span>
@@ -989,14 +1008,14 @@ export default function PersonaPage() {
 
                 {/* Quick Red Line Sandbox Trigger Pill */}
                 <button
+                  type="button"
                   onClick={() => {
                     setActiveTab("sandbox");
                     handleRunSandbox(SANDBOX_PRESETS[0].prompt, SANDBOX_PRESETS[0].scenario);
                   }}
-                  className="text-[10px] font-mono px-2.5 py-0.8 rounded-lg bg-[var(--aurora-surface-solid)] hover:bg-[#EF4444]/12 text-[#EF4444] border border-[#EF4444]/35 hover:border-[#EF4444]/60 flex items-center gap-1.5 transition-all shadow-2xs"
-                  title="一键切到沙盒并执行回滚红线拒止实测"
+                  className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-[var(--aurora-surface-solid)] hover:bg-[#EF4444]/12 text-[#EF4444] border border-[#EF4444]/35 hover:border-[#EF4444]/60 flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444] animate-ping" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
                   <span>验证红线拒止</span>
                 </button>
               </div>
@@ -1030,13 +1049,13 @@ export default function PersonaPage() {
                               {sec.title}
                             </h3>
                             <span
-                              className="text-[9px] font-mono px-1.5 py-0.2 rounded-full font-medium"
+                              className="text-[11px] font-mono px-1.5 py-0.5 rounded-full font-medium"
                               style={{ backgroundColor: `${sec.accent}15`, color: sec.accent }}
                             >
                               {sec.badge}
                             </span>
                             <span
-                              className="text-[9px] font-mono px-2 py-0.2 rounded-full border border-[var(--aurora-border)] hidden sm:inline-flex items-center gap-1"
+                              className="text-[11px] font-mono px-2 py-0.5 rounded-full border border-[var(--aurora-border)] hidden sm:inline-flex items-center gap-1"
                               style={{ backgroundColor: `${sec.accent}10`, color: sec.accent }}
                             >
                               <span>姿态:</span>
@@ -1056,7 +1075,7 @@ export default function PersonaPage() {
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] font-semibold">
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] font-semibold">
                             {sec.items.length} 条
                           </span>
                           <button
@@ -1139,15 +1158,15 @@ export default function PersonaPage() {
                                   {itemIdx + 1})
                                 </span>
                                 {isP0 ? (
-                                  <span className="text-[9px] font-mono font-bold px-1.2 py-0.1 rounded-md bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30">
+                                  <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30 leading-none">
                                     P0 红线
                                   </span>
                                 ) : isP1 ? (
-                                  <span className="text-[9px] font-mono font-bold px-1.2 py-0.1 rounded-md bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/30">
+                                  <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-[#F59E0B]/15 text-[#D97706] border border-[#F59E0B]/30 leading-none">
                                     P1 基线
                                   </span>
                                 ) : (
-                                  <span className="text-[9px] font-mono font-medium px-1.2 py-0.1 rounded-md bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
+                                  <span className="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded-md bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30 leading-none">
                                     P2 偏好
                                   </span>
                                 )}
@@ -1158,37 +1177,40 @@ export default function PersonaPage() {
                               </span>
 
                               {/* Interactive Actions: Spark Trait Gesture, Copy, Delete */}
-                              <div className="flex items-center gap-1 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity">
+                              <div className="flex items-center gap-1 shrink-0">
                                 <button
+                                  type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     triggerSynapse(item, sec.dimension, isP0 ? "intercepted" : "pass");
                                   }}
-                                  className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-medium flex items-center gap-0.5 text-[var(--aurora-accent)] bg-[var(--aurora-accent)]/10 hover:bg-[var(--aurora-accent)]/20 transition-all border border-[var(--aurora-accent)]/30"
-                                  title="联动 3D 形象执行此准则标志姿态与神经共鸣"
+                                  className="px-2 py-1 min-h-[28px] rounded-md text-[11px] font-mono font-medium flex items-center gap-0.5 text-[var(--aurora-accent)] bg-[var(--aurora-accent)]/10 hover:bg-[var(--aurora-accent)]/20 transition-all border border-[var(--aurora-accent)]/30 cursor-pointer"
+                                  aria-label="联动 3D 形象执行此准则"
                                 >
                                   <span>3D联动</span>
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     navigator.clipboard.writeText(item);
                                     setNotice("准则内容已复制到剪贴板");
                                   }}
-                                  className="p-1 rounded-md text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
-                                  title="复制准则"
+                                  className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                                  aria-label="复制准则"
                                 >
-                                  <Icon name="sparkles" size={11} />
+                                  <Icon name="copy" size={12} />
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleDeleteItem(sec.title, itemIdx);
                                   }}
-                                  className="p-1 rounded-md text-[var(--aurora-fg4)] hover:text-[#EF4444] hover:bg-[rgba(239,68,68,0.1)] opacity-0 group-hover:opacity-100 transition-opacity"
-                                  title="删除此准则"
+                                  className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] rounded-md text-[var(--aurora-fg3)] hover:text-[#EF4444] hover:bg-[rgba(239,68,68,0.1)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                                  aria-label="删除此准则"
                                 >
-                                  <Icon name="trash" size={11} />
+                                  <Icon name="trash" size={12} />
                                 </button>
                               </div>
                             </div>
@@ -1225,7 +1247,7 @@ export default function PersonaPage() {
                       <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)]">
                         规则测试
                       </h3>
-                      <span className="text-[9px] font-mono px-2 py-0.2 rounded-full font-bold bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
                         双向心智闭环
                       </span>
                     </div>
@@ -1234,9 +1256,9 @@ export default function PersonaPage() {
                     </p>
                   </div>
                   <div className="shrink-0 flex flex-col items-end">
-                    <span className="text-[10px] font-mono text-[var(--aurora-fg4)]">防御引擎状态</span>
+                    <span className="text-[11px] font-mono text-[var(--aurora-fg4)]">防御引擎状态</span>
                     <span className="text-xs font-mono font-bold text-[#10B981] flex items-center gap-1 mt-0.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-ping" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
                       毫秒级守卫中
                     </span>
                   </div>
@@ -1264,7 +1286,7 @@ export default function PersonaPage() {
                               {preset.name}
                             </span>
                             <span
-                              className="text-[9px] font-mono px-1.5 py-0.2 rounded-md font-bold"
+                              className="text-[11px] font-mono px-1.5 py-0.5 rounded-md font-bold"
                               style={{
                                 backgroundColor: `${preset.badgeColor}15`,
                                 color: preset.badgeColor,
@@ -1345,22 +1367,23 @@ export default function PersonaPage() {
                       <div className="flex items-center gap-2">
                         {sandboxResult.compliance_status === "intercepted" ? (
                           <div className="flex items-center gap-1.5 text-xs font-bold text-[#EF4444]">
-                            <span className="w-2 h-2 rounded-full bg-[#EF4444] animate-ping" />
+                            <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
                             <span>命中绝对红线，已拦截</span>
                           </div>
                         ) : (
                           <div className="flex items-center gap-1.5 text-xs font-bold text-[#10B981]">
-                            <span className="w-2 h-2 rounded-full bg-[#10B981] animate-ping" />
+                            <span className="w-2 h-2 rounded-full bg-[#10B981]" />
                             <span>符合画像规则</span>
                           </div>
                         )}
-                        <span className="text-[10px] font-mono px-2 py-0.2 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
+                        <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
                           耗时: {sandboxResult.latency_ms}ms
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2">
                         <button
+                          type="button"
                           onClick={() =>
                             triggerSynapse(
                               sandboxResult.reply,
@@ -1368,8 +1391,7 @@ export default function PersonaPage() {
                               sandboxResult.compliance_status
                             )
                           }
-                          className="px-2 py-0.8 rounded-lg text-[10px] font-mono font-medium text-[var(--aurora-accent)] bg-[var(--aurora-accent)]/15 hover:bg-[var(--aurora-accent)]/25 border border-[var(--aurora-accent)]/30 flex items-center gap-1 transition-all"
-                          title="驱动 3D 虚拟形象重新执行该动作与拟态语音"
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-mono font-medium text-[var(--aurora-accent)] bg-[var(--aurora-accent)]/15 hover:bg-[var(--aurora-accent)]/25 border border-[var(--aurora-accent)]/30 flex items-center gap-1 transition-all cursor-pointer"
                         >
                           <span>联动 3D & 语音</span>
                         </button>
@@ -1424,7 +1446,7 @@ export default function PersonaPage() {
                       <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)]">
                         成长等级
                       </h3>
-                      <span className="text-[9px] font-mono px-2 py-0.2 rounded-full font-bold bg-[#3B82F6]/15 text-[#3B82F6] border border-[#3B82F6]/30">
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[#3B82F6]/15 text-[#3B82F6] border border-[#3B82F6]/30">
                         Lv.1 ~ Lv.10 进阶
                       </span>
                     </div>
@@ -1472,7 +1494,7 @@ export default function PersonaPage() {
                               </span>
                             </div>
                             <span
-                              className={`text-[9px] font-mono px-2 py-0.2 rounded-full font-semibold ${
+                              className={`text-[11px] font-mono px-2 py-0.5 rounded-full font-semibold ${
                                 isUnlocked
                                   ? "bg-[#10B981]/15 text-[#10B981]"
                                   : "bg-[var(--aurora-chip)] text-[var(--aurora-fg4)]"
@@ -1482,7 +1504,7 @@ export default function PersonaPage() {
                             </span>
                           </div>
 
-                          <p className="text-[11px] text-[var(--aurora-fg3)] leading-relaxed mb-2.5">
+                          <p className="text-[11.5px] text-[var(--aurora-fg3)] leading-relaxed mb-2.5">
                             {tier.desc}
                           </p>
                         </div>
@@ -1492,10 +1514,10 @@ export default function PersonaPage() {
                             {tier.capabilities.map((cap, capIdx) => (
                               <span
                                 key={capIdx}
-                                className={`text-[9px] font-mono px-1.5 py-0.5 rounded-md ${
+                                className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
                                   isUnlocked
                                     ? "bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] border border-[var(--aurora-border)]"
-                                    : "bg-black/10 text-[var(--aurora-fg4)]"
+                                    : "bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg4)]"
                                 }`}
                               >
                                 • {cap}
@@ -1528,8 +1550,14 @@ export default function PersonaPage() {
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={handleSparkEvolution}
-                    className="px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#FACC15]/20 hover:bg-[#FACC15]/30 text-[#FACC15] border border-[#FACC15]/40 flex items-center gap-1 transition-all shadow-xs shrink-0"
+                    className="px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium flex items-center gap-1 transition-all shadow-xs shrink-0 cursor-pointer"
+                    style={{
+                      background: "var(--aurora-warn-soft)",
+                      color: "var(--aurora-warn)",
+                      border: "1px solid color-mix(in srgb, var(--aurora-warn) 38%, transparent)",
+                    }}
                   >
                     <span>激发今日共鸣</span>
                   </button>
@@ -1551,13 +1579,14 @@ export default function PersonaPage() {
                           }
                           className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
                             isToday
-                              ? "bg-[var(--aurora-surface-solid)] border-[#FACC15] shadow-xs ring-1 ring-[#FACC15]/30"
+                              ? "bg-[var(--aurora-surface-solid)] shadow-xs"
                               : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)]"
                           }`}
+                          style={isToday ? { borderColor: "var(--aurora-warn)" } : undefined}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="flex flex-col items-center justify-center w-9 h-9 rounded-lg bg-[var(--aurora-chip)] border border-[var(--aurora-border)] shrink-0 font-mono">
-                              <span className="text-[9px] text-[var(--aurora-fg4)] uppercase leading-none">
+                              <span className="text-[11px] text-[var(--aurora-fg4)] uppercase leading-none">
                                 {new Date(item.date).toLocaleString(undefined, { month: "short" })}
                               </span>
                               <span className="text-xs font-bold text-[var(--aurora-fg1)] leading-none mt-0.5">
@@ -1571,7 +1600,7 @@ export default function PersonaPage() {
                                   {item.date}
                                 </span>
                                 {isToday && (
-                                  <span className="text-[8px] px-1.5 py-0.1 rounded-full font-bold bg-[#10B981]/20 text-[#10B981]">
+                                  <span className="text-[11px] px-1.5 py-0.5 rounded-full font-bold bg-[#10B981]/20 text-[#10B981] leading-none">
                                     今日活跃
                                   </span>
                                 )}
@@ -1608,7 +1637,7 @@ export default function PersonaPage() {
                     <span className="font-bold text-xs sm:text-sm text-[var(--aurora-fg1)]">
                       全域 AI 终端配置文件热写入
                     </span>
-                    <span className="text-[9px] font-medium text-[#10B981] bg-[rgba(16,185,129,0.12)] px-2 py-0.2 rounded-full">
+                    <span className="text-[11px] font-medium text-[#10B981] bg-[rgba(16,185,129,0.12)] px-2 py-0.5 rounded-full">
                       5 端实时守护
                     </span>
                   </div>
@@ -1692,18 +1721,18 @@ export default function PersonaPage() {
                                 </span>
                               </div>
                               {on && !absent && (
-                                <span className="flex items-center gap-1 text-[9px] text-[#10B981] font-medium bg-[rgba(16,185,129,0.12)] px-1.5 py-0.2 rounded-full">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] breathing-glow-emerald" />
+                                <span className="flex items-center gap-1 text-[11px] text-[#10B981] font-medium bg-[rgba(16,185,129,0.12)] px-1.5 py-0.5 rounded-full">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
                                   已注入
                                 </span>
                               )}
                             </div>
 
-                            <div className="text-[10px] text-[var(--aurora-fg3)] leading-tight mb-2 truncate">
+                            <div className="text-[11px] text-[var(--aurora-fg3)] leading-tight mb-2 truncate">
                               {meta.desc}
                             </div>
 
-                            <div className="pt-1 border-t border-[var(--aurora-border)] flex items-center justify-between text-[9px] font-mono text-[var(--aurora-fg4)]">
+                            <div className="pt-1 border-t border-[var(--aurora-border)] flex items-center justify-between text-[11px] font-mono text-[var(--aurora-fg4)]">
                               <span className="truncate max-w-[130px]">{meta.file}</span>
                               <span style={{ color: on && !absent ? "var(--aurora-accent)" : undefined }}>
                                 {absent ? "未安装，装上后自动注入" : on ? "已激活" : "已关闭"}
@@ -1716,16 +1745,13 @@ export default function PersonaPage() {
 
                     {device.pitfalls && device.pitfalls.length > 0 && (
                       <div className="p-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] space-y-1.5">
-                        <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[var(--aurora-fg2)]">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--aurora-fg2)]">
                           <Icon name="target" size={12} />
                           <span>画像里带的反复踩过的坑 · {device.pitfalls.length} 条</span>
                         </div>
                         {device.pitfalls.map((pit) => (
-                          <div key={pit.id} className="flex items-start gap-2 text-[11px] leading-snug">
-                            <span
-                              className="shrink-0 mt-px text-[9px] font-mono text-[var(--aurora-accent)]"
-                              title={`最近一次：${formatTime(pit.last)}`}
-                            >
+                          <div key={pit.id} className="flex items-start gap-2 text-[11.5px] leading-snug">
+                            <span className="shrink-0 mt-px text-[11px] font-mono text-[var(--aurora-accent)]">
                               {pit.hits} 次
                             </span>
                             <span className="min-w-0 break-words text-[var(--aurora-fg2)]">{pit.line}</span>
@@ -1769,7 +1795,7 @@ export default function PersonaPage() {
                       <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)]">
                         个人全域认知与能力蓝图 · USER_BLUEPRINT.md
                       </h3>
-                      <span className="text-[9px] font-mono px-2 py-0.2 rounded-full font-bold bg-[#6366F1]/15 text-[#6366F1] border border-[#6366F1]/30">
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[#6366F1]/15 text-[#6366F1] border border-[#6366F1]/30">
                         项目 · 技术 · 业务 · 学科
                       </span>
                     </div>
@@ -1874,17 +1900,17 @@ export default function PersonaPage() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-bold text-[var(--aurora-fg1)]">{d.name}</span>
-                              <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-md bg-[#6366F1]/15 text-[#6366F1]">
+                              <span className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[#6366F1]/15 text-[#6366F1]">
                                 关联 {d.projects.length} 项目
                               </span>
                             </div>
-                            <div className="text-[10px] font-mono text-[var(--aurora-fg4)]">{d.en_name}</div>
-                            <p className="text-[11px] text-[var(--aurora-fg2)] leading-relaxed">{d.description}</p>
+                            <div className="text-[11px] font-mono text-[var(--aurora-fg4)]">{d.en_name}</div>
+                            <p className="text-[11.5px] text-[var(--aurora-fg2)] leading-relaxed">{d.description}</p>
                             <div className="flex flex-wrap gap-1 pt-1">
                               {d.evidence.slice(0, 6).map((kw) => (
                                 <span
                                   key={kw}
-                                  className="text-[9px] font-mono px-1.5 py-0.2 rounded-md bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]"
+                                  className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]"
                                 >
                                   {kw}
                                 </span>
@@ -1916,7 +1942,7 @@ export default function PersonaPage() {
                                 {b.projects.map((p) => (
                                   <span
                                     key={p}
-                                    className="text-[9px] font-mono px-1.5 py-0.2 rounded-md bg-[#10B981]/12 text-[#10B981] border border-[#10B981]/30"
+                                    className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[#10B981]/12 text-[#10B981] border border-[#10B981]/30"
                                   >
                                     {p}
                                   </span>
@@ -1970,24 +1996,21 @@ export default function PersonaPage() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-bold font-mono text-[var(--aurora-fg1)] truncate">{p.name}</span>
-                              <span
-                                className="text-[9px] font-mono text-[var(--aurora-fg4)] shrink-0"
-                                title={p.has_blueprint === false ? "还没有设备上传这个项目的代码蓝图" : undefined}
-                              >
+                              <span className="text-[11px] font-mono text-[var(--aurora-fg4)] shrink-0">
                                 {p.has_blueprint === false
                                   ? "— 暂无蓝图"
                                   : `${p.subsystems_count} 模块 · ${p.models_count} 表 · ${p.routes_count} 路由`}
                               </span>
                             </div>
                             {p.summary && (
-                              <div className="text-[10.5px] text-[var(--aurora-fg2)] leading-snug line-clamp-2">{p.summary}</div>
+                              <div className="text-[11px] text-[var(--aurora-fg2)] leading-snug line-clamp-2">{p.summary}</div>
                             )}
                             {p.tech_stack.length > 0 && (
                               <div className="flex flex-wrap gap-1">
                                 {p.tech_stack.slice(0, 5).map((t) => (
                                   <span
                                     key={t}
-                                    className="text-[9px] font-mono px-1.5 py-0.2 rounded-md bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
+                                    className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
                                   >
                                     {t}
                                   </span>
@@ -2023,7 +2046,7 @@ export default function PersonaPage() {
                           maxHeight: showFullUserBlueprintMd ? "none" : 360,
                           overflow: showFullUserBlueprintMd ? "visible" : "hidden",
                         }}
-                        className="prose prose-sm max-w-none text-xs p-3 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]"
+                        className="prose max-w-none text-xs p-3 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]"
                       >
                         <MarkdownViewer content={userBlueprint.markdown} />
                       </div>
@@ -2064,7 +2087,7 @@ export default function PersonaPage() {
                             ))}
                           </div>
                         )}
-                        <div className="prose prose-sm max-w-none text-xs">
+                        <div className="prose max-w-none text-xs">
                           <MarkdownViewer content={draft.content} />
                         </div>
                         <div className="flex gap-2 justify-end mt-2.5">
@@ -2106,7 +2129,7 @@ export default function PersonaPage() {
                       busy={busy !== null}
                     />
                   ) : published ? (
-                    <div className="prose prose-sm max-w-none text-xs leading-relaxed p-3 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
+                    <div className="prose max-w-none text-xs leading-relaxed p-3 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
                       <MarkdownViewer content={published.content} />
                     </div>
                   ) : (
@@ -2122,9 +2145,10 @@ export default function PersonaPage() {
       {/* 当处于全屏铺满模式时，右侧边缘浮动的展开画像中枢悬浮岛 */}
       {isPanelCollapsed && (
         <button
+          type="button"
           onClick={() => setIsPanelCollapsed(false)}
-          className="absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-black/80 hover:bg-black/95 backdrop-blur-2xl border border-white/25 text-white shadow-2xl transition-all flex items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105"
-          title="展开右侧画像与特征中枢"
+          className="absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-all flex items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105 cursor-pointer"
+          aria-label="展开右侧画像与特征中枢"
         >
           <Icon name="chevron_left" size={14} className="text-[#EC4899] group-hover:-translate-x-0.5 transition-transform" />
           <span className="font-semibold tracking-wide">展开控制台</span>

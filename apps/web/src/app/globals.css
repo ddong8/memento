@@ -1,6 +1,8 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
+  --breakpoint-xs: 480px;
   /* System fonts only (nothing fetched from abroad), Latin before Chinese so each script gets its best face:
      macOS / iOS: SF (optical sizes) + PingFang SC; Windows 11/10: Segoe UI Variable / Segoe UI + Microsoft YaHei UI;
      Android: Roboto + the vendor's CJK font (HarmonyOS Sans SC, MiSans) or stock Noto Sans CJK SC;
@@ -116,9 +118,9 @@ code, kbd, samp, pre, .font-mono {
   --aurora-bg: #F6F5FA;
   --aurora-bg1: #FFFFFF;
   --aurora-bg2: #EFEBF8;
-  --aurora-glow1: #7C3AED;
-  --aurora-glow2: #EC4899;
-  --aurora-glow3: #06B6D4;
+  --aurora-glow1: transparent;
+  --aurora-glow2: transparent;
+  --aurora-glow3: transparent;
   --aurora-glow4: transparent;
   --aurora-surface: rgba(255, 255, 255, 0.72);
   --aurora-surface-solid: #FFFFFF;
@@ -179,9 +181,9 @@ code, kbd, samp, pre, .font-mono {
   --aurora-bg: #0B0A12;
   --aurora-bg1: #15131F;
   --aurora-bg2: #12101B;
-  --aurora-glow1: #7C3AED;
-  --aurora-glow2: #EC4899;
-  --aurora-glow3: #06B6D4;
+  --aurora-glow1: transparent;
+  --aurora-glow2: transparent;
+  --aurora-glow3: transparent;
   --aurora-glow4: transparent;
   --aurora-surface: rgba(24, 21, 36, 0.68);
   --aurora-surface-solid: #15131F;
@@ -233,10 +235,12 @@ code, kbd, samp, pre, .font-mono {
 /* ---------- ARC (paper minimalist) ---------- */
 :root[data-skin="arc"][data-theme="light"] {
   --aurora-bg: #FAFAF7;
+  --aurora-bg1: #FFFFFF;
   --aurora-bg2: #F2F2EE;
   --aurora-glow1: transparent;
   --aurora-glow2: transparent;
   --aurora-glow3: transparent;
+  --aurora-glow4: transparent;
   --aurora-surface: #FFFFFF;
   --aurora-surface-solid: #FFFFFF;
   --aurora-surface-mute: #F4F4F0;
@@ -249,12 +253,15 @@ code, kbd, samp, pre, .font-mono {
   --aurora-fg4: #9A9A95;
   --aurora-fg5: #BFBFB8;
   --aurora-accent: #C2410C;
+  --aurora-accent-hover: #9A3412;
   --aurora-accent-soft: rgba(194, 65, 12, 0.08);
   --aurora-accent-border: rgba(194, 65, 12, 0.26);
   --aurora-chip: #EFEFEA;
   --aurora-thinking-bg: #F6F6F2;
   --aurora-thinking-header: #F2F2ED;
   --aurora-code-surface: #F4F4EF;
+  --aurora-code-bg: #181816;
+  --aurora-code-fg: #F5F5F2;
   --aurora-user-bubble: rgba(194, 65, 12, 0.075);
   --aurora-user-bubble-border: rgba(194, 65, 12, 0.18);
   --aurora-primary-grad: #C2410C;
@@ -272,10 +279,12 @@ code, kbd, samp, pre, .font-mono {
 
 :root[data-skin="arc"][data-theme="dark"] {
   --aurora-bg: #0B0B0A;
+  --aurora-bg1: #141413;
   --aurora-bg2: #141413;
   --aurora-glow1: transparent;
   --aurora-glow2: transparent;
   --aurora-glow3: transparent;
+  --aurora-glow4: transparent;
   --aurora-surface: #141413;
   --aurora-surface-solid: #141413;
   --aurora-surface-mute: #1C1C1A;
@@ -288,12 +297,15 @@ code, kbd, samp, pre, .font-mono {
   --aurora-fg4: #5C5C57;
   --aurora-fg5: #3A3A37;
   --aurora-accent: #F97316;
+  --aurora-accent-hover: #FB923C;
   --aurora-accent-soft: rgba(249, 115, 22, 0.13);
   --aurora-accent-border: rgba(249, 115, 22, 0.32);
   --aurora-chip: #1F1F1D;
   --aurora-thinking-bg: #181816;
   --aurora-thinking-header: #1C1C1A;
   --aurora-code-surface: #191917;
+  --aurora-code-bg: #0E0E0D;
+  --aurora-code-fg: #F5F5F2;
   --aurora-user-bubble: rgba(249, 115, 22, 0.12);
   --aurora-user-bubble-border: rgba(249, 115, 22, 0.24);
   --aurora-primary-grad: #F97316;
@@ -312,10 +324,12 @@ code, kbd, samp, pre, .font-mono {
 /* ---------- BASELINE (original Tailwind aesthetic) ---------- */
 :root[data-skin="baseline"][data-theme="light"] {
   --aurora-bg: #f9fafb;
+  --aurora-bg1: #ffffff;
   --aurora-bg2: #f3f4f6;
   --aurora-glow1: transparent;
   --aurora-glow2: transparent;
   --aurora-glow3: transparent;
+  --aurora-glow4: transparent;
   --aurora-surface: #ffffff;
   --aurora-surface-solid: #ffffff;
   --aurora-surface-mute: #f3f4f6;
@@ -328,12 +342,15 @@ code, kbd, samp, pre, .font-mono {
   --aurora-fg4: #9ca3af;
   --aurora-fg5: #d1d5db;
   --aurora-accent: #2563eb;
+  --aurora-accent-hover: #1d4ed8;
   --aurora-accent-soft: #dbeafe;
   --aurora-accent-border: rgba(37, 99, 235, 0.28);
   --aurora-chip: #f3f4f6;
   --aurora-thinking-bg: #f9fafb;
   --aurora-thinking-header: #f3f4f6;
   --aurora-code-surface: #f3f4f6;
+  --aurora-code-bg: #111827;
+  --aurora-code-fg: #f1f5f9;
   --aurora-user-bubble: #eff6ff;
   --aurora-user-bubble-border: #bfdbfe;
   --aurora-primary-grad: #2563eb;
@@ -351,10 +368,12 @@ code, kbd, samp, pre, .font-mono {
 
 :root[data-skin="baseline"][data-theme="dark"] {
   --aurora-bg: #0f172a;
+  --aurora-bg1: #1e293b;
   --aurora-bg2: #1e293b;
   --aurora-glow1: transparent;
   --aurora-glow2: transparent;
   --aurora-glow3: transparent;
+  --aurora-glow4: transparent;
   --aurora-surface: #1e293b;
   --aurora-surface-solid: #1e293b;
   --aurora-surface-mute: #0f172a;
@@ -367,12 +386,15 @@ code, kbd, samp, pre, .font-mono {
   --aurora-fg4: #64748b;
   --aurora-fg5: #475569;
   --aurora-accent: #3b82f6;
+  --aurora-accent-hover: #60a5fa;
   --aurora-accent-soft: rgba(59, 130, 246, 0.15);
   --aurora-accent-border: rgba(59, 130, 246, 0.34);
   --aurora-chip: #334155;
   --aurora-thinking-bg: rgba(15, 23, 42, 0.55);
   --aurora-thinking-header: rgba(51, 65, 85, 0.45);
   --aurora-code-surface: rgba(15, 23, 42, 0.65);
+  --aurora-code-bg: #0b1120;
+  --aurora-code-fg: #f1f5f9;
   --aurora-user-bubble: rgba(59, 130, 246, 0.15);
   --aurora-user-bubble-border: rgba(59, 130, 246, 0.3);
   --aurora-primary-grad: #3b82f6;
@@ -403,30 +425,7 @@ body {
   letter-spacing: -0.005em;
 }
 
-/* Aurora-only ambient background rendered by <AuroraBackdrop /> React component */
-@keyframes aurFloat1 {
-  0%   { transform: translate(0, 0) scale(1) rotate(0deg); }
-  33%  { transform: translate(6%, 4%) scale(1.08) rotate(8deg); }
-  66%  { transform: translate(-4%, 8%) scale(0.96) rotate(-6deg); }
-  100% { transform: translate(0, 0) scale(1) rotate(0deg); }
-}
-@keyframes aurFloat2 {
-  0%   { transform: translate(0, 0) scale(1) rotate(0deg); }
-  40%  { transform: translate(-6%, 6%) scale(1.05) rotate(-10deg); }
-  70%  { transform: translate(5%, -4%) scale(0.94) rotate(6deg); }
-  100% { transform: translate(0, 0) scale(1) rotate(0deg); }
-}
-@keyframes aurFloat3 {
-  0%   { transform: translate(0, 0) scale(1) rotate(0deg); }
-  30%  { transform: translate(4%, -5%) scale(1.06) rotate(12deg); }
-  75%  { transform: translate(-5%, 3%) scale(0.98) rotate(-4deg); }
-  100% { transform: translate(0, 0) scale(1) rotate(0deg); }
-}
-@keyframes aurFloat4 {
-  0%   { transform: translate(0, 0) scale(1); opacity: 0.8; }
-  50%  { transform: translate(-3%, 5%) scale(1.1); opacity: 1; }
-  100% { transform: translate(0, 0) scale(1); opacity: 0.8; }
-}
+/* Clean solid surface canvas (no decorative gradient blobs) */
 
 /* stagger entry animation (Arc) */
 @keyframes drFadeIn {
@@ -757,25 +756,40 @@ html[data-theme="dark"] .aurora-btn-glass {
   margin-bottom: 0.1rem;
 }
 
-.prose pre {
-  background: #1e1e1e;
-  color: #f4f4f8;
+.prose pre,
+.prose-compact pre {
+  background: var(--aurora-code-bg, #15131F);
+  color: var(--aurora-code-fg, #ECEAF5);
   border-radius: 0.75rem;
-  padding: 1rem;
+  padding: 0.875rem 1rem;
+  font-size: 0.8125rem;
   overflow-x: auto;
   max-width: 100%;
   -webkit-overflow-scrolling: touch;
-  box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+  overscroll-behavior-x: contain;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
-.prose pre code {
+.prose-compact pre {
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.625rem;
+  margin-top: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+.prose pre code,
+.prose-compact pre code {
   background: transparent !important;
   color: inherit !important;
   padding: 0 !important;
   border: 0 !important;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   line-height: 1.6;
 }
-.prose code {
+.prose-compact pre code {
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.prose code,
+.prose-compact code {
   font-size: 0.85em;
   font-family: var(--font-mono);
 }
@@ -815,47 +829,86 @@ html[data-theme="dark"] .aurora-btn-glass {
   word-break: break-word;
 }
 
-/* Fallback & universal styles for markdown tables */
-.prose table {
+/* Fallback & universal styles for markdown tables (prose + prose-compact) */
+.prose .prose-table-wrap,
+.prose-compact .prose-table-wrap {
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.prose .prose-table-wrap table,
+.prose-compact .prose-table-wrap table {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  width: 100%;
+}
+.prose table,
+.prose-compact table {
+  width: 100%;
+  max-width: 100%;
   border-collapse: collapse;
   margin: 0.875rem 0;
   font-size: 0.875rem;
   border: 1px solid var(--aurora-border);
   border-radius: 0.75rem;
   overflow: hidden;
+  -webkit-overflow-scrolling: touch;
 }
-.prose thead {
+.prose-compact table {
+  margin: 0.5rem 0;
+  font-size: 0.75rem;
+  border-radius: 0.625rem;
+}
+.prose thead,
+.prose-compact thead {
   background: var(--aurora-chip);
   border-bottom: 1px solid var(--aurora-border-strong);
 }
-.prose th {
+.prose th,
+.prose-compact th {
   padding: 0.625rem 1rem;
   font-weight: 600;
   color: var(--aurora-fg1);
   border-right: 1px solid var(--aurora-border);
   text-align: left;
+  white-space: nowrap;
 }
-.prose th:last-child {
+.prose-compact th {
+  padding: 0.4rem 0.65rem;
+}
+.prose th:last-child,
+.prose-compact th:last-child {
   border-right: none;
 }
-.prose tbody tr {
+.prose tbody tr,
+.prose-compact tbody tr {
   border-bottom: 1px solid var(--aurora-border);
   transition: background-color 0.15s ease;
 }
-.prose tbody tr:last-child {
+.prose tbody tr:last-child,
+.prose-compact tbody tr:last-child {
   border-bottom: none;
 }
-.prose tbody tr:hover {
+.prose tbody tr:hover,
+.prose-compact tbody tr:hover {
   background: var(--aurora-chip);
 }
-.prose td {
+.prose td,
+.prose-compact td {
   padding: 0.5rem 1rem;
   color: var(--aurora-fg2);
   border-right: 1px solid var(--aurora-border);
   vertical-align: top;
 }
-.prose td:last-child {
+.prose-compact td {
+  padding: 0.35rem 0.65rem;
+}
+.prose td:last-child,
+.prose-compact td:last-child {
   border-right: none;
 }
 
@@ -880,7 +933,7 @@ html.memento-native-shell body {
   overscroll-behavior-y: auto !important;
 }
 html.memento-native-shell [data-ask-footer] {
-  padding-bottom: 2px !important;
+  padding-bottom: calc(2px + var(--ask-kb-offset, 0px)) !important;
 }
 html.memento-native-shell,
 html.memento-native-shell body {
@@ -891,7 +944,7 @@ html.memento-native-shell .memento-shell-hide {
   display: none !important;
 }
 html.memento-native-shell footer[data-ask-footer="true"] {
-  padding-bottom: 2px !important;
+  padding-bottom: calc(2px + var(--ask-kb-offset, 0px)) !important;
   padding-top: 2px !important;
 }
 /* New mobile native shell (>= v1.0.156) overlays a floating Liquid Glass / BlurView TabBar
@@ -904,13 +957,13 @@ html.memento-glass-tabbar .memento-stage-main {
   overflow: hidden !important;
 }
 html.memento-glass-tabbar .memento-stage-shell {
-  height: calc(100dvh - 3.5rem - var(--memento-tabbar-inset, 0px) - 8px) !important;
-  max-height: calc(100dvh - 3.5rem - var(--memento-tabbar-inset, 0px) - 8px) !important;
+  height: calc(100dvh - 3.5rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px) !important;
+  max-height: calc(100dvh - 3.5rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px) !important;
 }
 @media (min-width: 640px) {
   html.memento-glass-tabbar .memento-stage-shell {
-    height: calc(100dvh - 4rem - var(--memento-tabbar-inset, 0px) - 8px) !important;
-    max-height: calc(100dvh - 4rem - var(--memento-tabbar-inset, 0px) - 8px) !important;
+    height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px) !important;
+    max-height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px) !important;
   }
 }
 html.memento-glass-tabbar footer[data-ask-footer="true"] {
@@ -918,6 +971,7 @@ html.memento-glass-tabbar footer[data-ask-footer="true"] {
   padding-left: 10px !important;
   padding-right: 10px !important;
   padding-bottom: max(2px, calc(var(--memento-tabbar-inset, 0px) - 2px)) !important;
+  padding-bottom: calc(max(2px, calc(var(--memento-tabbar-inset, 0px) - 2px)) + var(--ask-kb-offset, 0px)) !important;
 }
 html.memento-glass-tabbar .ask-footer-card {
   border-radius: 22px !important;
@@ -981,15 +1035,22 @@ html.memento-glass-tabbar {
     margin-bottom: 0.35rem !important;
     border-radius: 8px !important;
   }
-  .prose table {
+  .prose table,
+  .prose-compact table {
+    font-size: 11.5px !important;
+  }
+  .prose > table,
+  .prose-compact > table {
     display: block !important;
     width: 100% !important;
     overflow-x: auto !important;
-    font-size: 11.5px !important;
+    -webkit-overflow-scrolling: touch;
   }
   .prose th,
-  .prose td {
-    padding: 3px 6px !important;
+  .prose td,
+  .prose-compact th,
+  .prose-compact td {
+    padding: 4px 7px !important;
   }
   .prose .katex,
   .prose-ask-mobile .katex {
@@ -1105,6 +1166,10 @@ aside input,
 
 .aurora-gradient-text {
   color: var(--aurora-accent);
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
 }
 
 @keyframes breathingGlow {
@@ -1255,8 +1320,8 @@ html[data-glass="on"][data-theme="dark"] .memento-glass-bar {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Unified desktop background: opaque root canvas prevents macOS native vibrancy grey clash while
-   letting our in-page frosted glass sidebar, headers and cards refract one unified atmospheric backdrop */
+/* Unified desktop background: clean solid root canvas prevents macOS native vibrancy grey clash while
+   keeping sidebar and floating chrome under clean solid/translucent control */
 html[data-client="desktop"][data-native-glass="1"][data-glass="on"],
 html[data-client="desktop"][data-native-glass="1"][data-glass="on"] body {
   background: var(--aurora-bg) !important;
@@ -1269,8 +1334,7 @@ html[data-client="desktop"][data-native-glass="1"][data-glass="on"] aside {
   box-shadow: none;
 }
 html[data-client="desktop"][data-native-glass="1"][data-glass="on"] .memento-main-pane {
-  background: transparent;
-  min-height: 100vh;
+  background: var(--aurora-bg);
   min-height: 100dvh;
   box-shadow: none;
 }
@@ -1316,9 +1380,14 @@ html[data-glass="off"] .memento-glass-chrome {
 
 .ask-footer-extras select,
 .ask-footer-extras input[type="text"] {
-  font-size: 12px !important;
   line-height: 1.35 !important;
   min-width: 0 !important;
+}
+@media (min-width: 768px) {
+  .ask-footer-extras select,
+  .ask-footer-extras input[type="text"] {
+    font-size: 12px !important;
+  }
 }
 
 /* =========================================================================

@@ -1,8 +1,9 @@
 "use client";
 
-import { memo, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { memo, useMemo, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { Icon } from "@/components/aurora/Icon";
+import { CustomSelect, type CustomSelectOption } from "@/components/ui/CustomSelect";
 import { desktop } from "@/lib/desktop";
 import type { AgentCapabilities, AgentQuotasResponse, AskConversationSummary, DeviceSummary, ProjectSummary } from "@/lib/api-client";
 import { isCliAgentMode } from "@/lib/ask/agent-modes";
@@ -129,6 +130,185 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
   } = actions;
   const canPickDir = useSyncExternalStore(noopSubscribe, readCanPickDir, readServerCanPickDir);
 
+  const deviceOptions = useMemo<CustomSelectOption[]>(() => {
+    const opts: CustomSelectOption[] = [{ value: "auto", label: t.ask.autoDispatch }];
+    if (selectedDevice && !["auto", "ask_only", "all"].includes(selectedDevice) && !devices.some((d) => d.device_id === selectedDevice)) {
+      opts.push({ value: selectedDevice, label: selectedDevice, dot: "offline" });
+    }
+    for (const d of devices) {
+      const isOnline = isDeviceOnline(d);
+      opts.push({
+        value: d.device_id,
+        label: d.name,
+        sublabel: isOnline ? (isZh ? "在线" : "Online") : (isZh ? "离线" : "Offline"),
+        dot: isOnline ? "online" : "offline",
+      });
+    }
+    opts.push({ value: "ask_only", label: t.ask.askOnly });
+    return opts;
+  }, [devices, selectedDevice, t.ask.autoDispatch, t.ask.askOnly, isZh]);
+
+  const codeDeviceOptions = useMemo<CustomSelectOption[]>(() => {
+    const opts: CustomSelectOption[] = [{ value: "", label: t.ask.codeOnExecutor }];
+    if (codeDevice && !devices.some((d) => d.device_id === codeDevice)) {
+      opts.push({ value: codeDevice, label: codeDevice, dot: "offline" });
+    }
+    for (const d of devices) {
+      if (d.device_id === selectedDevice) continue;
+      const isOnline = isDeviceOnline(d);
+      opts.push({
+        value: d.device_id,
+        label: d.name,
+        sublabel: isOnline ? (isZh ? "在线" : "Online") : (isZh ? "离线" : "Offline"),
+        dot: isOnline ? "online" : "offline",
+      });
+    }
+    return opts;
+  }, [codeDevice, devices, selectedDevice, t.ask.codeOnExecutor, isZh]);
+
+  const modelOptions = useMemo<CustomSelectOption[]>(() => {
+    const baseList =
+      capabilities?.models && capabilities.models.length > 0
+        ? capabilities.models
+        : FALLBACK_AGENT_MODELS[executionMode] || [];
+    const liveQuotaModels =
+      executionMode === "antigravity" ? quotasData?.tools?.antigravity?.models || [] : [];
+    let list = baseList;
+    if (liveQuotaModels.length > 0) {
+      const merged: Array<{ id: string; name: string; desc?: string }> = [];
+      const seen = new Set<string>();
+      const defItem = baseList.find((m) => m.id === "") || {
+        id: "",
+        name: `默认模型（跟随客户端配置：${liveQuotaModels[0]?.label || "Antigravity"}）`,
+        desc: "使用当前 Antigravity 客户端默认模型",
+      };
+      merged.push(defItem);
+      seen.add("");
+      for (const qm of liveQuotaModels) {
+        if (!qm.model_id || seen.has(qm.model_id)) continue;
+        seen.add(qm.model_id);
+        merged.push({
+          id: qm.model_id,
+          name: qm.label || qm.model_id,
+          desc: qm.status_text ? `${qm.status_text} (实时同步)` : "Antigravity 实时同步",
+        });
+      }
+      for (const bm of baseList) {
+        if (!bm.id || seen.has(bm.id)) continue;
+        seen.add(bm.id);
+        merged.push(bm);
+      }
+      list = merged;
+    }
+    const opts: CustomSelectOption[] = list.map((m) => {
+      const limit = modelLimitOf(quotasData, executionMode, m.id);
+      const note = limit ? modelLimitLabel(limit, isZh) : "";
+      return {
+        value: m.id,
+        label: limit ? `${m.name} · ${note}` : m.name,
+        sublabel: limit ? limit.message : m.desc,
+        dot: limit ? "warn" : undefined,
+      };
+    });
+    opts.push({
+      value: "__custom__",
+      label: isZh ? "自定义输入任意模型…" : "Custom model…",
+      dot: "accent",
+    });
+    return opts;
+  }, [capabilities, executionMode, quotasData, isZh]);
+
+  const effortOptions = useMemo<CustomSelectOption[]>(() => {
+    const source =
+      capabilities?.effort_options && capabilities.effort_options.length > 0
+        ? capabilities.effort_options
+        : [
+            { id: "", name: isZh ? "默认思考强度（跟随配置）" : "Default effort" },
+            { id: "low", name: "Low (快速/轻量思考)" },
+            { id: "medium", name: "Medium (标准思考量)" },
+            { id: "high", name: "High (深度推理/高思考量)" },
+          ];
+    return source.map((opt) => ({ value: opt.id, label: opt.name, sublabel: opt.desc }));
+  }, [capabilities, isZh]);
+
+  const permissionOptions = useMemo<CustomSelectOption[]>(
+    () => PERMISSION_MODE_OPTIONS.map((opt) => ({ value: opt.id, label: isZh ? opt.zh : opt.en })),
+    [isZh],
+  );
+
+  const projectOptions = useMemo<CustomSelectOption[]>(() => {
+    const opts: CustomSelectOption[] = [
+      {
+        value: "",
+        label: projects.length === 0 ? (isZh ? "暂无项目" : "No projects") : (isZh ? "选择项目 (可选)…" : "Select project (optional)…"),
+      },
+    ];
+    if (selectedProjectId && !projects.some((p) => p.id === selectedProjectId) && !isConcreteDevice(selectedDevice)) {
+      const fallbackTitle = resolveSafeProjectName({
+        projectId: selectedProjectId,
+        projectTitle: selectedProjectTitle,
+        projects,
+        cwd,
+        isZh,
+      });
+      opts.push({ value: selectedProjectId, label: fallbackTitle });
+    }
+    for (const p of projects) {
+      if (isConcreteDevice(selectedDevice)) {
+        const hasPathOnDev = projectPathOn(p, folderDev(selectedDevice));
+        if (hasPathOnDev !== undefined && !hasPathOnDev) continue;
+      }
+      const safeOptionTitle = resolveSafeProjectName({
+        projectId: p.id,
+        projectTitle: p.title || p.slug,
+        isZh,
+      });
+      opts.push({ value: p.id, label: safeOptionTitle });
+    }
+    return opts;
+  }, [projects, selectedProjectId, selectedProjectTitle, selectedDevice, cwd, folderDev, isZh]);
+
+  const sessionOptions = useMemo<CustomSelectOption[]>(() => {
+    const opts: CustomSelectOption[] = [
+      {
+        value: "",
+        label: loadingSessions ? (isZh ? "加载会话列表中…" : "Loading sessions…") : (isZh ? "+ 新建独立会话" : "+ New Session"),
+      },
+    ];
+    if (selectedSessionId && !sessions.some((s) => (s.session_id || s.conversation_id) === selectedSessionId)) {
+      const isCurrentActive = Boolean(
+        activeConversation &&
+          (activeConversation.config?.session_id === selectedSessionId || activeConversation.id === selectedSessionId),
+      );
+      const matchedConv = isCurrentActive
+        ? activeConversation
+        : conversations.find((c) => c.config?.session_id === selectedSessionId || c.id === selectedSessionId);
+      const fallbackTitle =
+        matchedConv?.title || (selectedSessionId.length > 25 ? selectedSessionId.slice(0, 25) + "…" : selectedSessionId);
+      opts.push({
+        value: selectedSessionId,
+        label: fallbackTitle.length > 25 ? fallbackTitle.slice(0, 25) + "…" : fallbackTitle,
+      });
+    }
+    for (const s of sessions) {
+      const sid = s.session_id || s.conversation_id;
+      const size = s.resume ? formatContextTokens(s.resume.context_tokens, isZh) : undefined;
+      const matched = conversations.find((c) => c.config?.session_id === sid || c.id === sid);
+      const cleanTitle =
+        (!isJunkSessionTitle(matched?.title) ? matched?.title : undefined) ||
+        (!isJunkSessionTitle(s.title) ? s.title : undefined) ||
+        matched?.title ||
+        s.title;
+      const display = cleanTitle || (sid ? sid.slice(0, 10) + "…" : "会话");
+      opts.push({
+        value: sid,
+        label: display.length > 25 ? display.slice(0, 25) + "…" : display,
+        sublabel: size,
+      });
+    }
+    return opts;
+  }, [loadingSessions, selectedSessionId, sessions, activeConversation, conversations, isZh]);
+
   const handlePickDirectory = async () => {
     if (configLocked) return;
     const picker = desktop()?.pickDirectory;
@@ -179,49 +359,18 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
         }}
       >
         <Icon name="devices" size={13} style={{ color: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "#ef4444" : "var(--aurora-accent)", flexShrink: 0 }} />
-        <select
+        <CustomSelect
           value={selectedDevice}
-          onChange={(e) => handleDeviceChange(e.target.value)}
           disabled={configLocked}
-          style={{
-            background: "transparent",
-            border: "none",
-            outline: "none",
-            color: "var(--aurora-fg1)",
-            fontSize: 12,
-            fontWeight: 500,
-            cursor: configLocked ? "default" : "pointer",
-            maxWidth: "min(220px, 60vw)",
-            flex: "1 1 auto",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            minWidth: 0,
-          }}
-        >
-          <option value="auto" style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-            {t.ask.autoDispatch}
-          </option>
-          {selectedDevice && !["auto", "ask_only", "all"].includes(selectedDevice) && !devices.some((d) => d.device_id === selectedDevice) && (
-            <option value={selectedDevice} style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-              {selectedDevice}
-            </option>
-          )}
-          {devices.map((d) => {
-            const isOnline = isDeviceOnline(d);
-            return (
-              <option key={d.device_id} value={d.device_id} style={{ background: "var(--aurora-surface-solid)", color: isOnline ? "var(--aurora-fg1)" : "var(--aurora-fg3)" }}>
-                {isOnline ? "●" : "○"} {d.name} ({isOnline ? (isZh ? "在线" : "Online") : (isZh ? "离线" : "Offline")})
-              </option>
-            );
-          })}
-          <option value="ask_only" style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-            {t.ask.askOnly}
-          </option>
-        </select>
+          onChange={handleDeviceChange}
+          options={deviceOptions}
+          ariaLabel={isZh ? "执行设备" : "Execution device"}
+          menuTitle={isZh ? "选择执行设备" : "Select Device"}
+          maxWidthClass="max-w-[min(220px,60vw)]"
+          className="text-[12px] font-medium"
+        />
         {!isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" && (
           <span
-            title={isZh ? "目标设备当前离线，请在目标机器上启动 Memento 客户端" : "Target device is offline, please start Memento on target device"}
             style={{
               fontSize: 11,
               color: "#ef4444",
@@ -240,7 +389,6 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
       {/* Where the code is: another device's folder, synced to the one running the agent and back */}
       {isCliAgentMode(executionMode) && isConcreteDevice(selectedDevice) && devices.length > 1 && (
         <div
-          title={t.ask.codeDeviceHint}
           style={{
             display: "inline-flex",
             alignItems: "center",
@@ -258,45 +406,16 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
         >
           <Icon name="code" size={13} style={{ color: codeDevice ? "var(--aurora-accent)" : "var(--aurora-fg3)", flexShrink: 0 }} />
           <span style={{ color: "var(--aurora-fg2)", whiteSpace: "nowrap", flexShrink: 0 }}>{t.ask.codeOn}</span>
-          <select
+          <CustomSelect
             value={codeDevice}
-            onChange={(e) => handleCodeDeviceChange(e.target.value)}
             disabled={configLocked}
-            style={{
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              color: codeDevice ? "var(--aurora-accent)" : "var(--aurora-fg1)",
-              fontSize: 12,
-              fontWeight: codeDevice ? 600 : 500,
-              cursor: configLocked ? "default" : "pointer",
-              maxWidth: "min(180px, 50vw)",
-              flex: "1 1 auto",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              minWidth: 0,
-            }}
-          >
-            <option value="" style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-              {t.ask.codeOnExecutor}
-            </option>
-            {codeDevice && !devices.some((d) => d.device_id === codeDevice) && (
-              <option value={codeDevice} style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg3)" }}>
-                {codeDevice}
-              </option>
-            )}
-            {devices
-              .filter((d) => d.device_id !== selectedDevice)
-              .map((d) => {
-                const isOnline = isDeviceOnline(d);
-                return (
-                  <option key={d.device_id} value={d.device_id} style={{ background: "var(--aurora-surface-solid)", color: isOnline ? "var(--aurora-fg1)" : "var(--aurora-fg3)" }}>
-                    {isOnline ? "●" : "○"} {d.name}
-                  </option>
-                );
-              })}
-          </select>
+            onChange={handleCodeDeviceChange}
+            options={codeDeviceOptions}
+            ariaLabel={t.ask.codeOn}
+            menuTitle={t.ask.codeDeviceHint}
+            maxWidthClass="max-w-[min(180px,50vw)]"
+            className={`text-[12px] ${codeDevice ? "font-semibold" : "font-medium"}`}
+          />
         </div>
       )}
 
@@ -378,9 +497,11 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
             <button
               type="button"
               onClick={() => setShowCwd(false)}
+              aria-label={isZh ? "收起工作目录" : "Hide working directory"}
+              className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md hover:bg-[var(--aurora-surface-solid)] transition-colors"
               style={{ background: "none", border: "none", color: "var(--aurora-fg4)", cursor: "pointer", padding: 0, flexShrink: 0 }}
             >
-              <Icon name="close" size={11} />
+              <Icon name="close" size={12} />
             </button>
           </div>
         ) : (
@@ -441,7 +562,6 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               overflow: "hidden",
               boxSizing: "border-box",
             }}
-            title={isZh ? "输入任意模型名称或标识符" : "Input custom model identifier"}
           >
             <Icon name="sparkles" size={13} style={{ color: "var(--aurora-accent)", flexShrink: 0 }} />
             <input
@@ -472,10 +592,11 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
                 setSelectedModel("");
                 persistCurrentConfig({ model: "" });
               }}
+              aria-label={isZh ? "返回快捷预设列表" : "Return to preset list"}
+              className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md hover:bg-[var(--aurora-surface-solid)] transition-colors"
               style={{ background: "none", border: "none", color: "var(--aurora-fg4)", cursor: "pointer", padding: 0, flexShrink: 0 }}
-              title={isZh ? "返回快捷预设列表" : "Return to preset list"}
             >
-              <Icon name="close" size={11} />
+              <Icon name="close" size={12} />
             </button>
           </div>
         ) : (
@@ -495,107 +616,40 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               overflow: "hidden",
               boxSizing: "border-box",
             }}
-            title={isZh ? "选择调用的模型" : "Select model"}
           >
             <Icon name="sparkles" size={13} style={{ color: selectedModel ? "var(--aurora-accent)" : "var(--aurora-fg3)", flexShrink: 0 }} />
-            <select
+            <CustomSelect
               value={selectedModel}
-              onChange={(e) => {
-                if (e.target.value === "__custom__") {
+              onChange={(val) => {
+                if (val === "__custom__") {
                   setIsCustomModel(true);
                   setSelectedModel("");
                   persistCurrentConfig({ model: "" });
                 } else {
-                  setSelectedModel(e.target.value);
-                  persistCurrentConfig({ model: e.target.value });
+                  setSelectedModel(val);
+                  persistCurrentConfig({ model: val });
                 }
               }}
-              style={{
-                background: "transparent",
-                border: "none",
-                outline: "none",
-                color: "var(--aurora-fg1)",
-                fontSize: 12,
-                fontWeight: selectedModel ? 600 : 500,
-                cursor: "pointer",
-                maxWidth: "min(200px, 50vw)",
-                flex: "1 1 auto",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                minWidth: 0,
-              }}
-            >
-              {(() => {
-                const baseList = (capabilities?.models && capabilities.models.length > 0)
-                  ? capabilities.models
-                  : (FALLBACK_AGENT_MODELS[executionMode] || []);
-                const liveQuotaModels = executionMode === "antigravity"
-                  ? (quotasData?.tools?.antigravity?.models || [])
-                  : [];
-                if (liveQuotaModels.length === 0) return baseList;
-                const merged: Array<{ id: string; name: string; desc?: string }> = [];
-                const seen = new Set<string>();
-                const defItem = baseList.find((m) => m.id === "") || {
-                  id: "",
-                  name: `默认模型（跟随客户端配置：${liveQuotaModels[0]?.label || "Antigravity"}）`,
-                  desc: "使用当前 Antigravity 客户端默认模型",
-                };
-                merged.push(defItem);
-                seen.add("");
-                for (const qm of liveQuotaModels) {
-                  if (!qm.model_id || seen.has(qm.model_id)) continue;
-                  seen.add(qm.model_id);
-                  merged.push({
-                    id: qm.model_id,
-                    name: qm.label || qm.model_id,
-                    desc: qm.status_text ? `${qm.status_text} (实时同步)` : "Antigravity 实时同步",
-                  });
-                }
-                for (const bm of baseList) {
-                  if (!bm.id || seen.has(bm.id)) continue;
-                  seen.add(bm.id);
-                  merged.push(bm);
-                }
-                return merged;
-              })().map((m) => {
-                const limit = modelLimitOf(quotasData, executionMode, m.id);
-                const note = limit ? modelLimitLabel(limit, isZh) : "";
-                return (
-                  <option
-                    key={m.id}
-                    value={m.id}
-                    title={limit ? `${note}（${isZh ? "选了也能跑，设备会自动换别的模型" : "still runs: the device switches to another model"}）\n${limit.message}` : m.desc}
-                    style={{ background: "var(--aurora-surface-solid)", color: limit ? "var(--aurora-fg3)" : "var(--aurora-fg1)" }}
-                  >
-                    {limit ? `${m.name} · ${note}` : m.name}
-                  </option>
-                );
-              })}
-              <option value="__custom__" style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-accent)" }}>
-                {isZh ? "自定义输入任意模型…" : "Custom model…"}
-              </option>
-            </select>
+              options={modelOptions}
+              searchable={modelOptions.length > 8}
+              ariaLabel={isZh ? "选择调用的模型" : "Select model"}
+              menuTitle={isZh ? "选择调用的模型" : "Select Model"}
+              maxWidthClass="max-w-[min(200px,50vw)]"
+              className={`text-[12px] ${selectedModel ? "font-semibold" : "font-medium"}`}
+            />
             <button
               type="button"
               onClick={() => reloadCapabilities(true)}
               disabled={isRefreshingCaps}
-              title={isZh ? "点击自动从设备与官方在线拉取最新模型" : "Sync latest models from device & upstream"}
+              aria-label={isZh ? "刷新模型列表" : "Refresh models"}
+              className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-surface-solid)] transition-colors"
               style={{
                 background: "none",
                 border: "none",
-                padding: "2px 2px",
                 cursor: "pointer",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "var(--aurora-fg3)",
-                opacity: isRefreshingCaps ? 0.5 : 0.8,
-                transition: "color 0.15s ease, opacity 0.15s ease",
+                opacity: isRefreshingCaps ? 0.5 : 0.85,
                 flexShrink: 0,
               }}
-              onMouseEnter={(e) => (e.currentTarget.style.color = "var(--aurora-accent)")}
-              onMouseLeave={(e) => (e.currentTarget.style.color = "var(--aurora-fg3)")}
             >
               <Icon name="refresh" size={12} className={isRefreshingCaps ? "animate-spin" : ""} />
             </button>
@@ -621,45 +675,20 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
             overflow: "hidden",
             boxSizing: "border-box",
           }}
-          title={isZh ? "调节推理思考深度 (Reasoning Effort)" : "Adjust reasoning effort"}
         >
           <Icon name="brain" size={13} style={{ color: selectedEffort ? "var(--aurora-accent)" : "var(--aurora-fg3)", flexShrink: 0 }} />
-          <select
+          <CustomSelect
             value={selectedEffort}
-            onChange={(e) => {
-              setSelectedEffort(e.target.value);
-              persistCurrentConfig({ effort: e.target.value });
+            onChange={(val) => {
+              setSelectedEffort(val);
+              persistCurrentConfig({ effort: val });
             }}
-            style={{
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              color: "var(--aurora-fg1)",
-              fontSize: 12,
-              fontWeight: selectedEffort ? 600 : 500,
-              cursor: "pointer",
-              maxWidth: "min(170px, 40vw)",
-              flex: "1 1 auto",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              minWidth: 0,
-            }}
-          >
-            {(capabilities?.effort_options && capabilities.effort_options.length > 0
-              ? capabilities.effort_options
-              : [
-                  { id: "", name: isZh ? "默认思考强度（跟随配置）" : "Default effort" },
-                  { id: "low", name: "Low (快速/轻量思考)" },
-                  { id: "medium", name: "Medium (标准思考量)" },
-                  { id: "high", name: "High (深度推理/高思考量)" },
-                ]
-            ).map((opt) => (
-              <option key={opt.id} value={opt.id} title={opt.desc} style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-                {opt.name}
-              </option>
-            ))}
-          </select>
+            options={effortOptions}
+            ariaLabel={isZh ? "推理思考强度" : "Reasoning effort"}
+            menuTitle={isZh ? "推理思考强度" : "Reasoning Effort"}
+            maxWidthClass="max-w-[min(170px,40vw)]"
+            className={`text-[12px] ${selectedEffort ? "font-semibold" : "font-medium"}`}
+          />
         </div>
       )}
 
@@ -682,36 +711,22 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
             overflow: "hidden",
             boxSizing: "border-box",
           }}
-          title={isZh ? "智能体运行命令、修改文件前要不要先问你" : "When the agent asks before running commands or editing files"}
         >
           <Icon name="lock" size={13} style={{ color: permissionMode !== "full" ? "var(--aurora-accent)" : "var(--aurora-fg3)", flexShrink: 0 }} />
-          <select
+          <CustomSelect
             value={permissionMode}
-            onChange={(e) => {
-              const next = normalizePermissionMode(e.target.value);
+            onChange={(val) => {
+              const next = normalizePermissionMode(val);
               setPermissionMode(next);
               rememberPermissionMode(next);
               persistCurrentConfig({ permission_mode: next });
             }}
-            style={{
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              color: "var(--aurora-fg1)",
-              fontSize: 12,
-              fontWeight: permissionMode !== "full" ? 600 : 500,
-              cursor: "pointer",
-              maxWidth: "min(200px, 46vw)",
-              flex: "1 1 auto",
-              minWidth: 0,
-            }}
-          >
-            {PERMISSION_MODE_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id} style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-                {isZh ? opt.zh : opt.en}
-              </option>
-            ))}
-          </select>
+            options={permissionOptions}
+            ariaLabel={isZh ? "权限模式" : "Permission mode"}
+            menuTitle={isZh ? "智能体执行权限" : "Permission Mode"}
+            maxWidthClass="max-w-[min(200px,46vw)]"
+            className={`text-[12px] ${permissionMode !== "full" ? "font-semibold" : "font-medium"}`}
+          />
         </div>
       )}
 
@@ -725,7 +740,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
             persistCurrentConfig({ worktree: next });
           }}
           aria-pressed={worktreeMode}
-          title={worktreeMode ? t.taskRun.worktreeOn : t.taskRun.worktreeOff}
+          aria-label={worktreeMode ? t.taskRun.worktreeOn : t.taskRun.worktreeOff}
           style={{
             display: "inline-flex",
             alignItems: "center",
@@ -765,70 +780,23 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
             overflow: "hidden",
             boxSizing: "border-box",
           }}
-          title={isZh ? "关联项目代码库" : "Associate project repository"}
         >
           <Icon name="code" size={13} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-          <select
+          <CustomSelect
             value={selectedProjectId}
             disabled={configLocked}
-            onChange={(e) => {
+            onChange={(val) => {
               if (configLockedRef.current) return;
               takeOverCascade();
-              handleSelectProject(e.target.value);
+              void handleSelectProject(val);
             }}
-            style={{
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              color: "var(--aurora-fg1)",
-              fontSize: 12,
-              fontWeight: 500,
-              cursor: configLocked ? "default" : "pointer",
-              maxWidth: "min(200px, 50vw)",
-              flex: "1 1 auto",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              minWidth: 0,
-            }}
-          >
-            <option value="" style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-              {projects.length === 0 ? (isZh ? "暂无项目" : "No projects") : (isZh ? "选择项目 (可选)..." : "Select project (optional)...")}
-            </option>
-            {selectedProjectId && !projects.some((p) => p.id === selectedProjectId) && !isConcreteDevice(selectedDevice) && (() => {
-              const fallbackTitle = resolveSafeProjectName({
-                projectId: selectedProjectId,
-                projectTitle: selectedProjectTitle,
-                projects,
-                cwd,
-                isZh,
-              });
-              return (
-                <option value={selectedProjectId} style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-                  {fallbackTitle}
-                </option>
-              );
-            })()}
-            {projects
-              .filter((p) => {
-                if (!isConcreteDevice(selectedDevice)) return true;
-                const hasPathOnDev = projectPathOn(p, folderDev(selectedDevice));
-                if (hasPathOnDev !== undefined) return Boolean(hasPathOnDev);
-                return true;
-              })
-              .map((p) => {
-              const safeOptionTitle = resolveSafeProjectName({
-                projectId: p.id,
-                projectTitle: p.title || p.slug,
-                isZh,
-              });
-              return (
-                <option key={p.id} value={p.id} style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-                  {safeOptionTitle}
-                </option>
-              );
-            })}
-          </select>
+            options={projectOptions}
+            searchable={projectOptions.length > 8}
+            ariaLabel={isZh ? "关联项目代码库" : "Associate project repository"}
+            menuTitle={isZh ? "选择关联项目" : "Select Project"}
+            maxWidthClass="max-w-[min(200px,50vw)]"
+            className="text-[12px] font-medium"
+          />
         </div>
       )}
 
@@ -851,66 +819,21 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               overflow: "hidden",
               boxSizing: "border-box",
             }}
-            title={isZh ? "续接该项目下的历史会话" : "Resume historical session"}
           >
             <Icon name="clock" size={13} style={{ color: selectedSessionId ? "var(--aurora-accent)" : "var(--aurora-fg3)", flexShrink: 0 }} />
-            <select
+            <CustomSelect
               value={selectedSessionId}
-              onChange={(e) => {
-                if (!configLockedRef.current) void handleSelectSession(e.target.value);
-              }}
               disabled={loadingSessions || configLocked}
-              style={{
-                background: "transparent",
-                border: "none",
-                outline: "none",
-                color: selectedSessionId ? "var(--aurora-accent)" : "var(--aurora-fg1)",
-                fontSize: 12,
-                fontWeight: selectedSessionId ? 600 : 500,
-                cursor: configLocked ? "default" : "pointer",
-                maxWidth: "min(220px, 55vw)",
-                flex: "1 1 auto",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                minWidth: 0,
+              onChange={(val) => {
+                if (!configLockedRef.current) void handleSelectSession(val);
               }}
-            >
-              <option value="" style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-                {loadingSessions ? (isZh ? "加载会话列表中..." : "Loading sessions...") : (isZh ? "+ 新建独立会话" : "+ New Session")}
-              </option>
-              {selectedSessionId && !sessions.some((s) => (s.session_id || s.conversation_id) === selectedSessionId) && (() => {
-                const isCurrentActive = Boolean(
-                  activeConversation &&
-                  (activeConversation.config?.session_id === selectedSessionId ||
-                   activeConversation.id === selectedSessionId)
-                );
-                const matchedConv = isCurrentActive
-                  ? activeConversation
-                  : conversations.find((c) => c.config?.session_id === selectedSessionId || c.id === selectedSessionId);
-                const fallbackTitle = matchedConv?.title || (selectedSessionId.length > 25 ? selectedSessionId.slice(0, 25) + "..." : selectedSessionId);
-                return (
-                  <option value={selectedSessionId} style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-                    {fallbackTitle.length > 25 ? fallbackTitle.slice(0, 25) + "..." : fallbackTitle}
-                  </option>
-                );
-              })()}
-              {sessions.map((s) => {
-                const sid = s.session_id || s.conversation_id;
-                const size = s.resume ? ` · ${formatContextTokens(s.resume.context_tokens, isZh)}` : "";
-                const matched = conversations.find((c) => c.config?.session_id === sid || c.id === sid);
-                const cleanTitle = (!isJunkSessionTitle(matched?.title) ? matched?.title : undefined)
-                  || (!isJunkSessionTitle(s.title) ? s.title : undefined)
-                  || matched?.title
-                  || s.title;
-                const display = cleanTitle || (sid ? sid.slice(0, 10) + "..." : "会话");
-                return (
-                  <option key={sid} value={sid} style={{ background: "var(--aurora-surface-solid)", color: "var(--aurora-fg1)" }}>
-                    {display.length > 25 ? display.slice(0, 25) + "..." : display}{size}
-                  </option>
-                );
-              })}
-            </select>
+              options={sessionOptions}
+              searchable={sessionOptions.length > 8}
+              ariaLabel={isZh ? "续接该项目下的历史会话" : "Resume historical session"}
+              menuTitle={isZh ? "选择历史会话" : "Select Session"}
+              maxWidthClass="max-w-[min(220px,55vw)]"
+              className={`text-[12px] ${selectedSessionId ? "font-semibold" : "font-medium"}`}
+            />
           </div>
         ) : (
           <div
@@ -930,7 +853,6 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               overflow: "hidden",
               boxSizing: "border-box",
             }}
-            title={isZh ? "请先选择项目以查看该项目的历史会话列表" : "Select a project to view its historical sessions"}
           >
             <Icon name="clock" size={13} style={{ color: "var(--aurora-fg3)", opacity: 0.6, flexShrink: 0 }} />
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{isZh ? "选项目看历史会话" : "Select project for sessions"}</span>

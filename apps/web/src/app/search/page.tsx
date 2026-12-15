@@ -7,13 +7,29 @@ import { SearchResult, getApiBase, authFetch } from "@/lib/api-client";
 import { useI18n, fmt } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass, GhostInput, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, GhostInput, TopBar, Skeleton } from "@/components/aurora/primitives";
 
 /** Escape regex metacharacters before building a highlight pattern.
  *  Without this, searching "c++" or "foo(" throws inside the RegExp
  *  constructor and takes the whole result list down with it. */
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 清洗搜索摘要中的原始 Markdown 标记符号，避免在卡片摘要里直接露出 ** / ### / ``` 等原文 */
+function stripMarkdownSnippet(raw: string): string {
+  return raw
+    .replace(/```[\w-]*\n?/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^>\s?/gm, "")
+    .replace(/(\*\*|__)(.*?)\1/g, "$2")
+    .replace(/(\*|_)(.*?)\1/g, "$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*[-*+]\s+/gm, "· ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function SearchPageInner() {
@@ -104,6 +120,22 @@ function SearchPageInner() {
         </div>
       </form>
 
+      {loading && !result && (
+        <div className="space-y-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Glass key={i} padding={18} radius={18} className="space-y-2.5">
+              <div className="flex items-center gap-2">
+                <Skeleton width={26} height={26} radius={8} />
+                <Skeleton width={72} height={20} radius={999} />
+                <Skeleton width={160} height={12} />
+              </div>
+              <Skeleton width="58%" height={16} />
+              <Skeleton width="100%" height={36} />
+            </Glass>
+          ))}
+        </div>
+      )}
+
       {result && (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {/* Say which engine actually answered — a silent keyword fallback
@@ -158,7 +190,9 @@ function SearchPageInner() {
                 >
                   {r.title || r.relative_path}
                 </div>
-                {r.snippet && (
+                {r.snippet && (() => {
+                  const cleanSnippet = stripMarkdownSnippet(r.snippet);
+                  return (
                   <div
                     style={{
                       fontSize: 13,
@@ -172,7 +206,7 @@ function SearchPageInner() {
                     }}
                   >
                     {result.query
-                      ? r.snippet.split(new RegExp(`(${escapeRegExp(result.query)})`, "i")).map((p, j) =>
+                      ? cleanSnippet.split(new RegExp(`(${escapeRegExp(result.query)})`, "i")).map((p, j) =>
                           p.toLowerCase() === result.query.toLowerCase() ? (
                             <mark
                               key={j}
@@ -190,9 +224,10 @@ function SearchPageInner() {
                             <span key={j}>{p}</span>
                           )
                         )
-                      : r.snippet}
+                      : cleanSnippet}
                   </div>
-                )}
+                  );
+                })()}
               </Glass>
             </Link>
           ))}
@@ -213,7 +248,15 @@ function SearchPageInner() {
 // so the error only shows up at build time).
 export default function SearchPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense
+      fallback={
+        <div className="max-w-5xl mx-auto py-4 space-y-4">
+          <Skeleton width={160} height={24} />
+          <Skeleton width="100%" height={42} radius={12} />
+          <Skeleton width="100%" height={120} radius={18} />
+        </div>
+      }
+    >
       <SearchPageInner />
     </Suspense>
   );

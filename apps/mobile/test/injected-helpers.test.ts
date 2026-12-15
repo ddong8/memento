@@ -112,4 +112,68 @@ describe("native shell helpers injected into the web view", () => {
     expect(listeners.scroll).toBeUndefined();
     expect(posted.filter((m) => m.type === "tabbar_compact")).toEqual([]);
   });
+
+  it("forwards window.alert to native alert bridge and syncs data-overlay without harsh CSS !important overrides", () => {
+    const attrs = new Map<string, string>();
+    const injectedStyles: Array<{ innerHTML?: string }> = [];
+    const html: Record<string, unknown> = {
+      nodeType: 1,
+      classList: { add: () => undefined },
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      appendChild: (el: { innerHTML?: string }) => injectedStyles.push(el),
+      style: { setProperty: () => undefined },
+    };
+    const doc: Record<string, unknown> = {
+      documentElement: html,
+      head: html,
+      addEventListener: () => undefined,
+      querySelector: () => null,
+      createElement: () => ({ setAttribute: () => undefined, style: {}, innerHTML: "" }),
+    };
+    const posted: Array<Record<string, unknown>> = [];
+    const observers: Array<{ cb: () => void }> = [];
+    class CaptureObserver {
+      cb: () => void;
+      constructor(cb: () => void) {
+        this.cb = cb;
+        observers.push(this);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const win: Record<string, unknown> = {
+      innerHeight: 800,
+      navigator: {},
+      history: { pushState: () => undefined, replaceState: () => undefined },
+      location: { pathname: "/ask", search: "" },
+      addEventListener: () => undefined,
+      matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
+      ReactNativeWebView: { postMessage: (m: string) => posted.push(JSON.parse(m)) },
+    };
+
+    new Function(
+      "document", "window", "MutationObserver", "history", "location", "localStorage", "navigator", "setTimeout", "requestAnimationFrame", "getComputedStyle",
+      helperScript(),
+    )(doc, win, CaptureObserver, win.history, win.location, { getItem: () => null, setItem: () => undefined }, {}, () => 0, () => 0,
+      () => ({ getPropertyValue: () => "" }));
+
+    // window.alert sends type: "alert" (never swallowed by denied notification permissions)
+    (win.alert as (msg: string) => void)("配置已保存");
+    expect(posted).toContainEqual({ type: "alert", title: "Memento 提示", body: "配置已保存" });
+
+    // data-overlay attribute syncs overlay darkening state
+    attrs.set("data-overlay", "dark");
+    observers.forEach((o) => o.cb());
+    expect(posted).toContainEqual({ type: "overlay", active: true, dark: true });
+    attrs.delete("data-overlay");
+    observers.forEach((o) => o.cb());
+    expect(posted).toContainEqual({ type: "overlay", active: false });
+
+    // Injected CSS avoids overriding compact code blocks and excludes data-compact-input
+    const css = injectedStyles.map((s) => s.innerHTML || "").join("\n");
+    expect(css).not.toContain("padding: 16px !important");
+    expect(css).not.toContain("font-size: 13.5px !important");
+    expect(css).toContain("data-compact-input");
+    expect(css).toContain("data-compact-filter");
+  });
 });

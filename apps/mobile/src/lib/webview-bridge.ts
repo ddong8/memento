@@ -19,6 +19,13 @@ export interface WebViewBridgeMessage {
   glass?: boolean;
   enabled?: boolean;
   connected?: boolean;
+  active?: boolean;
+  dimmed?: boolean;
+  visible?: boolean;
+  open?: boolean;
+  backdrop?: string;
+  topBarBg?: string;
+  statusBarStyle?: "light" | "dark";
   path?: string;
   style?: string;
   title?: string;
@@ -46,6 +53,7 @@ export interface WebViewBridgeMessage {
 }
 
 export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
+  "alert",
   "notify",
   "share",
   "share_file",
@@ -55,9 +63,74 @@ export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
   "haptic",
   "theme",
   "glass",
+  "overlay",
   "snapshot",
   "sse_status",
 ]);
+
+/** Full floating tab bar height (60pt), matching iOS floating dock geometry with 50pt touch targets. */
+export const FULL_TAB_BAR_HEIGHT = 60;
+
+/**
+ * Compute floating tab bar bottom offset using the real OS bottom safe area inset
+ * so Android gesture/3-button navigation bars (24~48dp) and iOS Home Indicators never overlap tabs.
+ */
+export function computeTabBarBottom(insetBottom: number): number {
+  return insetBottom > 0 ? Math.max(insetBottom, 10) : 8;
+}
+
+/**
+ * Compute the exact bottom inset (`--memento-tabbar-inset`) injected into the WebView:
+ * 0 when hidden (keyboard open or offline error screen), otherwise exactly `tabBarHeight + tabBarBottom`.
+ */
+export function computeTabBarInset(opts: {
+  insetBottom: number;
+  keyboardVisible: boolean;
+  hidden?: boolean;
+  tabBarHeight?: number;
+}): number {
+  if (opts.keyboardVisible || opts.hidden) return 0;
+  const height = opts.tabBarHeight ?? FULL_TAB_BAR_HEIGHT;
+  return height + computeTabBarBottom(opts.insetBottom);
+}
+
+/**
+ * Blend a CSS color (`#RGB`, `#RRGGBB`, `rgb()`, `rgba()`) with black by `ratio` (0..1)
+ * so the native status-bar safe area dims in sync when a WebView modal/drawer backdrop opens.
+ */
+export function blendColorWithBlack(color: string, ratio = 0.55): string {
+  const factor = Math.max(0, Math.min(1, 1 - ratio));
+  const c = (color || "").trim();
+  let r: number | null = null;
+  let g: number | null = null;
+  let b: number | null = null;
+
+  const hex3 = /^#([0-9a-f]{3})$/i.exec(c);
+  if (hex3) {
+    [r, g, b] = hex3[1].split("").map((ch) => parseInt(ch + ch, 16));
+  } else {
+    const hex6 = /^#([0-9a-f]{6})$/i.exec(c);
+    if (hex6) {
+      const n = parseInt(hex6[1], 16);
+      r = (n >> 16) & 255;
+      g = (n >> 8) & 255;
+      b = n & 255;
+    } else {
+      const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(c);
+      if (rgb) {
+        r = Number(rgb[1]);
+        g = Number(rgb[2]);
+        b = Number(rgb[3]);
+      }
+    }
+  }
+
+  if (r === null || g === null || b === null) {
+    return "#09080E";
+  }
+  const toHex = (v: number) => Math.round(Math.max(0, Math.min(255, v * factor))).toString(16).padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
 
 /**
  * Generate a strictly monotonic epoch-backed sequence number for iOS Live Activity commands.

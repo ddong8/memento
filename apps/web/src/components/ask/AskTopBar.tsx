@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { api, type AgentQuotasResponse } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
@@ -11,7 +11,7 @@ import type { resolveConversationAgent } from "@/lib/ask/conversation-agent";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme-context";
 import { useSidebar } from "@/lib/sidebar-context";
-import { useIsDesktopApp } from "@/hooks/useClientEnv";
+import { useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { hasNativeMenu, popupNativeMenu, type NativeMenuItem } from "@/lib/native-menu";
 import type { ExecutionMode } from "@/lib/ask/turns";
 import type { ModelQuota } from "@/lib/ask/model-limits";
@@ -81,6 +81,26 @@ export const AskTopBar = memo(function AskTopBar({
   const { theme, toggleTheme } = useTheme();
   const { collapsed, toggleCollapsed } = useSidebar();
   const isDesktopApp = useIsDesktopApp();
+  const isMacDesktop = useIsMacDesktop();
+  const [macFullScreen, setMacFullScreen] = useState(false);
+  useEffect(() => {
+    if (!isMacDesktop) return;
+    const fills = (w: number, h: number) => w >= window.screen.width && h >= window.screen.height;
+    const settle = () => setMacFullScreen(fills(window.outerWidth, window.outerHeight));
+    const timers: number[] = [];
+    const onResize = () => {
+      setMacFullScreen(fills(window.innerWidth, window.innerHeight));
+      timers.splice(0).forEach((id) => window.clearTimeout(id));
+      timers.push(window.setTimeout(settle, 800), window.setTimeout(settle, 1600));
+    };
+    settle();
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [isMacDesktop]);
+  const needMacTrafficPad = isMacDesktop && !macFullScreen;
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const topBarInnerRef = useRef<HTMLDivElement>(null);
@@ -93,7 +113,8 @@ export const AskTopBar = memo(function AskTopBar({
     }
     const barWidth = topBarInnerRef.current?.clientWidth || window.innerWidth;
     const hideDesktopPrimary = barWidth < 520;
-    const hideGitAndHandoff = barWidth < 680;
+    const hideGit = barWidth < 680;
+    const hideSecondary = barWidth < 1160;
     const items: NativeMenuItem[] = [];
     if (hideDesktopPrimary) {
       if (inspector && inspector.mediaList.length > 0) {
@@ -107,16 +128,16 @@ export const AskTopBar = memo(function AskTopBar({
       items.push({ type: "separator" });
     }
     if (activeConversationId) {
-      if (hideGitAndHandoff && canReviewGit && onOpenGitDiff) {
+      if (hideGit && canReviewGit && onOpenGitDiff) {
         items.push({ id: "git_diff", label: isZh ? "代码审阅与 Git 交付" : "Diff Review & Git" });
       }
-      if (hideGitAndHandoff && turnCount > 0 && onOpenHandoff) {
+      if (hideSecondary && turnCount > 0 && onOpenHandoff) {
         items.push({ id: "handoff", label: isZh ? "跨智能体移交任务" : "Handoff to Another Agent" });
       }
       items.push({ id: "select", label: isZh ? "批量多选消息" : "Select messages", checked: selecting });
       items.push({ id: "export", label: isZh ? "导出 Markdown" : "Export Markdown" });
       items.push({ id: "share", label: isZh ? "分享完整会话" : "Share conversation" });
-    } else if (hideGitAndHandoff && canReviewGit && onOpenGitDiff) {
+    } else if (hideGit && canReviewGit && onOpenGitDiff) {
       items.push({ id: "git_diff", label: isZh ? "代码审阅与 Git 交付" : "Diff Review & Git" });
     }
     if (!items.some((it) => !("type" in it))) return;
@@ -137,19 +158,23 @@ export const AskTopBar = memo(function AskTopBar({
   };
 
   return (
-    <header className={`memento-glass-chrome memento-glass-bar ask-gutter-x h-11 sm:h-12 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/96 shrink-0 select-none relative z-20 ${isDesktopApp ? "app-region-drag" : ""}`}>
+    <header
+      className={`memento-glass-chrome memento-glass-bar ask-gutter-x border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/96 shrink-0 select-none relative z-20 ${isDesktopApp ? "app-region-drag" : ""}`}
+      style={{
+        paddingTop: "env(safe-area-inset-top, 0px)",
+      }}
+    >
       <div
         ref={topBarInnerRef}
-        className={`ask-topbar-inner w-full h-full min-w-0 flex items-center justify-between gap-1.5 sm:gap-2.5 ${isDesktopApp ? "app-region-drag" : ""}`}
+        className={`ask-topbar-inner w-full h-11 sm:h-12 min-w-0 flex items-center justify-between gap-1.5 sm:gap-2.5 ${needMacTrafficPad ? "max-lg:pl-[86px]" : ""} ${isDesktopApp ? "app-region-drag" : ""}`}
       >
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
         {/* 移动端与平板侧边菜单开关 */}
         <button
           type="button"
           onClick={() => window.dispatchEvent(new CustomEvent("memento_toggle_sidebar"))}
-          aria-label="打开侧边导航"
-          title={isZh ? "打开侧边栏" : "Open sidebar"}
-          className="lg:hidden p-1.5 -ml-1 rounded-lg text-[var(--aurora-fg2)] active:bg-[var(--aurora-chip)] shrink-0 transition-colors app-region-no-drag"
+          aria-label={isZh ? "打开侧边导航" : "Open sidebar"}
+          className="lg:hidden flex items-center justify-center min-h-[36px] min-w-[36px] -ml-1.5 rounded-lg text-[var(--aurora-fg2)] active:bg-[var(--aurora-chip)] shrink-0 transition-colors app-region-no-drag"
         >
           <Icon name="menu" size={18} />
         </button>
@@ -159,8 +184,8 @@ export const AskTopBar = memo(function AskTopBar({
           <button
             type="button"
             onClick={toggleCollapsed}
-            title="展开侧边栏 (⌘B)"
-            className="hidden lg:flex items-center justify-center p-1.5 -ml-1 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] shrink-0 transition-colors app-region-no-drag"
+            aria-label={isZh ? "展开侧边栏" : "Expand sidebar"}
+            className="hidden lg:flex items-center justify-center min-h-[32px] min-w-[32px] -ml-1 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] shrink-0 transition-colors app-region-no-drag"
             style={{ border: "none", background: "transparent", cursor: "pointer" }}
           >
             <Icon name="sidebar" size={16} />
@@ -176,14 +201,14 @@ export const AskTopBar = memo(function AskTopBar({
                 background: agentColor + "16",
                 border: `1px solid ${agentColor}30`,
               }}
-              title={agent.name}
+              aria-hidden="true"
             >
               <BrandMark id={agent.brandId} size={13} colored />
             </div>
           ) : (
             <div
               className="w-5 h-5 rounded-md flex items-center justify-center shrink-0 bg-[var(--aurora-accent-soft)] border border-[var(--aurora-border)]"
-              title={agent.name || "AI 执事"}
+              aria-hidden="true"
             >
               <Icon
                 name={agent.id === "shell" ? "terminal" : agent.id === "ai" ? "brain" : "sparkles"}
@@ -192,10 +217,7 @@ export const AskTopBar = memo(function AskTopBar({
               />
             </div>
           )}
-          <h1
-            className="text-[13.5px] sm:text-[14px] font-semibold text-[var(--aurora-fg1)] truncate tracking-tight"
-            title={title}
-          >
+          <h1 className="text-[13.5px] sm:text-[14px] font-semibold text-[var(--aurora-fg1)] truncate tracking-tight">
             {title}
           </h1>
         </div>
@@ -211,8 +233,8 @@ export const AskTopBar = memo(function AskTopBar({
               size="sm"
               icon="sidebar"
               onClick={inspector.toggleInspector}
+              aria-label={inspector.isOpen ? (isZh ? "折叠工作台视窗" : "Collapse workbench inspector") : (isZh ? "展开工作台预览" : "Open workbench inspector")}
               style={inspector.isOpen ? { background: "var(--aurora-accent-soft)", color: "var(--aurora-accent)", borderColor: "color-mix(in srgb, var(--aurora-accent) 30%, transparent)" } : undefined}
-              title={inspector.isOpen ? (isZh ? "折叠工作台视窗" : "Collapse workbench inspector") : (isZh ? "展开工作台预览" : "Open workbench inspector")}
             >
               <span className="flex items-center gap-1 sm:gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
@@ -272,24 +294,6 @@ export const AskTopBar = memo(function AskTopBar({
           </div>
         )}
 
-        {/* 跨智能体移交入口（有对话轮次后出现，随顶栏容器宽度自适应） */}
-        {activeConversationId && turnCount > 0 && onOpenHandoff && (
-          <div className="askbar-show-680 shrink-0">
-            <Btn
-              variant="glass"
-              size="sm"
-              icon="arrow_right"
-              onClick={onOpenHandoff}
-              aria-label={isZh ? "跨智能体移交任务" : "Handoff to another agent"}
-              className="askbar-icon-1380"
-            >
-              <span className="askbar-show-1380 font-medium">
-                {isZh ? "移交" : "Handoff"}
-              </span>
-            </Btn>
-          </div>
-        )}
-
         {/* AI 订阅与额度监控入口 (随顶栏容器宽度自适应，杜绝挤压标题或溢出 Windows 标题栏按钮) */}
         <div className="askbar-show-520 shrink-0">
           <Btn
@@ -300,10 +304,10 @@ export const AskTopBar = memo(function AskTopBar({
               void api.getAgentQuotas(selectedDevice);
             }}
             onClick={() => onOpenQuota()}
-            title={
+            aria-label={
               modelQuota?.perModel && modelQuota.percent != null
                 ? `${isZh ? "当前对话模型" : "This conversation's model"} ${modelQuota.label}: ${Math.round(modelQuota.percent)}%`
-                : isZh ? "查看各个 AI 订阅工具额度 (Antigravity/Claude/Codex/WorkBuddy)" : "View AI Subscriptions & Quotas"
+                : isZh ? "查看 AI 额度" : "View AI Quotas"
             }
           >
             <span className="flex items-center gap-1">
@@ -410,9 +414,21 @@ export const AskTopBar = memo(function AskTopBar({
           <span className="askbar-show-1020">{t.ask.newChat}</span>
         </Btn>
 
-        {/* 顶栏可用宽度充裕 (>= 1160px) 时平铺二级操作按钮，避免在 1280px Windows 窗口下溢出撞上最小化按钮 */}
+        {/* 顶栏可用宽度充裕 (>= 1160px) 时平铺二级操作按钮，中等及窄屏平滑收纳到「更多」菜单 */}
         {activeConversationId && turnCount > 0 && (
           <div className="askbar-show-1160 items-center gap-1 sm:gap-1.5">
+            {onOpenHandoff && (
+              <Btn
+                variant="glass"
+                size="sm"
+                icon="arrow_right"
+                onClick={onOpenHandoff}
+                aria-label={isZh ? "跨智能体移交任务" : "Handoff to another agent"}
+                className="shrink-0 askbar-icon-1380"
+              >
+                <span className="askbar-show-1380 font-medium">{isZh ? "移交" : "Handoff"}</span>
+              </Btn>
+            )}
             <Btn
               variant={selecting ? "primary" : "glass"}
               size="sm"
@@ -420,7 +436,7 @@ export const AskTopBar = memo(function AskTopBar({
               onClick={() => {
                 onToggleSelectTurns();
               }}
-              title={isZh ? "多选消息/问答分享" : "Select messages to share"}
+              aria-label={isZh ? "多选消息/问答分享" : "Select messages to share"}
               className="shrink-0 askbar-icon-1380"
             >
               <span className="askbar-show-1380">{isZh ? "多选" : "Select"}</span>
@@ -430,7 +446,7 @@ export const AskTopBar = memo(function AskTopBar({
               size="sm"
               icon="download"
               onClick={onExportMarkdown}
-              title={isZh ? "导出 Markdown" : "Export Markdown report"}
+              aria-label={isZh ? "导出 Markdown" : "Export Markdown report"}
               className="shrink-0 askbar-icon-1380"
             >
               <span className="askbar-show-1380">{isZh ? "导出" : "Export"}</span>
@@ -440,7 +456,7 @@ export const AskTopBar = memo(function AskTopBar({
               size="sm"
               icon="share"
               onClick={() => onShare()}
-              title={isZh ? "分享整场对话" : "Share full conversation"}
+              aria-label={isZh ? "分享整场对话" : "Share full conversation"}
               className="shrink-0 askbar-icon-1380"
             >
               <span className="askbar-show-1380">{isZh ? "分享" : "Share"}</span>
@@ -580,7 +596,7 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       onOpenHandoff();
                     }}
-                    className="askbar-only-lt-680 px-3 py-2 text-xs items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
+                    className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
                   >
                     <Icon name="arrow_right" size={14} className="text-[var(--aurora-accent)]" />
                     <span>{isZh ? "跨智能体移交任务" : "Handoff to Another Agent"}</span>

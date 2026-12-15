@@ -224,7 +224,7 @@ export default function AiContextBar({
               </button>
             )}
           </div>
-          <div className="prose prose-sm max-w-none w-full" style={{ fontSize: 12 }}>
+          <div className="prose max-w-none w-full" style={{ fontSize: 12 }}>
             <MarkdownViewer content={stats?.checkpoint_summary || ""} compactText={true} />
           </div>
         </div>

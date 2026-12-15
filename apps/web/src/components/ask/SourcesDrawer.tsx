@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
+import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { useI18n } from "@/lib/i18n";
 import { formatExcerpt, formatRelativeTime, type Source } from "@/lib/ask/turns";
 
@@ -67,7 +68,10 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            padding: "16px 20px",
+            paddingTop: "calc(16px + env(safe-area-inset-top, 0px))",
+            paddingRight: 20,
+            paddingBottom: 16,
+            paddingLeft: 20,
             borderBottom: "1px solid var(--aurora-border)",
           }}
         >
@@ -94,13 +98,9 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
           <button
             type="button"
             onClick={onClose}
+            aria-label={isZh ? "关闭引用来源" : "Close sources"}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] transition-colors"
             style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: 30,
-              height: 30,
-              borderRadius: 8,
               background: "transparent",
               border: "none",
               color: "var(--aurora-fg3)",
@@ -116,7 +116,7 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
           style={{
             flex: 1,
             overflowY: "auto",
-            padding: "14px 14px calc(14px + var(--memento-tabbar-inset, 0px))",
+            padding: "14px 14px calc(14px + env(safe-area-inset-bottom, 0px) + var(--memento-tabbar-inset, 0px))",
             display: "flex",
             flexDirection: "column",
             gap: 12,
@@ -194,7 +194,7 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
               {s.excerpt && (
                 <div
                   style={{
-                    fontSize: 12,
+                    fontSize: 12.5,
                     lineHeight: 1.6,
                     color: "var(--aurora-fg2)",
                     background: "var(--aurora-surface-solid)",
@@ -202,13 +202,12 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
                     padding: "10px 12px",
                     border: "1px solid var(--aurora-border)",
                     borderLeft: "3px solid var(--aurora-accent)",
-                    whiteSpace: "pre-wrap",
                     wordBreak: "break-word",
-                    maxHeight: 180,
+                    maxHeight: 220,
                     overflowY: "auto",
                   }}
                 >
-                  {formatExcerpt(s.excerpt)}
+                  <MarkdownViewer content={formatExcerpt(s.excerpt)} compactText />
                 </div>
               )}
             </div>

@@ -296,7 +296,7 @@ export function PullRequestsPanel({
         )}
 
         {open.body?.trim() && (
-          <div className="prose prose-sm max-w-none rounded-xl border border-[var(--aurora-border)] p-3 text-[13px]">
+          <div className="prose max-w-none rounded-xl border border-[var(--aurora-border)] p-3 text-[13px]">
             <MarkdownViewer content={open.body} compactText={true} />
           </div>
         )}

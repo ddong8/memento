@@ -962,7 +962,7 @@ export default function MemoryGalaxy3D({
 
   return (
     <div
-      className={`relative w-full h-full min-h-[340px] sm:min-h-[520px] rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[radial-gradient(ellipse_at_50%_0%,#13172e_0%,#080914_60%,#030308_100%)] shadow-2xl flex flex-col justify-between ${className}`}
+      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[#0B0D18] shadow-2xl flex flex-col justify-between ${className}`}
     >
       {/* 3D WebGL Canvas */}
       <div ref={containerRef} className="absolute inset-0 cursor-grab active:cursor-grabbing z-0 touch-none" />
@@ -972,7 +972,7 @@ export default function MemoryGalaxy3D({
         {/* Left: Galaxy Badge & Filter Type Pills */}
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
           <div className="flex items-center gap-1.5 bg-black/75 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full border border-white/10 shadow-lg pointer-events-auto shrink-0">
-            <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#38BDF8] ${dreamingActive ? "animate-ping" : ""}`} />
+            <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#38BDF8] ${dreamingActive ? "animate-pulse" : ""}`} />
             <span className="text-[11px] sm:text-xs font-bold text-white tracking-wide">
               
               <span className="hidden sm:inline">知识图谱 · </span>
@@ -1063,14 +1063,14 @@ export default function MemoryGalaxy3D({
         <div className="relative z-20 self-center pointer-events-none px-4 mb-2 animate-in fade-in zoom-in-95 duration-150">
           <div className="backdrop-blur-xl px-4 py-2 rounded-2xl border border-[var(--aurora-accent)] bg-black/85 text-white shadow-[0_0_25px_rgba(139,92,246,0.35)] flex items-center gap-2.5 max-w-[420px]">
             <span
-              className="w-2.5 h-2.5 rounded-full shrink-0 animate-ping"
+              className="w-2.5 h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: TYPE_COLOR_HEX[hoveredNode.type] || "#fff" }}
             />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold truncate">{hoveredNode.name}</span>
                 <span
-                  className="text-[9px] font-mono uppercase px-1.5 py-0.2 rounded-md font-bold"
+                  className="text-[11px] font-mono uppercase px-1.5 py-0.5 rounded-md font-bold leading-none"
                   style={{
                     backgroundColor: `${TYPE_COLOR_HEX[hoveredNode.type]}25`,
                     color: TYPE_COLOR_HEX[hoveredNode.type],

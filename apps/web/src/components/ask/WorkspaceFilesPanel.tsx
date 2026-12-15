@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn } from "@/components/aurora/primitives";
+import { Btn, Skeleton } from "@/components/aurora/primitives";
 import { formatApiError, formatWorkspaceFileCommentPrompt } from "@/lib/ask/git-review";
 import { showInAppToast } from "@/lib/native-notify";
 
@@ -33,6 +33,8 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
 
   const [commentLine, setCommentLine] = useState<{ line: number; text: string } | null>(null);
   const [commentText, setCommentText] = useState("");
+  const [visibleFilesLimit, setVisibleFilesLimit] = useState(120);
+  const [visibleLinesLimit, setVisibleLinesLimit] = useState(500);
 
   const loadList = useCallback(async () => {
     if (!deviceId || !cwd) return;
@@ -63,6 +65,7 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
       setEditing(false);
       setCommentLine(null);
       setCommentText("");
+      setVisibleLinesLimit(500);
       setLoadingFile(true);
       setFileError("");
       try {
@@ -110,18 +113,23 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
     return list.filter((p) => p.toLowerCase().includes(q));
   }, [files, query]);
 
+  const visibleFiles = useMemo(() => filtered.slice(0, visibleFilesLimit), [filtered, visibleFilesLimit]);
   const lines = useMemo(() => fileContent.split("\n"), [fileContent]);
+  const visibleLines = useMemo(() => lines.slice(0, visibleLinesLimit), [lines, visibleLinesLimit]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden" data-testid="workspace-files-panel">
       {/* Left file explorer */}
-      <aside className="sm:w-64 shrink-0 border-b sm:border-b-0 sm:border-r border-[var(--aurora-border)] flex flex-col min-h-0 max-h-[38vh] sm:max-h-none bg-[var(--aurora-surface-mute)]">
+      <aside className="sm:w-64 shrink-0 border-b sm:border-b-0 sm:border-r border-[var(--aurora-border)] flex flex-col min-h-0 max-h-[38dvh] sm:max-h-none bg-[var(--aurora-surface-mute)]">
         <div className="p-2 border-b border-[var(--aurora-border)] flex items-center gap-1.5">
           <div className="relative flex-1 min-w-0">
             <input
               type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setVisibleFilesLimit(120);
+              }}
               placeholder={isZh ? "筛选文件路径..." : "Filter files..."}
               className="w-full px-2.5 py-1 rounded-lg text-[12px] bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
             />
@@ -129,8 +137,8 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
           <button
             type="button"
             onClick={() => void loadList()}
-            className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] cursor-pointer"
-            title={isZh ? "刷新文件列表" : "Refresh files"}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] cursor-pointer transition-colors"
+            aria-label={isZh ? "刷新文件列表" : "Refresh files"}
           >
             <Icon name="refresh" size={13} className={loadingList ? "animate-spin" : ""} />
           </button>
@@ -138,13 +146,17 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
 
         <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
           {loadingList && !files && (
-            <div className="text-[12px] text-[var(--aurora-fg3)] p-4 text-center">{isZh ? "读取工作区文件中…" : "Loading files…"}</div>
+            <div className="p-2 space-y-2">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <Skeleton key={idx} width={`${68 + (idx % 3) * 10}%`} height={34} radius={8} />
+              ))}
+            </div>
           )}
           {listError && <div className="text-[12px] text-[#EF4444] p-2.5 break-words">{listError}</div>}
           {!loadingList && !listError && filtered.length === 0 && (
             <div className="text-[12px] text-[var(--aurora-fg3)] p-4 text-center">{isZh ? "没有匹配的文件" : "No matching files"}</div>
           )}
-          {filtered.map((p) => {
+          {visibleFiles.map((p) => {
             const active = p === selectedPath;
             const slash = p.lastIndexOf("/");
             const base = slash >= 0 ? p.slice(slash + 1) : p;
@@ -165,6 +177,17 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
               </button>
             );
           })}
+          {filtered.length > visibleFilesLimit && (
+            <button
+              type="button"
+              onClick={() => setVisibleFilesLimit((prev) => prev + 120)}
+              className="w-full mt-1 py-1.5 rounded-lg border border-dashed border-[var(--aurora-border)] text-[11.5px] text-[var(--aurora-fg2)] hover:border-[var(--aurora-accent)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer"
+            >
+              {isZh
+                ? `加载更多文件（剩余 ${filtered.length - visibleFilesLimit} 个）`
+                : `Load more files (${filtered.length - visibleFilesLimit} left)`}
+            </button>
+          )}
           {truncated && (
             <div className="text-[10.5px] text-[var(--aurora-fg4)] px-2 py-1.5">
               {isZh ? "仅展示前 800 个文件，可用上方搜索过滤" : "Showing first 800 files"}
@@ -210,9 +233,10 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
             </div>
 
             {loadingFile ? (
-              <div className="flex-1 flex items-center justify-center text-[12.5px] text-[var(--aurora-fg3)] gap-2">
-                <Icon name="refresh" size={15} className="animate-spin" style={{ color: "var(--aurora-accent)" }} />
-                <span>{isZh ? "读取文件中…" : "Reading file…"}</span>
+              <div className="flex-1 p-4 space-y-2.5 overflow-hidden">
+                {Array.from({ length: 12 }).map((_, idx) => (
+                  <Skeleton key={idx} width={`${48 + ((idx * 19) % 48)}%`} height={15} radius={5} />
+                ))}
               </div>
             ) : fileError ? (
               <div className="p-4 text-[12.5px] text-[#EF4444]">{fileError}</div>
@@ -229,7 +253,7 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
               />
             ) : (
               <div className="flex-1 overflow-auto font-mono text-[12px] leading-[1.55]">
-                {lines.map((ln, idx) => {
+                {visibleLines.map((ln, idx) => {
                   const lineNum = idx + 1;
                   const active = commentLine?.line === lineNum;
                   return (
@@ -249,7 +273,7 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
                         </span>
                         <span className="flex-1 px-3 whitespace-pre text-[var(--aurora-fg1)]">{ln || " "}</span>
                         {onSendToAgent && (
-                          <span className="px-2 opacity-0 group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center">
+                          <span className="px-2 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center transition-opacity">
                             <Icon name="plus" size={11} />
                           </span>
                         )}
@@ -285,6 +309,19 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
                     </div>
                   );
                 })}
+                {lines.length > visibleLinesLimit && (
+                  <div className="p-3 text-center font-sans border-t border-[var(--aurora-border)]">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLinesLimit((prev) => prev + 500)}
+                      className="px-3.5 py-1.5 rounded-lg border border-dashed border-[var(--aurora-border)] text-[12px] text-[var(--aurora-fg2)] hover:border-[var(--aurora-accent)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer"
+                    >
+                      {isZh
+                        ? `加载更多代码行（已展示 ${visibleLinesLimit} / ${lines.length} 行）`
+                        : `Load more lines (${visibleLinesLimit} / ${lines.length})`}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>

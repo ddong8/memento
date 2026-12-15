@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { useIsClient } from "@/hooks/useClientEnv";
 import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
 import { FiPlay, FiPause, FiVolume2, FiVolumeX, FiMaximize2, FiMinimize2, FiDownload, FiExternalLink, FiCopy, FiCheck, FiAlertCircle, FiVideo, FiFileText, FiRotateCw, FiX, FiFolder, FiSidebar, FiShare2, FiRepeat, FiLayers, FiCamera, FiLock, FiUnlock, FiSearch, FiSliders, FiSmartphone } from "react-icons/fi";
+import { Icon, type IconName } from "@/components/aurora/Icon";
 import { desktop } from "@/lib/desktop";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { shareMediaFile } from "@/lib/media-share";
@@ -77,6 +78,7 @@ export function VideoPlayer({
   const [showRateMenu, setShowRateMenu] = useState<boolean>(false);
   const [quality, setQuality] = useState<"1080p" | "720p">("1080p");
   const [showQualityMenu, setShowQualityMenu] = useState<boolean>(false);
+  const [showMobileMoreMenu, setShowMobileMoreMenu] = useState<boolean>(false);
   const isClientMounted = useIsClient();
   const savedTimeBeforePortal = useRef<number>(0);
   const wasPlayingBeforePortal = useRef<boolean>(false);
@@ -92,7 +94,7 @@ export function VideoPlayer({
   const [gestureOverlay, setGestureOverlay] = useState<{ type: "brightness" | "volume"; value: number } | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{ time: number; x: number; percent: number } | null>(null);
   const [resumeNotice, setResumeNotice] = useState<{ pos: number } | null>(null);
-  const [flashAction, setFlashAction] = useState<{ label: string; icon: string; id: number } | null>(null);
+  const [flashAction, setFlashAction] = useState<{ label: string; icon: IconName; id: number } | null>(null);
   const [isRecovering, setIsRecovering] = useState<boolean>(false);
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
@@ -128,7 +130,7 @@ export function VideoPlayer({
     mode: "none" | "vertical" | "horizontal";
   }>({ x: 0, y: 0, time: 0, brightness: 1.0, volume: 1.0, mode: "none" });
 
-  const triggerFlashAction = useCallback((label: string, icon: string) => {
+  const triggerFlashAction = useCallback((label: string, icon: IconName) => {
     setFlashAction({ label, icon, id: Date.now() });
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     flashTimerRef.current = setTimeout(() => setFlashAction(null), 500);
@@ -144,7 +146,7 @@ export function VideoPlayer({
         cover: "居中裁剪铺满",
         fill: "拉伸填满全屏",
       };
-      triggerFlashAction(labels[nextMode], "📐");
+      triggerFlashAction(labels[nextMode], "layers");
       return nextMode;
     });
   }, [triggerFlashAction]);
@@ -278,7 +280,7 @@ export function VideoPlayer({
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (isScreenLocked) {
-      triggerFlashAction("屏幕已锁定", "🔒");
+      triggerFlashAction("屏幕已锁定", "lock");
       return;
     }
     if (e.touches.length !== 1) return;
@@ -313,13 +315,13 @@ export function VideoPlayer({
         v.currentTime = Math.max(0, v.currentTime - 5);
         setCurrentTime(v.currentTime);
         setSeekFeedback({ text: "-5秒", direction: "left" });
-        triggerFlashAction("-5秒", "⏪");
+        triggerFlashAction("-5秒", "rewind");
       } else if (touchX > rect.width * 0.62) {
         // Fast forward 5s
         v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 5);
         setCurrentTime(v.currentTime);
         setSeekFeedback({ text: "+5秒", direction: "right" });
-        triggerFlashAction("+5秒", "⏩");
+        triggerFlashAction("+5秒", "fast_forward");
       } else {
         // Center double tap: toggle fullscreen
         toggleFullscreen();
@@ -639,6 +641,8 @@ export function VideoPlayer({
       hideControlsTimer.current = setTimeout(() => {
         setShowControls(false);
         setShowRateMenu(false);
+        setShowQualityMenu(false);
+        setShowMobileMoreMenu(false);
       }, 2500);
     }
   }, [isPlaying]);
@@ -646,14 +650,14 @@ export function VideoPlayer({
   const cycleFilterMode = useCallback(() => {
     setFilterMode((prev) => {
       if (prev === "normal") {
-        triggerFlashAction("代码对比度提亮", "✨");
+        triggerFlashAction("代码对比度提亮", "sparkles");
         return "vivid";
       }
       if (prev === "vivid") {
-        triggerFlashAction("夜间暖光护眼", "🌙");
+        triggerFlashAction("夜间暖光护眼", "moon");
         return "warm";
       }
-      triggerFlashAction("标准原画色彩", "🎨");
+      triggerFlashAction("标准原画色彩", "sliders");
       return "normal";
     });
     triggerControlsActivity();
@@ -734,10 +738,10 @@ export function VideoPlayer({
     if (!v) return;
     if (v.paused) {
       v.play().catch(() => {});
-      triggerFlashAction("播放", "▶");
+      triggerFlashAction("播放", "play");
     } else {
       v.pause();
-      triggerFlashAction("暂停", "⏸");
+      triggerFlashAction("暂停", "pause");
     }
   }, [markPreloadActive, triggerFlashAction]);
 
@@ -764,7 +768,7 @@ export function VideoPlayer({
       setIsMuted(false);
     }
     triggerControlsActivity();
-    triggerFlashAction(`音量 ${Math.round(val * 100)}%`, val === 0 ? "🔇" : "🔊");
+    triggerFlashAction(`音量 ${Math.round(val * 100)}%`, val === 0 ? "volume_off" : "volume");
   };
 
   const toggleMute = () => {
@@ -773,7 +777,7 @@ export function VideoPlayer({
     v.muted = !v.muted;
     setIsMuted(v.muted);
     triggerControlsActivity();
-    triggerFlashAction(v.muted ? "静音" : `音量 ${Math.round(volume * 100)}%`, v.muted ? "🔇" : "🔊");
+    triggerFlashAction(v.muted ? "静音" : `音量 ${Math.round(volume * 100)}%`, v.muted ? "volume_off" : "volume");
   };
 
   const captureFrame = useCallback(async () => {
@@ -808,7 +812,7 @@ export function VideoPlayer({
         a.click();
         URL.revokeObjectURL(a.href);
 
-        triggerFlashAction("已截取原画帧", "📸");
+        triggerFlashAction("已截取原画帧", "camera");
         if (captureTimerRef.current) clearTimeout(captureTimerRef.current);
         captureTimerRef.current = setTimeout(() => setIsCapturing(false), 300);
       }, "image/png");
@@ -826,7 +830,7 @@ export function VideoPlayer({
     v.currentTime = target;
     setCurrentTime(target);
     triggerControlsActivity();
-    triggerFlashAction(`${deltaSec > 0 ? "+1帧" : "-1帧"} (${formatTime(target)})`, deltaSec > 0 ? "⏭" : "⏮");
+    triggerFlashAction(`${deltaSec > 0 ? "+1帧" : "-1帧"} (${formatTime(target)})`, deltaSec > 0 ? "skip_next" : "skip_prev");
   }, [triggerControlsActivity, triggerFlashAction]);
 
   const toggleAbPoint = useCallback(() => {
@@ -835,19 +839,19 @@ export function VideoPlayer({
     const cur = v.currentTime;
     setAbLoop((prev) => {
       if (prev.a === null) {
-        triggerFlashAction(`已设A点: ${formatTime(cur)}`, "🅰️");
+        triggerFlashAction(`已设A点: ${formatTime(cur)}`, "repeat");
         return { a: cur, b: null };
       }
       if (prev.b === null) {
         if (cur > prev.a) {
-          triggerFlashAction(`已开启 A-B 循环 (${formatTime(prev.a)} - ${formatTime(cur)})`, "🔁");
+          triggerFlashAction(`已开启 A-B 循环 (${formatTime(prev.a)} - ${formatTime(cur)})`, "repeat");
           return { a: prev.a, b: cur };
         } else {
-          triggerFlashAction(`已重设A点: ${formatTime(cur)}`, "🅰️");
+          triggerFlashAction(`已重设A点: ${formatTime(cur)}`, "repeat");
           return { a: cur, b: null };
         }
       }
-      triggerFlashAction("已清除 A-B 循环", "⚪");
+      triggerFlashAction("已清除 A-B 循环", "stop");
       return { a: null, b: null };
     });
     triggerControlsActivity();
@@ -877,7 +881,7 @@ export function VideoPlayer({
         if (gainNodeRef.current) {
           gainNodeRef.current.gain.value = next ? 2.0 : 1.0;
         }
-        triggerFlashAction(next ? "音量增强 200% (人声提亮)" : "标准音量 100%", next ? "⚡" : "🔉");
+        triggerFlashAction(next ? "音量增强 200% (人声提亮)" : "标准音量 100%", next ? "zap" : "volume");
         return next;
       });
     } catch (e) {
@@ -997,7 +1001,7 @@ export function VideoPlayer({
 
   const toggleLandscapeRotation = useCallback(() => {
     const next = !isLandscapeRotated;
-    triggerFlashAction(next ? "已切换为横屏满屏" : "已切换为竖屏模式", "🔄");
+    triggerFlashAction(next ? "已切换为横屏满屏" : "已切换为竖屏模式", "rotate");
     toggleLandscape();
   }, [isLandscapeRotated, toggleLandscape, triggerFlashAction]);
 
@@ -1006,7 +1010,7 @@ export function VideoPlayer({
     if (v && typeof (v as VendorVideo).webkitEnterFullscreen === "function") {
       try {
         (v as VendorVideo).webkitEnterFullscreen?.();
-        triggerFlashAction("原生全屏", "📱");
+        triggerFlashAction("原生全屏", "smartphone");
         return true;
       } catch (e) {
         console.warn("webkitEnterFullscreen failed", e);
@@ -1028,7 +1032,7 @@ export function VideoPlayer({
       }
       setIsPseudoFullscreen(false);
       resetLandscape();
-      triggerFlashAction("退出全屏", "⛶");
+      triggerFlashAction("退出全屏", "maximize");
       return;
     }
 
@@ -1052,7 +1056,7 @@ export function VideoPlayer({
         }
         setIsFullscreen(false);
         resetLandscape();
-        triggerFlashAction("退出全屏", "⛶");
+        triggerFlashAction("退出全屏", "maximize");
         return;
       } catch (err) {
         console.warn("exitFullscreen failed", err);
@@ -1066,7 +1070,7 @@ export function VideoPlayer({
           (v as VendorVideo).webkitExitFullscreen?.();
           setIsFullscreen(false);
           resetLandscape();
-          triggerFlashAction("退出全屏", "⛶");
+          triggerFlashAction("退出全屏", "maximize");
           return;
         }
       } catch {}
@@ -1078,22 +1082,22 @@ export function VideoPlayer({
         if (el.requestFullscreen) {
           await el.requestFullscreen();
           setIsFullscreen(true);
-          triggerFlashAction("全屏", "⛶");
+          triggerFlashAction("全屏", "maximize");
           return;
         } else if ((el as VendorElement).webkitRequestFullscreen) {
           await (el as VendorElement).webkitRequestFullscreen?.();
           setIsFullscreen(true);
-          triggerFlashAction("全屏", "⛶");
+          triggerFlashAction("全屏", "maximize");
           return;
         } else if ((el as VendorElement).mozRequestFullScreen) {
           await (el as VendorElement).mozRequestFullScreen?.();
           setIsFullscreen(true);
-          triggerFlashAction("全屏", "⛶");
+          triggerFlashAction("全屏", "maximize");
           return;
         } else if ((el as VendorElement).msRequestFullscreen) {
           await (el as VendorElement).msRequestFullscreen?.();
           setIsFullscreen(true);
-          triggerFlashAction("全屏", "⛶");
+          triggerFlashAction("全屏", "maximize");
           return;
         }
       } catch (err) {
@@ -1106,7 +1110,7 @@ export function VideoPlayer({
       try {
         (v as VendorVideo).webkitEnterFullscreen?.();
         setIsFullscreen(true);
-        triggerFlashAction("原生全屏", "📱");
+        triggerFlashAction("原生全屏", "smartphone");
         return;
       } catch (e) {
         console.warn("webkitEnterFullscreen failed", e);
@@ -1119,7 +1123,7 @@ export function VideoPlayer({
       wasPlayingBeforePortal.current = !v.paused;
     }
     setIsPseudoFullscreen(true);
-    triggerFlashAction("全屏播放", "⛶");
+    triggerFlashAction("全屏播放", "maximize");
   };
 
   // Stable handles for the latest toggleFullscreen/toggleMute: they read current state and are made anew each
@@ -1251,7 +1255,7 @@ export function VideoPlayer({
           v.currentTime = Math.max(0, v.currentTime - 5);
           setCurrentTime(v.currentTime);
           triggerControlsActivity();
-          triggerFlashAction("-5秒", "⏪");
+          triggerFlashAction("-5秒", "rewind");
           break;
         case "arrowright":
         case "l":
@@ -1259,7 +1263,7 @@ export function VideoPlayer({
           v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 5);
           setCurrentTime(v.currentTime);
           triggerControlsActivity();
-          triggerFlashAction("+5秒", "⏩");
+          triggerFlashAction("+5秒", "fast_forward");
           break;
         case "arrowup": {
           e.preventDefault();
@@ -1268,7 +1272,7 @@ export function VideoPlayer({
           setVolume(newVol);
           setIsMuted(false);
           triggerControlsActivity();
-          triggerFlashAction(`音量 ${Math.round(newVol * 100)}%`, "🔊");
+          triggerFlashAction(`音量 ${Math.round(newVol * 100)}%`, "volume");
           break;
         }
         case "arrowdown": {
@@ -1278,7 +1282,7 @@ export function VideoPlayer({
           setVolume(newVol);
           if (newVol === 0) setIsMuted(true);
           triggerControlsActivity();
-          triggerFlashAction(`音量 ${Math.round(newVol * 100)}%`, newVol === 0 ? "🔇" : "🔊");
+          triggerFlashAction(`音量 ${Math.round(newVol * 100)}%`, newVol === 0 ? "volume_off" : "volume");
           break;
         }
         case "m":
@@ -1305,7 +1309,7 @@ export function VideoPlayer({
                   v.textTracks[i].mode = next ? "showing" : "hidden";
                 }
               }
-              triggerFlashAction(next ? "开启字幕" : "关闭字幕", "💬");
+              triggerFlashAction(next ? "开启字幕" : "关闭字幕", "message");
               return next;
             });
             triggerControlsActivity();
@@ -1320,7 +1324,7 @@ export function VideoPlayer({
           if (v) {
             const cur = v.currentTime;
             setAbLoop((prev) => {
-              triggerFlashAction(`已设A点: ${formatTime(cur)}`, "🅰️");
+              triggerFlashAction(`已设A点: ${formatTime(cur)}`, "repeat");
               return { a: cur, b: prev.b && prev.b > cur ? prev.b : null };
             });
             triggerControlsActivity();
@@ -1332,10 +1336,10 @@ export function VideoPlayer({
             const cur = v.currentTime;
             setAbLoop((prev) => {
               if (prev.a !== null && cur > prev.a) {
-                triggerFlashAction(`已开启 A-B 循环 (${formatTime(prev.a)} - ${formatTime(cur)})`, "🔁");
+                triggerFlashAction(`已开启 A-B 循环 (${formatTime(prev.a)} - ${formatTime(cur)})`, "repeat");
                 return { a: prev.a, b: cur };
               }
-              triggerFlashAction(`已设A点: ${formatTime(cur)}`, "🅰️");
+              triggerFlashAction(`已设A点: ${formatTime(cur)}`, "repeat");
               return { a: cur, b: null };
             });
             triggerControlsActivity();
@@ -1344,7 +1348,7 @@ export function VideoPlayer({
         case "\\":
           e.preventDefault();
           setAbLoop({ a: null, b: null });
-          triggerFlashAction("已清除 A-B 循环", "⚪");
+          triggerFlashAction("已清除 A-B 循环", "stop");
           triggerControlsActivity();
           break;
         case ",":
@@ -1439,19 +1443,19 @@ export function VideoPlayer({
       />
       {/* Top Bar Overlay */}
       <div
-        className={`absolute top-0 inset-x-0 z-20 flex items-center justify-between px-3 sm:px-4 py-2.5 sm:py-3 bg-gradient-to-b from-black/85 via-black/40 to-transparent transition-opacity duration-300 ${
+        className={`absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 sm:py-3 bg-gradient-to-b from-black/85 via-black/40 to-transparent transition-opacity duration-300 ${
           effectiveFullscreen ? "pt-[max(0.75rem,env(safe-area-inset-top))]" : ""
         } ${
           !isScreenLocked && (showControls || !isPlaying) ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
-        <div className="flex items-center gap-2 min-w-0 pr-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1 pr-1">
           {effectiveFullscreen && (
             <button
               type="button"
               onClick={toggleFullscreen}
-              title="退出全屏 (ESC)"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 active:bg-white/30 text-white text-xs backdrop-blur-md transition-all shrink-0 mr-1"
+              aria-label="退出全屏"
+              className="flex items-center gap-1 min-h-[32px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 active:bg-white/30 text-white text-xs backdrop-blur-md transition-all shrink-0"
             >
               <FiMinimize2 className="w-3.5 h-3.5" />
               <span className="text-[11px] font-medium hidden xs:inline">返回</span>
@@ -1460,10 +1464,10 @@ export function VideoPlayer({
           <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-[var(--aurora-accent)]/20 text-[var(--aurora-accent)] text-xs shrink-0">
             <FiVideo className="w-3.5 h-3.5" />
           </span>
-          <span className="text-xs font-medium text-white/90 truncate tracking-wide max-w-[120px] sm:max-w-xs md:max-w-md" title={displayTitle}>
+          <span className="text-xs font-medium text-white/90 truncate tracking-wide min-w-0 flex-1">
             {displayTitle}
           </span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white/60 uppercase shrink-0">
+          <span className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white/60 uppercase shrink-0">
             {downloadFilename.split(".").pop() || "VIDEO"}
           </span>
         </div>
@@ -1473,20 +1477,21 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={toggleFullscreen}
-              title="放大全屏播放"
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 active:bg-white/40 text-white text-xs backdrop-blur-md transition-all shadow-sm font-medium shrink-0"
+              aria-label="放大全屏播放"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 active:bg-white/40 text-white text-xs backdrop-blur-md transition-all shadow-sm font-medium shrink-0"
             >
               <FiMaximize2 className="w-3.5 h-3.5 text-white" />
               <span className="text-[11px] whitespace-nowrap">放大全屏</span>
             </button>
           )}
 
-          <div className={effectiveFullscreen ? "flex items-center gap-1.5 shrink-0" : "hidden sm:flex items-center gap-1.5 shrink-0"}>
+          {/* Desktop toolbar actions (always hidden on < sm to avoid narrow fullscreen overflow) */}
+          <div className="hidden sm:flex items-center gap-1.5 shrink-0">
             {localPath && (
               <button
                 type="button"
                 onClick={handleRevealFolder}
-                title="在访达/资源管理器中定位文件"
+                aria-label="在访达或资源管理器中定位文件"
                 className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs"
               >
                 <FiFolder className="w-3.5 h-3.5" />
@@ -1495,16 +1500,16 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={captureFrame}
-              title="截取当前原画帧并复制到剪贴板 (快捷键 S)"
+              aria-label="截取当前原画帧"
               className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs flex items-center gap-1"
             >
               <FiCamera className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline text-[11px]">截图</span>
+              <span className="hidden md:inline text-[11px]">截图</span>
             </button>
             <button
               type="button"
               onClick={handleCopyLink}
-              title={copied ? "已复制" : localPath ? "复制本地文件路径" : "复制视频链接"}
+              aria-label={copied ? "已复制" : localPath ? "复制本地路径" : "复制视频链接"}
               className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs"
             >
               {copied ? <FiCheck className="w-3.5 h-3.5 text-emerald-400" /> : <FiCopy className="w-3.5 h-3.5" />}
@@ -1512,17 +1517,17 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={handleShare}
-              title="分享视频链接"
+              aria-label="分享视频"
               className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs flex items-center gap-1"
             >
               <FiShare2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline text-[11px]">分享</span>
+              <span className="hidden md:inline text-[11px]">分享</span>
             </button>
             {inspector && (
               <button
                 type="button"
                 onClick={() => inspector.openMediaByUrl(src, displayTitle)}
-                title={isPlayingInInspector ? "已在右侧独立视窗播放" : "在右侧独立窗播放"}
+                aria-label={isPlayingInInspector ? "已在独立视窗播放" : "在右侧独立视窗播放"}
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-all ${
                   isPlayingInInspector
                     ? "bg-[var(--aurora-accent)] text-white shadow-xs font-semibold"
@@ -1536,7 +1541,7 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={handleExternalOpen}
-              title={localPath ? "在系统本地播放器打开" : "在独立窗口或系统外部打开"}
+              aria-label={localPath ? "在系统本地播放器打开" : "外部打开"}
               className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs"
             >
               <FiExternalLink className="w-3.5 h-3.5" />
@@ -1548,7 +1553,7 @@ export function VideoPlayer({
                   setShowTranscript((v) => !v);
                   triggerControlsActivity();
                 }}
-                title={showTranscript ? "收起字幕文稿" : "展开对白文稿快速定位"}
+                aria-label={showTranscript ? "收起字幕文稿" : "展开字幕文稿"}
                 className={`p-1.5 rounded-lg transition-colors text-xs flex items-center gap-1 ${
                   showTranscript
                     ? "bg-[var(--aurora-accent)] text-white shadow-xs font-semibold"
@@ -1556,39 +1561,172 @@ export function VideoPlayer({
                 }`}
               >
                 <FiFileText className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline text-[11px]">文稿</span>
+                <span className="hidden md:inline text-[11px]">文稿</span>
               </button>
             )}
-            {/* Playing straight from the device (WebRTC), not through the server */}
             {direct === "on" && (
-              <div
-                title="视频直接从设备传过来（点对点），不经过服务器"
-                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 select-none"
-              >
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 select-none">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 <span>直连</span>
               </div>
             )}
             {isCached && (
-              <div
-                title="视频已缓存在本地，再次播放无需重新下载"
-                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-500/15 text-sky-300 border border-sky-500/25 select-none"
-              >
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-500/15 text-sky-300 border border-sky-500/25 select-none">
                 <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                 <span>已缓存</span>
               </div>
             )}
           </div>
 
+          {/* Mobile fullscreen compact "More" popover (keeps top & bottom bars clean on narrow viewports) */}
+          {effectiveFullscreen && (
+            <div className="relative sm:hidden">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowMobileMoreMenu((v) => !v);
+                  setShowRateMenu(false);
+                  setShowQualityMenu(false);
+                  triggerControlsActivity();
+                }}
+                aria-label="更多播放选项"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+              >
+                <Icon name="more" size={16} />
+              </button>
+              {showMobileMoreMenu && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-full mt-2 w-48 rounded-xl bg-gray-950/95 border border-white/15 backdrop-blur-md shadow-2xl py-1.5 z-40 text-xs text-white/90 flex flex-col"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMoreMenu(false);
+                      void captureFrame();
+                    }}
+                    className="px-3 py-2 flex items-center gap-2.5 hover:bg-white/10 text-left"
+                  >
+                    <Icon name="camera" size={14} />
+                    <span>截取原画帧</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMoreMenu(false);
+                      void handleShare();
+                    }}
+                    className="px-3 py-2 flex items-center gap-2.5 hover:bg-white/10 text-left"
+                  >
+                    <Icon name="share" size={14} />
+                    <span>分享视频</span>
+                  </button>
+                  {src.toLowerCase().endsWith(".mp4") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileMoreMenu(false);
+                        handleQualityChange(quality === "1080p" ? "720p" : "1080p");
+                      }}
+                      className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-white/10 text-left"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon name="sliders" size={14} />
+                        <span>清晰度</span>
+                      </span>
+                      <span className="text-[10.5px] font-mono text-white/60 uppercase">{quality}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMoreMenu(false);
+                      cycleFilterMode();
+                    }}
+                    className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-white/10 text-left"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon name="sparkles" size={14} />
+                      <span>画质滤镜</span>
+                    </span>
+                    <span className="text-[10.5px] text-white/60">
+                      {filterMode === "vivid" ? "提亮" : filterMode === "warm" ? "护眼" : "标准"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMoreMenu(false);
+                      cycleFitMode();
+                    }}
+                    className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-white/10 text-left"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon name="layers" size={14} />
+                      <span>画面比例</span>
+                    </span>
+                    <span className="text-[10.5px] text-white/60">
+                      {fitMode === "cover" ? "铺满" : fitMode === "fill" ? "拉伸" : "原比例"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMoreMenu(false);
+                      toggleAbPoint();
+                    }}
+                    className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-white/10 text-left"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon name="repeat" size={14} />
+                      <span>A-B 循环</span>
+                    </span>
+                    <span className="text-[10.5px] text-white/60">
+                      {abLoop.a === null ? "关" : abLoop.b === null ? "已设A" : "循环中"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMoreMenu(false);
+                      toggleAudioBoost();
+                    }}
+                    className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-white/10 text-left"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon name="volume" size={14} />
+                      <span>人声增强</span>
+                    </span>
+                    <span className="text-[10.5px] text-white/60">{audioBoost ? "200%" : "100%"}</span>
+                  </button>
+                  {hasSubtitles && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileMoreMenu(false);
+                        setShowTranscript((v) => !v);
+                      }}
+                      className="px-3 py-2 flex items-center gap-2.5 hover:bg-white/10 text-left"
+                    >
+                      <Icon name="file_text" size={14} />
+                      <span>{showTranscript ? "收起字幕文稿" : "查看字幕文稿"}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <a
             href={finalDownloadUrl}
             download={downloadFilename}
             target="_blank"
             rel="noopener noreferrer"
-            title="下载/导出完整原片视频文件"
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)] hover:bg-[var(--aurora-accent-hover,var(--aurora-accent))] text-white text-[11px] font-medium transition-all shadow-sm shrink-0"
+            aria-label="下载原片"
+            className="flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)] hover:bg-[var(--aurora-accent-hover,var(--aurora-accent))] text-white text-[11px] font-medium transition-all shadow-sm shrink-0"
           >
-            <FiDownload className="w-3 h-3" />
+            <FiDownload className="w-3.5 h-3.5" />
             <span className="hidden xs:inline">下载原片</span>
           </a>
         </div>
@@ -1600,7 +1738,7 @@ export function VideoPlayer({
           effectiveFullscreen
             ? "flex-1 h-full max-h-none w-full"
             : aspectRatio && aspectRatio < 0.9
-            ? "max-h-[75vh]"
+            ? "max-h-[75dvh]"
             : "aspect-video"
         }`}
         style={
@@ -1786,7 +1924,7 @@ export function VideoPlayer({
               type="button"
               onClick={() => setResumeNotice(null)}
               className="p-1 text-white/60 hover:text-white transition-colors"
-              title="关闭"
+              aria-label="关闭恢复提示"
             >
               <FiX className="w-3.5 h-3.5" />
             </button>
@@ -1796,9 +1934,9 @@ export function VideoPlayer({
         {/* Center Flash Action Ripple Overlay */}
         {flashAction && (
           <div key={flashAction.id} className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
-            <div className="flex flex-col items-center justify-center w-20 h-20 rounded-2xl bg-black/80 border border-white/20 text-white backdrop-blur-md shadow-2xl animate-in zoom-in-75 fade-in duration-200">
-              <span className="text-2xl">{flashAction.icon}</span>
-              <span className="text-[11px] font-medium tracking-wide mt-1 text-white/90">{flashAction.label}</span>
+            <div className="flex flex-col items-center justify-center min-w-[84px] px-3 py-3 rounded-2xl bg-black/80 border border-white/20 text-white backdrop-blur-md shadow-2xl animate-in zoom-in-75 fade-in duration-200">
+              <Icon name={flashAction.icon} size={22} />
+              <span className="text-[11px] font-medium tracking-wide mt-1.5 text-white/90 text-center whitespace-nowrap">{flashAction.label}</span>
             </div>
           </div>
         )}
@@ -1807,7 +1945,7 @@ export function VideoPlayer({
         {gestureOverlay && (
           <div className="absolute top-1/2 -translate-y-1/2 pointer-events-none z-30 inset-x-0 flex items-center justify-center">
             <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-black/85 border border-white/20 text-white text-xs font-semibold backdrop-blur-md shadow-2xl">
-              <span className="text-base">{gestureOverlay.type === "brightness" ? "☀️" : "🔊"}</span>
+              <Icon name={gestureOverlay.type === "brightness" ? "sun" : "volume"} size={16} />
               <span className="text-white/80">{gestureOverlay.type === "brightness" ? "亮度" : "音量"}</span>
               <div className="w-24 h-1.5 rounded-full bg-white/20 overflow-hidden">
                 <div
@@ -1848,7 +1986,7 @@ export function VideoPlayer({
             }`}
           >
             <div className="flex flex-col items-center justify-center w-16 h-16 rounded-full bg-black/70 border border-white/20 text-white text-xs font-bold backdrop-blur-md shadow-2xl animate-bounce">
-              <span className="text-sm">{seekFeedback.direction === "left" ? "⏪" : "⏩"}</span>
+              <Icon name={seekFeedback.direction === "left" ? "rewind" : "fast_forward"} size={18} />
               <span className="text-[11px] font-mono mt-0.5">{seekFeedback.text}</span>
             </div>
           </div>
@@ -1948,12 +2086,12 @@ export function VideoPlayer({
             setIsScreenLocked((v) => {
               const next = !v;
               triggerHapticFeedback(next ? [20, 40, 20] : 15);
-              triggerFlashAction(next ? "屏幕已锁定防误触" : "屏幕已解锁", next ? "🔒" : "🔓");
+              triggerFlashAction(next ? "屏幕已锁定防误触" : "屏幕已解锁", next ? "lock" : "unlock");
               return next;
             });
             triggerControlsActivity();
           }}
-          title={isScreenLocked ? "点击解锁屏幕触控" : "点击锁定屏幕防误触"}
+          aria-label={isScreenLocked ? "解锁屏幕触控" : "锁定屏幕防误触"}
           className={`absolute left-3.5 top-1/2 -translate-y-1/2 z-35 p-2 rounded-full backdrop-blur-md border transition-all ${
             isScreenLocked
               ? "bg-amber-500/85 border-amber-300 text-black shadow-2xl scale-110"
@@ -1982,8 +2120,8 @@ export function VideoPlayer({
               <button
                 type="button"
                 onClick={() => setShowTranscript(false)}
-                className="p-1 rounded text-white/60 hover:text-white transition-colors"
-                title="关闭字幕文稿"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-white/60 hover:text-white transition-colors"
+                aria-label="关闭字幕文稿"
               >
                 <FiX className="w-4 h-4" />
               </button>
@@ -2050,22 +2188,22 @@ export function VideoPlayer({
 
       {/* Bottom Floating Controls */}
       <div
-        className={`absolute bottom-0 inset-x-0 z-20 px-3 sm:px-4 py-2.5 sm:py-3 bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity duration-300 ${
+        className={`absolute bottom-0 inset-x-0 z-20 px-3 sm:px-4 py-2 sm:py-3 bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity duration-300 ${
           effectiveFullscreen ? "pb-[max(0.75rem,env(safe-area-inset-bottom))]" : ""
         } ${
           !isScreenLocked && (showControls || !isPlaying) ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
-        {/* Progress Bar Slider with Network Buffered Range & Hover Time */}
+        {/* Progress Bar Slider with 32px (h-8) Touch Target & Hover Time */}
         <div
-          className="relative flex items-center group/progress mb-2 cursor-pointer h-3"
+          className="relative flex items-center group/progress mb-1 cursor-pointer h-8"
           onMouseMove={handleProgressMouseMove}
           onMouseLeave={handleProgressMouseLeave}
         >
           {/* Hover Time Bubble with Canvas Preview */}
           {hoverInfo && duration > 0 && (
             <div
-              className="absolute bottom-full mb-2 z-30 pointer-events-none -translate-x-1/2 flex flex-col items-center transition-all duration-75"
+              className="absolute bottom-full mb-1 z-30 pointer-events-none -translate-x-1/2 flex flex-col items-center transition-all duration-75"
               style={{ left: hoverInfo.x }}
             >
               <div className="p-1 rounded-lg bg-black/95 border border-white/25 shadow-2xl backdrop-blur-md flex flex-col items-center">
@@ -2085,18 +2223,14 @@ export function VideoPlayer({
 
           {/* Dual Layer Track: Background + Network Buffered + Current Played + A-B Loop */}
           <div className="absolute inset-x-0 h-1.5 group-hover/progress:h-2 rounded-full bg-white/15 overflow-hidden transition-all pointer-events-none">
-            {/* Network Buffered Track (浅白指示网络流已缓冲段) */}
             <div
               className="absolute left-0 top-0 bottom-0 bg-white/30 rounded-full transition-all duration-200"
               style={{ width: `${Math.min(100, Math.max(0, bufferedProgress))}%` }}
-              title={`网络已缓冲: ${Math.round(bufferedProgress)}%`}
             />
-            {/* Current Played Track (主题色高亮已播段) */}
             <div
               className="absolute left-0 top-0 bottom-0 bg-[var(--aurora-accent)] rounded-full transition-all"
               style={{ width: `${(currentTime / (duration || 1)) * 100}%` }}
             />
-            {/* A-B Loop Highlight Range */}
             {duration > 0 && abLoop.a !== null && (
               <div
                 className="absolute top-0 bottom-0 bg-amber-400/50 rounded-xs transition-all"
@@ -2107,19 +2241,16 @@ export function VideoPlayer({
               />
             )}
           </div>
-          {/* A & B Markers */}
           {duration > 0 && abLoop.a !== null && (
             <div
-              className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3 bg-amber-400 rounded-xs pointer-events-none z-15 shadow-sm"
+              className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3.5 bg-amber-400 rounded-xs pointer-events-none z-15 shadow-sm"
               style={{ left: `${(abLoop.a / duration) * 100}%` }}
-              title={`A点: ${formatTime(abLoop.a)}`}
             />
           )}
           {duration > 0 && abLoop.b !== null && (
             <div
-              className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3 bg-amber-400 rounded-xs pointer-events-none z-15 shadow-sm"
+              className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3.5 bg-amber-400 rounded-xs pointer-events-none z-15 shadow-sm"
               style={{ left: `${(abLoop.b / duration) * 100}%` }}
-              title={`B点: ${formatTime(abLoop.b)}`}
             />
           )}
           <input
@@ -2129,18 +2260,19 @@ export function VideoPlayer({
             step={0.1}
             value={currentTime}
             onChange={handleSeek}
-            className="relative z-10 w-full h-1.5 group-hover/progress:h-2 appearance-none bg-transparent accent-[var(--aurora-accent)] cursor-pointer"
+            aria-label="播放进度"
+            className="relative z-10 w-full h-8 appearance-none bg-transparent accent-[var(--aurora-accent)] cursor-pointer"
           />
         </div>
 
         {/* Buttons Row */}
-        <div className="flex items-center justify-between text-white/90">
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center justify-between gap-2 text-white/90">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={togglePlay}
-              className="p-1.5 rounded-lg text-white hover:text-[var(--aurora-accent)] hover:bg-white/10 transition-colors"
-              title={isPlaying ? "暂停 (空格/K)" : "播放 (空格/K)"}
+              className="flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-white hover:text-[var(--aurora-accent)] hover:bg-white/10 transition-colors shrink-0"
+              aria-label={isPlaying ? "暂停" : "播放"}
             >
               {isPlaying ? <FiPause className="w-4 h-4" /> : <FiPlay className="w-4 h-4" />}
             </button>
@@ -2151,7 +2283,7 @@ export function VideoPlayer({
                 type="button"
                 onClick={() => stepFrame(-0.04)}
                 className="px-1.5 py-0.5 rounded text-[11px] font-mono text-white/60 hover:text-white hover:bg-white/10 transition-colors"
-                title="后退一帧 (快捷键 ,)"
+                aria-label="后退一帧"
               >
                 -1帧
               </button>
@@ -2159,19 +2291,19 @@ export function VideoPlayer({
                 type="button"
                 onClick={() => stepFrame(0.04)}
                 className="px-1.5 py-0.5 rounded text-[11px] font-mono text-white/60 hover:text-white hover:bg-white/10 transition-colors"
-                title="前进一帧 (快捷键 .)"
+                aria-label="前进一帧"
               >
                 +1帧
               </button>
             </div>
 
-            {/* Volume Control & Audio Boost */}
-            <div className={`items-center gap-1.5 group/vol shrink-0 ${effectiveFullscreen ? "flex" : "hidden sm:flex"}`}>
+            {/* Volume Control & Audio Boost (desktop / tablet only; mobile uses swipe & More menu) */}
+            <div className="hidden sm:flex items-center gap-1.5 group/vol shrink-0">
               <button
                 type="button"
                 onClick={toggleMute}
                 className="p-1 rounded text-white/80 hover:text-white hover:bg-white/10 transition-colors"
-                title={isMuted ? "取消静音 (M)" : "静音 (M)"}
+                aria-label={isMuted ? "取消静音" : "静音"}
               >
                 {isMuted || volume === 0 ? <FiVolumeX className="w-4 h-4" /> : <FiVolume2 className="w-4 h-4" />}
               </button>
@@ -2182,12 +2314,13 @@ export function VideoPlayer({
                 step={0.05}
                 value={isMuted ? 0 : volume}
                 onChange={handleVolumeChange}
+                aria-label="音量"
                 className="w-14 h-1 rounded-lg appearance-none bg-white/30 accent-[var(--aurora-accent)] cursor-pointer"
               />
               <button
                 type="button"
                 onClick={toggleAudioBoost}
-                title={audioBoost ? "关闭 200% 人声音量增强 (快捷键 B)" : "开启 200% 音量与人声清晰度增强 (快捷键 B)"}
+                aria-label={audioBoost ? "关闭音量增强" : "开启 200% 音量增强"}
                 className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-tight whitespace-nowrap shrink-0 transition-all ${
                   audioBoost
                     ? "bg-amber-400 text-black shadow-xs ring-1 ring-amber-300"
@@ -2199,17 +2332,17 @@ export function VideoPlayer({
             </div>
 
             {/* Time Stamp */}
-            <div className="text-[11px] font-mono text-white/70 tracking-tight whitespace-nowrap shrink-0 select-none">
+            <div className="text-[11px] font-mono text-white/75 tracking-tight whitespace-nowrap shrink-0 select-none">
               <span>{formatTime(currentTime)}</span>
               <span className="mx-1 text-white/40">/</span>
               <span>{formatTime(duration)}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 text-xs shrink-0">
-            {/* Quality Selector (弱网/3M公网可快速切720P流畅流) */}
+          <div className="flex items-center gap-1 sm:gap-2 text-xs shrink-0">
+            {/* Quality Selector (desktop; mobile fullscreen uses top More menu) */}
             {src.toLowerCase().endsWith(".mp4") && (
-              <div className={`relative ${effectiveFullscreen ? "block" : "hidden sm:block"}`}>
+              <div className="relative hidden sm:block">
                 <button
                   type="button"
                   onClick={() => {
@@ -2217,7 +2350,7 @@ export function VideoPlayer({
                     setShowRateMenu(false);
                   }}
                   className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white/90 text-[11px] font-medium transition-colors flex items-center gap-1"
-                  title="切换清晰度（公网3M主机或弱网环境建议切换至720P秒开）"
+                  aria-label="切换清晰度"
                 >
                   <span>{quality === "1080p" ? "原画" : "流畅"}</span>
                   <span className="text-[9px] opacity-70 font-mono uppercase">{quality}</span>
@@ -2249,12 +2382,16 @@ export function VideoPlayer({
               </div>
             )}
 
-            {/* Speed Selector */}
+            {/* Speed Selector (always kept in fullscreen, compact on mobile) */}
             <div className={`relative ${effectiveFullscreen ? "block" : "hidden sm:block"}`}>
               <button
                 type="button"
-                onClick={() => setShowRateMenu((v) => !v)}
-                className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white/90 text-[11px] font-mono transition-colors"
+                onClick={() => {
+                  setShowRateMenu((v) => !v);
+                  setShowQualityMenu(false);
+                }}
+                aria-label="播放倍速"
+                className="min-h-[32px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/90 text-[11px] font-mono transition-colors"
               >
                 {playbackRate}x
               </button>
@@ -2265,7 +2402,7 @@ export function VideoPlayer({
                       key={r}
                       type="button"
                       onClick={() => changeRate(r)}
-                      className={`px-3 py-1 text-left text-xs hover:bg-[var(--aurora-accent)]/20 transition-colors ${
+                      className={`px-3 py-1.5 text-left text-xs hover:bg-[var(--aurora-accent)]/20 transition-colors ${
                         playbackRate === r ? "text-[var(--aurora-accent)] font-semibold" : "text-white/80"
                       }`}
                     >
@@ -2293,10 +2430,8 @@ export function VideoPlayer({
                   });
                   triggerControlsActivity();
                 }}
-                title={subtitlesVisible ? "关闭字幕" : "开启中文字幕 (CC)"}
-                className={`px-2 py-0.5 rounded text-[11px] font-bold font-mono transition-colors ${
-                  effectiveFullscreen ? "inline-block" : "hidden sm:inline-block"
-                } ${
+                aria-label={subtitlesVisible ? "关闭字幕" : "开启中文字幕"}
+                className={`hidden sm:inline-block px-2 py-0.5 rounded text-[11px] font-bold font-mono transition-colors ${
                   subtitlesVisible
                     ? "bg-[var(--aurora-accent)] text-white shadow-xs"
                     : "bg-white/10 hover:bg-white/20 text-white/60"
@@ -2310,10 +2445,8 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={togglePiP}
-              title="画中画模式"
-              className={`p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors ${
-                effectiveFullscreen ? "block" : "hidden sm:block"
-              }`}
+              aria-label="画中画模式"
+              className="hidden sm:block p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors"
             >
               <span className="text-[11px] font-mono border border-white/30 px-1 py-0.5 rounded">PiP</span>
             </button>
@@ -2322,16 +2455,8 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={toggleAbPoint}
-              title={
-                abLoop.a === null
-                  ? "设定 A 点 (快捷键 [)"
-                  : abLoop.b === null
-                  ? `已设A点 ${formatTime(abLoop.a)}，点击设B点 (快捷键 ])`
-                  : `正在 A-B 循环 (${formatTime(abLoop.a)} - ${formatTime(abLoop.b)})，点击清除 (快捷键 \\)`
-              }
-              className={`p-1.5 rounded-lg transition-colors items-center gap-1 ${
-                effectiveFullscreen ? "flex" : "hidden md:flex"
-              } ${
+              aria-label="A-B 区间循环"
+              className={`hidden md:flex p-1.5 rounded-lg transition-colors items-center gap-1 ${
                 abLoop.a !== null
                   ? "text-amber-400 bg-amber-400/20 font-semibold"
                   : "text-white/80 hover:text-white hover:bg-white/10"
@@ -2349,12 +2474,8 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={cycleFilterMode}
-              title={`画质模式：${
-                filterMode === "vivid" ? "代码对比度提亮" : filterMode === "warm" ? "夜间暖光护眼" : "标准原画"
-              }`}
-              className={`p-1.5 rounded-lg transition-colors items-center gap-1 ${
-                effectiveFullscreen ? "flex" : "hidden md:flex"
-              } ${
+              aria-label="切换画质滤镜模式"
+              className={`hidden md:flex p-1.5 rounded-lg transition-colors items-center gap-1 ${
                 filterMode !== "normal"
                   ? "text-amber-400 bg-amber-400/20 font-semibold shadow-xs"
                   : "text-white/80 hover:text-white hover:bg-white/10"
@@ -2372,10 +2493,8 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={cycleFitMode}
-              title={`画面比例：${fitMode === "cover" ? "居中裁剪铺满" : fitMode === "fill" ? "拉伸填满" : "适应原比例"}`}
-              className={`p-1.5 rounded-lg transition-colors ${
-                effectiveFullscreen ? "block" : "hidden md:block"
-              } ${
+              aria-label="切换画面填充比例"
+              className={`hidden md:block p-1.5 rounded-lg transition-colors ${
                 fitMode !== "contain" ? "text-[var(--aurora-accent)] bg-white/10" : "text-white/80 hover:text-white hover:bg-white/10"
               }`}
             >
@@ -2387,26 +2506,24 @@ export function VideoPlayer({
               <button
                 type="button"
                 onClick={enterNativeFullscreen}
-                title="系统原生播放器全屏 (iOS)"
-                className={`p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors items-center gap-1 ${
-                  effectiveFullscreen ? "flex" : "hidden sm:flex"
-                }`}
+                aria-label="系统原生播放器全屏"
+                className="hidden sm:flex p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors items-center gap-1"
               >
                 <FiSmartphone className="w-4 h-4" />
-                <span className="text-[10px] hidden xs:inline">原生</span>
+                <span className="text-[10px] hidden sm:inline">原生</span>
               </button>
             )}
 
-            {/* Fullscreen & Landscape Rotation Buttons */}
+            {/* Fullscreen & Landscape Rotation Buttons (always visible & protected on narrow fullscreen) */}
             {effectiveFullscreen && (
               <button
                 type="button"
                 onClick={toggleLandscapeRotation}
-                title={isLandscapeRotated ? "切换回竖屏" : "横屏满屏旋转"}
-                className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+                aria-label={isLandscapeRotated ? "切换回竖屏" : "横屏满屏旋转"}
+                className={`flex min-h-[36px] min-w-[36px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center gap-1 px-2 rounded-lg transition-colors shrink-0 ${
                   isLandscapeRotated
                     ? "text-[var(--aurora-accent)] bg-white/20 font-semibold"
-                    : "text-white/80 hover:text-white hover:bg-white/10"
+                    : "text-white/85 hover:text-white hover:bg-white/10"
                 }`}
               >
                 <FiRotateCw className={`w-4 h-4 transition-transform duration-300 ${isLandscapeRotated ? "rotate-90 text-[var(--aurora-accent)]" : ""}`} />
@@ -2418,8 +2535,8 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={toggleFullscreen}
-              title={effectiveFullscreen ? "退出全屏 (ESC)" : "全屏播放"}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 active:bg-white/35 text-white transition-colors shrink-0"
+              aria-label={effectiveFullscreen ? "退出全屏" : "全屏播放"}
+              className="flex min-h-[36px] min-w-[36px] sm:min-h-[32px] items-center justify-center gap-1 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 active:bg-white/35 text-white transition-colors shrink-0"
             >
               {effectiveFullscreen ? <FiMinimize2 className="w-4 h-4" /> : <FiMaximize2 className="w-4 h-4" />}
               <span className="text-[11px] font-medium hidden xs:inline">{effectiveFullscreen ? "退出全屏" : "全屏"}</span>

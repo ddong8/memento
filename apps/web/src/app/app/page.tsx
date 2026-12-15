@@ -67,7 +67,6 @@ export default function Dashboard() {
   const [askPrompt, setAskPrompt] = useState("");
   const [askDevice, setAskDevice] = useState("auto");
   const { t } = useI18n();
-  const now = useNow();
 
   const handleAskSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -334,7 +333,7 @@ export default function Dashboard() {
                             {tool.display_name}
                           </div>
                           <div style={{ fontSize: 11, color: "var(--aurora-fg4)" }}>
-                            {tool.last_sync_at ? timeAgo(tool.last_sync_at) : t.never}
+                            <RelativeTimeText iso={tool.last_sync_at} fallback={t.never} />
                           </div>
                         </div>
                         {tool.today_count > 0 && <Chip tone="accent">+{tool.today_count}</Chip>}
@@ -390,11 +389,8 @@ export default function Dashboard() {
                     key={conv.id}
                     toolId={conv.tool_id}
                     title={conv.title || "Untitled"}
-                    subtitle={[
-                      conv.project_title,
-                      `${conv.message_count} 条消息`,
-                      timeAgo(conv.synced_at),
-                    ].filter(Boolean).join(" · ")}
+                    prefixParts={[conv.project_title, `${conv.message_count} 条消息`].filter(Boolean) as string[]}
+                    syncedAt={conv.synced_at}
                     href={`/conversations/${conv.id}`}
                   />
                 ))
@@ -410,9 +406,6 @@ export default function Dashboard() {
                 <p style={{ padding: 14, fontSize: 13, color: "var(--aurora-fg4)" }}>{t.devices.noDevices}</p>
               ) : (
                 devices.map((device) => {
-                  const isOnline =
-                    !!device.last_heartbeat &&
-                    now - new Date(device.last_heartbeat).getTime() < 300000;
                   const shortName = device.name.replace(/ \(\w+\)$/, "");
                   return (
                     <div
@@ -435,29 +428,11 @@ export default function Dashboard() {
                           {device.collector_version && ` · v${device.collector_version}`}
                         </div>
                       </div>
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 4,
-                          fontSize: 10.5,
-                          fontWeight: 500,
-                          padding: "2px 8px",
-                          borderRadius: 9999,
-                          background: isOnline ? "rgba(16,185,129,0.12)" : "var(--aurora-chip)",
-                          color: isOnline ? "#10B981" : "var(--aurora-fg4)",
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: 9999,
-                            background: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
-                          }}
-                        />
-                        {isOnline ? t.online : t.never}
-                      </span>
+                      <DeviceOnlineBadge
+                        lastHeartbeat={device.last_heartbeat}
+                        onlineLabel={t.online}
+                        neverLabel={t.never}
+                      />
                     </div>
                   );
                 })
@@ -472,11 +447,12 @@ export default function Dashboard() {
           <div
             style={{
               width: 48, height: 48, borderRadius: 14, margin: "0 auto 16px",
-              background: "var(--aurora-brand-grad)",
+              background: "var(--aurora-accent-soft)",
+              border: "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)",
               display: "flex", alignItems: "center", justifyContent: "center",
             }}
           >
-            <Icon name="devices" size={22} style={{ color: "#fff" }} strokeWidth={2} />
+            <Icon name="devices" size={22} style={{ color: "var(--aurora-accent)" }} strokeWidth={2} />
           </div>
           <p style={{ fontSize: 15, fontWeight: 500, color: "var(--aurora-fg1)", marginBottom: 4, letterSpacing: "-0.02em" }}>
             {t.devices.noDevices}
@@ -511,25 +487,59 @@ node packages/daemon/dist/cli.js install-service`}
   );
 }
 
+/** 仅订阅时钟的叶子组件：隔离每秒重渲染，避免拖慢整个总览页 */
+function RelativeTimeText({ iso, fallback = "" }: { iso: string | null; fallback?: string }) {
+  useNow();
+  return <>{iso ? timeAgo(iso) : fallback}</>;
+}
+
+/** 仅订阅时钟的设备在线状态胶囊 */
+function DeviceOnlineBadge({
+  lastHeartbeat,
+  onlineLabel,
+  neverLabel,
+}: {
+  lastHeartbeat: string | null;
+  onlineLabel: string;
+  neverLabel: string;
+}) {
+  const now = useNow();
+  const isOnline = !!lastHeartbeat && now - new Date(lastHeartbeat).getTime() < 300000;
+  return (
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 4,
+        fontSize: 10.5,
+        fontWeight: 500,
+        padding: "2px 8px",
+        borderRadius: 9999,
+        background: isOnline ? "rgba(16,185,129,0.12)" : "var(--aurora-chip)",
+        color: isOnline ? "#10B981" : "var(--aurora-fg4)",
+      }}
+    >
+      <span
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: 9999,
+          background: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
+        }}
+      />
+      {isOnline ? onlineLabel : neverLabel}
+    </span>
+  );
+}
+
 function RecentRow({
-  toolId, title, subtitle, href,
-}: { toolId: string; title: string; subtitle: string; href: string }) {
-  const [h, setH] = useState(false);
+  toolId, title, prefixParts, syncedAt, href,
+}: { toolId: string; title: string; prefixParts: string[]; syncedAt: string; href: string }) {
   return (
     <Link
       href={href}
-      onMouseEnter={() => setH(true)}
-      onMouseLeave={() => setH(false)}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        padding: "10px 12px",
-        borderRadius: 14,
-        background: h ? "var(--aurora-chip)" : "transparent",
-        transition: "background .15s",
-        textDecoration: "none",
-      }}
+      className="flex items-center gap-3 px-3 py-2.5 rounded-[14px] transition-colors duration-150 hover:bg-[var(--aurora-chip)]"
+      style={{ textDecoration: "none" }}
     >
       <ToolGlyph id={toolId} size={28} />
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -556,7 +566,8 @@ function RecentRow({
             whiteSpace: "nowrap",
           }}
         >
-          {subtitle}
+          {prefixParts.length > 0 ? `${prefixParts.join(" · ")} · ` : ""}
+          <RelativeTimeText iso={syncedAt} />
         </div>
       </div>
       <Icon name="chevron_right" size={14} style={{ color: "var(--aurora-fg4)" }} />

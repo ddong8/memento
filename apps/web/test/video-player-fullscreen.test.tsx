@@ -50,7 +50,7 @@ describe("VideoPlayer Inline & Fullscreen Verification", () => {
     expect(textContent).toContain("放大全屏");
 
     // Top button check
-    const topFullscreenBtn = container.querySelector('button[title="放大全屏播放"]');
+    const topFullscreenBtn = container.querySelector('button[aria-label="放大全屏播放"]');
     expect(topFullscreenBtn).not.toBeNull();
 
     // Center capsule check
@@ -76,7 +76,7 @@ describe("VideoPlayer Inline & Fullscreen Verification", () => {
     expect(timeStampEl?.className).toContain("shrink-0");
 
     // BOOST button should have whitespace-nowrap and shrink-0
-    const boostBtn = container.querySelector('button[title*="BOOST"], button[title*="200%"]');
+    const boostBtn = container.querySelector('button[aria-label*="音量增强"]');
     expect(boostBtn).not.toBeNull();
     expect(boostBtn?.className).toContain("whitespace-nowrap");
     expect(boostBtn?.className).toContain("shrink-0");

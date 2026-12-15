@@ -208,7 +208,7 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
                         {p.title}
                       </span>
                       <span
-                        className="text-[10px] font-medium px-1.5 py-0.2 rounded"
+                        className="text-[10px] font-medium px-1.5 py-0.5 rounded"
                         style={{
                           backgroundColor: isActive ? p.bgSoft : "var(--aurora-chip)",
                           color: isActive ? p.color : "var(--aurora-fg3)",

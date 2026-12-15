@@ -29,7 +29,7 @@ import {
 import { Icon } from "@/components/aurora/Icon";
 import { SiWechat } from "react-icons/si";
 import { getShareToWeChatLabel, shareMediaFile } from "@/lib/media-share";
-import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 
 const StudioComputePanel = dynamic(
@@ -768,10 +768,10 @@ function StudioInner() {
 
   return (
     <div className="w-full max-w-6xl mx-auto pb-16 min-w-0 overflow-x-hidden">
-      <TopBar
-        title="演播台"
-        subtitle="AI 剧本拆镜、Gemini 情感配音、Lyria 交响配乐与商业母带出片，成片一键发往对话内联播放"
-      />
+      {/* 精简顶部说明，避免与固定 Header 重复「演播台」双重标题 */}
+      <p className="text-[12.5px] text-[var(--aurora-fg3)] mb-3 px-0.5 leading-relaxed">
+        AI 剧本拆镜、Gemini 情感配音、Lyria 交响配乐与商业母带出片，成片一键发往对话内联播放
+      </p>
 
       {/* 状态提示条 */}
       {notice && (
@@ -822,8 +822,24 @@ function StudioInner() {
       )}
 
       {loading && (
-        <div style={{ color: "var(--aurora-fg4)", textAlign: "center", padding: "48px 0", fontSize: 13 }}>
-          正在连接演播台引擎…
+        <div className="space-y-4 py-2">
+          <Glass padding="16px" radius={16} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <Skeleton width="100%" height={36} radius={10} />
+              <Skeleton width="100%" height={36} radius={10} />
+              <Skeleton width="100%" height={36} radius={10} />
+            </div>
+            <Skeleton width="72%" height={14} />
+          </Glass>
+          <div className="flex gap-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} width={96} height={34} radius={12} />
+            ))}
+          </div>
+          <Glass padding="16px" radius={16} className="space-y-3">
+            <Skeleton width="35%" height={14} />
+            <Skeleton width="100%" height={84} radius={10} />
+          </Glass>
         </div>
       )}
 
@@ -1364,7 +1380,7 @@ function StudioInner() {
                                     preferWeChat: true,
                                   })
                                 }
-                                title="发给微信 / 分享配音文件"
+                                aria-label="发给微信 / 分享配音文件"
                                 className="inline-flex items-center gap-1 px-2 h-8 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] border border-[#07C160]/25 text-[11px] font-medium shrink-0 cursor-pointer transition-colors"
                               >
                                 <SiWechat size={13} />
@@ -1430,7 +1446,7 @@ function StudioInner() {
                               value={shot.shot_scale || ""}
                               onChange={(e) => void handleShotPatch(shot.id, { shot_scale: e.target.value })}
                               style={fieldStyle}
-                              title="景别（正反打）"
+                              aria-label="景别（正反打）"
                             >
                               {SHOT_SCALE_OPTIONS.map((o) => (
                                 <option key={o.id} value={o.id}>
@@ -1443,7 +1459,7 @@ function StudioInner() {
                               value={shot.camera_angle || ""}
                               onChange={(e) => void handleShotPatch(shot.id, { camera_angle: e.target.value })}
                               style={fieldStyle}
-                              title="机位角度"
+                              aria-label="机位角度"
                             >
                               {CAMERA_ANGLE_OPTIONS.map((o) => (
                                 <option key={o.id} value={o.id}>
@@ -1483,7 +1499,7 @@ function StudioInner() {
                               value={shot.motion || "zoom_in"}
                               onChange={(e) => void handleShotPatch(shot.id, { motion: e.target.value })}
                               style={fieldStyle}
-                              title="运镜"
+                              aria-label="运镜"
                             >
                               {MOTION_OPTIONS.map((o) => (
                                 <option key={o.id} value={o.id}>
@@ -1496,7 +1512,7 @@ function StudioInner() {
                               value={shot.voice_space || "indoor_room"}
                               onChange={(e) => void handleShotPatch(shot.id, { voice_space: e.target.value })}
                               style={fieldStyle}
-                              title="空间声学"
+                              aria-label="空间声学"
                             >
                               {VOICE_SPACE_OPTIONS.map((o) => (
                                 <option key={o.id} value={o.id}>
@@ -1509,7 +1525,7 @@ function StudioInner() {
                               value={shot.fx || ""}
                               onChange={(e) => void handleShotPatch(shot.id, { fx: e.target.value })}
                               style={fieldStyle}
-                              title="微特效"
+                              aria-label="微特效"
                             >
                               {FX_OPTIONS.map((o) => (
                                 <option key={o.id} value={o.id}>
@@ -1522,7 +1538,7 @@ function StudioInner() {
                               value={shot.sfx || ""}
                               onChange={(e) => void handleShotPatch(shot.id, { sfx: e.target.value })}
                               style={fieldStyle}
-                              title="点状音效"
+                              aria-label="点状音效"
                             >
                               {SFX_OPTIONS.map((o) => (
                                 <option key={o.id} value={o.id}>
@@ -1535,7 +1551,7 @@ function StudioInner() {
                               value={shot.transition || ""}
                               onChange={(e) => void handleShotPatch(shot.id, { transition: e.target.value })}
                               style={fieldStyle}
-                              title="转场"
+                              aria-label="转场"
                             >
                               {TRANSITION_OPTIONS.map((o) => (
                                 <option key={o.id} value={o.id}>
@@ -1841,8 +1857,10 @@ function StudioPluginGate() {
   const { loaded, isPluginReady } = usePlugins();
   if (!loaded) {
     return (
-      <div style={{ color: "var(--aurora-fg4)", textAlign: "center", padding: "48px 0", fontSize: 13 }}>
-        正在检查演播台插件状态…
+      <div className="w-full max-w-6xl mx-auto py-4 space-y-4">
+        <Skeleton width={260} height={14} />
+        <Skeleton width="100%" height={116} radius={16} />
+        <Skeleton width="100%" height={200} radius={16} />
       </div>
     );
   }
@@ -1882,8 +1900,10 @@ export default function StudioPage() {
   return (
     <Suspense
       fallback={
-        <div style={{ color: "var(--aurora-fg4)", textAlign: "center", padding: "48px 0", fontSize: 13 }}>
-          演播台加载中…
+        <div className="w-full max-w-6xl mx-auto py-4 space-y-4">
+          <Skeleton width={220} height={14} />
+          <Skeleton width="100%" height={116} radius={16} />
+          <Skeleton width="100%" height={200} radius={16} />
         </div>
       }
     >

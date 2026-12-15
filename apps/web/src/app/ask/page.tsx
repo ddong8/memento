@@ -12,6 +12,8 @@ import { getApiBase, authFetch, api, forgetRunStatus, DeviceSummary, AskConversa
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
+import { Skeleton } from "@/components/aurora/primitives";
+import { alertDialog, confirmDialog } from "@/components/ui/ConfirmDialog";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { showInAppToast } from "@/lib/native-notify";
 import { MediaInspectorProvider, useMediaInspector, useMediaInspectorActions } from "@/components/viewers/MediaInspectorContext";
@@ -54,7 +56,7 @@ const HistoryDrawer = dynamic(
 
 import type { AgentCapabilities, ConversationHandoffOrigin, ConversationHandoffResponse, SessionResumeCost } from "@/lib/api-client";
 import { GIT_DIFF_OPEN_EVENT, gitReviewTarget, handoffModeLabel, type OpenGitDiffEventDetail } from "@/lib/ask/git-review";
-import { AskTurnRow } from "@/components/ask/AskTurnRow";
+import { AskTurnRow, ConnectedAskTurnRow, TurnSelectionStore } from "@/components/ask/AskTurnRow";
 import { agentBrandColor, effectiveConversationMode, inferAgentFromTurns, resolveConversationAgent } from "@/lib/ask/conversation-agent";
 import { SourcesDrawer } from "@/components/ask/SourcesDrawer";
 import { SessionResumeBanner } from "@/components/ask/SessionResumeBanner";
@@ -1683,7 +1685,13 @@ function AskPageContent() {
   const deleteConversation = useCallback(
     async (e: React.MouseEvent, id: string) => {
       e.stopPropagation();
-      if (!window.confirm(t.ask.deleteConfirm)) return;
+      const confirmed = await confirmDialog({
+        title: isZh ? "删除对话" : "Delete Conversation",
+        message: t.ask.deleteConfirm,
+        confirmLabel: isZh ? "删除" : "Delete",
+        tone: "danger",
+      });
+      if (!confirmed) return;
       deletedConversationIds.add(id);
       try {
         await api.deleteAskConversation(id);
@@ -1695,7 +1703,11 @@ function AskPageContent() {
       } catch (e) {
         deletedConversationIds.delete(id);
         console.error("Failed to delete conversation:", e);
-        window.alert(isZh ? `删除失败：${e instanceof Error ? e.message : String(e)}` : `Delete failed: ${e instanceof Error ? e.message : String(e)}`);
+        await alertDialog({
+          title: isZh ? "删除失败" : "Delete Failed",
+          message: e instanceof Error ? e.message : String(e),
+          tone: "danger",
+        });
       }
     },
     [startNewChat, t.ask.deleteConfirm, isZh]
@@ -4418,6 +4430,15 @@ function AskPageContent() {
     return () => cancelAnimationFrame(raf);
   }, [hiddenEarlierCount, turns.length, activeConversationId]);
 
+  const turnSelectionStoreRef = useRef<TurnSelectionStore | null>(null);
+  if (!turnSelectionStoreRef.current) {
+    turnSelectionStoreRef.current = new TurnSelectionStore();
+  }
+  const turnSelectionStore = turnSelectionStoreRef.current;
+  useEffect(() => {
+    turnSelectionStore.update(selectTurnsMode, selectedTurnIndices);
+  }, [turnSelectionStore, selectTurnsMode, selectedTurnIndices]);
+
   const renderedTurns = useMemo(() => {
     const slice = visibleTurnStart > 0 ? turns.slice(visibleTurnStart) : turns;
     const convKeyPrefix = activeConversationId || "new";
@@ -4427,8 +4448,9 @@ function AskPageContent() {
       const stableKey = `${convKeyPrefix}-${turn.id || (turn.created_at ? `${turn.role}-${turn.created_at}-${i}` : `turn-${i}`)}`;
       const isLast = i === turns.length - 1;
       return (
-        <AskTurnRow
+        <ConnectedAskTurnRow
           key={stableKey}
+          selectionStore={turnSelectionStore}
           turn={turn}
           index={i}
           prevUser={prevUser}
@@ -4436,8 +4458,6 @@ function AskPageContent() {
           isNearEnd={i >= turns.length - 3}
           streaming={streaming}
           isReconnecting={isReconnecting}
-          selectMode={selectTurnsMode}
-          selected={selectedTurnIndices.includes(i)}
           onToggleSelect={toggleSelectTurn}
           onSourcesClick={handleSourcesClick}
           onSmartCompactAndRetry={handleSmartCompactAndRetry}
@@ -4453,11 +4473,10 @@ function AskPageContent() {
     visibleTurnStart,
     streaming,
     isReconnecting,
+    turnSelectionStore,
     handleSourcesClick,
     handleSmartCompactAndRetry,
     handleRetryLastTurn,
-    selectTurnsMode,
-    selectedTurnIndices,
     toggleSelectTurn,
     handleShareAssistantTurn,
     t,
@@ -4894,31 +4913,7 @@ function AskPageContent() {
               type="button"
               onClick={loadAllHistoryTurns}
               disabled={loadingMoreTurns}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "6px 14px",
-                borderRadius: 16,
-                fontSize: 12,
-                color: "var(--aurora-fg2)",
-                background: "var(--aurora-chip)",
-                border: "1px solid var(--aurora-border)",
-                cursor: loadingMoreTurns ? "default" : "pointer",
-                transition: "all 0.15s ease",
-              }}
-              onMouseEnter={(e) => {
-                if (!loadingMoreTurns) {
-                  e.currentTarget.style.borderColor = "var(--aurora-accent)";
-                  e.currentTarget.style.color = "var(--aurora-accent)";
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!loadingMoreTurns) {
-                  e.currentTarget.style.borderColor = "var(--aurora-border)";
-                  e.currentTarget.style.color = "var(--aurora-fg2)";
-                }
-              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12px] text-[var(--aurora-fg2)] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors enabled:cursor-pointer enabled:hover:border-[var(--aurora-accent)] enabled:hover:text-[var(--aurora-accent)] disabled:cursor-default disabled:opacity-70"
             >
               {loadingMoreTurns ? (
                 <>
@@ -5006,6 +5001,7 @@ function AskPageContent() {
       data-ask-footer="true"
       className="shrink-0 ask-gutter-x pt-1.5 sm:pt-2 bg-[var(--aurora-bg)]"
       style={{
+        ["--ask-kb-offset" as string]: `${viewportBottomOffset}px`,
         paddingBottom: viewportBottomOffset > 0
           ? `${viewportBottomOffset + 4}px`
           : "max(0.625rem, calc(env(safe-area-inset-bottom, 0px) + 0.375rem))",
@@ -5622,7 +5618,16 @@ function AskPageContent() {
 
 export default function AskPage() {
   return (
-    <Suspense fallback={<div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 80 }}>加载中...</div>}>
+    <Suspense
+      fallback={
+        <div className="flex flex-col h-full w-full max-w-3xl mx-auto px-4 sm:px-6 pt-16 gap-4">
+          <Skeleton width="36%" height={20} radius={8} />
+          <Skeleton width="72%" height={68} radius={14} style={{ alignSelf: "flex-end" }} />
+          <Skeleton width="100%" height={132} radius={14} />
+          <Skeleton width="64%" height={56} radius={14} style={{ alignSelf: "flex-end" }} />
+        </div>
+      }
+    >
       <MediaInspectorProvider>
         <AskPageContent />
       </MediaInspectorProvider>

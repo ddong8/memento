@@ -20,30 +20,40 @@ describe("platform markers before the first paint", () => {
       "data-os": "mac",
       "data-glass": "on",
       "data-native-glass": "1",
+      "data-theme": "light",
+      "data-skin": "aurora",
     });
     expect(run(WIN, { mementoDesktop: { isDesktop: true } })).toEqual({
       "data-client": "desktop",
       "data-os": "windows",
       "data-glass": "on",
       "data-native-glass": "0",
+      "data-theme": "light",
+      "data-skin": "aurora",
     });
     expect(run("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 MementoMobile/1.0.125")).toEqual({
       "data-client": "mobile",
       "data-os": "ios",
       "data-glass": "on",
       "data-native-glass": "0",
+      "data-theme": "light",
+      "data-skin": "aurora",
     });
     expect(run("Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140 Mobile Safari/537.36", { ReactNativeWebView: {} })).toEqual({
       "data-client": "mobile",
       "data-os": "android",
       "data-glass": "on",
       "data-native-glass": "0",
+      "data-theme": "light",
+      "data-skin": "aurora",
     });
     expect(run("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140 Safari/537.36")).toEqual({
       "data-client": "web",
       "data-os": "linux",
       "data-glass": "on",
       "data-native-glass": "0",
+      "data-theme": "light",
+      "data-skin": "aurora",
     });
   });
 

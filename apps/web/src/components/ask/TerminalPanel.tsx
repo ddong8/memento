@@ -57,8 +57,11 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
       const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
       if (disposed || !hostRef.current) return;
       const dark = document.documentElement.getAttribute("data-theme") === "dark";
+      const resolvedMono =
+        getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() ||
+        "var(--font-mono)";
       const term = new Terminal({
-        fontFamily: 'ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "Noto Sans Mono CJK SC", monospace',
+        fontFamily: resolvedMono,
         fontSize: 12.5,
         lineHeight: 1.2,
         cursorBlink: true,
@@ -194,7 +197,7 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
         ) : null}
       </div>
       {error && <div className="px-3 py-2 text-[12px] text-[#EF4444] break-words">{error}</div>}
-      <div ref={hostRef} className="flex-1 min-h-[260px] px-2 py-1.5 overflow-hidden" style={{ background: "var(--aurora-surface-mute)" }} />
+      <div ref={hostRef} className="flex-1 min-h-[260px] px-2 py-1.5 overflow-hidden" style={{ background: "var(--aurora-surface-mute)", fontFamily: "var(--font-mono)" }} />
     </div>
   );
 }

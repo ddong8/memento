@@ -27,7 +27,6 @@ import {
   parseTurnContent,
 } from "@/lib/ask/turns";
 import { ImageViewerModal } from "@/components/viewers/ImageViewerModal";
-import { FiZoomIn } from "react-icons/fi";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { api, getApiBase } from "@/lib/api-client";
 import { useMediaInspector, useMediaInspectorOpen } from "@/components/viewers/MediaInspectorContext";
@@ -174,7 +173,7 @@ export function ThinkingBlock({ thinking, isLive }: { thinking: string; isLive?:
               overflowY: "auto",
             }}
           >
-            <div className="prose prose-sm max-w-none w-full" style={{ opacity: 0.95, width: "100%", maxWidth: "100%" }}>
+            <div className="max-w-none w-full" style={{ opacity: 0.95, width: "100%", maxWidth: "100%" }}>
               <MarkdownViewer content={thinking} isStreaming={Boolean(isLive)} />
             </div>
           </div>
@@ -235,10 +234,7 @@ function OriginChip({ origin }: { origin: string }) {
   const label = originLabel(origin);
   if (!label) return null;
   return (
-    <span
-      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] border border-[var(--aurora-border)]/60 text-[10px] sm:text-[10.5px] text-[var(--aurora-fg2)] whitespace-nowrap shrink-0"
-      title={`${label}说的，从会话同步过来`}
-    >
+    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] border border-[var(--aurora-border)]/60 text-[10px] sm:text-[10.5px] text-[var(--aurora-fg2)] whitespace-nowrap shrink-0">
       <Icon name="external_link" size={9.5} />
       <span>{label}</span>
     </span>
@@ -344,7 +340,6 @@ export const UserBubble = memo(function UserBubble({
                   e.stopPropagation();
                   setLightboxIndex(idx);
                 }}
-                title="点击就地放大查看高清图片"
               >
                 <img
                   src={imgUrl}
@@ -361,7 +356,7 @@ export const UserBubble = memo(function UserBubble({
                 />
                 <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center text-white pointer-events-none">
                   <span className="p-2 rounded-full bg-black/60 backdrop-blur-md shadow-md transform scale-90 group-hover/img:scale-100 transition-transform">
-                    <FiZoomIn className="w-4 h-4 text-white" />
+                    <Icon name="maximize" size={16} className="text-white" />
                   </span>
                 </div>
               </div>
@@ -446,7 +441,7 @@ export const UserBubble = memo(function UserBubble({
                         padding: 0,
                         cursor: "pointer",
                       }}
-                      title={canInspect ? `点击在工作台预览 ${att.name}` : `点击下载 ${att.name}`}
+                      aria-label={canInspect ? `在工作台预览 ${att.name}` : `下载 ${att.name}`}
                     >
                       <div
                         style={{
@@ -482,8 +477,8 @@ export const UserBubble = memo(function UserBubble({
                           e.stopPropagation();
                           inspector.openMediaByUrl(att.url, att.name);
                         }}
-                        title="在工作台预览"
-                        className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+                        aria-label="在工作台预览"
+                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
                         style={{ border: "none", background: "transparent" }}
                       >
                         <Icon name="eye" size={14} />
@@ -502,8 +497,8 @@ export const UserBubble = memo(function UserBubble({
                             preferWeChat: true,
                           });
                         }}
-                        title="发给微信 / 分享文件"
-                        className="p-1.5 rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
+                        aria-label="发给微信或分享文件"
+                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
                         style={{ border: "none", background: "transparent" }}
                       >
                         <SiWechat size={14} />
@@ -514,8 +509,8 @@ export const UserBubble = memo(function UserBubble({
                         href={dlHref}
                         download={att.name}
                         onClick={(e) => e.stopPropagation()}
-                        title="下载原件"
-                        className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0"
+                        aria-label="下载原件"
+                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0"
                       >
                         <Icon name="download" size={14} />
                       </a>
@@ -554,10 +549,10 @@ export const UserBubble = memo(function UserBubble({
         )}
         {displayContent && (
           <div
-            className="prose prose-sm max-w-none flex-1 min-w-0 select-text"
+            className="max-w-none flex-1 min-w-0 select-text"
             style={{
               fontSize: 14,
-              lineHeight: 1.55,
+              lineHeight: 1.625,
               whiteSpace: "normal",
               color: "var(--aurora-fg1)",
               userSelect: "text",
@@ -565,7 +560,7 @@ export const UserBubble = memo(function UserBubble({
             }}
           >
             {displayContent.length <= 400 && !PLAIN_USER_TEXT_UNSAFE_RE.test(displayContent) ? (
-              <p className="text-[13px] leading-[1.5] my-0 whitespace-pre-wrap break-words text-[var(--aurora-fg1)]">
+              <p className="text-[14px] leading-[1.625] my-0 whitespace-pre-wrap break-words text-[var(--aurora-fg1)]">
                 {displayContent}
               </p>
             ) : (
@@ -574,13 +569,12 @@ export const UserBubble = memo(function UserBubble({
           </div>
         )}
         {(timeInfo || displayContent) && (
-          <div className="flex items-center justify-end gap-2 pt-0.5 select-none">
+          <div className="flex items-center justify-end gap-1.5 pt-0.5 select-none">
             {origin && <OriginChip origin={origin} />}
             {timeInfo && (
               <span
                 className="inline-flex items-center gap-1 text-[11px] text-[var(--aurora-fg3)] opacity-80"
                 style={{ fontVariantNumeric: "tabular-nums" }}
-                title={`发出提问时间: ${timeInfo.full}`}
               >
                 <Icon name="clock" size={10.5} />
                 <span>{timeInfo.short}</span>
@@ -590,10 +584,10 @@ export const UserBubble = memo(function UserBubble({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="opacity-60 group-hover/user:opacity-100 transition-opacity p-0.5 text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded hover:bg-white/10 select-none shrink-0 cursor-pointer"
-                title="复制提问"
+                className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center opacity-70 group-hover/user:opacity-100 transition-opacity text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg hover:bg-white/10 select-none shrink-0 cursor-pointer"
+                aria-label="复制提问"
               >
-                <Icon name={copied ? "check" : "copy"} size={12} style={{ color: copied ? "#10b981" : undefined }} />
+                <Icon name={copied ? "check" : "copy"} size={13} style={{ color: copied ? "#10b981" : undefined }} />
               </button>
             )}
           </div>
@@ -658,11 +652,14 @@ const FollowUpBubble = memo(function FollowUpBubble({
           WebkitUserSelect: "text",
         }}
       >
-        <div style={{ color: "var(--aurora-fg1)", fontSize: 14, lineHeight: 1.55 }}>
-          {text}
+        <div
+          className="max-w-none w-full min-w-0 select-text"
+          style={{ color: "var(--aurora-fg1)", fontSize: 14, lineHeight: 1.625, whiteSpace: "normal" }}
+        >
+          <MarkdownViewer content={text} compactText />
         </div>
         <div
-          className="flex items-center justify-end gap-1.5 select-none"
+          className="flex items-center justify-end gap-1 select-none"
           style={{
             fontSize: 11,
             lineHeight: 1.2,
@@ -692,7 +689,7 @@ const FollowUpBubble = memo(function FollowUpBubble({
           {timeInfo && (
             <>
               <span aria-hidden="true" style={{ opacity: 0.5 }}>·</span>
-              <span title={timeInfo.full} style={{ opacity: 0.85 }}>
+              <span style={{ opacity: 0.85 }}>
                 {timeInfo.short}
               </span>
             </>
@@ -700,10 +697,10 @@ const FollowUpBubble = memo(function FollowUpBubble({
           <button
             type="button"
             onClick={handleCopy}
-            className="opacity-45 group-hover/followup:opacity-100 focus:opacity-100 transition-opacity p-0.5 text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded hover:bg-white/10 select-none shrink-0 cursor-pointer"
+            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center opacity-60 group-hover/followup:opacity-100 focus:opacity-100 transition-opacity text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg hover:bg-white/10 select-none shrink-0 cursor-pointer"
             aria-label={isZh ? "复制追问" : "Copy follow-up"}
           >
-            <Icon name={copied ? "check" : "copy"} size={11.5} style={{ color: copied ? "var(--aurora-success)" : undefined }} />
+            <Icon name={copied ? "check" : "copy"} size={12.5} style={{ color: copied ? "var(--aurora-success)" : undefined }} />
           </button>
         </div>
       </div>
@@ -818,7 +815,6 @@ const LegacyFollowUpsCard = memo(function LegacyFollowUpsCard({
                 </span>
                 {timeInfo && (
                   <span
-                    title={timeInfo.full}
                     style={{
                       fontSize: 11,
                       lineHeight: "20px",
@@ -999,7 +995,7 @@ export const AssistantBubble = memo(function AssistantBubble({
             <button
               type="button"
               onClick={() => onSourcesClick(turn.sources || [])}
-              title={t.ask.sources}
+              aria-label={t.ask.sources}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -1078,7 +1074,7 @@ export const AssistantBubble = memo(function AssistantBubble({
               return (
                 <div
                   key={`md-${segIdx}`}
-                  className="prose prose-sm max-w-none w-full min-w-0 select-text prose-ask-mobile"
+                  className="max-w-none w-full min-w-0 select-text prose-ask-mobile"
                   style={{ fontSize: 14, lineHeight: 1.625, userSelect: "text", WebkitUserSelect: "text" }}
                 >
                   <MarkdownViewer content={seg.text} isStreaming={isCurrentlyStreaming && segIdx === lastMarkdownIdx} />
@@ -1207,7 +1203,6 @@ export const AssistantBubble = memo(function AssistantBubble({
             <span
               className="inline-flex items-center gap-1.5 opacity-80"
               style={{ fontVariantNumeric: "tabular-nums" }}
-              title={`开始处理时间: ${startTime.full}`}
             >
               <Icon name="clock" size={11} style={{ color: "var(--aurora-accent)" }} />
               <span>开始于 {startTime.short}</span>
@@ -1228,22 +1223,17 @@ export const AssistantBubble = memo(function AssistantBubble({
           {/* Wraps rather than scrolls: a long model name (gemini-4-hydrogen-high) was cut off on a phone */}
           <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 min-w-0 flex-1 py-0.5 text-[10.5px] sm:text-[11px] text-[var(--aurora-fg3)]" style={{ fontVariantNumeric: "tabular-nums" }}>
             {replyTime && (
-              <span
-                className="inline-flex items-center gap-1 opacity-85 whitespace-nowrap shrink-0"
-                title={`收到回复时间: ${replyTime.full}${startTime ? ` (提问于 ${startTime.full})` : ""}`}
-              >
+              <span className="inline-flex items-center gap-1 opacity-85 whitespace-nowrap shrink-0">
                 <Icon name="clock" size={10.5} />
                 <span className={isInspectorOpen ? "hidden" : "ask-bar-reply-prefix"}>回复于 </span>
                 <span>{replyTime.short}</span>
               </span>
             )}
             {durationText && (
-              <span
-                className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] border border-[var(--aurora-border)]/60 text-[10px] sm:text-[10.5px] text-[var(--aurora-fg2)] whitespace-nowrap shrink-0 font-medium"
-                title={[`本轮响应耗时: ${durationText}`, speedLabel && `生成速度: ${speedLabel}`, turn.cached && "命中语义缓存", startTime && `提问于 ${startTime.full}`].filter(Boolean).join("\n")}
-              >
+              <span className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] border border-[var(--aurora-border)]/60 text-[10px] sm:text-[10.5px] text-[var(--aurora-fg2)] whitespace-nowrap shrink-0 font-medium">
                 <Icon name="zap" size={9.5} style={{ color: turn.cached ? "#34d399" : "var(--aurora-accent)" }} />
                 <span>{durationText}</span>
+                {speedLabel && <span className="hidden md:inline opacity-70">· {speedLabel}</span>}
               </span>
             )}
             {turn.origin && <OriginChip origin={turn.origin} />}
@@ -1256,17 +1246,14 @@ export const AssistantBubble = memo(function AssistantBubble({
                 : rawName.toLowerCase() === "workbuddy" ? "WorkBuddy"
                 : rawName;
               return (
-                <span
-                  className="ask-bar-model-badge inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--aurora-accent-soft)] border border-[var(--aurora-accent)]/30 text-[10px] sm:text-[10.5px] text-[var(--aurora-accent)] font-medium whitespace-nowrap shrink-0"
-                  title={`执行引擎/模型: ${rawName}`}
-                >
+                <span className="ask-bar-model-badge inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--aurora-accent-soft)] border border-[var(--aurora-accent)]/30 text-[10px] sm:text-[10.5px] text-[var(--aurora-accent)] font-medium whitespace-nowrap shrink-0">
                   <Icon name="sparkles" size={9.5} style={{ color: "var(--aurora-accent)" }} />
                   <span>{formattedName}</span>
                 </span>
               );
             })()}
           </div>
-          <div className="flex items-center gap-0.5 sm:gap-1 ml-auto shrink-0">
+          <div className="flex items-center gap-1 ml-auto shrink-0">
             {onShareTurn && (
               <button
                 type="button"
@@ -1274,20 +1261,20 @@ export const AssistantBubble = memo(function AssistantBubble({
                   e.stopPropagation();
                   onShareTurn(index);
                 }}
-                className="inline-flex items-center justify-center gap-1 p-1 sm:px-2 sm:py-0.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title="分享这组问答（可发给微信、系统分享或发布到多平台）"
+                className="inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                aria-label="分享这组问答"
               >
-                <Icon name="share" size={12} />
+                <Icon name="share" size={13} />
               </button>
             )}
             {content && (
               <button
                 type="button"
                 onClick={handleCopyContent}
-                className="inline-flex items-center justify-center gap-1 p-1 sm:px-2 sm:py-0.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title="复制回答全文"
+                className="inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                aria-label={copied ? "已复制" : "复制回答全文"}
               >
-                <Icon name={copied ? "check" : "copy"} size={12.5} style={{ color: copied ? "#10b981" : undefined }} />
+                <Icon name={copied ? "check" : "copy"} size={13} style={{ color: copied ? "#10b981" : undefined }} />
                 <span className={isInspectorOpen ? "hidden" : "ask-bar-btn-text"}>{copied ? "已复制" : "复制全文"}</span>
               </button>
             )}
@@ -1296,10 +1283,10 @@ export const AssistantBubble = memo(function AssistantBubble({
                 type="button"
                 onClick={handleSaveToTodo}
                 disabled={savedTodo}
-                className="inline-flex items-center justify-center gap-1 p-1 sm:px-2 sm:py-0.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title={savedTodo ? "已存为待办" : "存为待办"}
+                className="inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                aria-label={savedTodo ? "已存为待办" : "存为待办"}
               >
-                <Icon name={savedTodo ? "check" : "inbox"} size={12.5} style={{ color: savedTodo ? "#10b981" : undefined }} />
+                <Icon name={savedTodo ? "check" : "inbox"} size={13} style={{ color: savedTodo ? "#10b981" : undefined }} />
               </button>
             )}
           </div>

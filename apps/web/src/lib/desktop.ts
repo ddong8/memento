@@ -134,6 +134,13 @@ export interface MobilePairResult {
   error?: string;
 }
 
+export interface DesktopUpdateProgress {
+  status: "idle" | "checking" | "available" | "downloading" | "downloaded" | "installing" | "error";
+  version?: string;
+  percent?: number;
+  message?: string;
+}
+
 export interface MementoDesktop {
   isDesktop: true;
   /** Desktop 1.0.209+: synchronous process.platform ("darwin" | "win32" | "linux"). */
@@ -149,6 +156,8 @@ export interface MementoDesktop {
   /** v1.0.128+: an action menu as the system's menu; the chosen item's id, null when closed without one. */
   popupMenu?(items: unknown[], pos?: { x: number; y: number }): Promise<string | null>;
   checkForUpdates(): Promise<void>;
+  /** v1.0.212+: subscribe to live auto-updater status & download progress from main process. */
+  onUpdateProgress?(cb: (progress: DesktopUpdateProgress) => void): () => void;
   notify?(options: { title: string; body: string; url?: string }): Promise<boolean>;
   openExternal?(url: string): Promise<void>;
   openPath?(path: string): Promise<string>;

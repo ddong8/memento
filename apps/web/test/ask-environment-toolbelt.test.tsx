@@ -121,14 +121,19 @@ describe("ask environment toolbelt", () => {
   it("lists the devices with their state and hands a new choice to the page", async () => {
     const handleDeviceChange = vi.fn();
     const { host, done } = await render(props({ actions: { handleDeviceChange } }));
-    const select = [...host.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "win"))!;
-    expect(select).toBeTruthy();
-    const options = [...select.options].map((o) => o.textContent ?? "");
+    const trigger = host.querySelector('button[aria-label="执行设备"]') as HTMLButtonElement | null;
+    expect(trigger).toBeTruthy();
+    await act(async () => {
+      trigger!.click();
+    });
+    const optionEls = [...document.body.querySelectorAll('[role="option"]')] as HTMLButtonElement[];
+    const options = optionEls.map((o) => o.textContent ?? "");
     expect(options.find((o) => o.includes("haixingdeMac-mini"))).toContain("在线");
     expect(options.find((o) => o.includes("DESKTOP-KR9IPP4"))).toContain("离线");
+    const winOption = optionEls.find((o) => (o.textContent ?? "").includes("DESKTOP-KR9IPP4"));
+    expect(winOption).toBeTruthy();
     await act(async () => {
-      select.value = "win";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
+      winOption!.click();
     });
     expect(handleDeviceChange).toHaveBeenCalledWith("win");
     await done();
@@ -136,8 +141,9 @@ describe("ask environment toolbelt", () => {
 
   it("can't switch device once the conversation started", async () => {
     const { host, done } = await render(props({ configLocked: true, configLockedRef: { current: true } }));
-    const select = [...host.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "win"))!;
-    expect(select.disabled).toBe(true);
+    const trigger = host.querySelector('button[aria-label="执行设备"]') as HTMLButtonElement | null;
+    expect(trigger).toBeTruthy();
+    expect(trigger!.disabled).toBe(true);
     await done();
   });
 });

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fmt, useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
-import { Btn, Glass } from "@/components/aurora/primitives";
+import { Btn, Glass, Skeleton } from "@/components/aurora/primitives";
 
 type AgentId = "claude" | "codex" | "agy";
 
@@ -168,7 +168,12 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
             {fmt(t.devices.loginSubtitle, { name: device.name })}
           </p>
 
-          {loading && <div style={{ fontSize: 13, color: "var(--aurora-fg4)" }}>{t.devices.loginChecking}</div>}
+          {loading && (
+            <div className="space-y-3 py-1">
+              <Skeleton width="100%" height={68} radius={14} />
+              <Skeleton width="100%" height={68} radius={14} />
+            </div>
+          )}
           {error && <div style={{ fontSize: 13, color: "#f87171" }}>{error}</div>}
 
           {!loading && !error && (
@@ -184,7 +189,7 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
                   <div
                     key={a.id}
                     style={{
-                      border: "1px solid var(--aurora-line, rgba(255,255,255,0.08))",
+                      border: "1px solid var(--aurora-border)",
                       borderRadius: 14,
                       padding: 14,
                       display: "flex",
@@ -273,8 +278,8 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
                                   fontFamily: "var(--font-mono)",
                                   padding: "8px 12px",
                                   borderRadius: 10,
-                                  border: "1px solid var(--aurora-line, rgba(255,255,255,0.12))",
-                                  background: "rgba(255,255,255,0.04)",
+                                  border: "1px solid var(--aurora-border)",
+                                  background: "var(--aurora-chip)",
                                   color: "var(--aurora-fg1)",
                                   outline: "none",
                                 }}

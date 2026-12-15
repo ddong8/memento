@@ -10,6 +10,7 @@ import { triggerHapticFeedback } from "@/lib/native-notify";
 import { isLiveConnected, onLiveEvent } from "@/lib/live-events";
 import { cancelPrefetchConversationTurns, resolveSafeProjectName } from "@/lib/ask/cache";
 import { hasBlockingAskOverlay } from "@/lib/ask/shortcuts";
+import { useIsMacDesktop } from "@/hooks/useClientEnv";
 import {
   resolveConversationAgent,
   safeParseConversationTime,
@@ -336,13 +337,15 @@ const ConversationItem = memo(function ConversationItem({
           <button
             type="button"
             onClick={handleSaveRename}
-            title="保存"
+            aria-label={isZh ? "保存" : "Save"}
             style={{
               background: "transparent",
               border: "none",
               color: "var(--aurora-accent)",
               cursor: "pointer",
               padding: 4,
+              minWidth: 28,
+              minHeight: 28,
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
@@ -353,13 +356,15 @@ const ConversationItem = memo(function ConversationItem({
           <button
             type="button"
             onClick={() => setEditing(false)}
-            title="取消"
+            aria-label={isZh ? "取消" : "Cancel"}
             style={{
               background: "transparent",
               border: "none",
               color: "var(--aurora-fg4)",
               cursor: "pointer",
               padding: 4,
+              minWidth: 28,
+              minHeight: 28,
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
@@ -405,7 +410,7 @@ const ConversationItem = memo(function ConversationItem({
               )}
               {isRunning && (
                 <span
-                  title={isZh ? "任务正在运行中..." : "Task is running..."}
+                  aria-label={isZh ? "任务正在运行中" : "Task is running"}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -432,7 +437,7 @@ const ConversationItem = memo(function ConversationItem({
               )}
               {/* Agent 智能体图标徽标 */}
               <span
-                title={agent.name}
+                aria-hidden="true"
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -476,7 +481,7 @@ const ConversationItem = memo(function ConversationItem({
 
               {c.config?.pinned && (
                 <span
-                  title={isZh ? "已置顶会话" : "Pinned"}
+                  aria-label={isZh ? "已置顶会话" : "Pinned"}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -559,7 +564,7 @@ const ConversationItem = memo(function ConversationItem({
             >
               {safeProjectTitle ? (
                 <span
-                  title={isZh ? `所属工程: ${safeProjectTitle}` : `Project: ${safeProjectTitle}`}
+                  data-chip="project"
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -585,7 +590,7 @@ const ConversationItem = memo(function ConversationItem({
 
               {devMeta.type === "device" ? (
                 <span
-                  title={isZh ? `来源设备: ${devMeta.name}` : `Device: ${devMeta.name}`}
+                  data-chip="device"
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -609,7 +614,6 @@ const ConversationItem = memo(function ConversationItem({
                 </span>
               ) : !safeProjectTitle ? (
                 <span
-                  title={isZh ? "全局执事 (云端问答)" : "Global Agent"}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -664,14 +668,16 @@ const ConversationItem = memo(function ConversationItem({
                   triggerHapticFeedback([10, 30, 15]);
                   onTogglePin(e, c.id, c.config?.pinned);
                 }}
-                title={c.config?.pinned ? (isZh ? "取消置顶" : "Unpin") : (isZh ? "置顶会话" : "Pin to top")}
+                aria-label={c.config?.pinned ? (isZh ? "取消置顶" : "Unpin") : (isZh ? "置顶会话" : "Pin to top")}
                 style={{
                   background: "transparent",
                   border: "none",
                   color: c.config?.pinned ? "#f59e0b" : "var(--aurora-fg4)",
                   cursor: "pointer",
                   padding: 4,
-                  borderRadius: 5,
+                  minWidth: 28,
+                  minHeight: 28,
+                  borderRadius: 6,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -697,14 +703,16 @@ const ConversationItem = memo(function ConversationItem({
                   e.stopPropagation();
                   onShare(c.id, c.title);
                 }}
-                title={isZh ? "分享此会话" : "Share conversation"}
+                aria-label={isZh ? "分享此会话" : "Share conversation"}
                 style={{
                   background: "transparent",
                   border: "none",
                   color: "var(--aurora-fg4)",
                   cursor: "pointer",
                   padding: 4,
-                  borderRadius: 5,
+                  minWidth: 28,
+                  minHeight: 28,
+                  borderRadius: 6,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -731,14 +739,16 @@ const ConversationItem = memo(function ConversationItem({
                   setEditing(true);
                   setEditTitle(sanitizeConversationTitle(c.title, ""));
                 }}
-                title={isZh ? "重命名会话" : "Rename"}
+                aria-label={isZh ? "重命名会话" : "Rename"}
                 style={{
                   background: "transparent",
                   border: "none",
                   color: "var(--aurora-fg4)",
                   cursor: "pointer",
                   padding: 4,
-                  borderRadius: 5,
+                  minWidth: 28,
+                  minHeight: 28,
+                  borderRadius: 6,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -761,14 +771,16 @@ const ConversationItem = memo(function ConversationItem({
               <button
                 type="button"
                 onClick={(e) => onDelete(e, c.id)}
-                title={t.ask.deleteConfirm}
+                aria-label={t.ask.deleteConfirm}
                 style={{
                   background: "transparent",
                   border: "none",
                   color: "var(--aurora-fg4)",
                   cursor: "pointer",
                   padding: 4,
-                  borderRadius: 5,
+                  minWidth: 28,
+                  minHeight: 28,
+                  borderRadius: 6,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -822,6 +834,19 @@ export const HistoryDrawer = memo(function HistoryDrawer({
   const [filterDevice, setFilterDevice] = useState(false);
   const [batchSelectMode, setBatchSelectMode] = useState(false);
   const [selectedConvIds, setSelectedConvIds] = useState<Set<string>>(new Set());
+  const isMacDesktop = useIsMacDesktop();
+  const [macNarrowNonFull, setMacNarrowNonFull] = useState(false);
+  useEffect(() => {
+    if (!isMacDesktop) return;
+    const update = () => {
+      const full = window.outerWidth >= window.screen.width && window.outerHeight >= window.screen.height;
+      // Drawer is min(390px, 100vw) anchored right: when viewport <= 460px its left edge overlaps macOS traffic lights
+      setMacNarrowNonFull(!full && window.innerWidth <= 460);
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [isMacDesktop]);
 
   // 抽屉打开时，立即主动刷新会话列表，杜绝跨端或后台新会话未及时同步
   useEffect(() => {
@@ -1184,6 +1209,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
           boxShadow: "-8px 0 32px rgba(0, 0, 0, 0.22)",
           display: "flex",
           flexDirection: "column",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
           zIndex: 1,
         }}
       >
@@ -1194,7 +1220,12 @@ export const HistoryDrawer = memo(function HistoryDrawer({
             display: "flex",
             flexDirection: "column",
             gap: 10,
-            padding: "14px 16px",
+            paddingTop: macNarrowNonFull
+              ? "max(40px, env(safe-area-inset-top, 0px))"
+              : "calc(14px + env(safe-area-inset-top, 0px))",
+            paddingRight: 16,
+            paddingBottom: 14,
+            paddingLeft: 16,
             borderBottom: "1px solid var(--aurora-border)",
           }}
         >
@@ -1225,7 +1256,6 @@ export const HistoryDrawer = memo(function HistoryDrawer({
               )}
               {liveRunningIds.size > 0 && (
                 <span
-                  title={isZh ? `${liveRunningIds.size} 个任务正在运行中` : `${liveRunningIds.size} running`}
                   style={{
                     fontSize: 11,
                     padding: "2px 8px",
@@ -1261,14 +1291,14 @@ export const HistoryDrawer = memo(function HistoryDrawer({
                   setBatchSelectMode(next);
                   if (!next) setSelectedConvIds(new Set());
                 }}
-                title={batchSelectMode ? (isZh ? "退出多选" : "Exit selection") : (isZh ? "多选分享" : "Batch share")}
+                aria-label={batchSelectMode ? (isZh ? "退出多选" : "Exit selection") : (isZh ? "多选分享" : "Batch share")}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
                   gap: 4,
                   padding: "0 8px",
-                  height: 30,
+                  height: 32,
                   borderRadius: 8,
                   background: batchSelectMode ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
                   border: batchSelectMode ? "1px solid var(--aurora-accent)" : "1px solid var(--aurora-border)",
@@ -1288,13 +1318,13 @@ export const HistoryDrawer = memo(function HistoryDrawer({
                   onClose();
                   onStartNewChat();
                 }}
-                title={t.ask.newChat}
+                aria-label={t.ask.newChat}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  width: 30,
-                  height: 30,
+                  width: 32,
+                  height: 32,
                   borderRadius: 8,
                   background: "var(--aurora-chip)",
                   border: "1px solid var(--aurora-border)",
@@ -1307,13 +1337,13 @@ export const HistoryDrawer = memo(function HistoryDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                title={isZh ? "关闭抽屉" : "Close"}
+                aria-label={isZh ? "关闭抽屉" : "Close"}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  width: 30,
-                  height: 30,
+                  width: 32,
+                  height: 32,
                   borderRadius: 8,
                   background: "var(--aurora-chip)",
                   border: "1px solid var(--aurora-border)",

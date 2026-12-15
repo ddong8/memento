@@ -12,7 +12,7 @@ import {
   type StudioEpisode,
 } from "@/lib/studio-api";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
 import { parseDownloadProgress } from "@/lib/publish-progress";
 
 interface Props {
@@ -60,6 +60,8 @@ const ACTIVE_STATES = new Set(["queued", "dispatched", "downloading", "uploading
 
 const fieldStyle = {
   width: "100%",
+  maxWidth: "100%",
+  minWidth: 0,
   background: "var(--aurora-chip)",
   border: "1px solid var(--aurora-border)",
   borderRadius: 10,
@@ -324,8 +326,19 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
 
   if (loading && !overview) {
     return (
-      <div style={{ color: "var(--aurora-fg4)", textAlign: "center", padding: "40px 0", fontSize: 13 }}>
-        正在加载多平台分发工作台…
+      <div className="space-y-4">
+        <Glass padding="16px" radius={16} className="space-y-3">
+          <Skeleton width="55%" height={20} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <Skeleton key={i} width="100%" height={56} radius={12} />
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <Skeleton width={160} height={34} radius={10} />
+            <Skeleton width={140} height={34} radius={10} />
+          </div>
+        </Glass>
       </div>
     );
   }
@@ -473,7 +486,7 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
             <select
               value={defaultMode}
               onChange={(e) => setDefaultMode(e.target.value as "draft" | "publish")}
-              style={{ ...fieldStyle, width: "auto", minWidth: 210, padding: "6px 10px" }}
+              style={{ ...fieldStyle, width: "auto", maxWidth: "100%", minWidth: 0, padding: "6px 10px" }}
               aria-label="默认推送模式"
             >
               <option value="draft">默认模式：自动填表存草稿（推荐最稳）</option>

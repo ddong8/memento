@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -7,7 +8,7 @@ import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { ThemeToggle } from "@/components/aurora/primitives";
 
-import { useIsDesktopApp } from "@/hooks/useClientEnv";
+import { useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { useSidebar } from "@/lib/sidebar-context";
 
 export default function Header({ onMenuToggle, className = "" }: { onMenuToggle: () => void; className?: string }) {
@@ -18,10 +19,34 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
   // The top bar is the desktop window's title bar: it drags the window (on Windows the system's
   // minimize / maximize / close buttons sit over its right end, see globals.css)
   const isDesktopApp = useIsDesktopApp();
+  const isMacDesktop = useIsMacDesktop();
+  const [macFullScreen, setMacFullScreen] = useState(false);
+
+  useEffect(() => {
+    if (!isMacDesktop) return;
+    const fills = (w: number, h: number) => w >= window.screen.width && h >= window.screen.height;
+    const settle = () => setMacFullScreen(fills(window.outerWidth, window.outerHeight));
+    const timers: number[] = [];
+    const onResize = () => {
+      setMacFullScreen(fills(window.innerWidth, window.innerHeight));
+      timers.splice(0).forEach((timerId) => window.clearTimeout(timerId));
+      timers.push(window.setTimeout(settle, 800), window.setTimeout(settle, 1600));
+    };
+    settle();
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, [isMacDesktop]);
+
+  const needsMacTrafficLightPad = isMacDesktop && !macFullScreen;
 
   const pageMeta = (() => {
     if (!pathname) return { title: t.app.title, icon: "sparkles" as const };
     if (pathname.startsWith("/ask")) return { title: t.nav.ask || "AI 执事", icon: "terminal" as const };
+    if (pathname.startsWith("/studio")) return { title: "演播台", icon: "film" as const };
+    if (pathname.startsWith("/plugins")) return { title: "插件市场", icon: "box" as const };
     if (pathname.startsWith("/memory/persona")) return { title: t.nav.persona || "数字分身", icon: "user" as const };
     if (pathname.startsWith("/memory")) return { title: t.nav.memory || "认知大脑", icon: "brain" as const };
     if (pathname.startsWith("/daily")) return { title: t.nav.daily || "作息节律", icon: "calendar" as const };
@@ -47,7 +72,11 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
 
   return (
     <header
-      className={`memento-glass-chrome memento-glass-bar h-11 sm:h-12 flex items-center justify-between px-3 sm:px-5 md:px-7 fixed top-0 left-0 ${collapsed ? "lg:left-[68px]" : "lg:left-60"} right-0 z-20 transition-[left] duration-200 ease-in-out ${isDesktopApp ? "app-region-drag" : ""} ${className}`}
+      className={`memento-glass-chrome memento-glass-bar pt-[env(safe-area-inset-top,0px)] h-[calc(2.75rem+env(safe-area-inset-top,0px))] sm:h-[calc(3rem+env(safe-area-inset-top,0px))] flex items-center justify-between ${
+        needsMacTrafficLightPad
+          ? "pl-[86px] pr-3 sm:pr-5 md:pr-7 lg:pl-7"
+          : "px-3 sm:px-5 md:px-7"
+      } fixed top-0 left-0 ${collapsed ? "lg:left-[68px]" : "lg:left-60"} right-0 z-20 transition-[left] duration-200 ease-in-out ${isDesktopApp ? "app-region-drag" : ""} ${className}`}
       style={{
         background: "var(--aurora-surface)",
         backdropFilter: "var(--aurora-blur)",
@@ -58,9 +87,10 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
       <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
         {/* Mobile menu */}
         <button
+          type="button"
           onClick={onMenuToggle}
-          aria-label="Menu"
-          className="lg:hidden p-1 -ml-0.5 rounded-lg active:bg-[var(--aurora-chip)]"
+          aria-label="打开导航菜单"
+          className="lg:hidden flex items-center justify-center min-h-[36px] min-w-[36px] -ml-1.5 rounded-lg active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
           style={{ color: "var(--aurora-fg2)" }}
         >
           <Icon name="menu" size={19} />
@@ -71,8 +101,8 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
           <button
             type="button"
             onClick={toggleCollapsed}
-            title="展开侧边栏 (⌘B)"
-            className="hidden lg:flex items-center justify-center p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
+            aria-label="展开侧边栏"
+            className="hidden lg:flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
             style={{ border: "none", background: "transparent", cursor: "pointer" }}
           >
             <Icon name="sidebar" size={16} />
@@ -110,7 +140,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
 
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 app-region-no-drag">
         <ThemeToggle />
         {!user && (
           <Link

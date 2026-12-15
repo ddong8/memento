@@ -9,12 +9,15 @@ import {
   buildMacUpdaterScript,
   DEFAULT_OFFICIAL_SERVER_URL,
   DesktopUpdateController,
+  formatReleaseNotesPlainText,
+  formatUpdaterError,
   GITHUB_RELEASES_LATEST_URL,
   isLoopbackUrl,
   performMacUpdateInstall,
   resolveFallbackDownloadUrl,
   resolveUpdateFeeds,
   type AutoUpdaterLike,
+  type DesktopUpdateProgress,
   type DownloadedUpdateInfo,
   type UpdateFeedOption,
 } from "../src/updater";
@@ -254,6 +257,178 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     fakeUpdater.emit("update-available", { version: "1.0.195" });
     await new Promise((r) => setTimeout(r, 20));
     expect(openExternal).toHaveBeenCalledWith(GITHUB_RELEASES_LATEST_URL);
+
+    controller.dispose();
+  });
+
+  it("formatReleaseNotesPlainText strips HTML tags, entities, and raw Markdown syntax cleanly", () => {
+    const htmlNotes = `
+      <h3>What's Changed</h3>
+      <p>修复 <strong>Windows 11</strong> 窗口底色闪烁 &amp; <code>booting.html</code> 裁切。</p>
+      <ul>
+        <li>移除 <a href="https://example.com">blur(95px)</a> 球体<br/>提升帧率</li>
+        <li>**新增** \`onUpdateProgress\` 实时进度广播</li>
+      </ul>
+      <script>alert("xss")</script>
+    `;
+    const plain = formatReleaseNotesPlainText(htmlNotes);
+    expect(plain).not.toMatch(/<[^>]+>/);
+    expect(plain).not.toContain("**");
+    expect(plain).not.toContain("###");
+    expect(plain).not.toContain("`");
+    expect(plain).not.toContain("alert");
+    expect(plain).toContain("What's Changed");
+    expect(plain).toContain("修复 Windows 11 窗口底色闪烁 & booting.html 裁切。");
+    expect(plain).toContain("• 移除 blur(95px) 球体");
+    expect(plain).toContain("• 新增 onUpdateProgress 实时进度广播");
+
+    const mdArray = formatReleaseNotesPlainText([
+      { note: "### 更新日志\n- [点击查看](https://mem.ihasy.com)\n- **重要**：修复 `server:set` 弹窗" },
+      { note: null },
+    ]);
+    expect(mdArray).toBe("更新日志\n• 点击查看\n• 重要：修复 server:set 弹窗");
+    expect(formatReleaseNotesPlainText(null)).toBe("");
+  });
+
+  it("formatUpdaterError translates low-level network/HTTP errors into friendly Chinese with concise codes", () => {
+    expect(formatUpdaterError(new Error("net::ERR_INTERNET_DISCONNECTED"))).toBe(
+      "网络未连接，请检查网络后重试（ERR_INTERNET_DISCONNECTED）",
+    );
+    expect(formatUpdaterError(new Error("getaddrinfo ENOTFOUND api.github.com"))).toBe(
+      "无法解析更新服务器域名，请检查网络或 DNS 设置（ENOTFOUND）",
+    );
+    expect(formatUpdaterError(new Error("read ECONNRESET"))).toBe("网络连接意外中断，请稍后重试（ECONNRESET）");
+    expect(formatUpdaterError(new Error("HttpError: 404 Not Found\nheaders: {}"))).toBe(
+      "更新清单暂不可用，可能正在发布中，请稍后重试（HTTP 404）",
+    );
+    expect(formatUpdaterError(new Error("HttpError: 503 Service Unavailable"))).toBe(
+      "更新服务器暂时不可用，请稍后重试（HTTP 503）",
+    );
+    expect(formatUpdaterError(new Error("sha512 checksum mismatch"))).toBe(
+      "更新包完整性校验未通过，建议重新下载（CHECKSUM）",
+    );
+    expect(formatUpdaterError(new Error("ENOSPC: no space left on device"))).toBe("磁盘空间不足，请清理空间后重试（ENOSPC）");
+  });
+
+  it("broadcasts update progress across checking, available, downloading, downloaded, installing, and error lifecycles", async () => {
+    const fakeUpdater = new FakeAutoUpdater();
+    fakeUpdater.checkMock.mockResolvedValue({ isUpdateAvailable: true });
+    fakeUpdater.downloadMock.mockResolvedValue(undefined);
+
+    const progressEvents: DesktopUpdateProgress[] = [];
+    const trayTooltips: string[] = [];
+    const showMessageBox = vi
+      .fn()
+      .mockResolvedValueOnce({ response: 0 }) // 立即下载
+      .mockResolvedValueOnce({ response: 0 }); // 现在重启
+
+    const controller = new DesktopUpdateController({
+      platform: "darwin",
+      isPackaged: () => true,
+      getVersion: () => "1.0.211",
+      getServerUrl: () => "https://mem.ihasy.com",
+      getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+      autoUpdater: fakeUpdater,
+      showMessageBox,
+      showNotification: vi.fn(),
+      openExternal: vi.fn(),
+      setProgressBar: vi.fn(),
+      setTrayTooltip: (text) => trayTooltips.push(text),
+      refreshTray: vi.fn(),
+      runningAgentTasks: async () => 0,
+      getSystemIdleTime: () => 0,
+      isWindowFocused: () => true,
+      idleInstallSeconds: 300,
+      isQuitting: () => false,
+      markQuitting: vi.fn(),
+      prepareForExit: async () => {},
+      installMac: async () => {},
+      onPendingUpdateChange: vi.fn(),
+      onProgress: (p) => progressEvents.push(p),
+    });
+
+    controller.init(0);
+    await new Promise((r) => setTimeout(r, 10));
+    progressEvents.length = 0;
+
+    await controller.checkForUpdates(true);
+    const info: DownloadedUpdateInfo = {
+      version: "1.0.212",
+      downloadedFile: "/tmp/update.zip",
+      releaseNotes: "<p><strong>亮点</strong>：新增 <code>onUpdateProgress</code></p>",
+    };
+    fakeUpdater.emit("update-available", info);
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Release notes passed into the native dialog must have HTML and Markdown stripped
+    const availableDialog = showMessageBox.mock.calls[0]?.[0];
+    expect(availableDialog?.detail).toContain("亮点：新增 onUpdateProgress");
+    expect(availableDialog?.detail).not.toContain("<p>");
+    expect(availableDialog?.detail).not.toContain("<code>");
+
+    fakeUpdater.emit("download-progress", { percent: 42.6 });
+    fakeUpdater.emit("update-downloaded", info);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(trayTooltips).toContain("Memento · 正在下载更新 43%");
+    expect(progressEvents).toEqual([
+      { status: "checking" },
+      { status: "available", version: "1.0.212" },
+      { status: "downloading", version: "1.0.212", percent: 0 },
+      { status: "downloading", version: "1.0.212", percent: 43 },
+      { status: "downloaded", version: "1.0.212", percent: 100 },
+      { status: "installing", version: "1.0.212" },
+    ]);
+
+    controller.dispose();
+  });
+
+  it("broadcasts idle when already up to date and friendly Chinese error when all update feeds fail", async () => {
+    const fakeUpdater = new FakeAutoUpdater();
+    fakeUpdater.checkMock.mockResolvedValueOnce({ isUpdateAvailable: false });
+
+    const progressEvents: DesktopUpdateProgress[] = [];
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+
+    const controller = new DesktopUpdateController({
+      platform: "win32",
+      isPackaged: () => true,
+      getVersion: () => "1.0.211",
+      getServerUrl: () => "https://mem.ihasy.com",
+      getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+      autoUpdater: fakeUpdater,
+      showMessageBox,
+      showNotification: vi.fn(),
+      openExternal: vi.fn(),
+      setProgressBar: vi.fn(),
+      setTrayTooltip: vi.fn(),
+      refreshTray: vi.fn(),
+      runningAgentTasks: async () => 0,
+      getSystemIdleTime: () => 0,
+      isWindowFocused: () => true,
+      idleInstallSeconds: 300,
+      isQuitting: () => false,
+      markQuitting: vi.fn(),
+      prepareForExit: async () => {},
+      installMac: async () => {},
+      onPendingUpdateChange: vi.fn(),
+      onProgress: (p) => progressEvents.push(p),
+    });
+
+    await controller.checkForUpdates(true);
+    expect(progressEvents).toEqual([{ status: "checking" }, { status: "idle" }]);
+    expect(showMessageBox.mock.calls[0]?.[0]?.buttons).toEqual(["好"]);
+    expect(showMessageBox.mock.calls[0]?.[0]?.type).toBe("info");
+
+    progressEvents.length = 0;
+    fakeUpdater.checkMock.mockRejectedValue(new Error("net::ERR_TIMED_OUT"));
+    await controller.checkForUpdates(true);
+    expect(progressEvents).toEqual([
+      { status: "checking" },
+      { status: "error", message: "连接更新服务器超时，请稍后重试（ERR_TIMED_OUT）" },
+    ]);
+    expect(showMessageBox.mock.calls[1]?.[0]?.detail).toBe("连接更新服务器超时，请稍后重试（ERR_TIMED_OUT）");
+    expect(showMessageBox.mock.calls[1]?.[0]?.buttons).toEqual(["好"]);
 
     controller.dispose();
   });

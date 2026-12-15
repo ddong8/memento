@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import Link from "next/link";
@@ -9,7 +9,8 @@ import { useI18n, fmt } from "@/lib/i18n";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { ToolGlyph } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass, TopBar, SectionLabel } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, TopBar, SectionLabel, Skeleton } from "@/components/aurora/primitives";
+import { alertDialog } from "@/components/ui/ConfirmDialog";
 
 const ShareModal = dynamic(
   () => import("@/components/ShareModal").then((m) => m.ShareModal),
@@ -71,13 +72,35 @@ export default function DailyDetailPage() {
         const result = await res.json();
         setAiSummary(result.summary);
       } else {
-        alert(t.daily.generateFailed);
+        await alertDialog({ title: "生成日报失败", message: t.daily.generateFailed, tone: "danger" });
       }
-    } catch { alert(t.daily.generateFailed); }
+    } catch {
+      await alertDialog({ title: "生成日报失败", message: t.daily.generateFailed, tone: "danger" });
+    }
     finally { setGenerating(false); }
   };
 
-  if (!data) return <div style={{ color: "var(--aurora-fg4)", marginTop: 80, textAlign: "center" }}>{t.loading}</div>;
+  if (!data) {
+    return (
+      <div className="max-w-5xl mx-auto pb-12 space-y-4">
+        <div className="flex items-center justify-between gap-3 py-2">
+          <div className="space-y-2">
+            <Skeleton width={160} height={24} />
+            <Skeleton width={240} height={14} />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton width={76} height={32} radius={10} />
+            <Skeleton width={96} height={32} radius={10} />
+          </div>
+        </div>
+        <Skeleton width="100%" height={180} radius={22} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Skeleton width="100%" height={200} radius={20} />
+          <Skeleton width="100%" height={200} radius={20} />
+        </div>
+      </div>
+    );
+  }
 
   const overview = data.overview || {};
   const conversations = overview.conversations || [];
@@ -94,11 +117,11 @@ export default function DailyDetailPage() {
           messages: data.total_messages || 0,
         })}
         right={
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <Btn variant="glass" size="sm" icon="link" onClick={() => setShareOpen(true)}>
               {t.share.shared}
             </Btn>
-            <Btn onClick={handleGenerate} disabled={generating} icon="sparkles">
+            <Btn size="sm" onClick={handleGenerate} disabled={generating} icon="sparkles">
               {generating ? t.daily.generating : aiSummary ? t.daily.regenerate : t.daily.generate}
             </Btn>
           </div>
@@ -113,18 +136,10 @@ export default function DailyDetailPage() {
       />
 
       {aiSummary && (
-        <Glass padding={22} radius={22} style={{ marginBottom: 18, position: "relative", overflow: "hidden" }}>
-          <div
-            aria-hidden
-            style={{
-              position: "absolute", top: -80, right: -60, width: 240, height: 240, borderRadius: "50%",
-              background: "radial-gradient(circle, rgba(124,58,237,0.25), transparent 70%)",
-              filter: "blur(40px)", pointerEvents: "none",
-            }}
-          />
-          <div style={{ position: "relative" }}>
+        <Glass padding={22} radius={22} style={{ marginBottom: 18 }}>
+          <div>
             <Chip tone="accent" icon="sparkles" style={{ marginBottom: 10 }}>{t.daily.aiSummaryChip}</Chip>
-            <div className="prose prose-sm max-w-none">
+            <div className="max-w-none">
               <MarkdownViewer content={aiSummary} />
             </div>
           </div>
@@ -218,7 +233,9 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [hasMore, setHasMore] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(40);
   const PAGE_SIZE = 200;
+  const BATCH_STEP = 40;
 
   const loadMessages = async (append = false) => {
     setLoading(true);
@@ -230,8 +247,10 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
       const newMsgs = data.messages || [];
       if (append) {
         setMessages((prev) => [...prev, ...newMsgs]);
+        setVisibleCount((prev) => prev + BATCH_STEP);
       } else {
         setMessages(newMsgs);
+        setVisibleCount(BATCH_STEP);
       }
       setTotal(data.total || 0);
       setHasMore(currentOffset + newMsgs.length < (data.total || 0));
@@ -240,18 +259,37 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
     finally { setLoading(false); }
   };
 
-  // Convert to ChatBubble format
-  const chatMessages: ConversationMessage[] = messages.map((m, idx) => ({
-    id: idx,
-    line_number: idx + 1,
-    role: m.role,
-    content: m.content,
-    thinking: null,
-    tool_name: "",
-    tool_input: "",
-    raw_type: "",
-    timestamp: m.timestamp,
-  }));
+  // Convert to ChatBubble format with useMemo to avoid re-allocating on unrelated renders
+  const chatMessages: ConversationMessage[] = useMemo(
+    () =>
+      messages.map((m, idx) => ({
+        id: idx,
+        line_number: idx + 1,
+        role: m.role,
+        content: m.content,
+        thinking: null,
+        tool_name: "",
+        tool_input: "",
+        raw_type: "",
+        timestamp: m.timestamp,
+      })),
+    [messages],
+  );
+
+  const visibleMessages = useMemo(
+    () => chatMessages.slice(0, visibleCount),
+    [chatMessages, visibleCount],
+  );
+  const hasBufferedMore = visibleCount < messages.length;
+  const showLoadMore = hasBufferedMore || hasMore;
+
+  const handleLoadMore = () => {
+    if (hasBufferedMore) {
+      setVisibleCount((prev) => prev + BATCH_STEP);
+    } else if (hasMore) {
+      void loadMessages(true);
+    }
+  };
 
   return (
     <div style={{ marginBottom: 18 }}>
@@ -273,7 +311,7 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
             </button>
           </div>
           <div className="space-y-3 max-w-3xl mx-auto">
-            {chatMessages.map((msg, idx) => {
+            {visibleMessages.map((msg, idx) => {
               const raw = messages[idx];
               const convTitle = raw?.conversation_title || "";
               const prevTitle = idx > 0 ? (messages[idx - 1]?.conversation_title || "") : "";
@@ -306,10 +344,15 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
                 {t.daily.noMessages}
               </p>
             )}
-            {hasMore && (
+            {showLoadMore && (
               <div style={{ textAlign: "center", padding: 12 }}>
-                <Btn variant="ghost" size="sm" onClick={() => loadMessages(true)} disabled={loading}>
-                  {loading ? t.loading : fmt(t.daily.loadMore, { loaded: messages.length, total })}
+                <Btn variant="ghost" size="sm" onClick={handleLoadMore} disabled={loading}>
+                  {loading
+                    ? t.loading
+                    : fmt(t.daily.loadMore, {
+                        loaded: Math.min(visibleCount, messages.length),
+                        total: Math.max(total, messages.length),
+                      })}
                 </Btn>
               </div>
             )}

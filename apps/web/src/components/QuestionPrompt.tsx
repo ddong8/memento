@@ -5,6 +5,7 @@ import type { TaskEvent } from "@memento/core";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "./aurora/Icon";
+import MarkdownViewer from "./viewers/MarkdownViewer";
 
 interface NormalizedOption {
   label: string;
@@ -166,7 +167,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
             style={{
               fontSize: 12.5,
               fontWeight: 600,
-              color: isAnswered ? "var(--aurora-fg1)" : "#B45309",
+              color: isAnswered ? "var(--aurora-fg1)" : ended ? "var(--aurora-fg2)" : "var(--aurora-warn)",
             }}
           >
             {isAnswered
@@ -183,8 +184,8 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
             padding: "2px 8px",
             borderRadius: 10,
             fontWeight: 500,
-            background: isAnswered ? "rgba(16,185,129,0.12)" : "rgba(245,158,11,0.15)",
-            color: isAnswered ? "#059669" : "#D97706",
+            background: isAnswered ? "var(--aurora-success-soft)" : ended ? "var(--aurora-chip)" : "var(--aurora-warn-soft)",
+            color: isAnswered ? "var(--aurora-success)" : ended ? "var(--aurora-fg3)" : "var(--aurora-warn)",
           }}
         >
           {isAnswered ? (isZh ? "已回复" : "Answered") : ended ? (isZh ? "已结束" : "Ended") : (isZh ? "等待交互" : "Waiting")}
@@ -195,30 +196,30 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
       <div
         style={{
           fontSize: 13,
-          lineHeight: 1.5,
+          lineHeight: 1.55,
           color: "var(--aurora-fg1)",
           marginBottom: isAnswered ? 4 : 10,
-          fontWeight: 500,
         }}
       >
         {questionEvent.header && (
           <span
             style={{
               display: "inline-block",
-              marginRight: 6,
+              marginBottom: 4,
               padding: "1px 6px",
               borderRadius: 6,
               fontSize: 11,
               fontWeight: 600,
               background: "var(--aurora-chip)",
               color: "var(--aurora-fg2)",
-              verticalAlign: "1px",
             }}
           >
             {questionEvent.header}
           </span>
         )}
-        {qText}
+        <div className="font-medium">
+          <MarkdownViewer content={qText} compactText compactMedia />
+        </div>
       </div>
 
       {/* Answered View */}
@@ -297,7 +298,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 12.5, fontWeight: 500 }}>
-                        {opt.label}
+                        <MarkdownViewer content={opt.label} compactText compactMedia />
                       </div>
                       {opt.description && (
                         <div
@@ -307,7 +308,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
                             marginTop: 2,
                           }}
                         >
-                          {opt.description}
+                          <MarkdownViewer content={opt.description} compactText compactMedia />
                         </div>
                       )}
                     </div>

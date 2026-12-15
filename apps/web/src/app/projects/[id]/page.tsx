@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
 import { Icon, ToolGlyph, CategoryIcon } from "@/components/aurora/Icon";
-import { Btn, Glass, TopBar, SectionLabel } from "@/components/aurora/primitives";
+import { Btn, Glass, TopBar, SectionLabel, Skeleton } from "@/components/aurora/primitives";
+import { alertDialog } from "@/components/ui/ConfirmDialog";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { BusinessBlueprintCard, type BusinessCheck } from "@/components/projects/BusinessBlueprintCard";
 import { ExcludeProjectDialog } from "@/components/collector/ProjectExclusion";
@@ -59,11 +60,33 @@ export default function ProjectDetailPage() {
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (e: unknown) {
-      alert(t.projects_page.exportFailed + ": " + (e instanceof Error ? e.message : String(e)));
+      await alertDialog({
+        title: t.projects_page.exportFailed,
+        message: e instanceof Error ? e.message : String(e),
+        tone: "danger",
+      });
     }
   };
 
-  if (!project) return <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 80 }}>{t.loading}</div>;
+  if (!project) {
+    return (
+      <div className="max-w-5xl mx-auto py-2 space-y-4">
+        <Skeleton width={160} height={14} />
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-2">
+            <Skeleton width={240} height={26} />
+            <Skeleton width={320} height={13} />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton width={80} height={32} radius={10} />
+            <Skeleton width={80} height={32} radius={10} />
+          </div>
+        </div>
+        <Skeleton width="100%" height={180} radius={18} />
+        <Skeleton width="100%" height={220} radius={18} />
+      </div>
+    );
+  }
 
   const byCategory: Record<string, typeof project.documents> = {};
   for (const d of project.documents) (byCategory[d.category] ??= []).push(d);
@@ -219,22 +242,11 @@ export default function ProjectDetailPage() {
 function DocRow({
   href, category, title, path, size, date,
 }: { href: string; category: string; title: string; path: string; size: string; date: string }) {
-  const [h, setH] = useState(false);
   return (
     <Link
       href={href}
-      onMouseEnter={() => setH(true)}
-      onMouseLeave={() => setH(false)}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        padding: "10px 12px",
-        borderRadius: 12,
-        background: h ? "var(--aurora-chip)" : "transparent",
-        transition: "background .15s",
-        textDecoration: "none",
-      }}
+      className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors duration-150 hover:bg-[var(--aurora-chip)]"
+      style={{ textDecoration: "none" }}
     >
       <div
         style={{

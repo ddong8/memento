@@ -179,6 +179,7 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
               )}
             </div>
             <span
+              aria-hidden="true"
               style={{
                 position: "absolute",
                 bottom: -1,
@@ -189,7 +190,6 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
                 background: "#10B981",
                 border: "2px solid var(--aurora-sidebar)",
               }}
-              title="在线"
             />
           </div>
 
@@ -207,7 +207,6 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
                   whiteSpace: "nowrap",
                   lineHeight: 1.3,
                 }}
-                title={displayName}
               >
                 {displayName}
               </div>
@@ -228,7 +227,6 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
                     whiteSpace: "nowrap",
                     maxWidth: 90,
                   }}
-                  title={user.email}
                 >
                   {user.email || user.role}
                 </span>
@@ -583,7 +581,6 @@ function UserMenuPanel({
           <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
             <span
               style={{ fontSize: 14, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.01em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-              title={displayName}
             >
               {displayName}
             </span>
@@ -602,7 +599,7 @@ function UserMenuPanel({
               {roleLabel(user.role)}
             </span>
           </div>
-          <div style={{ fontSize: 11.5, color: "var(--aurora-fg3)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={user.email}>
+          <div style={{ fontSize: 11.5, color: "var(--aurora-fg3)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {user.email}
           </div>
         </div>

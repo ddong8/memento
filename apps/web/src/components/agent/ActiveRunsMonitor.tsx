@@ -640,50 +640,50 @@ export default function ActiveRunsMonitor() {
     return `${secs}秒`;
   };
 
-  // Mode badge stylings
+  // Mode badge stylings (theme-aware across light and dark modes)
   const getModeBadge = (mode?: string | null) => {
     const m = (mode || "ai").toLowerCase();
     if (m === "claude") {
       return {
         label: "Claude",
-        bgColor: "rgba(168, 85, 247, 0.15)",
-        borderColor: "rgba(168, 85, 247, 0.4)",
-        textColor: "#c084fc",
+        bgColor: "var(--aurora-accent-soft)",
+        borderColor: "var(--aurora-accent-border)",
+        textColor: "var(--aurora-accent)",
         icon: "zap",
       };
     }
     if (m === "codex") {
       return {
         label: "Codex",
-        bgColor: "rgba(16, 185, 129, 0.15)",
-        borderColor: "rgba(16, 185, 129, 0.4)",
-        textColor: "#34d399",
+        bgColor: "var(--aurora-success-soft)",
+        borderColor: "color-mix(in srgb, var(--aurora-success) 32%, transparent)",
+        textColor: "var(--aurora-success)",
         icon: "terminal",
       };
     }
     if (m === "antigravity") {
       return {
         label: "Antigravity",
-        bgColor: "rgba(14, 165, 233, 0.15)",
-        borderColor: "rgba(14, 165, 233, 0.4)",
-        textColor: "#38bdf8",
+        bgColor: "var(--aurora-info-soft)",
+        borderColor: "color-mix(in srgb, var(--aurora-info) 32%, transparent)",
+        textColor: "var(--aurora-info)",
         icon: "rocket",
       };
     }
     if (m === "agent") {
       return {
         label: "Agent",
-        bgColor: "rgba(245, 158, 11, 0.15)",
-        borderColor: "rgba(245, 158, 11, 0.4)",
-        textColor: "#fbbf24",
+        bgColor: "var(--aurora-warn-soft)",
+        borderColor: "color-mix(in srgb, var(--aurora-warn) 32%, transparent)",
+        textColor: "var(--aurora-warn)",
         icon: "sparkles",
       };
     }
     return {
       label: "Memento AI",
-      bgColor: "rgba(99, 102, 241, 0.15)",
-      borderColor: "rgba(99, 102, 241, 0.4)",
-      textColor: "#818cf8",
+      bgColor: "var(--aurora-accent-soft)",
+      borderColor: "var(--aurora-accent-border)",
+      textColor: "var(--aurora-accent)",
       icon: "brain",
     };
   };
@@ -797,64 +797,93 @@ export default function ActiveRunsMonitor() {
         >
           <div className={`pointer-events-auto flex flex-col ${docked ? "items-stretch" : "items-end"}`}>
             {collapsed ? (
-              // The chip as first designed (deep navy, sky edge and glow, white label, green timer): opaque, so
-              // nothing under it shows through, and it stands out on light pages. A tinted see-through
-              // chip (2026-11-18) let the text under it show and was harder to read.
+              // Theme-aware solid chip: opaque surface in both light and dark themes so nothing bleeds through
               <div
                 onClick={() => setCollapsed(false)}
                 className={`cursor-pointer flex items-center gap-2 px-3 py-1.5 border shadow-lg transition-transform duration-150 hover:scale-[1.02] group ${docked ? "w-full rounded-lg" : "rounded-full ml-auto"} ${iconOnly ? "justify-center px-0" : ""}`}
                 style={{
-                  background: "rgba(15, 23, 42, 0.97)",
-                  borderColor: "rgba(167, 139, 250, 0.42)",
-                  boxShadow: "0 8px 20px -6px rgba(0, 0, 0, 0.45)",
+                  background: "var(--aurora-surface-solid)",
+                  borderColor: "var(--aurora-border-strong)",
+                  boxShadow: "var(--aurora-card-shadow-hover)",
+                  color: "var(--aurora-fg1)",
                 }}
-                title="点击展开查看后台智能体任务详情"
+                role="button"
+                aria-label="展开查看后台智能体任务详情"
                 data-testid="active-runs-chip"
               >
                 <span className="relative flex h-2 w-2 flex-shrink-0">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                 </span>
-                <span className={`text-xs font-semibold text-white tracking-wide whitespace-nowrap ${docked ? "flex-1" : ""} ${iconOnly ? "hidden" : ""}`}>
+                <span className={`text-xs font-semibold text-[var(--aurora-fg1)] tracking-wide whitespace-nowrap ${docked ? "flex-1" : ""} ${iconOnly ? "hidden" : ""}`}>
                   智能体运行中
                 </span>
-                <span className={`text-[11px] font-mono text-emerald-400 bg-emerald-950/60 px-1.5 py-0.2 rounded-full border border-emerald-500/30 whitespace-nowrap ${iconOnly ? "hidden" : ""}`}>
+                <span
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-full border whitespace-nowrap ${iconOnly ? "hidden" : ""}`}
+                  style={{
+                    color: "var(--aurora-success)",
+                    background: "var(--aurora-success-soft)",
+                    borderColor: "color-mix(in srgb, var(--aurora-success) 30%, transparent)",
+                  }}
+                >
                   {formatDuration(unobservedActiveRuns[0].started_at)}
                 </span>
                 {unobservedActiveRuns.length > 1 && !iconOnly && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-sky-500/25 text-sky-300 font-mono">
+                  <span
+                    className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold"
+                    style={{
+                      background: "var(--aurora-accent-soft)",
+                      color: "var(--aurora-accent)",
+                    }}
+                  >
                     +{unobservedActiveRuns.length - 1}
                   </span>
                 )}
                 {!iconOnly && (
-                  <span className="text-[11px] text-sky-400 flex items-center gap-0.5 opacity-90 font-medium whitespace-nowrap pl-0.5 group-hover:underline">
+                  <span
+                    className="text-[11px] flex items-center gap-0.5 font-medium whitespace-nowrap pl-0.5 group-hover:underline"
+                    style={{ color: "var(--aurora-accent)" }}
+                  >
                     {compactMobile ? null : "展开"} <Icon name={docked ? "chevron_up" : "chevron_down"} size={12} />
                   </span>
                 )}
               </div>
             ) : (
               <div
-                className="rounded-2xl shadow-2xl overflow-hidden w-full flex flex-col"
+                className="rounded-2xl border shadow-2xl overflow-hidden w-full flex flex-col"
                 style={{
-                  background: "rgba(15, 23, 42, 0.98)",
-                  border: "1px solid rgba(167, 139, 250, 0.34)",
-                  boxShadow: "0 20px 42px -12px rgba(0, 0, 0, 0.56)",
+                  background: "var(--aurora-surface-solid)",
+                  borderColor: "var(--aurora-border-strong)",
+                  boxShadow: "var(--aurora-card-shadow-hover)",
+                  color: "var(--aurora-fg1)",
                   maxHeight: isMobile
                     ? "min(480px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 88px))"
-                    : "min(480px, 70vh)",
+                    : "min(480px, 70dvh)",
                 }}
                 data-testid="active-runs-panel"
               >
                 {/* Header bar */}
-                <div className="flex items-center justify-between px-3.5 py-2.5 bg-white/5 border-b border-white/10 shrink-0">
+                <div
+                  className="flex items-center justify-between px-3.5 py-2.5 border-b shrink-0"
+                  style={{
+                    background: "var(--aurora-chip)",
+                    borderColor: "var(--aurora-border)",
+                  }}
+                >
                   <div className="flex items-center gap-2.5">
                     <span className="relative flex h-2.5 w-2.5">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                       <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
                     </span>
-                    <span className="text-xs font-semibold text-white tracking-wide flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-[var(--aurora-fg1)] tracking-wide flex items-center gap-1.5">
                       后台智能体运行中
-                      <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-sky-500/20 text-sky-300 font-mono">
+                      <span
+                        className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold"
+                        style={{
+                          background: "var(--aurora-accent-soft)",
+                          color: "var(--aurora-accent)",
+                        }}
+                      >
                         {unobservedActiveRuns.length}
                       </span>
                     </span>
@@ -864,8 +893,8 @@ export default function ActiveRunsMonitor() {
                     <button
                       type="button"
                       onClick={() => setCollapsed(true)}
-                      title="收起为精简胶囊"
-                      className="px-2 py-1 rounded-lg text-gray-300 hover:text-white hover:bg-white/10 transition-colors flex items-center gap-1 text-[11px]"
+                      aria-label="收起为精简胶囊"
+                      className="px-2 py-1 rounded-lg text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors flex items-center gap-1 text-[11px]"
                     >
                       <span>收起</span>
                       <Icon name="chevron_up" size={13} />
@@ -875,7 +904,7 @@ export default function ActiveRunsMonitor() {
 
                 {/* Expanded list of active runs */}
                 <div
-                  className="divide-y divide-white/5 overflow-y-auto flex-1"
+                  className="divide-y divide-[var(--aurora-border)] overflow-y-auto flex-1"
                   style={{
                     overscrollBehavior: "contain",
                     WebkitOverflowScrolling: "touch",
@@ -889,7 +918,7 @@ export default function ActiveRunsMonitor() {
                     return (
                       <div
                         key={run.conversation_id}
-                        className="p-3.5 flex flex-col gap-2 hover:bg-white/[0.03] transition-colors"
+                        className="p-3.5 flex flex-col gap-2 hover:bg-[var(--aurora-chip)]/50 transition-colors"
                       >
                         {/* Top status info line */}
                         <div className="flex items-start justify-between gap-2 min-w-0">
@@ -908,46 +937,67 @@ export default function ActiveRunsMonitor() {
 
                             {/* Model or device info */}
                             {run.model && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-white/5 text-gray-300 font-mono border border-white/10 max-w-full truncate">
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[10px] font-mono border max-w-full truncate"
+                                style={{
+                                  background: "var(--aurora-chip)",
+                                  borderColor: "var(--aurora-border)",
+                                  color: "var(--aurora-fg2)",
+                                }}
+                              >
                                 {run.model}
                               </span>
                             )}
                             {run.device_name && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-white/5 text-gray-400 border border-white/10 max-w-full truncate">
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[10px] border max-w-full truncate"
+                                style={{
+                                  background: "var(--aurora-chip)",
+                                  borderColor: "var(--aurora-border)",
+                                  color: "var(--aurora-fg3)",
+                                }}
+                              >
                                 {run.device_name}
                               </span>
                             )}
                           </div>
 
                           {/* Live Timer */}
-                          <div className="flex items-center gap-1 font-mono text-xs text-emerald-400 bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-500/30 flex-shrink-0">
+                          <div
+                            className="flex items-center gap-1 font-mono text-xs px-2 py-0.5 rounded-full border flex-shrink-0"
+                            style={{
+                              color: "var(--aurora-success)",
+                              background: "var(--aurora-success-soft)",
+                              borderColor: "color-mix(in srgb, var(--aurora-success) 30%, transparent)",
+                            }}
+                          >
                             <Icon name="clock" size={11} />
                             <span>{formatDuration(run.started_at)}</span>
                           </div>
                         </div>
 
                         {/* Question / Task title */}
-                        <div className="text-xs font-medium text-white line-clamp-1">
+                        <div className="text-xs font-medium text-[var(--aurora-fg1)] line-clamp-1">
                           {run.question || run.title || "后台长任务"}
                         </div>
 
-                        {/* Current Step (Dynamic updates like Claude Code / Workbuddy) */}
+                        {/* Current Step */}
                         <div
                           className="rounded-xl px-2.5 py-2 flex items-center gap-2 border"
                           style={{
-                            background: "rgba(15, 23, 42, 0.6)",
-                            borderColor: "rgba(56, 189, 248, 0.2)",
+                            background: "var(--aurora-chip)",
+                            borderColor: "var(--aurora-border)",
                           }}
                         >
-                          <Icon name={getStepIcon(run.step_type)} size={12} className="flex-shrink-0 animate-pulse" style={{ color: "#38bdf8" }} />
-                          <span className="text-[11px] text-sky-200 line-clamp-1 font-mono flex-1">
+                          <Icon name={getStepIcon(run.step_type)} size={12} className="flex-shrink-0 animate-pulse" style={{ color: "var(--aurora-accent)" }} />
+                          <span className="text-[11px] text-[var(--aurora-fg2)] line-clamp-1 font-mono flex-1">
                             {run.current_step || "正在执行…"}
                           </span>
                         </div>
 
                         {/* Action buttons */}
                         <div className="flex items-center justify-between gap-2 pt-1">
-                          <span className="text-[10px] text-gray-400">
+                          <span className="text-[10px] text-[var(--aurora-fg3)]">
                             {run.events} 步
                           </span>
 
@@ -959,10 +1009,12 @@ export default function ActiveRunsMonitor() {
                               className="px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors duration-150"
                               style={{
                                 background: isCurrentChat
-                                  ? "rgba(255, 255, 255, 0.08)"
-                                  : "rgba(167, 139, 250, 0.16)",
-                                border: "1px solid rgba(167, 139, 250, 0.38)",
-                                color: isCurrentChat ? "#94a3b8" : "#C4B5FD",
+                                  ? "var(--aurora-chip)"
+                                  : "var(--aurora-accent-soft)",
+                                border: isCurrentChat
+                                  ? "1px solid var(--aurora-border)"
+                                  : "1px solid var(--aurora-accent-border)",
+                                color: isCurrentChat ? "var(--aurora-fg3)" : "var(--aurora-accent)",
                               }}
                             >
                               <span>{isCurrentChat ? "当前所在对话" : "直达对话"}</span>
@@ -974,7 +1026,12 @@ export default function ActiveRunsMonitor() {
                               type="button"
                               disabled={isCancelling}
                               onClick={(e) => handleCancel(e, run.conversation_id)}
-                              className="px-2 py-1 rounded-lg text-xs font-medium text-rose-300 hover:text-white bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-all flex items-center gap-1"
+                              className="px-2 py-1 rounded-lg text-xs font-medium border transition-all flex items-center gap-1"
+                              style={{
+                                color: "var(--aurora-danger)",
+                                background: "var(--aurora-danger-soft)",
+                                borderColor: "color-mix(in srgb, var(--aurora-danger) 30%, transparent)",
+                              }}
                             >
                               <span>{isCancelling ? "停止中..." : "终止"}</span>
                             </button>

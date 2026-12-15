@@ -10,7 +10,7 @@ import {
   type PluginTestResult,
 } from "@/lib/plugins-context";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, TopBar, Skeleton } from "@/components/aurora/primitives";
 
 type FilterKey = "all" | "installed" | "创作生产" | "内容分发";
 
@@ -18,8 +18,13 @@ export default function PluginsPage() {
   return (
     <Suspense
       fallback={
-        <div className="max-w-5xl mx-auto py-16 text-center text-sm text-[var(--aurora-fg3)]">
-          正在加载插件市场...
+        <div className="max-w-5xl mx-auto py-4 space-y-4">
+          <Skeleton width={180} height={24} />
+          <Skeleton width={280} height={38} radius={12} />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Skeleton width="100%" height={200} radius={16} />
+            <Skeleton width="100%" height={200} radius={16} />
+          </div>
         </div>
       }
     >
@@ -316,6 +321,23 @@ function PluginsContent() {
       )}
 
       {/* Plugin Cards Grid */}
+      {loading && plugins.length === 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {Array.from({ length: 2 }).map((_, i) => (
+            <Glass key={i} className="p-5 space-y-3">
+              <div className="flex items-center gap-3">
+                <Skeleton width={40} height={40} radius={12} />
+                <div className="flex-1 space-y-1.5">
+                  <Skeleton width="45%" height={16} />
+                  <Skeleton width="28%" height={12} />
+                </div>
+              </div>
+              <Skeleton width="100%" height={36} />
+              <Skeleton width="68%" height={12} />
+            </Glass>
+          ))}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {filteredPlugins.map((plugin) => {
           const st = statusMeta(plugin);
@@ -433,6 +455,7 @@ function PluginsContent() {
           );
         })}
       </div>
+      )}
 
       {/* Inline Configuration Panel */}
       {editingPlugin && (

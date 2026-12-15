@@ -32,7 +32,7 @@ export default function CartoonAvatarGraphic({
           height: size,
           border: `2px solid ${color}`,
           boxShadow: showGlow ? `0 0 24px ${color}40, 0 0 10px ${color}20` : undefined,
-          background: `radial-gradient(circle, ${color}20 0%, #090A10 100%)`,
+          background: "#121524",
         }}
       >
         <img
@@ -59,7 +59,7 @@ export default function CartoonAvatarGraphic({
         height: size,
         border: `2px solid ${color}`,
         boxShadow: showGlow ? `0 0 24px ${color}35, 0 0 12px ${color}20` : undefined,
-        background: `radial-gradient(circle, ${color}25 0%, #0B0D17 100%)`,
+        background: "#121524",
       }}
     >
       <svg
@@ -70,14 +70,6 @@ export default function CartoonAvatarGraphic({
         xmlns="http://www.w3.org/2000/svg"
       >
         <defs>
-          <linearGradient id={`bg-${presetId}`} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={color} stopOpacity="0.4" />
-            <stop offset="100%" stopColor="#0B0D17" stopOpacity="0.8" />
-          </linearGradient>
-          <linearGradient id={`suit-${presetId}`} x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor={preset.outfitColor} />
-            <stop offset="100%" stopColor="#0F172A" />
-          </linearGradient>
           <filter id={`glow-${presetId}`}>
             <feGaussianBlur stdDeviation="2" result="coloredBlur" />
             <feMerge>
@@ -87,8 +79,8 @@ export default function CartoonAvatarGraphic({
           </filter>
         </defs>
 
-        {/* 1. 背景光环与全息科技线 */}
-        <circle cx="50" cy="50" r="48" fill={`url(#bg-${presetId})`} />
+        {/* 1. 背景圆底与科技线 */}
+        <circle cx="50" cy="50" r="48" fill="#15192D" />
         <circle
           cx="50"
           cy="50"
@@ -105,7 +97,7 @@ export default function CartoonAvatarGraphic({
           // ── 极客男：短发、黑框眼镜、科技连帽卫衣 ──
           <g>
             {/* 卫衣身体 */}
-            <path d="M22 92 C24 72, 38 68, 50 68 C62 68, 76 72, 78 92 Z" fill={`url(#suit-${presetId})`} />
+            <path d="M22 92 C24 72, 38 68, 50 68 C62 68, 76 72, 78 92 Z" fill={preset.outfitColor} />
             <path d="M42 70 L50 82 L58 70 Z" fill="#1E293B" />
             <circle cx="50" cy="74" r="1.5" fill={color} />
             {/* 脖子 */}
@@ -184,7 +176,7 @@ export default function CartoonAvatarGraphic({
         {presetId === "geek_female" && (
           // ── 算法姬：知性平光镜、及肩短发、休闲卫衣 ──
           <g>
-            <path d="M24 92 C26 72, 38 68, 50 68 C62 68, 74 72, 76 92 Z" fill={`url(#suit-${presetId})`} />
+            <path d="M24 92 C26 72, 38 68, 50 68 C62 68, 74 72, 76 92 Z" fill={preset.outfitColor} />
             <ellipse cx="50" cy="47" rx="15" ry="17" fill="#FEE2E2" />
             {/* 知性短发 */}
             <path d="M30 46 C28 30, 40 22, 50 22 C60 22, 72 30, 70 46 C74 58, 68 64, 66 64 C64 48, 62 32, 50 32 C38 32, 36 48, 34 64 C32 64, 26 58, 30 46 Z" fill="#4A044E" />
@@ -267,7 +259,7 @@ export default function CartoonAvatarGraphic({
           // ── 智能体量子超体：多维能量球、光子跃迁环 ──
           <g>
             {/* 能量流体身躯 */}
-            <path d="M28 92 Q50 64 72 92 Z" fill={`url(#suit-${presetId})`} opacity="0.8" />
+            <path d="M28 92 Q50 64 72 92 Z" fill={preset.outfitColor} opacity="0.85" />
             {/* 核心能量光球 */}
             <circle cx="50" cy="48" r="18" fill={color} filter={`url(#glow-${presetId})`} opacity="0.95" />
             <circle cx="50" cy="48" r="10" fill="#FFFFFF" />

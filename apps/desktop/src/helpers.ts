@@ -2,7 +2,8 @@
  * The desktop app's pure helpers, kept out of main.ts (which needs Electron) so they can be tested.
  */
 
-import { isAbsolute, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deviceFilePath } from "@memento/daemon";
 
@@ -432,4 +433,105 @@ export function describeServerConfigSource(opts: {
   if (opts.isLocalStandalone) return "本机内置单机服务（可点击重新连接重启）";
   if (opts.savedConfigFile) return `来自本机历史配置（~/.memento/${opts.savedConfigFile}）`;
   return "";
+}
+
+export type DesktopThemePreference = "light" | "dark" | "system";
+
+export interface DesktopPrefs {
+  themeSource: DesktopThemePreference;
+}
+
+export function normalizeDesktopTheme(raw: unknown): DesktopThemePreference {
+  return raw === "dark" || raw === "light" ? raw : "system";
+}
+
+export function resolveEffectiveDarkTheme(themeSource: DesktopThemePreference, systemDark: boolean): boolean {
+  if (themeSource === "dark") return true;
+  if (themeSource === "light") return false;
+  return systemDark;
+}
+
+export function resolveWindowBackgroundColor(isDark: boolean): "#0B0A12" | "#F6F5FA" {
+  return isDark ? "#0B0A12" : "#F6F5FA";
+}
+
+export function loadDesktopPrefs(filePath: string): DesktopPrefs {
+  if (!filePath || !existsSync(filePath)) return { themeSource: "system" };
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
+    return { themeSource: normalizeDesktopTheme(parsed?.themeSource) };
+  } catch {
+    return { themeSource: "system" };
+  }
+}
+
+export function saveDesktopPrefs(filePath: string, prefs: DesktopPrefs): void {
+  if (!filePath) return;
+  const normalized: DesktopPrefs = { themeSource: normalizeDesktopTheme(prefs.themeSource) };
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(normalized, null, 2) + "\n", "utf8");
+  renameSync(tmp, filePath);
+}
+
+export type ContextMenuTemplateEntry =
+  | { type: "separator" }
+  | { label: string; role: "copy" | "cut" | "paste" | "undo" | "redo" | "selectAll" };
+
+/**
+ * Build native context menu items without duplicating "复制" when text is selected inside an editable control.
+ */
+export function buildContextMenuItems(params: { selectionText?: string; isEditable?: boolean }): ContextMenuTemplateEntry[] {
+  const items: ContextMenuTemplateEntry[] = [];
+  const hasSelection = Boolean(params.selectionText && params.selectionText.length > 0);
+  if (hasSelection && !params.isEditable) {
+    items.push({ label: "复制", role: "copy" });
+    items.push({ type: "separator" });
+  }
+  if (params.isEditable) {
+    items.push({ label: "撤销", role: "undo" });
+    items.push({ label: "重做", role: "redo" });
+    items.push({ type: "separator" });
+    items.push({ label: "剪切", role: "cut" });
+    items.push({ label: "复制", role: "copy" });
+    items.push({ label: "粘贴", role: "paste" });
+    items.push({ type: "separator" });
+  }
+  items.push({ label: "全选", role: "selectAll" });
+  return items;
+}
+
+/**
+ * Decide whether `server:set` should open a native confirmation dialog.
+ * - Explicit `confirmed: true` / `skipConfirm: true` skips the duplicate native dialog.
+ * - Explicit `confirmed: false` / `skipConfirm: false` forces the native dialog.
+ * - Default: standard server switches (`resetAuth !== false`) coming from the in-app ServerSwitchModal
+ *   skip the duplicate native prompt, while credential-preserving switches (`resetAuth === false`) still ask.
+ */
+export function shouldPromptNativeServerSwitchConfirm(options: {
+  resetAuth?: boolean;
+  confirmed?: boolean;
+  skipConfirm?: boolean;
+}): boolean {
+  if (options.confirmed === true || options.skipConfirm === true) return false;
+  if (options.confirmed === false || options.skipConfirm === false) return true;
+  return options.resetAuth !== true;
+}
+
+export function validateSwitchServerUrl(
+  rawUrl: unknown,
+  managedServerUrl?: string,
+): { ok: true; url: string } | { ok: false; error: string } {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    return { ok: false, error: "无效的服务器地址" };
+  }
+  const cleanUrl = rawUrl.trim().replace(/\/+$/, "");
+  if (managedServerUrl && cleanUrl !== managedServerUrl) {
+    return { ok: false, error: `这台电脑的管理员已指定服务器 ${managedServerUrl}，不能切换` };
+  }
+  if (!/^https?:\/\/[^/]/.test(cleanUrl) || !URL.canParse(cleanUrl)) {
+    return { ok: false, error: "服务器地址必须以 http:// 或 https:// 开头" };
+  }
+  return { ok: true, url: cleanUrl };
 }

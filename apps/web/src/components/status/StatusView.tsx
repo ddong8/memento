@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { api, getApiBase, openServerSwitchModal, testServerConnection } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { fmt, useI18n } from "@/lib/i18n";
-import { Btn, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Glass, TopBar, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 
 /* The health overview is a loose JSON document (see server/services/health_service.py). */
@@ -91,7 +91,7 @@ function Row({
               color: "var(--aurora-fg3)",
               marginTop: 2,
               overflowWrap: "anywhere",
-              fontFamily: mono ? "ui-monospace, SFMono-Regular, Menlo, monospace" : undefined,
+              fontFamily: mono ? "var(--font-mono)" : undefined,
             }}
           >
             {sub}
@@ -308,7 +308,26 @@ export function StatusView({ hideTopBar = false }: { hideTopBar?: boolean }) {
           {error}
         </Glass>
       )}
-      {!data && !error && <p style={{ color: "var(--aurora-fg3)", fontSize: 13 }}>{t.loading}</p>}
+      {!data && !error && (
+        <div className="space-y-3.5">
+          <Glass padding="clamp(14px, 3vw, 20px)" radius={18} className="space-y-2.5">
+            <Skeleton width="38%" height={18} />
+            <Skeleton width="62%" height={13} />
+          </Glass>
+          <Glass padding="clamp(14px, 3vw, 20px)" radius={18} className="space-y-3">
+            <Skeleton width="32%" height={16} />
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Skeleton key={i} width="100%" height={52} radius={10} />
+              ))}
+            </div>
+          </Glass>
+          <Glass padding="clamp(14px, 3vw, 20px)" radius={18} className="space-y-2.5">
+            <Skeleton width="44%" height={16} />
+            <Skeleton width="100%" height={72} radius={12} />
+          </Glass>
+        </div>
+      )}
 
       {data && (
         <>

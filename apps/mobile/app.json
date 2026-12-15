@@ -2,9 +2,10 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.211",
+    "version": "1.0.212",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "primaryColor": "#7C3AED",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
@@ -17,6 +18,7 @@
         "tinted": "./assets/icon-tinted.png"
       },
       "infoPlist": {
+        "NSFaceIDUsageDescription": "用于通过面容 ID 快速解锁 Memento",
         "NSMicrophoneUsageDescription": "Memento 需要使用麦克风以支持语音吩咐与实时听写功能。",
         "NSSpeechRecognitionUsageDescription": "Memento 需要语音识别权限以将您的语音吩咐实时转录为文字。",
         "NSPhotoLibraryUsageDescription": "Memento 需要访问相册以选取照片生成专属卡通数字孪生形象或更换头像。",
@@ -79,10 +81,10 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 120,
-          "backgroundColor": "#F6F5FB",
+          "backgroundColor": "#F6F5FA",
           "dark": {
             "image": "./assets/splash-icon.png",
-            "backgroundColor": "#0B0B12"
+            "backgroundColor": "#0B0A12"
           }
         }
       ],

@@ -391,11 +391,11 @@ export default function PublicSharePage() {
       : 0;
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[var(--aurora-bg)] text-[var(--aurora-fg1)]">
+    <div className="min-h-dvh overflow-x-hidden bg-[var(--aurora-bg)] text-[var(--aurora-fg1)]">
       {/* Sticky Minimal Brand Topbar */}
-      <header className="sticky top-0 z-30 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/92 backdrop-blur-md">
+      <header className="app-region-drag sticky top-0 z-30 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
         <div className="max-w-[860px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-          <Link href="/" className="flex items-center gap-2.5 min-w-0 group" style={{ textDecoration: "none" }}>
+          <Link href="/" className="app-region-no-drag flex items-center gap-2.5 min-w-0 group" style={{ textDecoration: "none" }}>
             <MementoMark size={26} />
             <span className="text-[14px] font-semibold tracking-tight text-[var(--aurora-fg1)]">
               Memento
@@ -406,13 +406,13 @@ export default function PublicSharePage() {
             </span>
           </Link>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="app-region-no-drag flex items-center gap-1.5 shrink-0">
             {payload.kind === "conversation" && (
               <>
                 <button
                   type="button"
                   onClick={handleCopyFullMarkdown}
-                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent hover:border-[var(--aurora-border)] transition-colors cursor-pointer"
+                  className="app-region-no-drag inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-lg text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent hover:border-[var(--aurora-border)] transition-colors cursor-pointer"
                   aria-label={isZh ? "复制全文" : "Copy full text"}
                 >
                   <Icon name={copiedAll ? "check" : "copy"} size={14} />
@@ -421,7 +421,7 @@ export default function PublicSharePage() {
                 <button
                   type="button"
                   onClick={handleDownloadMarkdown}
-                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent hover:border-[var(--aurora-border)] transition-colors cursor-pointer"
+                  className="app-region-no-drag inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-lg text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent hover:border-[var(--aurora-border)] transition-colors cursor-pointer"
                   aria-label={isZh ? "导出 Markdown" : "Export Markdown"}
                 >
                   <Icon name="download" size={14} />
@@ -432,7 +432,7 @@ export default function PublicSharePage() {
             <button
               type="button"
               onClick={handleCopyLink}
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] hover:opacity-90 transition-opacity cursor-pointer"
+              className="app-region-no-drag inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] hover:opacity-90 transition-opacity cursor-pointer"
               aria-label={isZh ? "分享链接" : "Share link"}
             >
               <Icon name={copiedLink ? "check" : "share"} size={13} />
@@ -441,7 +441,7 @@ export default function PublicSharePage() {
             <button
               type="button"
               onClick={toggleTheme}
-              className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors cursor-pointer"
+              className="app-region-no-drag inline-flex items-center justify-center w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors cursor-pointer"
               aria-label={theme === "dark" ? "切换为浅色模式" : "切换为深色模式"}
             >
               <Icon name={theme === "dark" ? "sun" : "moon"} size={14} />
@@ -552,7 +552,7 @@ export default function PublicSharePage() {
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          className="fixed bottom-6 right-5 z-30 w-10 h-10 rounded-full bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] shadow-lg flex items-center justify-center text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer"
+          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] right-5 z-30 w-10 h-10 rounded-full bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] shadow-lg flex items-center justify-center text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer"
           aria-label={isZh ? "回到顶部" : "Back to top"}
         >
           <Icon name="chevron_up" size={16} />
@@ -566,13 +566,13 @@ export default function PublicSharePage() {
           aria-modal="true"
           aria-label={lightboxImage.name}
           onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex flex-col items-center justify-center p-4"
+          className="app-region-no-drag fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex flex-col items-center justify-center px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
         >
           <div
-            className="w-full max-w-4xl flex items-center justify-between gap-3 mb-3 text-white"
+            className="w-full max-w-4xl flex items-center justify-between gap-3 mb-3 text-white min-w-0"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="text-[13px] font-medium truncate opacity-90">{lightboxImage.name}</span>
+            <span className="text-[13px] font-medium truncate opacity-90 min-w-0">{lightboxImage.name}</span>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
@@ -583,7 +583,7 @@ export default function PublicSharePage() {
                     title: lightboxImage.name,
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#07C160] text-white hover:opacity-95 transition-opacity cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-medium bg-[#07C160] text-white hover:opacity-95 transition-opacity cursor-pointer"
               >
                 <SiWechat size={14} />
                 <span>{getShareToWeChatLabel()}</span>
@@ -591,7 +591,7 @@ export default function PublicSharePage() {
               <a
                 href={buildSharedDownloadUrl(lightboxImage.src)}
                 download={lightboxImage.name}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/14 text-white hover:bg-white/22 transition-colors"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-medium bg-white/14 text-white hover:bg-white/22 transition-colors"
                 style={{ textDecoration: "none" }}
               >
                 <Icon name="download" size={13} />
@@ -600,7 +600,7 @@ export default function PublicSharePage() {
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
-                className="w-8 h-8 rounded-lg bg-white/14 hover:bg-white/24 text-white flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-white/14 hover:bg-white/24 text-white flex items-center justify-center cursor-pointer"
                 aria-label="关闭预览"
               >
                 <Icon name="close" size={15} />
@@ -631,7 +631,8 @@ function ShareStateShell({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-[var(--aurora-bg)] flex flex-col items-center justify-center px-4 py-10">
+    <div className="min-h-dvh bg-[var(--aurora-bg)] flex flex-col items-center justify-center px-4 pt-[calc(3.5rem+env(safe-area-inset-top,0px))] pb-10 relative">
+      <div className="app-region-drag fixed top-0 left-0 right-0 h-12 z-10" aria-hidden="true" />
       <div className="w-full max-w-[400px] rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-7 sm:p-8 text-center shadow-sm">
         <div className="w-12 h-12 rounded-2xl bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] flex items-center justify-center mx-auto mb-4">
           <Icon name={icon} size={22} />
@@ -654,8 +655,8 @@ function ShareStateShell({
 
 function ShareLoadingSkeleton() {
   return (
-    <div className="min-h-screen bg-[var(--aurora-bg)]">
-      <div className="h-14 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]" />
+    <div className="min-h-dvh bg-[var(--aurora-bg)]">
+      <div className="app-region-drag h-14 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] pt-[env(safe-area-inset-top,0px)]" />
       <div className="max-w-[860px] mx-auto px-4 sm:px-6 pt-9 space-y-6 animate-pulse">
         <div className="space-y-3 pb-6 border-b border-[var(--aurora-border)]">
           <div className="h-7 w-2/3 rounded-lg bg-[var(--aurora-chip)]" />
@@ -912,6 +913,7 @@ function ConversationEditorialBlock({
               <div
                 key={idx}
                 id={anchorId}
+                style={{ contentVisibility: "auto", containIntrinsicSize: "auto 240px" }}
                 className="scroll-mt-20 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] px-4 sm:px-5 py-3.5 sm:py-4"
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
@@ -938,7 +940,7 @@ function ConversationEditorialBlock({
 
                 {turn.content && turn.content.trim() && (
                   <div className="min-w-0 text-[14.5px] leading-[1.68] text-[var(--aurora-fg1)] break-words">
-                    <MarkdownViewer content={turn.content} compactText={true} />
+                    <MarkdownViewer content={turn.content} compactText={true} inheritFontSize />
                   </div>
                 )}
               </div>
@@ -949,6 +951,7 @@ function ConversationEditorialBlock({
             <div
               key={idx}
               id={anchorId}
+              style={{ contentVisibility: "auto", containIntrinsicSize: "auto 240px" }}
               className="scroll-mt-20 pb-6 border-b border-[var(--aurora-border)]/70 last:border-b-0 last:pb-0 min-w-0"
             >
               {/* Assistant Role Header */}
@@ -991,7 +994,7 @@ function ConversationEditorialBlock({
               {/* Full-Width Assistant Markdown Body */}
               {turn.content && turn.content.trim() && (
                 <div className="min-w-0 text-[15px] leading-[1.72] text-[var(--aurora-fg1)] overflow-x-hidden">
-                  <MarkdownViewer content={turn.content} />
+                  <MarkdownViewer content={turn.content} inheritFontSize />
                 </div>
               )}
 
@@ -1056,7 +1059,7 @@ function SharedThinkingBlock({ thinking, isZh }: { thinking: string; isZh: boole
       </button>
       {open && (
         <div className="px-3.5 py-3 border-t border-[var(--aurora-border)] max-h-72 overflow-y-auto text-[12.5px] leading-relaxed text-[var(--aurora-fg2)] bg-[var(--aurora-chip)]/35">
-          <MarkdownViewer content={thinking} compactText={true} />
+          <MarkdownViewer content={thinking} compactText={true} inheritFontSize />
         </div>
       )}
     </div>

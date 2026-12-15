@@ -77,7 +77,6 @@ export function AskConfigSummaryBar({
         maxWidth: "100%",
         boxSizing: "border-box",
       }}
-    title={isZh ? "点击展开完整配置面板" : "Click to expand configuration panel"}
   >
     <div
       className="no-scrollbar"
@@ -388,23 +387,24 @@ export function AskConfigSummaryBar({
         e.stopPropagation();
         toggleConfigCollapsed();
       }}
+      aria-label={isZh ? "展开完整配置面板" : "Expand configuration panel"}
+      className="min-h-[32px] min-w-[32px] justify-center"
       style={{
         display: "inline-flex",
         alignItems: "center",
         gap: 3,
         background: "var(--aurora-chip)",
         border: "1px solid var(--aurora-border)",
-        borderRadius: 6,
-        padding: "2.5px 7px",
+        borderRadius: 7,
+        padding: "0 8px",
         color: "var(--aurora-fg2)",
-        fontSize: 11,
+        fontSize: 11.5,
         fontWeight: 500,
         cursor: "pointer",
         flexShrink: 0,
       }}
-      title={isZh ? "展开完整配置面板" : "Expand configuration panel"}
     >
-      <Icon name="chevron_down" size={11} />
+      <Icon name="chevron_down" size={12} />
       {/* Phones: the whole bar opens the settings, the arrow is enough */}
       <span className="hidden sm:inline">{isZh ? "展开配置" : "Expand"}</span>
     </button>

@@ -50,6 +50,15 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
   }, []);
 
   useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, close]);
+
+  useEffect(() => {
     const bridge = desktop()?.mobileConnect;
     if (!open || !bridge) return;
     let alive = true;
@@ -57,33 +66,24 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
       .status()
       .then((st) => alive && setStandalone(!!st?.isStandalone))
       .catch(() => alive && setStandalone(false));
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKey);
     return () => {
       alive = false;
-      window.removeEventListener("keydown", onKey);
     };
-  }, [open, close]);
+  }, [open]);
 
   if (!open || typeof document === "undefined") return null;
 
   return createPortal(
     <div
       data-testid="mobile-connect-modal"
+      data-no-drag=""
+      className="app-region-no-drag fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={close}
       style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 9999,
         background: "rgba(10, 8, 24, 0.55)",
         backdropFilter: "blur(10px)",
         WebkitBackdropFilter: "blur(10px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "16px 16px calc(16px + var(--memento-tabbar-inset, 0px))",
+        paddingBottom: "var(--memento-tabbar-inset, 0px)",
       }}
     >
       <div
@@ -91,8 +91,16 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
         aria-modal="true"
         aria-label="连接手机 App"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: "100%", maxWidth: 520, maxHeight: "calc(100dvh - 32px - var(--memento-tabbar-inset, 0px))", overflowY: "auto", borderRadius: 16 }}
+        className="w-full sm:max-w-[520px] overflow-y-auto rounded-t-2xl sm:rounded-2xl"
+        style={{
+          maxHeight: "calc(100dvh - 16px - var(--memento-tabbar-inset, 0px))",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
+          background: "var(--aurora-surface-solid)",
+        }}
       >
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1">
+          <div className="h-1 w-9 rounded-full bg-[var(--aurora-border-strong)]" />
+        </div>
         {standalone === null ? (
           <div style={card}>
             <span style={{ fontSize: 12.5, color: "var(--aurora-fg3)" }}>正在检查本机服务…</span>
@@ -106,8 +114,14 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
                 <Icon name="smartphone" size={16} />
                 连接手机 App
               </span>
-              <button type="button" onClick={close} aria-label="关闭" style={{ background: "transparent", border: 0, cursor: "pointer", color: "var(--aurora-fg4)", padding: 4 }}>
-                <Icon name="close" size={15} />
+              <button
+                type="button"
+                onClick={close}
+                aria-label="关闭"
+                className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                style={{ background: "transparent", border: 0 }}
+              >
+                <Icon name="close" size={16} />
               </button>
             </div>
             <div style={{ fontSize: 12.5, color: "var(--aurora-fg2)", lineHeight: 1.65 }}>
@@ -136,7 +150,7 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
 const card: React.CSSProperties = {
   padding: 16,
   borderRadius: 16,
-  background: "var(--aurora-surface-solid, var(--aurora-card-bg))",
+  background: "var(--aurora-surface-solid)",
   border: "1px solid var(--aurora-border)",
   display: "flex",
   flexDirection: "column",

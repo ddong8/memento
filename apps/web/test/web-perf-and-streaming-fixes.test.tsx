@@ -249,7 +249,7 @@ describe("Web perf, streaming UX, purity, and VideoPlayer cleanup regressions", 
       expect(capturedSignal?.aborted).toBe(false);
 
       // Enable audio boost to instantiate AudioContext and schedule flash timer
-      const boostBtn = host.querySelector('button[title*="BOOST"], button[title*="200%"]') as HTMLButtonElement | null;
+      const boostBtn = host.querySelector('button[aria-label*="音量增强"]') as HTMLButtonElement | null;
       expect(boostBtn).not.toBeNull();
       await act(async () => {
         boostBtn?.click();

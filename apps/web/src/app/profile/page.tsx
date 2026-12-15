@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { api, getApiBase, openServerSwitchModal } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
-import { Btn, Chip, Glass, TopBar, SectionLabel, GhostInput } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, SectionLabel, GhostInput, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import NotifySettings from "@/components/notify/NotifySettings";
 import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/MobileConnectModal";
@@ -31,8 +31,11 @@ export default function ProfilePage() {
   return (
     <Suspense
       fallback={
-        <div style={{ textAlign: "center", color: "var(--aurora-fg4)", marginTop: 80 }}>
-          加载设置...
+        <div className="max-w-6xl mx-auto py-4 space-y-4">
+          <Skeleton width={220} height={16} />
+          <Skeleton width="100%" height={44} radius={12} />
+          <Skeleton width="100%" height={220} radius={20} />
+          <Skeleton width="100%" height={160} radius={20} />
         </div>
       }
     >
@@ -85,8 +88,10 @@ function ProfileContent() {
 
   if (!user) {
     return (
-      <div style={{ textAlign: "center", color: "var(--aurora-fg4)", marginTop: 80 }}>
-        {t.loading}
+      <div className="max-w-6xl mx-auto py-4 space-y-4">
+        <Skeleton width={200} height={16} />
+        <Skeleton width="100%" height={44} radius={12} />
+        <Skeleton width="100%" height={220} radius={20} />
       </div>
     );
   }
@@ -104,7 +109,10 @@ function ProfileContent() {
 
   return (
     <div className="max-w-6xl mx-auto pb-8 sm:pb-16">
-      <TopBar title={t.profile.title || "个人设置"} subtitle={t.profile.subtitle || "全天候智能执事、大模型底座、生活作息与终端运维"} />
+      {/* 顶部仅保留精简副标题说明，避免与固定顶栏出现双重标题 */}
+      <p className="text-[12.5px] text-[var(--aurora-fg3)] mb-3 px-0.5 leading-relaxed">
+        {t.profile.subtitle || "全天候智能执事、大模型底座、生活作息与终端运维"}
+      </p>
 
       {/* Tabs navigation with frosted glass & smooth pill active style */}
       <div className="relative mb-5">
@@ -202,6 +210,17 @@ function AccountTab() {
       setName(user?.name || "");
     }
   }, [user?.name]);
+
+  useEffect(() => {
+    if (!showDeleteModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isDeletingAccount) {
+        setShowDeleteModal(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showDeleteModal, isDeletingAccount]);
 
   if (!user) return null;
 
@@ -308,7 +327,7 @@ function AccountTab() {
               height: 76,
               borderRadius: 9999,
               overflow: "hidden",
-              background: "var(--aurora-primary-grad)",
+              background: "var(--aurora-accent)",
               color: "#fff",
               display: "flex",
               alignItems: "center",
@@ -316,7 +335,7 @@ function AccountTab() {
               fontSize: 28,
               fontWeight: 600,
               flexShrink: 0,
-              boxShadow: "0 4px 16px -4px rgba(124, 58, 237, 0.4)",
+              boxShadow: "0 4px 14px -4px color-mix(in srgb, var(--aurora-accent) 42%, transparent)",
               border: "2px solid var(--aurora-border)",
             }}
           >
@@ -492,11 +511,49 @@ function AccountTab() {
           type="file"
           accept=".zip,application/zip"
           onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
-          style={{ fontSize: 12, marginBottom: 12, display: "block", maxWidth: "100%" }}
+          className="hidden"
         />
-        <Btn size="sm" icon="arrow_up" onClick={handleImport} disabled={!importFile || importing}>
-          {importing ? t.profile.importing : t.profile.importBtn}
-        </Btn>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Btn
+            type="button"
+            variant="glass"
+            size="sm"
+            icon="folder"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importing}
+          >
+            {importFile ? "重新选择压缩包" : "选择备份文件 (.zip)"}
+          </Btn>
+          {importFile && (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs max-w-full"
+              style={{
+                background: "var(--aurora-chip)",
+                border: "1px solid var(--aurora-border)",
+                color: "var(--aurora-fg2)",
+              }}
+            >
+              <span className="truncate max-w-[200px] sm:max-w-[280px] font-medium">{importFile.name}</span>
+              <span className="text-[11px] text-[var(--aurora-fg4)] shrink-0">
+                ({(importFile.size / 1024).toFixed(1)} KB)
+              </span>
+              <button
+                type="button"
+                aria-label="移除已选备份文件"
+                onClick={() => {
+                  setImportFile(null);
+                  if (fileInputRef.current) fileInputRef.current.value = "";
+                }}
+                className="ml-0.5 inline-flex items-center justify-center min-w-[24px] min-h-[24px] rounded hover:bg-black/5 dark:hover:bg-white/10 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] cursor-pointer"
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </span>
+          )}
+          <Btn size="sm" icon="arrow_up" onClick={handleImport} disabled={!importFile || importing}>
+            {importing ? t.profile.importing : t.profile.importBtn}
+          </Btn>
+        </div>
 
         {importSummary && (
           <div
@@ -585,37 +642,57 @@ function AccountTab() {
 
       {showDeleteModal && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-modal-title"
+          onClick={() => {
+            if (!isDeletingAccount) setShowDeleteModal(false);
+          }}
+          className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4"
           style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.6)",
-            backdropFilter: "blur(4px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9999,
-            padding: "16px 16px calc(16px + var(--memento-tabbar-inset, 0px))",
+            background: "rgba(15, 23, 42, 0.56)",
+            backdropFilter: "blur(6px)",
+            WebkitBackdropFilter: "blur(6px)",
+            paddingBottom: "var(--memento-tabbar-inset, 0px)",
           }}
         >
           <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-[440px] rounded-t-2xl sm:rounded-[20px] p-5 sm:p-6"
             style={{
-              background: "var(--aurora-card, #12121A)",
-              border: "1px solid rgba(239, 68, 68, 0.4)",
-              borderRadius: 20,
-              padding: 24,
-              maxWidth: 440,
-              width: "100%",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.5)",
+              background: "var(--aurora-surface-solid)",
+              color: "var(--aurora-fg1)",
+              border: "1px solid color-mix(in srgb, #EF4444 38%, var(--aurora-border))",
+              boxShadow: "0 20px 50px rgba(0,0,0,0.32)",
+              paddingBottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 10, color: "#EF4444", marginBottom: 12 }}>
-              <Icon name="trash" size={24} />
-              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>永久注销账户确认</h3>
+            {/* 移动端底部 Sheet 拖拽把手 */}
+            <div className="sm:hidden flex justify-center -mt-1 mb-3">
+              <div className="w-10 h-1 rounded-full" style={{ background: "var(--aurora-border)" }} />
+            </div>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div style={{ display: "flex", alignItems: "center", gap: 10, color: "#EF4444" }}>
+                <Icon name="trash" size={22} />
+                <h3 id="delete-account-modal-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+                  永久注销账户确认
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭弹窗"
+                disabled={isDeletingAccount}
+                onClick={() => setShowDeleteModal(false)}
+                className="w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--aurora-chip)]"
+                style={{ color: "var(--aurora-fg3)" }}
+              >
+                <Icon name="close" size={16} />
+              </button>
             </div>
             <p style={{ fontSize: 13, color: "var(--aurora-fg2)", lineHeight: 1.6, marginBottom: 16 }}>
               您即将彻底注销账户 <strong>{user.email}</strong>。注销后，您的所有个人知识图谱、长期记忆规则、大模型配置和设备绑定数据将被<strong>永久物理抹除</strong>，无法恢复。
             </p>
-            <p style={{ fontSize: 12, color: "var(--aurora-fg4)", marginBottom: 8 }}>
+            <p style={{ fontSize: 12, color: "var(--aurora-fg3)", marginBottom: 8 }}>
               请输入您的账号邮箱 <strong>{user.email}</strong> 以确认操作：
             </p>
             <GhostInput
@@ -687,14 +764,14 @@ function AdminPanelTab() {
           height: 56,
           borderRadius: 16,
           margin: "0 auto 16px",
-          background: "var(--aurora-brand-grad)",
+          background: "var(--aurora-accent-soft)",
+          border: "1px solid color-mix(in srgb, var(--aurora-accent) 28%, transparent)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          boxShadow: "0 12px 40px -10px rgba(124,58,237,0.5)",
         }}
       >
-        <Icon name="lock" size={26} style={{ color: "#fff" }} strokeWidth={2} />
+        <Icon name="lock" size={26} style={{ color: "var(--aurora-accent)" }} strokeWidth={2} />
       </div>
       <h3 style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600, color: "var(--aurora-fg1)" }}>
         管理员控制中心

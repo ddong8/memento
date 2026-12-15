@@ -142,7 +142,7 @@ function StepCard({
         </div>
       )}
       {open && !editing && (
-        <div className="prose prose-sm max-w-none" style={{ fontSize: 13, lineHeight: 1.6, marginTop: 8, borderTop: "1px solid var(--aurora-border)", paddingTop: 8 }}>
+        <div className="prose max-w-none" style={{ fontSize: 13, lineHeight: 1.6, marginTop: 8, borderTop: "1px solid var(--aurora-border)", paddingTop: 8 }}>
           <MarkdownViewer content={step.result || step.prompt} />
         </div>
       )}
@@ -335,7 +335,7 @@ export default function PlanPage() {
             <Glass padding="clamp(14px, 3vw, 20px)" radius={16} style={{ border: `1px solid ${plan.status === "succeeded" ? "rgba(16,185,129,0.35)" : "rgba(245,158,11,0.35)"}` }}>
               <div style={{ fontWeight: 600, fontSize: 13.5, color: "var(--aurora-fg1)", marginBottom: 8 }}>最终结果</div>
               {plan.summary && (
-                <div className="prose prose-sm max-w-none" style={{ fontSize: 13.5, lineHeight: 1.65 }}>
+                <div className="prose max-w-none" style={{ fontSize: 13.5, lineHeight: 1.65 }}>
                   <MarkdownViewer content={plan.summary} />
                 </div>
               )}

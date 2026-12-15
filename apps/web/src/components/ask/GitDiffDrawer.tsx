@@ -10,7 +10,7 @@ import {
   type GitDeliverResponse,
 } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn } from "@/components/aurora/primitives";
+import { Btn, Skeleton } from "@/components/aurora/primitives";
 import {
   formatApiError,
   formatInlineReviewPrompt,
@@ -625,10 +625,11 @@ export function GitDiffDrawer({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 app-region-no-drag">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial max-w-full overflow-hidden justify-end app-region-no-drag">
             {/* Segmented Tab Switcher */}
+            <div className="min-w-0 flex-1 sm:flex-initial overflow-hidden">
             <div
-              className="no-scrollbar inline-flex items-center p-0.5 rounded-lg border border-[var(--aurora-border)] max-w-full overflow-x-auto whitespace-nowrap min-w-0"
+              className="no-scrollbar flex items-center p-0.5 rounded-lg border border-[var(--aurora-border)] max-w-full overflow-x-auto whitespace-nowrap min-w-0"
               style={{ background: "var(--aurora-surface-mute)" }}
             >
               <button
@@ -718,28 +719,32 @@ export function GitDiffDrawer({
                 {isZh ? "预览" : "Preview"}
               </button>
             </div>
+            </div>
 
-            <Btn
-              variant="glass"
-              size="sm"
-              icon="refresh"
-              onClick={() => void fetchDiff(baseRef, targetRef)}
-              disabled={loading}
-              aria-label={isZh ? "刷新 Diff" : "Refresh"}
-              style={{ width: 32, padding: 0 }}
-            />
-            <Btn
-              variant="glass"
-              size="sm"
-              icon="close"
-              onClick={onClose}
-              aria-label={isZh ? "关闭" : "Close"}
-              style={{ width: 32, padding: 0 }}
-            />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Btn
+                variant="glass"
+                size="sm"
+                icon="refresh"
+                onClick={() => void fetchDiff(baseRef, targetRef)}
+                disabled={loading}
+                aria-label={isZh ? "刷新 Diff" : "Refresh"}
+                style={{ width: 32, padding: 0 }}
+              />
+              <Btn
+                variant="glass"
+                size="sm"
+                icon="close"
+                onClick={onClose}
+                aria-label={isZh ? "关闭" : "Close"}
+                style={{ width: 32, padding: 0 }}
+              />
+            </div>
           </div>
         </div>
 
-        {/* Scope & Stats Sub-bar */}
+        {/* Scope & Stats Sub-bar (only relevant on Diff / Commit tabs) */}
+        {(activeTab === "diff" || activeTab === "deliver") && (
         <div
           className="px-3 sm:px-5 py-2 border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-[12px]"
           style={{ background: "var(--aurora-surface-mute)" }}
@@ -819,6 +824,7 @@ export function GitDiffDrawer({
             </div>
           )}
         </div>
+        )}
 
         {/* Persistent Worktree Lifecycle Strip */}
         {worktreePath && wtStatus?.exists && (
@@ -943,9 +949,23 @@ export function GitDiffDrawer({
             <PullRequestsPanel deviceId={deviceId} cwd={effectiveCwd} isZh={isZh} onSendToAgent={handleSendPromptAndClose} />
           </div>
         ) : loading && !diffData ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-2 text-[var(--aurora-fg3)] text-[13px] p-6">
-            <Icon name="refresh" size={18} className="animate-spin" style={{ color: "var(--aurora-accent)" }} />
-            <span>{isZh ? "正在从设备拉取 Git Diff..." : "Fetching Git diff from device..."}</span>
+          <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
+            <div className="hidden md:flex flex-col w-64 shrink-0 border-r border-[var(--aurora-border)] p-3 gap-2.5 bg-[var(--aurora-surface-mute)]/50">
+              <Skeleton width="55%" height={14} />
+              {Array.from({ length: 7 }).map((_, i) => (
+                <Skeleton key={i} width={`${72 + (i % 3) * 9}%`} height={34} radius={8} />
+              ))}
+            </div>
+            <div className="flex-1 p-4 sm:p-5 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <Skeleton width="42%" height={18} />
+                <Skeleton width={120} height={26} />
+              </div>
+              <Skeleton width="100%" height={28} />
+              {Array.from({ length: 10 }).map((_, i) => (
+                <Skeleton key={i} width={`${55 + ((i * 17) % 42)}%`} height={16} radius={5} />
+              ))}
+            </div>
           </div>
         ) : error ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
@@ -1054,7 +1074,7 @@ export function GitDiffDrawer({
                             {baseName}
                           </span>
                           <span
-                            className="text-[10px] font-semibold px-1.5 py-0.2 rounded shrink-0"
+                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0"
                             style={{ background: st.bg, color: st.color }}
                           >
                             {f.status}
@@ -1272,7 +1292,7 @@ export function GitDiffDrawer({
                                           <span className="flex-1 pr-3 whitespace-pre text-[var(--aurora-fg1)]">
                                             {line.content}
                                           </span>
-                                          <span className="px-2 opacity-0 group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center">
+                                          <span className="px-2 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center transition-opacity">
                                             <Icon name="plus" size={11} />
                                           </span>
                                         </div>
@@ -1438,7 +1458,7 @@ export function GitDiffDrawer({
                             }}
                           />
                           <span
-                            className="text-[10px] font-semibold px-1.5 py-0.2 rounded shrink-0"
+                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0"
                             style={{ background: st.bg, color: st.color }}
                           >
                             {f.status}

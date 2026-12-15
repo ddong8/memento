@@ -62,8 +62,8 @@ describe("background runs chip", () => {
     expect(chip!.textContent).toContain("智能体运行中");
     expect(chip!.textContent).toMatch(/15分\d+秒/);
     expect(chip!.textContent).toContain("+1");
-    // Opaque dark background: the page under it doesn't show through
-    expect(chip!.getAttribute("style") || "").toContain("rgba(15, 23, 42, 0.97)");
+    // Opaque theme-adapted surface: matches light/dark skins without bleeding through
+    expect(chip!.getAttribute("style") || "").toContain("var(--aurora-surface-solid)");
   });
 
   it("expanded, the panel is the same opaque dark navy as first designed, not a white card", async () => {
@@ -82,8 +82,7 @@ describe("background runs chip", () => {
     const panel = container.querySelector('[data-testid="active-runs-panel"]') as HTMLElement | null;
     expect(panel).not.toBeNull();
     const style = panel!.getAttribute("style") || "";
-    expect(style).toContain("rgba(15, 23, 42, 0.98)");
-    expect(style).not.toContain("aurora-surface");
+    expect(style).toContain("var(--aurora-surface-solid)");
     expect(panel!.textContent).toContain("后台智能体运行中");
     expect(panel!.textContent).toContain("直达对话");
   });

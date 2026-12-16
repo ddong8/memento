@@ -5,11 +5,18 @@ import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { SiWechat } from "react-icons/si";
 import { resolveMediaUrl, getFilenameFromUrl } from "./media-utils";
+import { markDirectFailed } from "@/lib/p2p";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { shareMediaFile } from "@/lib/media-share";
 
 export interface ImageViewerItem {
   src: string;
+  /** Optional fallback URL (e.g. server relay) used automatically when a direct `/p2p/` or local URL fails to load. */
+  fallbackSrc?: string;
+  /** Preferred durable URL for downloading/sharing (avoids ephemeral `/p2p/media/` SW paths). */
+  downloadUrl?: string;
+  /** Original local disk path on the device, preserved for desktop native share. */
+  localPath?: string | null;
   alt?: string;
   title?: string;
 }
@@ -35,6 +42,7 @@ export function ImageViewerModal({
   const [isDragging, setIsDragging] = useState(false);
   const [zoomBadge, setZoomBadge] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<boolean>(false);
+  const [useFallback, setUseFallback] = useState<boolean>(false);
   const zoomTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Sync zoom badge indicator
@@ -78,6 +86,7 @@ export function ImageViewerModal({
       setRotation(0);
       setPan({ x: 0, y: 0 });
       setLoadError(false);
+      setUseFallback(false);
     }
   }, [isOpen, initialIndex, images.length]);
 
@@ -97,9 +106,12 @@ export function ImageViewerModal({
       if (typeof item === "string") {
         const resolved = resolveMediaUrl(item);
         const name = getFilenameFromUrl(item);
+        const primarySrc = resolved.playUrl || item;
+        const fallbackSrc = resolved.relayUrl && resolved.relayUrl !== primarySrc ? resolved.relayUrl : undefined;
         return {
-          src: resolved.playUrl || item,
-          downloadUrl: resolved.downloadUrl || resolved.playUrl || item,
+          src: primarySrc,
+          fallbackSrc,
+          downloadUrl: resolved.relayUrl || resolved.downloadUrl || primarySrc,
           localPath: resolved.localPath,
           title: name,
           alt: name,
@@ -107,10 +119,14 @@ export function ImageViewerModal({
       }
       const resolved = resolveMediaUrl(item.src);
       const name = item.title || item.alt || getFilenameFromUrl(item.src);
+      const primarySrc = resolved.playUrl || item.src;
+      const fallbackCandidate = item.fallbackSrc || resolved.relayUrl;
+      const fallbackSrc = fallbackCandidate && fallbackCandidate !== primarySrc ? fallbackCandidate : undefined;
       return {
-        src: resolved.playUrl || item.src,
-        downloadUrl: resolved.downloadUrl || resolved.playUrl || item.src,
-        localPath: resolved.localPath,
+        src: primarySrc,
+        fallbackSrc,
+        downloadUrl: item.downloadUrl || resolved.relayUrl || resolved.downloadUrl || primarySrc,
+        localPath: item.localPath !== undefined ? item.localPath : resolved.localPath,
         title: name,
         alt: item.alt || name,
       };
@@ -118,12 +134,14 @@ export function ImageViewerModal({
   }, [images]);
 
   const currentItem = normalizedList[currentIndex] || normalizedList[0];
+  const activeSrc = useFallback && currentItem?.fallbackSrc ? currentItem.fallbackSrc : currentItem?.src || "";
 
   const resetTransform = useCallback(() => {
     setZoom(1);
     setRotation(0);
     setPan({ x: 0, y: 0 });
     setLoadError(false);
+    setUseFallback(false);
   }, []);
 
   const handlePrev = useCallback(() => {
@@ -348,6 +366,7 @@ export function ImageViewerModal({
     >
       {/* Top Floating Control Bar */}
       <div
+        data-image-viewer-topbar=""
         onClick={(e) => e.stopPropagation()}
         className="absolute inset-x-3 sm:inset-x-6 flex items-center justify-between gap-2 z-20 pointer-events-auto"
         style={{ top: "max(0.75rem, env(safe-area-inset-top, 0px))" }}
@@ -493,17 +512,37 @@ export function ImageViewerModal({
           >
             <span className="p-3.5 rounded-full bg-amber-500/20 text-amber-300 mb-3 shadow-inner"><Icon name="image" size={22} /></span>
             <p className="text-white font-semibold text-sm mb-1">{currentItem.title || "图片资源无法访问"}</p>
-            <p className="text-white/60 text-xs font-mono break-all mb-3 px-2 line-clamp-2">{currentItem.src}</p>
-            <p className="text-white/40 text-[11.5px] leading-relaxed">
+            <p className="text-white/60 text-xs font-mono break-all mb-3 px-2 line-clamp-2">{activeSrc}</p>
+            <p className="text-white/40 text-[11.5px] leading-relaxed mb-4">
               文件不存在、已被系统清理或对应设备当前处于离线状态
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoadError(false);
+                if (currentItem.fallbackSrc) setUseFallback(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition-colors"
+            >
+              <Icon name="refresh" size={13} />
+              <span>重试加载</span>
+            </button>
           </div>
         ) : (
           <img
-            key={currentItem.src}
-            src={currentItem.src}
+            key={activeSrc}
+            src={activeSrc}
             alt={currentItem.alt || currentItem.title}
-            onError={() => setLoadError(true)}
+            onError={() => {
+              if (activeSrc.startsWith("/p2p/")) {
+                markDirectFailed(activeSrc);
+              }
+              if (!useFallback && currentItem.fallbackSrc && activeSrc !== currentItem.fallbackSrc) {
+                setUseFallback(true);
+              } else {
+                setLoadError(true);
+              }
+            }}
             draggable={false}
             onDoubleClick={handleDoubleClick}
             onClick={(e) => {
@@ -548,6 +587,12 @@ export function ImageViewerModal({
                   <img
                     src={item.src}
                     alt={`Thumbnail ${idx + 1}`}
+                    onError={(e) => {
+                      if (item.fallbackSrc && !e.currentTarget.dataset.fallbackApplied) {
+                        e.currentTarget.dataset.fallbackApplied = "1";
+                        e.currentTarget.src = item.fallbackSrc;
+                      }
+                    }}
                     className="w-full h-full object-cover"
                   />
                 </button>

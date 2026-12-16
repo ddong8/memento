@@ -1131,6 +1131,13 @@ html[data-client="desktop"][data-os="windows"][data-inspector="docked"] header {
 html[data-client="desktop"][data-os="windows"] [data-window-controls-top] {
   padding-top: calc(max(env(titlebar-area-height, 48px), 48px) + 8px) !important;
 }
+/* Fullscreen image lightbox top bar: clear macOS traffic lights on the left and Windows caption buttons on the right. */
+html[data-client="desktop"][data-os="mac"] [data-image-viewer-topbar] {
+  padding-left: 72px !important;
+}
+html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar] {
+  padding-right: max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px) !important;
+}
 
 button,
 a,

@@ -102,7 +102,21 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
       )}
 
       <ImageViewerModal
-        images={[{ src: playUrl ?? resolved.playUrl, alt: displayTitle, title: displayTitle }]}
+        images={[
+          {
+            src: playUrl ?? resolved.playUrl,
+            fallbackSrc:
+              resolved.relayUrl && resolved.relayUrl !== (playUrl ?? resolved.playUrl)
+                ? resolved.relayUrl
+                : playUrl && playUrl !== resolved.playUrl
+                  ? resolved.playUrl
+                  : undefined,
+            downloadUrl: resolved.relayUrl || resolved.downloadUrl || playUrl || resolved.playUrl,
+            localPath: resolved.localPath,
+            alt: displayTitle,
+            title: displayTitle,
+          },
+        ]}
         isOpen={isOpen}
         onClose={() => setIsOpen(false)}
       />

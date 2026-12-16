@@ -163,6 +163,7 @@ export function isLocalFilePath(url: string | null | undefined): boolean {
   if (decoded.startsWith("/")) {
     if (
       decoded.startsWith("/api/") ||
+      decoded.startsWith("/p2p/") ||
       decoded.startsWith("/auth/") ||
       decoded.startsWith("/artifacts/") ||
       decoded.startsWith("/documents/") ||

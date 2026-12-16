@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7c7962f2` · Updated: `2026-12-16`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fd543f89` · Updated: `2026-12-16`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 419 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 320 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 419 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 321 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `e7e5e0bd` (2026-12-16): fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`, `R-NEWCHAT-WORKS`, `R-REPLY-RULES-LAST`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`
+- 最近改动 (Latest): `a8d5a472` (2026-12-16): fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`, `S-RUN-STATE`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`, `R-NEWCHAT-WORKS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L723-L740 |
 | 9. Recent Architectural Evolutions | L742-L749 |
 | 10. Key Environment Variables & Configuration | L751-L763 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L765-L773 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L765-L774 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -699,7 +699,7 @@ flowchart TD
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 104 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 101 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 102 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 81 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 15 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
@@ -741,12 +741,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `a8d5a472` (2026-12-16): fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽
 - `e7e5e0bd` (2026-12-16): fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移
 - `b01a5836` (2026-12-15): fix(server): 知识图谱压缩旧观察保留原始日期与同源文档并在无有效结果时不删旧数据 (#32)
 - `9781dc77` (2026-12-15): fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34)
 - `c0ea0ff7` (2026-12-15): test(daemon): 模型限额测试等待额度上报到达后再断言 (#33)
 - `c61e7193` (2026-12-15): test(server): 补充 MCP memory_search 混合检索与向量降级数据库集成测试 (#31)
-- `fba5bab4` (2026-12-16): fix(web): 移除工作台沉浸模式并统一右侧栏顶部按钮为 32px
 
 ## 10. Key Environment Variables & Configuration
 
@@ -769,6 +769,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `a8d5a472` fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽 → `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`, `S-RUN-STATE`
 - `e7e5e0bd` fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移 → `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`, `R-NEWCHAT-WORKS`, `R-REPLY-RULES-LAST`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-STANDALONE-DISCOVERY-SYNC`, `R-ASK-ESC-NO-STOP`
 - `9781dc77` fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34) → `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`
 

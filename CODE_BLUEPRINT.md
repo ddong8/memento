@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fbdca2db` · Updated: `2026-12-16`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ddd91786` · Updated: `2026-12-16`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 420 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 322 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `a8240875` (2026-12-16): feat(web): 全面重构官网视觉体系与实景产品展示
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-OBSERVABILITY`, `R-GZIP-UPLOAD`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-INLINE-PLAY`
+- 最近改动 (Latest): `a7ca38fd` (2026-12-16): fix(web): 修复微信及多端浏览器视频播放兼容性与自动容灾切源
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-THINKING-FULL`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -710,15 +710,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
+- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
-- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (6 commits)
 - [`apps/web/src/components/ask/AskInputBanners.tsx`](apps/web/src/components/ask/AskInputBanners.tsx) (5 commits)
 - [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (5 commits)
-- [`packages/server/src/app.ts`](packages/server/src/app.ts) (5 commits)
+- [`apps/web/src/components/landing/PromoVideoBlock.tsx`](apps/web/src/components/landing/PromoVideoBlock.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -741,12 +741,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `a7ca38fd` (2026-12-16): fix(web): 修复微信及多端浏览器视频播放兼容性与自动容灾切源
 - `a8240875` (2026-12-16): feat(web): 全面重构官网视觉体系与实景产品展示
 - `04d66a58` (2026-12-16): perf(web): 官网宣传视频优先走 mem.ihasy.com 同源本地直出并保留 Cloudflare 兜底
 - `9e41067a` (2026-12-16): feat(web): 将官网宣传视频主通道切换至 Cloudflare CDN
 - `536efb75` (2026-12-16): feat(web,server): 官网全面升级并上线 3 分钟宣传视频与分章节播放
 - `51936dab` (2026-12-16): fix(web): 修复缩略图经 P2P 放大被误包为本机协议导致 404 及顶栏窗口按钮遮挡
-- `a8d5a472` (2026-12-16): fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽
 
 ## 10. Key Environment Variables & Configuration
 
@@ -769,7 +769,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `536efb75` feat(web,server): 官网全面升级并上线 3 分钟宣传视频与分章节播放 → `R-OBSERVABILITY`, `R-GZIP-UPLOAD`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-INLINE-PLAY`
+- `a7ca38fd` fix(web): 修复微信及多端浏览器视频播放兼容性与自动容灾切源 → `R-THINKING-FULL`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

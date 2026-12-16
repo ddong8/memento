@@ -1133,3 +1133,36 @@ export interface ConversationHandoffResponse {
   handoff_prompt: string;
   latest_checkpoint?: ConversationHandoffOrigin["checkpoint"] | null;
 }
+
+export interface RemoteDirectoryEntry {
+  name: string;
+  path: string;
+  has_git?: boolean;
+}
+
+export interface RemoteDirectoryRoot {
+  label: string;
+  path: string;
+}
+
+export interface RemoteDirectoryListResponse {
+  ok: boolean;
+  path: string;
+  parent: string | null;
+  platform: string;
+  sep: string;
+  home: string;
+  roots: RemoteDirectoryRoot[];
+  entries: RemoteDirectoryEntry[];
+  truncated?: boolean;
+  error?: string;
+}
+
+export interface RemoteDirectoryCreateResponse {
+  ok: boolean;
+  path: string;
+  name: string;
+  parent: string;
+  created: boolean;
+  error?: string;
+}

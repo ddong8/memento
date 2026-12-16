@@ -445,6 +445,7 @@ const FILE_RESP_TYPES = new Set([
   "git_resp",
   "term_open_resp",
   "preview_resp",
+  "fs_resp",
 ]);
 
 export async function handleDeviceWsConnection(

@@ -72,6 +72,8 @@ import type {
   GitRestoreResponse,
   GitDeliverResponse,
   ConversationHandoffResponse,
+  RemoteDirectoryListResponse,
+  RemoteDirectoryCreateResponse,
 } from "./api-types";
 import type { ChatAttachment } from "./ask/turns";
 
@@ -770,6 +772,15 @@ export const api = {
   getDevices: () => apiFetch<DeviceSummary[]>("/api/devices"),
   /** The device list straight from the server (who is online changes by the second; the 60 s cache would hide it). */
   getDevicesFresh: () => fresh<DeviceSummary[]>("/api/devices"),
+  listDeviceDirectories: (deviceId: string, path = "", showHidden = false) => {
+    const qs = new URLSearchParams();
+    if (path.trim()) qs.set("path", path.trim());
+    if (showHidden) qs.set("show_hidden", "1");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return fresh<RemoteDirectoryListResponse>(`/api/devices/${encodeURIComponent(deviceId)}/dirs${suffix}`);
+  },
+  createDeviceDirectory: (deviceId: string, parent: string, name: string) =>
+    post<RemoteDirectoryCreateResponse>(`/api/devices/${encodeURIComponent(deviceId)}/dirs`, { parent, name }),
 
   // === Push notifications ===
   getNotifySettings: () => fresh<Json>("/api/notify/settings"),

@@ -29,6 +29,7 @@ import { isDetached } from "./detach";
 import { deliverTask } from "./device-dispatch";
 import { resolveMerged, type MachineRow } from "./device-merge";
 import { deviceHasFeature } from "./device-reports";
+import { detectCrossOsCwdError } from "./device-dirs";
 import { renderMindResonanceMarkdown, senseResonance } from "./mind-resonance-service";
 import { createTaskDeadline, deviceEnvBlock, ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
 import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
@@ -611,6 +612,16 @@ export async function* directAgentStream(
       summaryTextFinal = `❌ ${streamError}`;
       yield `data: ${JSON.stringify({ type: "delta", text: summaryTextFinal })}\n\n`;
       return;
+    }
+
+    if (!opts.resume && !opts.sourceDeviceId && !sessionId && opts.cwd) {
+      const cwdErr = detectCrossOsCwdError(machine, user, settings, opts.cwd);
+      if (cwdErr) {
+        streamError = cwdErr;
+        summaryTextFinal = cwdErr;
+        yield `data: ${JSON.stringify({ type: "delta", text: summaryTextFinal })}\n\n`;
+        return;
+      }
     }
 
     let streamQ: Awaited<ReturnType<typeof wsManager.subscribeTask>> | null = null;

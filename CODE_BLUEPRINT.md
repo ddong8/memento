@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ac65cfbc` · Updated: `2026-12-16`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `88a12cb2` · Updated: `2026-12-16`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 417 个接口 · 39 个前端页面 · 43 个数据模型 · 97 个服务模块 · 315 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 419 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 320 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `68deb243` (2026-12-16): fix(web): 移除执行过程无用复制按钮并支持待发送图片点击放大预览
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-BIG-UNTRACKED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`
+- 最近改动 (Latest): `b01a5836` (2026-12-15): fix(server): 知识图谱压缩旧观察保留原始日期与同源文档并在无有效结果时不删旧数据 (#32)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `R-TOPBAR-WIN-CLEARANCE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -25,14 +25,14 @@
 | 2. High-Level Architecture Topology | L45-L76 |
 | 3. Subsystem Breakdown & Responsibilities | L78-L90 |
 | 4. Key Entry Points & API Endpoints | L92-L486 |
-| 5. Core Domain Services & Background Schedules | L488-L590 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L592-L629 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L631-L673 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L675-L720 |
-| 8. Development & Verification Commands | L722-L739 |
-| 9. Recent Architectural Evolutions | L741-L748 |
-| 10. Key Environment Variables & Configuration | L750-L762 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L764-L771 |
+| 5. Core Domain Services & Background Schedules | L488-L591 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L593-L630 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L632-L674 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L676-L721 |
+| 8. Development & Verification Commands | L723-L740 |
+| 9. Recent Architectural Evolutions | L742-L749 |
+| 10. Key Environment Variables & Configuration | L751-L763 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L765-L773 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -211,7 +211,7 @@ flowchart TD
 - `POST /api/devices/commands/:cmd_id/ack`
 - `GET /api/devices/:device_db_id/discovery`
 - `DELETE /api/devices/:device_db_id`
-- _... (10 more endpoints)_
+- _... (12 more endpoints)_
 
 #### `/api/documents` (documents.ts)
 
@@ -513,6 +513,7 @@ flowchart TD
 | `correction-service` | [`packages/server/src/services/correction-service.ts`](packages/server/src/services/correction-service.ts) | Learn from user corrections & measure repeat-correction rate (server/server/services/correction_service.py). |
 | `detach` | [`packages/server/src/services/detach.ts`](packages/server/src/services/detach.ts) | Abort reason for "stop following, keep the work going" (Python's ask_runs.keeps_device_tasks). |
 | `device-commands` | [`packages/server/src/services/device-commands.ts`](packages/server/src/services/device-commands.ts) | Redis-backed command queue for collectors (server/server/services/device_commands.py). |
+| `device-dirs` | [`packages/server/src/services/device-dirs.ts`](packages/server/src/services/device-dirs.ts) | Remote directory browsing & folder creation on online devices: |
 | `device-dispatch` | [`packages/server/src/services/device-dispatch.ts`](packages/server/src/services/device-dispatch.ts) | Handing a device_tasks row to its device over WebSocket (server/server/services/device_dispatch.py). |
 | `device-files` | [`packages/server/src/services/device-files.ts`](packages/server/src/services/device-files.ts) | Device file path normalization, RFC 9110 byte-range parsing, and scoped cache helpers (server/server/services/ |
 | `device-logs` | [`packages/server/src/services/device-logs.ts`](packages/server/src/services/device-logs.ts) | A device's own log, uploaded when asked (devices/:id/command?action=upload_logs): the daemon's lines and the |
@@ -697,9 +698,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 101 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 100 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 80 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 104 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 101 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 81 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 15 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 4 | `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts`, `tools-and-compat.test.ts` |
@@ -708,16 +709,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (8 commits)
-- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (7 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (6 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (7 commits)
+- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (6 commits)
 - [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
-- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (5 commits)
-- [`apps/mobile/src/lib/webview-bridge.ts`](apps/mobile/src/lib/webview-bridge.ts) (5 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (5 commits)
+- [`apps/web/src/components/ask/AskInputBanners.tsx`](apps/web/src/components/ask/AskInputBanners.tsx) (5 commits)
+- [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -740,12 +741,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `b01a5836` (2026-12-15): fix(server): 知识图谱压缩旧观察保留原始日期与同源文档并在无有效结果时不删旧数据 (#32)
+- `9781dc77` (2026-12-15): fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34)
+- `c0ea0ff7` (2026-12-15): test(daemon): 模型限额测试等待额度上报到达后再断言 (#33)
+- `c61e7193` (2026-12-15): test(server): 补充 MCP memory_search 混合检索与向量降级数据库集成测试 (#31)
+- `fba5bab4` (2026-12-16): fix(web): 移除工作台沉浸模式并统一右侧栏顶部按钮为 32px
 - `68deb243` (2026-12-16): fix(web): 移除执行过程无用复制按钮并支持待发送图片点击放大预览
-- `79694246` (2026-12-16): chore(mobile): 递增 iOS TestFlight 构建号至 33（v1.0.213）
-- `45ee1c5b` (2026-12-16): fix(mobile): 修复 iOS 底部导航悬空死区并与输入框重叠 2px（build 32）
-- `7d589711` (2026-12-15): refactor(ui): 统一全站矢量图标与自定义下拉框并清理冗余原生提示（v1.0.213）
-- `1cb024c8` (2026-12-15): fix(web): 彻底修复 iOS 手机端认知记忆三页布局溢出、顶栏占屏过半与个人画像无法上滑
-- `12bcaada` (2026-12-15): feat(ui): 全站 Web、桌面端与移动端 UI 视觉质感与响应式深度重构（v1.0.212）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -768,7 +769,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `7d589711` refactor(ui): 统一全站矢量图标与自定义下拉框并清理冗余原生提示（v1.0.213） → `R-WS-BIG-UNTRACKED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-STUDIO-PUBLISH-PULL`, `R-THREE-COL-SPACING`, `R-ASK-ESC-NO-STOP`
+- `9781dc77` fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34) → `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`
+- `fba5bab4` fix(web): 移除工作台沉浸模式并统一右侧栏顶部按钮为 32px → `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `R-TOPBAR-WIN-CLEARANCE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

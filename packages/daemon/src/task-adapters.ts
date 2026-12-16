@@ -520,34 +520,80 @@ export function isVolumeMountedOnMac(path: string): boolean {
   }
 }
 
+/** Whether a path clearly uses another operating system's absolute path syntax (e.g. Windows drive on POSIX). */
+export function looksLikeForeignOsPath(rawCwd: string, platform: NodeJS.Platform = process.platform): boolean {
+  const s = rawCwd.trim();
+  if (!s) return false;
+  if (platform === "win32") {
+    return /^\/(?:Users|home|var|opt|etc|tmp|root|srv|Volumes|Applications|Library)(?:\/|$)/.test(s);
+  }
+  return /^[A-Za-z]:[\\/]/.test(s) || /^\\\\[^\\]+\\[^\\]+/.test(s);
+}
+
+export type ResolvedWorkingDir =
+  | { ok: true; dir: string | undefined; alignedFrom?: string }
+  | { ok: false; error: string };
+
+/**
+ * Resolve a task's working directory strictly:
+ * 1) Empty cwd uses the local home directory.
+ * 2) Existing local path (with `~` expansion) is used directly.
+ * 3) Missing path falls back to a same-named local project under common dev roots (cross-OS project alignment).
+ * 4) If an explicit cwd still does not exist anywhere locally, refuse instead of silently falling back to `~`
+ *    so a cross-device or mistyped folder never silently runs in the home directory.
+ */
+export function resolveWorkingDirStrict(
+  rawCwd: string | undefined,
+  log: (m: string) => void = () => {},
+  home = homeDir(),
+  platform: NodeJS.Platform = process.platform,
+): ResolvedWorkingDir {
+  const trimmed = rawCwd?.trim() ?? "";
+  if (!trimmed) {
+    return { ok: true, dir: isDir(home) ? home : undefined };
+  }
+  let candidate = trimmed;
+  if (candidate.startsWith("~")) candidate = candidate.replace("~", home);
+  if (platform === "darwin" && candidate.startsWith("/Volumes/") && !isVolumeMountedOnMac(candidate)) {
+    log(`Skipping unmounted macOS volume path: ${candidate}`);
+  } else if (isDir(candidate)) {
+    return { ok: true, dir: candidate };
+  }
+
+  const name = trimmed.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop();
+  if (name && name !== "." && name !== ".." && !/^[A-Za-z]:$/.test(name)) {
+    const probes = ["", "dev", "Projects", "Documents", "Workspace", "Desktop", "code", "src"].map((d) =>
+      d ? `${home}/${d}/${name}` : `${home}/${name}`,
+    );
+    if (platform === "win32") probes.push(`D:/dev/${name}`, `D:/Projects/${name}`, `E:/dev/${name}`, `C:/dev/${name}`);
+    for (const p of probes) {
+      if (isDir(p)) {
+        log(`Auto-aligned CWD to local directory: ${p}`);
+        return { ok: true, dir: p, alignedFrom: trimmed };
+      }
+    }
+  }
+
+  const foreignHint = looksLikeForeignOsPath(trimmed, platform)
+    ? platform === "win32"
+      ? "（该路径看起来是 macOS/Linux 路径）"
+      : "（该路径看起来是 Windows 路径）"
+    : "";
+  log(`Refusing missing explicit CWD: ${trimmed}`);
+  return {
+    ok: false,
+    error: `指定的工作目录「${trimmed}」在当前设备上不存在${foreignHint}，请点击「工作目录」重新在目标设备上浏览或新建目录。`,
+  };
+}
+
 /**
  * Where a task runs: the directory it names when that exists here, else a
  * same-named project under the usual folders (tasks sent from another OS carry
  * that machine's path), else the home directory — never "/".
  */
 export function resolveWorkingDir(rawCwd: string | undefined, log: (m: string) => void = () => {}, home = homeDir()): string | undefined {
-  let candidate = rawCwd?.trim();
-  if (candidate) {
-    if (candidate.startsWith("~")) candidate = candidate.replace("~", home);
-    if (process.platform === "darwin" && candidate.startsWith("/Volumes/") && !isVolumeMountedOnMac(candidate)) {
-      log(`Skipping unmounted macOS volume path: ${candidate}`);
-    } else if (isDir(candidate)) {
-      return candidate;
-    }
-  }
-  const name = rawCwd?.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop();
-  if (name) {
-    const probes = ["", "dev", "Projects", "Documents", "Workspace", "Desktop", "code", "src"].map((d) =>
-      d ? `${home}/${d}/${name}` : `${home}/${name}`,
-    );
-    if (process.platform === "win32") probes.push(`D:/dev/${name}`, `D:/Projects/${name}`, `E:/dev/${name}`, `C:/dev/${name}`);
-    for (const p of probes) {
-      if (isDir(p)) {
-        log(`Auto-aligned CWD to local directory: ${p}`);
-        return p;
-      }
-    }
-  }
+  const res = resolveWorkingDirStrict(rawCwd, log, home);
+  if (res.ok) return res.dir;
   if (isDir(home)) {
     log(`CWD fallback to user home directory: ${home}`);
     return home;

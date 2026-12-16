@@ -100,6 +100,7 @@ import { inferConfigFromTurns } from "@/lib/ask/infer-turn-config";
 import { hasBlockingAskOverlay, resolveAskShortcut } from "@/lib/ask/shortcuts";
 import { parseRunFrame, splitRunFrames, withTaskChunk, withTaskEvent, withTaskProgress, withToolCall, withToolResult } from "@/lib/ask/run-events";
 import { cleanProjectPath, homeDeviceOf, isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
+import { shouldAutoSelectDefaultProject } from "@/lib/ask/directory-picker";
 import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
 import {
   type FollowUp,
@@ -503,6 +504,7 @@ function AskPageContent() {
 
   const refreshQuotasNowRef = useRef<(() => void) | null>(null);
   const localDesktopDeviceIdRef = useRef<string | null>(null);
+  const [localDesktopDeviceId, setLocalDesktopDeviceId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -1560,6 +1562,7 @@ function AskPageContent() {
     setSelectedProjectTitle("");
     selectedProjectTitleRef.current = "";
     setSessions([]);
+    cwdRef.current = "";
     setCwd("");
     setShowCwd(false);
     setCompactMode(false);
@@ -1753,6 +1756,7 @@ function AskPageContent() {
           subscribeDeviceWakeups(trigger, {
             onLocalDeviceId: (id) => {
               localDesktopDeviceIdRef.current = id;
+              setLocalDesktopDeviceId((prev) => (prev === id ? prev : id));
             },
           }),
       }),
@@ -2239,6 +2243,17 @@ function AskPageContent() {
             .catch(() => {
               // silent background refresh
             });
+        } else if (configLockedRef.current || streamingRef.current || cwdRef.current.trim()) {
+          // Never auto-select a default project (or overwrite a custom/new cwd or locked conversation) on background sync.
+          const listDev = folderDev(dev);
+          void api
+            .listProjects(toolId, listDev)
+            .then((list) => {
+              if (!alive || !Array.isArray(list)) return;
+              setProjects(list);
+              saveCachedProjects(toolId, listDev, list);
+            })
+            .catch(() => {});
         } else {
           void loadProjectsRef.current?.(modeNow, dev);
         }
@@ -2249,7 +2264,7 @@ function AskPageContent() {
       onConversationFileSyncedRef.current = null;
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [folderDev]);
 
   // Active Run Watchdog: keeps the open conversation's run true to the server when its stream may have
   // died or after background/foreground resume, reusing atomic active_run on idle wakes (zero /run 404).
@@ -2445,14 +2460,28 @@ function AskPageContent() {
           })
           .catch(() => {});
       } else if (isCliAgentMode(modeNow)) {
-        void loadProjectsRef.current?.(modeNow, selectedDeviceRef.current);
+        if (configLockedRef.current || streamingRef.current || (!selectedProjectIdRef.current && cwdRef.current.trim())) {
+          const toolId = AGENT_TOOL_ID[modeNow];
+          const listDev = folderDev(selectedDeviceRef.current);
+          void api
+            .listProjects(toolId, listDev)
+            .then((list) => {
+              if (Array.isArray(list)) {
+                setProjects(list);
+                if (toolId) saveCachedProjects(toolId, listDev, list);
+              }
+            })
+            .catch(() => {});
+        } else {
+          void loadProjectsRef.current?.(modeNow, selectedDeviceRef.current);
+        }
       }
     });
     return () => {
       offCaps();
       offDisc();
     };
-  }, []);
+  }, [folderDev]);
 
   // Throttled patchLast: mutate ref and notify decoupled streamingTurnStore without triggering top-level AskPage re-render
   const patchLast = useCallback((fn: (turn: Turn) => Turn, immediate = false) => {
@@ -3917,15 +3946,26 @@ function AskPageContent() {
         }
         setProjects(list);
         saveCachedProjects(toolId, listDev, list);
-        if (isRestoringRef.current) return;
+        if (isRestoringRef.current || configLockedRef.current) return;
 
         const pref = preferredTitle || projectsRef.current.find((p) => p.id === curProjId)?.title;
         let target = pref
           ? list.find((p) => p.title?.toLowerCase() === pref.toLowerCase() || p.slug?.toLowerCase().endsWith(`/${pref.toLowerCase()}`))
           : undefined;
         if (!target && curProjId) target = list.find((p) => p.id === curProjId);
-        // Pick a project for a device that was picked; in auto mode picking one would also pick the device
-        if (!target && !curProjId && isConcreteDevice(devToUse)) target = list[0];
+        // Never overwrite an explicitly picked / newly created working directory with list[0].
+        if (
+          !target &&
+          shouldAutoSelectDefaultProject({
+            configLocked: configLockedRef.current,
+            isRestoring: isRestoringRef.current,
+            currentProjectId: curProjId,
+            currentCwd: cwdRef.current,
+            concreteDevice: isConcreteDevice(devToUse),
+          })
+        ) {
+          target = list[0];
+        }
         if (target && target.id !== curProjId) {
           handleSelectProject(target.id, list, devToUse);
         } else if (target) {
@@ -3972,6 +4012,7 @@ function AskPageContent() {
     setSelectedSessionId("");
     setSessions([]);
     // The folder was the previous device's; the project brings its own folder on this one
+    cwdRef.current = "";
     setCwd("");
     setShowCwd(false);
     // Code "on another device" that is now the one running it is just local code again
@@ -4002,6 +4043,7 @@ function AskPageContent() {
     selectedProjectIdRef.current = "";
     setSelectedSessionId("");
     setSessions([]);
+    cwdRef.current = "";
     setCwd("");
     setShowCwd(false);
     persistCurrentConfig({ source_device_id: next, project_id: "", session_id: "", cwd: "" });
@@ -4494,18 +4536,56 @@ function AskPageContent() {
     setQuotaOpen(true);
   }, []);
 
+  const pinDeviceForCwd = useCallback(
+    (devId: string, pickedCwd: string) => {
+      if (configLockedRef.current) return;
+      const clean = pickedCwd.trim();
+      setSelectedDevice(devId);
+      selectedDeviceRef.current = devId;
+      try {
+        localStorage.setItem("memento_last_device", devId);
+      } catch {}
+      ++sessionsReqRef.current;
+      setSelectedProjectId("");
+      selectedProjectIdRef.current = "";
+      setSelectedSessionId("");
+      setSessions([]);
+      cwdRef.current = clean;
+      setCwd(clean);
+      setShowCwd(true);
+      const dropCodeDev = Boolean(codeDeviceRef.current) && codeDeviceRef.current === devId;
+      if (dropCodeDev) {
+        setCodeDevice("");
+        codeDeviceRef.current = "";
+      }
+      persistCurrentConfig({
+        device_id: devId,
+        project_id: "",
+        session_id: "",
+        cwd: clean,
+        ...(dropCodeDev ? { source_device_id: "" } : {}),
+      });
+      if (isCliAgentMode(executionModeRef.current)) {
+        void loadProjectsRef.current?.(executionModeRef.current, devId);
+      }
+    },
+    [persistCurrentConfig],
+  );
+
   const toolbeltDeviceState = useMemo(
     () => ({
       devices,
       selectedDevice,
       codeDevice,
+      localDesktopDeviceId,
       isCurrentDevOnline,
       cwd,
+      cwdRef,
       showCwd,
       worktreeMode,
       folderDev,
     }),
-    [devices, selectedDevice, codeDevice, isCurrentDevOnline, cwd, showCwd, worktreeMode, folderDev],
+    [devices, selectedDevice, codeDevice, localDesktopDeviceId, isCurrentDevOnline, cwd, showCwd, worktreeMode, folderDev],
   );
 
   const toolbeltProjectState = useMemo(
@@ -4555,6 +4635,7 @@ function AskPageContent() {
       takeOverCascade,
       setCwd,
       setShowCwd,
+      pinDeviceForCwd,
       setWorktreeMode,
       setSelectedProjectId,
       setSelectedSessionId,
@@ -4572,6 +4653,7 @@ function AskPageContent() {
       reloadCapabilities,
       persistCurrentConfig,
       takeOverCascade,
+      pinDeviceForCwd,
     ],
   );
 

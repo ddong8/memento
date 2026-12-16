@@ -95,7 +95,7 @@ import {
   agentLoginHint,
   usageLimitMessage,
   detectStillRunning,
-  resolveWorkingDir,
+  resolveWorkingDirStrict,
   smartTruncateOutput,
   stripRuntimeWarnings,
   failureText,
@@ -882,7 +882,12 @@ export class TaskRunner {
         return;
       }
     } else {
-      workDir = resolveWorkingDir(text("cwd"), this.log);
+      const resolvedCwd = resolveWorkingDirStrict(text("cwd"), this.log);
+      if (!resolvedCwd.ok) {
+        this.send(taskFinishedMessage({ taskId, status: "failed", exitCode: 1, error: resolvedCwd.error, errorType: "invalid_cwd" }));
+        return;
+      }
+      workDir = resolvedCwd.dir;
     }
 
     // The company's policy on this computer (managed-policy.ts): which tasks, in which directories

@@ -1,14 +1,16 @@
 "use client";
 
-import { memo, useMemo, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { memo, useMemo, useState, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { Icon } from "@/components/aurora/Icon";
+import { RemoteDirectoryPickerModal } from "@/components/ask/RemoteDirectoryPickerModal";
 import { CustomSelect, type CustomSelectOption } from "@/components/ui/CustomSelect";
 import { desktop } from "@/lib/desktop";
-import type { AgentCapabilities, AgentQuotasResponse, AskConversationSummary, DeviceSummary, ProjectSummary } from "@/lib/api-client";
+import type { AgentCapabilities, AgentQuotasResponse, AskConversationSummary, DeviceSummary, ProjectSummary, RemoteDirectoryRoot } from "@/lib/api-client";
 import { isCliAgentMode } from "@/lib/ask/agent-modes";
 import { FALLBACK_AGENT_MODELS, resolveSafeProjectName } from "@/lib/ask/cache";
 import { isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
+import { detectCrossOsCwdMismatch, resolveDirectoryPickerMode } from "@/lib/ask/directory-picker";
 import { modelLimitLabel, modelLimitOf } from "@/lib/ask/model-limits";
 import { PERMISSION_MODE_OPTIONS, normalizePermissionMode, rememberPermissionMode, supportsPermissionModes, type PermissionMode } from "@/lib/ask/permission-mode";
 import { formatContextTokens, isJunkSessionTitle, type AgentSessionItem } from "@/lib/ask/sessions";
@@ -24,8 +26,10 @@ export interface ToolbeltDeviceState {
   devices: DeviceSummary[];
   selectedDevice: string;
   codeDevice: string;
+  localDesktopDeviceId: string | null;
   isCurrentDevOnline: boolean;
   cwd: string;
+  cwdRef: RefObject<string>;
   showCwd: boolean;
   worktreeMode: boolean;
   folderDev: (dev: string) => string;
@@ -68,6 +72,7 @@ export interface ToolbeltActions {
   takeOverCascade: () => void;
   setCwd: Dispatch<SetStateAction<string>>;
   setShowCwd: Dispatch<SetStateAction<boolean>>;
+  pinDeviceForCwd: (devId: string, pickedCwd: string) => void;
   setWorktreeMode: Dispatch<SetStateAction<boolean>>;
   setSelectedProjectId: Dispatch<SetStateAction<string>>;
   setSelectedSessionId: Dispatch<SetStateAction<string>>;
@@ -105,7 +110,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
   isZh,
   t,
 }: AskEnvironmentToolbeltProps) {
-  const { devices, selectedDevice, codeDevice, isCurrentDevOnline, cwd, showCwd, worktreeMode, folderDev } = deviceState;
+  const { devices, selectedDevice, codeDevice, localDesktopDeviceId, isCurrentDevOnline, cwd, cwdRef, showCwd, worktreeMode, folderDev } = deviceState;
   const { projects, selectedProjectId, selectedProjectIdRef, selectedProjectTitle } = projectState;
   const { sessions, selectedSessionId, loadingSessions, sessionsReqRef, conversations, activeConversation } = sessionState;
   const { executionMode, capabilities, quotasData, selectedModel, selectedEffort, isCustomModel, isRefreshingCaps, permissionMode } = modelState;
@@ -119,6 +124,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
     takeOverCascade,
     setCwd,
     setShowCwd,
+    pinDeviceForCwd,
     setWorktreeMode,
     setSelectedProjectId,
     setSelectedSessionId,
@@ -128,7 +134,41 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
     setIsCustomModel,
     setPermissionMode,
   } = actions;
-  const canPickDir = useSyncExternalStore(noopSubscribe, readCanPickDir, readServerCanPickDir);
+  const hasNativePicker = useSyncExternalStore(noopSubscribe, readCanPickDir, readServerCanPickDir);
+  const [remotePickerOpen, setRemotePickerOpen] = useState(false);
+
+  const targetDirDeviceId = folderDev(selectedDevice);
+  const targetDirDevice = useMemo(
+    () => devices.find((d) => d.device_id === targetDirDeviceId || d.id === targetDirDeviceId) ?? null,
+    [devices, targetDirDeviceId],
+  );
+  const pickerDecision = useMemo(
+    () =>
+      resolveDirectoryPickerMode({
+        targetDeviceId: targetDirDeviceId,
+        devices,
+        localDesktopDeviceId,
+        hasNativePicker,
+      }),
+    [targetDirDeviceId, devices, localDesktopDeviceId, hasNativePicker],
+  );
+  const canPickDir = pickerDecision.mode === "native" || pickerDecision.mode === "remote";
+  const cwdOsMismatch = useMemo(
+    () => detectCrossOsCwdMismatch(cwd, targetDirDevice, isZh),
+    [cwd, targetDirDevice, isZh],
+  );
+  const remoteQuickPaths = useMemo<RemoteDirectoryRoot[]>(() => {
+    if (pickerDecision.mode !== "remote") return [];
+    const out: RemoteDirectoryRoot[] = [];
+    for (const p of projects) {
+      const folder = projectPathOn(p, pickerDecision.deviceId);
+      if (folder) {
+        out.push({ label: p.title || p.slug || folder, path: folder });
+      }
+      if (out.length >= 6) break;
+    }
+    return out;
+  }, [pickerDecision, projects]);
 
   const deviceOptions = useMemo<CustomSelectOption[]>(() => {
     const opts: CustomSelectOption[] = [{ value: "auto", label: t.ask.autoDispatch }];
@@ -309,34 +349,54 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
     return opts;
   }, [loadingSessions, selectedSessionId, sessions, activeConversation, conversations, isZh]);
 
-  const handlePickDirectory = async () => {
-    if (configLocked) return;
-    const picker = desktop()?.pickDirectory;
-    if (!picker) {
-      setShowCwd(true);
+  const applyPickedDirectory = (picked: string, lockDeviceId?: string) => {
+    const clean = picked.trim();
+    if (!clean) return;
+    takeOverCascade();
+    cwdRef.current = clean;
+    setCwd(clean);
+    setShowCwd(true);
+    if (lockDeviceId) {
+      pinDeviceForCwd(lockDeviceId, clean);
       return;
     }
-    try {
-      const picked = await picker(cwd.trim() || undefined);
-      setShowCwd(true);
-      if (!picked) return;
-      takeOverCascade();
-      setCwd(picked);
-      const proj = projects.find((p) => p.id === selectedProjectId);
-      const root = projectPathOn(proj, folderDev(selectedDevice));
-      if (proj && root && !pathWithin(picked, root)) {
-        ++sessionsReqRef.current;
-        setSelectedProjectId("");
-        selectedProjectIdRef.current = "";
-        setSelectedSessionId("");
-        setSessions([]);
-        persistCurrentConfig({ cwd: picked, project_id: "", session_id: "" });
-      } else {
-        persistCurrentConfig({ cwd: picked });
-      }
-    } catch {
-      setShowCwd(true);
+    const proj = projects.find((p) => p.id === selectedProjectId);
+    const root = projectPathOn(proj, folderDev(selectedDevice));
+    if (proj && (!root || !pathWithin(clean, root))) {
+      ++sessionsReqRef.current;
+      setSelectedProjectId("");
+      selectedProjectIdRef.current = "";
+      setSelectedSessionId("");
+      setSessions([]);
+      persistCurrentConfig({ cwd: clean, project_id: "", session_id: "" });
+    } else {
+      persistCurrentConfig({ cwd: clean });
     }
+  };
+
+  const handlePickDirectory = async () => {
+    if (configLocked) return;
+    if (pickerDecision.mode === "remote") {
+      setRemotePickerOpen(true);
+      return;
+    }
+    if (pickerDecision.mode === "native") {
+      const picker = desktop()?.pickDirectory;
+      if (!picker) {
+        setShowCwd(true);
+        return;
+      }
+      try {
+        const picked = await picker(cwd.trim() || undefined);
+        setShowCwd(true);
+        if (!picked) return;
+        applyPickedDirectory(picked, pickerDecision.lockDeviceId);
+      } catch {
+        setShowCwd(true);
+      }
+      return;
+    }
+    setShowCwd(true);
   };
 
   return (
@@ -428,7 +488,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               alignItems: "center",
               gap: 6,
               background: "var(--aurora-chip)",
-              border: "1px solid var(--aurora-border)",
+              border: `1px solid ${cwdOsMismatch ? "rgba(239, 68, 68, 0.55)" : "var(--aurora-border)"}`,
               borderRadius: 10,
               padding: "4px 10px",
               flex: 1,
@@ -445,6 +505,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               readOnly={configLocked}
               onChange={(e) => {
                 takeOverCascade();
+                cwdRef.current = e.target.value;
                 setCwd(e.target.value);
                 persistCurrentConfig({ cwd: e.target.value });
               }}
@@ -452,7 +513,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
                 // A folder outside the project's no longer belongs to that project or its sessions
                 const proj = projects.find((p) => p.id === selectedProjectId);
                 const root = projectPathOn(proj, folderDev(selectedDevice));
-                if (proj && root && cwd.trim() && !pathWithin(cwd, root)) {
+                if (proj && cwd.trim() && (!root || !pathWithin(cwd, root))) {
                   ++sessionsReqRef.current;
                   setSelectedProjectId("");
                   selectedProjectIdRef.current = "";
@@ -522,7 +583,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               // what is switched away from the default (独立分支, a resumed session)
               background: "var(--aurora-chip)",
               border: "1px solid",
-              borderColor: "var(--aurora-border)",
+              borderColor: cwdOsMismatch ? "rgba(239, 68, 68, 0.55)" : "var(--aurora-border)",
               borderRadius: 10,
               padding: "4px 10px",
               fontSize: 12,
@@ -858,6 +919,61 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{isZh ? "选项目看历史会话" : "Select project for sessions"}</span>
           </div>
         )
+      )}
+
+      {cwdOsMismatch && !configLocked && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            flexBasis: "100%",
+            padding: "5px 10px",
+            borderRadius: 9,
+            background: "rgba(239, 68, 68, 0.08)",
+            border: "1px solid rgba(239, 68, 68, 0.35)",
+            color: "#ef4444",
+            fontSize: 11,
+            lineHeight: 1.4,
+          }}
+        >
+          <Icon name="alert" size={13} style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1, minWidth: 0 }}>{cwdOsMismatch}</span>
+          {canPickDir && (
+            <button
+              type="button"
+              onClick={() => void handlePickDirectory()}
+              style={{
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid rgba(239, 68, 68, 0.45)",
+                borderRadius: 6,
+                color: "#ef4444",
+                cursor: "pointer",
+                fontSize: 11,
+                fontWeight: 500,
+                padding: "2px 8px",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
+              }}
+            >
+              {isZh ? "浏览目标设备" : "Browse Target"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {pickerDecision.mode === "remote" && (
+        <RemoteDirectoryPickerModal
+          open={remotePickerOpen}
+          deviceId={pickerDecision.deviceId}
+          deviceName={pickerDecision.deviceName}
+          deviceOs={pickerDecision.os}
+          initialPath={cwdOsMismatch ? "" : cwd.trim()}
+          quickPaths={remoteQuickPaths}
+          isZh={isZh}
+          onClose={() => setRemotePickerOpen(false)}
+          onSelect={(picked) => applyPickedDirectory(picked)}
+        />
       )}
     </div>
   );

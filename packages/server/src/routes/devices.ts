@@ -29,7 +29,7 @@ import {
   syncState,
   users,
 } from "../db/pulled/schema";
-import { HttpError, parseJsonObject, pathUuid, queryOptionalInt, queryRequiredString, requiredHeader } from "../http";
+import { HttpError, assertRemoteExec, parseJsonObject, pathUuid, queryOptionalInt, queryRequiredString, requiredHeader } from "../http";
 import { pgToIso } from "../pytime";
 import { loadChatImage, storageKey as chatImageStorageKey } from "../services/chat-images";
 import { chatAttachmentRefKey, headChatAttachment } from "../services/chat-attachments";
@@ -47,6 +47,7 @@ import {
 } from "../services/device-files";
 import type { MachineRow } from "../services/device-merge";
 import { deviceHasFeature, getCachedDeviceCapabilities } from "../services/device-reports";
+import { createRemoteDirectory, listRemoteDirectories } from "../services/device-dirs";
 import { isHeartbeatOnline, notifyDeviceStatusChange, shouldWriteHeartbeat } from "../services/device-service";
 import { readFileRange, shareFileSignatureOk } from "../services/storage";
 import { findMachineByIdOrHash, normalizeDeviceName } from "../services/user-filter";
@@ -1454,3 +1455,48 @@ deviceRoutes.get("/:device_id/files/stream", (c) => handleStreamDeviceFile(c));
 deviceRoutes.on("HEAD", "/:device_id/files/stream", (c) => handleStreamDeviceFile(c));
 deviceRoutes.get("/:device_id/files/stream/:filename", (c) => handleStreamDeviceFile(c, c.req.param("filename")));
 deviceRoutes.on("HEAD", "/:device_id/files/stream/:filename", (c) => handleStreamDeviceFile(c, c.req.param("filename")));
+
+function deviceCandidatesFor(machine: MachineRow, rawDeviceId: string): string[] {
+  const out: string[] = [];
+  for (const cand of [machine.collectorTokenHash, rawDeviceId, machine.name, machine.name ? normalizeDeviceName(machine.name) : "", String(machine.id)]) {
+    if (cand && !out.includes(cand)) out.push(cand);
+  }
+  return out;
+}
+
+deviceRoutes.get("/:device_id/dirs", async (c) => {
+  assertRemoteExec(c.var.deps.settings);
+  const user = await currentUser(c);
+  const deviceId = c.req.param("device_id");
+  if (!deviceId || ["auto", "ask_only", "all"].includes(deviceId.toLowerCase())) {
+    throw new HttpError(400, "请先选择具体设备后再浏览目录");
+  }
+  const { targetMachine } = await authorizedMachine(c, deviceId, user);
+  if (!targetMachine) throw new HttpError(404, "未找到目标设备");
+  const pathParam = c.req.query("path") ?? "";
+  const showHidden = c.req.query("show_hidden") === "1" || c.req.query("show_hidden") === "true";
+  const result = await listRemoteDirectories(c.var.deps, user, targetMachine, deviceCandidatesFor(targetMachine, deviceId), {
+    path: pathParam,
+    showHidden,
+  });
+  return c.json(result);
+});
+
+deviceRoutes.post("/:device_id/dirs", async (c) => {
+  assertRemoteExec(c.var.deps.settings);
+  const user = await currentUser(c);
+  const deviceId = c.req.param("device_id");
+  if (!deviceId || ["auto", "ask_only", "all"].includes(deviceId.toLowerCase())) {
+    throw new HttpError(400, "请先选择具体设备后再新建目录");
+  }
+  const { targetMachine } = await authorizedMachine(c, deviceId, user);
+  if (!targetMachine) throw new HttpError(404, "未找到目标设备");
+  const body = await parseJsonObject(c);
+  const parent = typeof body.parent === "string" ? body.parent : "";
+  const name = typeof body.name === "string" ? body.name : "";
+  const result = await createRemoteDirectory(c.var.deps, user, targetMachine, deviceCandidatesFor(targetMachine, deviceId), {
+    parent,
+    name,
+  });
+  return c.json(result);
+});

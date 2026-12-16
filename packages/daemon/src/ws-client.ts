@@ -8,6 +8,7 @@ import { AgentLogins, LOGIN_AGENTS, type LoginAgent } from "./agent-login.js";
 import { probeCapabilities } from "./capabilities.js";
 import type { CollectorConfig } from "./config.js";
 import { deviceFilePath } from "./file-path.js";
+import { createDirectory, listDirectories } from "./fs-browse.js";
 import { executionEnvironment, resetExecutionEnvironmentCache } from "./exec-env.js";
 import { deliverGitChanges, getGitDiff, restoreGitCheckpoint } from "./git-checkpoint.js";
 import { TaskWorktree } from "./worktree.js";
@@ -489,6 +490,16 @@ export class WsTaskClient {
           break;
         case "preview_http_req":
           void fetchLocal(data as unknown as PreviewRequest).then((res) => this.sendJson({ type: "preview_resp", req_id: String(data.req_id ?? ""), ...res }));
+          break;
+        case "fs_list_dir_req":
+          void listDirectories(typeof data.path === "string" ? data.path : undefined, {
+            showHidden: Boolean(data.show_hidden),
+          }).then((res) => this.sendJson({ type: "fs_resp", req_id: String(data.req_id ?? ""), ...res }));
+          break;
+        case "fs_mkdir_req":
+          void createDirectory(String(data.parent ?? ""), String(data.name ?? "")).then((res) =>
+            this.sendJson({ type: "fs_resp", req_id: String(data.req_id ?? ""), ...res }),
+          );
           break;
         case "term_input":
           this.terminals.write(String(data.term_id ?? ""), String(data.data ?? ""));

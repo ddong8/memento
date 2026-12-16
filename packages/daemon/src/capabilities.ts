@@ -779,6 +779,8 @@ export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Rec
       "preview",
       // Downloads and materializes general chat attachments (audio, docs, video, code, archives)
       "chat_attachments",
+      // Native remote directory browsing and folder creation over WS RPC
+      "fs_browse",
     ],
     probed_at: new Date().toISOString(),
   };

@@ -4,12 +4,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { triggerHaptic } from "@/lib/haptics";
+import {
+  INLINE_VIDEO_ATTRS,
+  applyInlineVideoAttributes,
+  tryWeixinBridgePlay,
+} from "@/lib/video-compat";
 
 export const PROMO_VIDEO_CDN_URL = "https://media.ihasy.com/memento-promo-1080p.mp4";
 export const PROMO_VIDEO_PATH = "/api/media/public/memento-promo-1080p.mp4";
 export const PROMO_VIDEO_FALLBACK = "https://mem.ihasy.com/api/media/public/memento-promo-1080p.mp4";
-export const PROMO_POSTER_PATH = "/promo-poster.webp";
+export const PROMO_VIDEO_SOURCES = [
+  PROMO_VIDEO_PATH,
+  PROMO_VIDEO_CDN_URL,
+  PROMO_VIDEO_FALLBACK,
+] as const;
+export const PROMO_POSTER_PATH = "/promo-poster.jpg";
 export const PROMO_DURATION_SEC = 208;
+const STARTUP_FALLBACK_TIMEOUT_MS = 10_000;
 
 export interface PromoChapter {
   id: string;
@@ -55,45 +66,167 @@ export function PromoVideoBlock() {
   const isEn = locale === "en-US";
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startedRef = useRef(false);
+  const sourceIndexRef = useRef(0);
 
   const [started, setStarted] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [tapToPlayHint, setTapToPlayHint] = useState(false);
+  const [sourceIndex, setSourceIndex] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(PROMO_DURATION_SEC);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [reloadNonce, setReloadNonce] = useState(0);
 
+  const activeSrc = PROMO_VIDEO_SOURCES[sourceIndex] ?? PROMO_VIDEO_PATH;
   const activeChapter = findActiveChapter(currentTime);
 
-  const playFrom = useCallback((seconds?: number) => {
-    setLoadFailed(false);
-    setStarted(true);
-    triggerHaptic();
-    const el = videoRef.current;
-    if (!el) return;
-    if (typeof seconds === "number") {
-      setCurrentTime(seconds);
-      if (el.readyState >= 1) {
-        try {
-          el.currentTime = seconds;
-        } catch {
-          pendingSeekRef.current = seconds;
-        }
-      } else {
-        pendingSeekRef.current = seconds;
-      }
-    }
-    const p = el.play();
-    if (p && typeof p.catch === "function") {
-      p.catch(() => {});
+  const clearStallTimer = useCallback(() => {
+    if (stallTimerRef.current) {
+      clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
     }
   }, []);
 
+  const setVideoNode = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    applyInlineVideoAttributes(el);
+  }, []);
+
+  const advanceSource = useCallback(
+    (resumePlayback: boolean) => {
+      clearStallTimer();
+      const nextIdx = sourceIndexRef.current + 1;
+      if (nextIdx >= PROMO_VIDEO_SOURCES.length) {
+        setBuffering(false);
+        setLoadFailed(true);
+        return false;
+      }
+      sourceIndexRef.current = nextIdx;
+      setSourceIndex(nextIdx);
+      setLoadFailed(false);
+      setTapToPlayHint(false);
+      const el = videoRef.current;
+      if (!el) return true;
+      const nextSrc = PROMO_VIDEO_SOURCES[nextIdx]!;
+      el.src = nextSrc;
+      el.load();
+      if (resumePlayback) {
+        setBuffering(true);
+        const p = el.play();
+        if (p && typeof p.catch === "function") {
+          p.catch((err: unknown) => {
+            const name = err instanceof Error ? err.name : "";
+            if (name === "NotAllowedError") {
+              if (!tryWeixinBridgePlay(el)) {
+                setBuffering(false);
+                setTapToPlayHint(true);
+              }
+            }
+          });
+        }
+      }
+      return true;
+    },
+    [clearStallTimer],
+  );
+
+  const armStartupWatchdog = useCallback(() => {
+    clearStallTimer();
+    stallTimerRef.current = setTimeout(() => {
+      const el = videoRef.current;
+      if (!el || !startedRef.current) return;
+      if (el.readyState < 3 && el.currentTime === 0) {
+        advanceSource(true);
+      }
+    }, STARTUP_FALLBACK_TIMEOUT_MS);
+  }, [advanceSource, clearStallTimer]);
+
   useEffect(() => {
-    if (reloadNonce === 0) return;
+    return () => clearStallTimer();
+  }, [clearStallTimer]);
+
+  const playFrom = useCallback(
+    (seconds?: number) => {
+      startedRef.current = true;
+      setLoadFailed(false);
+      setTapToPlayHint(false);
+      setStarted(true);
+      triggerHaptic();
+
+      const el = videoRef.current;
+      if (!el) return;
+      applyInlineVideoAttributes(el);
+
+      if (typeof seconds === "number") {
+        setCurrentTime(seconds);
+        if (el.readyState >= 1) {
+          try {
+            el.currentTime = seconds;
+          } catch {
+            pendingSeekRef.current = seconds;
+          }
+        } else {
+          pendingSeekRef.current = seconds;
+        }
+      }
+
+      if (el.readyState < 3) {
+        setBuffering(true);
+        armStartupWatchdog();
+      }
+
+      // Call play() synchronously inside the click handler to satisfy iOS Safari & WeChat gesture policies.
+      const p = el.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          setTapToPlayHint(false);
+        }).catch((err: unknown) => {
+          const name = err instanceof Error ? err.name : "";
+          if (name === "AbortError") return;
+          if (name === "NotAllowedError") {
+            if (!tryWeixinBridgePlay(el)) {
+              clearStallTimer();
+              setBuffering(false);
+              setTapToPlayHint(true);
+            }
+            return;
+          }
+          if (!advanceSource(true)) {
+            clearStallTimer();
+            setBuffering(false);
+            setLoadFailed(true);
+          }
+        });
+      }
+    },
+    [advanceSource, armStartupWatchdog, clearStallTimer],
+  );
+
+  const handleRetry = useCallback(() => {
+    sourceIndexRef.current = 0;
+    setSourceIndex(0);
+    setLoadFailed(false);
+    setTapToPlayHint(false);
+    startedRef.current = true;
+    setStarted(true);
+    setBuffering(true);
     const el = videoRef.current;
     if (!el) return;
+    el.src = PROMO_VIDEO_SOURCES[0];
     el.load();
-  }, [reloadNonce]);
+    armStartupWatchdog();
+    const p = el.play();
+    if (p && typeof p.catch === "function") {
+      p.catch((err: unknown) => {
+        const name = err instanceof Error ? err.name : "";
+        if (name === "NotAllowedError") {
+          setBuffering(false);
+          setTapToPlayHint(true);
+        }
+      });
+    }
+  }, [armStartupWatchdog]);
 
   return (
     <section
@@ -158,7 +291,7 @@ export function PromoVideoBlock() {
               {formatPromoTime(currentTime)} / {formatPromoTime(duration)}
             </span>
             <a
-              href={PROMO_VIDEO_PATH}
+              href={activeSrc}
               target="_blank"
               rel="noreferrer"
               style={{
@@ -197,14 +330,44 @@ export function PromoVideoBlock() {
             }}
           >
             <video
-              key={reloadNonce}
-              ref={videoRef}
+              ref={setVideoNode}
+              src={activeSrc}
               controls={started}
               playsInline
-              preload="none"
+              {...INLINE_VIDEO_ATTRS}
+              preload="metadata"
               poster={PROMO_POSTER_PATH}
               aria-label={t.landing.video_title}
-              onPlay={() => setStarted(true)}
+              onPlay={() => {
+                startedRef.current = true;
+                setStarted(true);
+                setTapToPlayHint(false);
+                if ((videoRef.current?.readyState ?? 0) < 3) {
+                  setBuffering(true);
+                }
+              }}
+              onPlaying={() => {
+                clearStallTimer();
+                setBuffering(false);
+                setLoadFailed(false);
+                setTapToPlayHint(false);
+              }}
+              onCanPlay={() => {
+                if (pendingSeekRef.current !== null && videoRef.current) {
+                  const target = pendingSeekRef.current;
+                  pendingSeekRef.current = null;
+                  try {
+                    videoRef.current.currentTime = target;
+                  } catch {}
+                }
+                if (startedRef.current && videoRef.current && !videoRef.current.paused) {
+                  clearStallTimer();
+                  setBuffering(false);
+                }
+              }}
+              onWaiting={() => {
+                if (startedRef.current) setBuffering(true);
+              }}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
                 if (Number.isFinite(v.duration) && v.duration > 0) {
@@ -219,10 +382,20 @@ export function PromoVideoBlock() {
                 }
               }}
               onTimeUpdate={(e) => {
-                setCurrentTime(e.currentTarget.currentTime);
+                const v = e.currentTarget;
+                setCurrentTime(v.currentTime);
+                if (v.currentTime > 0 && buffering) {
+                  clearStallTimer();
+                  setBuffering(false);
+                }
               }}
               onError={() => {
-                if (started) setLoadFailed(true);
+                if (startedRef.current) {
+                  advanceSource(true);
+                } else if (sourceIndexRef.current + 1 < PROMO_VIDEO_SOURCES.length) {
+                  // Quietly switch to fallback source before the user even clicks play.
+                  advanceSource(false);
+                }
               }}
               style={{
                 width: "100%",
@@ -231,11 +404,7 @@ export function PromoVideoBlock() {
                 objectFit: "contain",
                 background: "#0B0A12",
               }}
-            >
-              <source src={PROMO_VIDEO_PATH} type="video/mp4" />
-              <source src={PROMO_VIDEO_CDN_URL} type="video/mp4" />
-              <source src={PROMO_VIDEO_FALLBACK} type="video/mp4" />
-            </video>
+            />
 
             {/* Lower-third play CTA keeps centered Memento title on poster crystal-clear */}
             {!started && !loadFailed && (
@@ -272,6 +441,68 @@ export function PromoVideoBlock() {
               </button>
             )}
 
+            {/* Non-blocking buffering indicator so mobile/WeChat users see instant response */}
+            {started && buffering && !loadFailed && (
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  pointerEvents: "none",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "9px 16px",
+                    borderRadius: 999,
+                    background: "rgba(11, 10, 18, 0.82)",
+                    border: "1px solid rgba(255, 255, 255, 0.14)",
+                    color: "#F5F4FA",
+                    fontSize: 13,
+                    fontWeight: 500,
+                  }}
+                >
+                  <Icon name="refresh" size={14} className="animate-spin" style={{ color: "#C4B5FD" }} />
+                  <span>
+                    {sourceIndex > 0
+                      ? isEn
+                        ? "Switching to backup stream..."
+                        : "正在切换高速备用线路…"
+                      : isEn
+                        ? "Loading video..."
+                        : "正在缓冲视频…"}
+                  </span>
+                </span>
+              </div>
+            )}
+
+            {/* Friendly non-blocking hint if a strict embedded WebView blocks JS play() */}
+            {started && tapToPlayHint && !loadFailed && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: 14,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  pointerEvents: "none",
+                  padding: "7px 14px",
+                  borderRadius: 999,
+                  background: "rgba(11, 10, 18, 0.86)",
+                  border: "1px solid rgba(196, 181, 253, 0.3)",
+                  color: "#F5F4FA",
+                  fontSize: 12.5,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {isEn ? "Tap the player controls to start" : "请轻点下方播放器开始播放"}
+              </div>
+            )}
+
             {loadFailed && (
               <div
                 style={{
@@ -292,22 +523,40 @@ export function PromoVideoBlock() {
                 <p style={{ margin: 0, fontSize: 14, maxWidth: 380, lineHeight: 1.55 }}>
                   {t.landing.video_load_error}
                 </p>
-                <button
-                  type="button"
-                  className="aurora-btn aurora-btn-sm"
-                  onClick={() => {
-                    setLoadFailed(false);
-                    setReloadNonce((n) => n + 1);
-                  }}
-                >
-                  <Icon name="refresh" size={13} />
-                  <span>{t.landing.video_retry}</span>
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+                  <button
+                    type="button"
+                    className="aurora-btn aurora-btn-sm"
+                    onClick={handleRetry}
+                  >
+                    <Icon name="refresh" size={13} />
+                    <span>{t.landing.video_retry}</span>
+                  </button>
+                  <a
+                    href={PROMO_VIDEO_PATH}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      padding: "7px 12px",
+                      borderRadius: 8,
+                      border: "1px solid rgba(255, 255, 255, 0.16)",
+                      color: "#E5E1F5",
+                      fontSize: 13,
+                      textDecoration: "none",
+                    }}
+                  >
+                    <Icon name="external_link" size={13} />
+                    <span>{t.landing.video_open_raw}</span>
+                  </a>
+                </div>
               </div>
             )}
           </div>
 
-          {/* Hairline-divided integrated 10-chapter scrubber deck (zero boxed card clutter) */}
+          {/* Hairline-divided integrated 10-chapter scrubber deck */}
           <div
             className="grid grid-cols-2 md:grid-cols-5"
             style={{

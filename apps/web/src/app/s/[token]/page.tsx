@@ -6,6 +6,7 @@ import Link from "next/link";
 import { SiWechat } from "react-icons/si";
 import { getApiBase } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
+import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash, applyInlineVideoAttributes } from "@/lib/video-compat";
 import { useTheme } from "@/lib/theme-context";
 import { Btn, Chip } from "@/components/aurora/primitives";
 import { Icon, type IconName } from "@/components/aurora/Icon";
@@ -1259,10 +1260,12 @@ function SharedAttachmentsList({
 
             {category === "video" && src && (
               <video
+                ref={applyInlineVideoAttributes}
                 controls
                 playsInline
+                {...INLINE_VIDEO_ATTRS}
                 preload="metadata"
-                src={src}
+                src={appendIosFirstFrameHash(src)}
                 className="w-full max-h-[420px] rounded-lg bg-black block"
               />
             )}

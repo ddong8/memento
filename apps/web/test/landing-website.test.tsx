@@ -9,7 +9,9 @@ import {
   PROMO_VIDEO_CDN_URL,
   PROMO_VIDEO_FALLBACK,
   PROMO_VIDEO_PATH,
+  PROMO_VIDEO_SOURCES,
 } from "../src/components/landing/PromoVideoBlock";
+import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash } from "../src/lib/video-compat";
 import { SUPPORTED_TOOLS } from "../src/components/landing/ToolMatrix";
 import { BRAND_COLORS } from "../src/components/aurora/BrandMark";
 import { TOOL_HUE } from "../src/components/aurora/Icon";
@@ -22,12 +24,24 @@ const PUBLIC_DIR = path.resolve(__dirname, "../public");
 describe("official landing website & promo video showcase", () => {
   it("ships the promo video poster asset and configures valid 10-chapter timeline markers", () => {
     expect(fs.existsSync(path.join(PUBLIC_DIR, PROMO_POSTER_PATH.replace(/^\//, "")))).toBe(true);
+    expect(PROMO_POSTER_PATH.endsWith(".jpg")).toBe(true);
     expect(PROMO_VIDEO_CDN_URL).toBe("https://media.ihasy.com/memento-promo-1080p.mp4");
     expect(PROMO_VIDEO_PATH).toBe("/api/media/public/memento-promo-1080p.mp4");
     expect(PROMO_VIDEO_FALLBACK).toBe("https://mem.ihasy.com/api/media/public/memento-promo-1080p.mp4");
+    expect(PROMO_VIDEO_SOURCES).toEqual([PROMO_VIDEO_PATH, PROMO_VIDEO_CDN_URL, PROMO_VIDEO_FALLBACK]);
+
+    // Ensure WeChat iOS/Android & Safari inline playback attributes and fallback logic are wired
     const blockSrc = fs.readFileSync(path.join(LANDING_DIR, "PromoVideoBlock.tsx"), "utf8");
-    expect(blockSrc.indexOf("src={PROMO_VIDEO_PATH}")).toBeGreaterThan(-1);
-    expect(blockSrc.indexOf("src={PROMO_VIDEO_PATH}")).toBeLessThan(blockSrc.indexOf("src={PROMO_VIDEO_CDN_URL}"));
+    expect(blockSrc).toContain("INLINE_VIDEO_ATTRS");
+    expect(blockSrc).toContain("applyInlineVideoAttributes");
+    expect(blockSrc).toContain("tryWeixinBridgePlay");
+    expect(blockSrc).toContain("advanceSource");
+    expect(INLINE_VIDEO_ATTRS["webkit-playsinline"]).toBe("true");
+    expect(INLINE_VIDEO_ATTRS["x5-playsinline"]).toBe("true");
+    expect(INLINE_VIDEO_ATTRS["x5-video-player-type"]).toBe("h5-page");
+    expect(appendIosFirstFrameHash("/api/media/test.mp4")).toBe("/api/media/test.mp4#t=0.001");
+    expect(appendIosFirstFrameHash("/api/media/test.mp4#t=5")).toBe("/api/media/test.mp4#t=5");
+
     expect(PROMO_CHAPTERS).toHaveLength(10);
 
     // Chapter timestamps must be strictly increasing from 0

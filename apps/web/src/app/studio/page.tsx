@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, AskConversationSummary } from "@/lib/api-client";
+import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash, applyInlineVideoAttributes } from "@/lib/video-compat";
 import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { usePlugins } from "@/lib/plugins-context";
@@ -1246,9 +1247,11 @@ function StudioInner() {
                             {activeCand ? (
                               isClip ? (
                                 <video
-                                  src={studioAssetUrl(activeCand.path)}
+                                  ref={applyInlineVideoAttributes}
+                                  src={appendIosFirstFrameHash(studioAssetUrl(activeCand.path))}
                                   controls
                                   playsInline
+                                  {...INLINE_VIDEO_ATTRS}
                                   muted
                                   preload="none"
                                   className="h-full w-full object-cover"

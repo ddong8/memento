@@ -12,6 +12,7 @@ import { shareMediaFile } from "@/lib/media-share";
 import { deviceRelayUrl, fileDevice } from "@/lib/file-devices";
 import { directMediaUrl, markDirectFailed } from "@/lib/p2p";
 import { cacheVideoInBackground, evictCachedVideo, getCachedVideoUrl, peekCachedVideoUrl } from "@/lib/video-cache";
+import { INLINE_VIDEO_ATTRS, applyInlineVideoAttributes } from "@/lib/video-compat";
 import { useMediaInspector } from "./MediaInspectorContext";
 import { formatTime, isLocalFilePath, parseVttCues, resolveMediaUrl, safeDecodePath, srtToVtt, type SubtitleCue, type ResolvedMedia } from "./media-utils";
 import { useMediaSessionIntegration } from "./media-session";
@@ -39,6 +40,7 @@ export function VideoPlayer({
   const latestVideoElRef = useRef<HTMLVideoElement | null>(null);
   const setVideoElementRef = useCallback((el: HTMLVideoElement | null) => {
     videoRef.current = el;
+    applyInlineVideoAttributes(el);
     if (el) {
       latestVideoElRef.current = el;
     }
@@ -1769,7 +1771,7 @@ export function VideoPlayer({
           poster={effectivePoster}
           autoPlay={autoPlay}
           playsInline
-          {...({ "webkit-playsinline": "true", "x-webkit-airplay": "allow" } as Record<string, string>)}
+          {...INLINE_VIDEO_ATTRS}
           preload={shouldPreload ? "auto" : "metadata"}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}

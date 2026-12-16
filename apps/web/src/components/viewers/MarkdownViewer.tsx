@@ -25,6 +25,7 @@ import { triggerHapticFeedback } from "@/lib/native-notify";
 import { checkForNewBuildNow } from "@/lib/build-update";
 import { prepareMarkdownWithMath } from "@/lib/markdown-math";
 import { createMathMarkerTransformer, renderKatexHtml, type KatexRenderModule } from "@/lib/rehype-katex-local";
+import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash, applyInlineVideoAttributes } from "@/lib/video-compat";
 
 let videoPlayerChunkLoaded = false;
 const videoPlayerChunkListeners = new Set<() => void>();
@@ -72,10 +73,12 @@ function LazyVideoPlayer({ src, title }: { src: string; title?: string }) {
       {!loaded && (
         <div className="my-4 rounded-2xl border border-[var(--aurora-border-strong)] bg-black/90 overflow-hidden">
           <video
-            src={resolved.playUrl}
+            ref={applyInlineVideoAttributes}
+            src={appendIosFirstFrameHash(resolved.playUrl)}
             aria-label={title}
             controls
             playsInline
+            {...INLINE_VIDEO_ATTRS}
             preload="metadata"
             className="w-full max-h-[480px] object-contain"
           />

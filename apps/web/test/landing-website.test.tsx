@@ -95,4 +95,20 @@ describe("official landing website & promo video showcase", () => {
     expect(zhCN.landing.f7_desc).not.toContain("90° 横屏");
     expect(enUS.landing.f7_desc).not.toContain("90° landscape");
   });
+
+  it("ships authentic WebP product showcase assets and keeps public navbar free of internal SkinPicker", () => {
+    const requiredShots = [
+      "landing/shot-memory.webp",
+      "landing/shot-skills.webp",
+      "landing/shot-persona.webp",
+      "landing/shot-devices.webp",
+      "landing/shot-health.webp",
+      "landing/shot-mobile-persona.webp",
+    ];
+    for (const rel of requiredShots) {
+      expect(fs.existsSync(path.join(PUBLIC_DIR, rel)), `Missing showcase asset ${rel}`).toBe(true);
+    }
+    const nav = fs.readFileSync(path.join(LANDING_DIR, "LandingNav.tsx"), "utf8");
+    expect(nav).not.toContain("SkinPicker");
+  });
 });

@@ -98,123 +98,60 @@ export function PromoVideoBlock() {
   return (
     <section
       id="video"
-      style={{ padding: "24px 20px 56px", maxWidth: 1120, margin: "0 auto" }}
+      style={{
+        width: "100%",
+        background: "#0B0A12",
+        color: "#F5F4FA",
+        borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+        borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+        padding: "clamp(56px, 7vw, 88px) 20px",
+      }}
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "flex-end",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 14,
-          marginBottom: 22,
-        }}
-      >
-        <div style={{ maxWidth: 680 }}>
-          <h2
-            style={{
-              margin: 0,
-              fontSize: "clamp(24px, 3.2vw, 32px)",
-              fontWeight: 700,
-              color: "var(--aurora-fg1)",
-              letterSpacing: "-0.03em",
-              lineHeight: 1.18,
-            }}
-          >
-            {t.landing.video_title}
-          </h2>
-          <p
-            style={{
-              margin: "10px 0 0",
-              fontSize: 15,
-              color: "var(--aurora-fg3)",
-              lineHeight: 1.55,
-            }}
-          >
-            {t.landing.video_sub}
-          </p>
-        </div>
-
+      <div style={{ maxWidth: 1160, margin: "0 auto" }}>
+        {/* Clean dark editorial header — zero boxed pill clutter */}
         <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 12px",
-            borderRadius: 9,
-            background: "var(--aurora-chip)",
-            border: "1px solid var(--aurora-border)",
-            fontSize: 12.5,
-            color: "var(--aurora-fg3)",
-            fontFamily: "var(--font-mono)",
-            fontVariantNumeric: "tabular-nums",
-            whiteSpace: "nowrap",
-          }}
-        >
-          <Icon name="video" size={14} style={{ color: "var(--aurora-accent)" }} />
-          <span>{t.landing.video_spec}</span>
-        </div>
-      </div>
-
-      <div
-        className="aurora-glass-panel"
-        style={{
-          borderRadius: 18,
-          overflow: "hidden",
-        }}
-      >
-        {/* Top bar matching Hero & WorkbenchBlock chrome */}
-        <div
-          className="px-3.5 py-2.5 sm:px-[18px]"
           style={{
             display: "flex",
-            alignItems: "center",
+            alignItems: "flex-end",
             justifyContent: "space-between",
             flexWrap: "wrap",
-            gap: 10,
-            borderBottom: "1px solid var(--aurora-border)",
-            background: "var(--aurora-surface-mute)",
+            gap: 16,
+            marginBottom: 28,
           }}
         >
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-            <span
+          <div style={{ maxWidth: 660 }}>
+            <h2
               style={{
-                padding: "2px 8px",
-                borderRadius: 6,
-                background: "var(--aurora-accent-soft)",
-                color: "var(--aurora-accent)",
-                fontSize: 12,
-                fontWeight: 600,
-                fontFamily: "var(--font-mono)",
-                flexShrink: 0,
+                margin: 0,
+                fontSize: "clamp(26px, 3.6vw, 38px)",
+                fontWeight: 700,
+                color: "#F5F4FA",
+                letterSpacing: "-0.035em",
+                lineHeight: 1.15,
               }}
             >
-              {activeChapter.index} / {isEn ? activeChapter.enLabel : activeChapter.zhLabel}
-            </span>
-            <span
+              {t.landing.video_title}
+            </h2>
+            <p
               style={{
-                fontSize: 13,
-                fontWeight: 600,
-                color: "var(--aurora-fg1)",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
+                margin: "10px 0 0",
+                fontSize: 15,
+                color: "#9E98B3",
+                lineHeight: 1.55,
               }}
             >
-              {isEn ? activeChapter.enTitle : activeChapter.zhTitle}
-            </span>
+              {t.landing.video_sub}
+            </p>
           </div>
 
           <div
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: 12,
-              fontSize: 12.5,
-              color: "var(--aurora-fg3)",
-              fontFamily: "var(--font-mono)",
+              gap: 16,
+              fontSize: 13.5,
+              color: "#9E98B3",
               fontVariantNumeric: "tabular-nums",
-              flexShrink: 0,
             }}
           >
             <span>
@@ -227,222 +164,214 @@ export function PromoVideoBlock() {
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: 4,
-                fontFamily: "var(--font-sans)",
-                fontSize: 12,
-                fontWeight: 500,
-                color: "var(--aurora-fg3)",
+                gap: 5,
+                color: "#C4B5FD",
                 textDecoration: "none",
+                fontWeight: 500,
               }}
             >
-              <Icon name="external_link" size={12.5} />
-              <span className="hidden sm:inline">{t.landing.video_open_raw}</span>
+              <Icon name="external_link" size={13.5} />
+              <span>{t.landing.video_open_raw}</span>
             </a>
           </div>
         </div>
 
-        {/* 16:9 Cinema Frame */}
+        {/* Seamless Dark Cinema Stage */}
         <div
           style={{
-            position: "relative",
-            width: "100%",
-            aspectRatio: "16 / 9",
-            background: "#0B0B14",
+            borderRadius: 18,
             overflow: "hidden",
+            border: "1px solid rgba(255, 255, 255, 0.12)",
+            background: "#12101B",
+            boxShadow: "0 32px 90px -24px rgba(0, 0, 0, 0.72)",
           }}
         >
-          <video
-            key={reloadNonce}
-            ref={videoRef}
-            controls={started}
-            playsInline
-            preload="metadata"
-            poster={PROMO_POSTER_PATH}
-            aria-label={t.landing.video_title}
-            onPlay={() => setStarted(true)}
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget;
-              if (Number.isFinite(v.duration) && v.duration > 0) {
-                setDuration(v.duration);
-              }
-              if (pendingSeekRef.current !== null) {
-                const target = pendingSeekRef.current;
-                pendingSeekRef.current = null;
-                try {
-                  v.currentTime = target;
-                } catch {}
-              }
-            }}
-            onTimeUpdate={(e) => {
-              setCurrentTime(e.currentTarget.currentTime);
-            }}
-            onError={() => setLoadFailed(true)}
+          {/* 16:9 Cinema Frame */}
+          <div
             style={{
+              position: "relative",
               width: "100%",
-              height: "100%",
-              display: "block",
-              objectFit: "contain",
-              background: "#0B0B14",
+              aspectRatio: "16 / 9",
+              background: "#0B0A12",
+              overflow: "hidden",
             }}
           >
-            <source src={PROMO_VIDEO_PATH} type="video/mp4" />
-            <source src={PROMO_VIDEO_CDN_URL} type="video/mp4" />
-            <source src={PROMO_VIDEO_FALLBACK} type="video/mp4" />
-          </video>
-
-          {/* Unobtrusive lower-third play CTA before first playback — keeps centered poster title crisp */}
-          {!started && !loadFailed && (
-            <button
-              type="button"
-              onClick={() => playFrom()}
-              aria-label={t.landing.video_play_cta}
+            <video
+              key={reloadNonce}
+              ref={videoRef}
+              controls={started}
+              playsInline
+              preload="none"
+              poster={PROMO_POSTER_PATH}
+              aria-label={t.landing.video_title}
+              onPlay={() => setStarted(true)}
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (Number.isFinite(v.duration) && v.duration > 0) {
+                  setDuration(v.duration);
+                }
+                if (pendingSeekRef.current !== null) {
+                  const target = pendingSeekRef.current;
+                  pendingSeekRef.current = null;
+                  try {
+                    v.currentTime = target;
+                  } catch {}
+                }
+              }}
+              onTimeUpdate={(e) => {
+                setCurrentTime(e.currentTarget.currentTime);
+              }}
+              onError={() => {
+                if (started) setLoadFailed(true);
+              }}
               style={{
-                position: "absolute",
-                inset: 0,
-                border: 0,
-                padding: 20,
-                background: "transparent",
-                display: "flex",
-                alignItems: "flex-end",
-                justifyContent: "center",
-                paddingBottom: "clamp(16px, 5%, 44px)",
-                cursor: "pointer",
+                width: "100%",
+                height: "100%",
+                display: "block",
+                objectFit: "contain",
+                background: "#0B0A12",
               }}
             >
-              <span
-                className="aurora-btn aurora-btn-lg"
+              <source src={PROMO_VIDEO_PATH} type="video/mp4" />
+              <source src={PROMO_VIDEO_CDN_URL} type="video/mp4" />
+              <source src={PROMO_VIDEO_FALLBACK} type="video/mp4" />
+            </video>
+
+            {/* Lower-third play CTA keeps centered Memento title on poster crystal-clear */}
+            {!started && !loadFailed && (
+              <button
+                type="button"
+                onClick={() => playFrom()}
+                aria-label={t.landing.video_play_cta}
                 style={{
-                  boxShadow: "0 10px 28px rgba(0, 0, 0, 0.42)",
-                  pointerEvents: "none",
+                  position: "absolute",
+                  inset: 0,
+                  border: 0,
+                  padding: 20,
+                  background: "transparent",
+                  display: "flex",
+                  alignItems: "flex-end",
+                  justifyContent: "center",
+                  paddingBottom: "clamp(18px, 5.5%, 48px)",
+                  cursor: "pointer",
                 }}
               >
-                <Icon name="play" size={16} />
-                <span>{t.landing.video_play_cta}</span>
                 <span
+                  className="aurora-btn aurora-btn-lg"
                   style={{
-                    fontSize: 12,
-                    fontFamily: "var(--font-mono)",
-                    opacity: 0.88,
-                    paddingLeft: 4,
+                    boxShadow: "0 14px 36px rgba(0, 0, 0, 0.55)",
+                    pointerEvents: "none",
                   }}
                 >
-                  03:28
+                  <Icon name="play" size={16} />
+                  <span>{t.landing.video_play_cta}</span>
+                  <span style={{ fontSize: 13, opacity: 0.85, fontVariantNumeric: "tabular-nums" }}>
+                    03:28
+                  </span>
                 </span>
-              </span>
-            </button>
-          )}
-
-          {loadFailed && (
-            <div
-              style={{
-                position: "absolute",
-                inset: 0,
-                background: "rgba(11, 11, 20, 0.9)",
-                color: "#F3F4F8",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 12,
-                padding: 24,
-                textAlign: "center",
-              }}
-            >
-              <Icon name="alert_circle" size={24} style={{ color: "#A78BFA" }} />
-              <p style={{ margin: 0, fontSize: 14, maxWidth: 380, lineHeight: 1.55 }}>
-                {t.landing.video_load_error}
-              </p>
-              <button
-                type="button"
-                className="aurora-btn aurora-btn-sm"
-                onClick={() => {
-                  setLoadFailed(false);
-                  setReloadNonce((n) => n + 1);
-                }}
-              >
-                <Icon name="refresh" size={13} />
-                <span>{t.landing.video_retry}</span>
               </button>
-            </div>
-          )}
-        </div>
+            )}
 
-        {/* 10-Chapter Quick Jump Grid — 2x5 on desktop, 5x2 on mobile */}
-        <div
-          className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-5"
-          style={{
-            borderTop: "1px solid var(--aurora-border)",
-            background: "var(--aurora-surface-mute)",
-            padding: 10,
-            gap: 8,
-          }}
-        >
-          {PROMO_CHAPTERS.map((ch) => {
-            const isActive = activeChapter.id === ch.id;
-            return (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => playFrom(ch.start)}
+            {loadFailed && (
+              <div
                 style={{
+                  position: "absolute",
+                  inset: 0,
+                  background: "rgba(11, 10, 18, 0.92)",
+                  color: "#F5F4FA",
                   display: "flex",
                   flexDirection: "column",
-                  alignItems: "flex-start",
-                  gap: 3,
-                  padding: "9px 11px",
-                  borderRadius: 10,
-                  textAlign: "left",
-                  cursor: "pointer",
-                  minWidth: 0,
-                  border: isActive
-                    ? "1px solid var(--aurora-accent-border, var(--aurora-accent))"
-                    : "1px solid var(--aurora-border)",
-                  background: isActive
-                    ? "var(--aurora-accent-soft)"
-                    : "var(--aurora-surface-solid)",
-                  transition: "background-color 150ms ease, border-color 150ms ease",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 12,
+                  padding: 24,
+                  textAlign: "center",
                 }}
               >
-                <div
-                  style={{
-                    width: "100%",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 6,
-                    fontSize: 11.5,
-                    fontFamily: "var(--font-mono)",
-                    fontVariantNumeric: "tabular-nums",
+                <Icon name="alert_circle" size={24} style={{ color: "#A78BFA" }} />
+                <p style={{ margin: 0, fontSize: 14, maxWidth: 380, lineHeight: 1.55 }}>
+                  {t.landing.video_load_error}
+                </p>
+                <button
+                  type="button"
+                  className="aurora-btn aurora-btn-sm"
+                  onClick={() => {
+                    setLoadFailed(false);
+                    setReloadNonce((n) => n + 1);
                   }}
                 >
-                  <span
+                  <Icon name="refresh" size={13} />
+                  <span>{t.landing.video_retry}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Hairline-divided integrated 10-chapter scrubber deck (zero boxed card clutter) */}
+          <div
+            className="grid grid-cols-2 md:grid-cols-5"
+            style={{
+              borderTop: "1px solid rgba(255, 255, 255, 0.1)",
+              background: "rgba(255, 255, 255, 0.02)",
+            }}
+          >
+            {PROMO_CHAPTERS.map((ch) => {
+              const isActive = activeChapter.id === ch.id;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => playFrom(ch.start)}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "flex-start",
+                    gap: 4,
+                    padding: "13px 15px",
+                    border: 0,
+                    borderRight: "1px solid rgba(255, 255, 255, 0.07)",
+                    borderBottom: "1px solid rgba(255, 255, 255, 0.07)",
+                    borderTop: isActive ? "2px solid #8B5CF6" : "2px solid transparent",
+                    background: isActive ? "rgba(124, 58, 237, 0.16)" : "transparent",
+                    textAlign: "left",
+                    cursor: "pointer",
+                    minWidth: 0,
+                    transition: "background-color 150ms ease",
+                  }}
+                >
+                  <div
                     style={{
-                      fontWeight: 600,
-                      color: isActive ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+                      width: "100%",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 6,
+                      fontSize: 12,
+                      fontVariantNumeric: "tabular-nums",
                     }}
                   >
-                    {ch.index} · {isEn ? ch.enLabel : ch.zhLabel}
+                    <span style={{ fontWeight: 600, color: isActive ? "#C4B5FD" : "#8F89A6" }}>
+                      {ch.index} · {isEn ? ch.enLabel : ch.zhLabel}
+                    </span>
+                    <span style={{ color: "#6F6987" }}>{formatPromoTime(ch.start)}</span>
+                  </div>
+                  <span
+                    style={{
+                      width: "100%",
+                      fontSize: 13.5,
+                      fontWeight: isActive ? 600 : 500,
+                      color: isActive ? "#FFFFFF" : "#D4D0E2",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {isEn ? ch.enTitle : ch.zhTitle}
                   </span>
-                  <span style={{ color: "var(--aurora-fg4)" }}>
-                    {formatPromoTime(ch.start)}
-                  </span>
-                </div>
-                <span
-                  style={{
-                    width: "100%",
-                    fontSize: 12.5,
-                    fontWeight: isActive ? 600 : 500,
-                    color: isActive ? "var(--aurora-fg1)" : "var(--aurora-fg2)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {isEn ? ch.enTitle : ch.zhTitle}
-                </span>
-              </button>
-            );
-          })}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </section>

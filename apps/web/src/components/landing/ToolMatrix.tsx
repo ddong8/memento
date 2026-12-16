@@ -35,57 +35,57 @@ export const SUPPORTED_TOOLS = [
   {
     id: "gemini",
     name: "Gemini CLI",
-    zhContent: "内置 ACP 实时操控 · 终端会话联动 · 个人画像写入 GEMINI.md",
-    enContent: "Built-in ACP control · CLI session orchestration · GEMINI.md persona",
+    zhContent: "内置 ACP 实时操控 · 终端会话联动 · 画像写入 GEMINI.md",
+    enContent: "Built-in ACP control · CLI orchestration · GEMINI.md persona",
     format: "ACP / Markdown",
   },
   {
     id: "opencode",
     name: "OpenCode",
-    zhContent: "内置 ACP 实时操控 · 多模型编程会话统一调度与记忆召回",
-    enContent: "Built-in ACP control · multi-model coding orchestration & memory recall",
+    zhContent: "内置 ACP 实时操控 · 多模型编程会话统一调度与召回",
+    enContent: "Built-in ACP control · multi-model coding orchestration",
     format: "ACP / JSON-RPC",
   },
   {
     id: "kiro",
     name: "Kiro",
-    zhContent: "内置 ACP 实时操控 · Spec 驱动研发流程统一接入工作台",
-    enContent: "Built-in ACP control · spec-driven engineering sessions in one workbench",
+    zhContent: "内置 ACP 实时操控 · Spec 驱动研发流程统一接入",
+    enContent: "Built-in ACP control · spec-driven engineering sessions",
     format: "ACP / JSON-RPC",
   },
   {
     id: "copilot",
     name: "Copilot CLI",
-    zhContent: "内置 ACP 实时操控 · GitHub 命令行智能体跨设备远程调度",
-    enContent: "Built-in ACP control · remote cross-device GitHub CLI agent dispatch",
+    zhContent: "内置 ACP 实时操控 · GitHub 命令行智能体跨机调度",
+    enContent: "Built-in ACP control · cross-device GitHub CLI dispatch",
     format: "ACP / JSON-RPC",
   },
   {
     id: "cursor",
     name: "Cursor",
     zhContent: "对话历史采集 · 技能规则同步 · MCP 长期记忆直连",
-    enContent: "Conversation history · project rules · live MCP memory link",
+    enContent: "Conversation history · project rules · live MCP memory",
     format: "JSONL / Markdown / MCP",
   },
   {
     id: "obsidian",
     name: "Obsidian",
-    zhContent: "个人知识库全部 Vault 的 Markdown 笔记增量语义索引",
-    enContent: "Incremental semantic indexing across every local Obsidian vault",
+    zhContent: "个人知识库全部 Vault 的 Markdown 笔记增量索引",
+    enContent: "Incremental semantic indexing across every Obsidian vault",
     format: "Markdown",
   },
   {
     id: "openclaw",
     name: "OpenClaw",
     zhContent: "会话记录 · 身份配置 · 技能沉淀与长期画像写入",
-    enContent: "Session logs · identity config · skills & resident persona sync",
+    enContent: "Session logs · identity config · skills & persona sync",
     format: "JSONL / Markdown",
   },
   {
     id: "hermes",
     name: "Hermes",
     zhContent: "会话上下文 · 角色设定 SOUL.md 同步 · CLI 历史采集",
-    enContent: "Session context · SOUL.md persona sync · CLI history capture",
+    enContent: "Session context · SOUL.md persona sync · CLI history",
     format: "JSON / Markdown / SQLite",
   },
   {
@@ -99,7 +99,7 @@ export const SUPPORTED_TOOLS = [
     id: "vscode",
     name: "VS Code",
     zhContent: "Cline / Roo Code 任务历史 · 工作区设置与编码规范",
-    enContent: "Cline / Roo Code task history · workspace config & coding rules",
+    enContent: "Cline / Roo Code task history · workspace coding rules",
     format: "JSON / Markdown",
   },
 ] as const;
@@ -107,70 +107,116 @@ export const SUPPORTED_TOOLS = [
 export function ToolMatrix() {
   const { t, locale } = useI18n();
   const isEn = locale === "en-US";
+  const flagship = SUPPORTED_TOOLS.slice(0, 4);
+  const ecosystem = SUPPORTED_TOOLS.slice(4);
+
   return (
     <section
       id="tools"
-      style={{ padding: "56px 20px", maxWidth: 1120, margin: "0 auto" }}
+      style={{
+        padding: "clamp(60px, 7.5vw, 88px) 20px",
+        maxWidth: 1160,
+        margin: "0 auto",
+      }}
     >
-      <div style={{ maxWidth: 680, marginBottom: 28 }}>
+      <div style={{ maxWidth: 660, marginBottom: 32 }}>
         <h2
           style={{
             margin: 0,
-            fontSize: "clamp(24px, 3.2vw, 32px)",
+            fontSize: "clamp(26px, 3.6vw, 38px)",
             fontWeight: 700,
             color: "var(--aurora-fg1)",
-            letterSpacing: "-0.03em",
-            lineHeight: 1.18,
+            letterSpacing: "-0.035em",
+            lineHeight: 1.15,
           }}
         >
           {t.landing.tools_title}
         </h2>
-        <p style={{ margin: "10px 0 0", fontSize: 15, color: "var(--aurora-fg3)", lineHeight: 1.55 }}>
+        <p style={{ margin: "10px 0 0", fontSize: 15.5, color: "var(--aurora-fg3)", lineHeight: 1.55 }}>
           {t.landing.tools_sub}
         </p>
       </div>
 
+      {/* Tier 1: 4 Deeply Integrated Flagship Agents */}
       <div
-        className="aurora-glass-panel"
-        style={{
-          borderRadius: 18,
-          overflow: "hidden",
-        }}
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+        style={{ gap: 14, marginBottom: 14 }}
       >
-        <div
-          className="hidden sm:grid"
-          style={{
-            gridTemplateColumns: "180px 1fr 220px",
-            padding: "11px 18px",
-            borderBottom: "1px solid var(--aurora-border)",
-            background: "var(--aurora-surface-mute)",
-            fontSize: 12.5,
-            fontWeight: 600,
-            color: "var(--aurora-fg3)",
-          }}
-        >
-          <span>{t.landing.tools_col_name}</span>
-          <span>{t.landing.tools_col_content}</span>
-          <span>{t.landing.tools_col_format}</span>
-        </div>
-        {SUPPORTED_TOOLS.map((tool, i) => (
+        {flagship.map((tool) => (
           <div
             key={tool.id}
-            className="grid grid-cols-1 sm:grid-cols-[180px_1fr_220px] hover:bg-[var(--aurora-chip)] transition-colors duration-150"
             style={{
-              padding: "13px 18px",
-              gap: 8,
-              borderBottom: i === SUPPORTED_TOOLS.length - 1 ? "none" : "1px solid var(--aurora-border)",
-              alignItems: "center",
+              padding: "20px 20px 22px",
+              borderRadius: 16,
+              background: "var(--aurora-surface-solid)",
+              border: "1px solid var(--aurora-border-strong)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 10,
+                  background: "var(--aurora-surface-mute)",
+                  border: "1px solid var(--aurora-border)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <BrandMark id={tool.id} size={22} colored />
+              </div>
+              <span style={{ fontSize: 12, color: "var(--aurora-fg4)", fontFamily: "var(--font-mono)" }}>
+                {tool.format.split(" / ")[0]}
+              </span>
+            </div>
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.02em" }}>
+                {tool.name}
+              </div>
+              <p style={{ margin: "6px 0 0", fontSize: 13.5, color: "var(--aurora-fg3)", lineHeight: 1.55 }}>
+                {isEn ? tool.enContent : tool.zhContent}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Tier 2: 10 ACP & Ecosystem Tools in a Clean Hairline Wall */}
+      <div
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5"
+        style={{
+          borderRadius: 16,
+          overflow: "hidden",
+          border: "1px solid var(--aurora-border)",
+          background: "var(--aurora-surface-solid)",
+        }}
+      >
+        {ecosystem.map((tool) => (
+          <div
+            key={tool.id}
+            className="hover:bg-[var(--aurora-surface-mute)] transition-colors duration-150"
+            style={{
+              padding: "16px 16px 18px",
+              borderRight: "1px solid var(--aurora-border)",
+              borderBottom: "1px solid var(--aurora-border)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
               <div
                 style={{
                   width: 28,
                   height: 28,
                   borderRadius: 7,
-                  background: "var(--aurora-bg)",
+                  background: "var(--aurora-surface-mute)",
                   border: "1px solid var(--aurora-border)",
                   display: "flex",
                   alignItems: "center",
@@ -180,22 +226,13 @@ export function ToolMatrix() {
               >
                 <BrandMark id={tool.id} size={16} colored />
               </div>
-              <span style={{ fontSize: 14, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.01em" }}>
+              <span style={{ fontSize: 14.5, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.015em" }}>
                 {tool.name}
               </span>
             </div>
-            <span style={{ fontSize: 13.5, color: "var(--aurora-fg2)" }}>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--aurora-fg3)", lineHeight: 1.5 }}>
               {isEn ? tool.enContent : tool.zhContent}
-            </span>
-            <span
-              style={{
-                fontSize: 12.5,
-                color: "var(--aurora-fg4)",
-                fontFamily: "var(--font-mono)",
-              }}
-            >
-              {tool.format}
-            </span>
+            </p>
           </div>
         ))}
       </div>

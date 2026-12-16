@@ -8,41 +8,82 @@ const CMD_UNIX = "curl -fsSL https://mem.ihasy.com/install.sh | sh";
 const CMD_WIN = "iwr https://mem.ihasy.com/install.ps1 -useb | iex";
 
 export function InstallBlock() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isEn = locale === "en-US";
   return (
-    <section id="install" style={{ padding: "56px 20px", maxWidth: 1120, margin: "0 auto" }}>
-      <div style={{ maxWidth: 680, marginBottom: 28 }}>
-        <h2
-          style={{
-            margin: 0,
-            fontSize: "clamp(24px, 3.2vw, 32px)",
-            fontWeight: 700,
-            color: "var(--aurora-fg1)",
-            letterSpacing: "-0.03em",
-            lineHeight: 1.18,
-          }}
-        >
-          {t.landing.install_title}
-        </h2>
-        <p style={{ margin: "10px 0 0", fontSize: 15, color: "var(--aurora-fg3)", lineHeight: 1.55 }}>
-          {t.landing.install_sub}
-        </p>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2" style={{ gap: 16 }}>
-        <CommandCard label={t.landing.install_macos} cmd={CMD_UNIX} />
-        <CommandCard label={t.landing.install_windows} cmd={CMD_WIN} />
-      </div>
-      <p
+    <section
+      id="install"
+      style={{
+        padding: "44px 24px 80px",
+        maxWidth: 1160,
+        margin: "0 auto",
+      }}
+    >
+      <div
         style={{
-          marginTop: 16,
-          fontSize: 13,
-          color: "var(--aurora-fg4)",
-          maxWidth: 720,
-          lineHeight: 1.6,
+          borderTop: "1px solid var(--aurora-border)",
+          paddingTop: 44,
         }}
       >
-        {t.landing.install_note}
-      </p>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "flex-end",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 16,
+            marginBottom: 24,
+          }}
+        >
+          <div style={{ maxWidth: 660 }}>
+            <div
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                letterSpacing: "0.08em",
+                textTransform: "uppercase",
+                color: "var(--aurora-accent)",
+                marginBottom: 10,
+              }}
+            >
+              {isEn ? "Self-Hosted & Headless CLI" : "无界面采集器 · 私有部署"}
+            </div>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: "clamp(22px, 2.8vw, 30px)",
+                fontWeight: 700,
+                color: "var(--aurora-fg1)",
+                letterSpacing: "-0.028em",
+                lineHeight: 1.18,
+              }}
+            >
+              {t.landing.install_title}
+            </h2>
+            <p style={{ margin: "10px 0 0", fontSize: 14.5, color: "var(--aurora-fg3)", lineHeight: 1.58 }}>
+              {t.landing.install_sub}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2" style={{ gap: 16 }}>
+          <CommandCard label={t.landing.install_macos} cmd={CMD_UNIX} />
+          <CommandCard label={t.landing.install_windows} cmd={CMD_WIN} />
+        </div>
+
+        <p
+          style={{
+            marginTop: 16,
+            marginBottom: 0,
+            fontSize: 13,
+            color: "var(--aurora-fg4)",
+            maxWidth: 760,
+            lineHeight: 1.62,
+          }}
+        >
+          {t.landing.install_note}
+        </p>
+      </div>
     </section>
   );
 }
@@ -61,10 +102,11 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
 
   return (
     <div
-      className="aurora-glass-panel"
       style={{
-        borderRadius: 16,
+        borderRadius: 12,
+        border: "1px solid var(--aurora-border)",
         overflow: "hidden",
+        background: "#111018",
       }}
     >
       <div
@@ -72,12 +114,12 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "10px 16px",
-          borderBottom: "1px solid var(--aurora-border)",
-          background: "var(--aurora-surface-mute)",
-          fontSize: 12.5,
+          padding: "9px 14px",
+          borderBottom: "1px solid rgba(255,255,255,0.08)",
+          background: "#171522",
+          fontSize: 12,
           fontWeight: 600,
-          color: "var(--aurora-fg2)",
+          color: "rgba(243,242,250,0.72)",
         }}
       >
         <span>{label}</span>
@@ -89,10 +131,10 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
             padding: "4px 10px",
             fontSize: 12,
             fontWeight: 500,
-            borderRadius: 7,
-            border: "1px solid var(--aurora-border-strong)",
-            background: copied ? "var(--aurora-success-soft)" : "var(--aurora-surface-solid)",
-            color: copied ? "var(--aurora-success)" : "var(--aurora-fg2)",
+            borderRadius: 6,
+            border: "1px solid rgba(255,255,255,0.14)",
+            background: copied ? "rgba(52,211,153,0.16)" : "rgba(255,255,255,0.06)",
+            color: copied ? "#6EE7B7" : "#F3F2FA",
             cursor: "pointer",
             fontFamily: "inherit",
             display: "inline-flex",
@@ -108,8 +150,8 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
       <pre
         style={{
           margin: 0,
-          background: "var(--aurora-code-bg, #13141B)",
-          color: "var(--aurora-code-fg, #E8EAF2)",
+          background: "#111018",
+          color: "#E8EAF2",
           padding: "16px 18px",
           fontFamily: "var(--font-mono)",
           fontSize: 13,

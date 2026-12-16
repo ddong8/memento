@@ -12,19 +12,20 @@ export function Footer() {
   return (
     <footer
       style={{
-        padding: "36px 20px 44px",
-        maxWidth: 1120,
-        margin: "32px auto 0",
         borderTop: "1px solid var(--aurora-border)",
+        background: "var(--aurora-surface-mute)",
       }}
     >
       <div
         style={{
+          maxWidth: 1160,
+          margin: "0 auto",
+          padding: "36px 24px 44px",
           display: "flex",
           flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 16,
+          gap: 18,
           fontSize: 13,
           color: "var(--aurora-fg4)",
         }}
@@ -33,7 +34,7 @@ export function Footer() {
           <MementoMark size={22} radius={6} />
           <span>© {new Date().getFullYear()} Memento · {t.landing.footer_tagline}</span>
         </div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 18 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 20 }}>
           <FooterLink href="#video">{t.landing.nav_video}</FooterLink>
           <FooterLink href={GITHUB_REPO}>{t.landing.footer_github}</FooterLink>
           <FooterLink href={GITHUB_RELEASES}>{t.landing.footer_download}</FooterLink>

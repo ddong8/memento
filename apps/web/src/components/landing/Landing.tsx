@@ -22,8 +22,8 @@ export function Landing() {
       <WorkbenchBlock />
       <ToolMatrix />
       <HowItWorks />
-      <BootstrapBlock />
       <DesktopBlock />
+      <BootstrapBlock />
       <InstallBlock />
       <Footer />
     </div>

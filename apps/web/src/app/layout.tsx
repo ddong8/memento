@@ -23,7 +23,7 @@ export const viewport: Viewport = {
 // rewrites to English on mount — the cost is one frame of Chinese title.
 export const metadata: Metadata = {
   title: "Memento — 给你的 AI 工具建个共享大脑与全能工作台",
-  description: "跨设备自动采集 Claude Code、Codex、Antigravity、Cursor、WorkBuddy 等 10+ AI 工具的对话与记忆；桌面端默认免 Docker 单机开箱即用，随时切换云端或私有化服务版，支持多机智能体协作与 iOS / Android 原生协同。",
+  description: "跨设备自动采集 Claude Code、Codex、Antigravity、Cursor、WorkBuddy、Gemini CLI 等 14+ AI 工具的对话与记忆；桌面端默认免 Docker 单机开箱即用，随时切换云端或私有化服务版，支持多机智能体协作与 iOS / Android 原生协同。",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

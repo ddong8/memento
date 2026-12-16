@@ -292,6 +292,14 @@ describe("workbench inspector portaled menu & non-overlapping cross-platform sha
     const inspectorSrc = readFileSync(join(__dirname, "../src/components/viewers/MediaInspectorPanel.tsx"), "utf8");
     expect(inspectorSrc).toContain("resolved.relayUrl || resolved.downloadUrl || activeMedia.url");
     expect(inspectorSrc).toContain("h-8 w-8 inline-flex items-center justify-center");
+    // No unused immersive fullscreen toggle and no oversized h-9/min-h-9 pager buttons in the right workbench header
+    expect(inspectorSrc).not.toContain("全屏沉浸预览");
+    expect(inspectorSrc).not.toContain("全屏放映");
+    expect(inspectorSrc).not.toContain("isExpandedFull");
+    expect(inspectorSrc).not.toContain("min-h-9");
+    expect(inspectorSrc).not.toContain("h-9 w-9");
+    expect(inspectorSrc).toContain("aurora-btn aurora-btn-sm aurora-btn-glass");
+    expect(inspectorCss).toContain(".inspectorbar-title-show");
   });
 
   it("returns non-overlapping conversation share capabilities across Windows, macOS, Mobile App, and Web Share browsers", async () => {

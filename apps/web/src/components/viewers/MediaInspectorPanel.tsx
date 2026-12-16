@@ -5,7 +5,6 @@ import React, { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { SiWechat } from "react-icons/si";
-import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
 import {
   canUseDesktopSystemShareMenu,
   getShareToWeChatLabel,
@@ -22,7 +21,7 @@ import {
   SIDEBAR_EXPANDED_WIDTH,
 } from "@/lib/ask/layout-budget";
 import { desktop } from "@/lib/desktop";
-import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
+import { showInAppToast } from "@/lib/native-notify";
 import { usePlugins } from "@/lib/plugins-context";
 import { useSidebar } from "@/lib/sidebar-context";
 import { MarkdownDocViewer } from "./MarkdownDocViewer";
@@ -88,7 +87,6 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
       : SIDEBAR_EXPANDED_WIDTH;
     return clampInspectorWidth(defaultInspectorWidth(vw), vw, initialSidebar);
   });
-  const [isExpandedFull, setIsExpandedFull] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [moreOpen, setMoreOpen] = useState<boolean>(false);
   const [moreMenuPos, setMoreMenuPos] = useState<InspectorMenuPosition | null>(null);
@@ -100,30 +98,6 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   const preferredWidthRef = useRef<number | null>(null);
   const startXRef = useRef<number>(0);
   const startWidthRef = useRef<number>(440);
-
-  const {
-    isLandscape,
-    toggleLandscape,
-    resetLandscape,
-    landscapeStyle,
-  } = useLandscapeFullscreen({
-    zIndex: 99999,
-    onToggle: (next) => {
-      if (next) setIsExpandedFull(true);
-      showInAppToast(next ? "已切换为横屏放映" : "已切换为竖屏模式", "16:9 沉浸满屏查看");
-    },
-  });
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (isExpandedFull) {
-      const orig = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
-      return () => {
-        document.body.style.overflow = orig;
-      };
-    }
-  }, [isExpandedFull]);
 
   const closeMoreMenu = () => {
     setMoreOpen(false);
@@ -174,11 +148,11 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [moreOpen, panelWidth, isExpandedFull]);
+  }, [moreOpen, panelWidth]);
 
   // Docked as the third column on wide screens: tell fixed overlays (the running-agents pill) how much
   // of the right edge it takes, so they float beside it instead of over its list
-  const docked = Boolean(inspector?.isOpen && inspector.activeMedia) && !isExpandedFull;
+  const docked = Boolean(inspector?.isOpen && inspector.activeMedia);
 
   // On 1024–1279px narrow desktop / split-screen, temporarily fold the left sidebar to its compact 68px rail
   // while the right workbench is docked so the center reading column stays spacious (~596px+ instead of 404px).
@@ -357,7 +331,6 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
             src={activeMedia.url}
             alt={displayTitle}
             variant="stage"
-            fullScreen={isExpandedFull}
           />
         );
       case "markdown":
@@ -420,36 +393,15 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
       <aside
         className={`bg-[var(--aurora-sidebar)] sm:backdrop-blur-xl border-l border-[var(--aurora-border)] ${
           isDragging ? "transition-none" : "transition-[width] duration-150"
-        } select-none overflow-hidden
-          ${
-            isExpandedFull
-              ? "fixed inset-0 z-[99999] w-screen h-[100dvh] max-w-none max-h-none pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] m-0 rounded-none border-0 bg-black flex flex-col"
-              : "max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:bottom-0 max-lg:z-50 max-lg:flex max-lg:flex-col max-lg:w-full max-lg:sm:w-[460px] max-lg:max-w-full max-lg:shadow-2xl max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] max-lg:pb-[calc(env(safe-area-inset-bottom,0px)+var(--memento-tabbar-inset,0px))] memento-fullscreen-panel lg:relative lg:flex lg:flex-col lg:h-full lg:shrink-0 lg:z-20 lg:w-[var(--panel-dock-width)]"
-          }
-          ${className}`}
-        style={{
-          ...(isExpandedFull
-            ? landscapeStyle ?? {
-                position: "fixed",
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                width: "100vw",
-                height: "100dvh",
-                zIndex: 99999,
-              }
-            : ({ "--panel-dock-width": `${panelWidth}px` } as CSSProperties)),
-        }}
+        } select-none overflow-hidden max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:bottom-0 max-lg:z-50 max-lg:flex max-lg:flex-col max-lg:w-full max-lg:sm:w-[460px] max-lg:max-w-full max-lg:shadow-2xl max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] max-lg:pb-[calc(env(safe-area-inset-bottom,0px)+var(--memento-tabbar-inset,0px))] memento-fullscreen-panel lg:relative lg:flex lg:flex-col lg:h-full lg:shrink-0 lg:z-20 lg:w-[var(--panel-dock-width)] ${className}`}
+        style={{ "--panel-dock-width": `${panelWidth}px` } as CSSProperties}
       >
         {/* Resize Handle on the left border (桌面大屏停靠模式下可见，悬停时浮现极光指示线) */}
-        {!isExpandedFull && (
-          <div
-            onMouseDown={handleMouseDown}
-            aria-label="拖拽调节独立窗宽度"
-            className="hidden lg:block absolute left-0 top-0 bottom-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-[var(--aurora-accent)]/60 active:bg-[var(--aurora-accent)] transition-colors z-30"
-          />
-        )}
+        <div
+          onMouseDown={handleMouseDown}
+          aria-label="拖拽调节独立窗宽度"
+          className="hidden lg:block absolute left-0 top-0 bottom-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-[var(--aurora-accent)]/60 active:bg-[var(--aurora-accent)] transition-colors z-30"
+        />
 
         {/* Header Bar — locked to h-11 sm:h-12 (48px) so its bottom border aligns 1:1 with Sidebar & AskTopBar */}
         {/* Solid opaque surface + relative z-20 prevents backdrop-blur stacking traps; data-window-controls clears Windows "— □ ×" */}
@@ -465,7 +417,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   e.preventDefault();
                 }
               }}
-              className={`flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden ${resolved.localPath ? "app-region-no-drag cursor-grab" : ""}`}
+              className={`inspectorbar-title-show items-center gap-1.5 min-w-0 flex-1 overflow-hidden ${resolved.localPath ? "app-region-no-drag cursor-grab" : ""}`}
             >
               <span className="flex items-center justify-center w-6 h-6 rounded-md bg-[var(--aurora-accent-soft)] border border-[var(--aurora-border)] text-[var(--aurora-accent)] shrink-0">
                 {getItemIcon(activeMedia.type)}
@@ -480,28 +432,31 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
               )}
             </div>
 
-            {/* Action Tools — 统一 32px (h-8) 控件高度，与主顶栏对齐；窄分栏时确保文件名始终可读 */}
-            <div className="flex items-center gap-1 shrink-0 app-region-no-drag">
+            {/* Action Tools — 统一严格 32px (h-8) 高度与 aurora-btn-glass 边框风格，与中间栏 AskTopBar 1:1 对齐 */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto app-region-no-drag">
               {mediaList.length > 1 && (
-                <div className="min-h-9 flex items-center gap-0.5 px-0.5 bg-[var(--aurora-chip)] rounded-lg border border-[var(--aurora-border)] shrink-0">
+                <div
+                  className="h-8 box-border inline-flex items-center gap-0.5 px-0.5 rounded-[9px] border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shrink-0"
+                  style={{ height: 32 }}
+                >
                   <button
                     type="button"
                     onClick={prevMedia}
                     aria-label="上一个媒体"
-                    className="h-9 w-9 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
+                    className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                   >
-                    <Icon name="chevron_left" size={16} />
+                    <Icon name="chevron_left" size={14} />
                   </button>
-                  <span className="px-0.5 text-[11px] font-medium text-[var(--aurora-fg2)] tabular-nums select-none">
+                  <span className="px-1 text-[11.5px] font-medium text-[var(--aurora-fg2)] tabular-nums select-none leading-none">
                     {currentIndex + 1}/{mediaList.length}
                   </span>
                   <button
                     type="button"
                     onClick={nextMedia}
                     aria-label="下一个媒体"
-                    className="h-9 w-9 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors cursor-pointer"
+                    className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                   >
-                    <Icon name="chevron_right" size={16} />
+                    <Icon name="chevron_right" size={14} />
                   </button>
                 </div>
               )}
@@ -510,9 +465,10 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={() => void handleShare()}
                 aria-label={wechatShareLabel}
-                className="inspectorbar-show-340 h-8 w-8 items-center justify-center rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
+                className="inspectorbar-show-340 aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 items-center justify-center text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
+                style={{ width: 32, height: 32, padding: 0 }}
               >
-                <SiWechat className="w-4 h-4" />
+                <SiWechat className="w-3.5 h-3.5" />
               </button>
 
               {/* 统一「更多操作与工作台插件」菜单（经 Portal 挂到 document.body，彻底杜绝被下方视图层叠穿透） */}
@@ -523,57 +479,22 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 aria-label="更多操作"
                 aria-haspopup="menu"
                 aria-expanded={moreOpen}
-                className={`h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
-                  moreOpen
-                    ? "text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)]"
-                    : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+                className={`aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  moreOpen ? "!text-[var(--aurora-accent)] !bg-[var(--aurora-accent-soft)]" : "!text-[var(--aurora-fg2)]"
                 }`}
+                style={{ width: 32, height: 32, padding: 0 }}
               >
-                <Icon name="more" size={16} />
-              </button>
-
-              {/* 手机/横屏满屏旋转 */}
-              <button
-                type="button"
-                onClick={toggleLandscape}
-                aria-label={isLandscape ? "还原竖屏" : "横屏全屏旋转"}
-                className={`sm:hidden h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
-                  isLandscape
-                    ? "text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] font-semibold"
-                    : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
-                }`}
-              >
-                <Icon name="rotate" size={14} className={`transition-transform duration-300 ${isLandscape ? "rotate-90 text-[var(--aurora-accent)]" : ""}`} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsExpandedFull((v) => {
-                    const next = !v;
-                    if (!next) resetLandscape();
-                    triggerHapticFeedback();
-                    showInAppToast(next ? "已进入全屏视窗" : "已还原视窗", "全屏沉浸预览");
-                    return next;
-                  });
-                }}
-                aria-label={isExpandedFull ? "还原视窗" : "全屏放映"}
-                className={`h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
-                  isExpandedFull
-                    ? "text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] font-semibold"
-                    : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
-                }`}
-              >
-                {isExpandedFull ? <Icon name="minimize" size={14} /> : <Icon name="maximize" size={14} />}
+                <Icon name="more" size={14} />
               </button>
 
               <button
                 type="button"
                 onClick={closeInspector}
                 aria-label="关闭工作台视窗"
-                className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0 cursor-pointer"
+                className="aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center !text-[var(--aurora-fg2)] hover:!text-red-500 hover:!bg-red-500/10 hover:!border-red-500/30 transition-colors shrink-0 cursor-pointer"
+                style={{ width: 32, height: 32, padding: 0 }}
               >
-                <Icon name="close" size={16} />
+                <Icon name="close" size={14} />
               </button>
             </div>
           </div>
@@ -714,26 +635,18 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
           )}
 
         {/* Scrollable Main Content */}
-        <div
-          className={`flex-1 overflow-y-auto ${
-            isExpandedFull
-              ? `p-0 space-y-0 flex flex-col min-h-0 ${darkStage ? "bg-black" : "bg-[var(--aurora-surface-solid)]"}`
-              : "px-3 sm:px-3.5 py-3 space-y-3"
-          }`}
-        >
+        <div className="flex-1 overflow-y-auto px-3 sm:px-3.5 py-3 space-y-3">
           {/* Main Media Player Viewport */}
           <div
-            className={`w-full ${
-              isExpandedFull
-                ? `flex-1 h-full min-h-0 rounded-none border-0 flex flex-col ${activeMedia.type === "image" ? "items-center " : ""}justify-center ${darkStage ? "bg-black" : "bg-[var(--aurora-surface-solid)]"}`
-                : `rounded-xl overflow-hidden border border-[var(--aurora-border)] ${activeMedia.type === "image" ? "flex items-center justify-center " : ""}${darkStage ? "bg-black/85 shadow-md" : "bg-[var(--aurora-surface-solid)]"}`
-            }`}
+            className={`w-full rounded-xl overflow-hidden border border-[var(--aurora-border)] ${
+              activeMedia.type === "image" ? "flex items-center justify-center " : ""
+            }${darkStage ? "bg-black/85 shadow-md" : "bg-[var(--aurora-surface-solid)]"}`}
           >
             {renderPlayer()}
           </div>
 
           {/* If there are multiple media items in this conversation (e.g. 2 videos or more), show Media Playlist */}
-          {!isExpandedFull && mediaList.length > 1 && (
+          {mediaList.length > 1 && (
             <div className="mt-4 pt-3 border-t border-[var(--aurora-border)]">
               <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--aurora-fg1)]">
@@ -801,7 +714,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
           )}
 
           {/* Detailed Info Card */}
-          {!isExpandedFull && resolved.localPath && (
+          {resolved.localPath && (
             <div className="p-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[11px] text-[var(--aurora-fg3)] space-y-1">
               <div className="font-medium text-[var(--aurora-fg2)] flex items-center justify-between">
                 <span>本地文件物理路径</span>

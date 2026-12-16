@@ -1630,8 +1630,13 @@ html[data-theme="dark"] .quota-badge-blue {
   container-name: inspectorbar;
 }
 
+.inspectorbar-title-show { display: none; }
 .inspectorbar-show-340 { display: none; }
 .inspectorbar-show-420 { display: none; }
+
+@container inspectorbar (min-width: 210px) {
+  .inspectorbar-title-show { display: flex; }
+}
 
 @container inspectorbar (min-width: 340px) {
   .inspectorbar-show-340 { display: inline-flex; }

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `79694246` · Updated: `2026-12-16`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ac65cfbc` · Updated: `2026-12-16`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 417 个接口 · 39 个前端页面 · 43 个数据模型 · 97 个服务模块 · 315 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `79694246` (2026-12-16): chore(mobile): 递增 iOS TestFlight 构建号至 33（v1.0.213）
+- 最近改动 (Latest): `68deb243` (2026-12-16): fix(web): 移除执行过程无用复制按钮并支持待发送图片点击放大预览
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-BIG-UNTRACKED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L722-L739 |
 | 9. Recent Architectural Evolutions | L741-L748 |
 | 10. Key Environment Variables & Configuration | L750-L762 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L764-L772 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L764-L771 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -712,9 +712,9 @@ flowchart TD
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (8 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (7 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (6 commits)
 - [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (5 commits)
 - [`apps/mobile/src/lib/webview-bridge.ts`](apps/mobile/src/lib/webview-bridge.ts) (5 commits)
@@ -740,12 +740,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `68deb243` (2026-12-16): fix(web): 移除执行过程无用复制按钮并支持待发送图片点击放大预览
 - `79694246` (2026-12-16): chore(mobile): 递增 iOS TestFlight 构建号至 33（v1.0.213）
 - `45ee1c5b` (2026-12-16): fix(mobile): 修复 iOS 底部导航悬空死区并与输入框重叠 2px（build 32）
 - `7d589711` (2026-12-15): refactor(ui): 统一全站矢量图标与自定义下拉框并清理冗余原生提示（v1.0.213）
 - `1cb024c8` (2026-12-15): fix(web): 彻底修复 iOS 手机端认知记忆三页布局溢出、顶栏占屏过半与个人画像无法上滑
 - `12bcaada` (2026-12-15): feat(ui): 全站 Web、桌面端与移动端 UI 视觉质感与响应式深度重构（v1.0.212）
-- `ab064c6c` (2026-12-15): fix(web): 禁止问答页单按 Esc 误停运行中任务并补齐上层弹窗与输入法拦截
 
 ## 10. Key Environment Variables & Configuration
 
@@ -769,7 +769,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `7d589711` refactor(ui): 统一全站矢量图标与自定义下拉框并清理冗余原生提示（v1.0.213） → `R-WS-BIG-UNTRACKED`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-STUDIO-PUBLISH-PULL`, `R-THREE-COL-SPACING`, `R-ASK-ESC-NO-STOP`
-- `1cb024c8` fix(web): 彻底修复 iOS 手机端认知记忆三页布局溢出、顶栏占屏过半与个人画像无法上滑 → `R-PERSONA-ONBOARD`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

@@ -99,15 +99,16 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
             type="button"
             onClick={onClose}
             aria-label={isZh ? "关闭引用来源" : "Close sources"}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] transition-colors"
+            className="aurora-btn aurora-btn-sm aurora-btn-glass !p-0 inline-flex h-8 w-8 items-center justify-center transition-colors"
             style={{
-              background: "transparent",
-              border: "none",
-              color: "var(--aurora-fg3)",
+              width: 32,
+              height: 32,
+              padding: 0,
+              color: "var(--aurora-fg2)",
               cursor: "pointer",
             }}
           >
-            <Icon name="close" size={16} />
+            <Icon name="close" size={14} />
           </button>
         </div>
 

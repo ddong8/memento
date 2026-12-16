@@ -349,6 +349,7 @@ export const SESSION_UNAVAILABLE = "没能取到原会话";
 
 /** Errors that mean the session to resume isn't on this device (or the CLI didn't take the resume flags). */
 export function isSessionNotFound(text: string): boolean {
+  if (/\btimed out(?:\s+after\s+\d+\s*ms)?\b|\bETIMEDOUT\b|\bTLS handshake timeout\b/i.test(text)) return false;
   return (
     [
       "no rollout found",

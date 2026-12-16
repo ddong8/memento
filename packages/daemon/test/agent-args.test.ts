@@ -106,6 +106,9 @@ describe("agent launch arguments", () => {
     expect(isSessionNotFound("Error resuming conversation: conv-123")).toBe(true);
     expect(isSessionNotFound("thread not found")).toBe(true);
     expect(isSessionNotFound("session not found")).toBe(true);
+    expect(isSessionNotFound('Error: Antigravity ACP startup error on session/resume (abc): Antigravity ACP "session/resume" timed out after 100ms')).toBe(false);
+    expect(isSessionNotFound("ETIMEDOUT while opening ACP session")).toBe(false);
+    expect(isSessionNotFound("TLS handshake timeout while opening ACP session")).toBe(false);
     expect(isSessionNotFound("Normal response without errors")).toBe(false);
   });
 

@@ -1742,7 +1742,7 @@ export class TaskRunner {
           if (agyAcp) {
             agyAcp = { ...agyAcp, appDataDir: selectAntigravityAppDataDir(undefined) };
           }
-          if (officialAgy && sessionId && !prompt.includes("【前文对话历史") && !prompt.includes("【前序会话核心记忆快照")) {
+          if ((officialAgy || agyAcp) && sessionId && !prompt.includes("【前文对话历史") && !prompt.includes("【前序会话核心记忆快照")) {
             const ctx = antigravityDesktopTranscriptContext(sessionId);
             if (ctx) prompt = `${ctx}\n【当前用户指令】\n${prompt}`;
           }

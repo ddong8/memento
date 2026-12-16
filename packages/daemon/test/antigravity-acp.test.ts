@@ -1,7 +1,7 @@
 // End-to-end tests for Memento's Antigravity ACP runner (`agy_acp.mjs` driving `agy acp --stdio`):
 // token-by-token streaming, background task wakeup without head-of-line blocking, mid-turn steering,
 // interactive ask_question dialog bridging, nested subagent transcript streaming, model fallback & cancel.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -34,7 +34,7 @@ import {
 import { sqliteRows, sqliteRun } from "../src/sqlite.js";
 
 const dir = mkdtempSync(join(tmpdir(), "agy-acp-test-"));
-const fakeAgy = join(dir, "agy");
+const fakeAgy = join(dir, process.platform === "win32" ? "agy.cmd" : "agy");
 const fakeHome = join(dir, "home");
 const CID = "a1b2c3d4-1111-4222-8333-444455556666";
 const SUB_CID = "b2c3d4e5-2222-4333-8444-555566667777";
@@ -47,6 +47,7 @@ vi.mock("../src/antigravity.js", async (importOriginal) => {
     discoverAntigravityEnv: async () => null,
     officialAgyCli: async () => fakeAgy,
     ensureOfficialAgyCli: async () => fakeAgy,
+    officialAgySupportsAcp: async () => true,
   };
 });
 
@@ -140,6 +141,14 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
     return;
   }
   if (msg.method === "session/new" || msg.method === "session/resume") {
+    if (msg.method === "session/resume" && msg.params?.sessionId === "deadbeef-1111-4222-8333-444455556666") {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32001, message: 'Antigravity ACP "session/resume" timed out after 100ms' } });
+      return;
+    }
+    if (msg.method === "session/resume" && msg.params?.sessionId === "deadbeef-2222-4333-8444-555566667777") {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "session not found" } });
+      return;
+    }
     const activeSid = msg.method === "session/resume" && msg.params?.sessionId ? msg.params.sessionId : CID;
     if (msg.method === "session/new" && appDataDir === "antigravity") {
       try {
@@ -210,6 +219,12 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "你好，" } });
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "流式世界！" } });
       send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 1200, cachedReadTokens: 800, outputTokens: 25 } } });
+      return;
+    }
+
+    if (text.includes("当前问题")) {
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "已带上前序上下文继续。" } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 6 } } });
       return;
     }
 
@@ -628,8 +643,11 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
 });
 `,
   );
-  writeFileSync(fakeAgy, `#!/bin/sh\nexec '${process.execPath}' '${js}' "$@"\n`);
-  chmodSync(fakeAgy, 0o755);
+  writeFileSync(
+    fakeAgy,
+    process.platform === "win32" ? `@echo off\r\n"${process.execPath}" "${js}" %*\r\n` : `#!/bin/sh\nexec '${process.execPath}' '${js}' "$@"\n`,
+  );
+  if (process.platform !== "win32") chmodSync(fakeAgy, 0o755);
 });
 
 afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -641,8 +659,10 @@ async function runAcpTask(
   customHome?: string,
 ) {
   const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
   const prevAcpRunner = process.env.MEMENTO_AGY_ACP_RUNNER;
   process.env.HOME = customHome ?? fakeHome;
+  process.env.USERPROFILE = customHome ?? fakeHome;
   delete process.env.MEMENTO_AGY_ACP_RUNNER;
   const received: Record<string, unknown>[] = [];
   const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
@@ -672,6 +692,8 @@ async function runAcpTask(
     client.dispose();
     await new Promise((r) => wss.close(r));
     process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
     if (prevAcpRunner === undefined) delete process.env.MEMENTO_AGY_ACP_RUNNER;
     else process.env.MEMENTO_AGY_ACP_RUNNER = prevAcpRunner;
   }
@@ -748,6 +770,66 @@ it.skipIf(process.platform === "win32")(
     expect(events).toContainEqual(expect.objectContaining({ kind: "thinking", text: "先检查文件。" }));
     expect(events).toContainEqual(expect.objectContaining({ kind: "tool", id: "call_read_1", name: "read_file", detail: "/srv/app/index.ts", status: "done", output: "console.log(1);" }));
     expect(events).toContainEqual(expect.objectContaining({ kind: "usage", input_tokens: 1200, cache_read_tokens: 800, output_tokens: 25, turns: 1 }));
+  },
+  30_000,
+);
+
+it(
+  "does not turn an ACP session/resume timeout into session-not-found recovery and keeps the bound session id",
+  async () => {
+    const resumeSid = "deadbeef-1111-4222-8333-444455556666";
+    const callLog = join(dir, "acp_calls.jsonl");
+    const before = existsSync(callLog) ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).length : 0;
+    const { done } = await runAcpTask(
+      "acp-resume-timeout",
+      { prompt: "超时恢复测试", session_id: resumeSid },
+      undefined,
+      undefined,
+    );
+    const calls = readFileSync(callLog, "utf8")
+      .trim()
+      .split("\n")
+      .slice(before)
+      .map((line) => JSON.parse(line) as { method?: string });
+    expect(done).toMatchObject({ status: "failed", session_id: resumeSid });
+    expect(String(done.stderr)).not.toMatch(/session not found|failed to resume|cannot resume|unable to resume/i);
+    expect(calls.map((call) => call.method)).not.toContain("session/new");
+  },
+  20_000,
+);
+
+it(
+  "recovers a genuinely missing ACP session with session/new and injects the Desktop transcript context",
+  async () => {
+    const resumeSid = "deadbeef-2222-4333-8444-555566667777";
+    const desktopRoot = join(fakeHome, ".gemini", "antigravity");
+    mkdirSync(join(desktopRoot, "conversations"), { recursive: true });
+    writeFileSync(join(desktopRoot, "conversations", `${resumeSid}.db`), "sqlite");
+    const transcript = join(desktopRoot, "brain", resumeSid, ".system_generated", "logs", "transcript.jsonl");
+    mkdirSync(join(desktopRoot, "brain", resumeSid, ".system_generated", "logs"), { recursive: true });
+    writeFileSync(
+      transcript,
+      `${JSON.stringify({ source: "USER_EXPLICIT", type: "USER_INPUT", content: "前序问题" })}\n${JSON.stringify({ source: "MODEL", type: "PLANNER_RESPONSE", content: "前序回答" })}\n`,
+    );
+    const callLog = join(dir, "acp_calls.jsonl");
+    const before = existsSync(callLog) ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).length : 0;
+    const { done } = await runAcpTask(
+      "acp-resume-missing",
+      { prompt: "当前问题", session_id: resumeSid },
+      undefined,
+      undefined,
+    );
+    const calls = readFileSync(callLog, "utf8")
+      .trim()
+      .split("\n")
+      .slice(before)
+      .map((line) => JSON.parse(line) as { method?: string; params?: { prompt?: Array<{ text?: string }> } });
+    expect(done, `${String(done.stderr)}\n${JSON.stringify(calls)}`).toMatchObject({ status: "succeeded", session_id: CID });
+    expect(String(done.stderr)).toContain("session not found");
+    expect(calls.map((call) => call.method)).toEqual(expect.arrayContaining(["session/resume", "session/new"]));
+    const prompt = calls.find((call) => call.method === "session/prompt")?.params?.prompt?.[0]?.text ?? "";
+    expect(prompt).toContain("前序问题");
+    expect(prompt).toContain("当前问题");
   },
   30_000,
 );

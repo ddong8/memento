@@ -221,7 +221,7 @@ export function PromoVideoBlock() {
               {formatPromoTime(currentTime)} / {formatPromoTime(duration)}
             </span>
             <a
-              href={PROMO_VIDEO_CDN_URL}
+              href={PROMO_VIDEO_PATH}
               target="_blank"
               rel="noreferrer"
               style={{
@@ -285,8 +285,8 @@ export function PromoVideoBlock() {
               background: "#0B0B14",
             }}
           >
-            <source src={PROMO_VIDEO_CDN_URL} type="video/mp4" />
             <source src={PROMO_VIDEO_PATH} type="video/mp4" />
+            <source src={PROMO_VIDEO_CDN_URL} type="video/mp4" />
             <source src={PROMO_VIDEO_FALLBACK} type="video/mp4" />
           </video>
 

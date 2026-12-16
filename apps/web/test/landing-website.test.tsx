@@ -26,8 +26,8 @@ describe("official landing website & promo video showcase", () => {
     expect(PROMO_VIDEO_PATH).toBe("/api/media/public/memento-promo-1080p.mp4");
     expect(PROMO_VIDEO_FALLBACK).toBe("https://mem.ihasy.com/api/media/public/memento-promo-1080p.mp4");
     const blockSrc = fs.readFileSync(path.join(LANDING_DIR, "PromoVideoBlock.tsx"), "utf8");
-    expect(blockSrc.indexOf("src={PROMO_VIDEO_CDN_URL}")).toBeGreaterThan(-1);
-    expect(blockSrc.indexOf("src={PROMO_VIDEO_CDN_URL}")).toBeLessThan(blockSrc.indexOf("src={PROMO_VIDEO_PATH}"));
+    expect(blockSrc.indexOf("src={PROMO_VIDEO_PATH}")).toBeGreaterThan(-1);
+    expect(blockSrc.indexOf("src={PROMO_VIDEO_PATH}")).toBeLessThan(blockSrc.indexOf("src={PROMO_VIDEO_CDN_URL}"));
     expect(PROMO_CHAPTERS).toHaveLength(10);
 
     // Chapter timestamps must be strictly increasing from 0

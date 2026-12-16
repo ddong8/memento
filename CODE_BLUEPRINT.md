@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `609a36d7` · Updated: `2026-12-16`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ce322aad` · Updated: `2026-12-16`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 420 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 322 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `536efb75` (2026-12-16): feat(web,server): 官网全面升级并上线 3 分钟宣传视频与分章节播放
+- 最近改动 (Latest): `9e41067a` (2026-12-16): feat(web): 将官网宣传视频主通道切换至 Cloudflare CDN
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-OBSERVABILITY`, `R-GZIP-UPLOAD`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-INLINE-PLAY`, `R-LATEX-MATH`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L723-L740 |
 | 9. Recent Architectural Evolutions | L742-L749 |
 | 10. Key Environment Variables & Configuration | L751-L763 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L765-L775 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L765-L774 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -741,12 +741,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `9e41067a` (2026-12-16): feat(web): 将官网宣传视频主通道切换至 Cloudflare CDN
 - `536efb75` (2026-12-16): feat(web,server): 官网全面升级并上线 3 分钟宣传视频与分章节播放
 - `51936dab` (2026-12-16): fix(web): 修复缩略图经 P2P 放大被误包为本机协议导致 404 及顶栏窗口按钮遮挡
 - `a8d5a472` (2026-12-16): fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽
 - `e7e5e0bd` (2026-12-16): fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移
 - `b01a5836` (2026-12-15): fix(server): 知识图谱压缩旧观察保留原始日期与同源文档并在无有效结果时不删旧数据 (#32)
-- `9781dc77` (2026-12-15): fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,7 +772,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 - `536efb75` feat(web,server): 官网全面升级并上线 3 分钟宣传视频与分章节播放 → `R-OBSERVABILITY`, `R-GZIP-UPLOAD`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-INLINE-PLAY`
 - `51936dab` fix(web): 修复缩略图经 P2P 放大被误包为本机协议导致 404 及顶栏窗口按钮遮挡 → `R-LATEX-MATH`
 - `a8d5a472` fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽 → `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`, `S-RUN-STATE`
-- `e7e5e0bd` fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移 → `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`, `R-NEWCHAT-WORKS`, `R-REPLY-RULES-LAST`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-STANDALONE-DISCOVERY-SYNC`, `R-ASK-ESC-NO-STOP`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

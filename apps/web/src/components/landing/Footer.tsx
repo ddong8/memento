@@ -3,6 +3,10 @@
 import { useI18n } from "@/lib/i18n";
 import { MementoMark } from "@/components/aurora/MementoMark";
 
+const GITHUB_REPO = "https://github.com/ddong8/memento";
+const GITHUB_DOCS = "https://github.com/ddong8/memento#readme";
+const GITHUB_RELEASES = "https://github.com/ddong8/memento/releases/latest";
+
 export function Footer() {
   const { t } = useI18n();
   return (
@@ -30,16 +34,13 @@ export function Footer() {
           <span>© {new Date().getFullYear()} Memento · {t.landing.footer_tagline}</span>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 18 }}>
-          <FooterLink href="https://github.com/ddong8/memento">
-            {t.landing.footer_github}
-          </FooterLink>
-          <FooterLink href="https://github.com/ddong8/memento/releases/latest">
-            {t.landing.footer_download}
-          </FooterLink>
+          <FooterLink href="#video">{t.landing.nav_video}</FooterLink>
+          <FooterLink href={GITHUB_REPO}>{t.landing.footer_github}</FooterLink>
+          <FooterLink href={GITHUB_RELEASES}>{t.landing.footer_download}</FooterLink>
           <FooterLink href="/install">{t.landing.footer_install}</FooterLink>
-          <FooterLink href="/docs">{t.landing.footer_api}</FooterLink>
-          <FooterLink href="/privacy">隐私政策</FooterLink>
-          <FooterLink href="/support">技术支持</FooterLink>
+          <FooterLink href={GITHUB_DOCS}>{t.landing.footer_docs}</FooterLink>
+          <FooterLink href="/privacy">{t.landing.footer_privacy}</FooterLink>
+          <FooterLink href="/support">{t.landing.footer_support}</FooterLink>
         </div>
       </div>
     </footer>

@@ -64,8 +64,9 @@ export function LandingNav() {
         {/* Anchor links — desktop only */}
         <div
           className="hidden md:flex"
-          style={{ alignItems: "center", gap: 24, marginLeft: 24, flex: 1 }}
+          style={{ alignItems: "center", gap: 22, marginLeft: 24, flex: 1 }}
         >
+          <NavLink href="#video">{t.landing.nav_video}</NavLink>
           <NavLink href="#features">{t.landing.nav_features}</NavLink>
           <NavLink href="#workbench">{t.landing.nav_workbench}</NavLink>
           <NavLink href="#tools">{t.landing.nav_tools}</NavLink>

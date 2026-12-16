@@ -4,14 +4,14 @@
 
 **A shared brain and multimodal workbench for your AI coding tools**
 
-Auto-collect AI coding conversations and memory across devices and tools, aggregate on your own backend, and view / search / recall through a unified Web UI + MCP — featuring built-in universal doc & media inspector (Office/PPT 16:9 presentation, high-perf CSV slicing, and GPU accelerated playback).
+Auto-collect and orchestrate 14+ AI tools — Claude Code, Antigravity, Codex, WorkBuddy, Gemini CLI, OpenCode, Kiro, Copilot CLI, Cursor, and Obsidian — across devices. Ships standalone by default with zero Docker required, lets phones pair via QR code, and scales seamlessly to cloud or self-hosted servers via Web, Desktop, Mobile, and MCP.
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Node.js ≥22](https://img.shields.io/badge/node.js-≥22-green.svg)](#-tech-stack)
 [![TypeScript](https://img.shields.io/badge/typescript-5-blue.svg)](#-tech-stack)
 [![Next.js 16](https://img.shields.io/badge/next.js-16-black.svg)](#-tech-stack)
 
-[Quick Start](#-quick-start) · [Architecture](#️-architecture) · [Supported Tools](#-supported-ai-tools) · [Self-host](#-quick-start) · [MCP](#-mcp-memory-service)
+[Website & 3-min Demo Video](https://mem.ihasy.com/#video) · [Quick Start](#-quick-start) · [Architecture](#️-architecture) · [Supported Tools](#-supported-ai-tools) · [Self-host](#-quick-start) · [MCP](#-mcp-memory-service)
 
 🌐 **Languages**: [中文](README.md) · [English](README.en.md)
 
@@ -21,10 +21,10 @@ Auto-collect AI coding conversations and memory across devices and tools, aggreg
 
 ## ✨ What it does
 
-- 🧠 **Cross-device conversation sync** — Conversations from Claude Code / Codex / Cursor / Antigravity / WorkBuddy / Windsurf / Cline and your Obsidian notes on Mac / Linux / Windows, synced incrementally to your own server
-- 🖥️ **Multimodal doc & media workbench** — In-app immersive viewing for Office (PPT / Word / Excel), PDF, code artifacts, and media; mobile 100vw × 100dvh fullscreen & 90° landscape presentation for 16:9 slides; windowed slicing pagination for large CSV / TSV datasets with instant millisecond response; one-click publishing to WeChat Official Account drafts with automatic 2.35:1 hero illustration sync; GPU 3D composite acceleration and explicit decoder context unbinding
-- 🤖 **All-day AI Butler & interactive assistant** — Fullscreen responsive conversation flow, full-screen thinking mode with lightning indicator, multi-agent collaboration; flexible model switching in personal settings supporting latest Claude Code models, OpenAI, DeepSeek, and intelligent quota/health detection
-- 🛰️ **Hand work to any device** — From the web or your phone, give a Claude Code / Codex / Antigravity / WorkBuddy task to any online device; it arrives at once over the device's WebSocket connection, progress and results stream back, and you can stop it any time. An offline device is reported on the spot instead of silently queueing (shell commands need `MEMENTO_REMOTE_EXEC=1` on the server)
+- 🧠 **Sync & orchestrate 14+ AI tools** — Conversations and notes across Claude Code / Antigravity / Codex / WorkBuddy / Gemini CLI / OpenCode / Kiro / Copilot CLI / Cursor / Windsurf / Cline and Obsidian; cross-device lossless resume & two-way rename for Claude Code, Codex, and WorkBuddy
+- 🖥️ **Multimodal engineering workbench** — Session-scoped Git Worktrees, side-by-side Git Diff review, linked code-checkpoint Rewind, one-click PR/CI fixes, LaTeX math rendering, Office / PDF / 100-row sliced big tables, chunked 500MB universal file uploads, GPU hardware-accelerated media & LAN WebRTC P2P transfer, redesigned public share pages, direct WeChat file sharing, and one-click WeChat Official Account draft publishing
+- 🤖 **All-day AI Butler & interactive assistant** — Fullscreen responsive conversation flow, full-screen thinking mode, live mid-run Steer, in-thread agent/model switching, cross-device remote folder browsing & creation, online LLM / Embedding / Rerank settings with live connectivity tests, and real-time quota probing
+- 🛰️ **Zero-Docker standalone & cross-device dispatch** — Desktop installer embeds PostgreSQL 16 + pgvector + Web UI + MCP out of the box with mobile QR direct connect over LAN or blind HTTPS tunnel; in server mode, dispatch tasks over WebSocket to any online device with live streaming and instant stop (shell commands require `MEMENTO_REMOTE_EXEC=1`)
 - 🛎️ **Proactive butler** — A check every minute: multi-step background missions are planned step by step by the AI and run on online devices, with risky commands waiting for your approval; a device that has been down 5 minutes gets one alert per outage; a morning and an evening brief each day; quiet hours keep missions moving but push nothing
 - 👤 **Persona & 3D digital twin** — Personalized persona onboarding with gender, cartoon avatar, and responsive 3D twin; deep customization for behavioral rules, coding preferences, and long-term memory that evolves across sessions
 - ⚡ **Skills evolution & proactive pitfall prevention** — Nightly reviews turn multi-step procedures into reusable skills shipped to `~/.claude/skills`, `~/.agents/skills` and more; failures whose cause was found are recorded as pitfalls, and `memory_check_rule` intercepts potential issues before execution
@@ -162,7 +162,11 @@ sequenceDiagram
 | **Claude Code** | conversations (incl. subagents) `~/.claude/projects`, plans `~/.claude/plans` | JSONL / Markdown |
 | **Codex** | sessions `~/.codex/sessions` | JSONL / JSON |
 | **Antigravity** | conversations `~/.gemini/antigravity/brain/<session>/…/transcript.jsonl` (the copy without base64 images) | JSONL |
-| **WorkBuddy / CodeBuddy** | sessions `~/.workbuddy/projects`, `~/.codebuddy/projects` (no subagents) | JSONL |
+| **WorkBuddy / CodeBuddy** | sessions `~/.workbuddy/projects`, `~/.codebuddy/projects`, local ACP gateway & cross-device resume | ACP / JSONL |
+| **Gemini CLI** | built-in ACP orchestration, persona synced to `~/.gemini/GEMINI.md` | ACP / Markdown |
+| **OpenCode** | built-in ACP orchestration for multi-model coding sessions | ACP / JSON-RPC |
+| **Kiro** | built-in ACP orchestration for spec-driven workflows | ACP / JSON-RPC |
+| **GitHub Copilot CLI** | built-in ACP orchestration for remote CLI agent dispatch | ACP / JSON-RPC |
 | **Cursor** | sessions `~/.cursor/projects` | JSONL / JSON |
 | **Windsurf** | Cascade records `~/.codeium/windsurf/cascade` | JSON / Markdown |
 | **Cline / Roo Code** | `tasks` in VS Code `globalStorage` | JSON / Markdown |
@@ -237,7 +241,7 @@ Optional commands:
 
 | Port | Service |
 |---|---|
-| **8001** | API (Swagger: `/docs`) |
+| **8001** | TypeScript API (`/health`) |
 | **3001** | Web UI |
 | 8002 / 18002 | Embedding: host port 8002 in `--native` mode; Docker mode publishes it on host port 18002 (change with `MEMENTO_EMBEDDING_HOST_PORT`), containers reach it at `embedding:8002` |
 | 5433 | PostgreSQL |

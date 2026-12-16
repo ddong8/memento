@@ -510,3 +510,114 @@ async function handleServeFile(c: Context<AppEnv>, headOnly: boolean): Promise<R
 
 mediaRoutes.get("/file/*", (c) => handleServeFile(c, false));
 mediaRoutes.on("HEAD", "/file/*", (c) => handleServeFile(c, true));
+
+const PUBLIC_MEDIA_ASSETS: Record<string, { key: string; contentType: string; filename: string }> = {
+  "memento-promo-1080p.mp4": {
+    key: "videos/public/memento-promo-1080p.mp4",
+    contentType: "video/mp4",
+    filename: "Memento_Promo_1080p.mp4",
+  },
+};
+
+async function handleServePublicMedia(c: Context<AppEnv>, headOnly: boolean) {
+  const { settings } = c.var.deps;
+  const name = c.req.param("name") ?? "";
+  const asset = Object.prototype.hasOwnProperty.call(PUBLIC_MEDIA_ASSETS, name) ? PUBLIC_MEDIA_ASSETS[name] : null;
+  if (!asset) throw new HttpError(404, "Public media not found");
+
+  const [totalSize, contentType] = await headVideoObject(settings, asset.key);
+  if (!totalSize || totalSize <= 0) throw new HttpError(404, "Public media not found");
+
+  const rangeHeader = c.req.header("range");
+  let resolvedType = (contentType || asset.contentType).split(";", 1)[0]!.trim().toLowerCase();
+  if (!SAFE_VIDEO_TYPES.has(resolvedType)) resolvedType = asset.contentType;
+
+  const baseHeaders: Record<string, string> = {
+    "accept-ranges": "bytes",
+    "access-control-allow-origin": "*",
+    "cache-control": "public, max-age=86400",
+    "content-disposition": `inline; filename="${asset.filename}"`,
+    "content-type": resolvedType,
+    "x-content-type-options": "nosniff",
+  };
+
+  const parsed = parseByteRange(rangeHeader, totalSize);
+  if (rangeHeader && parsed === null) {
+    return new Response(null, {
+      status: 416,
+      headers: { ...baseHeaders, "content-range": `bytes */${totalSize}` },
+    });
+  }
+
+  if (headOnly) {
+    if (parsed !== null) {
+      const [start, end] = parsed;
+      return new Response(null, {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          "content-range": `bytes ${start}-${end}/${totalSize}`,
+          "content-length": String(end - start + 1),
+        },
+      });
+    }
+    return new Response(null, {
+      status: 200,
+      headers: { ...baseHeaders, "content-length": String(totalSize) },
+    });
+  }
+
+  const streamRange = (start: number, end: number) => {
+    let pos = start;
+    let cancelled = false;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (cancelled || pos > end) {
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+          return;
+        }
+        try {
+          const chunkEnd = Math.min(end, pos + VIDEO_CHUNK_SIZE - 1);
+          const chunk = await readVideoRange(settings, asset.key, pos, chunkEnd);
+          if (cancelled) return;
+          if (!chunk || !chunk.length) {
+            controller.close();
+            return;
+          }
+          pos += chunk.length;
+          controller.enqueue(new Uint8Array(chunk));
+          if (pos > end) controller.close();
+        } catch (err) {
+          if (!cancelled) controller.error(err);
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+  };
+
+  if (parsed !== null) {
+    const [start, end] = parsed;
+    return new Response(streamRange(start, end), {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        "content-range": `bytes ${start}-${end}/${totalSize}`,
+        "content-length": String(end - start + 1),
+      },
+    });
+  }
+
+  return new Response(streamRange(0, totalSize - 1), {
+    status: 200,
+    headers: { ...baseHeaders, "content-length": String(totalSize) },
+  });
+}
+
+mediaRoutes.get("/public/:name", (c) => handleServePublicMedia(c, false));
+mediaRoutes.on("HEAD", "/public/:name", (c) => handleServePublicMedia(c, true));

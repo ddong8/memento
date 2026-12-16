@@ -4,68 +4,111 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, type PublicStats } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import { useI18n } from "@/lib/i18n";
+import { useI18n, type Locale } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
 
 type StageScenario = "recall" | "dispatch" | "evolve";
 
-const SCENARIOS: Record<
-  StageScenario,
-  {
-    label: string;
-    device: string;
-    agent: "claude_code" | "antigravity" | "codex";
-    agentName: string;
-    prompt: string;
-    trace: string[];
-    answer: string;
-    meta: string;
-  }
-> = {
-  recall: {
-    label: "跨工具记忆召回",
-    device: "Mac Studio",
-    agent: "claude_code",
-    agentName: "Claude Code",
-    prompt: "汇总上周在 Cursor 和 Antigravity 里定下来的数据库连接池与索引方案",
-    trace: [
-      "memory_context(\"memento\") -> 命中 6 条历史对话、2 份架构计划",
-      "memory_check_rule -> 自动载入 4 条性能铁律与历史避坑记录",
-    ],
-    answer: "已对齐三端记录：连接池上限固定为 20，日历查询走 conversation_messages 真实消息部分索引（耗时从 806ms 降至 1.2ms），核心画像响应走 Redis 缓存。",
-    meta: "BGE-M3 + 全文混合检索 · 47ms",
+interface ScenarioItem {
+  label: string;
+  device: string;
+  agent: "claude_code" | "antigravity" | "codex";
+  agentName: string;
+  prompt: string;
+  trace: string[];
+  answer: string;
+  meta: string;
+}
+
+const SCENARIOS_BY_LOCALE: Record<Locale, Record<StageScenario, ScenarioItem>> = {
+  "zh-CN": {
+    recall: {
+      label: "跨工具记忆召回",
+      device: "Mac Studio",
+      agent: "claude_code",
+      agentName: "Claude Code",
+      prompt: "汇总上周在 Cursor 和 Antigravity 里定下来的数据库连接池与索引方案",
+      trace: [
+        "memory_context(\"memento\") -> 命中 6 条历史对话、2 份活体蓝图与架构计划",
+        "memory_check_rule + rerank -> 载入 4 条性能铁律与历史避坑记录",
+      ],
+      answer: "已对齐三端记录：连接池上限固定为 20，日历查询走 conversation_messages 真实消息部分索引（耗时从 806ms 降至 1.2ms），核心画像响应走 Redis 缓存。",
+      meta: "BGE-M3 + 全文 + 在线重排 · 47ms",
+    },
+    dispatch: {
+      label: "跨机 Worktree 派活",
+      device: "Windows 工作站",
+      agent: "codex",
+      agentName: "Codex",
+      prompt: "在 Windows 工作站新建独立 Worktree 分支跑完单机模式测试并回传 Diff",
+      trace: [
+        "device_dispatch(\"DESKTOP-WIN\", worktree=\"feat/standalone-check\") -> WebSocket 直连已建立",
+        "run_tests -> 48 / 48 用例通过，单机 pgvector 初始化与扫码配对校验正常",
+      ],
+      answer: "Windows 端独立 Worktree 构建与单机数据库测试全部通过，分栏 Git Diff 与日志已同步至工作台，可直接在手机端或桌面端审阅合并。",
+      meta: "Worktree 隔离 · 端到端实时流式回传",
+    },
+    evolve: {
+      label: "夜间自进化沉淀",
+      device: "全设备同步",
+      agent: "antigravity",
+      agentName: "Antigravity",
+      prompt: "回顾今日排障过程，把重复踩坑固化为可复用技能和规则",
+      trace: [
+        "dreaming_consolidate -> 提炼 3 条新观察并压缩 18 条陈旧碎片",
+        "skill_sync -> 生成发布验收 Skill 并同步写入 ~/.claude/skills 与 ~/.agents/skills",
+      ],
+      answer: "已完成夜间认知固化：新增 1 份可执行发布技能，更新 2 条常驻沟通与工程规则，并已通过增量同步下发至全部在线终端。",
+      meta: "23:30 昼夜节律自动归档",
+    },
   },
-  dispatch: {
-    label: "跨设备远程调度",
-    device: "Windows 工作站",
-    agent: "codex",
-    agentName: "Codex",
-    prompt: "拉取最新分支、在 Windows 工作站跑完单机模式测试并回传日志",
-    trace: [
-      "device_dispatch(\"DESKTOP-WIN\") -> WebSocket 直连通道已建立",
-      "run_tests -> 33 / 33 用例通过，单机 pgvector 扩展校验正常",
-    ],
-    answer: "Windows 端构建与单机数据库初始化测试全部通过，详细对比日志已同步至工作台，可直接在手机端或桌面端查看。",
-    meta: "端到端实时流式回传 · 0 丢包",
-  },
-  evolve: {
-    label: "夜间自进化沉淀",
-    device: "全设备同步",
-    agent: "antigravity",
-    agentName: "Antigravity",
-    prompt: "回顾今日排障过程，把重复踩坑固化为可复用技能和规则",
-    trace: [
-      "dreaming_consolidate -> 提炼 3 条新观察并压缩 18 条陈旧碎片",
-      "skill_sync -> 生成部署验收 Skill 并写入 ~/.claude/skills",
-    ],
-    answer: "已完成夜间认知固化：新增 1 份可执行发布技能，更新 2 条常驻沟通与工程规则，并已通过增量同步下发至全部在线终端。",
-    meta: "23:30 昼夜节律自动归档",
+  "en-US": {
+    recall: {
+      label: "Cross-Tool Recall",
+      device: "Mac Studio",
+      agent: "claude_code",
+      agentName: "Claude Code",
+      prompt: "Summarize the Postgres pooling and partial index plan we finalized in Cursor and Antigravity last week",
+      trace: [
+        "memory_context(\"memento\") -> 6 prior threads, 2 Living Blueprints & plans matched",
+        "memory_check_rule + rerank -> loaded 4 performance rules and pitfall guards",
+      ],
+      answer: "Aligned across all three tools: pool cap stays at 20, calendar stats hit the conversation_messages partial index (806ms -> 1.2ms), and core persona lookups read from Redis cache.",
+      meta: "BGE-M3 + FTS + Online Rerank · 47ms",
+    },
+    dispatch: {
+      label: "Cross-Device Worktree",
+      device: "Windows Workstation",
+      agent: "codex",
+      agentName: "Codex",
+      prompt: "Spin up an isolated Git Worktree on the Windows workstation, run the standalone suite, and return the diff",
+      trace: [
+        "device_dispatch(\"DESKTOP-WIN\", worktree=\"feat/standalone-check\") -> WebSocket linked",
+        "run_tests -> 48 / 48 passed, embedded pgvector init & mobile QR pairing verified",
+      ],
+      answer: "Standalone database tests and packaging checks passed in the isolated Worktree. Side-by-side Git Diff and logs are ready to review on desktop or mobile.",
+      meta: "Isolated Worktree · Live Stream",
+    },
+    evolve: {
+      label: "Nightly Self-Evolution",
+      device: "All Devices",
+      agent: "antigravity",
+      agentName: "Antigravity",
+      prompt: "Review today's debugging sessions and distill recurring fixes into reusable skills and guardrails",
+      trace: [
+        "dreaming_consolidate -> distilled 3 observations, compacted 18 stale fragments",
+        "skill_sync -> shipped release skill to ~/.claude/skills and ~/.agents/skills",
+      ],
+      answer: "Nightly consolidation complete: published 1 reusable release skill, updated 2 resident engineering rules, and synced incrementally to every online device.",
+      meta: "23:30 Circadian Archive",
+    },
   },
 };
 
 export function Hero() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isEn = locale === "en-US";
   const { token, loading } = useAuth();
   const [stats, setStats] = useState<PublicStats | null>(null);
   const [scenario, setScenario] = useState<StageScenario>("recall");
@@ -74,7 +117,24 @@ export function Hero() {
     api.getPublicStats().then(setStats).catch(() => {});
   }, []);
 
-  const current = SCENARIOS[scenario];
+  const scenarios = SCENARIOS_BY_LOCALE[locale] ?? SCENARIOS_BY_LOCALE["zh-CN"];
+  const current = scenarios[scenario];
+
+  const connectedAgents = isEn
+    ? [
+        { id: "claude_code", name: "Claude Code", state: "MCP Ready" },
+        { id: "antigravity", name: "Antigravity", state: "ACP Live" },
+        { id: "codex", name: "Codex", state: "Synced" },
+        { id: "workbuddy", name: "WorkBuddy", state: "ACP Gateway" },
+        { id: "gemini", name: "Gemini CLI", state: "Built-in ACP" },
+      ]
+    : [
+        { id: "claude_code", name: "Claude Code", state: "MCP 已连接" },
+        { id: "antigravity", name: "Antigravity", state: "ACP 实时" },
+        { id: "codex", name: "Codex", state: "跨机续接" },
+        { id: "workbuddy", name: "WorkBuddy", state: "ACP 网关" },
+        { id: "gemini", name: "Gemini CLI", state: "内置 ACP" },
+      ];
 
   return (
     <section
@@ -85,7 +145,7 @@ export function Hero() {
       }}
     >
       {/* Centered editorial opening headline — zero decorative eyebrow chips */}
-      <div style={{ textAlign: "center", maxWidth: 760, margin: "0 auto" }}>
+      <div style={{ textAlign: "center", maxWidth: 780, margin: "0 auto" }}>
         <h1
           style={{
             margin: 0,
@@ -113,20 +173,20 @@ export function Hero() {
             color: "var(--aurora-fg3)",
             letterSpacing: "-0.01em",
             lineHeight: 1.62,
-            maxWidth: 620,
+            maxWidth: 660,
             textWrap: "balance",
           }}
         >
           {t.landing.hero_sub}
         </p>
 
-        {/* Single primary CTA + quiet architectural secondary link */}
+        {/* Primary CTA + Watch 3-min Video + Free Download */}
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            gap: 20,
+            gap: "12px 18px",
             flexWrap: "wrap",
           }}
         >
@@ -138,6 +198,34 @@ export function Hero() {
               </button>
             </Link>
           )}
+          <a
+            href="#video"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 7,
+              fontSize: 14,
+              fontWeight: 600,
+              color: "var(--aurora-fg1)",
+              background: "var(--aurora-surface-solid)",
+              border: "1px solid var(--aurora-border-strong)",
+              borderRadius: 11,
+              textDecoration: "none",
+              padding: "10px 16px",
+              transition: "border-color 150ms ease, color 150ms ease",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = "var(--aurora-accent)";
+              e.currentTarget.style.borderColor = "var(--aurora-accent)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = "var(--aurora-fg1)";
+              e.currentTarget.style.borderColor = "var(--aurora-border-strong)";
+            }}
+          >
+            <Icon name="play" size={13.5} />
+            <span>{t.landing.cta_video}</span>
+          </a>
           <a
             href="#desktop"
             style={{
@@ -160,7 +248,7 @@ export function Hero() {
         </div>
       </div>
 
-      {/* Interactive Product Stage — macOS frosted glass container anchoring the opening viewport */}
+      {/* Interactive Product Stage — frosted container anchoring the opening viewport */}
       <div
         className="aurora-glass-panel"
         style={{
@@ -182,10 +270,8 @@ export function Hero() {
             background: "var(--aurora-surface-mute)",
           }}
         >
-          <div
-            className="no-scrollbar flex items-center gap-1 sm:gap-1.5 overflow-x-auto max-w-full flex-nowrap"
-          >
-            {(Object.keys(SCENARIOS) as StageScenario[]).map((key) => {
+          <div className="no-scrollbar flex items-center gap-1 sm:gap-1.5 overflow-x-auto max-w-full flex-nowrap">
+            {(Object.keys(scenarios) as StageScenario[]).map((key) => {
               const active = scenario === key;
               return (
                 <button
@@ -205,7 +291,7 @@ export function Hero() {
                     transition: "background-color 150ms ease, color 150ms ease, border-color 150ms ease",
                   }}
                 >
-                  {SCENARIOS[key].label}
+                  {scenarios[key].label}
                 </button>
               );
             })}
@@ -241,7 +327,7 @@ export function Hero() {
             </div>
           ) : (
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              {(["claude_code", "codex", "antigravity", "workbuddy", "cursor"] as const).map((id) => (
+              {(["claude_code", "codex", "antigravity", "workbuddy", "gemini", "cursor"] as const).map((id) => (
                 <BrandMark key={id} id={id} size={15} colored />
               ))}
             </div>
@@ -249,7 +335,7 @@ export function Hero() {
         </div>
 
         {/* Stage Body — 2-column architectural workspace preview */}
-        <div className="grid grid-cols-1 md:grid-cols-[240px_1fr]">
+        <div className="grid grid-cols-1 md:grid-cols-[248px_1fr]">
           {/* Left Context Rail */}
           <div
             className="border-b md:border-b-0 md:border-r"
@@ -264,15 +350,10 @@ export function Hero() {
           >
             <div>
               <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--aurora-fg3)", marginBottom: 10 }}>
-                已接入智能体
+                {isEn ? "Connected Agents" : "已接入智能体"}
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {[
-                  { id: "claude_code", name: "Claude Code", state: "MCP 已连接" },
-                  { id: "antigravity", name: "Antigravity", state: "实时采集" },
-                  { id: "codex", name: "Codex", state: "会话同步" },
-                  { id: "workbuddy", name: "WorkBuddy", state: "产物联动" },
-                ].map((item) => {
+              <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                {connectedAgents.map((item) => {
                   const isCurrent = item.id === current.agent;
                   return (
                     <div
@@ -292,7 +373,7 @@ export function Hero() {
                         <BrandMark id={item.id} size={14} colored />
                         {item.name}
                       </span>
-                      <span style={{ fontSize: 12, color: isCurrent ? "var(--aurora-accent)" : "var(--aurora-fg4)" }}>
+                      <span style={{ fontSize: 11.5, color: isCurrent ? "var(--aurora-accent)" : "var(--aurora-fg4)", whiteSpace: "nowrap" }}>
                         {item.state}
                       </span>
                     </div>
@@ -301,15 +382,15 @@ export function Hero() {
               </div>
             </div>
 
-            <div style={{ paddingTop: 12, borderTop: "1px solid var(--aurora-border)", fontSize: 12.5, color: "var(--aurora-fg3)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <span>执行终端</span>
+            <div style={{ paddingTop: 12, borderTop: "1px solid var(--aurora-border)", fontSize: 12.5, color: "var(--aurora-fg3)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span>{isEn ? "Target Device" : "执行终端"}</span>
               <span style={{ color: "var(--aurora-fg1)", fontWeight: 500 }}>{current.device}</span>
             </div>
           </div>
 
           {/* Right Conversation & Recall Stage */}
-          <div style={{ padding: "20px 22px", display: "flex", flexDirection: "column", gap: 14, textAlign: "left" }}>
-            {/* User prompt bubble (matches actual Ask UserBubble style) */}
+          <div style={{ padding: "20px 22px", display: "flex", flexDirection: "column", gap: 14, textAlign: "left", minWidth: 0 }}>
+            {/* User prompt bubble */}
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <div
                 style={{
@@ -338,10 +419,10 @@ export function Hero() {
                 gap: 6,
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, fontSize: 12.5 }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, color: "var(--aurora-fg2)" }}>
                   <BrandMark id={current.agent} size={13} colored />
-                  {current.agentName} · 认知上下文已注入
+                  {current.agentName} · {isEn ? "Cognitive Context Injected" : "认知上下文已注入"}
                 </span>
                 <span style={{ color: "var(--aurora-fg4)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
                   {current.meta}

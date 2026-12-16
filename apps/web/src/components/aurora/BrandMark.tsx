@@ -16,6 +16,10 @@ export const BRAND_COLORS: Record<string, string> = {
   vscode:      "#007ACC", // Visual Studio Code official blue
   antigravity: "#3186FF", // Google Antigravity official blue
   workbuddy:   "#0EC7A8", // Tencent WorkBuddy official teal-emerald
+  gemini:      "#4285F4", // Google Gemini official blue
+  opencode:    "#16A34A", // OpenCode terminal emerald
+  kiro:        "#7C3AED", // Kiro official violet
+  copilot:     "#6E40C9", // GitHub Copilot official purple
   openclaw:    "#FF4D4D", // OpenClaw official lobster red
   hermes:      "#0EA5E9",
   workspace:   "#4F46E5",
@@ -189,6 +193,38 @@ const BRAND_PATHS: Record<BrandId, DrawFn> = {
       strokeLinejoin="round"
       d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"
     />
+  ),
+  gemini: (fill) => (
+    /* Google Gemini 4-point star */
+    <path
+      fill={fill}
+      d="M12 1.5c.65 5.45 5.05 9.85 10.5 10.5-5.45.65-9.85 5.05-10.5 10.5-.65-5.45-5.05-9.85-10.5-10.5 5.45-.65 9.85-5.05 10.5-10.5z"
+    />
+  ),
+  opencode: (fill) => (
+    /* OpenCode minimalist framed terminal monogram */
+    <g fill={fill} fillRule="evenodd">
+      <path d="M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm2.5 3.5v11h11v-11h-11z" />
+      <rect x="9" y="9" width="6" height="6" rx="0.8" />
+    </g>
+  ),
+  kiro: (fill) => (
+    /* Kiro faceted K-spark emblem */
+    <g fill={fill}>
+      <path d="M5.5 3.5h3.2v7.2l6.2-7.2h4l-6.6 7.5 7 9.5h-4l-5.3-7.3-1.3 1.4v5.9H5.5v-17z" />
+    </g>
+  ),
+  copilot: (fill) => (
+    /* GitHub Copilot visor silhouette */
+    <g fill={fill}>
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M12 3.5c-4.3 0-7.2 2.2-8.2 5.4l-.8 2.4c-.3.9-.5 1.8-.5 2.7 0 2.9 2.3 5.2 5.2 5.2h8.6c2.9 0 5.2-2.3 5.2-5.2 0-.9-.2-1.8-.5-2.7l-.8-2.4C19.2 5.7 16.3 3.5 12 3.5zm-4.1 6.7c-1.5 0-2.6 1.2-2.6 2.8s1.1 2.8 2.6 2.8h1.5c1.1 0 2-.8 2.1-1.9l.2-1.8c.1-1.1-.8-1.9-1.9-1.9H7.9zm8.2 0h-1.9c-1.1 0-2 .8-1.9 1.9l.2 1.8c.1 1.1 1 1.9 2.1 1.9h1.5c1.5 0 2.6-1.2 2.6-2.8s-1.1-2.8-2.6-2.8z"
+      />
+      <circle cx="8.6" cy="13" r="1.15" />
+      <circle cx="15.4" cy="13" r="1.15" />
+    </g>
   ),
 };
 

@@ -1,12 +1,17 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Hono } from "hono";
 import { Redis } from "ioredis";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createAccessToken } from "../src/auth/jwt";
+import { loadSettings } from "../src/config";
+import type { AppEnv, Deps } from "../src/context";
 import { machines } from "../src/db/pulled/schema";
+import { errorResponse } from "../src/http";
+import { mediaRoutes } from "../src/routes/media";
 import * as aiHealth from "../src/services/ai-health";
 import { isDuplicatePush, notifyUser } from "../src/services/notify";
 import { runHealthCheck } from "../src/services/scheduler";
@@ -79,6 +84,65 @@ describe("video link signing, SSE throttle & replay (pure)", () => {
     expect(out).toContain('"step":"first"');
     expect(out).toContain('"step":"last"');
     expect(out).not.toContain('"step":"mid"');
+  });
+
+  it("GET/HEAD /api/media/public/:name serves allowlisted promo video with HTTP 206 Range and blocks unknown keys", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "memento-public-media-"));
+    try {
+      await mkdir(join(dir, "videos", "public"), { recursive: true });
+      await writeFile(join(dir, "videos", "public", "memento-promo-1080p.mp4"), Buffer.from("0123456789abcdefghij"));
+
+      const settings = { ...loadSettings({}), storageDir: dir };
+      const mini = new Hono<AppEnv>();
+      mini.use("*", async (c, next) => {
+        c.set("deps", { settings } as unknown as Deps);
+        await next();
+      });
+      mini.route("/api/media", mediaRoutes);
+      mini.onError((err, c) => errorResponse(c, err));
+
+      // Unknown / traversal name rejected with 404
+      expect((await mini.request("/api/media/public/other.mp4")).status).toBe(404);
+      expect((await mini.request("/api/media/public/..%2Fsecret.mp4")).status).toBe(404);
+
+      // HEAD full
+      const headFull = await mini.request("/api/media/public/memento-promo-1080p.mp4", { method: "HEAD" });
+      expect(headFull.status).toBe(200);
+      expect(headFull.headers.get("content-length")).toBe("20");
+      expect(headFull.headers.get("accept-ranges")).toBe("bytes");
+      expect(headFull.headers.get("cache-control")).toContain("public");
+      expect(headFull.headers.get("access-control-allow-origin")).toBe("*");
+
+      // GET full 200
+      const getFull = await mini.request("/api/media/public/memento-promo-1080p.mp4");
+      expect(getFull.status).toBe(200);
+      expect(Buffer.from(await getFull.arrayBuffer()).toString()).toBe("0123456789abcdefghij");
+
+      // GET partial 206
+      const partial = await mini.request("/api/media/public/memento-promo-1080p.mp4", {
+        headers: { range: "bytes=4-9" },
+      });
+      expect(partial.status).toBe(206);
+      expect(partial.headers.get("content-range")).toBe("bytes 4-9/20");
+      expect(partial.headers.get("content-length")).toBe("6");
+      expect(Buffer.from(await partial.arrayBuffer()).toString()).toBe("456789");
+
+      // HEAD partial 206
+      const headPartial = await mini.request("/api/media/public/memento-promo-1080p.mp4", {
+        method: "HEAD",
+        headers: { range: "bytes=0-3" },
+      });
+      expect(headPartial.status).toBe(206);
+      expect(headPartial.headers.get("content-range")).toBe("bytes 0-3/20");
+
+      // Bad range 416
+      const badRange = await mini.request("/api/media/public/memento-promo-1080p.mp4", {
+        headers: { range: "bytes=100-200" },
+      });
+      expect(badRange.status).toBe(416);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

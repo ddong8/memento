@@ -65,6 +65,7 @@ function skipStreamMiddleware(path: string): boolean {
     path.startsWith("/api/media/upload/") ||
     path.startsWith("/api/media/file/") ||
     path.startsWith("/api/media/video/") ||
+    path.startsWith("/api/media/public/") ||
     path.endsWith("/stream") ||
     path.includes("/files/stream") ||
     path.startsWith("/api/preview/t/") ||

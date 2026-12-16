@@ -8,6 +8,7 @@ import { Hero } from "./Hero";
 import { HowItWorks } from "./HowItWorks";
 import { InstallBlock } from "./InstallBlock";
 import { LandingNav } from "./LandingNav";
+import { PromoVideoBlock } from "./PromoVideoBlock";
 import { ToolMatrix } from "./ToolMatrix";
 import { WorkbenchBlock } from "./WorkbenchBlock";
 
@@ -16,6 +17,7 @@ export function Landing() {
     <div>
       <LandingNav />
       <Hero />
+      <PromoVideoBlock />
       <Features />
       <WorkbenchBlock />
       <ToolMatrix />

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fd543f89` · Updated: `2026-12-16`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f1f8a5ee` · Updated: `2026-12-16`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -9,15 +9,15 @@
 
 > 先读这一节定位全局；要细节时按下表行号只读对应章节（Read 的 offset/limit，或 `sed -n 'A,Bp' CODE_BLUEPRINT.md`），不必整份读入。
 
-- 简介 (About): 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集 AI 编程对话与记忆，自建后端汇总，内置全能文档与媒体视窗（Office/PPT 16:9 横屏放映、万行表格切片、音视频 GPU 加速），Web + MCP 统一查看、搜索、召回。
+- 简介 (About): 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等 14+ AI 工具；
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 419 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 321 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 420 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 322 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `a8d5a472` (2026-12-16): fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`, `S-RUN-STATE`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`, `R-NEWCHAT-WORKS`
+- 最近改动 (Latest): `51936dab` (2026-12-16): fix(web): 修复缩略图经 P2P 放大被误包为本机协议导致 404 及顶栏窗口按钮遮挡
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-LATEX-MATH`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`, `S-RUN-STATE`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -36,7 +36,7 @@
 
 ## 1. Project Overview & Tech Stack
 
-- **About**: 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集 AI 编程对话与记忆，自建后端汇总，内置全能文档与媒体视窗（Office/PPT 16:9 横屏放映、万行表格切片、音视频 GPU 加速），Web + MCP 统一查看、搜索、召回。
+- **About**: 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等 14+ AI 工具；
 - **Project Type**: Monorepo (Workspaces)
 - **Core Languages**: TypeScript/JavaScript, Python, Shell / Bash
 - **Key Frameworks**: React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker, Kubernetes / Fleet
@@ -301,7 +301,7 @@ flowchart TD
 - `GET /api/media/config`
 - `POST /api/media/upload`
 - `POST /api/media/upload/init`
-- _... (4 more endpoints)_
+- _... (5 more endpoints)_
 
 #### `/api/memory` (memory.ts)
 
@@ -699,7 +699,7 @@ flowchart TD
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 104 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 102 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 103 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 81 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 15 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
@@ -709,13 +709,13 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (7 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (7 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (5 commits)
 - [`apps/web/src/components/ask/AskInputBanners.tsx`](apps/web/src/components/ask/AskInputBanners.tsx) (5 commits)
 - [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (5 commits)
 - [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (5 commits)
@@ -741,12 +741,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `51936dab` (2026-12-16): fix(web): 修复缩略图经 P2P 放大被误包为本机协议导致 404 及顶栏窗口按钮遮挡
 - `a8d5a472` (2026-12-16): fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽
 - `e7e5e0bd` (2026-12-16): fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移
 - `b01a5836` (2026-12-15): fix(server): 知识图谱压缩旧观察保留原始日期与同源文档并在无有效结果时不删旧数据 (#32)
 - `9781dc77` (2026-12-15): fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34)
 - `c0ea0ff7` (2026-12-15): test(daemon): 模型限额测试等待额度上报到达后再断言 (#33)
-- `c61e7193` (2026-12-15): test(server): 补充 MCP memory_search 混合检索与向量降级数据库集成测试 (#31)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -769,9 +769,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `51936dab` fix(web): 修复缩略图经 P2P 放大被误包为本机协议导致 404 及顶栏窗口按钮遮挡 → `R-LATEX-MATH`
 - `a8d5a472` fix(web): 重做侧边栏停靠运行中悬浮窗双行防溢出布局并对齐侧边栏内宽 → `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`, `S-RUN-STATE`
 - `e7e5e0bd` fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移 → `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`, `R-NEWCHAT-WORKS`, `R-REPLY-RULES-LAST`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-STANDALONE-DISCOVERY-SYNC`, `R-ASK-ESC-NO-STOP`
-- `9781dc77` fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34) → `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

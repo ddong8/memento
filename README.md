@@ -4,14 +4,14 @@
 
 **给你的 AI 工具建个共享大脑与多模态工作台**
 
-跨设备、跨工具自动采集 AI 编程对话与记忆，自建后端汇总，内置全能文档与媒体视窗（Office/PPT 16:9 横屏放映、万行表格切片、音视频 GPU 加速），Web + MCP 统一查看、搜索、召回。
+跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等 14+ AI 工具；桌面安装包免 Docker 单机开箱即用，支持手机扫码直连单机与随时切云端/私有化服务版，Web + 桌面端 + 移动端 + MCP 统一查看、搜索、召回与协作。
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Node.js ≥22](https://img.shields.io/badge/node.js-≥22-green.svg)](#技术栈)
 [![TypeScript](https://img.shields.io/badge/typescript-5-blue.svg)](#技术栈)
 [![Next.js 16](https://img.shields.io/badge/next.js-16-black.svg)](#技术栈)
 
-[快速开始](#-快速开始) · [架构](#️-架构) · [支持的工具](#-支持的-ai-工具) · [自部署](#-自托管部署) · [MCP 接入](#-mcp-记忆服务)
+[官网与 3 分钟演示视频](https://mem.ihasy.com/#video) · [快速开始](#-快速开始) · [架构](#️-架构) · [支持的工具](#-支持的-ai-工具) · [自部署](#-自托管部署) · [MCP 接入](#-mcp-记忆服务)
 
 🌐 **Languages**: [中文](README.md) · [English](README.en.md)
 
@@ -21,10 +21,10 @@
 
 ## ✨ 它能做什么
 
-- 🧠 **跨设备同步对话** — Mac / Linux / Windows 上 Claude Code / Codex / Cursor / Antigravity / WorkBuddy / Windsurf / Cline 的对话和 Obsidian 笔记，增量汇总到你自己的服务端
-- 🖥️ **全能多模态文档与工作台视窗** — 应用内直接沉浸式预览 Office (PPT / Word / Excel)、PDF、代码产物与音视频；手机端与移动设备支持 100vw × 100dvh 全屏放映与 90° 横屏沉浸放映（专为 16:9 幻灯片打造）；万行 CSV / TSV 动态交互表格切片分页渲染，毫秒级即时响应；支持微信公众号草稿一键发布与 2.35:1 高清插图提取同步；GPU 3D 合成硬件加速与音视频硬件解码句柄安全解绑
-- 🤖 **全天候 AI 执事与智能交互** — 全屏自适应会话流、带闪电标的深度思考过程全屏铺满、多智能体协同问答；个人设置中支持 Claude Code 最新模型、OpenAI、DeepSeek 等主流大模型自由配置切换，额度智能探测与失效即时告警
-- 🛰️ **跨设备派活** — 在网页或手机上把 Claude Code / Codex / Antigravity / WorkBuddy 任务交给任一在线设备，经设备的 WebSocket 长连接即时送达，过程和结果实时回传、可随时停止；设备不在线当场告诉你，不会默默排队（shell 命令需服务端设 `MEMENTO_REMOTE_EXEC=1`）
+- 🧠 **跨设备同步与操控 14+ AI 工具** — 统一采集与操控 Claude Code / Antigravity / Codex / WorkBuddy / Gemini CLI / OpenCode / Kiro / Copilot CLI / Cursor / Windsurf / Cline 与 Obsidian 笔记；Claude Code、Codex、WorkBuddy 均支持跨机原样续接与双向改名
+- 🖥️ **全能多模态研发工作台** — 内置会话级 Git Worktree 隔离、分栏 Git Diff 代码审阅、代码检查点 Rewind、PR/CI 一键修复、LaTeX 公式渲染、Office / PDF / 万行 CSV/TSV 切片表、全类型 500MB 附件分片上传、GPU 硬件加速音视频与局域网 WebRTC P2P 直传；支持高质感公开分享页、系统直发微信好友及微信公众号草稿直推
+- 🤖 **全天候 AI 执事与智能交互** — 全屏自适应会话流、深度思考全屏阅读、运行中随时插话纠偏（Steer）、会话内无缝切换智能体与模型、跨机远程目录浏览与新建目录；个人设置支持大模型、Embedding 与重排（Rerank）在线配置与连通性测试，实时探测各设备剩余额度
+- 🛰️ **免 Docker 单机与跨设备派活** — 桌面安装包内置 PostgreSQL 16 + pgvector + Web 工作台与 MCP，双击即跑、数据全留本机，手机 App 扫码即可经局域网或中继盲隧道直连单机；切到服务版后可将任务经 WebSocket 派给任一在线设备，实时流式回传、随时中止（shell 命令需服务端设 `MEMENTO_REMOTE_EXEC=1`）
 - 🛎️ **主动执事** — 每分钟巡检一次：多步后台任务由 AI 逐步规划、派给在线设备执行，危险命令先等你批准；设备掉线 5 分钟推送一次提醒；每天早晚各一份简报；免打扰时段只推进任务、不推送
 - 👤 **个人画像与 3D 数字分身** — 个人画像引导设置性别、卡通形象与 3D 响应式分身；沟通铁律、技术偏好与长期记忆深度定制，在所有跨设备对话中持续自进化
 - ⚡ **技能进化与智能避坑系统** — 每晚复盘自动将完成的多步流程总结为技能（Skills）写入本地 `~/.claude/skills`、`~/.agents/skills` 等；查明原因的失败自动记为踩坑指南（Pitfalls）；动手前调用 `memory_check_rule` 自动前置校验拦截
@@ -162,7 +162,11 @@ sequenceDiagram
 | **Claude Code** | 对话(含子智能体)`~/.claude/projects`、计划 `~/.claude/plans` | JSONL / Markdown |
 | **Codex** | 会话 `~/.codex/sessions` | JSONL / JSON |
 | **Antigravity** | 对话 `~/.gemini/antigravity/brain/<会话>/…/transcript.jsonl`(不带 base64 图片的那份) | JSONL |
-| **WorkBuddy / CodeBuddy** | 会话 `~/.workbuddy/projects`、`~/.codebuddy/projects`(不含子智能体) | JSONL |
+| **WorkBuddy / CodeBuddy** | 会话 `~/.workbuddy/projects`、`~/.codebuddy/projects`、本地 ACP 网关与跨机续接 | ACP / JSONL |
+| **Gemini CLI** | 内置 ACP 实时操控、个人画像写入 `~/.gemini/GEMINI.md` | ACP / Markdown |
+| **OpenCode** | 内置 ACP 实时操控与多模型会话调度 | ACP / JSON-RPC |
+| **Kiro** | 内置 ACP 实时操控与 Spec 驱动研发会话 | ACP / JSON-RPC |
+| **GitHub Copilot CLI** | 内置 ACP 实时操控与命令行智能体远程派活 | ACP / JSON-RPC |
 | **Cursor** | 会话 `~/.cursor/projects` | JSONL / JSON |
 | **Windsurf** | Cascade 记录 `~/.codeium/windsurf/cascade` | JSON / Markdown |
 | **Cline / Roo Code** | VS Code `globalStorage` 里的 `tasks` | JSON / Markdown |
@@ -237,7 +241,7 @@ git clone https://github.com/ddong8/memento.git && cd memento
 
 | 端口 | 服务 |
 |---|---|
-| **8001** | API (Swagger: `/docs`) |
+| **8001** | TypeScript API (`/health`) |
 | **3001** | Web UI |
 | 8002 / 18002 | Embedding:`--native` 模式在宿主 8002;Docker 模式映射到宿主 18002(`MEMENTO_EMBEDDING_HOST_PORT` 可改),容器之间走 `embedding:8002` |
 | 5433 | PostgreSQL |

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ExecutionCard, { promptRepeatsUser, type ToolCallItem } from "../src/components/ExecutionCard";
+import { AttachedImagesPreview } from "../src/components/ask/AskInputBanners";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -126,5 +127,50 @@ describe("execution card output", () => {
     const text = container.textContent || "";
     expect(text).toContain("后台运行中");
     expect(text).not.toContain("完成");
+  });
+
+  it("omits the unused copy button from completed agent execution cards", () => {
+    const call: ToolCallItem = {
+      name: "run_on_device",
+      args: { action: "agent", binary: "agy", prompt: "排查状态", cwd: "/Users/me/dev/memento" },
+      result: {
+        action: "agent",
+        status: "succeeded",
+        exit_code: 0,
+        stdout: "已完成排查。",
+        events: [{ kind: "tool", id: "t1", name: "run_command", detail: "git status", status: "done" }],
+      },
+    };
+    act(() => root.render(<ExecutionCard call={call} />));
+    const buttons = [...container.querySelectorAll("button")];
+    expect(buttons.some((b) => b.textContent?.trim() === "复制")).toBe(false);
+    expect(buttons.some((b) => b.getAttribute("aria-label")?.includes("复制输出"))).toBe(false);
+  });
+
+  it("opens ImageViewerModal when clicking a pending attached image thumbnail without triggering on remove", () => {
+    const onRemove = vi.fn();
+    const images = [
+      { id: "img-1", name: "shot-1.png", dataUrl: "data:image/png;base64,iVBORw0KGgo=", size: 1024 },
+      { id: "img-2", name: "shot-2.png", dataUrl: "data:image/png;base64,iVBORw0KGgo=", size: 2048 },
+    ];
+    act(() => {
+      root.render(<AttachedImagesPreview attachedImages={images} isZh={true} onRemove={onRemove} />);
+    });
+
+    const removeBtn = container.querySelector('button[aria-label="移除图片"]') as HTMLButtonElement | null;
+    expect(removeBtn).toBeTruthy();
+    act(() => {
+      removeBtn!.click();
+    });
+    expect(onRemove).toHaveBeenCalledWith("img-1");
+    expect(document.body.textContent).not.toContain("shot-1.png");
+
+    const previewBtn = container.querySelector('button[aria-label="放大查看图片 shot-2.png"]') as HTMLButtonElement | null;
+    expect(previewBtn).toBeTruthy();
+    act(() => {
+      previewBtn!.click();
+    });
+    expect(document.body.textContent).toContain("shot-2.png");
+    expect(document.body.textContent).toContain("2 / 2");
   });
 });

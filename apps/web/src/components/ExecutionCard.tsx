@@ -336,28 +336,7 @@ const ExecutionCard = memo(function ExecutionCard({
     }
   }, [userToggled, isNonDevice, isSuccess, hasParentContent, isAgent, isFailed, waitingQuestion]);
 
-  const [copied, setCopied] = useState(false);
   const [showAllLogs, setShowAllLogs] = useState(false);
-
-  // Copy only appears once there's something worth copying: a shell command, or output / an error
-  const hasCopyableOutput = Boolean(
-    (!isAgent && command) || result?.stdout || nonDeviceResultMarkdown || (shouldShowStderr && cleanStderr) || result?.error,
-  );
-
-  const copyText = () => {
-    const parts: string[] = [];
-    if (command) parts.push(isAgent ? `[prompt] ${command}` : `$ ${command}`);
-    else if (nonDeviceArgSummary) parts.push(`[${agentLabel}] ${nonDeviceArgSummary}`);
-    if (result?.stdout) parts.push(result.stdout);
-    if (nonDeviceResultMarkdown) parts.push(nonDeviceResultMarkdown);
-    if (shouldShowStderr && cleanStderr) parts.push(`[stderr]\n${cleanStderr}`);
-    if (result?.error) parts.push(`[error] ${result.error}`);
-    if (parts.length > 0) {
-      navigator.clipboard.writeText(parts.join("\n"));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
 
   return (
     <div
@@ -737,8 +716,8 @@ const ExecutionCard = memo(function ExecutionCard({
             </div>
           )}
 
-          {/* Sub-bar: cwd (shell commands; agents show it in the header) & copy (only once there is output to copy) */}
-          {((!isAgent && cwd) || hasCopyableOutput) && (
+          {/* Sub-bar: cwd for shell commands (agents already show it in the header) */}
+          {!isAgent && cwd && (
           <div
             style={{
               display: "flex",
@@ -753,42 +732,23 @@ const ExecutionCard = memo(function ExecutionCard({
             }}
           >
             <div style={{ minWidth: 0, flex: "1 1 auto", overflow: "hidden", display: "flex", alignItems: "center" }}>
-              {!isAgent && cwd && (
-                <span
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    color: "var(--aurora-fg3)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    maxWidth: "100%",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 4,
-                  }}
-                >
-                  <Icon name="folder" size={11.5} style={{ color: "var(--aurora-accent)", flexShrink: 0 }} />
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{formatShortPath(cwd)}</span>
-                </span>
-              )}
-            </div>
-
-            {hasCopyableOutput && (
-            <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  copyText();
+              <span
+                style={{
+                  fontFamily: "var(--font-mono)",
+                  color: "var(--aurora-fg3)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  maxWidth: "100%",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
                 }}
-                className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] px-[7px] py-[2px] text-[10.5px] font-medium text-[var(--aurora-fg2)] hover:border-[var(--aurora-accent)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer whitespace-nowrap"
-                aria-label={t.ask.copyOutput || "复制输出"}
               >
-                <Icon name={copied ? "check" : "copy"} size={11} />
-                <span>{copied ? (t.ask.copied || "已复制") : "复制"}</span>
-              </button>
+                <Icon name="folder" size={11.5} style={{ color: "var(--aurora-accent)", flexShrink: 0 }} />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{formatShortPath(cwd)}</span>
+              </span>
             </div>
-            )}
           </div>
           )}
 

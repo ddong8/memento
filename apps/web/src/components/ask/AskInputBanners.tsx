@@ -1,8 +1,9 @@
 "use client";
 
-import { memo, useCallback, useSyncExternalStore, type RefObject } from "react";
+import { memo, useCallback, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import type { ActiveStreamingTurnStore, ActiveWaitingQuestion } from "@/components/ask/ActiveStreamingTurnBubble";
+import { ImageViewerModal } from "@/components/viewers/ImageViewerModal";
 import type { FollowUp } from "@/lib/ask/followups";
 import { formatAttachmentSize, type ChatAttachmentKind } from "@/lib/ask/turns";
 
@@ -309,6 +310,21 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
   onRemoveFile?: (id: string) => void;
   onRetryFile?: (id: string) => void;
 }) {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const viewerImages = useMemo(
+    () =>
+      attachedImages.map((img) => ({
+        src: img.dataUrl,
+        alt: img.name,
+        title: img.name,
+      })),
+    [attachedImages],
+  );
+  const activeLightboxIndex =
+    lightboxIndex !== null && lightboxIndex >= 0 && lightboxIndex < attachedImages.length
+      ? lightboxIndex
+      : null;
+
   if (attachedImages.length === 0 && attachedFiles.length === 0) return null;
   const uploadingCount = attachedFiles.filter((f) => f.status === "uploading").length;
   const summaryParts: string[] = [];
@@ -337,9 +353,10 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
         maxWidth: "100%",
       }}
     >
-      {attachedImages.map((img) => (
+      {attachedImages.map((img, idx) => (
         <div
           key={img.id}
+          className="group/pending-img"
           style={{
             position: "relative",
             borderRadius: 10,
@@ -349,41 +366,69 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
             boxShadow: "0 2px 8px rgba(0,0,0,0.12)",
           }}
         >
-          <img
-            src={img.dataUrl}
-            alt={img.name}
-            style={{
-              width: 48,
-              height: 48,
-              objectFit: "cover",
-              display: "block",
-            }}
-          />
           <button
             type="button"
-            onClick={() => onRemove(img.id)}
+            onClick={() => setLightboxIndex(idx)}
+            aria-label={isZh ? `放大查看图片 ${img.name}` : `Preview image ${img.name}`}
+            className="block p-0 border-0 bg-transparent cursor-zoom-in relative"
+            style={{ width: 52, height: 52 }}
+          >
+            <img
+              src={img.dataUrl}
+              alt={img.name}
+              style={{
+                width: 52,
+                height: 52,
+                objectFit: "cover",
+                display: "block",
+              }}
+            />
+            <span
+              aria-hidden="true"
+              className="absolute inset-0 bg-black/25 opacity-0 group-hover/pending-img:opacity-100 transition-opacity flex items-center justify-center text-white pointer-events-none"
+            >
+              <Icon name="zoom_in" size={14} />
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (lightboxIndex !== null && lightboxIndex === idx) {
+                setLightboxIndex(null);
+              }
+              onRemove(img.id);
+            }}
             aria-label={isZh ? "移除图片" : "Remove image"}
             style={{
               position: "absolute",
               top: 2,
               right: 2,
-              width: 16,
-              height: 16,
+              width: 18,
+              height: 18,
               borderRadius: 999,
               background: "rgba(0,0,0,0.75)",
               color: "#fff",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              fontSize: 10,
               border: "none",
               cursor: "pointer",
+              zIndex: 2,
             }}
           >
-            ✕
+            <Icon name="close" size={10} strokeWidth={2.4} />
           </button>
         </div>
       ))}
+      {activeLightboxIndex !== null && (
+        <ImageViewerModal
+          images={viewerImages}
+          initialIndex={activeLightboxIndex}
+          isOpen={true}
+          onClose={() => setLightboxIndex(null)}
+        />
+      )}
       {attachedFiles.map((file) => {
         const vis = attachmentVisual(file.kind);
         const isErr = file.status === "error";

@@ -108,4 +108,28 @@ describe("background runs chip", () => {
     expect(fixedDock!.style.right).toBe("10px");
     expect(fixedDock!.style.width).toBe("auto");
   });
+
+  it("on desktop wide screens, docked chip aligns with sidebar inner width and stacks timer onto second row without overflow", async () => {
+    Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+    await act(async () => {
+      root.render(<ActiveRunsMonitor />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    const chip = container.querySelector('[data-testid="active-runs-chip"]') as HTMLElement | null;
+    expect(chip).not.toBeNull();
+    const fixedDock = chip!.closest(".fixed") as HTMLElement | null;
+    expect(fixedDock).not.toBeNull();
+    expect(fixedDock!.style.left).toBe("10px");
+    expect(fixedDock!.style.width).toBe("219px");
+    expect(chip!.className).toContain("overflow-hidden");
+    expect(chip!.className).toContain("rounded-xl");
+    expect(chip!.className).not.toContain("hover:scale-[1.02]");
+    expect(chip!.textContent).toContain("智能体运行中");
+    expect(chip!.textContent).toContain("展开");
+    expect(chip!.textContent).toContain("继续优化");
+    expect(chip!.textContent).toMatch(/15分\d+秒/);
+    expect(chip!.textContent).toContain("+1");
+  });
 });

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `88a12cb2` · Updated: `2026-12-16`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7c7962f2` · Updated: `2026-12-16`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 419 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 320 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `b01a5836` (2026-12-15): fix(server): 知识图谱压缩旧观察保留原始日期与同源文档并在无有效结果时不删旧数据 (#32)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `R-TOPBAR-WIN-CLEARANCE`
+- 最近改动 (Latest): `e7e5e0bd` (2026-12-16): fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`, `R-NEWCHAT-WORKS`, `R-REPLY-RULES-LAST`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -709,16 +709,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (7 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (7 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (6 commits)
-- [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (5 commits)
 - [`apps/web/src/components/ask/AskInputBanners.tsx`](apps/web/src/components/ask/AskInputBanners.tsx) (5 commits)
 - [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (5 commits)
+- [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -741,12 +741,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `e7e5e0bd` (2026-12-16): fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移
 - `b01a5836` (2026-12-15): fix(server): 知识图谱压缩旧观察保留原始日期与同源文档并在无有效结果时不删旧数据 (#32)
 - `9781dc77` (2026-12-15): fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34)
 - `c0ea0ff7` (2026-12-15): test(daemon): 模型限额测试等待额度上报到达后再断言 (#33)
 - `c61e7193` (2026-12-15): test(server): 补充 MCP memory_search 混合检索与向量降级数据库集成测试 (#31)
 - `fba5bab4` (2026-12-16): fix(web): 移除工作台沉浸模式并统一右侧栏顶部按钮为 32px
-- `68deb243` (2026-12-16): fix(web): 移除执行过程无用复制按钮并支持待发送图片点击放大预览
 
 ## 10. Key Environment Variables & Configuration
 
@@ -769,8 +769,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `e7e5e0bd` fix(ask,devices,daemon): 支持远程设备目录浏览新建并修复新建目录被覆盖和跨系统路径漂移 → `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-CONFIG-LOCK`, `R-NEWCHAT-WORKS`, `R-REPLY-RULES-LAST`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-STANDALONE-DISCOVERY-SYNC`, `R-ASK-ESC-NO-STOP`
 - `9781dc77` fix(daemon): Antigravity ACP 续接超时保留原会话 ID 并在真实缺失自愈时注入前文 (#34) → `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`
-- `fba5bab4` fix(web): 移除工作台沉浸模式并统一右侧栏顶部按钮为 32px → `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `R-TOPBAR-WIN-CLEARANCE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

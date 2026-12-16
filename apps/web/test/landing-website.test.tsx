@@ -6,6 +6,7 @@ import {
   formatPromoTime,
   PROMO_CHAPTERS,
   PROMO_POSTER_PATH,
+  PROMO_VIDEO_CDN_URL,
   PROMO_VIDEO_FALLBACK,
   PROMO_VIDEO_PATH,
 } from "../src/components/landing/PromoVideoBlock";
@@ -21,8 +22,12 @@ const PUBLIC_DIR = path.resolve(__dirname, "../public");
 describe("official landing website & promo video showcase", () => {
   it("ships the promo video poster asset and configures valid 10-chapter timeline markers", () => {
     expect(fs.existsSync(path.join(PUBLIC_DIR, PROMO_POSTER_PATH.replace(/^\//, "")))).toBe(true);
+    expect(PROMO_VIDEO_CDN_URL).toBe("https://media.ihasy.com/memento-promo-1080p.mp4");
     expect(PROMO_VIDEO_PATH).toBe("/api/media/public/memento-promo-1080p.mp4");
     expect(PROMO_VIDEO_FALLBACK).toBe("https://mem.ihasy.com/api/media/public/memento-promo-1080p.mp4");
+    const blockSrc = fs.readFileSync(path.join(LANDING_DIR, "PromoVideoBlock.tsx"), "utf8");
+    expect(blockSrc.indexOf("src={PROMO_VIDEO_CDN_URL}")).toBeGreaterThan(-1);
+    expect(blockSrc.indexOf("src={PROMO_VIDEO_CDN_URL}")).toBeLessThan(blockSrc.indexOf("src={PROMO_VIDEO_PATH}"));
     expect(PROMO_CHAPTERS).toHaveLength(10);
 
     // Chapter timestamps must be strictly increasing from 0

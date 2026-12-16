@@ -5,6 +5,7 @@ import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { triggerHaptic } from "@/lib/haptics";
 
+export const PROMO_VIDEO_CDN_URL = "https://media.ihasy.com/memento-promo-1080p.mp4";
 export const PROMO_VIDEO_PATH = "/api/media/public/memento-promo-1080p.mp4";
 export const PROMO_VIDEO_FALLBACK = "https://mem.ihasy.com/api/media/public/memento-promo-1080p.mp4";
 export const PROMO_POSTER_PATH = "/promo-poster.webp";
@@ -220,7 +221,7 @@ export function PromoVideoBlock() {
               {formatPromoTime(currentTime)} / {formatPromoTime(duration)}
             </span>
             <a
-              href={PROMO_VIDEO_PATH}
+              href={PROMO_VIDEO_CDN_URL}
               target="_blank"
               rel="noreferrer"
               style={{
@@ -284,6 +285,7 @@ export function PromoVideoBlock() {
               background: "#0B0B14",
             }}
           >
+            <source src={PROMO_VIDEO_CDN_URL} type="video/mp4" />
             <source src={PROMO_VIDEO_PATH} type="video/mp4" />
             <source src={PROMO_VIDEO_FALLBACK} type="video/mp4" />
           </video>

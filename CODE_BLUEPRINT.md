@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `bed0cc4b` · Updated: `2026-12-16`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f68b7817` · Updated: `2026-12-16`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 420 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 322 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `bed0cc4b` (2026-12-16): chore(studio): 升级 filmkit 线上镜像至 90d8bba55b04（v1.6.0 电影级全链路优化）
+- 最近改动 (Latest): `f68b7817` (2026-12-16): chore(studio): 升级 filmkit 线上镜像至 f64ff8073365（v1.7.0 配音配乐与商业最优全闭环）
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-THINKING-FULL`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -741,12 +741,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `f68b7817` (2026-12-16): chore(studio): 升级 filmkit 线上镜像至 f64ff8073365（v1.7.0 配音配乐与商业最优全闭环）
 - `bed0cc4b` (2026-12-16): chore(studio): 升级 filmkit 线上镜像至 90d8bba55b04（v1.6.0 电影级全链路优化）
 - `a7ca38fd` (2026-12-16): fix(web): 修复微信及多端浏览器视频播放兼容性与自动容灾切源
 - `a8240875` (2026-12-16): feat(web): 全面重构官网视觉体系与实景产品展示
 - `04d66a58` (2026-12-16): perf(web): 官网宣传视频优先走 mem.ihasy.com 同源本地直出并保留 Cloudflare 兜底
 - `9e41067a` (2026-12-16): feat(web): 将官网宣传视频主通道切换至 Cloudflare CDN
-- `536efb75` (2026-12-16): feat(web,server): 官网全面升级并上线 3 分钟宣传视频与分章节播放
 
 ## 10. Key Environment Variables & Configuration
 

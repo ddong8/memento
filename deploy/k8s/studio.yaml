@@ -2,6 +2,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: filmkit-data
+  namespace: memento
 spec:
   accessModes:
     - ReadWriteOnce
@@ -13,6 +14,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: filmkit
+  namespace: memento
 spec:
   replicas: 1
   strategy:
@@ -30,7 +32,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: filmkit
-          image: ghcr.io/ddong8/filmkit:45d160b55979
+          image: ghcr.io/ddong8/filmkit:084739f238aa
           imagePullPolicy: IfNotPresent
           env:
             - name: FILMKIT_ROOT
@@ -100,6 +102,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: filmkit
+  namespace: memento
 spec:
   selector:
     app: filmkit

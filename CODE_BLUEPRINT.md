@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `56d80693` · Updated: `2026-12-17`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `17405e6d` · Updated: `2026-12-17`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 420 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 322 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `56d80693` (2026-12-17): chore(studio): 升级 filmkit 线上镜像至 e4b236042408（v1.9.2 高通透人像锁脸 + FaceFusion 3.2+ ArcFace + 独立双脉冲保活）
+- 最近改动 (Latest): `17405e6d` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.4 (3ff2c3c6f00a，含原生达标智能跳过换脸防畸变、人像防油超分默认值与ComfyClient超分输出防错拉修复)
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-THINKING-FULL`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -710,8 +710,8 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (8 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (7 commits)
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
@@ -741,12 +741,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `17405e6d` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.4 (3ff2c3c6f00a，含原生达标智能跳过换脸防畸变、人像防油超分默认值与ComfyClient超分输出防错拉修复)
 - `56d80693` (2026-12-17): chore(studio): 升级 filmkit 线上镜像至 e4b236042408（v1.9.2 高通透人像锁脸 + FaceFusion 3.2+ ArcFace + 独立双脉冲保活）
 - `2b97232b` (2026-12-17): chore(studio): 升级 filmkit 线上镜像至 89f119f23ee8（v1.9.0 全链路终极封顶）
 - `f1ad094b` (2026-12-16): chore(studio): 升级 filmkit 线上镜像至 f00aecf70a94（v1.8.0 封顶优化）
 - `f68b7817` (2026-12-16): chore(studio): 升级 filmkit 线上镜像至 f64ff8073365（v1.7.0 配音配乐与商业最优全闭环）
 - `bed0cc4b` (2026-12-16): chore(studio): 升级 filmkit 线上镜像至 90d8bba55b04（v1.6.0 电影级全链路优化）
-- `a7ca38fd` (2026-12-16): fix(web): 修复微信及多端浏览器视频播放兼容性与自动容灾切源
 
 ## 10. Key Environment Variables & Configuration
 

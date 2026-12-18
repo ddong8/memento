@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch, isOwnUrl } from "../src/lib/api-client";
+import { isTrustedRelayApiUrl } from "../src/lib/server-endpoint";
 
 describe("authFetch sends the login only to Memento", () => {
   const store = new Map<string, string>();
@@ -39,5 +40,18 @@ describe("authFetch sends the login only to Memento", () => {
     // Memento's own 401 still ends the session
     await authFetch("/api/me");
     expect(store.has("dr_token")).toBe(false);
+  });
+
+  it("accepts only same-origin or sibling relay subdomain URLs during handoff", () => {
+    const id = "t_abcdefghijklmnopqrstuv";
+    expect(isTrustedRelayApiUrl(`https://mem.ihasy.com/api/relay/t/${id}`, "https://mem.ihasy.com")).toBe(true);
+    expect(isTrustedRelayApiUrl(`https://relay.ihasy.com/api/relay/t/${id}`, "https://mem.ihasy.com")).toBe(true);
+    expect(isTrustedRelayApiUrl(`https://relay.ihasy.com/api/relay/t/${id}/`, "https://mem.ihasy.com")).toBe(true);
+    expect(isTrustedRelayApiUrl(`https://evil.com/api/relay/t/${id}`, "https://mem.ihasy.com")).toBe(false);
+    expect(isTrustedRelayApiUrl(`https://relay.evil.com/api/relay/t/${id}`, "https://mem.ihasy.com")).toBe(false);
+    expect(isTrustedRelayApiUrl(`http://relay.ihasy.com/api/relay/t/${id}`, "https://mem.ihasy.com")).toBe(false);
+    expect(isTrustedRelayApiUrl(`https://relay.ihasy.com/api/relay/t/${id}?x=1`, "https://mem.ihasy.com")).toBe(false);
+    expect(isTrustedRelayApiUrl(`https://relay.ihasy.com/api/relay/t/short`, "https://mem.ihasy.com")).toBe(false);
+    expect(isTrustedRelayApiUrl(`https://relay.ihasy.com/api/relay/t/${id}/extra`, "https://mem.ihasy.com")).toBe(false);
   });
 });

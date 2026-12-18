@@ -16,6 +16,7 @@ relayRoutes.get("/health", (c) =>
     status: "ok",
     stateless: true,
     active_local_tunnels: relayTunnels.localCount,
+    public_origin: relayTunnels.configuredPublicOrigin || null,
   }),
 );
 

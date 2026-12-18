@@ -113,6 +113,7 @@ interface LocalPendingResponse {
   kind: "local";
   tunnelId: string;
   ownerPod: string;
+  isIsolatedOrigin: boolean;
   settledHead: boolean;
   closed: boolean;
   headTimer: NodeJS.Timeout;
@@ -182,6 +183,30 @@ function sendJson(ws: RelayWsLike, msg: Record<string, unknown>): boolean {
   }
 }
 
+function normalizeOriginHost(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "";
+  try {
+    const u = /^https?:\/\//i.test(trimmed) ? new URL(trimmed) : new URL(`https://${trimmed}`);
+    const host = u.hostname.replace(/\.+$/, "");
+    const isDefaultPort = !u.port || (u.protocol === "https:" && u.port === "443") || (u.protocol === "http:" && u.port === "80");
+    return isDefaultPort ? host : `${host}:${u.port}`;
+  } catch {
+    return "";
+  }
+}
+
+function requestIncomingHost(req: Request): string {
+  const xfh = req.headers.get("x-forwarded-host");
+  if (xfh && xfh.trim()) {
+    const first = xfh.split(",", 1)[0]?.trim();
+    if (first) return normalizeOriginHost(first);
+  }
+  const host = req.headers.get("host");
+  if (host && host.trim()) return normalizeOriginHost(host);
+  return normalizeOriginHost(req.url);
+}
+
 export class RelayTunnelManager {
   private readonly tunnels = new Map<string, TunnelConn>();
   private readonly pending = new Map<string, PendingEntry>();
@@ -189,6 +214,7 @@ export class RelayTunnelManager {
   private readonly resChannel: string;
   private pingTimer: NodeJS.Timeout | null = null;
   private publicOrigin: string;
+  private publicOriginHost: string;
   private maxTunnels: number;
   private maxPendingPerTunnel: number;
   private remotePendingTtlMs: number;
@@ -200,6 +226,7 @@ export class RelayTunnelManager {
   ) {
     this.resChannel = `${PREFIX}relay-res:${this.cl.podId}`;
     this.publicOrigin = (opts.publicOrigin ?? loadSettings().relayPublicOrigin ?? "").trim().replace(/\/+$/, "");
+    this.publicOriginHost = normalizeOriginHost(this.publicOrigin);
     this.maxTunnels = Math.max(1, opts.maxTunnels ?? RELAY_DEFAULT_MAX_TUNNELS);
     this.maxPendingPerTunnel = Math.max(1, opts.maxPendingPerTunnel ?? RELAY_DEFAULT_MAX_PENDING_PER_TUNNEL);
     this.remotePendingTtlMs = Math.max(1000, opts.remotePendingTtlMs ?? RELAY_REMOTE_PENDING_TTL_MS);
@@ -213,16 +240,24 @@ export class RelayTunnelManager {
   ): void {
     if ("relayPublicOrigin" in opts) {
       this.publicOrigin = (opts.relayPublicOrigin || "").trim().replace(/\/+$/, "");
+      this.publicOriginHost = normalizeOriginHost(this.publicOrigin);
       this.maxTunnels = Math.max(1, opts.relayMaxTunnels || RELAY_DEFAULT_MAX_TUNNELS);
       this.maxPendingPerTunnel = Math.max(1, opts.relayMaxPendingPerTunnel || RELAY_DEFAULT_MAX_PENDING_PER_TUNNEL);
       this.connectRateLimitPerMin = Math.max(1, opts.relayConnectRateLimitPerMin || RELAY_CONNECT_RATE_LIMIT_MAX);
       return;
     }
-    if (opts.publicOrigin !== undefined) this.publicOrigin = opts.publicOrigin.trim().replace(/\/+$/, "");
+    if (opts.publicOrigin !== undefined) {
+      this.publicOrigin = opts.publicOrigin.trim().replace(/\/+$/, "");
+      this.publicOriginHost = normalizeOriginHost(this.publicOrigin);
+    }
     if (opts.maxTunnels !== undefined) this.maxTunnels = Math.max(1, opts.maxTunnels);
     if (opts.maxPendingPerTunnel !== undefined) this.maxPendingPerTunnel = Math.max(1, opts.maxPendingPerTunnel);
     if (opts.remotePendingTtlMs !== undefined) this.remotePendingTtlMs = Math.max(1000, opts.remotePendingTtlMs);
     if (opts.connectRateLimitPerMin !== undefined) this.connectRateLimitPerMin = Math.max(1, opts.connectRateLimitPerMin);
+  }
+
+  get configuredPublicOrigin(): string {
+    return this.publicOrigin;
   }
 
   get localCount(): number {
@@ -528,9 +563,9 @@ export class RelayTunnelManager {
       const baseCt = ct.split(";", 1)[0]!.trim();
       outHeaders.set("x-content-type-options", "nosniff");
       // The blind relay carries standalone JSON/API/SSE/media traffic (the mobile app loads Web UI from uiOrigin, not /api/relay/t/*).
-      // When relay traffic shares the main Memento origin (no dedicated MEMENTO_RELAY_PUBLIC_ORIGIN), sandbox any active HTML/SVG/XHTML
-      // response so an anonymous tunnel cannot execute same-origin script and steal localStorage.dr_token.
-      if (!this.publicOrigin && ACTIVE_SCRIPT_CONTENT_TYPES.has(baseCt)) {
+      // Only skip forced sandboxing when the request actually arrived on the dedicated isolated relay host (MEMENTO_RELAY_PUBLIC_ORIGIN);
+      // requests hitting the main Memento host remain strictly sandboxed so an anonymous tunnel can never steal localStorage.dr_token.
+      if (!entry.isIsolatedOrigin && ACTIVE_SCRIPT_CONTENT_TYPES.has(baseCt)) {
         outHeaders.set("content-security-policy", "sandbox; default-src 'none'");
       }
       if (ct.includes("text/event-stream")) {
@@ -680,6 +715,7 @@ export class RelayTunnelManager {
 
     const reqId = randomUUID().replaceAll("-", "");
     const targetOwner = ownerPod;
+    const isIsolatedOrigin = Boolean(this.publicOriginHost && requestIncomingHost(req) === this.publicOriginHost);
 
     return new Promise<Response>((resolve) => {
       const releaseSlot = () => {
@@ -731,6 +767,7 @@ export class RelayTunnelManager {
         kind: "local",
         tunnelId,
         ownerPod: targetOwner,
+        isIsolatedOrigin,
         settledHead: false,
         closed: false,
         headTimer,

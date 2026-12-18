@@ -12,7 +12,10 @@ import {
   buildPairingUrl,
   clearTailscaleCache,
   DEFAULT_LAN_PORT,
+  DEFAULT_RELAY_SERVER_URL,
+  DEFAULT_UI_ORIGIN,
   deriveTunnelId,
+  deriveUiOriginForRelay,
   detectTailscaleServe,
   isAllowedCorsOrigin,
   LanForwarder,
@@ -241,14 +244,34 @@ describe("desktop mobile-connect (LAN forwarder + stateless relay client + pairi
     }
   });
 
-  it("defaults LAN port to 8772 (avoiding Docker 8771) while preserving saved legacy lanPort", async () => {
+  it("defaults relay to isolated relay.ihasy.com paired with mem.ihasy.com UI while preserving custom self-hosted URLs", () => {
     expect(DEFAULT_LAN_PORT).toBe(8772);
+    expect(DEFAULT_RELAY_SERVER_URL).toBe("https://relay.ihasy.com");
+    expect(DEFAULT_UI_ORIGIN).toBe("https://mem.ihasy.com");
+    expect(deriveUiOriginForRelay("https://relay.ihasy.com")).toBe("https://mem.ihasy.com");
+    expect(deriveUiOriginForRelay("https://selfhost.example.com/")).toBe("https://selfhost.example.com");
     const dir = mkdtempSync(join(tmpdir(), "memento-mc-port-"));
     try {
       const fresh = new MobileConnectManager(dir);
       expect(fresh.config.lanPort).toBe(8772);
+      expect(fresh.config.relayServerUrl).toBe("https://relay.ihasy.com");
 
-      // Legacy saved config on 8771 remains respected
+      // Saved legacy default mem.ihasy.com migrates cleanly to dedicated relay.ihasy.com
+      writeFileSync(
+        join(dir, "mobile-connect.json"),
+        JSON.stringify({
+          enabled: false,
+          lanEnabled: true,
+          relayEnabled: true,
+          relayServerUrl: "https://mem.ihasy.com",
+          tunnelSecret: "d".repeat(64),
+          lanPort: 8772,
+        }),
+      );
+      const migrated = new MobileConnectManager(dir);
+      expect(migrated.config.relayServerUrl).toBe("https://relay.ihasy.com");
+
+      // Legacy saved custom config on 8771 remains respected
       writeFileSync(
         join(dir, "mobile-connect.json"),
         JSON.stringify({

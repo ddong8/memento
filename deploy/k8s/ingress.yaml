@@ -33,6 +33,13 @@ spec:
           - path: /
             pathType: Prefix
             backend: { service: { name: web, port: { number: 3000 } } }
+    - host: relay.ihasy.com
+      http:
+        paths:
+          # Dedicated isolated origin for stateless blind relay (/api/relay/* ONLY — no Web UI or main API).
+          - path: /api/relay
+            pathType: Prefix
+            backend: { service: { name: api-ts, port: { number: 8000 } } }
     - host: film.ihasy.com
       http:
         paths:

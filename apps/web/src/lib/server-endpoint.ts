@@ -1,6 +1,37 @@
 export const DEFAULT_OFFICIAL_SERVER = "https://mem.ihasy.com";
 export const DEFAULT_LOCAL_SERVER = "http://localhost:8001";
 
+const RELAY_TUNNEL_PATH_RE = /^\/api\/relay\/t\/t_[A-Za-z0-9_-]{22}$/;
+
+/**
+ * Validate a standalone mobile relay API URL passed via `/auth/handoff#api=...`.
+ * Allows only the page's own origin or its dedicated sibling `relay.<domain>` HTTPS origin,
+ * preventing open API redirection to arbitrary third-party hosts.
+ */
+export function isTrustedRelayApiUrl(rawApi: string, pageOrigin: string): boolean {
+  const cleanApi = rawApi.trim().replace(/\/+$/, "");
+  if (!cleanApi) return false;
+  try {
+    const apiUrl = new URL(cleanApi);
+    const pageUrl = new URL(pageOrigin);
+    if (apiUrl.search || apiUrl.hash) return false;
+    if (!RELAY_TUNNEL_PATH_RE.test(apiUrl.pathname)) return false;
+    if (apiUrl.origin === pageUrl.origin) return true;
+    if (apiUrl.protocol !== "https:" || pageUrl.protocol !== "https:" || apiUrl.port) return false;
+    const apiHost = apiUrl.hostname.toLowerCase();
+    const pageHost = pageUrl.hostname.toLowerCase();
+    if (apiHost === `relay.${pageHost}`) return true;
+    const parts = pageHost.split(".");
+    if (parts.length >= 3) {
+      const parent = parts.slice(1).join(".");
+      if (parent.includes(".") && apiHost === `relay.${parent}`) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export interface ServerHistoryItem {
   url: string;
   label?: string;

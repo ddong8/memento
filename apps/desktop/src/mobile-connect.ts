@@ -16,7 +16,16 @@ import WebSocket from "ws";
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_RELAY_SERVER_URL = "https://mem.ihasy.com";
+export const DEFAULT_UI_ORIGIN = "https://mem.ihasy.com";
+export const DEFAULT_RELAY_SERVER_URL = "https://relay.ihasy.com";
+const LEGACY_DEFAULT_RELAY_URL = "https://mem.ihasy.com";
+
+/** Resolve the Web UI origin paired with a given relay server (dedicated relay.ihasy.com pairs with mem.ihasy.com UI). */
+export function deriveUiOriginForRelay(relayServerUrl: string): string {
+  const clean = relayServerUrl.trim().replace(/\/+$/, "");
+  if (clean.toLowerCase() === DEFAULT_RELAY_SERVER_URL) return DEFAULT_UI_ORIGIN;
+  return clean || DEFAULT_UI_ORIGIN;
+}
 /** Default LAN port avoids Docker standalone MEMENTO_HTTPS_PORT=8771 while remaining compatible with saved configs. */
 export const DEFAULT_LAN_PORT = 8772;
 const MAX_TUNNEL_REQ_BYTES = 16 * 1024 * 1024;
@@ -1003,14 +1012,16 @@ export class MobileConnectManager {
     if (!existsSync(this.configPath)) return fallback;
     try {
       const parsed = JSON.parse(readFileSync(this.configPath, "utf8")) as Partial<MobileConnectConfig>;
+      const rawRelay =
+        typeof parsed.relayServerUrl === "string" && /^https?:\/\//i.test(parsed.relayServerUrl.trim())
+          ? parsed.relayServerUrl.trim().replace(/\/+$/, "")
+          : DEFAULT_RELAY_SERVER_URL;
+      const relayServerUrl = rawRelay.toLowerCase() === LEGACY_DEFAULT_RELAY_URL ? DEFAULT_RELAY_SERVER_URL : rawRelay;
       return {
         enabled: parsed.enabled === true,
         lanEnabled: parsed.lanEnabled !== false,
         relayEnabled: parsed.relayEnabled !== false,
-        relayServerUrl:
-          typeof parsed.relayServerUrl === "string" && /^https?:\/\//i.test(parsed.relayServerUrl.trim())
-            ? parsed.relayServerUrl.trim().replace(/\/+$/, "")
-            : DEFAULT_RELAY_SERVER_URL,
+        relayServerUrl,
         tunnelSecret:
           typeof parsed.tunnelSecret === "string" && parsed.tunnelSecret.trim().length >= 32
             ? parsed.tunnelSecret.trim()
@@ -1033,8 +1044,12 @@ export class MobileConnectManager {
   }
 
   private dynamicAllowedOrigins(): string[] {
+    const origins = new Set<string>();
     const relayOrigin = extractOrigin(this.cfg.relayServerUrl);
-    return relayOrigin ? [relayOrigin] : [];
+    if (relayOrigin) origins.add(relayOrigin);
+    const uiOrigin = extractOrigin(deriveUiOriginForRelay(this.cfg.relayServerUrl));
+    if (uiOrigin) origins.add(uiOrigin);
+    return [...origins];
   }
 
   async syncRuntime(targetLocalUrl: string): Promise<void> {
@@ -1175,7 +1190,7 @@ export class MobileConnectManager {
         lanUrl: st.lanUrls[0] ?? null,
         tsUrl: st.tailscale.serveUrl,
         relayApiUrl: st.relayApiUrl,
-        uiOrigin: st.relayApiUrl ? st.relayServerUrl : null,
+        uiOrigin: st.relayApiUrl ? deriveUiOriginForRelay(st.relayServerUrl) : null,
       });
       return {
         ok: true,

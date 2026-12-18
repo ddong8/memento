@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { isTrustedRelayApiUrl } from "@/lib/server-endpoint";
 
 // Token hand-off target for the Memento desktop app. The desktop client
 // already authenticated the user (in-app register/login), mints a fresh
@@ -43,14 +44,13 @@ export default function HandoffPage() {
     }
     try {
       localStorage.setItem("dr_token", token);
-      // Mobile standalone relay mode passes `&api=<same-origin>/api/relay/t/<id>` or `&api=clear`.
-      // Restrict strictly to same-origin `/api/relay/t/` paths so external links can never redirect API traffic.
+      // Mobile standalone relay mode passes `&api=<same-origin-or-relay-subdomain>/api/relay/t/<id>` or `&api=clear`.
+      // Restrict strictly to same-origin or sibling `relay.<parent>` `/api/relay/t/` paths so external links can never redirect API traffic.
       if (api === "clear") {
         localStorage.removeItem("memento_custom_server");
       } else if (api) {
         const cleanApi = api.trim().replace(/\/+$/, "");
-        const expectedPrefix = `${window.location.origin}/api/relay/t/`;
-        if (cleanApi.startsWith(expectedPrefix) && /^t_[A-Za-z0-9_-]{22}$/.test(cleanApi.slice(expectedPrefix.length))) {
+        if (isTrustedRelayApiUrl(cleanApi, window.location.origin)) {
           localStorage.setItem("memento_custom_server", cleanApi);
         }
       }

@@ -129,6 +129,51 @@ describe("stateless blind relay tunnel", () => {
     expect(((await offline.json()) as { code: string }).code).toBe("tunnel_offline");
   });
 
+  it("answers CORS preflight and relay health cleanly for cross-origin mem.ihasy.com -> relay.ihasy.com traffic", async () => {
+    const settings = loadSettings({
+      MEMENTO_DEBUG: "1",
+      MEMENTO_REDIS_URL: "none",
+      MEMENTO_SECRET_KEY: "test-pair-secret-key-at-least-32-chars",
+      MEMENTO_BUILD_SHA: "relay-cors-test",
+      MEMENTO_RELAY_PUBLIC_ORIGIN: "https://relay.ihasy.com",
+      MEMENTO_CORS_ALLOW_ORIGIN_REGEX: "^https://([a-z0-9-]+\\.)?ihasy\\.com$",
+    });
+    const prevOrigin = relayTunnels.configuredPublicOrigin;
+    relayTunnels.configure(settings);
+    try {
+      const app = createApp({
+        settings,
+        db: { execute: async () => [{ "?column?": 1 }] } as unknown as Deps["db"],
+        redis: () => null,
+      });
+      const validId = deriveTunnelId(randomBytes(32).toString("hex"));
+      const preflight = await app.request(`https://relay.ihasy.com/api/relay/t/${validId}/api/ask`, {
+        method: "OPTIONS",
+        headers: {
+          Origin: "https://mem.ihasy.com",
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "Authorization,Content-Type",
+        },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("access-control-allow-origin")).toBe("https://mem.ihasy.com");
+      expect(preflight.headers.get("access-control-allow-credentials")).toBe("true");
+
+      const health = await app.request("https://relay.ihasy.com/api/relay/health", {
+        headers: { Origin: "https://mem.ihasy.com" },
+      });
+      expect(health.status).toBe(200);
+      expect(health.headers.get("access-control-allow-origin")).toBe("https://mem.ihasy.com");
+      expect((await health.json()) as { public_origin: string | null }).toMatchObject({
+        status: "ok",
+        stateless: true,
+        public_origin: "https://relay.ihasy.com",
+      });
+    } finally {
+      relayTunnels.configure({ publicOrigin: prevOrigin });
+    }
+  });
+
   describe("WebSocket + HTTP/SSE end-to-end (coexisting with /api/tasks/ws)", () => {
     let server: http.Server;
     let port = 0;

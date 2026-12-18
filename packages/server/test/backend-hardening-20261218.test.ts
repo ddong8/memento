@@ -328,11 +328,20 @@ describe("Task 1: /api/relay & /api/preview hardening", () => {
       expect(jsonRes.headers.get("content-security-policy")).toBeNull();
       expect(await jsonRes.json()).toEqual({ ok: true });
 
-      // Dedicated publicOrigin skips forced sandbox CSP
+      // Dedicated publicOrigin skips forced sandbox CSP ONLY when the request actually arrived on that isolated host
       mgr.configure({ publicOrigin: "https://relay.example.com" });
       const isolatedHtml = await mgr.forwardHttp(tunnelId, new Request(`https://relay.example.com/api/relay/t/${tunnelId}/xss`), "/xss");
       expect(isolatedHtml.headers.get("content-security-policy")).toBeNull();
       expect(isolatedHtml.headers.get("x-content-type-options")).toBe("nosniff");
+
+      // Legacy main host MUST remain strictly sandboxed even when publicOrigin is configured
+      const legacyHostHtml = await mgr.forwardHttp(
+        tunnelId,
+        new Request(`https://mem.ihasy.com/api/relay/t/${tunnelId}/xss`, { headers: { host: "mem.ihasy.com" } }),
+        "/xss",
+      );
+      expect(legacyHostHtml.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+      expect(legacyHostHtml.headers.get("set-cookie")).toBeNull();
 
       // IP connect rate limiting
       for (let i = 0; i < 5; i++) expect(mgr.allowConnectFromIp("203.0.113.10")).toBe(true);

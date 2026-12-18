@@ -7,15 +7,19 @@ import { describe, expect, it } from "vitest";
 import { fuseRanks } from "../src/services/ask-retrieval";
 import { compactToolCallForStorage } from "../src/services/ask-store";
 import { autoAcceptCorrectionsEnabled } from "../src/services/correction-service";
-import { computeRetrievalTuning, describeRetrievalTuning, type EvalRunRow } from "../src/services/eval-service";
+import { buildPitfallProbeQuery, computeRetrievalTuning, describeRetrievalTuning, type EvalRunRow } from "../src/services/eval-service";
 import {
+  buildGuardAutoVerifyPrompt,
   CLI_GUARD_TOOLS,
   evaluateAskCompletionGuard,
   evaluateDirectAgentCompletionGuard,
   GUARD_TOOLS,
+  guardAutoVerifyEnabled,
   resolveGuardTool,
+  shouldTriggerDirectGuardAutoVerify,
 } from "../src/services/guard-service";
 import {
+  cosineVecSim,
   feedbackMultiplier,
   getRecentlyInjectedMemoryIds,
   getSessionInjection,
@@ -23,7 +27,14 @@ import {
   termsFor,
   trackInjectedMemories,
   trackSessionInjection,
+  truncateAtSentenceBoundary,
 } from "../src/services/guidance-service";
+import {
+  autoRemediateStubbornEnabled,
+  diagnoseStubbornRule,
+  ruleMetrics,
+} from "../src/services/learning-eval-service";
+import { replaceProfileLine } from "../src/services/memory-lifecycle";
 import {
   cosineSimilarity,
   dedupeMindResonanceBlocks,
@@ -31,6 +42,8 @@ import {
   detectScenario,
   enrichCheckRulesResult,
   getAllScenarios,
+  isNonEmptyGraphEntity,
+  isStubbornRuleRelevant,
   registerScenario,
   renderMindResonanceMarkdown,
   resonanceSignature,
@@ -38,7 +51,8 @@ import {
   type ResonancePayload,
 } from "../src/services/mind-resonance-service";
 import { canAutoPublishDraft } from "../src/services/profile-draft";
-import { capText, profileSaturation } from "../src/services/profile-read";
+import { capText, deduplicateRuleLines, isNearDuplicateRule, profileSaturation, sanitizeProfileContent } from "../src/services/profile-read";
+import { resolveFineGrainedAttribution } from "../src/services/retrospective-service";
 import {
   AUTO_PUBLISH_MIN_SEEN,
   autoPublishEnabled,
@@ -447,5 +461,216 @@ describe("self-evolution upgrades", () => {
     const stacked = `${budgeted}\n\n${budgeted}`;
     const deduped = dedupeMindResonanceBlocks(stacked);
     expect(deduped.split("【心领神会·默契前置激活层 (Mind Resonance)】").length - 1).toBe(1);
+  });
+
+  it("purifies Mind Resonance injection: sentence-boundary truncation, cross-domain stubborn filtering, and empty graph entity exclusion", () => {
+    // 1) Sentence-boundary truncation avoids chopping mid-sentence
+    const longRule = "长任务不得中途停止：用户下达全部做完类指令后，须持续推进至全部子项完成；若遇阻塞须明确说明阻塞点与备选方案，严禁半途停下反问用户。";
+    const clipped = truncateAtSentenceBoundary(longRule, 46);
+    expect(clipped.endsWith("；") || clipped.endsWith("。") || clipped.endsWith("…")).toBe(true);
+    expect(clipped).not.toMatch(/阻塞点与$/);
+    expect(clipped.length).toBeLessThanOrEqual(46);
+
+    // 2) Cross-domain stubborn rules do not pollute unrelated engineering tasks
+    const mementoCtx = {
+      project: "memento",
+      scenario: DEFAULT_DOMAIN_SCENARIOS[0]!,
+      query: "排查 memento 数据库写放大与检索性能问题",
+      knownProjects: ["memento", "WorkBuddy", "pubchem", "filmkit"],
+    };
+    expect(isStubbornRuleRelevant("用户撰写日报时要求：尽量通俗易懂，只陈述已完成的工作。", mementoCtx)).toBe(false);
+    expect(isStubbornRuleRelevant("WorkBuddy 第三方授权 Token 过期必须给出可操作指引而非静默失败。", mementoCtx)).toBe(false);
+    expect(isStubbornRuleRelevant("理论创新必须能证明指标增益：任何为论文添加的理论组件必须能说清作用机制。", mementoCtx)).toBe(false);
+    expect(isStubbornRuleRelevant("长任务不得中途停止，须持续推进至全部子项完成。", mementoCtx)).toBe(true);
+
+    // Matching domain/project contexts keep their domain stubborn rules
+    expect(
+      isStubbornRuleRelevant("用户撰写日报时要求：尽量通俗易懂。", { project: "easywork-copilot", query: "帮我写今天的工作日报" }),
+    ).toBe(true);
+    expect(
+      isStubbornRuleRelevant("WorkBuddy 第三方授权 Token 过期必须给出可操作指引。", { project: "WorkBuddy", query: "排查 token 过期" }),
+    ).toBe(true);
+
+    // 3) Empty-shell graph entities are stripped and skipStubborn prevents re-injecting stubborn block on delta turns
+    expect(isNonEmptyGraphEntity({ summary: "", observations: [], relations: [] })).toBe(false);
+    expect(isNonEmptyGraphEntity({ summary: "", observations: ["8800 条消息卡死"], relations: [] })).toBe(true);
+
+    const md = renderMindResonanceMarkdown(
+      {
+        scenario: DEFAULT_DOMAIN_SCENARIOS[0]!,
+        mindset: "严谨验证",
+        scoped_rules: [],
+        general_rules: ["始终用中文"],
+        entities: [
+          { name: "memento 对话图标", type: "concept", summary: "", observations: [], relations: [] },
+          { name: "项目对话页", type: "concept", summary: "大量消息分页渲染页面。", observations: ["改为随滚动逐段渲染。"], relations: [] },
+        ],
+        pitfalls: [],
+        skills: [
+          {
+            slug: "memento-acp",
+            title: "Antigravity ACP",
+            description: "用于自动检测并拉起官方 agy CLI。把通道从一次性调用升级为 JSON-RPC 2.0 双向流式通信，支持运行中插话与嵌套子智能体日志。".repeat(2),
+          },
+        ],
+        durable_corrections: [],
+        stubborn_rules: [{ statement: "必须验证生效再汇报。", times: 3 }],
+        blueprint_summary: "",
+        user_blueprint_summary: "",
+      },
+      null,
+      { skipStubborn: true },
+    );
+    expect(md).not.toContain("memento 对话图标");
+    expect(md).toContain("项目对话页");
+    expect(md).not.toContain("高频顽固红线");
+    expect(md).toContain("memento-acp");
+  });
+
+  it("performs fine-grained causal attribution for injected memories & skills instead of session-wide bundling", () => {
+    // Explicit causal annotations credit ONLY used items and penalize ONLY noise & repeated pitfalls
+    const fine = resolveFineGrainedAttribution({
+      outcome: "done",
+      pitfallsSeen: ["pit-hit"],
+      sessionMemoryIds: ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"],
+      sessionSkillSlugs: ["sk-good", "sk-noise"],
+      explicit: {
+        usedMemoryIds: ["m2"],
+        noiseMemoryIds: ["m5", "m6"],
+        usedSkillSlugs: ["sk-good"],
+        noiseSkillSlugs: ["sk-noise"],
+      },
+    });
+    expect(fine.mode).toBe("fine_grained");
+    expect(fine.posMemories).toEqual(["m2"]);
+    expect(fine.negMemories).toEqual(["m5", "m6", "pit-hit"]);
+    expect(fine.posSkills).toEqual(["sk-good"]);
+    expect(fine.negSkills).toEqual(["sk-noise"]);
+
+    // Fallback mode caps blind reinforcement tightly (<= 2)
+    const fb = resolveFineGrainedAttribution({
+      outcome: "done",
+      pitfallsSeen: [],
+      sessionMemoryIds: ["m1", "m2", "m3", "m4", "m5"],
+      sessionSkillSlugs: ["sk1", "sk2", "sk3"],
+      explicit: null,
+    });
+    expect(fb.mode).toBe("fallback");
+    expect(fb.posMemories).toEqual(["m4", "m5"]);
+    expect(fb.posSkills).toEqual(["sk1", "sk2"]);
+  });
+
+  it("supports pre-delivery direct completion guard auto-verify gating and prompt synthesis", () => {
+    const blockedNoEv = evaluateDirectAgentCompletionGuard("已经全部修复完成并上线生效！", [
+      { kind: "tool", name: "edit_file", detail: "src/app.ts", status: "done" },
+    ]);
+    expect(blockedNoEv?.blocked).toBe(true);
+
+    expect(guardAutoVerifyEnabled({ proactiveSettings: null })).toBe(true);
+    expect(guardAutoVerifyEnabled({ proactiveSettings: { guard_auto_verify: false } })).toBe(false);
+    expect(guardAutoVerifyEnabled({ proactiveSettings: { completion_guard: false, guard_auto_verify: true } })).toBe(false);
+
+    expect(
+      shouldTriggerDirectGuardAutoVerify({
+        user: { proactiveSettings: null },
+        guardRes: blockedNoEv,
+        sessionId: "sid-123",
+      }),
+    ).toBe(true);
+    // Never loop on retry, missing session, aborted, or user opt-out
+    expect(
+      shouldTriggerDirectGuardAutoVerify({
+        user: { proactiveSettings: null },
+        guardRes: blockedNoEv,
+        sessionId: "sid-123",
+        alreadyRetried: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldTriggerDirectGuardAutoVerify({
+        user: { proactiveSettings: null },
+        guardRes: blockedNoEv,
+        sessionId: "",
+      }),
+    ).toBe(false);
+    expect(
+      shouldTriggerDirectGuardAutoVerify({
+        user: { proactiveSettings: { guard_auto_verify: false } },
+        guardRes: blockedNoEv,
+        sessionId: "sid-123",
+      }),
+    ).toBe(false);
+
+    const prompt = buildGuardAutoVerifyPrompt(blockedNoEv!);
+    expect(prompt).toContain("完成守门员交付前拦截");
+    expect(prompt).toContain("部署或上线");
+  });
+
+  it("builds guidance eval probes, diagnoses stubborn rules for auto-remediation, and preserves full stubborn statements", () => {
+    const probe = buildPitfallProbeQuery("【memento】ioredis 单连接 XREAD BLOCK 阻塞健康检查。现象：状态接口偶发卡顿 7 秒；解决：改为独立 Redis 连接并增加回归测试。");
+    expect(probe).toContain("ioredis");
+    expect(probe).not.toContain("改为独立 Redis 连接");
+    expect(cosineVecSim([1, 2, 3], [1, 2, 3])).toBeCloseTo(1, 5);
+    expect(cosineVecSim([1, 0], [0, 1])).toBeCloseTo(0, 5);
+
+    expect(autoRemediateStubbornEnabled({ proactiveSettings: null })).toBe(true);
+    expect(autoRemediateStubbornEnabled({ proactiveSettings: { auto_remediate_stubborn: false } })).toBe(false);
+
+    expect(diagnoseStubbornRule("交付前必须跑全量单测并验证线上状态。", "### 沟通\n- 始终用中文回复")).toBe("missing_from_profile");
+    expect(diagnoseStubbornRule("这是一条极其冗长且不断重复细节描述的规矩".repeat(12), null)).toBe("truncated_or_verbose");
+    expect(diagnoseStubbornRule("代码写得干净一些。", "### 工作方式\n- 代码写得干净一些。")).toBe("missing_trigger_action");
+
+    const longStmt = "长任务不得中途停止：用户下达全部做完指令后须持续推进至全部子项完成；若遇阻塞须明确说明阻塞点与替代方案，不得做一半就停下来反问用户。";
+    const startMs = Date.UTC(2026, 11, 14);
+    const endMs = Date.UTC(2026, 11, 21);
+    const rm = ruleMetrics(
+      [
+        {
+          topicId: "t-long",
+          statement: longStmt,
+          status: "accepted",
+          acceptedAt: new Date(Date.UTC(2026, 11, 1)).toISOString(),
+          saidAt: new Date(Date.UTC(2026, 11, 16)).toISOString(),
+        },
+      ],
+      startMs,
+      endMs,
+    );
+    const stubborn = rm.stubborn as { topic_id: string; statement: string; times: number }[];
+    expect(stubborn[0]?.topic_id).toBe("t-long");
+    expect(stubborn[0]?.statement).toBe(longStmt);
+  });
+
+  it("deduplicates near-identical resident profile rules without merging distinct numbers/specs and fuzzily replaces rephrased rules", () => {
+    expect(
+      isNearDuplicateRule(
+        "抓取化学数据源时优先中文网站，且必须抓取中文名称。",
+        "抓取化学数据源时优先中文网站，并必须抓取中文名称",
+      ),
+    ).toBe(true);
+    // Distinct specs/numbers must never be merged
+    expect(isNearDuplicateRule("生产库配置 4C24G 内存规格", "生产库配置 2C12G 内存规格")).toBe(false);
+    expect(isNearDuplicateRule("本地服务监听端口 8080", "本地服务监听端口 8081")).toBe(false);
+
+    const deduped = deduplicateRuleLines([
+      "## 项目：WorkBuddy",
+      "- 抓取化学数据源时优先中文网站，且必须抓取中文名称。",
+      "- 化学数据抓取以 CAS 为主，CAS 和 SMILES 为必须字段。",
+      "- 抓取化学数据源时优先中文网站，并必须抓取中文名称",
+    ]);
+    expect(deduped).toEqual([
+      "## 项目：WorkBuddy",
+      "- 抓取化学数据源时优先中文网站，且必须抓取中文名称。",
+      "- 化学数据抓取以 CAS 为主，CAS 和 SMILES 为必须字段。",
+    ]);
+
+    const cleaned = sanitizeProfileContent(deduped.join("\n"));
+    expect(cleaned.match(/优先中文网站/g)?.length).toBe(1);
+
+    // Fuzzy replacement catches slightly rephrased superseded profile entries
+    const prof = "### 铁律\n- 抓取化学数据源时优先中文网站，并必须抓取中文名称\n- 修改数据前先备份原表数据\n";
+    const replaced = replaceProfileLine(prof, "抓取化学数据源时优先中文网站，且必须抓取中文名称。", "化学数据源优先抓取中文官网并保留中文名。");
+    expect(replaced).toContain("- 化学数据源优先抓取中文官网并保留中文名。");
+    expect(replaced).not.toContain("并必须抓取中文名称");
   });
 });

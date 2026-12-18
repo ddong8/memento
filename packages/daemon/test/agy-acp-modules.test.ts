@@ -7,6 +7,7 @@ import { AskQuestionBridge } from "../src/agy-acp-runner/ask-question-bridge.js"
 import { BackgroundTaskTracker } from "../src/agy-acp-runner/background-tracker.js";
 import type { Json } from "../src/agy-acp-runner/helpers.js";
 import { AcpStdioClient, filterAgyStderr, PermissionBridge } from "../src/agy-acp-runner/rpc-client.js";
+import { buildAcpSessionParams, extractResumedTurnDelta } from "../src/agy-acp-runner/session-setup.js";
 import { SubagentTracker } from "../src/agy-acp-runner/subagent-tracker.js";
 
 const tmpRoot = mkdtempSync(join(tmpdir(), "agy-acp-modules-test-"));
@@ -416,5 +417,24 @@ describe("BackgroundTaskTracker and AskQuestionBridge", () => {
     expect(a2.reply).toContain("v2");
     expect(bridge.hasOpen).toBe(false);
     expect(bridge.shouldSuppressFallbackText).toBe(false);
+  });
+
+  it("only attaches systemPrompt.append on new ACP sessions and extracts live steering delta on resume", () => {
+    const newParams = buildAcpSessionParams("/repo/memento", "【心领神会·默契前置激活层 (Mind Resonance)】\n规则", false);
+    expect(newParams).toMatchObject({
+      cwd: "/repo/memento",
+      mcpServers: [],
+      _meta: { antigravity: { systemPrompt: { append: "【心领神会·默契前置激活层 (Mind Resonance)】\n规则" } } },
+    });
+
+    const resumeParams = buildAcpSessionParams("/repo/memento", "【心领神会·默契前置激活层 (Mind Resonance)】\n重复块", true);
+    expect(resumeParams).toEqual({ cwd: "/repo/memento", mcpServers: [] });
+    expect(resumeParams).not.toHaveProperty("_meta");
+
+    const delta = extractResumedTurnDelta(
+      "【心领神会·默契前置激活层 (Mind Resonance)】\n\n【当前会话实时纠偏与行为守则】：\n- 只修改服务端\n\n【回复约束】\n- 始终用中文回复",
+    );
+    expect(delta).toBe("【当前会话实时纠偏与行为守则】：\n- 只修改服务端");
+    expect(extractResumedTurnDelta("【心领神会·默契前置激活层 (Mind Resonance)】\n识别场景：通用")).toBe("");
   });
 });

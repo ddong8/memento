@@ -15,7 +15,7 @@ import * as aiHealth from "./ai-health";
 import { callPlainChat } from "./ai-provider";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
-import { getRecentlyInjectedMemoryIds, getSessionInjection, recordMemoryFeedback } from "./guidance-service";
+import { getSessionInjection, recordMemoryFeedback } from "./guidance-service";
 import { recordOnlineGraphObservation } from "./mind-resonance-service";
 import { recordSkillOutcome, slugify, uniqueSlug, upsertMinedSkill, type SkillRow } from "./skills";
 import { addTodo, cleanTitle, closeTodo, openTodos, parseDue, type TodoRow } from "./todos";
@@ -415,6 +415,97 @@ async function recordReview(db: Db, userId: string, cand: Candidate, outcome: st
     });
 }
 
+export interface FineGrainedAttributionInput {
+  outcome: string;
+  pitfallsSeen: string[];
+  sessionMemoryIds: string[];
+  sessionSkillSlugs: string[];
+  minedSkillSlug?: string | null;
+  explicit?: {
+    usedMemoryIds?: string[];
+    noiseMemoryIds?: string[];
+    usedSkillSlugs?: string[];
+    noiseSkillSlugs?: string[];
+  } | null;
+}
+
+export interface FineGrainedAttributionPlan {
+  mode: "fine_grained" | "fallback";
+  posMemories: string[];
+  negMemories: string[];
+  posSkills: string[];
+  negSkills: string[];
+}
+
+/**
+ * Compute causal per-item feedback attribution for injected memories & skills.
+ * Uses explicit session-reviewer annotations (used vs noise) whenever present so irrelevant
+ * co-injected items are never blindly rewarded alongside a single helpful memory.
+ */
+export function resolveFineGrainedAttribution(input: FineGrainedAttributionInput): FineGrainedAttributionPlan {
+  const pitfallsSeen = [...new Set(input.pitfallsSeen.filter(Boolean))];
+  const pitfallSet = new Set(pitfallsSeen);
+  const exp = input.explicit ?? {};
+  const usedMems = [...new Set((exp.usedMemoryIds ?? []).filter((id) => Boolean(id) && !pitfallSet.has(id)))];
+  const noiseMems = [...new Set([...(exp.noiseMemoryIds ?? []), ...pitfallsSeen].filter(Boolean))];
+  const usedSkills = [
+    ...new Set([
+      ...(exp.usedSkillSlugs ?? []),
+      ...(input.outcome === "done" && input.minedSkillSlug ? [input.minedSkillSlug] : []),
+    ].filter(Boolean)),
+  ];
+  const noiseSkills = [...new Set((exp.noiseSkillSlugs ?? []).filter((s) => Boolean(s) && !usedSkills.includes(s)))];
+
+  const hasExplicit =
+    (exp.usedMemoryIds?.length ?? 0) > 0 ||
+    (exp.noiseMemoryIds?.length ?? 0) > 0 ||
+    (exp.usedSkillSlugs?.length ?? 0) > 0 ||
+    (exp.noiseSkillSlugs?.length ?? 0) > 0;
+
+  if (hasExplicit) {
+    return {
+      mode: "fine_grained",
+      posMemories: usedMems,
+      negMemories: noiseMems.filter((id) => !usedMems.includes(id)),
+      posSkills: usedSkills,
+      negSkills: noiseSkills,
+    };
+  }
+
+  // Conservative fallback when reviewer omitted explicit attribution: only credit strictly
+  // session-scoped injections with a narrow cap (<= 2) to prevent cross-session noise reinforcement.
+  const narrowMems = [...new Set(input.sessionMemoryIds.filter(Boolean))].slice(-2);
+  const narrowSkills = [...new Set([...input.sessionSkillSlugs, ...(input.minedSkillSlug ? [input.minedSkillSlug] : [])].filter(Boolean))];
+  if (pitfallsSeen.length) {
+    return {
+      mode: "fallback",
+      posMemories: [],
+      negMemories: pitfallsSeen,
+      posSkills: [],
+      negSkills: input.outcome === "failed" ? narrowSkills.slice(0, 2) : [],
+    };
+  }
+  if (input.outcome === "done") {
+    return {
+      mode: "fallback",
+      posMemories: narrowMems,
+      negMemories: [],
+      posSkills: narrowSkills.slice(0, 2),
+      negSkills: [],
+    };
+  }
+  if (input.outcome === "failed") {
+    return {
+      mode: "fallback",
+      posMemories: [],
+      negMemories: narrowMems,
+      posSkills: [],
+      negSkills: narrowSkills.slice(0, 2),
+    };
+  }
+  return { mode: "fallback", posMemories: [], negMemories: [], posSkills: [], negSkills: [] };
+}
+
 export async function reviewSession(
   db: Db,
   settings: Settings,
@@ -426,6 +517,46 @@ export async function reviewSession(
   const onDevice = cand.machineId ? ((await devicePitfalls(db, redis, user))[cand.machineId] ?? []).map((p) => p.id) : [];
   const known = await loadKnown(db, user.id, cand.project, onDevice);
   const { skillsText, pitfallsText, todosText } = renderKnown(known);
+
+  // Load session-scoped injected memories & skills BEFORE building prompt so the reviewer
+  // can perform causal fine-grained attribution (used vs noise) instead of session-wide bundling.
+  const injected = await getSessionInjection(redis, user.id, {
+    sessionId: cand.sessionId ?? null,
+    project: cand.project ?? null,
+  }).catch(() => ({ memoryIds: [] as string[], skillSlugs: [] as string[], updatedAt: 0 }));
+
+  const injectedMemMap = new Map<string, string>();
+  const injectedMemLines: string[] = [];
+  if (injected.memoryIds.length) {
+    const validIds = injected.memoryIds.slice(-12).map((id) => normalizeUuid(id)).filter((id): id is string => Boolean(id));
+    if (validIds.length) {
+      const memRows = await db
+        .select({ id: userMemories.id, key: userMemories.key, category: userMemories.category, content: userMemories.content })
+        .from(userMemories)
+        .where(and(eq(userMemories.userId, user.id), inArray(userMemories.id, validIds)));
+      memRows.forEach((m, idx) => {
+        const ref = `m${idx + 1}`;
+        injectedMemMap.set(ref, m.id);
+        injectedMemLines.push(`${ref} [${m.category}] ${(m.content || m.key || "").slice(0, 140)}`);
+      });
+    }
+  }
+  const injectedSkillMap = new Map<string, string>();
+  const injectedSkillLines: string[] = [];
+  if (injected.skillSlugs.length) {
+    const slugs = [...new Set(injected.skillSlugs)].slice(-8);
+    slugs.forEach((slug, idx) => {
+      const ref = `sk${idx + 1}`;
+      injectedSkillMap.set(ref, slug);
+      injectedSkillLines.push(`${ref} ${slug}`);
+    });
+  }
+  const injectedSection =
+    injectedMemLines.length || injectedSkillLines.length
+      ? `\n## 本次会话前注入给 AI 的记忆与技能（用于细粒度因果评估）\n${
+          injectedMemLines.length ? `记忆：\n${injectedMemLines.join("\n")}\n` : ""
+        }${injectedSkillLines.length ? `技能：\n${injectedSkillLines.join("\n")}\n` : ""}`
+      : "";
 
   const prompt = `你在帮一位开发者复盘他和 AI 编程工具的一次会话，目的是让以后的 AI 少走弯路。下面是会话的压缩记录：【用户】是他亲手打的话，【AI】是 AI 的回复，⚙ 是 AI 调用的工具，↳ 出错 是失败的工具结果。
 
@@ -441,7 +572,7 @@ ${pitfallsText}
 
 ## 还没完成的待办
 ${todosText}
-
+${injectedSection}
 ## 请提炼
 1. outcome：done（目标达成）| partial（做了一部分）| failed（没做成）| chat（只是聊天/问答，没干活）。summary：一句话说这次会话干了什么、结果如何。
 2. skill：只有当这次会话**成功完成**了一个多步骤流程、而且这个流程绑定了用户自己的环境（他的项目、机器、服务、目录、命令），以后很可能再做时才填，否则填 null。通用知识（怎么写 Python、git 基本用法）不算。
@@ -454,9 +585,10 @@ ${todosText}
 4. todos_new：会话结束时还没做完、而用户明确想做的事（用户说了以后再做，或 AI 提出后用户同意留到以后）。AI 自己随口建议但用户没回应的不算。title 是动宾短语，due 为 YYYY-MM-DD 或 null。
 5. todos_done：已知待办里，这次会话明确做完了的，填编号（如 "d1"）和一句依据。
 6. pitfalls_cleared：已记下的坑里，这次会话亲眼证明已经不成立的，填编号（如 "p2"）和一句依据。例如坑里说缺某个命令、某个命令不可用，这次会话里直接用它跑成功了。只是没碰到、或只是相关的，不算。
+7. injection_feedback（仅当上面列出了注入的记忆或技能时填写）：标出本次会话中 AI 确实用上/遵循并产生正向帮助的编号（used_memories 如 ["m1"]，used_skills 如 ["sk1"]），以及明显与本次任务无关、属于噪音或误导的编号（noise_memories、noise_skills）。不确定就不填。
 
 宁缺毋滥：拿不准就不填。只输出 JSON：
-{"outcome": "done", "summary": "...", "skill": null, "pitfalls": [], "todos_new": [], "todos_done": [], "pitfalls_cleared": []}
+{"outcome": "done", "summary": "...", "skill": null, "pitfalls": [], "todos_new": [], "todos_done": [], "pitfalls_cleared": [], "injection_feedback": {"used_memories": [], "noise_memories": [], "used_skills": [], "noise_skills": []}}
 skill 的格式：{"match": null, "slug": "...", "title": "...", "description": "...", "body": "...", "project": "...", "changes": ""}
 pitfall 的格式：{"kind": "env", "match": null, "title": "...", "symptom": "...", "cause": "...", "fix": "...", "project": "..."}
 todo 的格式：{"title": "...", "detail": null, "due": null}；done 的格式：{"d": "d1", "evidence": "..."}；cleared 的格式：{"p": "p2", "evidence": "..."}`;
@@ -551,28 +683,52 @@ todo 的格式：{"title": "...", "detail": null, "due": null}；done 的格式�
   const rawOut = String(data.outcome ?? "unknown");
   const outcome = ["done", "partial", "failed", "chat"].includes(rawOut) ? rawOut : "unknown";
   const pitfallsSeen = Array.isArray(result.pitfalls_seen) ? (result.pitfalls_seen as string[]) : [];
-  const injected = await getSessionInjection(redis, user.id, {
-    sessionId: cand.sessionId ?? null,
-    project: cand.project ?? null,
-  }).catch(() => ({ memoryIds: [] as string[], skillSlugs: [] as string[], updatedAt: 0 }));
-  const targetMemIds = injected.memoryIds.length
-    ? injected.memoryIds
-    : await getRecentlyInjectedMemoryIds(redis, user.id).catch(() => []);
-  const targetSkillSlugs = [...new Set([...injected.skillSlugs, ...(typeof result.skill === "string" ? [result.skill] : [])])];
 
-  if (pitfallsSeen.length) {
-    // Known pitfall was hit again in this session -> record negative attribution so ranking/review surfaces it
-    void recordMemoryFeedback(db, pitfallsSeen, "neg");
-    if (outcome === "failed" && targetSkillSlugs.length) {
-      void recordSkillOutcome(db, user.id, targetSkillSlugs, "neg");
+  const fbObj =
+    data.injection_feedback && typeof data.injection_feedback === "object" && !Array.isArray(data.injection_feedback)
+      ? (data.injection_feedback as Record<string, unknown>)
+      : null;
+  const resolveRefs = (rawList: unknown, refMap: Map<string, string>): string[] => {
+    if (!Array.isArray(rawList)) return [];
+    const ids: string[] = [];
+    for (const item of rawList) {
+      const k = String(item ?? "").trim();
+      const hit = refMap.get(k);
+      if (hit) ids.push(hit);
     }
-  } else if (outcome === "done") {
-    // Session completed cleanly without repeating any known pitfalls -> reinforce session-injected memories & skills
-    if (targetMemIds.length) void recordMemoryFeedback(db, targetMemIds.slice(-8), "pos");
-    if (targetSkillSlugs.length) void recordSkillOutcome(db, user.id, targetSkillSlugs, "pos");
-  } else if (outcome === "failed") {
-    if (targetMemIds.length) void recordMemoryFeedback(db, targetMemIds.slice(-4), "neg");
-    if (targetSkillSlugs.length) void recordSkillOutcome(db, user.id, targetSkillSlugs, "neg");
+    return [...new Set(ids)];
+  };
+  const explicit = fbObj
+    ? {
+        usedMemoryIds: resolveRefs(fbObj.used_memories, injectedMemMap),
+        noiseMemoryIds: resolveRefs(fbObj.noise_memories, injectedMemMap),
+        usedSkillSlugs: resolveRefs(fbObj.used_skills, injectedSkillMap),
+        noiseSkillSlugs: resolveRefs(fbObj.noise_skills, injectedSkillMap),
+      }
+    : null;
+
+  const plan = resolveFineGrainedAttribution({
+    outcome,
+    pitfallsSeen,
+    sessionMemoryIds: injected.memoryIds,
+    sessionSkillSlugs: injected.skillSlugs,
+    minedSkillSlug: typeof result.skill === "string" ? result.skill : null,
+    explicit,
+  });
+
+  if (plan.posMemories.length) void recordMemoryFeedback(db, plan.posMemories, "pos");
+  if (plan.negMemories.length) void recordMemoryFeedback(db, plan.negMemories, "neg");
+  if (plan.posSkills.length) void recordSkillOutcome(db, user.id, plan.posSkills, "pos");
+  if (plan.negSkills.length) void recordSkillOutcome(db, user.id, plan.negSkills, "neg");
+
+  if (injected.memoryIds.length || injected.skillSlugs.length || plan.mode === "fine_grained") {
+    result.attribution = {
+      mode: plan.mode,
+      used_memories: plan.posMemories.length,
+      noise_memories: explicit?.noiseMemoryIds.length ?? 0,
+      used_skills: plan.posSkills.length,
+      noise_skills: explicit?.noiseSkillSlugs.length ?? 0,
+    };
   }
   await recordReview(db, user.id, cand, outcome, String(data.summary ?? "").slice(0, 500), result);
   return result;

@@ -1,12 +1,77 @@
 // What an AI should know before it acts: user rules, past pitfalls, and learned skills
 // (server/server/services/guidance_service.py + touch_recalled from memory_lifecycle.py).
+import { createHash } from "node:crypto";
+
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
+import { cacheGet, cacheSet } from "../cache";
+import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { skills, userMemories, users } from "../db/pulled/schema";
+import { callEmbeddingServer, resolveUserEmbeddingSettings } from "./embedding";
+import { nearestMemories } from "./memory-vectors";
+import { isRerankConfigured, rerankPassages, resolveUserRerankSettings } from "./rerank";
 import { readSkillOutcomes, skillEffectivenessMultiplier, type SkillOutcomeStat } from "./skills";
 import { segment } from "./tokenize";
+
+/**
+ * Truncate text cleanly at a sentence or clause boundary so injected rules/skills/summaries
+ * never break mid-sentence or mid-word.
+ */
+export function truncateAtSentenceBoundary(raw: string, maxChars: number): string {
+  const text = (raw || "").trim();
+  if (!text || maxChars <= 0 || text.length <= maxChars) return text;
+  const slice = text.slice(0, maxChars);
+  const minPos = Math.max(16, Math.floor(maxChars * 0.52));
+
+  // Prefer strong sentence endings first: 。！？；.!?\n
+  let cut = -1;
+  for (let i = slice.length - 1; i >= minPos; i--) {
+    const ch = slice[i]!;
+    if (ch === "。" || ch === "！" || ch === "？" || ch === "；" || ch === "\n" || ch === ";" || ch === "!" || ch === "?") {
+      cut = i + 1;
+      break;
+    }
+    if (ch === "." && (i === slice.length - 1 || /\s/.test(slice[i + 1]!))) {
+      cut = i + 1;
+      break;
+    }
+  }
+  if (cut >= minPos) {
+    return slice.slice(0, cut).trimEnd();
+  }
+
+  // Secondary: clause punctuation or closing paren/bracket
+  for (let i = slice.length - 1; i >= minPos; i--) {
+    const ch = slice[i]!;
+    if (ch === "，" || ch === "," || ch === "、" || ch === "：" || ch === ":" || ch === "）" || ch === ")" || ch === "】" || ch === "]") {
+      cut = ch === "）" || ch === ")" || ch === "】" || ch === "]" ? i + 1 : i;
+      break;
+    }
+  }
+  if (cut >= minPos) {
+    return `${slice.slice(0, cut).trimEnd()}…`;
+  }
+
+  return `${text.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+export function cosineVecSim(a: readonly number[], b: readonly number[]): number {
+  if (!a.length || a.length !== b.length) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    const av = a[i]!;
+    const bv = b[i]!;
+    dot += av * bv;
+    na += av * av;
+    nb += bv * bv;
+  }
+  if (na <= 0 || nb <= 0) return 0;
+  return dot / (Math.sqrt(na) * Math.sqrt(nb));
+}
 
 export const ALWAYS_ON = ["rule", "rules", "preference"] as const;
 export const ACTIVE = "active";
@@ -320,42 +385,180 @@ async function loadSkillOutcomes(db: Db, user: { id: string; proactiveSettings?:
   }
 }
 
+export interface SemanticGuidanceOpts {
+  query?: string | null;
+  queryVector?: number[] | null;
+  settings?: Settings;
+  redis?: Redis | null;
+  rerankTimeoutMs?: number;
+}
+
+const SKILL_SEM_MIN = 0.36;
+const SKILL_EMB_TTL_SEC = 24 * 3600;
+
+async function resolveSkillVectors(
+  pubSkills: { id: string; slug: string; title: string; description: string; project: string | null }[],
+  effSettings: Settings,
+  redis: Redis | null,
+): Promise<Map<string, number[]>> {
+  const out = new Map<string, number[]>();
+  if (!pubSkills.length) return out;
+  const missing: { skill: (typeof pubSkills)[number]; key: string; text: string }[] = [];
+  await Promise.all(
+    pubSkills.map(async (s) => {
+      const text = `${s.title} ${s.slug} ${s.project || ""} ${s.description}`.trim().slice(0, 600);
+      const hash = createHash("sha1").update(text, "utf8").digest("hex").slice(0, 12);
+      const key = `skill_emb:v1:${s.id}:${hash}`;
+      const cached = await cacheGet(redis, key).catch(() => null);
+      if (Array.isArray(cached) && cached.length > 0 && typeof cached[0] === "number") {
+        out.set(s.slug, cached as number[]);
+      } else {
+        missing.push({ skill: s, key, text });
+      }
+    }),
+  );
+  if (missing.length) {
+    try {
+      const vecs = await callEmbeddingServer(
+        effSettings,
+        redis,
+        missing.map((m) => m.text),
+        4,
+      );
+      if (vecs && vecs.length === missing.length) {
+        await Promise.allSettled(
+          missing.map((m, idx) => {
+            const v = vecs[idx];
+            if (!v?.length) return Promise.resolve();
+            out.set(m.skill.slug, v);
+            return cacheSet(redis, m.key, v, SKILL_EMB_TTL_SEC);
+          }),
+        );
+      }
+    } catch {
+      /* semantic skill matching degrades cleanly to lexical */
+    }
+  }
+  return out;
+}
+
 export async function matchPublishedSkills(
   db: Db,
-  user: { id: string; proactiveSettings?: unknown },
+  user: { id: string; proactiveSettings?: unknown; llmSettings?: unknown },
   terms: string[],
   project?: string | null,
   limit = SKILL_LIMIT,
+  semanticOpts?: SemanticGuidanceOpts,
 ): Promise<{ slug: string; title: string; description: string; score: number }[]> {
-  if (!terms.length && !project) return [];
+  const cleanQuery = (semanticOpts?.query || "").trim();
+  if (!terms.length && !project && !cleanQuery) return [];
   const proj = (project || "").trim().toLowerCase() || null;
   const [pubSkills, outcomes] = await Promise.all([
     db.select().from(skills).where(and(eq(skills.userId, user.id), eq(skills.status, "published"))),
     loadSkillOutcomes(db, user),
   ]);
-  return pubSkills
+  if (!pubSkills.length) return [];
+
+  let qVec: number[] | null = semanticOpts?.queryVector ?? null;
+  let skillVecs = new Map<string, number[]>();
+  const effEmbedSettings = semanticOpts?.settings ? resolveUserEmbeddingSettings(semanticOpts.settings, user) : undefined;
+  if (effEmbedSettings && (qVec?.length || cleanQuery.length >= 4)) {
+    try {
+      if (!qVec?.length && cleanQuery) {
+        const res = await callEmbeddingServer(effEmbedSettings, semanticOpts?.redis ?? null, [cleanQuery.slice(0, 500)], 3);
+        qVec = res?.[0] ?? null;
+      }
+      if (qVec?.length) {
+        skillVecs = await resolveSkillVectors(pubSkills, effEmbedSettings, semanticOpts?.redis ?? null);
+      }
+    } catch {
+      /* degrade gracefully */
+    }
+  }
+
+  let ranked = pubSkills
     .map((s) => {
-      const base =
-        score(`${s.slug} ${s.title} ${s.description} ${s.project || ""}`, terms) +
-        (proj && (s.project || "").toLowerCase() === proj ? 3 : 0);
+      const lex = score(`${s.slug} ${s.title} ${s.description} ${s.project || ""}`, terms);
+      const projBonus = proj && (s.project || "").toLowerCase() === proj ? 3 : 0;
+      const sv = skillVecs.get(s.slug);
+      const cos = qVec?.length && sv?.length ? cosineVecSim(qVec, sv) : 0;
+      const semBonus = cos >= SKILL_SEM_MIN ? Math.round((cos - 0.3) * 8 * 100) / 100 : 0;
+      const base = lex + projBonus + semBonus;
       const mult = skillEffectivenessMultiplier(outcomes[s.slug]);
-      return { slug: s.slug, title: s.title, description: s.description, score: Math.round(base * mult * 100) / 100, base };
+      return {
+        slug: s.slug,
+        title: s.title,
+        description: s.description,
+        text: `${s.title} (${s.slug}) ${s.project ? `[${s.project}] ` : ""}${s.description}`,
+        score: Math.round(base * mult * 100) / 100,
+        base,
+      };
     })
     .filter((x) => x.base > 0)
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score);
+
+  if (ranked.length >= 2 && cleanQuery && semanticOpts?.settings) {
+    const rrSettings = resolveUserRerankSettings(semanticOpts.settings, user);
+    if (isRerankConfigured(rrSettings)) {
+      const cap = Math.min(8, ranked.length);
+      const top = ranked.slice(0, cap);
+      const rrRes = await rerankPassages(
+        { ...rrSettings, rerankTimeoutMs: Math.min(rrSettings.rerankTimeoutMs, semanticOpts.rerankTimeoutMs ?? 2500) },
+        cleanQuery,
+        top,
+        { maxCandidates: cap },
+      ).catch(() => null);
+      if (rrRes?.used) {
+        const reranked = rrRes.items.map((item) => {
+          const rScore = rrRes.scores.get(item) ?? 0;
+          return { ...item, score: Math.round((item.score * 0.55 + rScore * 4.5) * 100) / 100 };
+        });
+        reranked.sort((a, b) => b.score - a.score);
+        ranked = [...reranked, ...ranked.slice(cap)];
+      }
+    }
+  }
+
+  return ranked
     .slice(0, limit)
     .map(({ slug, title, description, score: sc }) => ({ slug, title, description, score: sc }));
 }
 
 export async function guidanceFor(
   db: Db,
-  user: { id: string; proactiveSettings?: unknown },
+  user: { id: string; proactiveSettings?: unknown; llmSettings?: unknown },
   action: string | null | undefined,
   project?: string | null,
   query?: string | null,
+  opts?: { settings?: Settings; redis?: Redis | null },
 ) {
   const terms = termsFor(action, query);
   const proj = (project || "").trim().toLowerCase() || null;
+  const cleanQuery = [action, project, query].filter(Boolean).join(" ").trim();
+
+  let qVec: number[] | null = null;
+  const semanticSimById = new Map<string, number>();
+  if (opts?.settings && cleanQuery.length >= 4) {
+    try {
+      const effEmbed = resolveUserEmbeddingSettings(opts.settings, user);
+      const vecs = await callEmbeddingServer(effEmbed, opts.redis ?? null, [cleanQuery.slice(0, 500)], 3);
+      qVec = vecs?.[0] ?? null;
+      if (qVec?.length) {
+        const nears = await nearestMemories(db, user.id, qVec, {
+          categories: [...ALWAYS_ON, "pitfall", "project", "architecture"],
+          limit: 16,
+          minSim: 0.45,
+        });
+        for (const n of nears) {
+          const emb = Array.isArray(n.embedding) ? (n.embedding as number[]) : null;
+          const sim = emb?.length ? cosineVecSim(qVec, emb) : 0.6;
+          if (sim >= 0.45) semanticSimById.set(n.id, sim);
+        }
+      }
+    } catch {
+      /* degrade gracefully to lexical matching */
+    }
+  }
 
   const memories = await db
     .select()
@@ -375,16 +578,19 @@ export async function guidanceFor(
 
   for (const mem of memories) {
     const text = `${mem.key} ${mem.treePath || ""} ${mem.content}`;
-    const s = score(text, terms);
+    const lex = score(text, terms);
+    const sem = semanticSimById.get(mem.id) ?? 0;
+    const semBoost = sem >= 0.45 ? (sem - 0.35) * 6 : 0;
+    const s = lex + semBoost;
     const fb = feedbackMultiplier(mem.feedbackPos, mem.feedbackNeg);
     const memProj = projectOf(mem.treePath);
     const inProject = Boolean(proj && (memProj === proj || (mem.treePath || "").toLowerCase().includes(proj)));
     if (alwaysOnSet.has(mem.category)) {
       // Rules the user wrote or a correction taught (accepted ones) always count, matched or not
-      if (s || mem.source === "manual" || mem.source === "correction") rules.push([(s || 0.5) * fb, mem]);
+      if (s > 0 || mem.source === "manual" || mem.source === "correction") rules.push([(s || 0.5) * fb, mem]);
     } else if (mem.category === "pitfall") {
-      if (s || inProject) pitfalls.push([(s + (inProject ? 3 : 0)) * fb, mem]);
-    } else if (inProject && s) {
+      if (s > 0 || inProject) pitfalls.push([(s + (inProject ? 3 : 0)) * fb, mem]);
+    } else if (inProject && s > 0) {
       rules.push([s * fb, mem]);
     }
   }
@@ -404,7 +610,12 @@ export async function guidanceFor(
   const chosenRules = best(rules, RULES_LIMIT);
   const chosenPitfalls = best(pitfalls, PITFALL_LIMIT);
 
-  const chosenSkills = await matchPublishedSkills(db, user, terms, proj, SKILL_LIMIT);
+  const chosenSkills = await matchPublishedSkills(db, user, terms, proj, SKILL_LIMIT, {
+    query: cleanQuery,
+    queryVector: qVec,
+    settings: opts?.settings,
+    redis: opts?.redis ?? null,
+  });
 
   await touchRecalled(db, [...chosenRules, ...chosenPitfalls].map((m) => m.id));
 

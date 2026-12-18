@@ -36,7 +36,7 @@ import {
   type Json,
 } from "./helpers.js";
 import { AcpStdioClient, PermissionBridge } from "./rpc-client.js";
-import { configureAcpModel, openAcpSession } from "./session-setup.js";
+import { buildAcpSessionParams, configureAcpModel, extractResumedTurnDelta, openAcpSession } from "./session-setup.js";
 import { SubagentTracker } from "./subagent-tracker.js";
 
 const argv = process.argv.slice(2);
@@ -810,14 +810,8 @@ async function main(): Promise<void> {
     STARTUP_RPC_TIMEOUT_MS,
   );
 
-  const meta = args.systemAppend
-    ? { _meta: { antigravity: { systemPrompt: { append: args.systemAppend } } } }
-    : {};
-  const baseParams: Json = {
-    cwd: args.cwd || process.cwd(),
-    mcpServers: [],
-    ...meta,
-  };
+  const isResume = Boolean(args.conversation);
+  const baseParams = buildAcpSessionParams(args.cwd || process.cwd(), args.systemAppend, isResume);
 
   if (args.conversation) {
     // Snapshot transcript EOF before resuming so older turns are never replayed by parentTailer
@@ -881,7 +875,9 @@ async function main(): Promise<void> {
 
   armActivityTimeout(true);
 
-  sendPrompt(args.prompt, false);
+  const resumedDelta = isResume ? extractResumedTurnDelta(args.systemAppend) : "";
+  const effectivePrompt = resumedDelta ? `${resumedDelta}\n\n${args.prompt}` : args.prompt;
+  sendPrompt(effectivePrompt, false);
   for (const early of earlyInputs.splice(0)) {
     handleUserInput(early.qid, early.text);
   }

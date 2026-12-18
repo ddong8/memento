@@ -874,10 +874,20 @@ export async function runEvaluateLearning(deps: SchedulerDeps) {
   for (const user of await activeUsers(deps.db)) {
     try {
       const weeks = await learningEval.runLearningEval(deps.db, user);
+      const remediation = await learningEval
+        .remediateStubbornRules(deps.db, deps.settings, deps.redis(), user)
+        .catch(() => ({ applied: [], skipped: 0 }));
       const drop = learningEval.regression(await learningEval.recentWeeks(deps.db, user, 6));
-      out[user.id] = { weeks, regression: drop };
+      out[user.id] = { weeks, regression: drop, remediated: remediation.applied.length };
       if (drop && (await aiHealth.claimAlert(deps.redis(), `learning_eval:${user.id}:${drop.week}`, 30 * 86400))) {
-        await notifyUser(deps, user.id, "health", "Memento 学过还犯变多了", `${learningEval.regressionText(drop)}到「系统健康」看是哪些规矩。`);
+        const remNote = remediation.applied.length ? `已自动强化重写 ${remediation.applied.length} 条高频再犯规矩，` : "";
+        await notifyUser(
+          deps,
+          user.id,
+          "health",
+          "Memento 学过还犯变多了",
+          `${learningEval.regressionText(drop)}${remNote}到「系统健康」看详情。`,
+        );
       }
     } catch (e) {
       out[user.id] = { error: ((e as Error).message || String(e)).slice(0, 200) };

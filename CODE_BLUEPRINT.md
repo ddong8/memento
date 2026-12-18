@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `80aac2a0` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `3c6cb1fe` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 336 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `0d32edc0` (2026-12-18): feat(evolution): 修复直连守门员判定并补齐自进化可配置开关、检索权重、技能胜率与画像回滚
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-SELF-EVOLVE`, `R-PERSONA-ONBOARD`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-MEMORY-NO-STALE-FACT`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`
+- 最近改动 (Latest): `ed8650f4` (2026-12-18): fix(ask): 修复长任务流式回放丢过程与正文及思考耗时重置问题
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-SHOW-TIMES`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L726-L743 |
 | 9. Recent Architectural Evolutions | L745-L752 |
 | 10. Key Environment Variables & Configuration | L754-L766 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L776 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L777 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `ed8650f4` (2026-12-18): fix(ask): 修复长任务流式回放丢过程与正文及思考耗时重置问题
 - `0d32edc0` (2026-12-18): feat(evolution): 修复直连守门员判定并补齐自进化可配置开关、检索权重、技能胜率与画像回滚
 - `85732764` (2026-12-18): feat(server): 打通直连守门员、高置信自动转正、评测自动调权与心领神会去重裁剪
 - `3e4b2863` (2026-12-18): chore(deploy): 更新 filmkit 线上镜像至 v3.0.0 (a94941f20c29)
 - `e77de358` (2026-12-18): chore(deploy): 更新 filmkit 线上镜像至 v2.1.1 (f6c00207ea83)
 - `bb763380` (2026-12-18): chore(deploy): 更新 filmkit 线上镜像至 v2.1.0 (b4c7176daca2)
-- `e603d19f` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.2 (9f5cfd88d059)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,7 +772,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `0d32edc0` feat(evolution): 修复直连守门员判定并补齐自进化可配置开关、检索权重、技能胜率与画像回滚 → `R-SELF-EVOLVE`, `R-PERSONA-ONBOARD`
+- `ed8650f4` fix(ask): 修复长任务流式回放丢过程与正文及思考耗时重置问题 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-SHOW-TIMES`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-HANDOVER-ADOPTED`, `R-THINKING-FULL`, `R-STREAM-REPLAY-ANCHOR`, `S-RUN-STATE`
+- `0d32edc0` feat(evolution): 修复直连守门员判定并补齐自进化可配置开关、检索权重、技能胜率与画像回滚 → `R-PERSONA-ONBOARD`
 - `85732764` feat(server): 打通直连守门员、高置信自动转正、评测自动调权与心领神会去重裁剪 → `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-MEMORY-NO-STALE-FACT`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-SELF-EVOLVE`
 
 ---

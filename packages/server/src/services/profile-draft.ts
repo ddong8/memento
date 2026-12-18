@@ -45,7 +45,7 @@ ${args.memories}
 设备：${args.devices}
 
 ## 要求
-- 在当前画像基础上增删改，不要无故重写。已有条目除非被新证据推翻，否则保留；不要为了给新内容腾地方删掉已有的高频通用条目。${args.compressionNote}
+- 在当前画像基础上增删改，不要无故重写。已有条目除非被新证据推翻，否则保留；不要为了给新内容腾地方删掉已有的高频通用条目。同一小节内严禁出现语义重复或仅连接词不同的两条条目（合并为最完整的一条）。${args.compressionNote}
 - 只写能指导 AI 行为的内容：沟通方式、必须遵守的规则、工作习惯、技术偏好。不写提交哈希、一次性任务。
 - 通用部分不写某套具体系统的操作细节（某台服务器、某个集群、某个站点的命令、路径、版本号、账号）。这类内容能判断出属于哪个项目的，放进那个项目的小节；判断不出的，不写。放不下时，先合并语义重叠的条目，再将低频细节下沉到对应项目小节。
 - 每条都必须能在上面的原话或记忆里找到依据；只在一次随口的话里出现过的，不写。
@@ -163,6 +163,7 @@ export async function buildProfileDraft(
     .orderBy(desc(userMemories.updatedAt))
     .limit(120);
   const memories = rawMems
+    .filter((m) => m.source === "manual" || (m.feedbackNeg || 0) - (m.feedbackPos || 0) < 3)
     .sort((a, b) => {
       const aScore = (a.source === "manual" ? 50 : 0) + Math.min(a.recallCount || 0, 30) + ((a.feedbackPos || 0) - (a.feedbackNeg || 0)) * 5 + (a.confidence ?? 0) * 10;
       const bScore = (b.source === "manual" ? 50 : 0) + Math.min(b.recallCount || 0, 30) + ((b.feedbackPos || 0) - (b.feedbackNeg || 0)) * 5 + (b.confidence ?? 0) * 10;

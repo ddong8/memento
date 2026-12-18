@@ -1342,6 +1342,25 @@ var PermissionBridge = class {
 
 // packages/daemon/src/agy-acp-runner/session-setup.ts
 var SESSION_MISSING_RE = /\b(?:session|conversation|trajectory)\b.*\b(?:not found|does not exist|missing|unknown)\b|\bno (?:such )?(?:session|conversation)\b/i;
+function buildAcpSessionParams(cwd, systemAppend, isResume) {
+  const cleanAppend = (systemAppend || "").trim();
+  const meta = !isResume && cleanAppend ? { _meta: { antigravity: { systemPrompt: { append: cleanAppend } } } } : {};
+  return {
+    cwd,
+    mcpServers: [],
+    ...meta
+  };
+}
+function extractResumedTurnDelta(systemAppend) {
+  const clean = (systemAppend || "").trim();
+  if (!clean) return "";
+  const liveHeader = "【当前会话实时纠偏";
+  const idx = clean.indexOf(liveHeader);
+  if (idx === -1) return "";
+  const tail = clean.slice(idx);
+  const stopIdx = tail.search(/\n\n(?:【(?:高频顽固红线|用户历史|目标设备|目标项目|回复约束)|心领神会行动要求：|\[架构心智指引\])/);
+  return (stopIdx > 0 ? tail.slice(0, stopIdx) : tail).trim();
+}
 async function openAcpSession(opts) {
   const { request, conversation, baseParams, startupTimeoutMs, setReplayingHistory } = opts;
   if (!conversation) {
@@ -2250,12 +2269,8 @@ async function main() {
     },
     STARTUP_RPC_TIMEOUT_MS
   );
-  const meta = args.systemAppend ? { _meta: { antigravity: { systemPrompt: { append: args.systemAppend } } } } : {};
-  const baseParams = {
-    cwd: args.cwd || process.cwd(),
-    mcpServers: [],
-    ...meta
-  };
+  const isResume = Boolean(args.conversation);
+  const baseParams = buildAcpSessionParams(args.cwd || process.cwd(), args.systemAppend, isResume);
   if (args.conversation) {
     const prePath = join3(cliBrainRoot, args.conversation, ".system_generated", "logs", "transcript.jsonl");
     parentTailer = new JsonlTailer(prePath, true);
@@ -2309,7 +2324,11 @@ async function main() {
   }, POLL_INTERVAL_MS);
   pollTimer.unref();
   armActivityTimeout(true);
-  sendPrompt(args.prompt, false);
+  const resumedDelta = isResume ? extractResumedTurnDelta(args.systemAppend) : "";
+  const effectivePrompt = resumedDelta ? `${resumedDelta}
+
+${args.prompt}` : args.prompt;
+  sendPrompt(effectivePrompt, false);
   for (const early of earlyInputs.splice(0)) {
     handleUserInput(early.qid, early.text);
   }

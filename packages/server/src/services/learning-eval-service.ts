@@ -3,11 +3,17 @@ import { randomUUID } from "node:crypto";
 
 import { and, count, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
 
+import type { Redis } from "ioredis";
+
 import type { UserRow } from "../auth/current-user";
+import type { Settings } from "../config";
 import type { Db } from "../db/client";
-import { correctionEvents, correctionTopics, learningEvals } from "../db/pulled/schema";
+import { correctionEvents, correctionTopics, learningEvals, userMemories } from "../db/pulled/schema";
+import { callPlainChat } from "./ai-provider";
 import { GENERATED_PROMPT_SQL_RE, SUBAGENT_IMAGE_SQL_RE, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
 import { guardStats } from "./guard-service";
+import { truncateAtSentenceBoundary } from "./guidance-service";
+import { getPublishedProfile } from "./profile-read";
 
 export type LearningEvalRow = typeof learningEvals.$inferSelect;
 
@@ -146,7 +152,11 @@ export function ruleMetrics(rows: RuleEventRow[], startMs: number, endMs: number
   const stubborn = [...inWeekByTopic.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
-    .map(([tid, n]) => ({ statement: (statements.get(tid) || "").slice(0, 120), times: n }));
+    .map(([tid, n]) => ({
+      topic_id: tid,
+      statement: truncateAtSentenceBoundary(statements.get(tid) || "", 320),
+      times: n,
+    }));
 
   return {
     week_corrections: weekEvents,
@@ -301,13 +311,238 @@ export function regressionText(drop: Record<string, unknown>): string {
   return `${drop.week} 那周已采纳的规矩平均每条被纠正 ${drop.now} 次，前几周中位数是 ${drop.was}。`;
 }
 
+export type StubbornDiagnosis = "missing_from_profile" | "truncated_or_verbose" | "missing_trigger_action";
+
+export interface StubbornRemediation {
+  topic_id?: string | null;
+  original: string;
+  rewritten: string;
+  diagnosis: StubbornDiagnosis;
+  times: number;
+  memory_id?: string | null;
+  applied_at: string;
+}
+
+export function autoRemediateStubbornEnabled(user: Pick<UserRow, "proactiveSettings">): boolean {
+  const s =
+    user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  return s.auto_remediate_stubborn !== false;
+}
+
+const ACTIONABLE_RULE_RE = /(?:当|如果|若|之前|前先|必须|严禁|不得|不要|禁止|务必|优先|一律|每次|交付前|回复前)/;
+
+/**
+ * Diagnose why an already-accepted rule keeps getting violated repeatedly:
+ * 1) missing_from_profile: rule is absent from the published resident profile (evicted or unlinked);
+ * 2) truncated_or_verbose: rule statement is overly long / verbose and risks losing focus or truncation;
+ * 3) missing_trigger_action: rule lacks an explicit trigger condition or verifiable self-check action.
+ */
+export function diagnoseStubbornRule(statement: string, publishedProfileContent: string | null): StubbornDiagnosis {
+  const clean = (statement || "").trim();
+  const normCore = clean.replace(/[\s，,。.；;：:！!？?、\-*`"'（）()【】]+/g, "").toLowerCase();
+  const profNorm = (publishedProfileContent || "")
+    .replace(/[\s，,。.；;：:！!？?、\-*`"'（）()【】]+/g, "")
+    .toLowerCase();
+  const probe = normCore.slice(0, Math.min(18, normCore.length));
+  if (publishedProfileContent && probe.length >= 6 && !profNorm.includes(probe)) {
+    return "missing_from_profile";
+  }
+  if (clean.length > 160) {
+    return "truncated_or_verbose";
+  }
+  if (!ACTIONABLE_RULE_RE.test(clean)) {
+    return "missing_trigger_action";
+  }
+  return "missing_trigger_action";
+}
+
+const REMEDIATE_COOLDOWN_MS = 14 * 86400_000;
+
+/**
+ * Automatic feedback loop from weekly learning evaluation:
+ * whenever stubborn rules are repeatedly violated (>= 2 times across recent 2 weeks or during a regression),
+ * diagnose root cause, synthesize a crisp trigger+check rule via background LLM (or normalized rule when offline),
+ * reinforce it in `user_memories` so Mind Resonance immediately activates it, and record the remediation with a 14-day cooldown.
+ */
+export async function remediateStubbornRules(
+  db: Db,
+  settings: Settings,
+  redis: Redis | null,
+  user: UserRow,
+  nowMs = Date.now(),
+): Promise<{ applied: StubbornRemediation[]; skipped: number }> {
+  if (!autoRemediateStubbornEnabled(user)) return { applied: [], skipped: 0 };
+  const weeks = await recentWeeks(db, user, 4);
+  if (!weeks.length) return { applied: [], skipped: 0 };
+  const latest = weeks[0]!;
+  const latestMetrics =
+    latest.metrics && typeof latest.metrics === "object" && !Array.isArray(latest.metrics)
+      ? ({ ...(latest.metrics as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+
+  // Collect recently remediated statements within 14-day cooldown
+  const recentRemediated = new Map<string, number>();
+  for (const w of weeks) {
+    const m = w.metrics && typeof w.metrics === "object" ? (w.metrics as Record<string, unknown>) : null;
+    const rems = Array.isArray(m?.remediations) ? (m!.remediations as Record<string, unknown>[]) : [];
+    for (const rem of rems) {
+      const orig = String(rem?.original ?? "").trim().toLowerCase();
+      const at = parseTs(String(rem?.applied_at ?? ""));
+      if (orig && at > 0 && nowMs - at < REMEDIATE_COOLDOWN_MS) {
+        recentRemediated.set(orig, at);
+      }
+    }
+  }
+
+  // Aggregate stubborn rules across the latest 2 evaluated weeks
+  const counts = new Map<string, { statement: string; times: number; topicId: string | null }>();
+  for (const w of weeks.slice(0, 2)) {
+    const m = w.metrics && typeof w.metrics === "object" ? (w.metrics as Record<string, unknown>) : null;
+    const list = Array.isArray(m?.stubborn) ? (m!.stubborn as Record<string, unknown>[]) : [];
+    for (const item of list) {
+      const stmt = String(item?.statement ?? "").trim();
+      const times = Number(item?.times ?? 0);
+      const topicId = typeof item?.topic_id === "string" ? item.topic_id : null;
+      if (!stmt || times < 1) continue;
+      const key = stmt.toLowerCase();
+      const prev = counts.get(key);
+      if (prev) prev.times += times;
+      else counts.set(key, { statement: stmt, times, topicId });
+    }
+  }
+
+  const reg = regression(weeks);
+  const minTimes = reg ? 1 : 2;
+  const targets = [...counts.values()]
+    .filter((c) => c.times >= minTimes)
+    .sort((a, b) => b.times - a.times)
+    .slice(0, 3);
+
+  if (!targets.length) return { applied: [], skipped: 0 };
+
+  const published = await getPublishedProfile(db, user).catch(() => null);
+  const applied: StubbornRemediation[] = [];
+  let skipped = 0;
+  const nowIso = new Date(nowMs).toISOString();
+
+  for (const t of targets) {
+    if (recentRemediated.has(t.statement.toLowerCase())) {
+      skipped++;
+      continue;
+    }
+    const diagnosis = diagnoseStubbornRule(t.statement, published?.content ?? null);
+    let rewritten = truncateAtSentenceBoundary(t.statement, 120);
+    try {
+      const raw = await callPlainChat(
+        settings,
+        redis,
+        [
+          {
+            role: "system",
+            content:
+              "You rewrite repeatedly violated AI assistant rules into crisp, actionable, verifiable Chinese imperatives (<= 95 chars). Output ONLY the single rewritten rule sentence with no prefix, quotes, or markdown.",
+          },
+          {
+            role: "user",
+            content: `原规矩（近期被反复违犯 ${t.times} 次，诊断原因：${diagnosis}）：\n${t.statement}\n\n请改写为一条「明确触发条件 + 具体动作/交付前自检」的精炼祈使句，保留原意、不要超过 95 字、不要使用 Markdown 符号：`,
+          },
+        ],
+        { maxTokens: 200, timeoutSec: 30, background: true, user },
+      );
+      const candidate = (raw || "")
+        .replace(/^[-*•\d.)\s"'「」]+/, "")
+        .replace(/["'「」\s]+$/, "")
+        .replace(/\*\*/g, "")
+        .split("\n")[0]
+        ?.trim();
+      if (candidate && candidate.length >= 10 && candidate.length <= 160) {
+        rewritten = candidate;
+      }
+    } catch {
+      /* keep normalized original when background LLM is unavailable */
+    }
+
+    // Reinforce in `user_memories` as a high-confidence correction rule so Mind Resonance surfaces it immediately
+    let memoryId: string | null = null;
+    try {
+      const key = `rule/remediated/${(t.topicId || randomUUID()).slice(0, 12)}`;
+      const existing = await db
+        .select({ id: userMemories.id })
+        .from(userMemories)
+        .where(and(eq(userMemories.userId, user.id), eq(userMemories.key, key), eq(userMemories.status, "active")))
+        .limit(1);
+      if (existing[0]) {
+        await db
+          .update(userMemories)
+          .set({
+            content: rewritten,
+            confidence: 0.95,
+            feedbackPos: sql`coalesce(${userMemories.feedbackPos}, 0) + 1`,
+            updatedAt: nowIso,
+          })
+          .where(eq(userMemories.id, existing[0].id));
+        memoryId = existing[0].id;
+      } else {
+        const [ins] = await db
+          .insert(userMemories)
+          .values({
+            id: randomUUID(),
+            userId: user.id,
+            key,
+            category: "rule",
+            content: rewritten,
+            source: "correction",
+            confidence: 0.95,
+            feedbackPos: 1,
+            feedbackNeg: 0,
+            status: "active",
+            isFolder: false,
+            treePath: "/rule/remediated",
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .returning({ id: userMemories.id });
+        memoryId = ins?.id ?? null;
+      }
+    } catch {
+      /* non-fatal */
+    }
+
+    applied.push({
+      topic_id: t.topicId,
+      original: t.statement,
+      rewritten,
+      diagnosis,
+      times: t.times,
+      memory_id: memoryId,
+      applied_at: nowIso,
+    });
+  }
+
+  if (applied.length) {
+    const prevRems = Array.isArray(latestMetrics.remediations)
+      ? (latestMetrics.remediations as StubbornRemediation[])
+      : [];
+    const nextMetrics = { ...latestMetrics, remediations: [...prevRems, ...applied].slice(-12) };
+    await db
+      .update(learningEvals)
+      .set({ metrics: nextMetrics, updatedAt: sql`now()` as unknown as string })
+      .where(eq(learningEvals.id, latest.id));
+  }
+  return { applied, skipped };
+}
+
 export async function outcomeSummary(db: Db, user: Pick<UserRow, "id">) {
   const weeks = await recentWeeks(db, user);
   const latest = weeks[0] ?? null;
   const latestUpdatedMs = latest?.updatedAt ? parseTs(latest.updatedAt) : 0;
+  const latestM = latest && latest.metrics && typeof latest.metrics === "object" ? (latest.metrics as Record<string, unknown>) : {};
   return {
-    latest: latest ? { week: String(latest.week), ...((latest.metrics as Record<string, unknown>) || {}) } : null,
+    latest: latest ? { week: String(latest.week), ...latestM } : null,
     stale: Boolean(latest && latestUpdatedMs > 0 && Date.now() - latestUpdatedMs > 10 * 86400_000),
+    remediations: Array.isArray(latestM.remediations) ? latestM.remediations : [],
     trend: [...weeks].reverse().map((w) => {
       const m = (w.metrics as Record<string, unknown>) || {};
       const g = (m.guard && typeof m.guard === "object" ? (m.guard as Record<string, unknown>) : {}) || {};

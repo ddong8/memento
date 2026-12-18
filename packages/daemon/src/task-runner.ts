@@ -965,10 +965,15 @@ export class TaskRunner {
     const rawSysAppend = text("system_prompt_append");
     const offlineMind = !rawSysAppend ? await getOfflineMindSnapshot() : null;
     let sysAppend = rawSysAppend || offlineMind || "";
-    if (workDir) {
+    if (workDir && !sessionId) {
       const bpRoot = findGitRoot(workDir) || workDir;
       const bpFile = ["CODE_BLUEPRINT.md", "PROJECT_BLUEPRINT.md"].map((f) => join(bpRoot, f)).find((f) => existsSync(f)) ?? "";
-      if (bpFile && !sysAppend.includes("CODE_BLUEPRINT.md") && !sysAppend.includes("PROJECT_BLUEPRINT.md")) {
+      if (
+        bpFile &&
+        !sysAppend.includes("CODE_BLUEPRINT.md") &&
+        !sysAppend.includes("PROJECT_BLUEPRINT.md") &&
+        !sysAppend.includes("[架构心智指引]")
+      ) {
         let bpHint = `[架构心智指引] 当前项目根目录有随提交更新的代码蓝图 (${bpFile})。新会话或跨模块排查前先读它开头的「0. 速览与章节索引」，再按索引里的行号只读需要的章节，不要整份读入。`;
         const bizFile = join(bpRoot, "BUSINESS_BLUEPRINT.md");
         if (existsSync(bizFile)) {

@@ -11,7 +11,7 @@ import { userMemories, userProfiles, users } from "../db/pulled/schema";
 import { callPlainChat } from "./ai-provider";
 import { safeJsonLoads } from "./dreaming-core";
 import { embedMemories, nearestMemories, type UserMemoryRow } from "./memory-vectors";
-import { getDraftProfile, getPublishedProfile, sanitizeProfileContent } from "./profile-read";
+import { getDraftProfile, getPublishedProfile, isNearDuplicateRule, ruleLineSimilarity, sanitizeProfileContent } from "./profile-read";
 
 export const ACTIVE = "active";
 export const DORMANT = "dormant";
@@ -78,7 +78,20 @@ export async function sweepDormant(db: Db, user: Pick<UserRow, "id">, nowMs = Da
     RETURNING id
   `)) as unknown as { id: string }[];
 
-  return res1.length + res2.length + res3.length;
+  const res4 = (await db.execute(sql`
+    UPDATE user_memories
+    SET status = ${DORMANT}, status_reason = ${`自动规则持续收到负反馈且超过 ${DORMANT_AFTER_DAYS} 天未再强化`}
+    WHERE user_id = ${user.id}::uuid
+      AND status = ${ACTIVE}
+      AND is_folder IS FALSE
+      AND source != 'manual'
+      AND category IN ('rule', 'rules', 'preference')
+      AND coalesce(feedback_neg, 0) - coalesce(feedback_pos, 0) >= 3
+      AND greatest(coalesce(last_recalled_at, created_at), coalesce(updated_at, created_at)) < ${cutoffIso}::timestamptz
+    RETURNING id
+  `)) as unknown as { id: string }[];
+
+  return res1.length + res2.length + res3.length + res4.length;
 }
 
 export function groupKey(mem: Pick<UserMemoryRow, "category" | "treePath">): string {
@@ -134,12 +147,39 @@ function oneLine(text: string | null | undefined): string {
 }
 
 export function replaceProfileLine(content: string, oldLine: string, newLine: string | null): string {
-  const oldBullet = `- ${oneLine(oldLine)}`;
+  const oldClean = oneLine(oldLine);
+  const oldBullet = `- ${oldClean}`;
   const lines = (content || "").split("\n");
-  const at = lines.findIndex((l) => l.trim() === oldBullet);
+  let at = lines.findIndex((l) => l.trim() === oldBullet);
+  if (at === -1 && oldClean.length >= 8) {
+    // Fallback to unique high-similarity bullet match so minor rephrasing in the profile
+    // does not leave superseded rules behind as zombie lines.
+    let bestIdx = -1;
+    let bestSim = 0;
+    let secondSim = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i]!.trim();
+      if (!trimmed.startsWith("-")) continue;
+      const body = trimmed.replace(/^[-*• \t]+/, "");
+      const sim = isNearDuplicateRule(body, oldClean) ? 1 : ruleLineSimilarity(body, oldClean);
+      if (sim > bestSim) {
+        secondSim = bestSim;
+        bestSim = sim;
+        bestIdx = i;
+      } else if (sim > secondSim) {
+        secondSim = sim;
+      }
+    }
+    if (bestIdx >= 0 && bestSim >= 0.84 && bestSim - secondSim >= 0.08) {
+      at = bestIdx;
+    }
+  }
   if (at === -1) return content;
   const newBullet = newLine ? `- ${oneLine(newLine)}` : null;
-  if (newBullet === null || lines.some((l) => l.trim() === newBullet)) {
+  if (
+    newBullet === null ||
+    lines.some((l, idx) => idx !== at && (l.trim() === newBullet || (newLine && l.trim().startsWith("-") && isNearDuplicateRule(l.trim(), newBullet))))
+  ) {
     lines.splice(at, 1);
   } else {
     lines[at] = newBullet;

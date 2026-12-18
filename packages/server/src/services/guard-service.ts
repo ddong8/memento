@@ -21,6 +21,7 @@ export const GUARD_TOOLS = [
 ] as const;
 export const OUTCOMES = ["verified", "no_evidence", "failed_check", "disclosed", "unread"] as const;
 export const SETTING = "completion_guard";
+export const AUTO_VERIFY_SETTING = "guard_auto_verify";
 
 const GUARD_TOOL_SET = new Set<string>(GUARD_TOOLS);
 const OUTCOME_SET = new Set<string>(OUTCOMES);
@@ -44,6 +45,50 @@ export function guardEnabled(user: Pick<UserRow, "proactiveSettings">): boolean 
     ? (user.proactiveSettings as Record<string, unknown>)
     : {};
   return s[SETTING] !== false;
+}
+
+export function guardAutoVerifyEnabled(user: Pick<UserRow, "proactiveSettings">): boolean {
+  if (!guardEnabled(user)) return false;
+  const s = user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+    ? (user.proactiveSettings as Record<string, unknown>)
+    : {};
+  return s[AUTO_VERIFY_SETTING] !== false;
+}
+
+export function shouldTriggerDirectGuardAutoVerify(opts: {
+  user: Pick<UserRow, "proactiveSettings">;
+  guardRes: AskGuardEvaluation | null;
+  sessionId: string | null | undefined;
+  cancelled?: boolean;
+  detached?: boolean;
+  taskFailed?: boolean;
+  aborted?: boolean;
+  alreadyRetried?: boolean;
+}): boolean {
+  if (!opts.guardRes?.blocked) return false;
+  if (!guardAutoVerifyEnabled(opts.user)) return false;
+  if (!opts.sessionId || !opts.sessionId.trim()) return false;
+  if (opts.cancelled || opts.detached || opts.taskFailed || opts.aborted || opts.alreadyRetried) return false;
+  return opts.guardRes.outcome === "no_evidence" || opts.guardRes.outcome === "failed_check";
+}
+
+export function buildGuardAutoVerifyPrompt(guardRes: AskGuardEvaluation): string {
+  const deployNote = guardRes.deploy
+    ? "本次回答提到了部署或上线，请一并核实实际构建、流水线或线上健康检查状态。"
+    : "";
+  if (guardRes.outcome === "failed_check") {
+    const checkHint = guardRes.check ? `（上次失败检查：${guardRes.check.slice(0, 120)}）` : "";
+    return (
+      `【完成守门员交付前拦截】你刚才的回复宣称已完成/修复，但最后一次验证命令执行失败且未见后续通过验证${checkHint}。` +
+      `${deployNote}请立刻定位并修复失败项，重新执行验证命令确认全部通过后再输出最终结论；` +
+      `如果受环境限制确实无法验证，请如实说明未验证部分与具体失败原因，不得宣称已完成。`
+    );
+  }
+  return (
+    `【完成守门员交付前拦截】你刚才修改了文件或执行了变更并宣称已完成，但工具轨迹中未检测到改动后的有效验证步骤。` +
+    `${deployNote}请立刻在当前工作区执行对应的测试、类型检查、构建或接口核验，确认改动实际生效后再输出最终结论；` +
+    `如果确实无法在当前环境验证，请如实披露尚未验证，不要宣称已完成。`
+  );
 }
 
 export function guardTools(user: Pick<UserRow, "proactiveSettings">, machine: { profileTargetsOff?: unknown }): string[] {
@@ -416,6 +461,7 @@ export async function guardOverview(db: Db, user: UserRow, days = 30) {
 
   return {
     enabled: guardEnabled(user),
+    auto_verify_enabled: guardAutoVerifyEnabled(user),
     tools: [...CLI_GUARD_TOOLS],
     server_tools: [...GUARD_TOOLS],
     days,

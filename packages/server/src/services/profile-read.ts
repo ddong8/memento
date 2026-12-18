@@ -105,18 +105,101 @@ export function capText(text: string, limit: number): string {
   return result;
 }
 
+function extractDistinguishingTokens(text: string): string {
+  return (text.toLowerCase().match(/[a-z0-9_./:-]+/g) ?? []).join("|");
+}
+
+function normalizeRuleCore(text: string): string {
+  return text
+    .replace(/^[-*• \t]+/, "")
+    .toLowerCase()
+    .replace(/[\s，,。；;！!？?：:、（）()【】「」"'`]+/g, "")
+    .replace(/(?:并且|而且|以及|同时|且|并)/g, "");
+}
+
+function charBigramDice(a: string, b: string): number {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  // Use unique bigram sets so repetitive filler characters never inflate similarity
+  const setA = new Set<string>();
+  for (let i = 0; i < a.length - 1; i++) setA.add(a.slice(i, i + 2));
+  const setB = new Set<string>();
+  for (let i = 0; i < b.length - 1; i++) setB.add(b.slice(i, i + 2));
+  if (!setA.size || !setB.size) return 0;
+  let inter = 0;
+  for (const bg of setB) {
+    if (setA.has(bg)) inter++;
+  }
+  return (2 * inter) / (setA.size + setB.size);
+}
+
+/**
+ * Determine whether two bullet rules are exact or near-identical duplicates (e.g. differing only
+ * by punctuation or conjunctions like "且" vs "并"), while strictly preserving distinct numbered,
+ * versioned, or path-specific rules.
+ */
+export function isNearDuplicateRule(a: string, b: string): boolean {
+  const normA = a
+    .replace(/^[-*• \t]+/, "")
+    .toLowerCase()
+    .replace(/[\s，,。；;！!]+/g, "");
+  const normB = b
+    .replace(/^[-*• \t]+/, "")
+    .toLowerCase()
+    .replace(/[\s，,。；;！!]+/g, "");
+  if (normA === normB) return true;
+  if (!normA || !normB) return false;
+
+  // Never collapse rules with different numbers, identifiers, ports, or paths
+  if (extractDistinguishingTokens(a) !== extractDistinguishingTokens(b)) return false;
+
+  const coreA = normalizeRuleCore(a);
+  const coreB = normalizeRuleCore(b);
+  if (!coreA || !coreB) return false;
+  if (coreA === coreB) return true;
+  if (Math.min(coreA.length, coreB.length) < 10) return false;
+  const lenRatio = Math.min(coreA.length, coreB.length) / Math.max(coreA.length, coreB.length);
+  if (lenRatio < 0.8) return false;
+  return charBigramDice(coreA, coreB) >= 0.88;
+}
+
+export function ruleLineSimilarity(a: string, b: string): number {
+  if (extractDistinguishingTokens(a) !== extractDistinguishingTokens(b)) return 0;
+  const coreA = normalizeRuleCore(a);
+  const coreB = normalizeRuleCore(b);
+  if (!coreA || !coreB) return 0;
+  if (coreA === coreB) return 1;
+  return charBigramDice(coreA, coreB);
+}
+
 export function deduplicateRuleLines(lines: string[]): string[] {
-  const seen = new Set<string>();
+  const exactSeen = new Set<string>();
   const deduped: string[] = [];
+  // Near-duplicate matching is scoped within the same heading section so distinct sections stay intact
+  let sectionBulletIndices: number[] = [];
   for (const line of lines) {
     const stripped = line.trim();
+    if (stripped.startsWith("#")) {
+      sectionBulletIndices = [];
+      deduped.push(line);
+      continue;
+    }
     if (stripped.startsWith("-") || stripped.startsWith("*")) {
-      const norm = stripped
+      const exactNorm = stripped
         .replace(/^[-*• \t]+/, "")
         .toLowerCase()
         .replace(/[\s，,。；;！!]+/g, "");
-      if (seen.has(norm)) continue;
-      seen.add(norm);
+      if (exactSeen.has(exactNorm)) continue;
+      const dupIdx = sectionBulletIndices.find((idx) => isNearDuplicateRule(deduped[idx]!, stripped));
+      if (dupIdx !== undefined) {
+        if (stripped.length > deduped[dupIdx]!.trim().length) {
+          deduped[dupIdx] = line;
+        }
+        exactSeen.add(exactNorm);
+        continue;
+      }
+      exactSeen.add(exactNorm);
+      sectionBulletIndices.push(deduped.length);
     }
     deduped.push(line);
   }

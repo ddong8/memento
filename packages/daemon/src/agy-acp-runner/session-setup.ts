@@ -13,6 +13,39 @@ export type AcpRequestFn = (method: string, params?: Json, timeoutMs?: number) =
 const SESSION_MISSING_RE =
   /\b(?:session|conversation|trajectory)\b.*\b(?:not found|does not exist|missing|unknown)\b|\bno (?:such )?(?:session|conversation)\b/i;
 
+/**
+ * Build ACP session open parameters.
+ * Antigravity persists `_meta.antigravity.systemPrompt.append` on the conversation itself during `session/new`,
+ * and APPENDS it again if passed on `session/resume` or `session/load`. Only attach `systemPrompt.append` on
+ * brand-new conversations so resumed turns never stack duplicate Mind Resonance / reply-constraint blocks.
+ */
+export function buildAcpSessionParams(cwd: string, systemAppend: string, isResume: boolean): Json {
+  const cleanAppend = (systemAppend || "").trim();
+  const meta = !isResume && cleanAppend
+    ? { _meta: { antigravity: { systemPrompt: { append: cleanAppend } } } }
+    : {};
+  return {
+    cwd,
+    mcpServers: [],
+    ...meta,
+  };
+}
+
+/**
+ * Extract only genuine per-turn live correction rules from a resumed session's system append so
+ * mid-session user steering still reaches Antigravity without re-stacking full Mind Resonance blocks.
+ */
+export function extractResumedTurnDelta(systemAppend: string): string {
+  const clean = (systemAppend || "").trim();
+  if (!clean) return "";
+  const liveHeader = "【当前会话实时纠偏";
+  const idx = clean.indexOf(liveHeader);
+  if (idx === -1) return "";
+  const tail = clean.slice(idx);
+  const stopIdx = tail.search(/\n\n(?:【(?:高频顽固红线|用户历史|目标设备|目标项目|回复约束)|心领神会行动要求：|\[架构心智指引\])/);
+  return (stopIdx > 0 ? tail.slice(0, stopIdx) : tail).trim();
+}
+
 export async function openAcpSession(opts: {
   request: AcpRequestFn;
   conversation: string;

@@ -22,10 +22,17 @@ import {
   runEval,
   runOut,
 } from "../services/eval-service";
-import { buildEventRows, guardOverview, mergeGuardStatus, SETTING as GUARD_SETTING } from "../services/guard-service";
+import {
+  AUTO_VERIFY_SETTING as GUARD_AUTO_VERIFY_SETTING,
+  buildEventRows,
+  guardAutoVerifyEnabled,
+  guardOverview,
+  mergeGuardStatus,
+  SETTING as GUARD_SETTING,
+} from "../services/guard-service";
 import { guidanceFor, renderGuidance } from "../services/guidance-service";
 import * as jobs from "../services/jobs";
-import { outcomeSummary, runLearningEval } from "../services/learning-eval-service";
+import { outcomeSummary, remediateStubbornRules, runLearningEval } from "../services/learning-eval-service";
 import { reconcile, reconcileInBackground } from "../services/memory-lifecycle";
 import { enrichCheckRulesResult, senseResonance } from "../services/mind-resonance-service";
 import { PROFILE_MAX_CHARS, SCOPED_MAX_CHARS } from "../services/profile-scopes";
@@ -52,7 +59,10 @@ const PitfallSchema = z.object({
   project: z.string().nullable().optional(),
 });
 
-const GuardBodySchema = z.object({ enabled: z.boolean() });
+const GuardBodySchema = z.object({
+  enabled: z.boolean(),
+  auto_verify: z.boolean().optional(),
+});
 const GuardEventsSchema = z.object({ events: z.array(z.record(z.string(), z.unknown())) });
 const GuardStatusSchema = z.object({ results: z.record(z.string(), z.string()) });
 
@@ -239,7 +249,7 @@ learningRoutes.get("/check", async (c) => {
   const cached = await cacheGet(r, cacheKey);
   if (cached !== null) return c.json(cached);
 
-  const g = await guidanceFor(deps.db, user, action, project, query);
+  const g = await guidanceFor(deps.db, user, action, project, query, { settings: deps.settings, redis: r });
   let res: unknown;
   if (format === "markdown") {
     const baseMd = renderGuidance(g);
@@ -349,7 +359,11 @@ learningRoutes.post("/outcomes/run", async (c) => {
   const deps = c.var.deps;
   const user = await currentUser(c);
   const weeks = await runLearningEval(deps.db, user, "manual");
-  return c.json({ weeks, ...(await outcomeSummary(deps.db, user)) });
+  const remediation = await remediateStubbornRules(deps.db, deps.settings, deps.redis(), user).catch(() => ({
+    applied: [],
+    skipped: 0,
+  }));
+  return c.json({ weeks, remediated: remediation.applied, ...(await outcomeSummary(deps.db, user)) });
 });
 
 learningRoutes.post("/pitfalls", async (c) => {
@@ -379,12 +393,20 @@ learningRoutes.put("/guard", async (c) => {
     user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
       ? (user.proactiveSettings as Record<string, unknown>)
       : {};
+  const nextSettings: Record<string, unknown> = {
+    ...prev,
+    [GUARD_SETTING]: body.enabled,
+    ...(typeof body.auto_verify === "boolean" ? { [GUARD_AUTO_VERIFY_SETTING]: body.auto_verify } : {}),
+  };
   await deps.db
     .update(users)
-    .set({ proactiveSettings: { ...prev, [GUARD_SETTING]: body.enabled } })
+    .set({ proactiveSettings: nextSettings })
     .where(eq(users.id, user.id));
   await cacheDeletePrefix(deps.redis(), `profile_injection:${user.id}`).catch(() => {});
-  return c.json({ enabled: body.enabled });
+  return c.json({
+    enabled: body.enabled,
+    auto_verify_enabled: guardAutoVerifyEnabled({ proactiveSettings: nextSettings }),
+  });
 });
 
 learningRoutes.post("/guard/events", async (c) => {

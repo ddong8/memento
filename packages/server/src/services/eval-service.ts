@@ -7,7 +7,7 @@ import type { Redis } from "ioredis";
 import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
-import { documents, evalCases, evalRuns, users } from "../db/pulled/schema";
+import { documents, evalCases, evalRuns, sessionReviews, skills, userMemories, users } from "../db/pulled/schema";
 import { pgToIso, pgMs } from "../pytime";
 import { callPlainChat } from "./ai-provider";
 import { DEFAULT_SEARCH_MAX_TOKENS, retrieveMemoryPassages, RRF_K, TOP_K } from "./ask-retrieval";
@@ -15,6 +15,8 @@ import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, EMBEDDED_CONTEXT_RE, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
 import { CHUNK_COUNT_PENALTY, POOL_MIN, POOL_PER_DOC, resolveUserEmbeddingSettings } from "./embedding";
 import { COMMON_TERM_SHARE } from "./fulltext";
+import { guidanceFor, matchPublishedSkills, termsFor } from "./guidance-service";
+import { isNonEmptyGraphEntity, isStubbornRuleRelevant, senseResonance } from "./mind-resonance-service";
 import { isRerankConfigured, resolveUserRerankSettings } from "./rerank";
 
 export type EvalRunRow = typeof evalRuns.$inferSelect;
@@ -521,11 +523,13 @@ export async function runEval(
   }
 
   const evidenceMetrics = scoreEvidencePassages(evidenceCasesInput);
+  const guidanceMetrics = await evaluateGuidanceQuality(db, settings, redis, user).catch(() => null);
   const metrics = {
     hybrid: scoreRanks(fused),
     keyword: scoreRanks(keyword),
     semantic: scoreRanks(semantic),
     ...evidenceMetrics,
+    ...(guidanceMetrics ? { guidance: guidanceMetrics } : {}),
     semantic_unavailable: semanticEmpty,
     stale,
     answered_by_copy: copies,
@@ -831,6 +835,148 @@ export function regression(runs: EvalRunRow[]): Record<string, unknown> | null {
   return null;
 }
 
+export interface GuidanceQualityMetrics {
+  pitfall_cases: number;
+  pitfall_hit_rate: number | null;
+  skill_cases: number;
+  skill_hit_rate: number | null;
+  resonance_probes: number;
+  empty_entity_rate: number | null;
+  cross_domain_stubborn_rate: number | null;
+  injection_used: number;
+  injection_noise: number;
+  injection_precision: number | null;
+}
+
+/** Extract only the symptom/trigger portion of a pitfall so the probe tests recall without leaking the fix. */
+export function buildPitfallProbeQuery(content: string): string {
+  const clean = (content || "").replace(/^【[^】]{1,60}】/, "").trim();
+  const fixIdx = clean.search(/[；;。]\s*(?:解决|修复|处理|做法)[：:]/);
+  const symptomPart = fixIdx > 8 ? clean.slice(0, fixIdx) : clean.slice(0, 120);
+  return symptomPart.replace(/(?:现象|原因)[：:]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
+}
+
+function projectFromTreePath(treePath: string | null | undefined): string | null {
+  const parts = (treePath || "").replace(/^\/+|\/+$/g, "").split("/");
+  return parts.length >= 3 && (parts[0] === "pitfall" || parts[0] === "project") ? parts[1]! : null;
+}
+
+/**
+ * Offline evaluation of Mind Resonance & Guidance quality (zero LLM calls):
+ * measures pitfall recall hit rate, published skill hit rate, empty-shell graph entity leak rate,
+ * cross-domain stubborn rule leak rate, and 30-day causal injection precision from session reviews.
+ */
+export async function evaluateGuidanceQuality(
+  db: Db,
+  settings: Settings,
+  redis: Redis | null,
+  user: UserRow,
+): Promise<GuidanceQualityMetrics> {
+  const [pitfallRows, skillRows] = await Promise.all([
+    db
+      .select({ id: userMemories.id, content: userMemories.content, treePath: userMemories.treePath })
+      .from(userMemories)
+      .where(
+        and(
+          eq(userMemories.userId, user.id),
+          eq(userMemories.status, "active"),
+          eq(userMemories.isFolder, false),
+          eq(userMemories.category, "pitfall"),
+        ),
+      )
+      .orderBy(desc(userMemories.updatedAt))
+      .limit(8),
+    db
+      .select({ slug: skills.slug, title: skills.title, description: skills.description, project: skills.project })
+      .from(skills)
+      .where(and(eq(skills.userId, user.id), eq(skills.status, "published")))
+      .orderBy(desc(skills.updatedAt))
+      .limit(8),
+  ]);
+
+  let pitfallHits = 0;
+  let pitfallCases = 0;
+  const probeSamples: { query: string; project: string | null }[] = [];
+  for (const p of pitfallRows) {
+    const q = buildPitfallProbeQuery(p.content);
+    if (q.length < 6) continue;
+    pitfallCases++;
+    const proj = projectFromTreePath(p.treePath);
+    if (probeSamples.length < 3) probeSamples.push({ query: q, project: proj });
+    const g = await guidanceFor(db, user, null, proj, q, { settings, redis });
+    if (g.pitfalls.some((hit) => hit.id === p.id)) pitfallHits++;
+  }
+
+  let skillHits = 0;
+  let skillCases = 0;
+  for (const s of skillRows) {
+    const descHead = (s.description || "").split(/[。；;：:]/)[0] || s.title;
+    const q = `${s.title} ${descHead}`.trim().slice(0, 140);
+    if (q.length < 4) continue;
+    skillCases++;
+    if (probeSamples.length < 3) probeSamples.push({ query: q, project: s.project });
+    const hits = await matchPublishedSkills(db, user, termsFor(null, q), s.project, 3, {
+      query: q,
+      settings,
+      redis,
+    });
+    if (hits.some((h) => h.slug === s.slug)) skillHits++;
+  }
+
+  let totalEntities = 0;
+  let emptyEntities = 0;
+  let totalStubborn = 0;
+  let crossDomainStubborn = 0;
+  for (const probe of probeSamples) {
+    const res = await senseResonance(db, redis, user, {
+      query: probe.query,
+      project: probe.project,
+      action: "agent",
+      settings,
+    });
+    for (const ent of res.entities ?? []) {
+      totalEntities++;
+      if (!isNonEmptyGraphEntity(ent)) emptyEntities++;
+    }
+    for (const st of res.stubborn_rules ?? []) {
+      totalStubborn++;
+      if (!isStubbornRuleRelevant(st.statement, { project: probe.project, scenario: res.scenario, query: probe.query })) {
+        crossDomainStubborn++;
+      }
+    }
+  }
+
+  const sinceIso = new Date(Date.now() - 30 * 86400_000).toISOString();
+  const revRows = await db
+    .select({ result: sessionReviews.result })
+    .from(sessionReviews)
+    .where(and(eq(sessionReviews.userId, user.id), sql`${sessionReviews.reviewedAt} >= ${sinceIso}::timestamptz`))
+    .limit(120);
+  let injectionUsed = 0;
+  let injectionNoise = 0;
+  for (const r of revRows) {
+    const resObj = r.result && typeof r.result === "object" ? (r.result as Record<string, unknown>) : null;
+    const attr = resObj?.attribution && typeof resObj.attribution === "object" ? (resObj.attribution as Record<string, unknown>) : null;
+    if (!attr || attr.mode !== "fine_grained") continue;
+    injectionUsed += Number(attr.used_memories ?? 0) + Number(attr.used_skills ?? 0);
+    injectionNoise += Number(attr.noise_memories ?? 0) + Number(attr.noise_skills ?? 0);
+  }
+
+  const rate = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 10000) / 10000 : null);
+  return {
+    pitfall_cases: pitfallCases,
+    pitfall_hit_rate: rate(pitfallHits, pitfallCases),
+    skill_cases: skillCases,
+    skill_hit_rate: rate(skillHits, skillCases),
+    resonance_probes: probeSamples.length,
+    empty_entity_rate: rate(emptyEntities, totalEntities),
+    cross_domain_stubborn_rate: rate(crossDomainStubborn, totalStubborn),
+    injection_used: injectionUsed,
+    injection_noise: injectionNoise,
+    injection_precision: rate(injectionUsed, injectionUsed + injectionNoise),
+  };
+}
+
 export async function evalSummary(db: Db, user: Pick<UserRow, "id">) {
   const runs = await recentRuns(db, user);
   const latest = runs[0] ?? null;
@@ -842,12 +988,16 @@ export async function evalSummary(db: Db, user: Pick<UserRow, "id">) {
     trend: [...runs].reverse().map((r) => {
       const m = (r.metrics as Record<string, unknown>) || {};
       const h = m.hybrid && typeof m.hybrid === "object" ? (m.hybrid as Record<string, unknown>) : {};
+      const g = m.guidance && typeof m.guidance === "object" ? (m.guidance as Record<string, unknown>) : null;
       return {
         at: pgToIso(r.createdAt),
         set_version: r.setVersion,
         hit5: h.hit5 ?? null,
         mrr: h.mrr ?? null,
         evidence_hit: typeof m.evidence_hit === "number" ? m.evidence_hit : null,
+        pitfall_hit_rate: typeof g?.pitfall_hit_rate === "number" ? g.pitfall_hit_rate : null,
+        skill_hit_rate: typeof g?.skill_hit_rate === "number" ? g.skill_hit_rate : null,
+        injection_precision: typeof g?.injection_precision === "number" ? g.injection_precision : null,
       };
     }),
     regression: regression(runs),

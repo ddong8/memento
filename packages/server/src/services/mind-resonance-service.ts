@@ -24,9 +24,20 @@ import { normalizeUuid } from "../http";
 import { CODE_BLUEPRINT_TITLES, codeBlueprintPath, pickFreshest } from "./blueprint-pick";
 import { callEmbeddingServer, resolveUserEmbeddingSettings } from "./embedding";
 import { findEntity } from "./entity-canon";
-import { feedbackMultiplier, matchPublishedSkills, score, termsFor, touchRecalled, trackInjectedMemories, trackSessionInjection } from "./guidance-service";
+import {
+  cosineVecSim,
+  feedbackMultiplier,
+  matchPublishedSkills,
+  score,
+  termsFor,
+  touchRecalled,
+  trackInjectedMemories,
+  trackSessionInjection,
+  truncateAtSentenceBoundary,
+} from "./guidance-service";
 import { getPublishedProfile } from "./profile-read";
 import { splitProfileScopes } from "./profile-scopes";
+import { isRerankConfigured, rerankPassages, resolveUserRerankSettings } from "./rerank";
 import { cleanText } from "./session-compactor";
 import { segment, STOPWORDS } from "./tokenize";
 import { warmUserBlueprint } from "./user-blueprint-service";
@@ -475,13 +486,17 @@ async function fetchScopedAndGeneralRules(
   terms: string[],
   scenario: DomainScenario,
   project: string | null,
-): Promise<[string[], string[]]> {
+  queryVector?: number[] | null,
+): Promise<{ scopedRules: string[]; generalRules: string[]; knownProjects: string[]; recalledRuleIds: string[] }> {
   let scopedRules: string[] = [];
   let generalRules: string[] = [];
+  let knownProjects: string[] = [];
+  const recalledRuleIds: string[] = [];
   try {
     const prof = await getPublishedProfile(db, user);
     if (prof?.content) {
       const scopes = splitProfileScopes(prof.content);
+      knownProjects = Object.keys(scopes.projects).filter(Boolean);
       const targetProj = (project || "").trim().toLowerCase() || (scenario.target_project || "").trim().toLowerCase();
       if (targetProj) {
         for (const [pName, lines] of Object.entries(scopes.projects)) {
@@ -520,7 +535,7 @@ async function fetchScopedAndGeneralRules(
     }
 
     // Also include active auto-accepted / high-utility rule memories (including those stored when published
-    // profile was saturated), ranked by relevance * feedbackMultiplier so newly learned rules take effect immediately.
+    // profile was saturated), ranked by hybrid lexical + semantic relevance * feedbackMultiplier so newly learned rules take effect immediately.
     const ruleMems = await db
       .select({
         id: userMemories.id,
@@ -529,6 +544,7 @@ async function fetchScopedAndGeneralRules(
         feedbackPos: userMemories.feedbackPos,
         feedbackNeg: userMemories.feedbackNeg,
         treePath: userMemories.treePath,
+        embedding: userMemories.embedding,
       })
       .from(userMemories)
       .where(
@@ -540,7 +556,7 @@ async function fetchScopedAndGeneralRules(
         ),
       )
       .orderBy(desc(userMemories.updatedAt))
-      .limit(80);
+      .limit(100);
     if (ruleMems.length) {
       const existingNorm = new Set(
         [...scopedRules, ...generalRules].map((s) => s.replace(/[\s，,。.；;：:！!？?、\-*]+/g, "").toLowerCase()),
@@ -550,9 +566,13 @@ async function fetchScopedAndGeneralRules(
         .map((m) => {
           const clean = (m.content || "").trim();
           const norm = clean.replace(/[\s，,。.；;：:！!？?、\-*]+/g, "").toLowerCase();
-          const base = Math.max(0.5, score(clean, terms));
+          const lex = score(clean, terms);
+          const emb = Array.isArray(m.embedding) ? (m.embedding as number[]) : null;
+          const sim = queryVector?.length && emb?.length ? cosineVecSim(queryVector, emb) : 0;
+          const semBoost = sim >= 0.45 ? (sim - 0.35) * 6 : 0;
+          const base = Math.max(0.5, lex + semBoost);
           const mult = feedbackMultiplier(m.feedbackPos, m.feedbackNeg);
-          return { clean, norm, sc: base * mult };
+          return { id: m.id, clean, norm, sc: base * mult };
         })
         .filter((x) => x.clean.length >= 4 && !existingNorm.has(x.norm))
         .sort((a, b) => b.sc - a.sc)
@@ -561,6 +581,7 @@ async function fetchScopedAndGeneralRules(
         if (!existingNorm.has(x.norm)) {
           existingNorm.add(x.norm);
           generalRules.unshift(x.clean);
+          recalledRuleIds.push(x.id);
         }
       }
       generalRules = generalRules.slice(0, 5);
@@ -568,23 +589,36 @@ async function fetchScopedAndGeneralRules(
   } catch {
     /* ignore */
   }
-  return [scopedRules, generalRules];
+  return { scopedRules, generalRules, knownProjects, recalledRuleIds };
+}
+
+export function isNonEmptyGraphEntity(ent: {
+  summary?: string | null;
+  observations?: readonly string[] | null;
+  relations?: readonly string[] | null;
+}): boolean {
+  return Boolean(
+    (ent.summary && ent.summary.trim().length > 0) ||
+      (ent.observations && ent.observations.length > 0) ||
+      (ent.relations && ent.relations.length > 0),
+  );
 }
 
 async function fetchGraphEntities(
   db: Db,
-  user: { id: string },
+  user: { id: string; llmSettings?: unknown },
   terms: string[],
   limitEntities: number,
   targetProject?: string | null,
   rankTerms?: string[],
+  opts?: { query?: string; settings?: Settings },
 ) {
   const rk = rankTerms ?? terms;
   const out: { name: string; type: string; summary: string; observations: string[]; relations: string[] }[] = [];
   const valid = terms.slice(0, 12).map((t) => t.trim()).filter(Boolean);
-  if (!valid.length) return out;
+  if (!valid.length && !targetProject) return out;
   try {
-    const regexPattern = valid.map(escapeRegex).join("|");
+    const regexPattern = valid.length ? valid.map(escapeRegex).join("|") : escapeRegex(targetProject || "");
     const entRows = await db
       .select()
       .from(knowledgeEntities)
@@ -602,10 +636,11 @@ async function fetchGraphEntities(
 
     const nowMs = Date.now();
     const affinity = (ent: typeof knowledgeEntities.$inferSelect) => {
+      const hasSummary = Boolean(!ent.staleAt && ent.summary && ent.summary.trim().length > 0);
       const base = score(`${ent.name} ${ent.summary || ""}`, rk) + 2 * score(ent.name, rk);
       const tMs = pgMs(ent.updatedAt || ent.createdAt) ?? Number.NaN;
       const temporal = Number.isFinite(tMs) ? 1 / (1 + Math.max(0, (nowMs - tMs) / 86_400_000) / 7) : 0.5;
-      let decayed = base * (0.4 + 0.6 * temporal);
+      let decayed = base * (0.4 + 0.6 * temporal) + (hasSummary ? 1.5 : 0);
       if (targetProject) {
         const lp = targetProject.toLowerCase();
         if (ent.name.toLowerCase().includes(lp) || (ent.summary || "").toLowerCase().includes(lp)) decayed += 15;
@@ -613,7 +648,9 @@ async function fetchGraphEntities(
       return decayed;
     };
 
-    const sortedEnts = [...entRows].sort((a, b) => affinity(b) - affinity(a)).slice(0, limitEntities);
+    // Fetch a wider candidate pool so filtering out empty-shell entities still fills `limitEntities`.
+    const candidateCap = Math.min(20, Math.max(limitEntities * 3, 12));
+    const sortedEnts = [...entRows].sort((a, b) => affinity(b) - affinity(a)).slice(0, candidateCap);
     if (!sortedEnts.length) return out;
 
     const entIds = sortedEnts.map((e) => e.id);
@@ -625,7 +662,7 @@ async function fetchGraphEntities(
       .orderBy(desc(knowledgeObservations.observedAt));
     for (const r of obsRows) {
       const list = obsMap.get(r.eid);
-      if (list && list.length < 2) list.push(r.content);
+      if (list && list.length < 2 && r.content?.trim()) list.push(r.content.trim());
     }
 
     const relMap = new Map<string, { rel: string; targetId: string; targetName: string }[]>(entIds.map((id) => [id, []]));
@@ -668,17 +705,52 @@ async function fetchGraphEntities(
       }
     }
 
+    const enriched: { name: string; type: string; summary: string; observations: string[]; relations: string[]; text: string }[] = [];
     for (const ent of sortedEnts) {
       const rels = (relMap.get(ent.id) ?? []).map((r) => {
         const h2 = secondHopMap.get(r.targetId);
         return h2?.length ? `${r.rel} → ${r.targetName} (${h2[0]})` : `${r.rel} → ${r.targetName}`;
       });
-      out.push({
+      const item = {
         name: ent.name,
         type: ent.entityType,
-        summary: ent.staleAt ? "" : ent.summary || "",
+        summary: ent.staleAt ? "" : (ent.summary || "").trim(),
         observations: obsMap.get(ent.id) ?? [],
         relations: rels,
+      };
+      // Filter out zero-information empty-shell entities
+      if (!isNonEmptyGraphEntity(item)) continue;
+      enriched.push({
+        ...item,
+        text: `${item.name} (${item.type}) ${item.summary} ${item.observations.join(" ")} ${item.relations.join(" ")}`.slice(0, 600),
+      });
+    }
+
+    let ordered = enriched;
+    const cleanQ = (opts?.query || "").trim();
+    if (ordered.length > limitEntities && cleanQ && opts?.settings) {
+      const rrSettings = resolveUserRerankSettings(opts.settings, user);
+      if (isRerankConfigured(rrSettings)) {
+        const cap = Math.min(10, ordered.length);
+        const rr = await rerankPassages(
+          { ...rrSettings, rerankTimeoutMs: Math.min(rrSettings.rerankTimeoutMs, 2200) },
+          cleanQ,
+          ordered.slice(0, cap),
+          { maxCandidates: cap },
+        ).catch(() => null);
+        if (rr?.used) {
+          ordered = [...rr.items, ...ordered.slice(cap)];
+        }
+      }
+    }
+
+    for (const e of ordered.slice(0, limitEntities)) {
+      out.push({
+        name: e.name,
+        type: e.type,
+        summary: e.summary,
+        observations: e.observations,
+        relations: e.relations,
       });
     }
   } catch {
@@ -687,16 +759,20 @@ async function fetchGraphEntities(
   return out;
 }
 
+const PITFALL_SEM_MIN = 0.48;
+
 async function fetchPitfalls(
   db: Db,
   redis: Redis | null,
-  user: { id: string },
+  user: { id: string; llmSettings?: unknown },
   terms: string[],
   limitPitfalls: number,
   targetProject?: string | null,
+  opts?: { query?: string; queryVector?: number[] | null; settings?: Settings },
 ) {
   const out: { id?: string; key: string; category: string; content: string }[] = [];
-  if (!terms.length) return out;
+  const hasVec = Boolean(opts?.queryVector?.length);
+  if (!terms.length && !hasVec) return out;
   try {
     const allMems = await db
       .select()
@@ -721,23 +797,52 @@ async function fetchPitfalls(
       }
     }
     const minScore = PITFALL_MIN_SHARE * Math.log((n + 1) / 2);
-    const scored: { sc: number; m: (typeof allMems)[number] }[] = [];
+    const scored: { sc: number; m: (typeof allMems)[number]; text: string }[] = [];
     for (let i = 0; i < allMems.length; i++) {
       const m = allMems[i]!;
       const text = texts[i]!;
       let hit = [...weight.keys()].filter((t) => text.includes(t));
       hit = hit.filter((t) => !hit.some((o) => t !== o && o.includes(t)));
-      let sc = hit.reduce((acc, t) => acc + (weight.get(t) ?? 0), 0);
-      if (!hit.length || sc < minScore) continue;
+      const lexScore = hit.reduce((acc, t) => acc + (weight.get(t) ?? 0), 0);
+      const emb = Array.isArray(m.embedding) ? (m.embedding as number[]) : null;
+      const semSim = hasVec && emb?.length ? cosineVecSim(opts!.queryVector!, emb) : 0;
+      // Semantic match allows recalling paraphrased pitfalls even when surface keywords differ
+      const semScore = semSim >= PITFALL_SEM_MIN ? (semSim - 0.35) * Math.log((n + 1) / 2) * 3.2 : 0;
+      let sc = lexScore + semScore;
+      if (sc < minScore) continue;
       if (m.category === "pitfall") sc += 2;
       if (targetProject && (m.treePath || "").toLowerCase().includes(targetProject.toLowerCase())) sc += 2;
       sc *= feedbackMultiplier(m.feedbackPos, m.feedbackNeg);
-      scored.push({ sc, m });
+      scored.push({ sc, m, text: `${m.key}: ${m.content}`.slice(0, 600) });
     }
     scored.sort((a, b) => b.sc - a.sc);
-    const best = scored[0]?.sc ?? 0;
+
+    let ordered = scored;
+    const cleanQ = (opts?.query || "").trim();
+    if (ordered.length >= 2 && cleanQ && opts?.settings) {
+      const rrSettings = resolveUserRerankSettings(opts.settings, user);
+      if (isRerankConfigured(rrSettings)) {
+        const cap = Math.min(8, ordered.length);
+        const rr = await rerankPassages(
+          { ...rrSettings, rerankTimeoutMs: Math.min(rrSettings.rerankTimeoutMs, 2200) },
+          cleanQ,
+          ordered.slice(0, cap),
+          { maxCandidates: cap },
+        ).catch(() => null);
+        if (rr?.used) {
+          const boosted = rr.items.map((item) => {
+            const rs = rr.scores.get(item) ?? 0;
+            return { ...item, sc: item.sc * 0.6 + rs * 6 };
+          });
+          boosted.sort((a, b) => b.sc - a.sc);
+          ordered = [...boosted, ...ordered.slice(cap)];
+        }
+      }
+    }
+
+    const best = ordered[0]?.sc ?? 0;
     const handed: string[] = [];
-    for (const { sc, m } of scored.slice(0, limitPitfalls)) {
+    for (const { sc, m } of ordered.slice(0, limitPitfalls)) {
       if (sc < PITFALL_KEEP_SHARE * best) break;
       out.push({ id: m.id, key: m.key, category: m.category, content: m.content });
       handed.push(m.id);
@@ -752,44 +857,119 @@ async function fetchPitfalls(
   return out;
 }
 
+const DOMAIN_SCOPED_STUBBORN_PATTERNS: { ruleRe: RegExp; contextRe: RegExp }[] = [
+  // Daily/weekly report rules only belong when the user is writing or reviewing reports
+  { ruleRe: /日报|周报|月报|工作汇报/, contextRe: /日报|周报|月报|汇报|总结今天|今天做了什么|daily\s*report/i },
+  // Academic paper / theoretical innovation rules only belong in research/paper sessions
+  { ruleRe: /论文|审稿|投稿|消融实验|理论创新|神经模板|baseline/i, contextRe: /论文|审稿|投稿|消融|理论|实验指标|benchmark|paper|arxiv|模型训练/i },
+  // Video/film production rules
+  { ruleRe: /短剧|超分|语音克隆|配音|分镜|成片/, contextRe: /短剧|视频|超分|配音|克隆|分镜|filmkit|演播台|成片|video/i },
+  // Chemistry / retrosynthesis domain rules
+  { ruleRe: /逆合成|化合物|试剂|反应式|结构编辑器|\bcas\b|\bsmiles\b/i, contextRe: /逆合成|化合物|化学|试剂|反应|分子|pubchem|cas|smiles|eln/i },
+];
+
+/**
+ * Determine whether a stubborn rule belongs in the current session context.
+ * Universal collaboration rules always pass; domain-specific or other-project rules
+ * are filtered out so cross-domain stubborn rules do not pollute unrelated tasks.
+ */
+export function isStubbornRuleRelevant(
+  statement: string,
+  ctx: {
+    project?: string | null;
+    scenario?: Pick<DomainScenario, "id" | "name" | "keywords" | "target_project"> | null;
+    query?: string | null;
+    knownProjects?: readonly string[];
+  },
+): boolean {
+  const stmt = (statement || "").trim();
+  if (!stmt) return false;
+  const lowStmt = stmt.toLowerCase();
+  const contextText = [
+    ctx.project || "",
+    ctx.scenario?.id || "",
+    ctx.scenario?.name || "",
+    ...(ctx.scenario?.keywords ?? []),
+    ctx.scenario?.target_project || "",
+    ctx.query || "",
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  // 1) Check domain-scoped stubborn rule groups
+  for (const group of DOMAIN_SCOPED_STUBBORN_PATTERNS) {
+    if (group.ruleRe.test(stmt) && !group.contextRe.test(contextText)) {
+      return false;
+    }
+  }
+
+  // 2) Check explicit references to another known user project / external workspace
+  const projectNames = [...new Set([...(ctx.knownProjects ?? []), "workbuddy", "pubchem", "filmkit", "easywork", "aiphacas"])]
+    .map((p) => p.trim().toLowerCase())
+    .filter((p) => p.length >= 3);
+  const currentProj = (ctx.project || ctx.scenario?.target_project || "").trim().toLowerCase();
+  for (const pName of projectNames) {
+    if (currentProj && (currentProj.includes(pName) || pName.includes(currentProj))) continue;
+    const escaped = escapeRegex(pName);
+    const mentionsOtherProject = /^[a-z0-9_-]+$/.test(pName)
+      ? new RegExp(`(?<![a-z0-9_])${escaped}(?![a-z0-9_])`, "i").test(lowStmt)
+      : lowStmt.includes(pName);
+    if (mentionsOtherProject && !contextText.includes(pName)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 async function fetchStubbornRules(
   db: Db,
   redis: Redis | null,
   userId: string,
+  ctx?: {
+    project?: string | null;
+    scenario?: Pick<DomainScenario, "id" | "name" | "keywords" | "target_project"> | null;
+    query?: string | null;
+    knownProjects?: readonly string[];
+  },
 ): Promise<{ statement: string; times: number }[]> {
-  const cacheKey = `stubborn_rules:${userId}`;
+  const cacheKey = `stubborn_rules:v2:${userId}`;
+  let all: { statement: string; times: number }[] | null = null;
   try {
     const cached = await cacheGet(redis, cacheKey);
-    if (Array.isArray(cached)) return cached as { statement: string; times: number }[];
+    if (Array.isArray(cached)) all = cached as { statement: string; times: number }[];
   } catch {
     /* ignore */
   }
-  const out: { statement: string; times: number }[] = [];
-  try {
-    const rows = await db
-      .select({ metrics: learningEvals.metrics })
-      .from(learningEvals)
-      .where(eq(learningEvals.userId, userId))
-      .orderBy(desc(learningEvals.week))
-      .limit(2);
-    const byStmt = new Map<string, number>();
-    for (const r of rows) {
-      const m = r.metrics && typeof r.metrics === "object" ? (r.metrics as Record<string, unknown>) : null;
-      const list = Array.isArray(m?.stubborn) ? (m!.stubborn as Record<string, unknown>[]) : [];
-      for (const item of list) {
-        const stmt = String(item?.statement ?? "").trim();
-        const times = Number(item?.times ?? 0);
-        if (stmt && times >= 1) byStmt.set(stmt, (byStmt.get(stmt) ?? 0) + times);
+  if (!all) {
+    all = [];
+    try {
+      const rows = await db
+        .select({ metrics: learningEvals.metrics })
+        .from(learningEvals)
+        .where(eq(learningEvals.userId, userId))
+        .orderBy(desc(learningEvals.week))
+        .limit(2);
+      const byStmt = new Map<string, number>();
+      for (const r of rows) {
+        const m = r.metrics && typeof r.metrics === "object" ? (r.metrics as Record<string, unknown>) : null;
+        const list = Array.isArray(m?.stubborn) ? (m!.stubborn as Record<string, unknown>[]) : [];
+        for (const item of list) {
+          const stmt = String(item?.statement ?? "").trim();
+          const times = Number(item?.times ?? 0);
+          if (stmt && times >= 1) byStmt.set(stmt, (byStmt.get(stmt) ?? 0) + times);
+        }
       }
+      for (const [statement, times] of [...byStmt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
+        all.push({ statement, times });
+      }
+      await cacheSet(redis, cacheKey, all, 300).catch(() => {});
+    } catch {
+      /* ignore */
     }
-    for (const [statement, times] of [...byStmt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)) {
-      out.push({ statement, times });
-    }
-    await cacheSet(redis, cacheKey, out, 300).catch(() => {});
-  } catch {
-    /* ignore */
   }
-  return out;
+  const filtered = ctx ? all.filter((item) => isStubbornRuleRelevant(item.statement, ctx)) : all;
+  return filtered.slice(0, 4);
 }
 
 async function resolveProjectName(db: Db, project: string | null | undefined): Promise<string | null> {
@@ -1137,7 +1317,16 @@ export async function senseResonance(
   const rankTerms = topicTerms.length ? topicTerms : matchTerms;
 
   const effSettings = opts.settings ? resolveUserEmbeddingSettings(opts.settings, user as { llmSettings?: unknown }) : undefined;
-  let matched = await detectScenarioForUser(db, effSettings, redis, user.id, termsFor(topicAction, qText), `${qText} ${topicAction || ""}`);
+  const semanticQuery = [project, topicAction, qText].filter(Boolean).join(" ").trim();
+  const [matchedInit, queryVector] = await Promise.all([
+    detectScenarioForUser(db, effSettings, redis, user.id, termsFor(topicAction, qText), `${qText} ${topicAction || ""}`),
+    effSettings && semanticQuery.length >= 4
+      ? callEmbeddingServer(effSettings, redis, [semanticQuery.slice(0, 500)], 3)
+          .then((vecs) => vecs?.[0] ?? null)
+          .catch(() => null)
+      : Promise.resolve(null as number[] | null),
+  ]);
+  let matched = matchedInit;
   if (matched.scenario.id === "general_engineering" && project) {
     matched = await detectScenarioForUser(db, effSettings, redis, user.id, terms, `${qText} ${project} ${topicAction || ""}`);
   }
@@ -1148,20 +1337,39 @@ export async function senseResonance(
   }
   const effectiveProject = project || scenario.target_project;
 
-  const [durableCorrections, stubbornRules, [scopedRules, generalRules], entitiesData, pitfallsData, matchedSkills, blueprintSummary, cachedUserBp] =
+  const [durableCorrections, ruleBundle, entitiesData, pitfallsData, matchedSkills, blueprintSummary, cachedUserBp] =
     await Promise.all([
       getUserDurableCorrections(redis, user.id),
-      fetchStubbornRules(db, redis, user.id),
-      fetchScopedAndGeneralRules(db, user, matchTerms, scenario, project),
-      fetchGraphEntities(db, user, matchTerms, opts.limitEntities ?? 4, project, rankTerms),
-      fetchPitfalls(db, redis, user, pitfallTerms(qText, topicAction), opts.limitPitfalls ?? 4, project),
-      matchPublishedSkills(db, user, rankTerms, effectiveProject, 2).catch(() => []),
+      fetchScopedAndGeneralRules(db, user, matchTerms, scenario, project, queryVector),
+      fetchGraphEntities(db, user as { id: string; llmSettings?: unknown }, matchTerms, opts.limitEntities ?? 4, project, rankTerms, {
+        query: semanticQuery,
+        settings: opts.settings,
+      }),
+      fetchPitfalls(db, redis, user as { id: string; llmSettings?: unknown }, pitfallTerms(qText, topicAction), opts.limitPitfalls ?? 4, project, {
+        query: semanticQuery,
+        queryVector,
+        settings: opts.settings,
+      }),
+      matchPublishedSkills(db, user as { id: string; proactiveSettings?: unknown; llmSettings?: unknown }, rankTerms, effectiveProject, 2, {
+        query: semanticQuery,
+        queryVector,
+        settings: opts.settings,
+        redis,
+      }).catch(() => []),
       fetchProjectBlueprintSummary(db, user, effectiveProject, rawProjectArg),
       cacheGet(redis, `user:blueprint:v4:${user.id}`).catch(() => null),
     ]);
+  const { scopedRules, generalRules, knownProjects, recalledRuleIds } = ruleBundle;
+  const stubbornRules = await fetchStubbornRules(db, redis, user.id, {
+    project: effectiveProject,
+    scenario,
+    query: qText,
+    knownProjects,
+  });
 
   const recalledMemIds = [
     ...(matched.memoryId ? [matched.memoryId] : []),
+    ...recalledRuleIds,
     ...pitfallsData.map((p) => p.id).filter((id): id is string => Boolean(id)),
   ];
   const matchedSkillSlugs = matchedSkills.map((s) => s.slug);
@@ -1230,6 +1438,7 @@ export interface RenderResonanceOptions {
   maxChars?: number;
   compactDelta?: boolean;
   skipBlueprint?: boolean;
+  skipStubborn?: boolean;
 }
 
 export function renderMindResonanceMarkdown(
@@ -1255,10 +1464,10 @@ export function renderMindResonanceMarkdown(
       text: `【当前会话实时纠偏与行为守则（用户在本会话中特别强调，必须绝对遵守）】：\n${items.join("\n")}`,
     });
   }
-  if (res.stubborn_rules?.length) {
+  if (!opts?.skipStubborn && res.stubborn_rules?.length) {
     const items = res.stubborn_rules
       .slice(0, 4)
-      .map((sr) => `- （近期重申 ${sr.times} 次）${sr.statement.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+      .map((sr) => `- （近期重申 ${sr.times} 次）${truncateAtSentenceBoundary(sr.statement.replace(/^[-* ]+|[-* ]+$/g, ""), 260)}`);
     blocks.push({
       priority: 2,
       required: true,
@@ -1283,22 +1492,25 @@ export function renderMindResonanceMarkdown(
   }
   if (res.pitfalls?.length) {
     const cap = opts?.compactDelta ? 2 : res.pitfalls.length;
-    const items = res.pitfalls.slice(0, cap).map((p) => `- 避坑提醒 [${p.key}]：${p.content}`);
+    const items = res.pitfalls.slice(0, cap).map((p) => `- 避坑提醒 [${p.key}]：${truncateAtSentenceBoundary(p.content, 240)}`);
     blocks.push({ priority: 5, text: `历史避坑与防御性预警（历史上类似场景踩过的深坑，绝不能重复出现）：\n${items.join("\n")}` });
   }
   if (res.skills?.length) {
-    const items = res.skills.slice(0, 2).map((s) => `- 技能 \`${s.slug}\`（${s.title}）：${s.description.slice(0, 140)}`);
+    const items = res.skills
+      .slice(0, 2)
+      .map((s) => `- 技能 \`${s.slug}\`（${s.title}）：${truncateAtSentenceBoundary(s.description, 220)}`);
     blocks.push({ priority: 6, text: `本场景高胜率已沉淀技能（按需直接复用）：\n${items.join("\n")}` });
   }
-  if (res.entities?.length) {
-    const cap = opts?.compactDelta ? 2 : res.entities.length;
+  const meaningfulEntities = (res.entities ?? []).filter((e) => isNonEmptyGraphEntity(e));
+  if (meaningfulEntities.length) {
+    const cap = opts?.compactDelta ? 2 : meaningfulEntities.length;
     const entLines = ["知识图谱前置热激活实体网络（背景事实与已定决策）："];
-    for (const e of res.entities.slice(0, cap)) {
+    for (const e of meaningfulEntities.slice(0, cap)) {
       const summaryCap = Number.isFinite(maxChars) ? 260 : 1200;
-      const sum = e.summary ? (e.summary.length > summaryCap ? `${e.summary.slice(0, summaryCap)}…` : e.summary) : "";
+      const sum = e.summary ? truncateAtSentenceBoundary(e.summary, summaryCap) : "";
       entLines.push(`- 实体「${e.name}」(${e.type})${sum ? `：${sum}` : ""}`);
       if (!opts?.compactDelta) {
-        for (const obs of (e.observations || []).slice(0, 2)) entLines.push(`  · 沉淀经验: ${obs}`);
+        for (const obs of (e.observations || []).slice(0, 2)) entLines.push(`  · 沉淀经验: ${truncateAtSentenceBoundary(obs, 220)}`);
         for (const rel of (e.relations || []).slice(0, 2)) entLines.push(`  · 关联关系: ${rel}`);
       }
     }

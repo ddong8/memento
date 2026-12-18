@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { Icon } from "@/components/aurora/Icon";
 
 export interface CustomSelectOption {
@@ -66,6 +67,7 @@ export function CustomSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [isMobile, setIsMobile] = useState(false);
+  const sheet = useSheetViewport(open && isMobile);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number; minWidth: number; openUp: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -105,7 +107,7 @@ export function CustomSelect({
 
   const computePosition = useCallback(() => {
     if (typeof window === "undefined") return;
-    const mobile = window.innerWidth < 640;
+    const mobile = window.innerWidth < 640 || document.documentElement.classList.contains("memento-native-shell");
     setIsMobile(mobile);
     if (mobile) {
       setMenuPos(null);
@@ -182,7 +184,7 @@ export function CustomSelect({
   };
 
   const listContent = (
-    <div className="overflow-y-auto overscroll-contain py-1" style={{ maxHeight: isMobile ? "55dvh" : "280px" }}>
+    <div className="min-h-0 overflow-y-auto overscroll-contain py-1" style={{ maxHeight: isMobile ? "55dvh" : "280px" }}>
       {grouped.length === 0 ? (
         <div className="px-3.5 py-6 text-center text-[12.5px]" style={{ color: "var(--aurora-fg4)" }}>
           无匹配选项
@@ -275,7 +277,8 @@ export function CustomSelect({
         createPortal(
           isMobile ? (
             <div
-              className="fixed inset-0 z-[1150] flex items-end justify-center app-region-no-drag"
+              ref={sheet}
+              className="memento-sheet-viewport fixed inset-0 z-[1150] flex items-end sm:items-center justify-center app-region-no-drag"
               style={{ background: "rgba(11, 10, 18, 0.52)", backdropFilter: "blur(4px)" }}
               onClick={closeMenu}
             >
@@ -283,20 +286,20 @@ export function CustomSelect({
                 ref={menuRef}
                 role="listbox"
                 aria-label={ariaLabel || menuTitle}
-                className="w-full rounded-t-2xl border-t shadow-2xl overflow-hidden"
+                data-sheet-panel
+                className="flex max-h-full w-full flex-col sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t shadow-2xl overflow-hidden"
                 style={{
                   background: "var(--aurora-surface-solid)",
                   borderColor: "var(--aurora-border-strong)",
                   color: "var(--aurora-fg1)",
-                  paddingBottom: "env(safe-area-inset-bottom, 0px)",
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex justify-center pt-2.5 pb-1">
+                <div className="flex shrink-0 justify-center pt-2.5 pb-1 sm:hidden">
                   <div className="h-1 w-9 rounded-full" style={{ background: "var(--aurora-border-strong)" }} />
                 </div>
                 <div
-                  className="flex items-center justify-between px-4 py-2 border-b"
+                  className="flex shrink-0 items-center justify-between px-4 py-2 border-b"
                   style={{ borderColor: "var(--aurora-border)" }}
                 >
                   <span className="text-[14px] font-semibold" style={{ color: "var(--aurora-fg1)" }}>

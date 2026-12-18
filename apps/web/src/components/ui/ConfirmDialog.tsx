@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { Icon } from "@/components/aurora/Icon";
 
 export interface ConfirmDialogOptions {
@@ -97,6 +98,7 @@ export function promptDialog(options: PromptDialogOptions | string): Promise<str
 
 export function GlobalDialogHost() {
   const [req, setReq] = useState<DialogRequest | null>(active);
+  const sheet = useSheetViewport(!!req);
   const [inputVal, setInputVal] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -175,7 +177,8 @@ export function GlobalDialogHost() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1200] flex items-end sm:items-center justify-center sm:p-4 app-region-no-drag"
+      ref={sheet}
+      className="memento-sheet-viewport fixed inset-0 z-[1200] flex items-end sm:items-center justify-center app-region-no-drag"
       style={{ background: "rgba(11, 10, 18, 0.56)", backdropFilter: "blur(6px)" }}
       role="dialog"
       aria-modal="true"
@@ -183,12 +186,12 @@ export function GlobalDialogHost() {
       onClick={handleDismiss}
     >
       <div
-        className="w-full sm:max-w-[420px] rounded-t-2xl sm:rounded-2xl border shadow-2xl overflow-hidden"
+        data-sheet-panel
+        className="w-full max-h-full sm:max-w-[420px] rounded-t-2xl sm:rounded-2xl border shadow-2xl overflow-y-auto overscroll-contain"
         style={{
           background: "var(--aurora-surface-solid)",
           borderColor: "var(--aurora-border-strong)",
           color: "var(--aurora-fg1)",
-          paddingBottom: "env(safe-area-inset-bottom, 0px)",
         }}
         onClick={(e) => e.stopPropagation()}
       >

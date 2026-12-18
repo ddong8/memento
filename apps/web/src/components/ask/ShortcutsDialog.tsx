@@ -1,6 +1,7 @@
 "use client";
 
 // ⌘/ (Ctrl+/ elsewhere): the AI 执事 page's keyboard shortcuts.
+import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
@@ -36,14 +37,15 @@ export function ShortcutsDialog({ open, onClose, isZh }: { open: boolean; onClos
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+  const sheet = useSheetViewport(open);
   if (!open) return null;
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const dialogNode = (
-    <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center sm:p-4 app-region-no-drag" role="dialog" aria-modal="true" data-testid="shortcuts-dialog">
+    <div ref={sheet} className="memento-sheet-viewport fixed inset-0 z-[95] flex items-end sm:items-center justify-center app-region-no-drag" role="dialog" aria-modal="true" data-testid="shortcuts-dialog">
       <div className="absolute inset-0 bg-black/45 backdrop-blur-sm" onClick={onClose} />
       <div
-        className="relative w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shadow-2xl px-4 pt-3 pb-4 sm:p-4 max-h-[85dvh] flex flex-col"
-        style={{ paddingBottom: "calc(16px + env(safe-area-inset-bottom, 0px))" }}
+        className="relative w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shadow-2xl px-4 pt-3 pb-4 sm:p-4 max-h-[min(85dvh,100%)] flex flex-col"
+        data-sheet-panel
       >
         <div className="sm:hidden flex justify-center pb-2">
           <div className="h-1 w-9 rounded-full bg-[var(--aurora-border-strong)]" />

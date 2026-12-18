@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ed68a501` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f154396d` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 343 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 344 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `ed68a501` (2026-12-19): feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位
+- 最近改动 (Latest): `8e8c3885` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.3.0 (aad0d0515ca8)
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L635-L677 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L679-L724 |
 | 8. Development & Verification Commands | L726-L743 |
-| 9. Recent Architectural Evolutions | L745-L751 |
-| 10. Key Environment Variables & Configuration | L753-L765 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L767-L775 |
+| 9. Recent Architectural Evolutions | L745-L752 |
+| 10. Key Environment Variables & Configuration | L754-L766 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L775 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -701,7 +701,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 114 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 115 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 107 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 87 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 16 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
@@ -712,7 +712,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (17 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (18 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (6 commits)
@@ -744,11 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `8e8c3885` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.3.0 (aad0d0515ca8)
+- `5ea503a6` (2026-12-19): fix(stream): 断网截断事件时保留最后一条完整消息的续传位置
 - `ed68a501` (2026-12-19): feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位
 - `aa665e91` (2026-12-18): feat(ui): 统一多端视觉层级与新会话入口，优化小屏交互和登录恢复体验
 - `c76caf36` (2026-12-18): fix(release): 绑定版本说明并核对三平台安装包摘要和离线回退
 - `3d826183` (2026-12-18): fix(blueprint): 仅在新服务已接管时忽略旧后端缓存目录
-- `4906f959` (2026-12-18): fix(memento): 统一完成核验与跨副本接管，优化长会话、记忆检索和发布校验
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,7 +773,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `ed68a501` feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位 → `F-ASK`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`, `R-ASK-ESC-NO-STOP`, `S-CLIENT-VERSION`
-- `aa665e91` feat(ui): 统一多端视觉层级与新会话入口，优化小屏交互和登录恢复体验 → `R-ENT-SSO`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-MENU-KEEPALIVE`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

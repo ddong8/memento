@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useSheetViewport } from "@/hooks/useSheetViewport";
 
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { api, type RemoteDirectoryEntry, type RemoteDirectoryRoot } from "@/lib/api-client";
@@ -38,6 +39,7 @@ export function RemoteDirectoryPickerModal({
   onClose,
   onSelect,
 }: RemoteDirectoryPickerModalProps) {
+  const sheet = useSheetViewport(open);
   const [currentPath, setCurrentPath] = useState("");
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [homePath, setHomePath] = useState("");
@@ -221,15 +223,16 @@ export function RemoteDirectoryPickerModal({
       aria-modal="true"
       aria-label={isZh ? `选择 ${deviceName} 的工作目录` : `Select directory on ${deviceName}`}
       onClick={onClose}
-      className="fixed inset-0 z-[1200] flex items-end sm:items-center justify-center bg-black/50 sm:p-4"
+      ref={sheet}
+      className="memento-sheet-viewport directory-viewport fixed inset-0 z-[1200] flex items-end sm:items-center justify-center bg-black/50"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex flex-col w-full sm:max-w-[600px] max-h-[86dvh] sm:max-h-[78vh] rounded-t-2xl sm:rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] shadow-2xl overflow-hidden"
-        style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+        className="flex flex-col w-full sm:max-w-[600px] max-h-[min(86dvh,100%)] sm:max-h-[min(78dvh,100%)] rounded-t-2xl sm:rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] shadow-2xl overflow-hidden"
+        data-sheet-panel
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--aurora-border)]">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-3 border-b border-[var(--aurora-border)]">
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] shrink-0">
               <Icon name="folder" size={16} />
@@ -254,9 +257,10 @@ export function RemoteDirectoryPickerModal({
           </button>
         </div>
 
+        <div key={currentPath} className="directory-body min-h-0 overflow-y-auto overscroll-contain">
         {/* Quick roots */}
         {mergedRoots.length > 0 && (
-          <div className="flex items-center gap-1.5 px-4 py-2 border-b border-[var(--aurora-border)] overflow-x-auto no-scrollbar bg-[var(--aurora-chip)]/40">
+          <div className="directory-roots flex items-center gap-1.5 px-4 py-2 border-b border-[var(--aurora-border)] overflow-x-auto no-scrollbar bg-[var(--aurora-chip)]/40">
             {mergedRoots.map((r) => {
               const active =
                 currentPath &&
@@ -465,7 +469,7 @@ export function RemoteDirectoryPickerModal({
         </div>
 
         {/* Directory list */}
-        <div className="flex-1 min-h-[220px] overflow-y-auto px-2 py-2">
+        <div className="directory-list min-h-[min(220px,32dvh)] px-2 py-2">
           {error ? (
             <div className="flex flex-col items-center justify-center gap-2.5 py-10 px-4 text-center">
               <Icon name="alert" size={24} className="text-[#ef4444]" />
@@ -541,8 +545,10 @@ export function RemoteDirectoryPickerModal({
           )}
         </div>
 
+        </div>
+
         {/* Footer */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 border-t border-[var(--aurora-border)] bg-[var(--aurora-chip)]/35">
+        <div className="directory-footer flex shrink-0 flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 border-t border-[var(--aurora-border)] bg-[var(--aurora-chip)]/35">
           <div className="min-w-0 flex-1">
             <div className="text-[10px] uppercase tracking-wide text-[var(--aurora-fg4)]">
               {isZh ? "当前将选中的目录" : "Selected folder"}

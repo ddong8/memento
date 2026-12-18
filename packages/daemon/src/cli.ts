@@ -68,6 +68,11 @@ async function status(): Promise<void> {
   }
   try {
     const res = await fetch(`http://127.0.0.1:${info.port}/status`, { headers: { Authorization: `Bearer ${info.token}` } });
+    if (!res.ok) {
+      console.error(`守护进程 (pid ${info.pid}) 返回 HTTP ${res.status}。`);
+      process.exitCode = 1;
+      return;
+    }
     console.log(JSON.stringify(await res.json(), null, 2));
   } catch {
     console.log(`守护进程 (pid ${info.pid}) 没有响应。`);

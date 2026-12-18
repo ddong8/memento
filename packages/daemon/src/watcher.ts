@@ -26,7 +26,7 @@ const DEBOUNCE_MS = 800;
 // a staging table and go in with one write (content_staging.py), so this is only about request count.
 const LARGE_FILE_BYTES = 1024 * 1024;
 const LARGE_FILE_GAP_MS = 2_000;
-const RESCAN_MS = 60_000;
+const RESCAN_MS = 5 * 60_000;
 const OFFSETS_SAVE_DEBOUNCE_MS = 1_500;
 const CONVERSATION_DB_HEAD_BYTES = 256 * 1024;
 // Failures that pass (network, a server restarting): everything waits, 2 s doubling to a minute
@@ -44,6 +44,28 @@ const WHOLE_BATCH_FILES = 50;
 const WHOLE_BATCH_BYTES = 1024 * 1024;
 
 const isJsonl = (file: string) => extname(file).toLowerCase() === ".jsonl";
+
+/** Detects Linux/Unix fs.watch limit exhaustion errors (`ENOSPC` / `EMFILE`). */
+export function isWatchLimitError(err: unknown): "ENOSPC" | "EMFILE" | null {
+  const code = (err as NodeJS.ErrnoException | null | undefined)?.code;
+  if (code === "ENOSPC" || code === "EMFILE") return code;
+  return null;
+}
+
+/** Actionable tuning hint when `fs.watch` hits OS watch/FD limits and degrades to periodic rescans. */
+export function formatWatchLimitHint(dir: string, code: "ENOSPC" | "EMFILE"): string {
+  if (code === "ENOSPC") {
+    return (
+      `Watch limit reached (ENOSPC) on ${dir}: falling back to periodic rescan. ` +
+      `On Linux, raise fs.inotify.max_user_watches (e.g. "sudo sysctl -w fs.inotify.max_user_watches=524288" ` +
+      `and persist it in /etc/sysctl.conf).`
+    );
+  }
+  return (
+    `File descriptor / inotify instance limit reached (EMFILE) on ${dir}: falling back to periodic rescan. ` +
+    `On Linux, raise fs.inotify.max_user_instances (e.g. "sudo sysctl -w fs.inotify.max_user_instances=1024") or ulimit -n.`
+  );
+}
 
 type Log = (message: string) => void;
 
@@ -742,9 +764,15 @@ export class FileWatcher {
   private readonly watchers: FSWatcher[] = [];
   private readonly sqliteTargets = new Map<string, "opencode" | "kiro">();
   private readonly sqliteSynced = new Map<string, string>();
+  private sqliteSyncedLoaded = false;
+  private sqliteSyncedDirty = false;
   /** Last observed `(mtimeMs, size)` signature of `<db>` + `<db>-wal` so unchanged DBs skip full SQLite scans. */
   private readonly sqliteDbSignatures = new Map<string, string>();
   private readonly sqliteDebounce = new Map<string, NodeJS.Timeout>();
+  private lastAntigravityHealSig = "";
+  private readonly watchLimitWarned = new Set<string>();
+  private readonly degradedDirs = new Set<string>();
+  private toolsSnapshot: Record<string, DiscoveredTool> = {};
   private readonly nativeTitleDirs = new Set<string>();
   private readonly nativeTitles = new Map<string, string>();
   private nativeTitlesInitialized = false;
@@ -763,6 +791,7 @@ export class FileWatcher {
   private disposed = false;
   private readonly offsetsPath: string;
   private readonly mtimesPath: string;
+  private readonly sqliteSyncedPath: string;
   private readonly nativeTitlesPath: string;
   private mtimesDirty = false;
   private flushing: Promise<void> = Promise.resolve();
@@ -775,13 +804,16 @@ export class FileWatcher {
     private readonly ingest: IngestClient,
     private readonly log: Log = () => {},
     private readonly home: string = homeDir(),
+    private readonly watchImpl: typeof watch = watch,
   ) {
     this.offsetsPath = join(home, ".memento", "offsets.json");
     this.mtimesPath = join(home, ".memento", "synced-mtimes.json");
+    this.sqliteSyncedPath = join(home, ".memento", "sqlite-synced.json");
     this.nativeTitlesPath = join(home, ".memento", "native-titles.json");
   }
 
   async start(tools: Record<string, DiscoveredTool>): Promise<void> {
+    this.toolsSnapshot = tools;
     const hadOffsets = await this.loadOffsets();
     const targets = watchTargets(tools, this.config.extraWatchDirs, this.home);
     this.targets = targets;
@@ -807,27 +839,34 @@ export class FileWatcher {
     this.ensureSqliteAcpWatchers();
     this.ensureNativeTitleWatchers();
     void this.syncNativeTitles().catch(() => {});
-    void healAllAntigravitySessions(this.home).catch(() => {});
+    this.maybeHealAntigravity();
     // Catch anything missed while offline or during a watcher hiccup, plus newly created tool dirs.
-    this.rescan = setInterval(() => {
-      for (const [dir, toolId] of watchTargets(tools, this.config.extraWatchDirs, this.home)) {
-        if (!this.targets.has(dir)) {
-          this.targets.set(dir, toolId);
-          this.watchDir(dir, toolId);
-          this.log(`Watching newly appeared ${toolId} directory: ${dir}`);
-        }
-      }
-      for (const [dir, toolId] of this.targets) void this.scan(dir, toolId);
-      this.ensureSqliteAcpWatchers();
-      for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath);
-      this.ensureNativeTitleWatchers();
-      const titleSig = this.nativeTitleStoreSignature();
-      if (!this.nativeTitlesInitialized || titleSig !== this.lastNativeTitleSig) {
-        void this.syncNativeTitles().catch(() => {});
-      }
-      void healAllAntigravitySessions(this.home).catch(() => {});
-    }, RESCAN_MS);
+    this.rescan = setInterval(() => this.rescanNow(), RESCAN_MS);
     this.rescan.unref?.();
+  }
+
+  /**
+   * Performs an incremental rescan across watched directories, SQLite ACP stores, native title stores,
+   * and Antigravity session healing (called on the 5-minute safety timer and immediately on reconnect).
+   */
+  rescanNow(): void {
+    if (this.disposed) return;
+    for (const [dir, toolId] of watchTargets(this.toolsSnapshot, this.config.extraWatchDirs, this.home)) {
+      if (!this.targets.has(dir)) {
+        this.targets.set(dir, toolId);
+        this.watchDir(dir, toolId);
+        this.log(`Watching newly appeared ${toolId} directory: ${dir}`);
+      }
+    }
+    for (const [dir, toolId] of this.targets) void this.scan(dir, toolId);
+    this.ensureSqliteAcpWatchers();
+    for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath);
+    this.ensureNativeTitleWatchers();
+    const titleSig = this.nativeTitleStoreSignature();
+    if (!this.nativeTitlesInitialized || titleSig !== this.lastNativeTitleSig) {
+      void this.syncNativeTitles().catch(() => {});
+    }
+    this.maybeHealAntigravity();
   }
 
   /** Forget what was uploaded and send everything again (the server's "resync" command). */
@@ -838,6 +877,9 @@ export class FileWatcher {
     this.scannedByDir.clear();
     this.sqliteDbSignatures.clear();
     this.sqliteSynced.clear();
+    this.sqliteSyncedLoaded = true;
+    this.sqliteSyncedDirty = true;
+    this.lastAntigravityHealSig = "";
     this.mtimesDirty = true;
     this.offsetsDirty = true;
     this.failures.clear();
@@ -845,6 +887,8 @@ export class FileWatcher {
     await this.saveOffsets(true);
     this.log("Resync: re-uploading all watched files");
     for (const [dir, toolId] of this.targets) void this.scan(dir, toolId);
+    for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath, { force: true });
+    this.maybeHealAntigravity(true);
   }
 
   /**
@@ -986,7 +1030,7 @@ export class FileWatcher {
       const dir = dirname(dbPath);
       const base = basename(dbPath);
       try {
-        const w = watch(dir, { persistent: false }, (_event, file) => {
+        const w = this.watchImpl(dir, { persistent: false }, (_event, file) => {
           if (this.disposed || !file) return;
           const name = file.toString();
           if (name !== base && name !== `${base}-wal` && name !== `${base}-shm`) return;
@@ -999,14 +1043,54 @@ export class FileWatcher {
           timer.unref?.();
           this.sqliteDebounce.set(dbPath, timer);
         });
-        w.on("error", (e) => this.log(`Watch error on ${dbPath}: ${e.message}`));
+        w.on("error", (e) => {
+          this.handleWatchError(dbPath, e, w);
+          void this.syncSqliteAcp(toolId, dbPath, { force: true });
+        });
         this.watchers.push(w);
         this.log(`Watching ${toolId} SQLite store: ${dbPath}`);
       } catch (e) {
-        this.log(`Failed to watch ${dbPath}: ${e instanceof Error ? e.message : e}`);
+        this.handleWatchError(dbPath, e);
       }
       void this.syncSqliteAcp(toolId, dbPath);
     }
+  }
+
+  /** Lightweight `(mtimeMs, size)` signature of Antigravity summary DBs so idle rescans skip healing. */
+  private antigravityDbSignature(): string {
+    const candidates = [
+      join(this.home, ".gemini", "antigravity", "conversation_summaries.db"),
+      join(this.home, ".gemini", "antigravity", "conversation_summaries.db-wal"),
+      join(this.home, ".gemini", "antigravity-cli", "conversation_summaries.db"),
+      join(this.home, ".gemini", "antigravity-cli", "conversation_summaries.db-wal"),
+    ];
+    const parts: string[] = [];
+    for (const p of candidates) {
+      try {
+        const st = statSync(p);
+        parts.push(`${p}:${st.mtimeMs}:${st.size}`);
+      } catch {
+        // missing
+      }
+    }
+    return parts.join("|");
+  }
+
+  /** Runs Antigravity title healing only when the summary DB signature changed (or forced). */
+  maybeHealAntigravity(force = false): boolean {
+    if (this.disposed) return false;
+    const sig = this.antigravityDbSignature();
+    if (!sig) return false;
+    if (!force && sig === this.lastAntigravityHealSig) return false;
+    this.lastAntigravityHealSig = sig;
+    void healAllAntigravitySessions(this.home)
+      .then((healed) => {
+        if (healed > 0) this.lastAntigravityHealSig = this.antigravityDbSignature();
+      })
+      .catch(() => {
+        this.lastAntigravityHealSig = "";
+      });
+    return true;
   }
 
   /** Lightweight `(mtimeMs, size)` signature of a SQLite database and its `-wal` journal. */
@@ -1026,6 +1110,7 @@ export class FileWatcher {
   /** Reads changed sessions from a SQLite-backed ACP store (OpenCode / Kiro) and uploads normalized JSONL. */
   async syncSqliteAcp(toolId: "opencode" | "kiro", dbPath: string, opts?: { force?: boolean }): Promise<number> {
     if (this.disposed || !existsSync(dbPath)) return 0;
+    await this.loadSqliteSynced();
     const sig = this.sqliteFileSignature(dbPath);
     if (!opts?.force && sig && this.sqliteDbSignatures.get(dbPath) === sig) {
       return 0;
@@ -1061,12 +1146,16 @@ export class FileWatcher {
       });
       if (result.ok) {
         this.sqliteSynced.set(key, stamp);
+        this.sqliteSyncedDirty = true;
         this.uploaded(`${dbPath}#${s.sessionId}`, s.content.length);
         uploaded++;
       } else {
         failed++;
         this.failed(`${dbPath}#${s.sessionId}`, result, false);
       }
+    }
+    if (uploaded > 0) {
+      void this.saveOffsets();
     }
     if (!this.disposed && failed === 0 && sig) {
       this.sqliteDbSignatures.set(dbPath, sig);
@@ -1110,15 +1199,18 @@ export class FileWatcher {
       if (this.nativeTitleDirs.has(spec.dir) || !existsSync(spec.dir)) continue;
       this.nativeTitleDirs.add(spec.dir);
       try {
-        const w = watch(spec.dir, { persistent: false }, (_event, file) => {
+        const w = this.watchImpl(spec.dir, { persistent: false }, (_event, file) => {
           if (this.disposed || !file) return;
           if (!spec.match(file.toString())) return;
           this.scheduleNativeTitleSync();
         });
-        w.on("error", (e) => this.log(`Watch error on ${spec.dir}: ${e.message}`));
+        w.on("error", (e) => {
+          this.handleWatchError(spec.dir, e, w);
+          this.scheduleNativeTitleSync();
+        });
         this.watchers.push(w);
       } catch (e) {
-        this.log(`Failed to watch native titles in ${spec.dir}: ${e instanceof Error ? e.message : e}`);
+        this.handleWatchError(spec.dir, e);
       }
     }
   }
@@ -1185,18 +1277,47 @@ export class FileWatcher {
     return run;
   }
 
+  get degradedWatchDirs(): readonly string[] {
+    return [...this.degradedDirs];
+  }
+
+  private handleWatchError(dir: string, err: unknown, watcher?: FSWatcher): void {
+    const limitCode = isWatchLimitError(err);
+    if (limitCode) {
+      this.degradedDirs.add(dir);
+      if (!this.watchLimitWarned.has(limitCode)) {
+        this.watchLimitWarned.add(limitCode);
+        this.log(formatWatchLimitHint(dir, limitCode));
+      } else {
+        this.log(`Watch limit (${limitCode}) on ${dir}: degraded to periodic rescan`);
+      }
+      if (watcher) {
+        try {
+          watcher.close();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    this.log(`Watch error on ${dir}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
   private watchDir(dir: string, toolId: string): void {
     try {
-      const w = watch(dir, { recursive: true, persistent: false }, (_event, file) => {
+      const w = this.watchImpl(dir, { recursive: true, persistent: false }, (_event, file) => {
         if (this.disposed || !file) return;
         const full = join(dir, file.toString());
         if (!isWatchedFile(full, toolId, this.home)) return;
         this.schedule(full, toolId);
       });
-      w.on("error", (e) => this.log(`Watch error on ${dir}: ${e.message}`));
+      w.on("error", (e) => {
+        this.handleWatchError(dir, e, w);
+        void this.scan(dir, toolId);
+      });
       this.watchers.push(w);
     } catch (e) {
-      this.log(`Failed to watch ${dir}: ${e instanceof Error ? e.message : e}`);
+      this.handleWatchError(dir, e);
     }
   }
 
@@ -1611,7 +1732,25 @@ export class FileWatcher {
     } catch {
       // first run, or a collector from before these were kept: everything goes up once more
     }
+    await this.loadSqliteSynced();
     return loaded;
+  }
+
+  private async loadSqliteSynced(): Promise<void> {
+    if (this.sqliteSyncedLoaded) return;
+    this.sqliteSyncedLoaded = true;
+    for (const path of [this.sqliteSyncedPath, `${this.sqliteSyncedPath}.tmp`]) {
+      try {
+        const raw = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+        this.sqliteSynced.clear();
+        for (const [k, v] of Object.entries(raw)) {
+          if (typeof v === "string") this.sqliteSynced.set(k, v);
+        }
+        return;
+      } catch {
+        // missing or partial
+      }
+    }
   }
 
   private async saveOffsets(immediate = false): Promise<void> {
@@ -1651,9 +1790,14 @@ export class FileWatcher {
         this.mtimesDirty = false;
         await writeWhole(this.mtimesPath, JSON.stringify(Object.fromEntries(this.mtimes)));
       }
+      if (this.sqliteSyncedDirty) {
+        this.sqliteSyncedDirty = false;
+        await writeWhole(this.sqliteSyncedPath, JSON.stringify(Object.fromEntries(this.sqliteSynced)));
+      }
     } catch {
       this.offsetsDirty = true;
       this.mtimesDirty = true; // try again on the next slice
+      if (this.sqliteSynced.size > 0) this.sqliteSyncedDirty = true;
     }
   }
 }

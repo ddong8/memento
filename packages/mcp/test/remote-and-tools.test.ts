@@ -182,4 +182,90 @@ describe("RemoteClient authentication & fallback behavior", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("clears cached token and JWT immediately when configLoader reports empty token after desktop logout", async () => {
+    let currentToken = "ct-active";
+    const fakeFetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init.headers);
+      if (url.pathname === "/api/auth/token-exchange") {
+        return headers.get("x-collector-token") === "ct-active"
+          ? Response.json({ access_token: "hdr.payload.sig" })
+          : new Response("{}", { status: 401 });
+      }
+      if (headers.get("authorization") === "Bearer hdr.payload.sig" && url.pathname === "/api/ping") {
+        return Response.json({ ok: true });
+      }
+      return new Response("{}", { status: 401 });
+    }) as typeof fetch;
+
+    const remote = new RemoteClient("https://mem.example", "ct-active", undefined, fakeFetch, {
+      configLoader: async () => ({ serverUrl: "https://mem.example", token: currentToken }),
+    });
+
+    // Signed in: succeeds and caches JWT
+    expect(await remote.get("/api/ping")).toEqual({ ok: true });
+
+    // User logs out in desktop app: collector.json now has token: ""
+    currentToken = "";
+    await expect(remote.get("/api/ping")).rejects.toThrow(/尚未登录 Memento/);
+  });
+
+  it("throws actionable Chinese re-login guidance on expired JWT without calling /api/auth/token-exchange", async () => {
+    const calls: string[] = [];
+    const expiredJwt = "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.expiredsig";
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname);
+      if (url.pathname === "/api/auth/me") return new Response(JSON.stringify({ detail: "expired" }), { status: 401 });
+      return new Response("should not be called", { status: 500 });
+    }) as typeof fetch;
+
+    const remote = new RemoteClient("https://mem.example", expiredJwt, undefined, fakeFetch);
+    await expect(remote.get("/api/todos")).rejects.toThrow(/登录已过期.*重新登录/);
+    expect(calls).toEqual(["/api/auth/me"]);
+    expect(calls).not.toContain("/api/auth/token-exchange");
+  });
+
+  it("attaches actionable Chinese re-login guidance on terminal 401/403 and does not swallow auth errors in search()", async () => {
+    const calls: string[] = [];
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname);
+      if (url.pathname === "/api/auth/token-exchange") return Response.json({ access_token: "a.b.c" });
+      if (url.pathname === "/api/memory/semantic") {
+        return new Response(JSON.stringify({ detail: "forbidden scope" }), { status: 403 });
+      }
+      if (url.pathname === "/api/search") {
+        return Response.json({ results: [{ title: "Should not fallback on 403" }] });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const remote = new RemoteClient("https://mem.example", "ct-1", undefined, fakeFetch);
+    await expect(remote.search("secret query")).rejects.toThrow(/HTTP 403.*forbidden scope.*登录已过期.*重新登录/);
+    expect(calls).toContain("/api/memory/semantic");
+    expect(calls).not.toContain("/api/search");
+  });
+
+  it("falls back to /api/search when /api/memory/semantic returns 404 or network timeout", async () => {
+    let mode: "404" | "timeout" = "404";
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/auth/token-exchange") return Response.json({ access_token: "a.b.c" });
+      if (url.pathname === "/api/memory/semantic") {
+        if (mode === "404") return new Response("not implemented", { status: 404 });
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }
+      if (url.pathname === "/api/search") {
+        return Response.json({ results: [{ title: `Fallback-${mode}` }] });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const remote = new RemoteClient("https://mem.example", "ct-1", undefined, fakeFetch);
+    expect(await remote.search("q1")).toEqual([{ title: "Fallback-404" }]);
+    mode = "timeout";
+    expect(await remote.search("q2")).toEqual([{ title: "Fallback-timeout" }]);
+  });
 });

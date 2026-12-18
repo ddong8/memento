@@ -161,6 +161,226 @@ function buildAcpSpawnSpec(cmd, args, platform = process.platform) {
   return { command: cmd, args: [...args], shell: false };
 }
 
+// packages/daemon/src/process-tree.ts
+import { execFile } from "node:child_process";
+var pendingKills = /* @__PURE__ */ new Set();
+function getUnixDescendantPids(rootPid, execImpl = execFile) {
+  if (!rootPid || rootPid <= 0) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    execImpl("pgrep", ["-P", String(rootPid)], { timeout: 2e3 }, (err, stdout) => {
+      if (err || !stdout || !String(stdout).trim()) {
+        resolve([]);
+        return;
+      }
+      const directChildren = String(stdout).trim().split(/\s+/).map((s) => parseInt(s, 10)).filter((n) => !isNaN(n) && n > 0);
+      if (directChildren.length === 0) {
+        resolve([]);
+        return;
+      }
+      Promise.all(directChildren.map((p) => getUnixDescendantPids(p, execImpl))).then((nested) => {
+        const all = new Set(directChildren);
+        for (const sub of nested) {
+          for (const sp of sub) all.add(sp);
+        }
+        resolve(Array.from(all));
+      });
+    });
+  });
+}
+function collectDescendants(rootPid, parentToChildren) {
+  const result = [];
+  const queue = [rootPid];
+  const seen = /* @__PURE__ */ new Set([rootPid]);
+  while (queue.length > 0) {
+    const current = queue.shift();
+    const children = parentToChildren.get(current) || [];
+    for (const ch of children) {
+      if (!seen.has(ch)) {
+        seen.add(ch);
+        result.push(ch);
+        queue.push(ch);
+      }
+    }
+  }
+  return result;
+}
+var wmicUnavailable = false;
+function getWindowsDescendantPids(rootPid, execImpl = execFile) {
+  if (!rootPid || rootPid <= 0) return Promise.resolve([]);
+  const queryPowerShell = (resolve) => {
+    const psCmd = `Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId)" }`;
+    execImpl(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
+      { windowsHide: true, timeout: 5e3 },
+      (psErr, psStdout) => {
+        if (psErr || !psStdout) {
+          resolve([]);
+          return;
+        }
+        const map = /* @__PURE__ */ new Map();
+        for (const line of String(psStdout).split(/\r?\n/)) {
+          const parts = line.trim().split(/\s+/);
+          if (parts.length >= 2 && parts[0] && parts[1]) {
+            const ppid = parseInt(parts[0], 10);
+            const pid = parseInt(parts[1], 10);
+            if (!isNaN(ppid) && !isNaN(pid) && pid > 0) {
+              const list = map.get(ppid) || [];
+              list.push(pid);
+              map.set(ppid, list);
+            }
+          }
+        }
+        resolve(collectDescendants(rootPid, map));
+      }
+    );
+  };
+  return new Promise((resolve) => {
+    if (wmicUnavailable) {
+      queryPowerShell(resolve);
+      return;
+    }
+    execImpl(
+      "wmic",
+      ["process", "get", "ProcessId,ParentProcessId"],
+      { windowsHide: true, timeout: 3e3 },
+      (err, stdout) => {
+        const text = String(stdout || "");
+        if (!err && text.includes("ParentProcessId")) {
+          const map = /* @__PURE__ */ new Map();
+          for (const line of text.split(/\r?\n/)) {
+            const parts = line.trim().split(/\s+/);
+            if (parts.length >= 2 && parts[0] && parts[1]) {
+              const ppid = parseInt(parts[0], 10);
+              const pid = parseInt(parts[1], 10);
+              if (!isNaN(ppid) && !isNaN(pid) && pid > 0) {
+                const list = map.get(ppid) || [];
+                list.push(pid);
+                map.set(ppid, list);
+              }
+            }
+          }
+          resolve(collectDescendants(rootPid, map));
+          return;
+        }
+        if (err?.code === "ENOENT") {
+          wmicUnavailable = true;
+        }
+        queryPowerShell(resolve);
+      }
+    );
+  });
+}
+function execAsync(execImpl, file, args, opts2) {
+  return new Promise((resolve) => {
+    try {
+      execImpl(file, args, opts2, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+function isGroupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+function killProcessTree(proc, options) {
+  const pid = typeof proc === "number" ? proc : proc?.pid;
+  if (!pid || pid <= 0) return Promise.resolve();
+  const platform = options?.platform ?? process.platform;
+  const execImpl = options?.execFileImpl ?? execFile;
+  const task = (async () => {
+    if (platform === "win32") {
+      const descendantsPromise = getWindowsDescendantPids(pid, execImpl).catch(() => []);
+      const rootKill = execAsync(execImpl, "taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true, timeout: 5e3 }).then(() => {
+        if (typeof proc === "object" && proc?.kill) {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+          }
+        }
+      });
+      const descendantsKill = descendantsPromise.then(async (descendants2) => {
+        const extras = descendants2.filter((d) => d > 0 && d !== pid);
+        if (extras.length === 0) return;
+        await Promise.all(
+          extras.map((d) => execAsync(execImpl, "taskkill", ["/F", "/T", "/PID", String(d)], { windowsHide: true, timeout: 5e3 }))
+        );
+      });
+      await Promise.all([rootKill, descendantsKill]);
+      return;
+    }
+    const descendants = await getUnixDescendantPids(pid, execImpl).catch(() => []);
+    const signalTree = (sig) => {
+      for (const d of descendants) {
+        try {
+          process.kill(d, sig);
+        } catch {
+        }
+      }
+      if (typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
+        try {
+          proc.kill(sig);
+        } catch {
+        }
+      }
+      try {
+        process.kill(-pid, sig);
+      } catch {
+      }
+      try {
+        process.kill(pid, sig);
+      } catch {
+      }
+    };
+    const hardKill = async () => {
+      signalTree("SIGKILL");
+      await execAsync(execImpl, "pkill", ["-9", "-P", String(pid)], { timeout: 2e3 });
+    };
+    if (options?.force) {
+      await hardKill();
+      return;
+    }
+    signalTree("SIGTERM");
+    const graceMs = Math.max(0, options?.graceMs ?? 800);
+    const anyAlive = () => {
+      if (typeof proc === "object" && proc.exitCode === null && proc.signalCode === null && isPidAlive(pid)) return true;
+      if (typeof proc === "number" && isPidAlive(pid)) return true;
+      if (isGroupAlive(pid)) return true;
+      return descendants.some((d) => isPidAlive(d));
+    };
+    if (graceMs > 0 && anyAlive()) {
+      await new Promise((resolve) => {
+        const deadline = Date.now() + graceMs;
+        const poll = setInterval(() => {
+          if (!anyAlive() || Date.now() >= deadline) {
+            clearInterval(poll);
+            resolve();
+          }
+        }, 40);
+      });
+    }
+    if (anyAlive()) {
+      await hardKill();
+    }
+  })();
+  pendingKills.add(task);
+  void task.finally(() => pendingKills.delete(task));
+  return task;
+}
+
 // packages/daemon/src/acp-runner/main.ts
 var argv = process.argv.slice(2);
 var opts = {
@@ -202,19 +422,32 @@ var agent = spawn(spawnSpec.command, spawnSpec.args, {
   cwd: opts.cwd,
   stdio: ["pipe", "pipe", "pipe"],
   shell: spawnSpec.shell,
+  detached: process.platform !== "win32",
   windowsHide: true
 });
 agent.stdin.on("error", () => {
 });
-var fail = (message, code = 1) => {
-  emit({ kind: "error", message: clip(message, 2e3) });
-  if (agent.exitCode === null && agent.signalCode === null) {
-    try {
-      agent.kill();
-    } catch {
-    }
+var exiting = false;
+async function terminateAgentTree(force = false) {
+  try {
+    agent.stdin.end();
+  } catch {
   }
+  if (!agent.pid) return;
+  const target = agent.exitCode === null && agent.signalCode === null ? agent : agent.pid;
+  await killProcessTree(target, { graceMs: 600, force });
+}
+async function terminateAndExit(code, force = false) {
+  if (exiting) return new Promise(() => {
+  });
+  exiting = true;
+  await terminateAgentTree(force);
   process.exit(code);
+}
+var fail = (message, code = 1) => {
+  if (exiting) return;
+  emit({ kind: "error", message: clip(message, 2e3) });
+  void terminateAndExit(code, true);
 };
 var stderrTail = "";
 agent.stderr.on("data", (b) => {
@@ -364,12 +597,14 @@ async function runTurn(text) {
   }
 }
 async function cancelAndExit(code) {
+  if (exiting) return;
+  exiting = true;
   if (sessionId && !finished) {
     for (const [, w] of waiting) send({ id: w.rpcId, result: { outcome: { outcome: "cancelled" } } });
     notify("session/cancel", { sessionId });
     await new Promise((r) => setTimeout(r, 400));
   }
-  agent.kill();
+  await terminateAgentTree(false);
   process.exit(code);
 }
 process.on("SIGINT", () => void cancelAndExit(130));
@@ -427,7 +662,10 @@ agent.on("exit", (code) => {
   if (!sessionId) {
     sessionRes = await request("session/new", { cwd: opts.cwd, mcpServers: [] });
     sessionId = str(sessionRes.sessionId);
-    if (!sessionId) fail(`${opts.label} 没有返回会话编号`);
+    if (!sessionId) {
+      fail(`${opts.label} 没有返回会话编号`);
+      return;
+    }
   }
   const { availableModels, currentModelId } = extractAcpModels(sessionRes);
   if (opts.agentId && availableModels.length > 0) {
@@ -489,8 +727,7 @@ agent.on("exit", (code) => {
   finished = true;
   if (stop === "refusal") emit({ kind: "error", message: `${opts.label} 拒绝了这个请求` });
   else if (stop === "max_tokens" || stop === "max_turn_requests") emit({ kind: "error", message: `${opts.label} 达到单轮上限（${stop}），回复可能不完整` });
-  agent.kill();
-  process.exit(stop === "end_turn" || stop === "max_tokens" || stop === "max_turn_requests" ? 0 : 1);
+  await terminateAndExit(stop === "end_turn" || stop === "max_tokens" || stop === "max_turn_requests" ? 0 : 1);
 })().catch((e) => {
   const hint = /auth|login|unauthor/i.test(`${e.message} ${stderrTail}`) ? `（${opts.label} 可能还没登录）` : "";
   fail(`${opts.label} 出错：${e.message}${hint}${stderrTail.trim() ? `

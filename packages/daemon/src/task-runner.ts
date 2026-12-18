@@ -1659,7 +1659,12 @@ export class TaskRunner {
         const ag = await discoverAntigravityEnv(true);
         if (ag && !this.cancelledTasks.has(taskId)) {
           Object.assign(env, ag);
-          exitCode = await run({ args });
+          parser = agyAcp
+            ? new UniversalStreamParser({ sessionFromStdout: false })
+            : officialAgy
+              ? new AgyCliStreamParser()
+              : new UniversalStreamParser({ sessionFromStdout: false });
+          exitCode = await run({ args, parser });
         }
       }
 

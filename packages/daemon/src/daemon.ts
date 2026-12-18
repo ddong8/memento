@@ -19,7 +19,7 @@ import {
 } from "./blueprint-auto.js";
 import { homeDir, loadConfig, mementoDir, saveConfig, withRemoteExecKey, type CollectorConfig } from "./config.js";
 import { discoverAll, toolReport, type DiscoveredTool } from "./discovery.js";
-import { resetExecutionEnvironmentCache } from "./exec-env.js";
+import { resetExecutionEnvironmentCache, waitForPendingProcessKills } from "./exec-env.js";
 import { checkStop, GUARD_TOOLS, type GuardTool, type StopInput, type Verdict } from "./guard.js";
 import { applyGuards } from "./guard-inject.js";
 import { IngestClient } from "./ingest.js";
@@ -31,7 +31,7 @@ import { renameLocalSession } from "./session-sync.js";
 import { applySkillInjection } from "./skill-inject.js";
 import { FileWatcher, type CollectStats } from "./watcher.js";
 import { TaskWorktree } from "./worktree.js";
-import { WsTaskClient } from "./ws-client.js";
+import { WsTaskClient, type WsProbeResult } from "./ws-client.js";
 
 export interface DaemonStatus {
   running: boolean;
@@ -142,12 +142,19 @@ export class Daemon extends EventEmitter {
     config = (await this.adoptExecKey(await ingest.sendHeartbeat())) ?? config;
     if (!this.running) return;
 
+    let hadDisconnect = false;
     this.ws = new WsTaskClient(config, this.log, (online) => {
+      const wasOnline = this.online;
       this.online = online;
       this.notify();
       // When WS disconnects, immediately check HTTP fallback and poll more frequently
       if (!online) {
+        if (wasOnline) hadDisconnect = true;
         this.scheduleCommandPoll(5_000);
+      } else if (hadDisconnect) {
+        hadDisconnect = false;
+        // Catch up immediately on any local session files modified while disconnected or asleep
+        this.watcher?.rescanNow();
       }
     });
     this.ws.useRoute(route);
@@ -233,6 +240,7 @@ export class Daemon extends EventEmitter {
     this.watcher = undefined;
     this.ws?.dispose();
     this.ws = undefined;
+    await waitForPendingProcessKills(1_500);
     this.ingest = undefined;
     this.running = false;
     this.online = false;
@@ -398,6 +406,12 @@ export class Daemon extends EventEmitter {
 
   async resync(): Promise<void> {
     await this.watcher?.resync();
+  }
+
+  /** Actively probes the task WebSocket (used after OS sleep/resume via LocalApi POST /ws/probe). */
+  async probeWs(): Promise<WsProbeResult> {
+    if (!this.ws) return { ok: false, action: "not_started" };
+    return this.ws.probeConnection();
   }
 
   private scheduleCommandPoll(delayMs = COMMAND_POLL_MS): void {

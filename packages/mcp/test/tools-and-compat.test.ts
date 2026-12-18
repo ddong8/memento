@@ -305,11 +305,16 @@ describe("MCP tools & resources comprehensive coverage", () => {
     const pit = textOf(await client.callTool({ name: "memory_pitfall", arguments: { title: "切服卡死", symptom: "401", fix: "动态重载配置" } }));
     expect(pit).toBe("Saved.");
 
-    // memory_conversation with encoded doc_id
-    const conv = textOf(await client.callTool({ name: "memory_conversation", arguments: { doc_id: "conv/99" } }));
-    expect(conv).toContain("检查 MCP 切服问题");
-    expect(conv).toContain("_thinking_: 先查 remote.ts");
-    expect(conv).toContain("tool: `read_file`");
+    // memory_conversation with encoded doc_id: thinking hidden by default, shown when include_thinking=true
+    const convDefault = textOf(await client.callTool({ name: "memory_conversation", arguments: { doc_id: "conv/99" } }));
+    expect(convDefault).toContain("检查 MCP 切服问题");
+    expect(convDefault).not.toContain("_thinking_: 先查 remote.ts");
+    expect(convDefault).toContain("tool: `read_file`");
+
+    const convThinking = textOf(
+      await client.callTool({ name: "memory_conversation", arguments: { doc_id: "conv/99", include_thinking: true } }),
+    );
+    expect(convThinking).toContain("_thinking_: 先查 remote.ts");
   });
 
   it("device_logs returns cached logs immediately for offline devices without waiting 30s", async () => {
@@ -431,5 +436,110 @@ describe("MCP tools & resources comprehensive coverage", () => {
     expect(isErrorOf(res)).toBe(false);
     expect(textOf(res)).toContain("recovered ok");
     expect(poll).toBe(2);
+  });
+
+  it("paginates memory_open by offset_chars / max_chars with continuation hints and reconstructs full text", async () => {
+    const fullBody = Array.from({ length: 40 }, (_, i) => `Line ${String(i + 1).padStart(2, "0")}: ${"内容片段".repeat(10)}`).join("\n");
+    const fetchImpl = makeStubFetch({
+      "GET /api/documents/doc-long": () => ({
+        body: {
+          title: "超长文档",
+          tool_id: "claude_code",
+          category: "plan",
+          relative_path: "plans/long.md",
+          synced_at: "2026-12-10T00:00:00Z",
+          content: fullBody,
+        },
+      }),
+    });
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+
+    const page1 = textOf(await client.callTool({ name: "memory_open", arguments: { doc_id: "doc-long", max_chars: 500 } }));
+    expect(page1).toContain(`共 ${fullBody.length} 字符`);
+    expect(page1).toContain("offset_chars=");
+    const match = /offset_chars=(\d+)/.exec(page1);
+    expect(match?.[1]).toBeTruthy();
+    const nextOffset = Number(match![1]);
+    expect(nextOffset).toBeGreaterThan(350);
+    expect(nextOffset).toBeLessThanOrEqual(500);
+
+    const page2 = textOf(
+      await client.callTool({ name: "memory_open", arguments: { doc_id: "doc-long", offset_chars: nextOffset, max_chars: fullBody.length } }),
+    );
+    expect(page2).toContain(`已读区间：${nextOffset}-${fullBody.length} / 共 ${fullBody.length} 字符（已到文档末尾）`);
+    expect(page2).toContain("Line 40:");
+  });
+
+  it("truncates memory_conversation on max_chars budget with next offset hint and respects include_thinking", async () => {
+    const msgs = Array.from({ length: 6 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      timestamp: `2026-12-10T10:0${i}:00Z`,
+      thinking: `内部思考 ${i + 1}`,
+      content: `消息 ${i + 1}: ` + "测试正文".repeat(60),
+    }));
+    const fetchImpl = makeStubFetch({
+      "GET /api/conversations/conv-long/messages": () => ({ body: { total: 10, messages: msgs } }),
+    });
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+
+    const out = textOf(
+      await client.callTool({ name: "memory_conversation", arguments: { doc_id: "conv-long", max_chars: 900, offset: 0 } }),
+    );
+    expect(out).toContain("消息 1:");
+    expect(out).not.toContain("消息 6:");
+    expect(out).not.toContain("内部思考");
+    expect(out).toContain("字符预算上限");
+    expect(out).toMatch(/offset=\d+/);
+
+    const withThink = textOf(
+      await client.callTool({
+        name: "memory_conversation",
+        arguments: { doc_id: "conv-long", max_chars: 900, include_thinking: true },
+      }),
+    );
+    expect(withThink).toContain("_thinking_: 内部思考 1");
+  });
+
+  it("summarizes/truncates curated docs in memory_context when total output exceeds max_chars and guides to memory_open", async () => {
+    const bigDocA = Array.from({ length: 200 }, (_, i) => `DocA line ${i}: ${"长架构说明".repeat(8)}`).join("\n");
+    const bigDocB = Array.from({ length: 200 }, (_, i) => `DocB line ${i}: ${"详细规范".repeat(8)}`).join("\n");
+    const fetchImpl = makeStubFetch({
+      "GET /api/projects": () => ({ body: [{ id: "p-big", title: "BigProj", tool_id: "claude_code" }] }),
+      "GET /api/projects/p-big": () => ({
+        body: {
+          id: "p-big",
+          title: "BigProj",
+          tool_id: "claude_code",
+          documents: [
+            { id: "doc-a", category: "memory", title: "ARCH.md", relative_path: "ARCH.md", ai_summary: "核心架构摘要", content: bigDocA },
+            { id: "doc-b", category: "plan", title: "PLAN.md", relative_path: "PLAN.md", ai_summary: "迭代计划摘要", content: bigDocB },
+            { id: "conv-1", category: "conversation", title: "讨论 1", relative_path: "c1.jsonl" },
+          ],
+        },
+      }),
+    });
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+
+    const out = textOf(await client.callTool({ name: "memory_context", arguments: { project_name: "BigProj", max_chars: 2200 } }));
+    expect(out.length).toBeLessThan(2800);
+    expect(out).toContain("核心架构摘要");
+    expect(out).toContain("memory_open");
+    expect(out).toContain("doc-a");
+    expect(out).toContain("Other documents (1)");
+  });
+
+  it("memory_recall returns isError=true with guidance when all tool fetches fail instead of claiming empty memories", async () => {
+    const fetchImpl = makeStubFetch({
+      "GET /api/tools": () => ({ body: [{ id: "claude_code" }, { id: "codex" }] }),
+      "GET /api/tools/claude_code/files": () => new Response(JSON.stringify({ detail: "token expired" }), { status: 401 }),
+      "GET /api/tools/codex/files": () => new Response(JSON.stringify({ detail: "token expired" }), { status: 401 }),
+    });
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+
+    const res = await client.callTool({ name: "memory_recall", arguments: { days: 7 } });
+    expect(isErrorOf(res)).toBe(true);
+    expect(textOf(res)).toContain("Failed to recall memories across all 2 tool(s)");
+    expect(textOf(res)).toContain("重新登录");
+    expect(textOf(res)).not.toContain("No conversation memories");
   });
 });

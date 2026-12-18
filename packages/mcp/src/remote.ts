@@ -27,6 +27,32 @@ const MISSING_LOGIN_MESSAGE =
   "尚未登录 Memento：请先打开 Memento 桌面端登录账号（或切换至单机模式），凭据会自动写入 ~/.memento/collector.json；" +
   "也可通过 --server / --token 参数或 MEMENTO_SERVER_URL / MEMENTO_SERVER_TOKEN 环境变量指定。";
 
+const AUTH_EXPIRED_GUIDANCE =
+  "登录已过期或凭证无效，请在 Memento 桌面端重新登录或更新凭证（~/.memento/collector.json / --token / MEMENTO_SERVER_TOKEN）。";
+
+export class RemoteHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RemoteHttpError";
+  }
+}
+
+export class RemoteAuthError extends RemoteHttpError {
+  constructor(message: string, status = 401) {
+    super(status, message);
+    this.name = "RemoteAuthError";
+  }
+}
+
+function isAuthFailure(err: unknown): boolean {
+  if (err instanceof RemoteAuthError) return true;
+  if (err instanceof RemoteHttpError && (err.status === 401 || err.status === 403)) return true;
+  return false;
+}
+
 const isJwtShape = (token: string): boolean => /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token.trim());
 
 function normalizeBaseUrl(url: string): string {
@@ -100,9 +126,12 @@ export class RemoteClient {
         changed = true;
       }
     }
-    if (fresh.token && fresh.token !== this.token) {
-      this.token = fresh.token;
-      changed = true;
+    if (typeof fresh.token === "string") {
+      const nextToken = fresh.token.trim();
+      if (nextToken !== this.token) {
+        this.token = nextToken;
+        changed = true;
+      }
     }
     if (changed) {
       this.jwt = undefined;
@@ -113,7 +142,7 @@ export class RemoteClient {
   }
 
   private async exchange(token: string): Promise<string> {
-    if (!token) throw new Error(MISSING_LOGIN_MESSAGE);
+    if (!token) throw new RemoteAuthError(MISSING_LOGIN_MESSAGE, 401);
 
     if (isJwtShape(token)) {
       const me = await this.fetchImpl(`${this._baseUrl}/api/auth/me`, {
@@ -121,9 +150,13 @@ export class RemoteClient {
         signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
       });
       if (me.ok) return token;
-      if (me.status !== 401 && me.status !== 403) {
-        throw new Error(`${this._baseUrl} returned ${me.status} on sign-in; the server may be unreachable for now, try again shortly.`);
+      if (me.status === 401 || me.status === 403) {
+        throw new RemoteAuthError(`${AUTH_EXPIRED_GUIDANCE} (${this._baseUrl} /api/auth/me returned ${me.status})`, me.status);
       }
+      throw new RemoteHttpError(
+        me.status,
+        `${this._baseUrl} returned ${me.status} on sign-in; the server may be unreachable for now, try again shortly.`,
+      );
     }
 
     // Non-JWT collector tokens go straight to /api/auth/token-exchange (avoids a guaranteed 401 on cold start).
@@ -145,12 +178,16 @@ export class RemoteClient {
       if (me.ok) return token;
     }
     if (res.ok || res.status === 401 || res.status === 403) {
-      throw new Error(
+      throw new RemoteAuthError(
         `Invalid token: ${this._baseUrl} doesn't accept it. Sign in to the Memento app on this device again (it writes ~/.memento/collector.json); ` +
-          "AI tools should start the MCP server bundled with the app, with no --token or MEMENTO_SERVER_TOKEN, so it always uses that sign-in.",
+          `AI tools should start the MCP server bundled with the app, with no --token or MEMENTO_SERVER_TOKEN, so it always uses that sign-in. ${AUTH_EXPIRED_GUIDANCE}`,
+        res.ok ? 401 : res.status,
       );
     }
-    throw new Error(`${this._baseUrl} returned ${res.status} on sign-in; the server may be unreachable for now, try again shortly.`);
+    throw new RemoteHttpError(
+      res.status,
+      `${this._baseUrl} returned ${res.status} on sign-in; the server may be unreachable for now, try again shortly.`,
+    );
   }
 
   private async ensureJwt(opts?: { skipConfigRefresh?: boolean }): Promise<string> {
@@ -161,7 +198,7 @@ export class RemoteClient {
       const lazy = await this.tokenLoader().catch(() => undefined);
       if (lazy) this.token = lazy;
     }
-    if (!this.token) throw new Error(MISSING_LOGIN_MESSAGE);
+    if (!this.token) throw new RemoteAuthError(MISSING_LOGIN_MESSAGE, 401);
 
     if (this.jwt && Date.now() - this.jwtAt < JWT_MAX_AGE_MS) return this.jwt;
     const key = `${this._baseUrl}\0${this.token}`;
@@ -218,7 +255,13 @@ export class RemoteClient {
       this.jwt = undefined; // expired or server switched: exchange again once (re-checking configLoader)
       res = await send(await this.ensureJwt());
     }
-    if (!res.ok) throw new Error(await readErrorDetail(res));
+    if (!res.ok) {
+      const detail = await readErrorDetail(res);
+      if (res.status === 401 || res.status === 403) {
+        throw new RemoteAuthError(`${detail} — ${AUTH_EXPIRED_GUIDANCE}`, res.status);
+      }
+      throw new RemoteHttpError(res.status, detail);
+    }
     return (await res.json()) as T;
   }
 
@@ -226,7 +269,11 @@ export class RemoteClient {
   post = <T = Json>(path: string, body?: unknown) => this.request<T>("POST", path, { body });
   put = <T = Json>(path: string, body?: unknown) => this.request<T>("PUT", path, { body });
 
-  /** Keyword + multi-chunk semantic hybrid search (with optional rerank & token budget); plain keyword/title search on error or empty. */
+  /**
+   * Keyword + multi-chunk semantic hybrid search (with optional rerank & token budget);
+   * falls back to plain keyword/title search only when semantic search is unsupported (404/405/501),
+   * returns 5xx, times out / fails on network, or yields empty results. Auth errors (401/403) always propagate.
+   */
   async search(query: string, limit = 5, toolFilter?: string, days?: number, maxTokens?: number): Promise<Json[]> {
     try {
       const sem = await this.get<Json>("/api/memory/semantic", {
@@ -237,8 +284,12 @@ export class RemoteClient {
         max_tokens: maxTokens,
       });
       if (Array.isArray(sem.results) && sem.results.length) return sem.results as Json[];
-    } catch {
-      // fall through to keyword search
+    } catch (e) {
+      if (isAuthFailure(e)) throw e;
+      if (e instanceof RemoteHttpError && e.status >= 400 && e.status < 500 && e.status !== 404 && e.status !== 405) {
+        throw e;
+      }
+      // fall through to keyword search on unsupported endpoint (404/405/501), 5xx, or network/timeout errors
     }
     const res = await this.get<Json>("/api/search", { q: query, limit, tool: toolFilter, days });
     return Array.isArray(res.results) ? (res.results as Json[]) : [];

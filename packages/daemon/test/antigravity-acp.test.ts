@@ -31,7 +31,7 @@ import {
   selectAntigravityAppDataDir,
   agyCliOpenBackgroundTasks,
 } from "../src/antigravity.js";
-import { sqliteRows, sqliteRun } from "../src/sqlite.js";
+import { sqliteRows, sqliteRunBatch } from "../src/sqlite.js";
 
 const dir = mkdtempSync(join(tmpdir(), "agy-acp-test-"));
 const fakeAgy = join(dir, process.platform === "win32" ? "agy.cmd" : "agy");
@@ -699,66 +699,61 @@ async function runAcpTask(
   }
 }
 
-it("helper unit checks: model resolution, ask_question parsing, subagent launch parsing", () => {
-  const models = [
-    { modelId: "claude-opus-5-5-high" },
-    { modelId: "claude-opus-5-5-low" },
-    { modelId: "gemini-3.8-flash-medium" },
-  ];
-  expect(resolveAcpModel("claude-opus-5-5", "low", models)).toEqual({ modelId: "claude-opus-5-5-low", applyEffortSeparately: false });
-  expect(resolveAcpModel("claude-opus-5-5-high", "low", models)).toEqual({ modelId: "claude-opus-5-5-low", applyEffortSeparately: false });
-  expect(resolveAcpModel("pro", "", models).invalidError).toContain("invalid model selection");
+it(
+  "helper unit checks: model resolution, ask_question parsing, subagent launch parsing",
+  () => {
+    const models = [
+      { modelId: "claude-opus-5-5-high" },
+      { modelId: "claude-opus-5-5-low" },
+      { modelId: "gemini-3.8-flash-medium" },
+    ];
+    expect(resolveAcpModel("claude-opus-5-5", "low", models)).toEqual({ modelId: "claude-opus-5-5-low", applyEffortSeparately: false });
+    expect(resolveAcpModel("claude-opus-5-5-high", "low", models)).toEqual({ modelId: "claude-opus-5-5-low", applyEffortSeparately: false });
+    expect(resolveAcpModel("pro", "", models).invalidError).toContain("invalid model selection");
 
-  const qs = parseAskQuestionArgs({
-    questions: [{ question: "Q1", options: ["A", "B"], is_multi_select: false }],
-  });
-  expect(qs).toHaveLength(1);
-  expect(formatAskQuestionAnswers(qs, ["B"])).toBe("B");
+    const qs = parseAskQuestionArgs({
+      questions: [{ question: "Q1", options: ["A", "B"], is_multi_select: false }],
+    });
+    expect(qs).toHaveLength(1);
+    expect(formatAskQuestionAnswers(qs, ["B"])).toBe("B");
 
-  expect(
-    parseSubagentLaunch('{"conversationId":"11111111-2222-3333-4444-555555555555","logAbsoluteUri":"file:///tmp/sub.jsonl"}'),
-  ).toEqual({ conversationId: "11111111-2222-3333-4444-555555555555", logPath: "/tmp/sub.jsonl" });
+    expect(
+      parseSubagentLaunch('{"conversationId":"11111111-2222-3333-4444-555555555555","logAbsoluteUri":"file:///tmp/sub.jsonl"}'),
+    ).toEqual({ conversationId: "11111111-2222-3333-4444-555555555555", logPath: "/tmp/sub.jsonl" });
 
-  expect(isAsyncToolName("run_command")).toBe(true);
-  expect(isAsyncToolName("schedule")).toBe(true);
-  expect(isAsyncToolName("run_workflow")).toBe(true);
-  expect(isAsyncToolName("read_file")).toBe(false);
-  expect(isFailedToolOutput("Command exited with code 1.\nerror: exceeded deadline")).toBe(true);
-  expect(isFailedToolOutput("Command exited with code 0.\nOK")).toBe(false);
-  expect(isTransientAgyError("503 No capacity available (attempt 2)")).toBe(true);
-  expect(isTransientAgyError("invalid argument")).toBe(false);
+    expect(isAsyncToolName("run_command")).toBe(true);
+    expect(isAsyncToolName("schedule")).toBe(true);
+    expect(isAsyncToolName("run_workflow")).toBe(true);
+    expect(isAsyncToolName("read_file")).toBe(false);
+    expect(isFailedToolOutput("Command exited with code 1.\nerror: exceeded deadline")).toBe(true);
+    expect(isFailedToolOutput("Command exited with code 0.\nOK")).toBe(false);
+    expect(isTransientAgyError("503 No capacity available (attempt 2)")).toBe(true);
+    expect(isTransientAgyError("invalid argument")).toBe(false);
 
-  const testDb = join(dir, "helper_summaries.db");
-  expect(
-    sqliteRun(
-      testDb,
-      "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, status text, not_fully_idle numeric, step_count integer, killed numeric)",
-    ),
-  ).toBe(true);
-  expect(
-    sqliteRun(
-      testDb,
-      "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)",
-      ["cid-run", "CASCADE_RUN_STATUS_RUNNING", 1, 12, 0],
-    ),
-  ).toBe(true);
-  expect(
-    sqliteRun(
-      testDb,
-      "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)",
-      ["cid-idle", "CASCADE_RUN_STATUS_IDLE", 0, 14, 0],
-    ),
-  ).toBe(true);
-  const runState = readAgyConversationState(testDb, "cid-run");
-  expect(runState).toEqual({ status: "CASCADE_RUN_STATUS_RUNNING", notFullyIdle: true, stepCount: 12, killed: false });
-  expect(isCascadeRunning(runState)).toBe(true);
-  expect(isCascadeIdle(runState)).toBe(false);
-  const idleState = readAgyConversationState(testDb, "cid-idle");
-  expect(idleState).toEqual({ status: "CASCADE_RUN_STATUS_IDLE", notFullyIdle: false, stepCount: 14, killed: false });
-  expect(isCascadeRunning(idleState)).toBe(false);
-  expect(isCascadeIdle(idleState)).toBe(true);
-  expect(readAgyConversationState(testDb, "missing")).toBeNull();
-});
+    const testDb = join(dir, "helper_summaries.db");
+    expect(
+      sqliteRunBatch(
+        testDb,
+        [
+          "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, status text, not_fully_idle numeric, step_count integer, killed numeric)",
+          ["INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)", ["cid-run", "CASCADE_RUN_STATUS_RUNNING", 1, 12, 0]],
+          ["INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)", ["cid-idle", "CASCADE_RUN_STATUS_IDLE", 0, 14, 0]],
+        ],
+        15_000,
+      ),
+    ).toBe(true);
+    const runState = readAgyConversationState(testDb, "cid-run");
+    expect(runState).toEqual({ status: "CASCADE_RUN_STATUS_RUNNING", notFullyIdle: true, stepCount: 12, killed: false });
+    expect(isCascadeRunning(runState)).toBe(true);
+    expect(isCascadeIdle(runState)).toBe(false);
+    const idleState = readAgyConversationState(testDb, "cid-idle");
+    expect(idleState).toEqual({ status: "CASCADE_RUN_STATUS_IDLE", notFullyIdle: false, stepCount: 14, killed: false });
+    expect(isCascadeRunning(idleState)).toBe(false);
+    expect(isCascadeIdle(idleState)).toBe(true);
+    expect(readAgyConversationState(testDb, "missing")).toBeNull();
+  },
+  15_000,
+);
 
 it.skipIf(process.platform === "win32")(
   "streams token-by-token text_delta, thinking, tool calls, usage, and session_id over agy acp",

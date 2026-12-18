@@ -158,6 +158,9 @@ export function businessSection(md: string, section: string, uncovered: string[]
 }
 
 const DOC_OPENING_CHARS = 400;
+const DEFAULT_OPEN_MAX_CHARS = 24_000;
+const DEFAULT_CONVERSATION_MAX_CHARS = 32_000;
+const DEFAULT_CONTEXT_MAX_CHARS = 24_000;
 
 /** The whole lines of `md` that fit in `max` characters (at least the first line, cut). */
 function opening(md: string, max: number): string {
@@ -215,13 +218,14 @@ export async function dailySummary(remote: RemoteClient, date?: string): Promise
   return parts.join("\n");
 }
 
-export async function projectContext(remote: RemoteClient, projectName: string): Promise<string> {
+export async function projectContext(remote: RemoteClient, projectName: string, maxChars = DEFAULT_CONTEXT_MAX_CHARS): Promise<string> {
+  const budget = Math.max(200, Math.floor(maxChars));
   const match = await findProject(remote, projectName);
   if (!match) return `No project found matching '${projectName}'.`;
   const project = await remote.get<Json>(`/api/projects/${encodeURIComponent(s(match.id))}`, { include_content: "true" });
-  const parts = [`# Project: ${s(project.title) || projectName}`, `**Tool**: ${s(project.tool_id)}`];
+  const headerParts = [`# Project: ${s(project.title) || projectName}`, `**Tool**: ${s(project.tool_id)}`];
   const localSourcePath = s(project.source_path);
-  if (localSourcePath) parts.push(`**Path**: \`${localSourcePath}\``);
+  if (localSourcePath) headerParts.push(`**Path**: \`${localSourcePath}\``);
 
   let codebaseBp = s(project.codebase_blueprint);
   if (localSourcePath) {
@@ -233,7 +237,7 @@ export async function projectContext(remote: RemoteClient, projectName: string):
     }
   }
   if (codebaseBp) {
-    parts.push(
+    headerParts.push(
       "\n## Living Codebase Architecture Blueprint\n",
       blueprintSection(codebaseBp, "summary"),
       `\n_Other sections: memory_blueprint(project_name="${s(project.title) || projectName}", section="<number>")._`,
@@ -243,19 +247,90 @@ export async function projectContext(remote: RemoteClient, projectName: string):
   const docs = arr(project.documents).filter((d) => !isNoise(d.relative_path) && !(codebaseBp && isCodeBlueprintPath(s(d.relative_path))));
   const inlined = docs.filter((d) => d.content);
   const listed = docs.filter((d) => !d.content);
+
+  const footerParts: string[] = [];
+  if (listed.length) {
+    footerParts.push(`\n## Other documents (${listed.length})`);
+    for (const d of listed.slice(0, 20)) footerParts.push(`- [${s(d.category)}] ${s(d.title) || s(d.relative_path)} — \`${s(d.id)}\``);
+  }
+
+  const headerText = headerParts.join("\n");
+  const footerText = footerParts.join("\n");
+  const parts: string[] = [headerText];
+
   if (inlined.length) {
-    parts.push(`\n## Curated documents (${inlined.length})`);
-    for (const d of inlined) {
-      parts.push(`\n### [${s(d.category)}] ${s(d.title) || s(d.relative_path)}`, `*${s(d.relative_path)}*`);
-      if (d.ai_summary) parts.push(`\n**AI summary**: ${s(d.ai_summary)}`);
-      parts.push("", s(d.content));
+    const docBlocks = inlined.map((d) => {
+      const idNote = d.id ? `  ·  doc id \`${s(d.id)}\`` : "";
+      const metaLines = [
+        `\n### [${s(d.category)}] ${s(d.title) || s(d.relative_path)}`,
+        `*${s(d.relative_path)}*${idNote}`,
+      ];
+      if (d.ai_summary) metaLines.push(`\n**AI summary**: ${s(d.ai_summary)}`);
+      return {
+        id: s(d.id),
+        meta: metaLines.join("\n"),
+        content: s(d.content),
+      };
+    });
+
+    const fullCurated = [
+      `\n## Curated documents (${inlined.length})`,
+      ...docBlocks.map((b) => `${b.meta}\n\n${b.content}`),
+    ].join("\n");
+
+    const baseOverhead = headerText.length + footerText.length + 4;
+    if (baseOverhead + fullCurated.length <= budget) {
+      parts.push(fullCurated);
+    } else {
+      // Over character budget: summarize/truncate curated docs cleanly and guide caller to memory_open(doc_id)
+      const curatedParts = [`\n## Curated documents (${inlined.length})`];
+      const reserveForNotice = 220;
+      let remaining = Math.max(0, budget - baseOverhead - curatedParts[0]!.length - reserveForNotice);
+      let truncatedCount = 0;
+
+      for (let i = 0; i < docBlocks.length; i++) {
+        const b = docBlocks[i]!;
+        const docsLeft = docBlocks.length - i;
+        if (remaining <= b.meta.length + 20) {
+          // Even metadata alone is tight: emit compact one-liner with doc id so the caller can drill in
+          const compact = `\n- ${b.meta.split("\n")[1] ?? b.meta.trim()}${b.id ? ` — call \`memory_open("${b.id}")\`` : ""}`;
+          curatedParts.push(compact);
+          remaining = Math.max(0, remaining - compact.length - 1);
+          truncatedCount++;
+          continue;
+        }
+        const availForBody = Math.max(0, remaining - b.meta.length - 4);
+        const fairShare = Math.max(DOC_OPENING_CHARS, Math.floor(availForBody / docsLeft));
+        const cap = Math.min(availForBody, fairShare);
+        if (b.content.length <= cap) {
+          const block = `${b.meta}\n\n${b.content}`;
+          curatedParts.push(block);
+          remaining = Math.max(0, remaining - block.length - 1);
+        } else {
+          const snippet = cap >= 60 ? opening(b.content, cap) : "";
+          const more = b.id
+            ? `\n… _(已按预算截断，原文共 ${b.content.length} 字符；调用 \`memory_open(doc_id="${b.id}")\` 查看全文)_`
+            : `\n… _(已按预算截断，原文共 ${b.content.length} 字符)_`;
+          const block = snippet ? `${b.meta}\n\n${snippet}${more}` : `${b.meta}${more}`;
+          curatedParts.push(block);
+          remaining = Math.max(0, remaining - block.length - 1);
+          truncatedCount++;
+        }
+      }
+      if (truncatedCount > 0) {
+        curatedParts.push(
+          `\n_以上 ${truncatedCount} 篇精选文档已按 ${budget} 字符总预算摘要截断；如需完整原文，请使用 \`memory_open(doc_id)\` 钻取，或传更大 \`max_chars\`。_`,
+        );
+      }
+      parts.push(curatedParts.join("\n"));
     }
   }
-  if (listed.length) {
-    parts.push(`\n## Other documents (${listed.length})`);
-    for (const d of listed.slice(0, 20)) parts.push(`- [${s(d.category)}] ${s(d.title) || s(d.relative_path)} — \`${s(d.id)}\``);
-  }
-  return parts.join("\n");
+
+  if (footerText) parts.push(footerText);
+  const combined = parts.join("\n");
+  if (combined.length <= budget + 400) return combined;
+  const trimmed = opening(combined, Math.max(100, budget - 160));
+  return `${trimmed}\n\n_输出已按 ${budget} 字符预算截断（原文共 ${combined.length} 字符）；请使用 \`memory_open(doc_id)\` 或 \`memory_blueprint\` 按需钻取全文。_`;
 }
 
 async function coreMemory(remote: RemoteClient, category?: string): Promise<string> {
@@ -344,25 +419,35 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
       }
       const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
       const files: Json[] = [];
+      const errors: string[] = [];
       await Promise.all(
         tools.map(async (tool) => {
+          const toolId = s(tool.id);
           try {
-            for (const f of await remote.get<Json[]>(`/api/tools/${encodeURIComponent(s(tool.id))}/files`, { category })) files.push({ ...f, _tool_id: s(tool.id) });
-          } catch {
-            // skip a tool that fails
+            for (const f of await remote.get<Json[]>(`/api/tools/${encodeURIComponent(toolId)}/files`, { category })) files.push({ ...f, _tool_id: toolId });
+          } catch (e) {
+            errors.push(`${toolId || "unknown"}: ${e instanceof Error ? e.message : String(e)}`);
           }
         }),
       );
+      if (tools.length > 0 && errors.length === tools.length) {
+        return failed(
+          `Failed to recall memories across all ${tools.length} tool(s)（请检查网络连接或在 Memento 桌面端重新登录）`,
+          errors.slice(0, 3).join("; "),
+        );
+      }
       const eventTime = (f: Json) => s(f.happened_at) || s(f.synced_at);
       let filtered = files.filter((f) => eventTime(f) >= cutoff && !isNoise(f.relative_path));
       if (project) filtered = filtered.filter((f) => s(f.relative_path).toLowerCase().includes(project.toLowerCase()));
       filtered.sort((a, b) => eventTime(b).localeCompare(eventTime(a)));
-      if (!filtered.length) return text(`No ${category} memories in last ${days} days.`);
+      const partialNote =
+        errors.length > 0 ? `\n\n_警告：部分工具拉取失败（${errors.length}/${tools.length}）：${errors.slice(0, 2).join("; ")}_` : "";
+      if (!filtered.length) return text(`No ${category} memories in last ${days} days.${partialNote}`);
       return text(
         [
           `# Recent ${category} (last ${days} days)\n`,
           ...filtered.slice(0, limit).map((f) => `- [${s(f._tool_id)}] **${s(f.title) || s(f.relative_path)}** — ${day(f.happened_at || f.synced_at)}${f.id ? ` — \`${s(f.id)}\`` : ""}`),
-        ].join("\n"),
+        ].join("\n") + partialNote,
       );
     },
   );
@@ -371,12 +456,15 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
     "memory_context",
     {
       description:
-        "Get project context — meta + the FULL CONTENT of curated docs (identity / memory / plan / learning / note), plus a list of recent conversations. Conversation bodies are not inlined — use memory_conversation(doc_id) to drill into one, or memory_blueprint(project_name) for everything including knowledge-graph context.",
-      inputSchema: { project_name: z.string().describe("Project name to look up (fuzzy match)") },
+        "Get project context — meta + curated docs (identity / memory / plan / learning / note, summarized when exceeding the character budget), plus a list of recent conversations. Conversation bodies are not inlined — use memory_conversation(doc_id) to drill into one, memory_open(doc_id) for full doc text, or memory_blueprint(project_name) for everything including knowledge-graph context.",
+      inputSchema: {
+        project_name: z.string().describe("Project name to look up (fuzzy match)"),
+        max_chars: z.number().int().positive().optional().describe("Total character budget for the returned context (default 24000)"),
+      },
     },
-    async ({ project_name }) => {
+    async ({ project_name, max_chars }) => {
       try {
-        return text(await projectContext(remote, project_name));
+        return text(await projectContext(remote, project_name, max_chars ?? DEFAULT_CONTEXT_MAX_CHARS));
       } catch (e) {
         return failed("Project lookup failed", e);
       }
@@ -567,10 +655,14 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
     "memory_open",
     {
       description:
-        "Fetch the full content of a document by its ID. Pair this with memory_search / memory_recall — those return top matching passages, this returns the whole file.",
-      inputSchema: { doc_id: z.string().describe("Document UUID (from a search result)") },
+        "Fetch the content of a document by its ID with optional character-range pagination (offset_chars / max_chars). Pair this with memory_search / memory_recall / memory_context.",
+      inputSchema: {
+        doc_id: z.string().describe("Document UUID (from a search result)"),
+        offset_chars: z.number().int().min(0).optional().describe("Character offset to start reading from (default 0)"),
+        max_chars: z.number().int().positive().optional().describe("Maximum content characters to return (default 24000)"),
+      },
     },
-    async ({ doc_id }) => {
+    async ({ doc_id, offset_chars = 0, max_chars = DEFAULT_OPEN_MAX_CHARS }) => {
       try {
         const doc = await remote.get<Json>(`/api/documents/${encodeURIComponent(doc_id)}`);
         let header =
@@ -578,7 +670,27 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
           `**Tool**: ${s(doc.tool_id)}  ·  **Category**: ${s(doc.category)}  ·  **Date**: ${day(doc.happened_at || doc.synced_at)}\n` +
           `**Path**: \`${s(doc.relative_path)}\`\n`;
         if (doc.ai_summary) header += `\n**AI summary**: ${s(doc.ai_summary)}\n`;
-        return text(`${header}\n---\n${s(doc.content) || "(empty)"}`);
+        const content = s(doc.content);
+        if (!content) return text(`${header}\n---\n(empty)`);
+        const total = content.length;
+        const start = Math.max(0, Math.min(offset_chars, total));
+        const budget = Math.max(1, max_chars);
+        let end = Math.min(total, start + budget);
+        if (end < total) {
+          const minPreferred = start + Math.floor(budget * 0.8);
+          const nl = content.lastIndexOf("\n", end);
+          if (nl > minPreferred) end = nl + 1;
+        }
+        const slice = content.slice(start, end);
+        if (start === 0 && end >= total) {
+          return text(`${header}\n---\n${slice}`);
+        }
+        const remaining = total - end;
+        const hint =
+          remaining > 0
+            ? `\n\n---\n_已读区间：${start}-${end} / 共 ${total} 字符（剩余 ${remaining} 字符）。继续阅读请调用：\`memory_open(doc_id="${doc_id}", offset_chars=${end}, max_chars=${budget})\`_`
+            : `\n\n---\n_已读区间：${start}-${end} / 共 ${total} 字符（已到文档末尾）。_`;
+        return text(`${header}\n---\n${slice}${hint}`);
       } catch (e) {
         return failed("Failed to fetch document", e);
       }
@@ -589,27 +701,67 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION): M
     "memory_conversation",
     {
       description:
-        "Read the message-by-message contents of a conversation document, to quote, summarize, or pick up where a past discussion left off.",
+        "Read the message-by-message contents of a conversation document, with character-budget truncation and optional thinking blocks (off by default).",
       inputSchema: {
         doc_id: z.string().describe("Conversation document UUID"),
         limit: z.number().int().optional().describe("Max messages to return (default 50, server caps at 200)"),
         offset: z.number().int().optional().describe("Pagination offset (default 0)"),
+        max_chars: z.number().int().positive().optional().describe("Maximum total characters to return (default 32000)"),
+        include_thinking: z.boolean().optional().describe("Include model thinking blocks (default false)"),
       },
     },
-    async ({ doc_id, limit = 50, offset = 0 }) => {
+    async ({ doc_id, limit = 50, offset = 0, max_chars = DEFAULT_CONVERSATION_MAX_CHARS, include_thinking = false }) => {
       try {
         const data = await remote.get<Json>(`/api/conversations/${encodeURIComponent(doc_id)}/messages`, { limit, offset });
         const msgs = arr(data.messages);
         const total = Number(data.total ?? msgs.length);
         if (!msgs.length) return text(`No messages in document ${doc_id}.`);
-        const parts = [`# Conversation ${doc_id}\n*Messages ${offset + 1}-${offset + msgs.length} of ${total}*\n`];
+        const budget = Math.max(200, max_chars);
+        const bodyParts: string[] = [];
+        let usedChars = 0;
+        let rendered = 0;
+        let truncatedByBudget = false;
+        const headerOverhead = 140;
+        const footerReserve = 180;
+        const bodyBudget = Math.max(100, budget - headerOverhead - footerReserve);
+
         for (const m of msgs) {
           const ts = s(m.timestamp).slice(0, 19).replace("T", " ");
           let head = `## ${s(m.role) || "?"}${ts ? ` (${ts})` : ""}`;
           if (m.tool_name) head += ` — tool: \`${s(m.tool_name)}\``;
-          parts.push(head);
-          if (m.thinking) parts.push(`> _thinking_: ${s(m.thinking)}`);
-          parts.push(s(m.content) || "(no text)");
+          const chunks = [head];
+          if (include_thinking && m.thinking) chunks.push(`> _thinking_: ${s(m.thinking)}`);
+          chunks.push(s(m.content) || "(no text)");
+          const block = chunks.join("\n\n");
+          const sep = rendered > 0 ? 2 : 0;
+
+          if (rendered > 0 && usedChars + sep + block.length > bodyBudget) {
+            truncatedByBudget = true;
+            break;
+          }
+          if (rendered === 0 && block.length > bodyBudget) {
+            bodyParts.push(`${block.slice(0, bodyBudget)}…`);
+            usedChars = bodyBudget + 1;
+            rendered = 1;
+            truncatedByBudget = true;
+            break;
+          }
+          bodyParts.push(block);
+          usedChars += sep + block.length;
+          rendered++;
+        }
+
+        const nextOffset = offset + rendered;
+        const header = `# Conversation ${doc_id}\n*Messages ${offset + 1}-${nextOffset} of ${total}*\n`;
+        const parts = [header, ...bodyParts];
+        if (truncatedByBudget) {
+          parts.push(
+            `---\n_输出已达到 ${budget} 字符预算上限（本页返回 ${rendered}/${msgs.length} 条消息）。续读下一段请传入 \`offset=${nextOffset}\`（\`memory_conversation(doc_id="${doc_id}", offset=${nextOffset})\`）。_`,
+          );
+        } else if (nextOffset < total) {
+          parts.push(
+            `---\n_还有 ${total - nextOffset} 条后续消息，续读请传入 \`offset=${nextOffset}\`（\`memory_conversation(doc_id="${doc_id}", offset=${nextOffset})\`）。_`,
+          );
         }
         return text(parts.join("\n\n"));
       } catch (e) {

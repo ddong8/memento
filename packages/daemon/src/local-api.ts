@@ -12,14 +12,17 @@ import { curlConfigPath, curlConfigText } from "./guard-inject.js";
 /**
  * Loopback API for the desktop app and `memento-daemon status`. Where it listens
  * and its bearer token are in ~/.memento/daemon.json (readable only by the user).
+ * All endpoints require `Authorization: Bearer <token>` and reject non-loopback `Origin` headers.
  *
  *   GET  /status        DaemonStatus
+ *   GET  /quotas        live subscription tool quotas
  *   GET  /logs          recent log lines
  *   GET  /events        SSE: "status" and "log" events
  *   POST /rediscover    discover tools again and report them
  *   POST /resync        re-upload all watched files
  *   POST /sync-profile  apply the resident profile and skills now
- *   POST /hooks/stop    Stop hook of Claude Code / Codex (guard.ts); needs the token
+ *   POST /ws/probe      probe live WebSocket health and reconnect immediately if stale
+ *   POST /hooks/stop    Stop hook of Claude Code / Codex (guard.ts)
  *
  * The address and token are also written as a curl config for the hook script
  * (guard-inject.ts), and removed on stop so the hook lets turns end.
@@ -40,9 +43,31 @@ export async function readLocalApiInfo(home = homeDir()): Promise<LocalApiInfo |
   }
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/**
+ * Rejects cross-origin browser requests targeting the loopback API.
+ * Non-browser callers (CLI, curl, Electron main process) omit Origin and are allowed;
+ * any non-empty Origin must explicitly be an http(s) loopback origin.
+ */
+export function isAllowedLocalOrigin(originHeader: string | string[] | undefined): boolean {
+  if (originHeader === undefined) return true;
+  const raw = (Array.isArray(originHeader) ? originHeader[0] : originHeader)?.trim() ?? "";
+  if (!raw) return true;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 function authorized(req: IncomingMessage, token: string): boolean {
+  if (!token) return false;
   const header = req.headers.authorization ?? "";
-  const given = Buffer.from(header.startsWith("Bearer ") ? header.slice(7) : "");
+  if (!header.startsWith("Bearer ")) return false;
+  const given = Buffer.from(header.slice(7));
   const want = Buffer.from(token);
   return given.length === want.length && timingSafeEqual(given, want);
 }
@@ -109,6 +134,12 @@ export class LocalApi {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!isAllowedLocalOrigin(req.headers.origin)) {
+      return json(res, 403, { error: "forbidden origin" });
+    }
+    if (!authorized(req, this.token)) {
+      return json(res, 401, { error: "unauthorized" });
+    }
     const parsedUrl = new URL(req.url ?? "/", "http://localhost");
     const path = parsedUrl.pathname;
     const force = parsedUrl.searchParams.get("force") === "1" || parsedUrl.searchParams.get("fresh") === "1";
@@ -129,8 +160,11 @@ export class LocalApi {
         await this.daemon.resync();
         return json(res, 202, { status: "queued" });
       }
+      if (req.method === "POST" && path === "/ws/probe") {
+        const result = await this.daemon.probeWs();
+        return json(res, 200, result);
+      }
       if (req.method === "POST" && path === "/hooks/stop") {
-        if (!authorized(req, this.token)) return json(res, 401, { error: "unauthorized" });
         const header = String(req.headers["x-memento-tool"] ?? "claude_code");
         const tool: GuardTool = (GUARD_TOOLS as readonly string[]).includes(header) ? (header as GuardTool) : "claude_code";
         const input = JSON.parse((await readBody(req)) || "{}") as StopInput;

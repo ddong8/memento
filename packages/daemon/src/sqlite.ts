@@ -9,6 +9,11 @@ import type * as NodeSqlite from "node:sqlite";
  */
 export type SqliteValue = string | number | null;
 
+export type SqliteBatchItem =
+  | string
+  | { sql: string; params?: SqliteValue[] }
+  | readonly [sql: string, params?: SqliteValue[]];
+
 let loaded: typeof NodeSqlite | null | undefined;
 
 /** node:sqlite, or null where this runtime has none. Its load-time ExperimentalWarning stays
@@ -84,6 +89,70 @@ export function sqliteRows(path: string, sql: string, params: SqliteValue[] = []
       .map((r) => r.split(FIELD));
   } catch {
     return undefined;
+  }
+}
+
+function normalizeBatchItem(item: SqliteBatchItem): { sql: string; params: SqliteValue[] } {
+  if (typeof item === "string") return { sql: item, params: [] };
+  if (Array.isArray(item)) return { sql: item[0], params: item[1] ?? [] };
+  const obj = item as { sql: string; params?: SqliteValue[] };
+  return { sql: obj.sql, params: obj.params ?? [] };
+}
+
+/**
+ * Runs multiple statements inside a single transaction on one connection (and a single `sqlite3`
+ * process on the CLI path). Avoids per-statement fsync / NTFS FlushFileBuffers & AV scan overhead.
+ */
+export function sqliteRunBatch(path: string, statements: readonly SqliteBatchItem[], timeout = 15_000): boolean {
+  if (statements.length === 0) return true;
+  const normalized = statements.map(normalizeBatchItem);
+  const sqlite = nodeSqlite();
+  if (sqlite) {
+    let db: InstanceType<typeof sqlite.DatabaseSync> | undefined;
+    try {
+      db = new sqlite.DatabaseSync(path, { timeout });
+      db.exec("BEGIN");
+      try {
+        for (const stmt of normalized) {
+          db.prepare(stmt.sql).run(...stmt.params);
+        }
+        db.exec("COMMIT");
+        return true;
+      } catch {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // ignore rollback error
+        }
+        return false;
+      }
+    } catch {
+      return false;
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+  try {
+    const body = normalized
+      .map((stmt) => inline(stmt.sql, stmt.params).trim().replace(/;+\s*$/, ""))
+      .filter(Boolean)
+      .join(";\n");
+    if (!body) return true;
+    const script = `BEGIN;\n${body};\nCOMMIT;\n`;
+    execFileSync(sqliteCli(), ["-batch", "-bail", path], {
+      input: script,
+      encoding: "utf8",
+      timeout,
+      windowsHide: true,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

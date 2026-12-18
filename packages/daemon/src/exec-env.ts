@@ -1,10 +1,19 @@
-import { execFile, type ChildProcess } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 
 import { homeDir } from "./config.js";
 import { workbuddyBundledNode } from "./workbuddy.js";
+
+export {
+  getUnixDescendantPids,
+  getWindowsDescendantPids,
+  killProcessTree,
+  resetWmicCache,
+  waitForPendingProcessKills,
+  type KillProcessTreeOptions,
+} from "./process-tree.js";
 
 /** Keys a GUI-launched daemon doesn't inherit from the login shell but agents need. */
 const SHELL_KEYS = new Set([
@@ -614,226 +623,6 @@ export function shellInvocation(command: string, platform: NodeJS.Platform = pro
     return { exe: process.env.ComSpec || process.env.COMSPEC || "cmd.exe", args: ["/d", "/s", "/c", `"${command}"`], verbatim: true };
   }
   return { exe: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", command] };
-}
-
-/** Recursively collect all descendant PIDs of a process on Unix/macOS. */
-export function getUnixDescendantPids(rootPid: number): Promise<number[]> {
-  return new Promise((resolve) => {
-    execFile("pgrep", ["-P", String(rootPid)], (err, stdout) => {
-      if (err || !stdout.trim()) {
-        resolve([]);
-        return;
-      }
-      const directChildren = stdout
-        .trim()
-        .split(/\s+/)
-        .map((s) => parseInt(s, 10))
-        .filter((n) => !isNaN(n) && n > 0);
-      if (directChildren.length === 0) {
-        resolve([]);
-        return;
-      }
-      Promise.all(directChildren.map((p) => getUnixDescendantPids(p))).then((nested) => {
-        const all = new Set<number>(directChildren);
-        for (const sub of nested) {
-          for (const sp of sub) all.add(sp);
-        }
-        resolve(Array.from(all));
-      });
-    });
-  });
-}
-
-function collectDescendants(rootPid: number, parentToChildren: Map<number, number[]>): number[] {
-  const result: number[] = [];
-  const queue = [rootPid];
-  const seen = new Set<number>([rootPid]);
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    const children = parentToChildren.get(current) || [];
-    for (const ch of children) {
-      if (!seen.has(ch)) {
-        seen.add(ch);
-        result.push(ch);
-        queue.push(ch);
-      }
-    }
-  }
-  return result;
-}
-
-let wmicUnavailable = false;
-
-/** Recursively collect all descendant PIDs of a process on Windows using single-pass process query. */
-export function getWindowsDescendantPids(rootPid: number): Promise<number[]> {
-  if (!rootPid || rootPid <= 0) return Promise.resolve([]);
-  const queryPowerShell = (resolve: (pids: number[]) => void) => {
-    const psCmd = `Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId)" }`;
-    execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
-      { windowsHide: true, timeout: 5000 },
-      (psErr, psStdout) => {
-        if (psErr || !psStdout) {
-          resolve([]);
-          return;
-        }
-        const map = new Map<number, number[]>();
-        for (const line of psStdout.split(/\r?\n/)) {
-          const parts = line.trim().split(/\s+/);
-          if (parts.length >= 2 && parts[0] && parts[1]) {
-            const ppid = parseInt(parts[0], 10);
-            const pid = parseInt(parts[1], 10);
-            if (!isNaN(ppid) && !isNaN(pid) && pid > 0) {
-              const list = map.get(ppid) || [];
-              list.push(pid);
-              map.set(ppid, list);
-            }
-          }
-        }
-        resolve(collectDescendants(rootPid, map));
-      },
-    );
-  };
-  return new Promise((resolve) => {
-    if (wmicUnavailable) {
-      queryPowerShell(resolve);
-      return;
-    }
-    // 1. Try wmic to get all (ProcessId, ParentProcessId) pairs in one shot
-    execFile(
-      "wmic",
-      ["process", "get", "ProcessId,ParentProcessId"],
-      { windowsHide: true, timeout: 3000 },
-      (err, stdout) => {
-        if (!err && stdout && stdout.includes("ParentProcessId")) {
-          const map = new Map<number, number[]>();
-          for (const line of stdout.split(/\r?\n/)) {
-            const parts = line.trim().split(/\s+/);
-            if (parts.length >= 2 && parts[0] && parts[1]) {
-              const ppid = parseInt(parts[0], 10);
-              const pid = parseInt(parts[1], 10);
-              if (!isNaN(ppid) && !isNaN(pid) && pid > 0) {
-                const list = map.get(ppid) || [];
-                list.push(pid);
-                map.set(ppid, list);
-              }
-            }
-          }
-          resolve(collectDescendants(rootPid, map));
-          return;
-        }
-        if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-          wmicUnavailable = true;
-        }
-        // 2. Fallback to PowerShell Get-CimInstance in one shot
-        queryPowerShell(resolve);
-      },
-    );
-  });
-}
-
-/** Stops a task and everything it started (shells, test runners, dev servers, agent sub-processes). */
-export function killProcessTree(proc: ChildProcess | number | undefined): void {
-  const pid = typeof proc === "number" ? proc : proc?.pid;
-  if (!pid || pid <= 0) return;
-
-  if (process.platform === "win32") {
-    // Snapshot descendants BEFORE killing the parent (bounded so cancellation never stalls),
-    // then terminate the tree with taskkill /F /T and never blindly re-kill stale PIDs later.
-    const killNow = (descendants: number[]) => {
-      execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
-        if (typeof proc === "object" && proc?.kill) {
-          try {
-            proc.kill("SIGKILL");
-          } catch {}
-        }
-      });
-      for (const d of descendants) {
-        execFile("taskkill", ["/F", "/T", "/PID", String(d)], { windowsHide: true }, () => {});
-      }
-    };
-    let settled = false;
-    const guard = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      killNow([]);
-    }, 300);
-    guard.unref?.();
-    getWindowsDescendantPids(pid)
-      .then((descendants) => {
-        clearTimeout(guard);
-        if (settled) return;
-        settled = true;
-        killNow(descendants);
-      })
-      .catch(() => {
-        clearTimeout(guard);
-        if (settled) return;
-        settled = true;
-        killNow([]);
-      });
-    return;
-  }
-
-  // Unix / macOS: graceful SIGTERM, then hard SIGKILL to the entire process tree. The tree is listed
-  // before anything is signalled: once the parent dies its children are adopted by init and no longer
-  // found under it (a `find` under a killed `zsh -c` lived on for 40 minutes holding the output pipe).
-  const termParent = () => {
-    if (typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
-      try {
-        proc.kill("SIGTERM");
-      } catch {}
-    }
-    try {
-      process.kill(-pid, "SIGTERM");
-    } catch {}
-  };
-
-  getUnixDescendantPids(pid)
-    .then((descendants) => {
-      for (const d of descendants) {
-        try {
-          process.kill(d, "SIGTERM");
-        } catch {}
-      }
-      termParent();
-
-      // 2. Schedule hard SIGKILL after 800ms to clean up any stubborn agents (Claude, Codex, Antigravity, build tools)
-      const killTimer = setTimeout(() => {
-        try {
-          process.kill(-pid, "SIGKILL");
-        } catch {}
-        if (typeof proc === "object" && proc?.kill) {
-          try {
-            proc.kill("SIGKILL");
-          } catch {}
-        }
-        for (const d of descendants) {
-          try {
-            process.kill(d, "SIGKILL");
-          } catch {}
-        }
-        try {
-          execFile("pkill", ["-9", "-P", String(pid)], () => {});
-        } catch {}
-      }, 800);
-      killTimer.unref?.();
-    })
-    .catch(() => {
-      termParent();
-      try {
-        process.kill(-pid, "SIGKILL");
-      } catch {}
-      if (typeof proc === "object" && proc?.kill) {
-        try {
-          proc.kill("SIGKILL");
-        } catch {}
-      }
-      try {
-        execFile("pkill", ["-9", "-P", String(pid)], () => {});
-      } catch {}
-    });
 }
 
 /** Puts the executable's own directory first on PATH, so `#!/usr/bin/env node` shebangs resolve. */

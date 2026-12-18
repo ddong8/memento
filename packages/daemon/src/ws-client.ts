@@ -27,8 +27,27 @@ import { fetchLocal, listeningPorts, type PreviewRequest } from "./preview.js";
 type Log = (message: string) => void;
 
 const PING_MS = 25_000;
+/** Terminate a zombie WebSocket when no server frame or pong arrives within this window. */
+const PONG_STALE_MS = 55_000;
+/** Force-terminate an old WebSocket if its close handshake stalls during reroute. */
+const REROUTE_CLOSE_GRACE_MS = 3_000;
+/** How long an explicit probe waits for server activity before force-reconnecting. */
+const PROBE_TIMEOUT_MS = 4_000;
 /** Re-probe and report quotas every 12 pings (~5 minutes). */
 const QUOTA_EVERY_PINGS = 12;
+
+export interface WsTimingOptions {
+  pingIntervalMs?: number;
+  staleTimeoutMs?: number;
+  rerouteCloseGraceMs?: number;
+  probeTimeoutMs?: number;
+}
+
+export interface WsProbeResult {
+  ok: boolean;
+  action: "alive" | "reconnecting" | "not_started" | "disposed";
+  latencyMs?: number;
+}
 
 export function taskSocketUrl(serverUrl: string, deviceId: string): string {
   const base = serverUrl.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://").replace(/\/+$/, "");
@@ -54,6 +73,18 @@ export class WsTaskClient {
   private route: ServerRoute | undefined;
   /** Whether the open connection goes over the LAN address. */
   private viaLan = false;
+  /** Timestamp (ms) of the last received server message or pong frame. */
+  private lastActivityAt = 0;
+  /** Skip reconnect backoff once after an explicit probe detects a dead socket. */
+  private immediateReconnect = false;
+  /** Sockets already being closed/terminated so duplicate close timers aren't armed. */
+  private readonly terminatingSockets = new WeakSet<WebSocket>();
+  /** Waiters for an explicit probeConnection() call awaiting any server activity. */
+  private readonly probeWaiters = new Set<() => void>();
+  private readonly pingIntervalMs: number;
+  private readonly staleTimeoutMs: number;
+  private readonly rerouteCloseGraceMs: number;
+  private readonly probeTimeoutMs: number;
   private commandsPending: (() => void) | undefined;
   private unauthorized: (() => Promise<boolean>) | undefined;
   /** Requests this device made to the server (ws_relay), waiting for its ws_relay_reply. */
@@ -70,7 +101,12 @@ export class WsTaskClient {
     private config: CollectorConfig,
     private readonly log: Log = () => {},
     private readonly onConnection: (online: boolean) => void = () => {},
+    timings?: WsTimingOptions,
   ) {
+    this.pingIntervalMs = timings?.pingIntervalMs ?? PING_MS;
+    this.staleTimeoutMs = timings?.staleTimeoutMs ?? PONG_STALE_MS;
+    this.rerouteCloseGraceMs = timings?.rerouteCloseGraceMs ?? REROUTE_CLOSE_GRACE_MS;
+    this.probeTimeoutMs = timings?.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
     this.runner = new TaskRunner((m) => this.sendJson(m), log);
     this.runner.relay = this.relay;
     this.runner.fetchServerFile = (urlPath) => this.fetchServerFile(urlPath);
@@ -247,16 +283,116 @@ export class WsTaskClient {
     this.commandsPending = fn;
   }
 
+  private noteActivity(): void {
+    this.lastActivityAt = Date.now();
+    if (this.probeWaiters.size > 0) {
+      const waiters = [...this.probeWaiters];
+      this.probeWaiters.clear();
+      for (const resolve of waiters) resolve();
+    }
+  }
+
+  private closeWithGrace(ws: WebSocket, code = 1000, reason = ""): void {
+    if (this.terminatingSockets.has(ws) || ws.readyState === WebSocket.CLOSED) return;
+    this.terminatingSockets.add(ws);
+    const timer = setTimeout(() => {
+      if (ws.readyState !== WebSocket.CLOSED) {
+        this.log("WebSocket close handshake timed out; forcing terminate()");
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+      }
+    }, this.rerouteCloseGraceMs);
+    timer.unref?.();
+    ws.once("close", () => clearTimeout(timer));
+    try {
+      ws.close(code, reason);
+    } catch {
+      clearTimeout(timer);
+      try {
+        ws.terminate();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private terminateStaleSocket(ws: WebSocket, reason: string): void {
+    const wasLan = this.viaLan;
+    this.terminatingSockets.add(ws);
+    try {
+      ws.terminate();
+    } catch {
+      // ignore
+    }
+    if (wasLan) {
+      this.route?.drop(reason);
+    }
+  }
+
   /**
    * The route changed: move the connection over. Leaving the LAN, the old connection is likely dead
    * already; moving onto it, wait until no task is running so nothing streams through a reconnect.
    */
   reroute(): void {
-    if (!this.ws || this.viaLan === Boolean(this.route?.onLan)) return;
+    const ws = this.ws;
+    if (!ws || this.viaLan === Boolean(this.route?.onLan)) return;
+    if (ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED || this.terminatingSockets.has(ws)) return;
     // Commands run here for agents on other devices too: their answers go back over this connection
     if (this.route?.onLan && (this.runner.runningTaskIds.length || sourceCommandsActive())) return;
     this.log(`Reconnecting ${this.route?.onLan ? "over the LAN" : "through the public URL"}`);
-    this.ws.close(1000, "route changed");
+    this.closeWithGrace(ws, 1000, "route changed");
+  }
+
+  /**
+   * Actively probes the live WebSocket (e.g. after system sleep/resume).
+   * If no server frame/pong returns within `timeoutMs`, terminates the zombie socket, drops LAN if active,
+   * and triggers an immediate reconnect without backoff.
+   */
+  async probeConnection(timeoutMs = this.probeTimeoutMs): Promise<WsProbeResult> {
+    if (this.disposed) return { ok: false, action: "disposed" };
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      this.immediateReconnect = true;
+      this.wakeUp?.();
+      return { ok: false, action: "reconnecting" };
+    }
+    const startedAt = Date.now();
+    const alive = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.probeWaiters.delete(onActivity);
+        ws.off("close", onClose);
+        resolve(ok);
+      };
+      const onActivity = () => done(true);
+      const onClose = () => done(false);
+      const timer = setTimeout(() => done(false), Math.max(10, timeoutMs));
+      timer.unref?.();
+      this.probeWaiters.add(onActivity);
+      ws.once("close", onClose);
+      try {
+        ws.send(JSON.stringify({ type: "ping" }));
+      } catch {
+        done(false);
+      }
+    });
+    if (alive) {
+      return { ok: true, action: "alive", latencyMs: Date.now() - startedAt };
+    }
+    this.log(`WebSocket probe timed out after ${timeoutMs}ms; forcing reconnect`);
+    this.immediateReconnect = true;
+    const currentState: number = ws.readyState;
+    if (this.ws === ws && currentState !== WebSocket.CLOSED) {
+      this.terminateStaleSocket(ws, "探活超时，回退公网");
+    }
+    this.wakeUp?.();
+    return { ok: false, action: "reconnecting" };
   }
 
   get connected(): boolean {
@@ -314,16 +450,30 @@ export class WsTaskClient {
         this.onConnection(false);
       }
       if (this.disposed) break;
+      if (this.immediateReconnect) {
+        this.immediateReconnect = false;
+        attempt = 0;
+        this.log("Reconnecting WebSocket immediately after wake/probe...");
+        continue;
+      }
       const delayMs = computeBackoffWithJitter(attempt, { baseMs: 1500, maxMs: 30_000, jitterRatio: 0.25 });
       attempt++;
       this.log(`Reconnecting WebSocket in ${(delayMs / 1000).toFixed(1)}s (attempt ${attempt})...`);
       await new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, delayMs);
+        const t = setTimeout(() => {
+          this.wakeUp = undefined;
+          resolve();
+        }, delayMs);
         this.wakeUp = () => {
           clearTimeout(t);
+          this.wakeUp = undefined;
           resolve();
         };
       });
+      if (this.immediateReconnect) {
+        this.immediateReconnect = false;
+        attempt = 0;
+      }
     }
   }
 
@@ -348,12 +498,17 @@ export class WsTaskClient {
       let opened = false;
       ws.on("open", () => {
         opened = true;
+        this.lastActivityAt = Date.now();
         onOpen();
         this.log("WebSocket transport connected, awaiting server handshake...");
         this.startPing();
         void this.reportCapabilities();
       });
-      ws.on("message", (raw) => this.handleFrame(raw.toString()));
+      ws.on("pong", () => this.noteActivity());
+      ws.on("message", (raw) => {
+        this.noteActivity();
+        this.handleFrame(raw.toString());
+      });
       ws.on("close", (code, reason) => {
         if (opened) this.log(`WebSocket closed by server (code: ${code}${reason.length ? `, reason: ${reason.toString()}` : ""})`);
         resolve(code);
@@ -636,13 +791,20 @@ export class WsTaskClient {
     clearInterval(this.pingTimer);
     let count = 0;
     this.pingTimer = setInterval(() => {
-      if (!this.connected) return;
+      const ws = this.ws;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const idleMs = Date.now() - this.lastActivityAt;
+      if (idleMs > this.staleTimeoutMs) {
+        this.log(`WebSocket stale (${Math.round(idleMs / 1000)}s without server activity); terminating zombie socket`);
+        this.terminateStaleSocket(ws, `内网 WebSocket 心跳超时（${Math.round(idleMs / 1000)}s 无响应）`);
+        return;
+      }
       this.sendJson({ type: "ping" });
       if (++count % QUOTA_EVERY_PINGS === 0) {
         void this.reportCapabilities();
         void this.reportQuotas();
       }
-    }, PING_MS);
+    }, this.pingIntervalMs);
   }
 
   private async reportCapabilities(force = false): Promise<void> {

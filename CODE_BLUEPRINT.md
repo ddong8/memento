@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d0ce801c` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9e479701` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 421 个接口 · 39 个前端页面 · 44 个数据模型 · 100 个服务模块 · 329 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `d0ce801c` (2026-12-18): feat(server,deploy): 加固中继与 SSRF 安全边界并优化存储 GC、入库缓存与多副本停机
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-SECRETS`
+- 最近改动 (Latest): `9e479701` (2026-12-18): feat(web,core): 修复视频缓存鉴权与切号隔离，补全错误边界、首屏瘦身与长列表体验
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-PROJECT-EXCLUDE`, `R-QUOTA-PER-MODEL`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-LOGIN-PERSIST`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L726-L743 |
 | 9. Recent Architectural Evolutions | L745-L752 |
 | 10. Key Environment Variables & Configuration | L754-L766 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L775 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L776 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -713,15 +713,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (7 commits)
+- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
-- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
-- [`apps/web/src/components/landing/PromoVideoBlock.tsx`](apps/web/src/components/landing/PromoVideoBlock.tsx) (5 commits)
-- [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (5 commits)
-- [`apps/web/test/landing-website.test.tsx`](apps/web/test/landing-website.test.tsx) (5 commits)
-- [`packages/server/src/app.ts`](packages/server/src/app.ts) (5 commits)
+- [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (6 commits)
+- [`apps/web/src/components/ask/AskTopBar.tsx`](apps/web/src/components/ask/AskTopBar.tsx) (5 commits)
+- [`apps/web/src/components/ask/GitDiffDrawer.tsx`](apps/web/src/components/ask/GitDiffDrawer.tsx) (5 commits)
+- [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `9e479701` (2026-12-18): feat(web,core): 修复视频缓存鉴权与切号隔离，补全错误边界、首屏瘦身与长列表体验
 - `d0ce801c` (2026-12-18): feat(server,deploy): 加固中继与 SSRF 安全边界并优化存储 GC、入库缓存与多副本停机
 - `5c2c3547` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.7 (084739f238aa) 并为 studio.yaml 全资源补齐 namespace: memento
 - `c5062b29` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.6 (45d160b55979，含表演自然度质检与Cloudflare隧道瞬断重试)
 - `d6ef61e5` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.5 (4119359deaeb，含多帧512维ArcFace选脸、绝对路径修复与TTS重试保留角色表演指导)
 - `17405e6d` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.4 (3ff2c3c6f00a，含原生达标智能跳过换脸防畸变、人像防油超分默认值与ComfyClient超分输出防错拉修复)
-- `56d80693` (2026-12-17): chore(studio): 升级 filmkit 线上镜像至 e4b236042408（v1.9.2 高通透人像锁脸 + FaceFusion 3.2+ ArcFace + 独立双脉冲保活）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,6 +772,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `9e479701` feat(web,core): 修复视频缓存鉴权与切号隔离，补全错误边界、首屏瘦身与长列表体验 → `F-ASK`, `R-ISLAND-CLEANUP`, `R-PROJECT-EXCLUDE`, `R-QUOTA-PER-MODEL`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-STUDIO-PUBLISH-PULL`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-ESC-NO-STOP`, `S-CONV-LIST`, `S-RUN-STATE`, `S-QUOTA`, `S-AGENT-SESSION`
 - `d0ce801c` feat(server,deploy): 加固中继与 SSRF 安全边界并优化存储 GC、入库缓存与多副本停机 → `T-RUN`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-SECRETS`, `R-WS-EXEC-REMIND`, `R-PROJECT-EXCLUDE`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-DELETE-GONE-EVERYWHERE`, `R-REPLICA-STATE`, `R-TURN-SLIM`, `R-OBSERVABILITY`, `R-INJECTED-NOT-USER`, `R-REMOTE-EXEC-SWITCH`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-GZIP-UPLOAD`, `R-DOCS-WRITE-LIGHT`, `R-NO-CONFIGMAP-HOTFIX`, `R-SELF-EVOLVE`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-PUBLISH-PULL`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `S-CONV-LIST`, `S-RUN-STATE`, `S-LOGIN-TICKET`
 
 ---

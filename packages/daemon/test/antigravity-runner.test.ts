@@ -10,7 +10,7 @@ import { build } from "esbuild";
 import { antigravityExecutable, ensureAgyCliInstalled } from "../src/antigravity.js";
 import { agentapiCommand, agyToolDetail, agyToolOutput, latestConversationId, parseArgs, runAgentapi } from "../src/agy-runner/runner.js";
 import { findExecutable, prepareCommand } from "../src/exec-env.js";
-import { sqliteRows, sqliteRun, useSqliteCli } from "../src/sqlite.js";
+import { sqliteRows, sqliteRunBatch, useSqliteCli } from "../src/sqlite.js";
 
 const posix = process.platform !== "win32";
 const isFile = (p: string) => {
@@ -47,7 +47,7 @@ describe("Antigravity runner", () => {
   });
   afterEach(() => {
     restoreEnv();
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("runs memento's runner, not whichever agy comes first on PATH", async () => {
@@ -209,34 +209,53 @@ describe("Antigravity runner", () => {
 
   const hasSqliteCli = spawnSync(process.platform === "darwin" ? "/usr/bin/sqlite3" : "sqlite3", ["-version"]).status === 0;
   for (const via of ["node:sqlite", "the sqlite3 command line"] as const) {
-    it.skipIf(via !== "node:sqlite" && !hasSqliteCli)(`continues (-c) the app's latest top-level conversation, through ${via}`, () => {
-      useSqliteCli(via !== "node:sqlite");
-      try {
-        const db = join(home, "conversation_summaries.db");
-        expect(latestConversationId(db)).toBe("");
-        expect(
-          sqliteRun(
-            db,
-            "CREATE TABLE conversation_summaries (conversation_id text, title text, last_modified_time datetime NOT NULL, " +
-              "parent_conversation_id text NOT NULL DEFAULT '', killed numeric NOT NULL DEFAULT false)",
-          ),
-        ).toBe(true);
-        const rows: [string, string, string, string, number][] = [
-          ["older", "旧的", "2026-10-25 14:06:18+00:00", "", 0],
-          ["latest", "多行\n标题 'quoted'", "2026-10-28 05:44:36+00:00", "", 0],
-          ["subagent", "", "2026-10-28 06:00:00+00:00", "latest", 0],
-          ["killed", "", "2026-10-28 07:00:00+00:00", "", 1],
-        ];
-        for (const row of rows) expect(sqliteRun(db, "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)", row)).toBe(true);
-        expect(latestConversationId(db)).toBe("latest");
-        expect(sqliteRows(db, "SELECT title FROM conversation_summaries WHERE conversation_id = ?", ["latest"])?.map((r) => String(r[0]))).toEqual([
-          "多行\n标题 'quoted'",
-        ]);
-        expect(sqliteRows(join(home, "missing", "x.db"), "SELECT 1")).toBeUndefined();
-      } finally {
-        useSqliteCli(false);
-      }
-    });
+    it.skipIf(via !== "node:sqlite" && !hasSqliteCli)(
+      `continues (-c) the app's latest top-level conversation, through ${via}`,
+      () => {
+        useSqliteCli(via !== "node:sqlite");
+        try {
+          const db = join(home, "conversation_summaries.db");
+          expect(latestConversationId(db)).toBe("");
+          const rows: [string, string, string, string, number][] = [
+            ["older", "旧的", "2026-10-25 14:06:18+00:00", "", 0],
+            ["latest", "多行\n标题 'quoted'", "2026-10-28 05:44:36+00:00", "", 0],
+            ["subagent", "", "2026-10-28 06:00:00+00:00", "latest", 0],
+            ["killed", "", "2026-10-28 07:00:00+00:00", "", 1],
+          ];
+          expect(
+            sqliteRunBatch(
+              db,
+              [
+                "CREATE TABLE conversation_summaries (conversation_id text, title text, last_modified_time datetime NOT NULL, " +
+                  "parent_conversation_id text NOT NULL DEFAULT '', killed numeric NOT NULL DEFAULT false)",
+                ...rows.map((row) => ["INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)", row] as const),
+              ],
+              15_000,
+            ),
+          ).toBe(true);
+          expect(latestConversationId(db)).toBe("latest");
+          expect(sqliteRows(db, "SELECT title FROM conversation_summaries WHERE conversation_id = ?", ["latest"])?.map((r) => String(r[0]))).toEqual([
+            "多行\n标题 'quoted'",
+          ]);
+          // Invalid batch rolls back atomically and returns false
+          expect(
+            sqliteRunBatch(
+              db,
+              [
+                ["INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)", ["rolled-back", "x", "2026-10-29 00:00:00+00:00", "", 0]],
+                "INSERT INTO nonexistent_table VALUES (1)",
+              ],
+              15_000,
+            ),
+          ).toBe(false);
+          expect(sqliteRows(db, "SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ?", ["rolled-back"])).toEqual([]);
+          expect(sqliteRows(join(home, "missing", "x.db"), "SELECT 1")).toBeUndefined();
+        } finally {
+          useSqliteCli(false);
+        }
+      },
+      15_000,
+    );
   }
 });
 
@@ -391,7 +410,7 @@ if (sub === "new-conversation") {
   });
   afterAll(() => {
     server?.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   beforeEach(() => {
     home = mkdtempSync(join(dir, "home-"));

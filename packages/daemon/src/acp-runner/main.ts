@@ -30,6 +30,7 @@ import {
   type PermissionOption,
   type UpdateState,
 } from "./protocol.js";
+import { killProcessTree } from "../process-tree.js";
 
 const argv = process.argv.slice(2);
 const opts = {
@@ -73,21 +74,37 @@ const agent = spawn(spawnSpec.command, spawnSpec.args, {
   cwd: opts.cwd,
   stdio: ["pipe", "pipe", "pipe"],
   shell: spawnSpec.shell,
+  detached: process.platform !== "win32",
   windowsHide: true,
 });
 // Prevent unhandled EPIPE error events if the child exits while a JSON-RPC write is in flight.
 agent.stdin.on("error", () => {});
 
-const fail = (message: string, code = 1): never => {
-  emit({ kind: "error", message: clip(message, 2000) });
-  if (agent.exitCode === null && agent.signalCode === null) {
-    try {
-      agent.kill();
-    } catch {
-      // ignore
-    }
+let exiting = false;
+async function terminateAgentTree(force = false): Promise<void> {
+  try {
+    agent.stdin.end();
+  } catch {
+    // ignore
   }
+  if (!agent.pid) return;
+  // On Windows `.cmd` shims can exit while grandchildren stay alive; on Unix the process group
+  // (`-pid`) may still hold child processes even after the leader exits.
+  const target = agent.exitCode === null && agent.signalCode === null ? agent : agent.pid;
+  await killProcessTree(target, { graceMs: 600, force });
+}
+
+async function terminateAndExit(code: number, force = false): Promise<never> {
+  if (exiting) return new Promise<never>(() => {});
+  exiting = true;
+  await terminateAgentTree(force);
   process.exit(code);
+}
+
+const fail = (message: string, code = 1): void => {
+  if (exiting) return;
+  emit({ kind: "error", message: clip(message, 2000) });
+  void terminateAndExit(code, true);
 };
 let stderrTail = "";
 agent.stderr.on("data", (b: Buffer) => {
@@ -251,12 +268,14 @@ async function runTurn(text: string): Promise<string> {
 }
 
 async function cancelAndExit(code: number): Promise<void> {
+  if (exiting) return;
+  exiting = true;
   if (sessionId && !finished) {
     for (const [, w] of waiting) send({ id: w.rpcId, result: { outcome: { outcome: "cancelled" } } });
     notify("session/cancel", { sessionId });
     await new Promise((r) => setTimeout(r, 400));
   }
-  agent.kill();
+  await terminateAgentTree(false);
   process.exit(code);
 }
 process.on("SIGINT", () => void cancelAndExit(130));
@@ -315,7 +334,10 @@ agent.on("exit", (code) => {
   if (!sessionId) {
     sessionRes = await request("session/new", { cwd: opts.cwd, mcpServers: [] });
     sessionId = str(sessionRes.sessionId);
-    if (!sessionId) fail(`${opts.label} 没有返回会话编号`);
+    if (!sessionId) {
+      fail(`${opts.label} 没有返回会话编号`);
+      return;
+    }
   }
 
   // Extract advertised models & persist cache for daemon capability reporting so Ask UI can list real ACP models
@@ -378,8 +400,7 @@ agent.on("exit", (code) => {
   finished = true;
   if (stop === "refusal") emit({ kind: "error", message: `${opts.label} 拒绝了这个请求` });
   else if (stop === "max_tokens" || stop === "max_turn_requests") emit({ kind: "error", message: `${opts.label} 达到单轮上限（${stop}），回复可能不完整` });
-  agent.kill();
-  process.exit(stop === "end_turn" || stop === "max_tokens" || stop === "max_turn_requests" ? 0 : 1);
+  await terminateAndExit(stop === "end_turn" || stop === "max_tokens" || stop === "max_turn_requests" ? 0 : 1);
 })().catch((e: Error) => {
   const hint = /auth|login|unauthor/i.test(`${e.message} ${stderrTail}`) ? `（${opts.label} 可能还没登录）` : "";
   fail(`${opts.label} 出错：${e.message}${hint}${stderrTail.trim() ? `\n${clip(stderrTail.trim(), 800)}` : ""}`);

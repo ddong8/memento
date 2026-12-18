@@ -487,10 +487,10 @@ export async function runHealthCheck(deps: SchedulerDeps): Promise<{ alerted: nu
   }
 
   let balanceAlerted = 0;
-  const runtimeCfg = !deps.settings.aiApiKey ? loadSettings() : deps.settings;
-  const base = (deps.settings.aiBaseUrl || runtimeCfg.aiBaseUrl || "").replace(/\/+$/, "");
-  const key = (deps.settings.aiApiKey || runtimeCfg.aiApiKey || "").trim();
-  const threshold = (deps.settings.aiApiKey ? deps.settings.aiBalanceAlert : runtimeCfg.aiBalanceAlert) || 10;
+  const aiCfg = !deps.settings.aiApiKey ? loadSettings() : deps.settings;
+  const base = (aiCfg.aiBaseUrl || "").replace(/\/+$/, "");
+  const key = (aiCfg.aiApiKey || "").trim();
+  const threshold = aiCfg.aiBalanceAlert || 10;
   if (key && base.includes("api.deepseek.com")) {
     try {
       const resp = await fetch(`${base}/user/balance`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });

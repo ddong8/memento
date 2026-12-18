@@ -229,4 +229,140 @@ describe("AskStream", () => {
     });
     expect(authEvents).toEqual([{ type: "error", message: "Session expired, please sign in again" }]);
   });
+
+  it("forwards custom headers, credentials, event ids, keepalive activity, and reconnect transitions", async () => {
+    const seenInits: Array<RequestInit | undefined> = [];
+    const seenEventIds: Array<number | null> = [];
+    let activityCalls = 0;
+    const reconnectStates: Array<[boolean, number]> = [];
+    const responses = [
+      () => sse([": keepalive\n\n", frame(1, { type: "conversation_id", id: "c-web" }), frame(2, { type: "delta", text: "hi" })]),
+      () => new Response("restarting", { status: 503 }),
+      () => sse([frame(3, { type: "delta", text: "!" }), frame(4, { type: "done" })]),
+    ];
+    const customFetch: FetchLike = async (_url, init) => {
+      seenInits.push(init);
+      const next = responses.shift();
+      if (!next) throw new TypeError("unexpected fetch");
+      return next();
+    };
+
+    const events: AskStreamEvent[] = [];
+    const retryDelays: number[] = [];
+    await new Promise<void>((resolve) => {
+      AskStream.ask(
+        { question: "hello", permission_mode: "acceptEdits" },
+        {
+          baseUrl: "https://mem.example",
+          token: null,
+          headers: { "X-Client": "web" },
+          credentials: "same-origin",
+          fetch: customFetch,
+          retryDelayMs: (attempt) => {
+            retryDelays.push(attempt);
+            return 0;
+          },
+          sleep: async () => {},
+          onActivity: () => {
+            activityCalls += 1;
+          },
+          onReconnecting: (reconnecting, attempt) => {
+            reconnectStates.push([reconnecting, attempt]);
+          },
+          onEvent: (e, id) => {
+            events.push(e);
+            seenEventIds.push(id);
+          },
+          onDone: () => resolve(),
+        },
+      );
+    });
+
+    expect(seenInits).toHaveLength(3);
+    expect(seenInits[0]?.credentials).toBe("same-origin");
+    expect((seenInits[0]?.headers as Record<string, string>)["X-Client"]).toBe("web");
+    expect((seenInits[0]?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(seenEventIds).toEqual([1, 2, 3, 4]);
+    expect(activityCalls).toBeGreaterThanOrEqual(4);
+    expect(retryDelays).toEqual([1]);
+    expect(reconnectStates.some(([r]) => r === true)).toBe(true);
+    expect(reconnectStates[reconnectStates.length - 1]?.[0]).toBe(false);
+    expect(events.map((e) => e.type)).toEqual(["conversation_id", "delta", "delta", "done"]);
+  });
+
+  it("honors beforeReconnect decisions (gone / stop) and external AbortSignal without waiting on backoff", async () => {
+    let goneCount = 0;
+    const goneServer = fakeServer([() => sse([frame(1, { type: "delta", text: "partial" })])]);
+    await new Promise<void>((resolve) => {
+      AskStream.attach("c-gone", 0, {
+        baseUrl: "https://mem.example",
+        fetch: goneServer.fetch,
+        beforeReconnect: async () => "gone",
+        onEvent: () => {},
+        onRunGone: () => {
+          goneCount += 1;
+        },
+        onDone: () => resolve(),
+      });
+    });
+    expect(goneCount).toBe(1);
+    expect(goneServer.calls).toHaveLength(1);
+
+    // External AbortSignal aborts during backoff immediately
+    const ctrl = new AbortController();
+    const abortServer = fakeServer([() => new Response("down", { status: 503 })]);
+    const startedAt = Date.now();
+    await new Promise<void>((resolve) => {
+      AskStream.attach("c-abort", 0, {
+        baseUrl: "https://mem.example",
+        fetch: abortServer.fetch,
+        signal: ctrl.signal,
+        retryDelayMs: () => 60_000,
+        onReconnecting: (reconnecting) => {
+          if (reconnecting) setTimeout(() => ctrl.abort(), 15);
+        },
+        onEvent: () => {},
+        onDone: () => resolve(),
+      });
+    });
+    expect(Date.now() - startedAt).toBeLessThan(2000);
+  });
+
+  it("stops immediately on terminal SSE error event and invokes onHttpError for HTTP 409", async () => {
+    const errServer = fakeServer([
+      () => sse([frame(1, { type: "conversation_id", id: "c-err" }), frame(2, { type: "error", message: "boom" })]),
+    ]);
+    const errEvents: AskStreamEvent[] = [];
+    await new Promise<void>((resolve) => {
+      AskStream.ask(
+        { question: "hi" },
+        {
+          baseUrl: "https://mem.example",
+          fetch: errServer.fetch,
+          sleep: async () => {},
+          onEvent: (e) => errEvents.push(e),
+          onDone: () => resolve(),
+        },
+      );
+    });
+    expect(errServer.calls).toHaveLength(1);
+    expect(errEvents.map((e) => e.type)).toEqual(["conversation_id", "error"]);
+
+    const httpErrors: Array<[number, string]> = [];
+    const busyServer = fakeServer([() => new Response("", { status: 409 })]);
+    await new Promise<void>((resolve) => {
+      AskStream.ask(
+        { question: "hi" },
+        {
+          baseUrl: "https://mem.example",
+          fetch: busyServer.fetch,
+          onHttpError: (status, message) => httpErrors.push([status, message]),
+          onEvent: () => {},
+          onDone: () => resolve(),
+        },
+      );
+    });
+    expect(httpErrors).toHaveLength(1);
+    expect(httpErrors[0]![0]).toBe(409);
+  });
 });

@@ -13,9 +13,10 @@ describe("permission modes", () => {
   });
 
   it("is sent with every ask, restored with the conversation and shown in the summary bar when it asks", () => {
-    // The summary bar moved to its own component (split out of the 7300-line page)
+    // The summary bar and conversation loader moved to their own modules (split out of the ask page)
     const ask =
       fs.readFileSync(path.join(__dirname, "../src/app/ask/page.tsx"), "utf8") +
+      fs.readFileSync(path.join(__dirname, "../src/hooks/ask/useAskConversationLoader.ts"), "utf8") +
       fs.readFileSync(path.join(__dirname, "../src/components/ask/AskConfigSummaryBar.tsx"), "utf8") +
       fs.readFileSync(path.join(__dirname, "../src/components/ask/AskEnvironmentToolbelt.tsx"), "utf8");
     expect(ask).toContain("permission_mode: permissionMode,");

@@ -133,18 +133,14 @@ export function Hero() {
           }}
         >
           {!loading && token ? (
-            <Link href="/ask" style={{ textDecoration: "none" }}>
-              <button type="button" className="aurora-btn aurora-btn-lg">
-                {t.landing.cta_dashboard}
-                <Icon name="arrow_right" size={16} />
-              </button>
+            <Link href="/ask" className="aurora-btn aurora-btn-lg" style={{ textDecoration: "none" }}>
+              {t.landing.cta_dashboard}
+              <Icon name="arrow_right" size={16} />
             </Link>
           ) : (
-            <a href="#desktop" style={{ textDecoration: "none" }}>
-              <button type="button" className="aurora-btn aurora-btn-lg">
-                <Icon name="download" size={16} />
-                {t.landing.cta_install}
-              </button>
+            <a href="#desktop" className="aurora-btn aurora-btn-lg" style={{ textDecoration: "none" }}>
+              <Icon name="download" size={16} />
+              {t.landing.cta_install}
             </a>
           )}
           <a
@@ -246,7 +242,7 @@ export function Hero() {
           </div>
 
           {/* Live telemetry or brand row */}
-          {stats ? (
+          {stats && typeof stats.total_documents === "number" ? (
             <div
               className="hidden md:flex"
               style={{
@@ -259,17 +255,17 @@ export function Hero() {
               }}
             >
               <span style={{ whiteSpace: "nowrap" }}>
-                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{stats.total_documents.toLocaleString()}</strong>{" "}
+                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{(stats.total_documents ?? 0).toLocaleString()}</strong>{" "}
                 {t.landing.stats_files}
               </span>
               <span style={{ color: "var(--aurora-fg5)" }}>·</span>
               <span style={{ whiteSpace: "nowrap" }}>
-                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{stats.total_devices.toLocaleString()}</strong>{" "}
+                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{(stats.total_devices ?? 0).toLocaleString()}</strong>{" "}
                 {t.landing.stats_devices}
               </span>
               <span style={{ color: "var(--aurora-fg5)" }}>·</span>
               <span style={{ whiteSpace: "nowrap" }}>
-                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{stats.total_messages.toLocaleString()}</strong>{" "}
+                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{(stats.total_messages ?? 0).toLocaleString()}</strong>{" "}
                 {t.landing.stats_messages}
               </span>
             </div>

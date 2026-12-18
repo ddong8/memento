@@ -196,7 +196,7 @@ export type AskStreamEvent =
       device_name?: string;
       call?: Record<string, unknown>;
     }
-  | { type: "task_progress"; task_id?: string; tool_call_id?: string; device_id?: string; device_name?: string; status?: string }
+  | { type: "task_progress"; task_id?: string; tool_call_id?: string; device_id?: string; device_name?: string; action?: string; status?: string }
   | { type: "task_chunk"; task_id?: string | null; tool_call_id?: string; device_name?: string; stream: "stdout" | "stderr"; text: string }
   | { type: "tool_stream"; task_id?: string | null; tool_call_id?: string; device_name?: string; stream?: "stdout" | "stderr"; text: string }
   | { type: "task_alert"; task_id?: string; tool_call_id?: string; device_name?: string; alert: TaskAlert }
@@ -230,13 +230,14 @@ export interface AskRequest {
   conversation_id?: string;
   /** Client-generated per send; a retry with the same id attaches to the first attempt's run. */
   request_id?: string;
-  history?: { role: "user" | "assistant"; content: string }[];
+  history?: Array<{ role: "user" | "assistant"; content: string; [key: string]: unknown }>;
   device_id?: string;
   cwd?: string;
   agent_mode?: boolean;
-  execution_mode?: "ai" | "claude" | "codex" | "antigravity" | "workbuddy" | "shell";
+  execution_mode?: "ai" | "claude" | "codex" | "antigravity" | "workbuddy" | "shell" | (string & {});
   model?: string;
   effort?: string;
+  permission_mode?: string;
   project_id?: string;
   session_id?: string;
   fork?: boolean;

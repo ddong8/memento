@@ -109,15 +109,13 @@ export function LandingNav() {
           </button>
           <ThemeToggle />
           {!loading && (
-            <Link href={token ? "/ask" : "/auth/login"} style={{ textDecoration: "none" }}>
-              <button
-                type="button"
-                className="aurora-btn aurora-btn-sm"
-                style={{ height: 32, padding: "0 14px", fontSize: 13 }}
-              >
-                {token ? t.landing.cta_dashboard : t.landing.cta_login}
-                <Icon name="arrow_right" size={13} />
-              </button>
+            <Link
+              href={token ? "/ask" : "/auth/login"}
+              className="aurora-btn aurora-btn-sm"
+              style={{ height: 32, padding: "0 14px", fontSize: 13, textDecoration: "none" }}
+            >
+              {token ? t.landing.cta_dashboard : t.landing.cta_login}
+              <Icon name="arrow_right" size={13} />
             </Link>
           )}
         </div>

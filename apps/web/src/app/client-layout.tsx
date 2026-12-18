@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
@@ -24,11 +24,15 @@ const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ss
 const ServerSwitchModal = dynamic(() => import("@/components/server/ServerSwitchModal"), { ssr: false });
 const MobileConnectModal = dynamic(() => import("@/components/server/MobileConnectModal"), { ssr: false });
 
-/** Detect the best initial locale: user's saved choice → browser preference → zh-CN default. */
-function detectInitialLocale(): Locale {
-  if (typeof window === "undefined") return "zh-CN";
-  const saved = localStorage.getItem("dr_locale") as Locale | null;
-  if (saved && saved in locales) return saved;
+const SERVER_LOCALE: Locale = "zh-CN";
+
+/** Detect the best initial locale on the client: user's saved choice → browser preference → zh-CN default. */
+function detectClientLocale(): Locale {
+  if (typeof window === "undefined") return SERVER_LOCALE;
+  try {
+    const saved = localStorage.getItem("dr_locale") as Locale | null;
+    if (saved && saved in locales) return saved;
+  } catch {}
   // Browser preference. navigator.languages is ordered by priority.
   const prefs = (navigator.languages && navigator.languages.length
     ? navigator.languages
@@ -38,19 +42,70 @@ function detectInitialLocale(): Locale {
     if (lower.startsWith("zh")) return "zh-CN";
     if (lower.startsWith("en")) return "en-US";
   }
-  return "zh-CN";
+  return SERVER_LOCALE;
+}
+
+let cachedClientLocale: Locale | null = null;
+const localeListeners = new Set<() => void>();
+
+function notifyLocaleListeners() {
+  for (const cb of localeListeners) cb();
+}
+
+function handleLocaleStorageEvent(e: StorageEvent) {
+  if (e.key !== null && e.key !== "dr_locale") return;
+  const next = detectClientLocale();
+  if (next !== cachedClientLocale) {
+    cachedClientLocale = next;
+    notifyLocaleListeners();
+  }
+}
+
+function subscribeLocale(cb: () => void) {
+  const wasEmpty = localeListeners.size === 0;
+  localeListeners.add(cb);
+  if (wasEmpty && typeof window !== "undefined") {
+    window.addEventListener("storage", handleLocaleStorageEvent);
+  }
+  return () => {
+    localeListeners.delete(cb);
+    if (localeListeners.size === 0) {
+      cachedClientLocale = null;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("storage", handleLocaleStorageEvent);
+      }
+    }
+  };
+}
+
+function getClientLocaleSnapshot(): Locale {
+  if (cachedClientLocale === null) {
+    cachedClientLocale = detectClientLocale();
+  }
+  return cachedClientLocale;
+}
+
+function getServerLocaleSnapshot(): Locale {
+  return SERVER_LOCALE;
+}
+
+function publishLocale(next: Locale) {
+  cachedClientLocale = next;
+  try {
+    localStorage.setItem("dr_locale", next);
+  } catch {}
+  notifyLocaleListeners();
 }
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
-  // Lazy init: first saved choice, else browser pref, else zh-CN. Avoids
-  // setState-in-effect cascading render.
-  const [locale, setLocale] = useState<Locale>(detectInitialLocale);
+  // Hydrate with SSR's zh-CN first, then immediately switch to the client's saved/browser locale
+  // via useSyncExternalStore — eliminates React #418 hydration mismatch without setState-in-effect.
+  const locale = useSyncExternalStore(subscribeLocale, getClientLocaleSnapshot, getServerLocaleSnapshot);
   const t = locales[locale].translations;
   const pathname = usePathname();
 
   const handleSetLocale = useCallback((l: Locale) => {
-    setLocale(l);
-    localStorage.setItem("dr_locale", l);
+    publishLocale(l);
   }, []);
 
   const i18nValue = useMemo(

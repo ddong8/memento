@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 type Theme = "light" | "dark";
 export type Skin = "aurora" | "arc" | "baseline";
@@ -145,27 +145,108 @@ function readInitialGlass(): boolean {
   }
 }
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(readInitialTheme);
-  const [skin, setSkinState] = useState<Skin>(readInitialSkin);
-  const [glass, setGlassState] = useState<boolean>(readInitialGlass);
+interface ThemeSnapshot {
+  theme: Theme;
+  skin: Skin;
+  glass: boolean;
+}
 
-  // Not chosen in the app: follow the system's light/dark as it changes, like a native app does
-  useEffect(() => {
+const SERVER_THEME_SNAPSHOT: ThemeSnapshot = {
+  theme: "light",
+  skin: "aurora",
+  glass: true,
+};
+
+let clientThemeSnapshot: ThemeSnapshot | null = null;
+const themeListeners = new Set<() => void>();
+let cleanupThemeMedia: (() => void) | null = null;
+
+function notifyThemeListeners() {
+  for (const cb of themeListeners) cb();
+}
+
+function readClientThemeSnapshot(): ThemeSnapshot {
+  return {
+    theme: readInitialTheme(),
+    skin: readInitialSkin(),
+    glass: readInitialGlass(),
+  };
+}
+
+function getClientThemeSnapshot(): ThemeSnapshot {
+  if (!clientThemeSnapshot) {
+    clientThemeSnapshot = readClientThemeSnapshot();
+  }
+  return clientThemeSnapshot;
+}
+
+function getServerThemeSnapshot(): ThemeSnapshot {
+  return SERVER_THEME_SNAPSHOT;
+}
+
+function publishThemeSnapshot(next: ThemeSnapshot) {
+  clientThemeSnapshot = next;
+  notifyThemeListeners();
+}
+
+function subscribeTheme(cb: () => void) {
+  const wasEmpty = themeListeners.size === 0;
+  themeListeners.add(cb);
+  if (wasEmpty && typeof window !== "undefined") {
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!mq) return;
-    const onChange = (e: MediaQueryListEvent) => {
+    const onMediaChange = (e: MediaQueryListEvent) => {
       let saved: string | null = null;
       try { saved = localStorage.getItem("dr_theme"); } catch {}
       if (saved === "light" || saved === "dark") return;
-      setThemeState(e.matches ? "dark" : "light");
+      const cur = getClientThemeSnapshot();
+      const nextTheme: Theme = e.matches ? "dark" : "light";
+      if (cur.theme !== nextTheme) {
+        publishThemeSnapshot({ ...cur, theme: nextTheme });
+      }
     };
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== null && e.key !== "dr_theme" && e.key !== "dr_skin" && e.key !== "dr_glass") return;
+      const next = readClientThemeSnapshot();
+      const cur = getClientThemeSnapshot();
+      if (cur.theme !== next.theme || cur.skin !== next.skin || cur.glass !== next.glass) {
+        publishThemeSnapshot(next);
+      }
+    };
+    mq?.addEventListener("change", onMediaChange);
+    window.addEventListener("storage", onStorage);
+    cleanupThemeMedia = () => {
+      mq?.removeEventListener("change", onMediaChange);
+      window.removeEventListener("storage", onStorage);
+    };
+  }
+  return () => {
+    themeListeners.delete(cb);
+    if (themeListeners.size === 0) {
+      cleanupThemeMedia?.();
+      cleanupThemeMedia = null;
+      clientThemeSnapshot = null;
+    }
+  };
+}
 
-  // Sync <html data-*> attrs + favicon link on mount and whenever theme/skin/glass change.
+const noopSubscribe = () => () => {};
+const getHydratedTrue = () => true;
+const getHydratedFalse = () => false;
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  // Hydrate with SSR's light/aurora/glass=true first, then switch immediately to the client's
+  // resolved theme/skin/glass via useSyncExternalStore. PLATFORM_SCRIPT already sets <html data-*>
+  // synchronously before first paint, so there is zero FOUC and zero React #418 hydration mismatch.
+  const { theme, skin, glass } = useSyncExternalStore(
+    subscribeTheme,
+    getClientThemeSnapshot,
+    getServerThemeSnapshot,
+  );
+  const hydrated = useSyncExternalStore(noopSubscribe, getHydratedTrue, getHydratedFalse);
+
+  // Sync <html data-*> attrs + favicon link after hydration and whenever theme/skin/glass change.
   useEffect(() => {
+    if (!hydrated) return;
     applyAttrs(skin, theme, glass);
     const onActive = () => applyAttrs(skin, theme, glass);
     window.addEventListener("focus", onActive);
@@ -174,33 +255,36 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("focus", onActive);
       window.removeEventListener("memento_app_active", onActive);
     };
-  }, [skin, theme, glass]);
+  }, [hydrated, skin, theme, glass]);
 
   const setTheme = useCallback(
     (t: Theme) => {
       try { localStorage.setItem("dr_theme", t); } catch {}
-      setThemeState(t);
-      applyAttrs(skin, t, glass);
+      const cur = getClientThemeSnapshot();
+      publishThemeSnapshot({ ...cur, theme: t });
+      applyAttrs(cur.skin, t, cur.glass);
     },
-    [skin, glass],
+    [],
   );
 
   const setSkin = useCallback(
     (s: Skin) => {
-      setSkinState(s);
-      applyAttrs(s, theme, glass);
       try { localStorage.setItem("dr_skin", s); } catch {}
+      const cur = getClientThemeSnapshot();
+      publishThemeSnapshot({ ...cur, skin: s });
+      applyAttrs(s, cur.theme, cur.glass);
     },
-    [theme, glass],
+    [],
   );
 
   const setGlass = useCallback(
     (on: boolean) => {
-      setGlassState(on);
       try { localStorage.setItem("dr_glass", on ? "on" : "off"); } catch {}
-      applyAttrs(skin, theme, on);
+      const cur = getClientThemeSnapshot();
+      publishThemeSnapshot({ ...cur, glass: on });
+      applyAttrs(cur.skin, cur.theme, on);
     },
-    [skin, theme],
+    [],
   );
 
   const toggleTheme = useCallback(() => {

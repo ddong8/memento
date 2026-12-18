@@ -722,6 +722,29 @@ async function uploadAttachmentChunked(
   }
 }
 
+export interface SystemSettingItem {
+  key: string;
+  value: number | boolean;
+  default_value: number | boolean;
+  type: "number" | "boolean";
+  min?: number;
+  max?: number;
+  source: "default" | "override";
+  updated_at: string | null;
+}
+
+export interface SystemSettingsResponse {
+  items: SystemSettingItem[];
+  values: Record<string, number | boolean>;
+  updated?: string[];
+}
+
+export type SystemSettingsPatch = Record<string, number | boolean | null>;
+
+export type SystemSettingsResult =
+  | { supported: true; data: SystemSettingsResponse }
+  | { supported: false; status: number };
+
 export const api = {
   // === Health, learning, evals ===
   getHealthOverview: () => fresh<Json>("/api/health/overview"),
@@ -1602,6 +1625,46 @@ export const api = {
       return uploadAttachmentChunked(file, cfg, options);
     }
     return uploadAttachmentDirect(file, options);
+  },
+
+  getSystemSettings: async (): Promise<SystemSettingsResult> => {
+    const res = await authFetch(`${getApiBase()}/api/admin/system-settings`, {
+      cache: "no-store",
+    });
+    if (res.status === 404 || res.status === 405 || res.status === 501) {
+      return { supported: false, status: res.status };
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { detail?: string; error?: string } | null;
+      throw new Error(body?.detail || body?.error || `HTTP ${res.status}`);
+    }
+    const raw = (await res.json()) as Partial<SystemSettingsResponse>;
+    return {
+      supported: true,
+      data: {
+        items: Array.isArray(raw.items) ? raw.items : [],
+        values: raw.values && typeof raw.values === "object" ? raw.values : {},
+        ...(Array.isArray(raw.updated) ? { updated: raw.updated } : {}),
+      },
+    };
+  },
+
+  updateSystemSettings: async (patch: SystemSettingsPatch): Promise<SystemSettingsResponse> => {
+    const res = await authFetch(`${getApiBase()}/api/admin/system-settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values: patch }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { detail?: string; error?: string } | null;
+      throw new Error(body?.detail || body?.error || `HTTP ${res.status}`);
+    }
+    const raw = (await res.json()) as Partial<SystemSettingsResponse>;
+    return {
+      items: Array.isArray(raw.items) ? raw.items : [],
+      values: raw.values && typeof raw.values === "object" ? raw.values : {},
+      ...(Array.isArray(raw.updated) ? { updated: raw.updated } : {}),
+    };
   },
 };
 

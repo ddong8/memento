@@ -154,14 +154,14 @@ function VideoPlayerInner({
       const nextIdx = (modes.indexOf(prev) + 1) % modes.length;
       const nextMode = modes[nextIdx];
       const labels = {
-        contain: "适应屏幕（原比例）",
-        cover: "居中裁剪铺满",
-        fill: "拉伸填满全屏",
+        contain: vp.fitContainLabel,
+        cover: vp.fitCoverLabel,
+        fill: vp.fitFillLabel,
       };
       triggerFlashAction(labels[nextMode], "layers");
       return nextMode;
     });
-  }, [triggerFlashAction]);
+  }, [triggerFlashAction, vp.fitContainLabel, vp.fitCoverLabel, vp.fitFillLabel]);
 
   const markPreloadActive = useCallback(() => {
     setShouldPreload(true);
@@ -177,7 +177,7 @@ function VideoPlayerInner({
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (isScreenLocked) {
-      triggerFlashAction("屏幕已锁定", "lock");
+      triggerFlashAction(vp.screenLocked, "lock");
       return;
     }
     if (e.touches.length !== 1) return;
@@ -211,14 +211,14 @@ function VideoPlayerInner({
         // Rewind 5s
         v.currentTime = Math.max(0, v.currentTime - 5);
         setCurrentTime(v.currentTime);
-        setSeekFeedback({ text: "-5秒", direction: "left" });
-        triggerFlashAction("-5秒", "rewind");
+        setSeekFeedback({ text: vp.seekBack5, direction: "left" });
+        triggerFlashAction(vp.seekBack5, "rewind");
       } else if (touchX > rect.width * 0.62) {
         // Fast forward 5s
         v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 5);
         setCurrentTime(v.currentTime);
-        setSeekFeedback({ text: "+5秒", direction: "right" });
-        triggerFlashAction("+5秒", "fast_forward");
+        setSeekFeedback({ text: vp.seekForward5, direction: "right" });
+        triggerFlashAction(vp.seekForward5, "fast_forward");
       } else {
         // Center double tap: toggle fullscreen
         toggleFullscreen();
@@ -547,18 +547,18 @@ function VideoPlayerInner({
   const cycleFilterMode = useCallback(() => {
     setFilterMode((prev) => {
       if (prev === "normal") {
-        triggerFlashAction("代码对比度提亮", "sparkles");
+        triggerFlashAction(vp.filterVividFlash, "sparkles");
         return "vivid";
       }
       if (prev === "vivid") {
-        triggerFlashAction("夜间暖光护眼", "moon");
+        triggerFlashAction(vp.filterWarmFlash, "moon");
         return "warm";
       }
-      triggerFlashAction("标准原画色彩", "sliders");
+      triggerFlashAction(vp.filterNormalFlash, "sliders");
       return "normal";
     });
     triggerControlsActivity();
-  }, [triggerControlsActivity, triggerFlashAction]);
+  }, [triggerControlsActivity, triggerFlashAction, vp.filterNormalFlash, vp.filterVividFlash, vp.filterWarmFlash]);
 
   const handleVideoError = useCallback(() => {
     const v = videoRef.current;
@@ -635,12 +635,12 @@ function VideoPlayerInner({
     if (!v) return;
     if (v.paused) {
       v.play().catch(() => {});
-      triggerFlashAction("播放", "play");
+      triggerFlashAction(vp.play, "play");
     } else {
       v.pause();
-      triggerFlashAction("暂停", "pause");
+      triggerFlashAction(vp.pause, "pause");
     }
-  }, [markPreloadActive, triggerFlashAction]);
+  }, [markPreloadActive, triggerFlashAction, vp.pause, vp.play]);
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     const v = videoRef.current;
@@ -665,7 +665,7 @@ function VideoPlayerInner({
       setIsMuted(false);
     }
     triggerControlsActivity();
-    triggerFlashAction(`音量 ${Math.round(val * 100)}%`, val === 0 ? "volume_off" : "volume");
+    triggerFlashAction(fmt(vp.volumePercent, { pct: Math.round(val * 100) }), val === 0 ? "volume_off" : "volume");
   };
 
   const toggleMute = () => {
@@ -674,7 +674,7 @@ function VideoPlayerInner({
     v.muted = !v.muted;
     setIsMuted(v.muted);
     triggerControlsActivity();
-    triggerFlashAction(v.muted ? "静音" : `音量 ${Math.round(volume * 100)}%`, v.muted ? "volume_off" : "volume");
+    triggerFlashAction(v.muted ? vp.mute : fmt(vp.volumePercent, { pct: Math.round(volume * 100) }), v.muted ? "volume_off" : "volume");
   };
 
   const captureFrame = useCallback(async () => {
@@ -697,7 +697,7 @@ function VideoPlayerInner({
         if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
           try {
             await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-            showInAppToast("已复制截图", `已将 ${formatTime(v.currentTime)} 原画帧复制到剪贴板`);
+            showInAppToast(vp.capturedToastTitle, fmt(vp.capturedToastBody, { time: formatTime(v.currentTime) }));
           } catch {
             // fallback
           }
@@ -709,7 +709,7 @@ function VideoPlayerInner({
         a.click();
         URL.revokeObjectURL(a.href);
 
-        triggerFlashAction("已截取原画帧", "camera");
+        triggerFlashAction(vp.capturedFlash, "camera");
         if (captureTimerRef.current) clearTimeout(captureTimerRef.current);
         captureTimerRef.current = setTimeout(() => setIsCapturing(false), 300);
       }, "image/png");
@@ -717,7 +717,7 @@ function VideoPlayerInner({
       setIsCapturing(false);
       console.warn("captureFrame failed", e);
     }
-  }, [displayTitle, triggerFlashAction]);
+  }, [displayTitle, triggerFlashAction, vp.capturedFlash, vp.capturedToastBody, vp.capturedToastTitle]);
 
   const stepFrame = useCallback((deltaSec: number) => {
     const v = videoRef.current;
@@ -727,8 +727,11 @@ function VideoPlayerInner({
     v.currentTime = target;
     setCurrentTime(target);
     triggerControlsActivity();
-    triggerFlashAction(`${deltaSec > 0 ? "+1帧" : "-1帧"} (${formatTime(target)})`, deltaSec > 0 ? "skip_next" : "skip_prev");
-  }, [triggerControlsActivity, triggerFlashAction]);
+    triggerFlashAction(
+      fmt(vp.stepFrameFlash, { step: deltaSec > 0 ? vp.nextFrameShort : vp.prevFrameShort, time: formatTime(target) }),
+      deltaSec > 0 ? "skip_next" : "skip_prev",
+    );
+  }, [triggerControlsActivity, triggerFlashAction, vp.nextFrameShort, vp.prevFrameShort, vp.stepFrameFlash]);
 
   const toggleAbPoint = useCallback(() => {
     const v = videoRef.current;
@@ -736,23 +739,23 @@ function VideoPlayerInner({
     const cur = v.currentTime;
     setAbLoop((prev) => {
       if (prev.a === null) {
-        triggerFlashAction(`已设A点: ${formatTime(cur)}`, "repeat");
+        triggerFlashAction(fmt(vp.abSetAFlash, { time: formatTime(cur) }), "repeat");
         return { a: cur, b: null };
       }
       if (prev.b === null) {
         if (cur > prev.a) {
-          triggerFlashAction(`已开启 A-B 循环 (${formatTime(prev.a)} - ${formatTime(cur)})`, "repeat");
+          triggerFlashAction(fmt(vp.abLoopEnabledFlash, { a: formatTime(prev.a), b: formatTime(cur) }), "repeat");
           return { a: prev.a, b: cur };
         } else {
-          triggerFlashAction(`已重设A点: ${formatTime(cur)}`, "repeat");
+          triggerFlashAction(fmt(vp.abResetAFlash, { time: formatTime(cur) }), "repeat");
           return { a: cur, b: null };
         }
       }
-      triggerFlashAction("已清除 A-B 循环", "stop");
+      triggerFlashAction(vp.abClearedFlash, "stop");
       return { a: null, b: null };
     });
     triggerControlsActivity();
-  }, [triggerControlsActivity, triggerFlashAction]);
+  }, [triggerControlsActivity, triggerFlashAction, vp.abClearedFlash, vp.abLoopEnabledFlash, vp.abResetAFlash, vp.abSetAFlash]);
 
   const toggleAudioBoost = useCallback(() => {
     const v = videoRef.current;
@@ -778,13 +781,13 @@ function VideoPlayerInner({
         if (gainNodeRef.current) {
           gainNodeRef.current.gain.value = next ? 2.0 : 1.0;
         }
-        triggerFlashAction(next ? "音量增强 200% (人声提亮)" : "标准音量 100%", next ? "zap" : "volume");
+        triggerFlashAction(next ? vp.boostOnFlash : vp.boostOffFlash, next ? "zap" : "volume");
         return next;
       });
     } catch (e) {
       console.warn("AudioContext boost failed", e);
     }
-  }, [triggerFlashAction]);
+  }, [triggerFlashAction, vp.boostOffFlash, vp.boostOnFlash]);
 
   const handleProgressMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -898,23 +901,23 @@ function VideoPlayerInner({
 
   const toggleLandscapeRotation = useCallback(() => {
     const next = !isLandscapeRotated;
-    triggerFlashAction(next ? "已切换为横屏满屏" : "已切换为竖屏模式", "rotate");
+    triggerFlashAction(next ? vp.switchedLandscapeFlash : vp.switchedPortraitFlash, "rotate");
     toggleLandscape();
-  }, [isLandscapeRotated, toggleLandscape, triggerFlashAction]);
+  }, [isLandscapeRotated, toggleLandscape, triggerFlashAction, vp.switchedLandscapeFlash, vp.switchedPortraitFlash]);
 
   const enterNativeFullscreen = useCallback(() => {
     const v = videoRef.current;
     if (v && typeof (v as VendorVideo).webkitEnterFullscreen === "function") {
       try {
         (v as VendorVideo).webkitEnterFullscreen?.();
-        triggerFlashAction("原生全屏", "smartphone");
+        triggerFlashAction(vp.nativeFullscreenFlash, "smartphone");
         return true;
       } catch (e) {
         console.warn("webkitEnterFullscreen failed", e);
       }
     }
     return false;
-  }, [triggerFlashAction]);
+  }, [triggerFlashAction, vp.nativeFullscreenFlash]);
 
   const toggleFullscreen = async () => {
     triggerHapticFeedback();
@@ -929,7 +932,7 @@ function VideoPlayerInner({
       }
       setIsPseudoFullscreen(false);
       resetLandscape();
-      triggerFlashAction("退出全屏", "maximize");
+      triggerFlashAction(vp.exitFullscreen, "maximize");
       return;
     }
 
@@ -953,7 +956,7 @@ function VideoPlayerInner({
         }
         setIsFullscreen(false);
         resetLandscape();
-        triggerFlashAction("退出全屏", "maximize");
+        triggerFlashAction(vp.exitFullscreen, "maximize");
         return;
       } catch (err) {
         console.warn("exitFullscreen failed", err);
@@ -967,7 +970,7 @@ function VideoPlayerInner({
           (v as VendorVideo).webkitExitFullscreen?.();
           setIsFullscreen(false);
           resetLandscape();
-          triggerFlashAction("退出全屏", "maximize");
+          triggerFlashAction(vp.exitFullscreen, "maximize");
           return;
         }
       } catch {}
@@ -979,22 +982,22 @@ function VideoPlayerInner({
         if (el.requestFullscreen) {
           await el.requestFullscreen();
           setIsFullscreen(true);
-          triggerFlashAction("全屏", "maximize");
+          triggerFlashAction(vp.fullscreen, "maximize");
           return;
         } else if ((el as VendorElement).webkitRequestFullscreen) {
           await (el as VendorElement).webkitRequestFullscreen?.();
           setIsFullscreen(true);
-          triggerFlashAction("全屏", "maximize");
+          triggerFlashAction(vp.fullscreen, "maximize");
           return;
         } else if ((el as VendorElement).mozRequestFullScreen) {
           await (el as VendorElement).mozRequestFullScreen?.();
           setIsFullscreen(true);
-          triggerFlashAction("全屏", "maximize");
+          triggerFlashAction(vp.fullscreen, "maximize");
           return;
         } else if ((el as VendorElement).msRequestFullscreen) {
           await (el as VendorElement).msRequestFullscreen?.();
           setIsFullscreen(true);
-          triggerFlashAction("全屏", "maximize");
+          triggerFlashAction(vp.fullscreen, "maximize");
           return;
         }
       } catch (err) {
@@ -1007,7 +1010,7 @@ function VideoPlayerInner({
       try {
         (v as VendorVideo).webkitEnterFullscreen?.();
         setIsFullscreen(true);
-        triggerFlashAction("原生全屏", "smartphone");
+        triggerFlashAction(vp.nativeFullscreenFlash, "smartphone");
         return;
       } catch (e) {
         console.warn("webkitEnterFullscreen failed", e);
@@ -1020,7 +1023,7 @@ function VideoPlayerInner({
       wasPlayingBeforePortal.current = !v.paused;
     }
     setIsPseudoFullscreen(true);
-    triggerFlashAction("全屏播放", "maximize");
+    triggerFlashAction(vp.fullscreenPlay, "maximize");
   };
 
   // Stable handles for the latest toggleFullscreen/toggleMute: they read current state and are made anew each
@@ -1074,7 +1077,7 @@ function VideoPlayerInner({
     try {
       await navigator.clipboard.writeText(localPath || src);
       setCopied(true);
-      showInAppToast("已复制", localPath ? "本地路径已复制到剪贴板" : "视频链接已复制到剪贴板");
+      showInAppToast(vp.copied, localPath ? vp.copiedLocalPathDesc : vp.copiedVideoLinkDesc);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -1088,7 +1091,7 @@ function VideoPlayerInner({
       try {
         const err = await d.openPath(localPath);
         if (!err) {
-          showInAppToast("已在本地播放器打开", displayTitle);
+          showInAppToast(vp.openedLocalPlayerToast, displayTitle);
           return;
         }
       } catch (e) {
@@ -1106,7 +1109,7 @@ function VideoPlayerInner({
     const d = desktop();
     if (localPath && d && typeof d.showItemInFolder === "function") {
       d.showItemInFolder(localPath);
-      showInAppToast("已在访达中显示", displayTitle);
+      showInAppToast(vp.revealedInFinderToast, displayTitle);
     }
   };
 
@@ -1152,7 +1155,7 @@ function VideoPlayerInner({
           v.currentTime = Math.max(0, v.currentTime - 5);
           setCurrentTime(v.currentTime);
           triggerControlsActivity();
-          triggerFlashAction("-5秒", "rewind");
+          triggerFlashAction(vp.seekBack5, "rewind");
           break;
         case "arrowright":
         case "l":
@@ -1160,7 +1163,7 @@ function VideoPlayerInner({
           v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 5);
           setCurrentTime(v.currentTime);
           triggerControlsActivity();
-          triggerFlashAction("+5秒", "fast_forward");
+          triggerFlashAction(vp.seekForward5, "fast_forward");
           break;
         case "arrowup": {
           e.preventDefault();
@@ -1169,7 +1172,7 @@ function VideoPlayerInner({
           setVolume(newVol);
           setIsMuted(false);
           triggerControlsActivity();
-          triggerFlashAction(`音量 ${Math.round(newVol * 100)}%`, "volume");
+          triggerFlashAction(fmt(vp.volumePercent, { pct: Math.round(newVol * 100) }), "volume");
           break;
         }
         case "arrowdown": {
@@ -1179,7 +1182,7 @@ function VideoPlayerInner({
           setVolume(newVol);
           if (newVol === 0) setIsMuted(true);
           triggerControlsActivity();
-          triggerFlashAction(`音量 ${Math.round(newVol * 100)}%`, newVol === 0 ? "volume_off" : "volume");
+          triggerFlashAction(fmt(vp.volumePercent, { pct: Math.round(newVol * 100) }), newVol === 0 ? "volume_off" : "volume");
           break;
         }
         case "m":
@@ -1206,7 +1209,7 @@ function VideoPlayerInner({
                   v.textTracks[i].mode = next ? "showing" : "hidden";
                 }
               }
-              triggerFlashAction(next ? "开启字幕" : "关闭字幕", "message");
+              triggerFlashAction(next ? vp.subtitlesEnabledFlash : vp.disableSubtitles, "message");
               return next;
             });
             triggerControlsActivity();
@@ -1221,7 +1224,7 @@ function VideoPlayerInner({
           if (v) {
             const cur = v.currentTime;
             setAbLoop((prev) => {
-              triggerFlashAction(`已设A点: ${formatTime(cur)}`, "repeat");
+              triggerFlashAction(fmt(vp.abSetAFlash, { time: formatTime(cur) }), "repeat");
               return { a: cur, b: prev.b && prev.b > cur ? prev.b : null };
             });
             triggerControlsActivity();
@@ -1233,10 +1236,10 @@ function VideoPlayerInner({
             const cur = v.currentTime;
             setAbLoop((prev) => {
               if (prev.a !== null && cur > prev.a) {
-                triggerFlashAction(`已开启 A-B 循环 (${formatTime(prev.a)} - ${formatTime(cur)})`, "repeat");
+                triggerFlashAction(fmt(vp.abLoopEnabledFlash, { a: formatTime(prev.a), b: formatTime(cur) }), "repeat");
                 return { a: prev.a, b: cur };
               }
-              triggerFlashAction(`已设A点: ${formatTime(cur)}`, "repeat");
+              triggerFlashAction(fmt(vp.abSetAFlash, { time: formatTime(cur) }), "repeat");
               return { a: cur, b: null };
             });
             triggerControlsActivity();
@@ -1245,7 +1248,7 @@ function VideoPlayerInner({
         case "\\":
           e.preventDefault();
           setAbLoop({ a: null, b: null });
-          triggerFlashAction("已清除 A-B 循环", "stop");
+          triggerFlashAction(vp.abClearedFlash, "stop");
           triggerControlsActivity();
           break;
         case ",":
@@ -1288,6 +1291,7 @@ function VideoPlayerInner({
     effectiveFullscreen,
     isPseudoFullscreen,
     setSubtitlesVisible,
+    vp,
   ]);
 
 
@@ -1679,7 +1683,7 @@ function VideoPlayerInner({
               kind="subtitles"
               src={vttBlobUrl}
               srcLang="zh"
-              label="中文字幕"
+              label={vp.subtitlesTrackLabel}
               default={subtitlesVisible}
             />
           )}
@@ -1693,7 +1697,7 @@ function VideoPlayerInner({
         {/* Breakpoint Resume Notice Banner */}
         {resumeNotice && (
           <div className="absolute top-14 left-4 z-30 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/85 border border-white/20 text-white text-xs backdrop-blur-md shadow-2xl animate-in fade-in slide-in-from-top-2 duration-300">
-            <span className="text-[var(--aurora-accent)] font-medium">已自动恢复上次播放：{formatTime(resumeNotice.pos)}</span>
+            <span className="text-[var(--aurora-accent)] font-medium">{fmt(vp.resumeNoticeText, { time: formatTime(resumeNotice.pos) })}</span>
             <button
               type="button"
               onClick={() => {
@@ -1702,17 +1706,17 @@ function VideoPlayerInner({
                   setCurrentTime(0);
                 }
                 setResumeNotice(null);
-                showInAppToast("已从头播放", displayTitle);
+                showInAppToast(vp.restartedToast, displayTitle);
               }}
               className="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white text-[11px] font-medium transition-colors"
             >
-              从头播放
+              {vp.restartFromBeginning}
             </button>
             <button
               type="button"
               onClick={() => setResumeNotice(null)}
               className="p-1 text-white/60 hover:text-white transition-colors"
-              aria-label="关闭恢复提示"
+              aria-label={vp.dismissResumeAria}
             >
               <Icon name="close" size={14} />
             </button>
@@ -1734,10 +1738,10 @@ function VideoPlayerInner({
           <div className="absolute top-1/2 -translate-y-1/2 pointer-events-none z-30 inset-x-0 flex items-center justify-center">
             <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-black/85 border border-white/20 text-white text-xs font-semibold backdrop-blur-md shadow-2xl">
               <Icon name={gestureOverlay.type === "brightness" ? "sun" : "volume"} size={16} />
-              <span className="text-white/80">{gestureOverlay.type === "brightness" ? "亮度" : "音量"}</span>
+              <span className="text-white/80">{gestureOverlay.type === "brightness" ? vp.brightness : vp.volume}</span>
               <div className="w-24 h-1.5 rounded-full bg-white/20 overflow-hidden">
                 <div
-                  className="h-full bg-[var(--aurora-accent)] rounded-full transition-all duration-75"
+                  className="h-full bg-[var(--aurora-accent)] rounded-full transition-[width] duration-75"
                   style={{ width: `${Math.max(0, Math.min(100, gestureOverlay.value))}%` }}
                 />
               </div>
@@ -1750,7 +1754,7 @@ function VideoPlayerInner({
         {isRecovering && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 pointer-events-none z-25 backdrop-blur-xs">
             <div className="w-9 h-9 border-3 border-[var(--aurora-accent)]/30 border-t-[var(--aurora-accent)] rounded-full animate-spin mb-2" />
-            <div className="text-white text-xs font-medium">网络抖动，正在自愈恢复播放（{retryCount}/3）...</div>
+            <div className="text-white text-xs font-medium">{fmt(vp.recoveringStream, { count: retryCount })}</div>
           </div>
         )}
 
@@ -1761,7 +1765,7 @@ function VideoPlayerInner({
               <span className="text-amber-400 font-bold">
                 {longPressSpeed === 0.5 ? "0.5x" : "2.0x"}
               </span>
-              <span>{longPressSpeed === 0.5 ? "长按慢放细品中" : "长按倍速播放中"}</span>
+              <span>{longPressSpeed === 0.5 ? vp.longPressSlow : vp.longPressFast}</span>
             </div>
           </div>
         )}

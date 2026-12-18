@@ -53,101 +53,113 @@ type StudioTab = "storyboard" | "cast_audio" | "screening" | "publish" | "comput
 
 const VALID_TABS: StudioTab[] = ["storyboard", "cast_audio", "screening", "publish", "compute"];
 
-const MOTION_OPTIONS = [
-  { id: "zoom_in", label: "缓慢推近" },
-  { id: "zoom_in_handheld", label: "手持呼吸推近" },
-  { id: "shock_zoom", label: "冲击震屏推近" },
-  { id: "zoom_out", label: "缓慢拉远" },
-  { id: "pan_left", label: "向左平移" },
-  { id: "pan_right", label: "向右平移" },
-  { id: "static", label: "静止定格" },
+import type { Translations } from "@/lib/i18n/zh-CN";
+
+type StudioStrings = Translations["studio"];
+
+const MOTION_OPTION_KEYS: Array<{ id: string; key: keyof StudioStrings }> = [
+  { id: "zoom_in", key: "motion_zoom_in" },
+  { id: "zoom_in_handheld", key: "motion_zoom_in_handheld" },
+  { id: "shock_zoom", key: "motion_shock_zoom" },
+  { id: "zoom_out", key: "motion_zoom_out" },
+  { id: "pan_left", key: "motion_pan_left" },
+  { id: "pan_right", key: "motion_pan_right" },
+  { id: "static", key: "motion_static" },
 ];
 
-const VOICE_SPACE_OPTIONS = [
-  { id: "indoor_room", label: "室内自然声场" },
-  { id: "close_whisper", label: "贴耳呼吸气声" },
-  { id: "behind_door_ghost", label: "隔门雨夜鬼魅混响" },
-  { id: "cemetery_outdoor", label: "户外空旷反射" },
-  { id: "dry", label: "纯干声" },
+const VOICE_SPACE_OPTION_KEYS: Array<{ id: string; key: keyof StudioStrings }> = [
+  { id: "indoor_room", key: "voiceSpace_indoor_room" },
+  { id: "close_whisper", key: "voiceSpace_close_whisper" },
+  { id: "behind_door_ghost", key: "voiceSpace_behind_door_ghost" },
+  { id: "cemetery_outdoor", key: "voiceSpace_cemetery_outdoor" },
+  { id: "dry", key: "voiceSpace_dry" },
 ];
 
-const FX_OPTIONS = [
-  { id: "", label: "无微特效" },
-  { id: "rain_mist", label: "冷青夜雨雾" },
-  { id: "flicker", label: "灯管频闪" },
-  { id: "chromatic_shock", label: "高潮 RGB 色差冲击" },
-  { id: "riser_shake", label: "悬念渐强微颤" },
-  { id: "shake", label: "冲击闪白微颤" },
+const FX_OPTION_KEYS: Array<{ id: string; key: keyof StudioStrings }> = [
+  { id: "", key: "fx_none" },
+  { id: "rain_mist", key: "fx_rain_mist" },
+  { id: "flicker", key: "fx_flicker" },
+  { id: "chromatic_shock", key: "fx_chromatic_shock" },
+  { id: "riser_shake", key: "fx_riser_shake" },
+  { id: "shake", key: "fx_shake" },
 ];
 
-const SFX_OPTIONS = [
-  { id: "", label: "无点状音效" },
-  { id: "page_turn", label: "翻纸冷风" },
-  { id: "flashlight_click", label: "手电咔哒" },
-  { id: "midnight_bell", label: "午夜钟声" },
-  { id: "bulb_buzz", label: "电流滋啦" },
-  { id: "knock_3", label: "三声慢叩门" },
-  { id: "heartbeat", label: "急促心跳" },
-  { id: "horror_boom", label: "次低频重击" },
-  { id: "lock_slide,riser_cut", label: "插销滑动 + 急升骤停" },
+const SFX_OPTION_KEYS: Array<{ id: string; key: keyof StudioStrings }> = [
+  { id: "", key: "sfx_none" },
+  { id: "page_turn", key: "sfx_page_turn" },
+  { id: "flashlight_click", key: "sfx_flashlight_click" },
+  { id: "midnight_bell", key: "sfx_midnight_bell" },
+  { id: "bulb_buzz", key: "sfx_bulb_buzz" },
+  { id: "knock_3", key: "sfx_knock_3" },
+  { id: "heartbeat", key: "sfx_heartbeat" },
+  { id: "horror_boom", key: "sfx_horror_boom" },
+  { id: "lock_slide,riser_cut", key: "sfx_lock_slide" },
 ];
 
-const TRANSITION_OPTIONS = [
-  { id: "", label: "跟随剧集默认" },
-  { id: "cut", label: "干净硬切" },
-  { id: "flash", label: "惊悚闪白" },
-  { id: "fade", label: "黑场淡化" },
+const TRANSITION_OPTION_KEYS: Array<{ id: string; key: keyof StudioStrings }> = [
+  { id: "", key: "transition_default" },
+  { id: "cut", key: "transition_cut" },
+  { id: "flash", key: "transition_flash" },
+  { id: "fade", key: "transition_fade" },
 ];
 
-const SHOT_SCALE_OPTIONS = [
-  { id: "", label: "自动景别" },
-  { id: "wide", label: "远景定场" },
-  { id: "medium", label: "中景叙事" },
-  { id: "ots", label: "过肩正反打" },
-  { id: "closeup", label: "近景情绪" },
-  { id: "extreme_closeup", label: "特写钩子" },
+const SHOT_SCALE_OPTION_KEYS: Array<{ id: string; key: keyof StudioStrings }> = [
+  { id: "", key: "shotScale_auto" },
+  { id: "wide", key: "shotScale_wide" },
+  { id: "medium", key: "shotScale_medium" },
+  { id: "ots", key: "shotScale_ots" },
+  { id: "closeup", key: "shotScale_closeup" },
+  { id: "extreme_closeup", key: "shotScale_extreme_closeup" },
 ];
 
-const CAMERA_ANGLE_OPTIONS = [
-  { id: "", label: "默认机位" },
-  { id: "eye_level", label: "平拍视角" },
-  { id: "low_angle", label: "仰拍压迫" },
-  { id: "high_angle", label: "俯拍窥视" },
-  { id: "dutch", label: "荷兰斜角" },
+const CAMERA_ANGLE_OPTION_KEYS: Array<{ id: string; key: keyof StudioStrings }> = [
+  { id: "", key: "cameraAngle_default" },
+  { id: "eye_level", key: "cameraAngle_eye_level" },
+  { id: "low_angle", key: "cameraAngle_low_angle" },
+  { id: "high_angle", key: "cameraAngle_high_angle" },
+  { id: "dutch", key: "cameraAngle_dutch" },
 ];
 
-const FALLBACK_PRESETS: Record<string, StudioPreset> = {
+const FALLBACK_PRESET_STYLES: Record<string, { labelKey: keyof StudioStrings; style: string; subtitle_preset: string }> = {
   chinese_viral_skit: {
-    label: "中国化爆梗短视频（1-2分钟高完播推荐）",
+    labelKey: "preset_chinese_viral_skit",
     style:
       "grounded contemporary mainland Chinese slice-of-life comedy and twist short video shot on Sony FX6 and ARRI Alexa Mini with 35mm and 50mm documentary-cinema primes, authentic everyday native mainland Han Chinese faces with natural ordinary non-influencer appearance, soft natural East Asian brow ridge and moderate nose bridge, natural monolid or inner-double eyelids, warm natural Chinese yellow-undertone skin with subtle pores and realistic age details, everyday mainland Chinese hairstyles and grounded domestic clothing, authentic lived-in mainland Chinese everyday environments with real local Chinese details and signage, zero Eurasian or mixed-race deep-set eyes, zero Korean plastic-surgery V-chin idol look, zero Westernized marble mansion or sterile European interior, realistic human skin micro-texture, subtle pores, zero airbrushing or beauty-filter smoothing, story-driven natural lighting with organic shadow falloff, candid lively relatable micro-expressions and comedic timing, subtle organic 35mm film grain, true live-action handheld photography",
     subtitle_preset: "cinema_sub",
   },
   live_action_drama: {
-    label: "真人写实微故事（国产 S+ 实拍级）",
+    labelKey: "preset_live_action_drama",
     style:
       "high-budget contemporary mainland Chinese S+ streaming television drama shot on ARRI Alexa Mini and Sony FX6 with 35mm, 50mm, and 85mm cinema prime lenses, authentic everyday native mainland Han Chinese faces with natural ordinary non-influencer appearance, soft natural East Asian brow ridge and moderate nose bridge, natural monolid or inner-double eyelids, warm natural Chinese yellow-undertone skin with subtle pores and realistic age details, everyday mainland Chinese hairstyles and grounded domestic clothing, authentic lived-in mainland Chinese everyday environments with real local Chinese details and signage, zero Eurasian or mixed-race deep-set eyes, zero Korean plastic-surgery V-chin idol look, zero Westernized marble mansion or sterile European interior, realistic human skin micro-texture, subtle pores, fine natural expression lines, zero airbrushing or beauty-filter smoothing, story-driven natural lighting with organic shadow falloff, restrained candid micro-expressions, subtle organic 35mm film grain, true live-action cinematography",
     subtitle_preset: "cinema_sub",
   },
   urban_romance: {
-    label: "都市生活情感（中国实拍质感）",
+    labelKey: "preset_urban_romance",
     style:
       "contemporary mainland Chinese urban life television cinematography (Tencent/iQIYI S+ live-action look), shot on Sony FX6 cinema camera with 35mm and 50mm cinema primes, authentic everyday native mainland Han Chinese faces with natural ordinary non-influencer appearance, soft natural East Asian brow ridge and moderate nose bridge, natural monolid or inner-double eyelids, warm natural Chinese yellow-undertone skin with subtle pores, authentic lived-in mainland Chinese apartments, tea shops, and offices, zero Eurasian or mixed-race deep-set eyes, zero Korean plastic-surgery V-chin idol look, story-driven natural daylight or warm practical interior lighting, restrained candid human micro-expressions, subtle 35mm film grain, true live-action footage",
     subtitle_preset: "manga_gold",
   },
   costume_drama: {
-    label: "古装国风实拍（东方写实美学）",
+    labelKey: "preset_costume_drama",
     style:
       "high-budget Chinese historical costume television drama shot on ARRI Alexa LF cinema camera with anamorphic prime lenses, authentic live-action native Han Chinese actors with natural East Asian bone structure, soft brow ridge, realistic human skin micro-texture and subtle pores, zero mixed-race features or airbrushed CGI look, tactile real silk, linen, and hand-stitched embroidery textures, authentic weathered Chinese grey-brick courtyard and wooden architectural details, story-driven natural daylight, mist, or warm candlelight with organic shadow falloff, restrained human micro-expressions, subtle 35mm film grain, true live-action cinematography",
     subtitle_preset: "manga_gold",
   },
   suspense_anime: {
-    label: "悬疑暗黑国漫（爆款漫剧）",
+    labelKey: "preset_suspense_anime",
     style:
       "dark Chinese supernatural anime comic style, moody volumetric lighting, crisp ink linework, cinematic suspense framing, rich shadows, masterpiece",
     subtitle_preset: "manga_gold",
   },
 };
+
+function buildFallbackPresets(st: StudioStrings): Record<string, StudioPreset> {
+  const out: Record<string, StudioPreset> = {};
+  for (const [id, spec] of Object.entries(FALLBACK_PRESET_STYLES)) {
+    out[id] = { label: st[spec.labelKey], style: spec.style, subtitle_preset: spec.subtitle_preset };
+  }
+  return out;
+}
 
 const fieldStyle = {
   width: "100%",
@@ -208,11 +220,11 @@ function StudioInner() {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Project / Episode create inline state
-  const [presets, setPresets] = useState<Record<string, StudioPreset>>(FALLBACK_PRESETS);
+  const [presets, setPresets] = useState<Record<string, StudioPreset>>(() => buildFallbackPresets(st));
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjPreset, setNewProjPreset] = useState("chinese_viral_skit");
   const [newProjName, setNewProjName] = useState("");
-  const [newProjStyle, setNewProjStyle] = useState(FALLBACK_PRESETS.chinese_viral_skit.style);
+  const [newProjStyle, setNewProjStyle] = useState(FALLBACK_PRESET_STYLES.chinese_viral_skit.style);
   const [storyDraft, setStoryDraft] = useState("");
   const [breakdownCount, setBreakdownCount] = useState(14);
   const [batchState, setBatchState] = useState<StudioBatchState | null>(null);
@@ -246,9 +258,9 @@ function StudioInner() {
       setPublishedVideoUrl("");
       setRenderVersionOverride("");
     } catch (e) {
-      notify(false, `加载剧集失败：${(e as Error).message}`);
+      notify(false, fmt(st.loadEpisodeFailed, { msg: (e as Error).message }));
     }
-  }, [notify]);
+  }, [notify, st.loadEpisodeFailed]);
 
   const loadProject = useCallback(async (pid: string, preferEpisodeId?: string) => {
     if (!pid) return;
@@ -266,9 +278,9 @@ function StudioInner() {
         setDetail(null);
       }
     } catch (e) {
-      notify(false, `加载项目失败：${(e as Error).message}`);
+      notify(false, fmt(st.loadProjectFailed, { msg: (e as Error).message }));
     }
-  }, [loadEpisode, notify]);
+  }, [loadEpisode, notify, st.loadProjectFailed]);
 
   const bootstrap = useCallback(async () => {
     setLoading(true);
@@ -294,7 +306,7 @@ function StudioInner() {
         studioApi.listProjects(),
         studioApi.listVoices().catch(() => ({ voices: [] })),
         studioApi.listBgm().catch(() => ({ items: [] })),
-        studioApi.listPresets().catch(() => ({ presets: FALLBACK_PRESETS })),
+        studioApi.listPresets().catch(() => ({ presets: buildFallbackPresets(st) })),
       ]);
       // 非阻塞同步真实 Colab 计算单元余额与云端在线实例
       void studioApi
@@ -312,7 +324,7 @@ function StudioInner() {
         setPresets(presetRes.presets);
         if (presetRes.presets.chinese_viral_skit?.style) {
           setNewProjStyle((prev) =>
-            prev === FALLBACK_PRESETS.chinese_viral_skit.style
+            prev === FALLBACK_PRESET_STYLES.chinese_viral_skit.style
               ? presetRes.presets.chinese_viral_skit.style
               : prev
           );
@@ -332,7 +344,7 @@ function StudioInner() {
     } finally {
       setLoading(false);
     }
-  }, [initialEpisodeParam, initialProjectParam, loadProject, notify]);
+  }, [initialEpisodeParam, initialProjectParam, loadProject, notify, st]);
 
   useEffect(() => {
     void bootstrap();
@@ -383,10 +395,10 @@ function StudioInner() {
       setRenderTask(res.task);
       if (res.task.status === "succeeded" || res.task.status === "done") {
         setRenderVersionOverride(res.task.id || String(Date.now()));
-        notify(true, "成片母带已渲染完成，可直接预览或发送到对话播放");
+        notify(true, st.renderSucceeded);
         if (selectedEpisodeId) void loadEpisode(selectedEpisodeId);
       } else if (res.task.status === "failed") {
-        notify(false, `渲染失败：${res.task.error || "请查看任务日志"}`);
+        notify(false, fmt(st.renderFailed, { err: res.task.error || st.renderErrorFallback }));
       }
     },
     {
@@ -408,15 +420,18 @@ function StudioInner() {
         await loadEpisode(selectedEpisodeId);
         const modeLabel =
           res.batch.mode === "upscale"
-            ? "全集 SeedVR2 1080P 超分"
+            ? st.batchDoneModeUpscale
             : res.batch.mode === "animate"
-            ? "全集 MiniMax-H3 原生音画转动态"
-            : "全集批量生图";
+            ? st.batchDoneModeAnimate
+            : st.batchDoneModeImages;
         notify(
           res.batch.failed === 0,
-          `${modeLabel}已完成：成功 ${res.batch.succeeded}/${res.batch.total}${
-            res.batch.failed > 0 ? `，失败 ${res.batch.failed}` : ""
-          }`,
+          fmt(st.batchCompletedToast, {
+            mode: modeLabel,
+            succeeded: res.batch.succeeded,
+            total: res.batch.total,
+            failed: res.batch.failed > 0 ? fmt(st.batchFailedSuffix, { count: res.batch.failed }) : "",
+          }),
         );
       }
     },
@@ -444,7 +459,7 @@ function StudioInner() {
       setProjects(listRes.projects || []);
       setSelectedProjectId(res.project.id);
       await loadProject(res.project.id, res.default_episode?.id || res.episode?.id);
-      notify(true, `已创建项目「${res.project.name}」`);
+      notify(true, fmt(st.projectCreatedToast, { name: res.project.name }));
     } catch (e) {
       notify(false, (e as Error).message);
     } finally {
@@ -458,7 +473,7 @@ function StudioInner() {
     try {
       await studioApi.breakdownEpisode(selectedEpisodeId, storyDraft.trim(), breakdownCount);
       await loadEpisode(selectedEpisodeId);
-      notify(true, "已完成 AI 剧本拆镜与角色提取");
+      notify(true, st.breakdownDoneToast);
     } catch (e) {
       notify(false, (e as Error).message);
     } finally {
@@ -475,7 +490,7 @@ function StudioInner() {
           : prev
       );
     } catch (e) {
-      notify(false, `保存分镜失败：${(e as Error).message}`);
+      notify(false, fmt(st.saveShotFailed, { msg: (e as Error).message }));
     }
   };
 
@@ -490,31 +505,31 @@ function StudioInner() {
         setDetail((prev) =>
           prev ? { ...prev, shots: prev.shots.map((s) => (s.id === sid ? res.shot : s)) } : prev
         );
-        notify(true, "新分镜候选图已生成");
+        notify(true, st.shotImageGenerated);
       } else if (kind === "tts") {
         const res = await studioApi.ttsPreviewShot(sid);
         setDetail((prev) =>
           prev ? { ...prev, shots: prev.shots.map((s) => (s.id === sid ? res.shot : s)) } : prev
         );
-        notify(true, `配音试听已生成 (${res.engine || "TTS"})`);
+        notify(true, fmt(st.ttsGenerated, { engine: res.engine || "TTS" }));
       } else if (kind === "linkprev") {
         const res = await studioApi.usePrevLastFrame(sid);
         setDetail((prev) =>
           prev ? { ...prev, shots: prev.shots.map((s) => (s.id === sid ? res.shot : s)) } : prev
         );
-        notify(true, "已提取上一镜尾帧作为本镜首帧，确保动作与光影连贯");
+        notify(true, st.prevFrameLinked);
       } else if (kind === "lipsync") {
         const res = await studioApi.lipsyncShot(sid);
         setDetail((prev) =>
           prev ? { ...prev, shots: prev.shots.map((s) => (s.id === sid ? res.shot : s)) } : prev
         );
-        notify(true, `单镜对口型已完成 (${res.source || "InfiniteTalk"})`);
+        notify(true, fmt(st.lipsyncDone, { source: res.source || "InfiniteTalk" }));
       } else {
         const res = await studioApi.animateShot(sid);
         setDetail((prev) =>
           prev ? { ...prev, shots: prev.shots.map((s) => (s.id === sid ? res.shot : s)) } : prev
         );
-        notify(true, `单镜 I2V 动态视频已生成 (${res.source || "I2V"})`);
+        notify(true, fmt(st.shotAnimated, { source: res.source || "I2V" }));
       }
     } catch (e) {
       notify(false, (e as Error).message);
@@ -530,9 +545,9 @@ function StudioInner() {
       const res = await studioApi.batchGenerate(selectedEpisodeId, { force: false, max_workers: 3 });
       setBatchState(res.batch);
       if (res.batch.total === 0) {
-        notify(true, "所有分镜已有画面，无需重复生成");
+        notify(true, st.allShotsHaveImages);
       } else {
-        notify(true, `已启动后台并发批量生图（共 ${res.batch.total} 镜）`);
+        notify(true, fmt(st.batchImagesStarted, { total: res.batch.total }));
       }
     } catch (e) {
       notify(false, (e as Error).message);
@@ -552,11 +567,14 @@ function StudioInner() {
       });
       setBatchState(res.batch);
       if (res.batch.total === 0) {
-        notify(true, "全集分镜均已是动态视频片段");
+        notify(true, st.allShotsAnimated);
       } else {
         notify(
           true,
-          `已启动后台批量转动态 I2V（共 ${res.batch.total} 镜${chainFrames ? "，已开启首尾帧衔接" : ""}）`
+          fmt(st.batchAnimateStarted, {
+            total: res.batch.total,
+            chained: chainFrames ? st.batchAnimateChainedSuffix : "",
+          })
         );
       }
     } catch (e) {
@@ -575,9 +593,7 @@ function StudioInner() {
       await loadEpisode(selectedEpisodeId);
       notify(
         true,
-        nextConfirmed
-          ? "已确认本集剧情无误，现可执行全集 1080P 超分"
-          : "已取消剧情确认锁定，可继续修改分镜并按原分辨率快速预览"
+        nextConfirmed ? st.storyConfirmedToast : st.storyUnconfirmedToast
       );
     } catch (e) {
       notify(false, (e as Error).message);
@@ -593,9 +609,9 @@ function StudioInner() {
       const res = await studioApi.batchUpscale(selectedEpisodeId, { force: false });
       setBatchState(res.batch);
       if (res.batch.total === 0) {
-        notify(true, "所有动态片段均已完成 1080P 超分，无需重复执行");
+        notify(true, st.allShotsUpscaled);
       } else {
-        notify(true, `已启动后台批量 1080P 超分（共 ${res.batch.total} 镜）`);
+        notify(true, fmt(st.batchUpscaleStarted, { total: res.batch.total }));
       }
     } catch (e) {
       notify(false, (e as Error).message);
@@ -610,7 +626,7 @@ function StudioInner() {
     try {
       const res = await studioApi.syncAudioDurations(selectedEpisodeId);
       await loadEpisode(selectedEpisodeId);
-      notify(true, `已按真实情感配音时长对齐 ${res.adjusted?.length ?? 0} 个分镜`);
+      notify(true, fmt(st.audioSyncedToast, { count: res.adjusted?.length ?? 0 }));
     } catch (e) {
       notify(false, (e as Error).message);
     } finally {
@@ -625,9 +641,9 @@ function StudioInner() {
       const res = await studioApi.renderEpisode(selectedEpisodeId);
       setRenderTask(res.task);
       setActiveTab("screening");
-      notify(true, "已提交全集母带合成任务，完成后可一键发往对话播放");
+      notify(true, st.renderSubmittedToast);
     } catch (e) {
-      notify(false, `提交渲染失败：${(e as Error).message}`);
+      notify(false, fmt(st.renderSubmitFailed, { msg: (e as Error).message }));
     } finally {
       setBusyAction("");
     }
@@ -646,9 +662,9 @@ function StudioInner() {
       setBgmList(bgmRes.items || []);
       await studioApi.updateEpisode(selectedEpisodeId, { bgm_path: res.item.path });
       await loadEpisode(selectedEpisodeId);
-      notify(true, `Lyria 3 Pro 电影配乐已生成并绑定：${res.item.name}`);
+      notify(true, fmt(st.bgmGeneratedToast, { name: res.item.name }));
     } catch (e) {
-      notify(false, `生成配乐失败：${(e as Error).message}`);
+      notify(false, fmt(st.bgmGenerateFailed, { msg: (e as Error).message }));
     } finally {
       setBusyAction("");
     }
@@ -665,9 +681,9 @@ function StudioInner() {
       });
       setPublishedConvId(res.conversation_id);
       setPublishedVideoUrl(res.video_url);
-      notify(true, `成片已归档并发送到对话「${res.conversation_title}」，点击下方按钮即可在对话内直接播放`);
+      notify(true, fmt(st.publishedToChatToast, { title: res.conversation_title }));
     } catch (e) {
-      notify(false, `发布到对话失败：${(e as Error).message}`);
+      notify(false, fmt(st.publishToChatFailed, { msg: (e as Error).message }));
     } finally {
       setBusyAction("");
     }
@@ -690,10 +706,10 @@ function StudioInner() {
       notify(
         true,
         action === "start"
-          ? "已触发云端算力启动，可在「云算力管理」查看实时装机日志"
+          ? st.computeStartedToast
           : action === "stop"
-          ? "已释放云端算力并核实停止计费"
-          : "已延长自动关机时间 15 分钟"
+          ? st.computeStoppedToast
+          : st.computeExtendedToast
       );
     } catch (e) {
       notify(false, (e as Error).message);
@@ -1332,13 +1348,13 @@ function StudioInner() {
                                 className="flex-1 min-w-0 h-8"
                                 onPlay={() =>
                                   applyMediaSessionMetadata({
-                                    title: shot.dialogue?.trim() || `镜头 #${shot.sort_order} 配音试听`,
+                                    title: shot.dialogue?.trim() || fmt(st.shotVoicePreviewTitle, { n: shot.sort_order }),
                                     playbackState: "playing",
                                   })
                                 }
                                 onPause={() =>
                                   applyMediaSessionMetadata({
-                                    title: shot.dialogue?.trim() || `镜头 #${shot.sort_order} 配音试听`,
+                                    title: shot.dialogue?.trim() || fmt(st.shotVoicePreviewTitle, { n: shot.sort_order }),
                                     playbackState: "paused",
                                   })
                                 }
@@ -1350,7 +1366,7 @@ function StudioInner() {
                                     url: studioAssetUrl(shot.tts_preview_path!),
                                     filename: `shot-${shot.sort_order}-voice.mp3`,
                                     mimeType: "audio/mpeg",
-                                    title: shot.dialogue?.trim() || `镜头 #${shot.sort_order} 配音`,
+                                    title: shot.dialogue?.trim() || fmt(st.shotVoiceTitle, { n: shot.sort_order }),
                                     preferWeChat: true,
                                   })
                                 }
@@ -1419,7 +1435,7 @@ function StudioInner() {
                             <CustomSelect
                               value={shot.shot_scale || ""}
                               onChange={(v) => void handleShotPatch(shot.id, { shot_scale: v })}
-                              options={SHOT_SCALE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              options={SHOT_SCALE_OPTION_KEYS.map((o) => ({ value: o.id, label: st[o.key] }))}
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
@@ -1430,7 +1446,7 @@ function StudioInner() {
                             <CustomSelect
                               value={shot.camera_angle || ""}
                               onChange={(v) => void handleShotPatch(shot.id, { camera_angle: v })}
-                              options={CAMERA_ANGLE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              options={CAMERA_ANGLE_OPTION_KEYS.map((o) => ({ value: o.id, label: st[o.key] }))}
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
@@ -1468,7 +1484,7 @@ function StudioInner() {
                             <CustomSelect
                               value={shot.motion || "zoom_in"}
                               onChange={(v) => void handleShotPatch(shot.id, { motion: v })}
-                              options={MOTION_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              options={MOTION_OPTION_KEYS.map((o) => ({ value: o.id, label: st[o.key] }))}
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
@@ -1479,7 +1495,7 @@ function StudioInner() {
                             <CustomSelect
                               value={shot.voice_space || "indoor_room"}
                               onChange={(v) => void handleShotPatch(shot.id, { voice_space: v })}
-                              options={VOICE_SPACE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              options={VOICE_SPACE_OPTION_KEYS.map((o) => ({ value: o.id, label: st[o.key] }))}
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
@@ -1490,7 +1506,7 @@ function StudioInner() {
                             <CustomSelect
                               value={shot.fx || ""}
                               onChange={(v) => void handleShotPatch(shot.id, { fx: v })}
-                              options={FX_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              options={FX_OPTION_KEYS.map((o) => ({ value: o.id, label: st[o.key] }))}
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
@@ -1501,7 +1517,7 @@ function StudioInner() {
                             <CustomSelect
                               value={shot.sfx || ""}
                               onChange={(v) => void handleShotPatch(shot.id, { sfx: v })}
-                              options={SFX_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              options={SFX_OPTION_KEYS.map((o) => ({ value: o.id, label: st[o.key] }))}
                               variant="field"
                               size="sm"
                               searchable
@@ -1513,7 +1529,7 @@ function StudioInner() {
                             <CustomSelect
                               value={shot.transition || ""}
                               onChange={(v) => void handleShotPatch(shot.id, { transition: v })}
-                              options={TRANSITION_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                              options={TRANSITION_OPTION_KEYS.map((o) => ({ value: o.id, label: st[o.key] }))}
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
@@ -1577,7 +1593,7 @@ function StudioInner() {
                         onChange={async (v) => {
                           await studioApi.updateCharacter(ch.id, { voice: v });
                           await loadEpisode(detail.episode.id);
-                          notify(true, `已更新 ${ch.name} 音色为 ${v}`);
+                          notify(true, fmt(st.voiceUpdatedToast, { name: ch.name, voice: v }));
                         }}
                         options={voices.map((v) => ({ value: v.id, label: v.label }))}
                         variant="field"
@@ -1646,7 +1662,7 @@ function StudioInner() {
                       onBlur={(e) =>
                         void studioApi.updateEpisode(detail.episode.id, { title_banner: e.target.value })
                       }
-                      placeholder="《夜班守墓人七条铁律》|第一集 · 午夜敲门声"
+                      placeholder={st.titleBannerPlaceholder}
                       style={fieldStyle}
                     />
                   </div>
@@ -1660,7 +1676,7 @@ function StudioInner() {
                       onBlur={(e) =>
                         void studioApi.updateEpisode(detail.episode.id, { end_card: e.target.value })
                       }
-                      placeholder="第一集 完|门开了……下一秒谁在外面？|关注追更 · 第二集"
+                      placeholder={st.endCardPlaceholder}
                       style={fieldStyle}
                     />
                   </div>

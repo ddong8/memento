@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fa945d89` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5c783791` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 423 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 333 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `0ca71799` (2026-12-18): fix(server): 兼容 MinIO 生命周期 XML 自动降级仅应用过期规则
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`
+- 最近改动 (Latest): `5c783791` (2026-12-18): feat(server): 补齐存量引用回填、系统热配置、MinIO 共享缓存与项目路由拆分
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-AUDIT`, `R-INJECTED-NOT-USER`, `R-HANDOVER-ADOPTED`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-PUSH-PUBLIC-ONLY`, `R-DOCS-WRITE-LIGHT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `5c783791` (2026-12-18): feat(server): 补齐存量引用回填、系统热配置、MinIO 共享缓存与项目路由拆分
 - `0ca71799` (2026-12-18): fix(server): 兼容 MinIO 生命周期 XML 自动降级仅应用过期规则
 - `3fac2fec` (2026-12-18): fix(server): 修复余额巡检回退读取运行时 DeepSeek 地址被默认值短路的问题
 - `06a6b27a` (2026-12-18): feat(desktop,mobile,ci): 收紧桌面协议安全、实现 macOS 原子升级、加速移动端启动并升级 CI
 - `2c28c202` (2026-12-18): feat(daemon,mcp): 加固本地 API 鉴权、WS 活性检测、Windows 单测稳定性与 MCP 预算截断
 - `9e479701` (2026-12-18): feat(web,core): 修复视频缓存鉴权与切号隔离，补全错误边界、首屏瘦身与长列表体验
-- `d0ce801c` (2026-12-18): feat(server,deploy): 加固中继与 SSRF 安全边界并优化存储 GC、入库缓存与多副本停机
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,10 +772,10 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `5c783791` feat(server): 补齐存量引用回填、系统热配置、MinIO 共享缓存与项目路由拆分 → `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-AUDIT`, `R-INJECTED-NOT-USER`, `R-HANDOVER-ADOPTED`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-PUSH-PUBLIC-ONLY`, `R-DOCS-WRITE-LIGHT`, `R-ASK-ANY-ATTACHMENT`, `R-SESSION-PREVIEW-WHOLE`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `R-BUSINESS-CHECKED`
 - `06a6b27a` feat(desktop,mobile,ci): 收紧桌面协议安全、实现 macOS 原子升级、加速移动端启动并升级 CI → `F-BLUEPRINT`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-CLIENT-HARDENING-20261209`
 - `2c28c202` feat(daemon,mcp): 加固本地 API 鉴权、WS 活性检测、Windows 单测稳定性与 MCP 预算截断 → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-DAEMON-EVENT-PATH-MCP`
 - `9e479701` feat(web,core): 修复视频缓存鉴权与切号隔离，补全错误边界、首屏瘦身与长列表体验 → `F-ASK`, `R-ISLAND-CLEANUP`, `R-PROJECT-EXCLUDE`, `R-QUOTA-PER-MODEL`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-STUDIO-PUBLISH-PULL`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-ESC-NO-STOP`, `S-CONV-LIST`, `S-RUN-STATE`, `S-QUOTA`, `S-AGENT-SESSION`
-- `d0ce801c` feat(server,deploy): 加固中继与 SSRF 安全边界并优化存储 GC、入库缓存与多副本停机 → `T-RUN`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-SECRETS`, `R-WS-EXEC-REMIND`, `R-PROJECT-EXCLUDE`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-DELETE-GONE-EVERYWHERE`, `R-REPLICA-STATE`, `R-TURN-SLIM`, `R-OBSERVABILITY`, `R-INJECTED-NOT-USER`, `R-REMOTE-EXEC-SWITCH`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-GZIP-UPLOAD`, `R-DOCS-WRITE-LIGHT`, `R-NO-CONFIGMAP-HOTFIX`, `R-SELF-EVOLVE`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-PUBLISH-PULL`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `S-CONV-LIST`, `S-RUN-STATE`, `S-LOGIN-TICKET`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

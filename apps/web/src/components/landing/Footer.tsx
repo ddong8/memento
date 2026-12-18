@@ -32,7 +32,9 @@ export function Footer() {
       >
         <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
           <MementoMark size={22} radius={6} />
-          <span>© {new Date().getFullYear()} Memento · {t.landing.footer_tagline}</span>
+          <span>
+            © <span suppressHydrationWarning>{new Date().getFullYear()}</span> Memento · {t.landing.footer_tagline}
+          </span>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 20 }}>
           <FooterLink href="#video">{t.landing.nav_video}</FooterLink>

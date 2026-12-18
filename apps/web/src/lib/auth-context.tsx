@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { api, invalidateApiCache, UserInfo } from "./api-client";
 import { clearAllAskCaches } from "./ask/cache";
@@ -91,21 +91,62 @@ async function notifyDesktopSignedIn(collectorToken: string | null | undefined):
   }
 }
 
+const noopSubscribe = () => () => {};
+const getHydratedTrue = () => true;
+const getHydratedFalse = () => false;
+
+let clientTokenInitialized = false;
+let clientTokenValue: string | null = null;
+const authTokenListeners = new Set<() => void>();
+
+function subscribeAuthToken(cb: () => void) {
+  authTokenListeners.add(cb);
+  return () => {
+    authTokenListeners.delete(cb);
+    if (authTokenListeners.size === 0) {
+      clientTokenInitialized = false;
+      clientTokenValue = null;
+    }
+  };
+}
+
+function getClientAuthToken(): string | null {
+  if (!clientTokenInitialized && typeof window !== "undefined") {
+    clientTokenInitialized = true;
+    try {
+      clientTokenValue = localStorage.getItem("dr_token");
+    } catch {
+      clientTokenValue = null;
+    }
+  }
+  return clientTokenValue;
+}
+
+function getServerAuthToken(): string | null {
+  return null;
+}
+
+function publishAuthToken(next: string | null) {
+  clientTokenInitialized = true;
+  clientTokenValue = next;
+  for (const cb of authTokenListeners) cb();
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserInfo | null>(null);
-  // Lazy-init token from localStorage — avoids setState-in-effect rule and
-  // also means first render already has the token (no flash of logged-out UI).
-  const [token, setToken] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    return localStorage.getItem("dr_token");
-  });
-  const [loading, setLoading] = useState<boolean>(() => {
-    // If we start with no token, no /me fetch needed → not loading.
-    if (typeof window === "undefined") return true;
-    return !!localStorage.getItem("dr_token");
-  });
+  // Hydrate with SSR's (token=null, loading=true) first, then switch immediately to the client's
+  // stored token via useSyncExternalStore — avoids React #418 hydration mismatch on "/" and auth pages.
+  const hydrated = useSyncExternalStore(noopSubscribe, getHydratedTrue, getHydratedFalse);
+  const token = useSyncExternalStore(subscribeAuthToken, getClientAuthToken, getServerAuthToken);
+  const setToken = useCallback((next: string | null) => {
+    publishAuthToken(next);
+  }, []);
+  const [mePending, setMePending] = useState<boolean>(true);
   const pathname = usePathname();
   const router = useRouter();
+  const isHandoffPath = pathname === "/auth/handoff" || pathname === "/auth/desktop";
+  const loading = !hydrated || (!isHandoffPath && Boolean(token) && !user && mePending);
+  const didVerifyMountRef = useRef(false);
 
   // Sticky embed marker: the desktop loads the iframe with ?embed=memento
   // on the first request, but AuthProvider's redirect to /auth/login
@@ -120,18 +161,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (!hydrated || didVerifyMountRef.current) return;
+    didVerifyMountRef.current = true;
     // Skip token validation on auth handoff pages — they receive a new token
     // via URL fragment and immediately navigate to their destination.
-    if (pathname === "/auth/handoff" || pathname === "/auth/desktop") {
-      setLoading(false);
-      return;
-    }
+    if (isHandoffPath) return;
 
     // Only fetch /me if we have a token carried over from a previous session.
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    if (!token) return;
     api.getMe(token)
       .then((me) => {
         setUser(me);
@@ -159,10 +196,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setToken(null);
         }
       })
-      .finally(() => setLoading(false));
-    // Intentionally run only on mount — token is a lazy-init snapshot.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      .finally(() => setMePending(false));
+  }, [hydrated, isHandoffPath, token, setToken]);
 
   // Periodic refresh while the tab stays open. Keeps long-running web
   // sessions (Memento dashboard left open across days) from hitting the
@@ -181,7 +216,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .catch(() => { /* network blip — try again next tick */ });
     }, 12 * 60 * 60 * 1000);
     return () => clearInterval(id);
-  }, [token]);
+  }, [token, setToken]);
 
   // Start real-time local native notification feed listener across all pages
   useEffect(() => {
@@ -210,8 +245,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     maybePostTokenToDesktop(me.collector_token);
     await notifyDesktopSignedIn(me.collector_token);
     setUser(me);
+    setMePending(false);
     setToken(res.access_token);
-  }, []);
+  }, [setToken]);
 
   const setAccessToken = useCallback(async (newToken: string) => {
     resetUserSessionState();
@@ -221,9 +257,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     maybePostTokenToDesktop(me.collector_token);
     await notifyDesktopSignedIn(me.collector_token);
     setUser(me);
+    setMePending(false);
     setToken(newToken);
     return me;
-  }, []);
+  }, [setToken]);
 
   const register = useCallback(async (email: string, password: string, name?: string, inviteCode?: string) => {
     return await api.register(email, password, name, inviteCode);
@@ -233,9 +270,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem("dr_token");
     resetUserSessionState();
     setUser(null);
+    setMePending(false);
     setToken(null);
     router.replace("/auth/login");
-  }, [router]);
+  }, [router, setToken]);
 
   const refreshMe = useCallback(async () => {
     if (!token) return null;

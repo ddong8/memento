@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 
@@ -124,23 +124,77 @@ const DEFAULT_VALUE: PluginContextValue = {
 
 const PluginContext = createContext<PluginContextValue>(DEFAULT_VALUE);
 
+interface PluginSnapshot {
+  plugins: PluginItem[];
+  serverCapabilities: Record<string, boolean>;
+  loaded: boolean;
+}
+
+const SERVER_PLUGIN_SNAPSHOT: PluginSnapshot = {
+  plugins: [],
+  serverCapabilities: {},
+  loaded: false,
+};
+
+let clientPluginSnapshot: PluginSnapshot | null = null;
+const pluginListeners = new Set<() => void>();
+
+function notifyPluginListeners() {
+  for (const cb of pluginListeners) cb();
+}
+
+function subscribePlugins(cb: () => void) {
+  pluginListeners.add(cb);
+  return () => {
+    pluginListeners.delete(cb);
+    if (pluginListeners.size === 0) {
+      clientPluginSnapshot = null;
+    }
+  };
+}
+
+function getClientPluginSnapshot(): PluginSnapshot {
+  if (!clientPluginSnapshot) {
+    const cached = readCached();
+    clientPluginSnapshot = cached
+      ? {
+          plugins: cached.plugins,
+          serverCapabilities: cached.server_capabilities ?? {},
+          loaded: true,
+        }
+      : SERVER_PLUGIN_SNAPSHOT;
+  }
+  return clientPluginSnapshot;
+}
+
+function getServerPluginSnapshot(): PluginSnapshot {
+  return SERVER_PLUGIN_SNAPSHOT;
+}
+
+function publishPluginSnapshot(next: PluginSnapshot) {
+  clientPluginSnapshot = next;
+  notifyPluginListeners();
+}
+
 export function PluginProvider({ children }: { children: React.ReactNode }) {
-  const { user, token } = useAuth();
-  const [plugins, setPlugins] = useState<PluginItem[]>(() => readCached()?.plugins ?? []);
-  const [serverCapabilities, setServerCapabilities] = useState<Record<string, boolean>>(
-    () => readCached()?.server_capabilities ?? {}
+  const { user, token, loading: authLoading } = useAuth();
+  const { plugins, serverCapabilities, loaded } = useSyncExternalStore(
+    subscribePlugins,
+    getClientPluginSnapshot,
+    getServerPluginSnapshot,
   );
   const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(() => Boolean(readCached()));
 
   const applyPayload = useCallback((res: PluginsResponse) => {
     const next: PluginsResponse = {
       plugins: Array.isArray(res.plugins) ? res.plugins : [],
       server_capabilities: res.server_capabilities || {},
     };
-    setPlugins(next.plugins);
-    setServerCapabilities(next.server_capabilities);
-    setLoaded(true);
+    publishPluginSnapshot({
+      plugins: next.plugins,
+      serverCapabilities: next.server_capabilities,
+      loaded: true,
+    });
     writeCached(next);
     return next;
   }, []);
@@ -157,7 +211,10 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
         const res = await pluginRequest<PluginsResponse>("/api/plugins");
         applyPayload(res);
       } catch {
-        setLoaded(true);
+        const cur = getClientPluginSnapshot();
+        if (!cur.loaded) {
+          publishPluginSnapshot({ ...cur, loaded: true });
+        }
       } finally {
         inflightRef.current = null;
         setLoading(false);
@@ -169,10 +226,12 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!user && !token) {
+      if (authLoading) return;
       lastFetchedAuthKeyRef.current = null;
-      setPlugins([]);
-      setServerCapabilities({});
-      setLoaded(false);
+      const cur = getClientPluginSnapshot();
+      if (cur.plugins.length > 0 || Object.keys(cur.serverCapabilities).length > 0 || cur.loaded) {
+        publishPluginSnapshot(SERVER_PLUGIN_SNAPSHOT);
+      }
       clearCached();
       return;
     }
@@ -186,7 +245,7 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
     void refreshPlugins();
     // Keyed on the user's id: the user object itself is new on every auth refresh
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, token, refreshPlugins]);
+  }, [user?.id, token, authLoading, refreshPlugins]);
 
   const installPlugin = useCallback(
     async (pluginId: string, config: Record<string, unknown> = {}, enabled = true) => {

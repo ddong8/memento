@@ -2,18 +2,49 @@ import type { AskRequest, AskStreamEvent, CoreLocale } from "./events.js";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+export type BeforeReconnectDecision = "continue" | "stop" | "gone";
+
 export interface AskStreamOptions {
   baseUrl: string;
   token?: string | null;
+  /** Extra HTTP headers merged onto every request (e.g. custom auth or correlation headers). */
+  headers?: Record<string, string>;
+  /** Fetch credentials mode (e.g. "include" or "same-origin" in browsers). */
+  credentials?: RequestCredentials;
+  /** External AbortSignal: aborting it detaches this stream immediately. */
+  signal?: AbortSignal;
   /** fetch with streaming response bodies. Browsers, Node and Electron have it; on React Native pass expo/fetch. */
   fetch?: FetchLike;
+  /** Starting SSE cursor when attaching (defaults to 0). */
+  initialCursor?: number;
   /** The server sends a keepalive every 8 s; this long without a byte means the connection is dead. */
   idleTimeoutMs?: number;
   /** Max time to wait for response headers when opening a connection (guards half-open sockets). */
   openTimeoutMs?: number;
+  /** Max retries for the initial POST /api/ask before the server assigns a conversation_id (defaults to 3). */
+  maxAskAttempts?: number;
   /** Locale for user-facing error messages (defaults to "zh-CN"). */
   locale?: CoreLocale;
-  onEvent: (event: AskStreamEvent) => void;
+  /** Called for each parsed SSE event, along with the frame's numeric event id (or null if omitted). */
+  onEvent: (event: AskStreamEvent, eventId: number | null) => void;
+  /** Called on every received SSE chunk/frame (including keepalives) so callers can track connection liveness. */
+  onActivity?: (eventId: number | null) => void;
+  /** Called when the stream enters or exits a reconnect cycle. */
+  onReconnecting?: (reconnecting: boolean, attempt: number) => void;
+  /** Called when an HTTP error response (409 busy, 400/401/403, 5xx) terminates the stream. */
+  onHttpError?: (status: number, message: string) => void;
+  /**
+   * Optional probe invoked after an unexpected disconnect before sleeping and reconnecting.
+   * Return "gone" if the run is no longer held by the server (triggers onRunGone),
+   * "stop" to finish cleanly without retrying, or "continue" to reconnect.
+   */
+  beforeReconnect?: (
+    conversationId: string,
+    attempt: number,
+    signal?: AbortSignal,
+  ) => Promise<BeforeReconnectDecision>;
+  /** Custom reconnect backoff delay in ms (defaults to min(2 * attempt, 15) * 1000). */
+  retryDelayMs?: (attempt: number) => number;
   /** The run is no longer on the server (finished a while ago, or the server restarted). */
   onRunGone?: () => void;
   /** Called once when following stops, whatever the reason. */
@@ -34,8 +65,6 @@ export class AskStreamError extends Error {
   }
 }
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 function newRequestId(): string {
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);
@@ -54,13 +83,17 @@ export class AskStream {
   private conversationId: string | undefined;
   private lastEventId: number;
   private readonly fetchImpl: FetchLike;
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly customSleep?: (ms: number) => Promise<void>;
   private readonly idleTimeoutMs: number;
   private readonly openTimeoutMs: number;
+  private readonly maxAskAttempts: number;
   private readonly locale: CoreLocale;
   private cancelled = false;
   private reconnecting = false;
+  private reportedReconnecting = false;
   private request: AbortController | undefined;
+  private wakeSleep: (() => void) | undefined;
+  private readonly onExternalAbort: () => void;
 
   private constructor(
     private readonly options: AskStreamOptions,
@@ -70,22 +103,31 @@ export class AskStream {
     this.conversationId = conversationId;
     this.lastEventId = lastEventId;
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-    this.sleep = options.sleep ?? defaultSleep;
+    this.customSleep = options.sleep;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 30_000;
     this.openTimeoutMs = options.openTimeoutMs ?? 15_000;
+    this.maxAskAttempts = Math.max(1, options.maxAskAttempts ?? 3);
     this.locale = options.locale ?? "zh-CN";
+    this.onExternalAbort = () => this.detach();
+    if (options.signal) {
+      if (options.signal.aborted) {
+        this.cancelled = true;
+      } else {
+        options.signal.addEventListener("abort", this.onExternalAbort, { once: true });
+      }
+    }
   }
 
   /** Start a run. Retries the send (with the same request id) until the server has it. */
   static ask(body: AskRequest, options: AskStreamOptions): AskStream {
-    const stream = new AskStream(options, undefined, 0);
+    const stream = new AskStream(options, undefined, options.initialCursor ?? 0);
     void stream.runAsk({ ...body, request_id: body.request_id ?? newRequestId() });
     return stream;
   }
 
   /** Follow a run that's already going. `after` is the last event id already applied (0 replays it all). */
   static attach(conversationId: string, after: number, options: AskStreamOptions): AskStream {
-    const stream = new AskStream(options, conversationId, after);
+    const stream = new AskStream(options, conversationId, after ?? options.initialCursor ?? 0);
     void stream.runFollow(true);
     return stream;
   }
@@ -105,6 +147,7 @@ export class AskStream {
   /** Stop receiving; the run keeps going on the server. */
   detach(): void {
     this.cancelled = true;
+    this.wakeSleep?.();
     this.request?.abort();
   }
 
@@ -112,6 +155,7 @@ export class AskStream {
   reconnect(): void {
     if (this.conversationId && !this.cancelled) {
       this.reconnecting = true;
+      this.wakeSleep?.();
       this.request?.abort();
     }
   }
@@ -125,6 +169,7 @@ export class AskStream {
       await this.fetchImpl(`${this.base}/api/ask/conversations/${encodeURIComponent(id)}/cancel`, {
         method: "POST",
         headers: this.headers(false),
+        ...(this.options.credentials ? { credentials: this.options.credentials } : {}),
       });
     } catch {
       // Already finished, or unreachable: nothing left to stop from here.
@@ -140,18 +185,45 @@ export class AskStream {
       ...(stream ? { Accept: "text/event-stream" } : {}),
       "Content-Type": "application/json",
       ...(this.options.token ? { Authorization: `Bearer ${this.options.token}` } : {}),
+      ...(this.options.headers ?? {}),
     };
+  }
+
+  private setReconnecting(next: boolean, attempt: number): void {
+    if (next === this.reportedReconnecting && !next) return;
+    this.reportedReconnecting = next;
+    this.options.onReconnecting?.(next, attempt);
+  }
+
+  private waitBackoff(ms: number): Promise<void> {
+    if (this.cancelled) return Promise.resolve();
+    if (this.customSleep) return this.customSleep(ms);
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        if (this.wakeSleep === done) this.wakeSleep = undefined;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.wakeSleep = done;
+    });
+  }
+
+  private cleanup(): void {
+    this.options.signal?.removeEventListener("abort", this.onExternalAbort);
+    this.setReconnecting(false, 0);
   }
 
   private async runAsk(body: AskRequest): Promise<void> {
     try {
       let done = false;
-      const maxAttempts = 3;
-      for (let attempt = 1; attempt <= maxAttempts && !this.cancelled; attempt++) {
+      for (let attempt = 1; attempt <= this.maxAskAttempts && !this.cancelled; attempt++) {
         try {
           const response = await this.open(`${this.base}/api/ask`, { method: "POST", body: JSON.stringify(body) });
           if (response.status === 409) {
-            this.options.onEvent({ type: "error", message: describeBusy(this.locale) });
+            const msg = describeBusy(this.locale);
+            this.options.onHttpError?.(409, msg);
+            this.options.onEvent({ type: "error", message: msg }, null);
             return;
           }
           if (!response.ok) throw new AskStreamError(describeStatus(response.status, this.locale), response.status);
@@ -161,17 +233,22 @@ export class AskStream {
           if (this.cancelled) return;
           // The run exists server-side from here on: follow it, never resend.
           if (this.conversationId) break;
-          if (isRetryable(e) && attempt < maxAttempts) {
-            await this.sleep(1200 * attempt);
+          if (isRetryable(e) && attempt < this.maxAskAttempts) {
+            await this.waitBackoff(1200 * attempt);
             continue;
           }
-          this.options.onEvent({ type: "error", message: describeError(e, this.locale) });
+          const msg = describeError(e, this.locale);
+          if (e instanceof AskStreamError && e.status !== undefined) {
+            this.options.onHttpError?.(e.status, msg);
+          }
+          this.options.onEvent({ type: "error", message: msg }, null);
           return;
         }
       }
       if (!done && !this.cancelled && this.conversationId) await this.follow();
     } finally {
       this.cancelled = true;
+      this.cleanup();
       this.options.onDone?.();
     }
   }
@@ -182,6 +259,7 @@ export class AskStream {
     } finally {
       if (standalone) {
         this.cancelled = true;
+        this.cleanup();
         this.options.onDone?.();
       }
     }
@@ -191,34 +269,69 @@ export class AskStream {
   private async follow(): Promise<void> {
     let failures = 0;
     while (!this.cancelled) {
+      if (failures > 0) {
+        this.setReconnecting(true, failures);
+      }
       try {
         const url = `${this.base}/api/ask/conversations/${encodeURIComponent(this.conversationId!)}/stream?after=${this.lastEventId}`;
         const response = await this.open(url, { method: "GET" });
         if (response.status === 404) {
+          this.setReconnecting(false, 0);
           this.options.onRunGone?.();
           return;
         }
         if (isNonRetryableStatus(response.status)) {
-          this.options.onEvent({ type: "error", message: describeStatus(response.status, this.locale) });
+          this.setReconnecting(false, 0);
+          const msg = describeStatus(response.status, this.locale);
+          this.options.onHttpError?.(response.status, msg);
+          this.options.onEvent({ type: "error", message: msg }, null);
           return;
         }
         if (!response.ok) throw new AskStreamError(describeStatus(response.status, this.locale), response.status);
+        this.setReconnecting(false, 0);
         const before = this.lastEventId;
         if (await this.consume(response)) return;
         if (this.lastEventId > before) failures = 0;
       } catch (e) {
         if (this.cancelled) return;
         if (e instanceof AskStreamError && e.status !== undefined && isNonRetryableStatus(e.status)) {
-          this.options.onEvent({ type: "error", message: e.message });
+          this.setReconnecting(false, 0);
+          this.options.onHttpError?.(e.status, e.message);
+          this.options.onEvent({ type: "error", message: e.message }, null);
           return;
         }
+        if (!this.reconnecting) {
+          this.setReconnecting(true, failures + 1);
+        }
       }
+      if (this.cancelled) return;
       if (this.reconnecting) {
         this.reconnecting = false;
         continue;
       }
       failures++;
-      await this.sleep(Math.min(2 * failures, 15) * 1000);
+      if (this.options.beforeReconnect && this.conversationId) {
+        try {
+          const decision = await this.options.beforeReconnect(this.conversationId, failures, this.options.signal);
+          if (this.cancelled) return;
+          if (decision === "gone") {
+            this.setReconnecting(false, 0);
+            this.options.onRunGone?.();
+            return;
+          }
+          if (decision === "stop") {
+            this.setReconnecting(false, 0);
+            return;
+          }
+        } catch {
+          if (this.cancelled) return;
+        }
+      }
+      this.setReconnecting(true, failures);
+      const delayMs = this.options.retryDelayMs
+        ? this.options.retryDelayMs(failures)
+        : Math.min(2 * failures, 15) * 1000;
+      await this.waitBackoff(delayMs);
     }
   }
 
@@ -231,7 +344,12 @@ export class AskStream {
       controller.abort();
     }, this.openTimeoutMs);
     try {
-      return await this.fetchImpl(url, { ...init, headers: this.headers(true), signal: controller.signal });
+      return await this.fetchImpl(url, {
+        ...init,
+        headers: this.headers(true),
+        ...(this.options.credentials ? { credentials: this.options.credentials } : {}),
+        signal: controller.signal,
+      });
     } catch (e) {
       if (timedOut) {
         throw new AskStreamError(describeOpenTimeout(this.locale), undefined, true);
@@ -252,10 +370,15 @@ export class AskStream {
     const controller = this.request;
 
     const processFrame = (frame: string) => {
+      if (this.cancelled) return;
+      let frameId: number | null = null;
       for (const line of frame.split("\n")) {
         if (line.startsWith("id: ")) {
           const id = Number.parseInt(line.slice(4).trim(), 10);
-          if (Number.isFinite(id)) this.lastEventId = id;
+          if (Number.isFinite(id) && id > 0) {
+            frameId = id;
+            this.lastEventId = id;
+          }
           continue;
         }
         if (!line.startsWith("data: ")) continue;
@@ -269,8 +392,13 @@ export class AskStream {
         }
         if (event.type === "conversation_id" && event.id) this.conversationId = event.id;
         if (event.type === "run_started" && event.conversation_id) this.conversationId = event.conversation_id;
-        if (event.type === "done" || event.type === "cancelled") done = true;
-        this.options.onEvent(event);
+        if (event.type === "done" || event.type === "cancelled" || event.type === "error") done = true;
+        this.options.onActivity?.(frameId);
+        this.options.onEvent(event, frameId);
+        return;
+      }
+      if (frame.trim()) {
+        this.options.onActivity?.(frameId);
       }
     };
 
@@ -289,11 +417,13 @@ export class AskStream {
       }, this.idleTimeoutMs);
     };
     try {
+      this.options.onActivity?.(null);
       armIdle();
       for (;;) {
         const { value, done: finished } = await reader.read();
         if (finished) break;
         armIdle();
+        this.options.onActivity?.(null);
         buffer += decoder.decode(value, { stream: true });
         const frames = buffer.split("\n\n");
         buffer = frames.pop() ?? "";

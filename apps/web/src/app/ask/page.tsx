@@ -2,13 +2,13 @@
 
 import { ShortcutsDialog } from "@/components/ask/ShortcutsDialog";
 import { acpModesFor, isCliAgentMode } from "@/lib/ask/agent-modes";
-import { clearRunningTurnSnapshot, matchRunningTurnSnapshot, saveRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
-import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
+import { clearRunningTurnSnapshot, saveRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
+import { setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { PERMISSION_MODE_OPTIONS, defaultPermissionMode, normalizePermissionMode, permissionModeLabel, rememberPermissionMode, supportsPermissionModes, type PermissionMode } from "@/lib/ask/permission-mode";
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getApiBase, authFetch, api, forgetRunStatus, DeviceSummary, AskConversationSummary, ProjectSummary, seedApiEtagCache, invalidateApiCache, type AskConversationDetail, type AskRunSummary } from "@/lib/api-client";
+import { getApiBase, authFetch, api, forgetRunStatus, DeviceSummary, AskConversationSummary, ProjectSummary, seedApiEtagCache, invalidateApiCache, type AskConversationDetail } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
@@ -17,7 +17,6 @@ import { alertDialog, confirmDialog } from "@/components/ui/ConfirmDialog";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { showInAppToast } from "@/lib/native-notify";
 import { MediaInspectorProvider, useMediaInspector, useMediaInspectorActions } from "@/components/viewers/MediaInspectorContext";
-import { ToolCallItem } from "@/components/ExecutionCard";
 
 const MediaInspectorPanel = dynamic(
   () => import("@/components/viewers/MediaInspectorPanel").then((m) => m.MediaInspectorPanel),
@@ -81,6 +80,9 @@ import { modelQuotaOf } from "@/lib/ask/model-limits";
 import { summarizeModeQuota } from "@/lib/ask/quota-status";
 import { useAskNavigation } from "@/hooks/ask/useAskNavigation";
 import { useAskRunWatchdog } from "@/hooks/ask/useAskRunWatchdog";
+import { useAskConversationLoader } from "@/hooks/ask/useAskConversationLoader";
+import { useAskScrollGestures } from "@/hooks/ask/useAskScrollGestures";
+import { useAskStreamRunner } from "@/hooks/ask/useAskStreamRunner";
 import { useAskTurnSelection } from "@/hooks/ask/useAskTurnSelection";
 import { useAskVoiceInput } from "@/hooks/ask/useAskVoiceInput";
 import { useAskAttachments, useDesktopSnapshots } from "@/hooks/ask/useAskAttachments";
@@ -90,7 +92,7 @@ import {
   sessionMessagesToTurns,
   type AgentSessionItem,
 } from "@/lib/ask/sessions";
-import { CachedAskState, FALLBACK_AGENT_MODELS, LocalConvSnapshot, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, registerAskMemoryCacheResetter, saveCachedConversations, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveLocalConvSnapshot, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
+import { CachedAskState, LocalConvSnapshot, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, registerAskMemoryCacheResetter, saveCachedConversations, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
 import { createConversationMutationTracker } from "@/lib/ask/conversation-mutations";
 import { createDeviceWarmupGuard, startDevicePolling, subscribeDeviceWakeups } from "@/lib/ask/device-polling";
 import { onLiveEvent } from "@/lib/live-events";
@@ -99,21 +101,23 @@ import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { conversationConfigLocked } from "@/lib/ask/config-lock";
 import { inferConfigFromTurns } from "@/lib/ask/infer-turn-config";
 import { hasBlockingAskOverlay, resolveAskShortcut } from "@/lib/ask/shortcuts";
-import { parseRunFrame, splitRunFrames, withTaskChunk, withTaskEvent, withTaskProgress, withToolCall, withToolResult } from "@/lib/ask/run-events";
+import type { RunStreamEvent } from "@/lib/ask/run-events";
 import { cleanProjectPath, homeDeviceOf, isConcreteDevice, isDeviceOnline, pathWithin, projectPathOn } from "@/lib/ask/devices";
 import { shouldAutoSelectDefaultProject } from "@/lib/ask/directory-picker";
-import { AGENT_TOOL_ID, type Cascade, cascadeOf, configHas, usableDevice } from "@/lib/ask/cascade";
+import { AGENT_TOOL_ID, type Cascade, cascadeOf, usableDevice } from "@/lib/ask/cascade";
+import {
+  buildAskHistoryPayload,
+  computeAskPlaceholders,
+  normalizeDeviceIdFromList,
+  resolveQuestionForAttachments,
+} from "@/lib/ask/page-helpers";
 import {
   type FollowUp,
   nextMessage,
-  requeue,
   steerableTaskId,
 } from "@/lib/ask/followups";
-import { AiContextStats, type ChatAttachment, ExecutionMode, RunCursor, Source, Turn, TurnCompactionNotice, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
+import { AiContextStats, type ChatAttachment, ExecutionMode, RunCursor, Source, Turn, normalizeEpochMs } from "@/lib/ask/turns";
 import {
-  formatLiveActivityProgressStep,
-  formatLiveActivityTaskEvent,
-  formatLiveActivityToolStep,
   resolveLiveActivityEngine,
   sanitizeLiveActivityStep,
   type LiveActivityAction,
@@ -168,6 +172,9 @@ function AskPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const idParam = searchParams.get("id");
+  const qParam = searchParams.get("q");
+  const deviceParam = searchParams.get("device");
+  const modeParam = searchParams.get("mode") as ExecutionMode | null;
   const initialSnapshotRef = useRef<LocalConvSnapshot | null>(null);
   if (initialSnapshotRef.current === null && !askCache) {
     if (typeof window !== "undefined") {
@@ -617,7 +624,6 @@ function AskPageContent() {
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const scrollSettleTimersRef = useRef<NodeJS.Timeout[]>([]);
   const pendingScrollToBottomRef = useRef<boolean>(false);
   const lastStreamActivityRef = useRef<number>(Date.now());
   // Drops the connection the run's stream is read from (a dead one): its follower reconnects from the last frame
@@ -627,79 +633,24 @@ function AskPageContent() {
 
   // 用户主动交互与手势防冲突状态跟踪（彻底消除移动端手势对抗与滑动阻滞）
   const isUserInteractingRef = useRef<boolean>(false);
-  const touchInteractionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userScrolledAwayRef = useRef<boolean>(false);
 
-  const scrollRafRef = useRef<number>(0);
-
-  const scrollConversationToBottom = useCallback((_instant = true, force = false) => {
-    // 1. 如果用户正在手动滑动/触摸屏幕，且不是用户显式指令（如点击回到底部/发送消息），绝不抢夺滚动权
-    if (!force && isUserInteractingRef.current) {
-      scrollSettleTimersRef.current.forEach(clearTimeout);
-      scrollSettleTimersRef.current = [];
-      if (scrollRafRef.current) {
-        cancelAnimationFrame(scrollRafRef.current);
-        scrollRafRef.current = 0;
-      }
-      return;
-    }
-
-    if (force) {
-      userScrolledAwayRef.current = false;
-      isUserInteractingRef.current = false;
-    }
-
-    scrollSettleTimersRef.current.forEach(clearTimeout);
-    scrollSettleTimersRef.current = [];
-    if (scrollRafRef.current) {
-      cancelAnimationFrame(scrollRafRef.current);
-      scrollRafRef.current = 0;
-    }
-
-    const doScroll = () => {
-      if (!force && isUserInteractingRef.current) {
-        scrollSettleTimersRef.current.forEach(clearTimeout);
-        scrollSettleTimersRef.current = [];
-        return;
-      }
-      const el = chatScrollRef.current;
-      if (!el) return;
-      const maxTop = el.scrollHeight - el.clientHeight;
-      if (maxTop > 0 && maxTop - el.scrollTop > 1) {
-        el.scrollTop = el.scrollHeight;
-        if (askCache) {
-          askCache.scrollTop = el.scrollTop;
-        }
-      }
-    };
-
-    // Single rAF after layout commit (avoids forcing 9x synchronous full-tree reflows on long conversations);
-    // subsequent height changes (images, syntax highlighting, tool cards) are tracked by the ResizeObserver.
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = 0;
-      doScroll();
-    });
-
-    // One lightweight fallback for environments where async content settles without resizing the observed wrapper
-    const timer = setTimeout(() => {
-      if (!force && isUserInteractingRef.current) return;
-      doScroll();
-    }, 120);
-    scrollSettleTimersRef.current.push(timer);
-  }, []);
-
-  // 组件卸载时清理定时器
-  useEffect(() => {
-    return () => {
-      scrollSettleTimersRef.current.forEach(clearTimeout);
-      if (scrollRafRef.current) {
-        cancelAnimationFrame(scrollRafRef.current);
-      }
-      if (touchInteractionTimeoutRef.current) {
-        clearTimeout(touchInteractionTimeoutRef.current);
-      }
-    };
-  }, []);
+  const {
+    scrollConversationToBottom,
+    handleTouchStart,
+    handleTouchEnd,
+    handleTouchCancel,
+    handleWheel,
+  } = useAskScrollGestures({
+    chatScrollRef,
+    userScrolledAwayRef,
+    isUserInteractingRef,
+    pendingScrollToBottomRef,
+    streamingRef,
+    turns,
+    activeConversationId,
+    getAskCache,
+  });
 
   // When returning from another menu (e.g. /memory, /inbox, /daily, /profile) back to AI Deacon: the
   // page stayed mounted, hidden, which lost the list's scroll position. Restore it before it's drawn.
@@ -870,82 +821,11 @@ function AskPageContent() {
     }
   }, []);
 
-  // Keep the local conversations list synchronized whenever a single conversation is loaded or created
-  // (e.g. via ensure-by-session or direct URL open), so TopBar / Banner / HistoryDrawer never show stale or fallback titles.
-  const upsertConversationSummary = useCallback((detail: AskConversationDetail, fallbackTitle?: string) => {
-    if (!detail?.id) return;
-    const rawTitle = (detail.title || "").trim();
-    const resolvedTitle =
-      (!isJunkSessionTitle(rawTitle) ? rawTitle : undefined) ||
-      (!isJunkSessionTitle(fallbackTitle) ? fallbackTitle?.trim() : undefined) ||
-      rawTitle;
-    setConversations((prev) => {
-      const idx = prev.findIndex((c) => c.id === detail.id);
-      const pendingPin = conversationMutations.pendingPinOf(detail.id);
-      const pendingTitle = conversationMutations.pendingTitleOf(detail.id);
-      const mergedConfig = {
-        ...(idx >= 0 ? prev[idx].config : undefined),
-        ...(detail.config || {}),
-        ...(detail.execution_mode ? { execution_mode: detail.execution_mode } : {}),
-        ...(detail.project_id ? { project_id: detail.project_id } : {}),
-        ...(detail.session_id ? { session_id: detail.session_id } : {}),
-        ...(detail.device_id ? { device_id: detail.device_id } : {}),
-        ...(detail.cwd ? { cwd: detail.cwd } : {}),
-        ...(pendingPin !== undefined ? { pinned: pendingPin } : {}),
-      };
-      if (idx >= 0) {
-        const cur = prev[idx];
-        const nextTitle = pendingTitle ?? (resolvedTitle || cur.title);
-        const nextUpdated = detail.updated_at ?? cur.updated_at;
-        const nextCount = detail.total_turns ?? detail.turns?.length ?? cur.message_count;
-        if (
-          cur.title === nextTitle &&
-          cur.updated_at === nextUpdated &&
-          cur.message_count === nextCount &&
-          cur.project_title === (detail.project_title ?? cur.project_title) &&
-          cur.config?.session_id === mergedConfig.session_id &&
-          Boolean(cur.config?.pinned) === Boolean(mergedConfig.pinned)
-        ) {
-          return prev;
-        }
-        const next = prev.slice();
-        next[idx] = {
-          ...cur,
-          title: nextTitle,
-          device_id: detail.device_id ?? cur.device_id,
-          project_id: detail.project_id ?? cur.project_id,
-          project_title: detail.project_title ?? cur.project_title,
-          cwd: detail.cwd ?? cur.cwd,
-          config: mergedConfig,
-          updated_at: nextUpdated,
-          message_count: nextCount,
-        };
-        saveCachedConversations(next);
-        return next;
-      }
-      const added: AskConversationSummary = {
-        id: detail.id,
-        title: pendingTitle ?? (resolvedTitle || ""),
-        created_at: detail.created_at ?? new Date().toISOString(),
-        updated_at: detail.updated_at ?? new Date().toISOString(),
-        device_id: detail.device_id ?? null,
-        project_id: detail.project_id ?? null,
-        project_title: detail.project_title ?? null,
-        cwd: detail.cwd ?? null,
-        config: mergedConfig,
-        message_count: detail.total_turns ?? detail.turns?.length ?? 0,
-      };
-      const next = [added, ...prev];
-      saveCachedConversations(next);
-      return next;
-    });
-  }, []);
-
   const handleHistoryFilterDeviceChange = useCallback((filterCurrent: boolean) => {
     setHistoryFilterDevice(filterCurrent);
   }, []);
 
-  // Declared further down; loadConversation reaches it through this ref.
+  // Declared further down; loadConversation and loader reach them through refs.
   const attachRunRef = useRef<
     ((
       convId: string,
@@ -957,6 +837,15 @@ function AskPageContent() {
       runAttachments?: ChatAttachment[],
     ) => Promise<void>) | null
   >(null);
+  const loadConversationRef = useRef<
+    (id: string, options?: { limit?: number; preserveScroll?: boolean; force?: boolean }) => Promise<void>
+  >(async () => {});
+  const loadConversationsRef = useRef<(filterDev?: string, opts?: { force?: boolean }) => Promise<void>>(loadConversations);
+  loadConversationsRef.current = loadConversations;
+
+  const replaceAskUrlWithRef = useCallback((url: string) => {
+    replaceAskUrl(hiddenUrlRef, url);
+  }, []);
 
   const pendingConfigPatchRef = useRef<{ convId: string; patch: Record<string, unknown> } | null>(null);
   // Helper to persist updated configuration for current conversation if one is active
@@ -998,27 +887,7 @@ function AskPageContent() {
   }, [streaming]);
 
   const normalizeDeviceId = useCallback(
-    (devStr?: string | null) => {
-      if (!devStr || devStr === "auto" || devStr === "ask_only" || devStr === "all") return devStr || "auto";
-      const clean = devStr
-        .trim()
-        .replace(/\s*\([^)]*\)\s*$/, "")
-        .replace(/\.local$/i, "")
-        .toLowerCase();
-      // The current list, also for callbacks created before it arrived
-      const found = devicesRef.current.find(
-        (d) =>
-          d.device_id === devStr ||
-          d.id === devStr ||
-          d.name === devStr ||
-          d.name?.toLowerCase() === clean ||
-          d.name
-            ?.replace(/\s*\([^)]*\)\s*$/, "")
-            .replace(/\.local$/i, "")
-            .toLowerCase() === clean
-      );
-      return found ? found.device_id : devStr;
-    },
+    (devStr?: string | null) => normalizeDeviceIdFromList(devStr, devicesRef.current),
     []
   );
 
@@ -1048,237 +917,78 @@ function AskPageContent() {
     [normalizeDeviceId]
   );
 
-  // A conversation's device, cwd, mode, model and effort, then its project and session with the lists
-  // they are picked from. `gen` is the restore that owns the cascade: once the user or another
-  // conversation takes it over, nothing more is written.
-  const restoreCascade = useCallback(
-    async (data: AskConversationDetail, loadedTurns: Turn[], gen: number) => {
-      const stale = () => gen !== cascadeGenRef.current;
-      const cfg = data.config || {};
-      let targetDev = data.device_id || cfg.device_id || "";
-      let targetCwd = data.cwd || cfg.cwd || "";
-      let targetMode = ((data.execution_mode || cfg.execution_mode || "ai") as ExecutionMode);
-      // "" model / effort means the CLI's own default: never replaced by what earlier turns used
-      const targetModel = data.model ?? cfg.model ?? "";
-      const targetEffort = data.effort ?? cfg.effort ?? "";
-      let targetProjId = data.project_id || cfg.project_id || "";
-      let targetSessionId = data.session_id || cfg.session_id || "";
-
-      // Defensive infer if returned mode was generic "ai" or deviceId/cwd/sessionId was missing/'auto'
-      const needsInfer =
-        targetMode === "ai" ||
-        !targetMode ||
-        !targetDev ||
-        targetDev === "auto" ||
-        !targetProjId ||
-        !targetSessionId ||
-        !targetCwd;
-      if (needsInfer) {
-        const inferred = inferConfigFromTurns(loadedTurns);
-        const prevMode = targetMode;
-        const prevDev = targetDev;
-        if ((targetMode === "ai" || !targetMode) && inferred.executionMode) targetMode = inferred.executionMode;
-        // A project / session the server has an answer for ("" too: the user cleared it) isn't guessed again
-        if (!targetProjId && inferred.projectId && !configHas(cfg, "project_id")) targetProjId = inferred.projectId;
-        if (!targetSessionId && inferred.sessionId && !configHas(cfg, "session_id")) targetSessionId = inferred.sessionId;
-        if (!targetCwd && inferred.cwd) targetCwd = inferred.cwd;
-        if ((!targetDev || targetDev === "auto") && inferred.deviceId) targetDev = inferred.deviceId;
-
-        // Persist inferred configuration back to server DB if repaired
-        if (targetMode !== prevMode || (targetDev && targetDev !== "auto" && targetDev !== prevDev)) {
-          api.updateAskConversation(data.id, {
-            execution_mode: targetMode,
-            // Unknown isn't saved as "": that would read as "cleared by the user"
-            ...(targetProjId ? { project_id: targetProjId } : {}),
-            ...(targetSessionId ? { session_id: targetSessionId } : {}),
-            model: targetModel,
-            effort: targetEffort,
-            cwd: targetCwd,
-            device_id: targetDev,
-          }).catch(() => {});
-        }
-      }
-
-      setExecutionMode(targetMode);
-      executionModeRef.current = targetMode;
-      setSelectedModel(targetModel);
-      const immCaps = getImmediateCapabilities(targetMode, targetDev);
-      const isKnown = Boolean(
-        !targetModel
-        || immCaps?.models?.some((m) => m.id === targetModel)
-        || FALLBACK_AGENT_MODELS[targetMode]?.some((m) => m.id === targetModel)
-        || /^(gemini-|claude-|gpt-|o[134]|pro$|flash|opus|sonnet|haiku|fable)/i.test(targetModel)
-      );
-      setIsCustomModel(!isKnown);
-      setSelectedEffort(targetEffort);
-      setPermissionMode(normalizePermissionMode(data.permission_mode ?? cfg.permission_mode));
-
-      const isWorktree = Boolean(data.worktree ?? cfg.worktree ?? false);
-      setWorktreeMode(isWorktree);
-      const rawCodeDev = String(data.source_device_id ?? cfg.source_device_id ?? "");
-      const restoredCodeDev = rawCodeDev ? normalizeDeviceId(rawCodeDev) : "";
-      setCodeDevice(restoredCodeDev);
-      codeDeviceRef.current = restoredCodeDev;
-
-      setCompactMode(false);
-      setAiContext(data.ai_context ?? null);
-      setAiCompactSavedText(null);
-
-      const incomingProjTitle = data.project_title || "";
-      if (incomingProjTitle && !isUuidOrHash(incomingProjTitle)) {
-        setSelectedProjectTitle(incomingProjTitle);
-        selectedProjectTitleRef.current = incomingProjTitle;
-      }
-
-      // A device that isn't registered any more is auto: the session's device is picked below. Before the
-      // device list has arrived that can't be told, so wait for it (only then)
-      if (isConcreteDevice(targetDev) && devicesRef.current.length === 0 && devicesLoadedRef.current) {
-        await devicesLoadedRef.current;
-        if (stale()) return;
-      }
-      const devToUse = usableDevice(normalizeDeviceId(targetDev) || "auto", devicesRef.current);
-      setSelectedDevice(devToUse);
-      selectedDeviceRef.current = devToUse;
-      if (targetCwd) {
-        setCwd(targetCwd);
-        setShowCwd(true);
-      } else {
-        setCwd("");
-      }
-
-      const hasMore = Boolean(data.has_more);
-      const total = data.total_turns ?? loadedTurns.length;
-      const snapshot = (projectId: string) =>
-        saveLocalConvSnapshot({
-          id: data.id,
-          turns: loadedTurns,
-          executionMode: targetMode,
-          selectedModel: targetModel,
-          selectedEffort: targetEffort,
-          cwd: targetCwd,
-          selectedDevice: devToUse,
-          selectedProjectId: projectId,
-          selectedProjectTitle: incomingProjTitle || selectedProjectTitleRef.current,
-          selectedSessionId: targetSessionId,
-          worktreeMode: isWorktree,
-          codeDevice: restoredCodeDev,
-          hasMoreTurns: hasMore,
-          totalTurns: total,
-          etag: data._etag,
-          convDetail: data,
-        });
-      snapshot(targetProjId);
-
-      const clearProjectAndSession = (sessionId: string) => {
-        setSelectedProjectId("");
-        selectedProjectIdRef.current = "";
-        setSessions([]);
-        setSelectedSessionId(sessionId);
-      };
-
-      const toolId = AGENT_TOOL_ID[targetMode];
-      if (!toolId) {
-        setProjects([]);
-        clearProjectAndSession("");
-        return;
-      }
-      try {
-        const devForQuery = isConcreteDevice(devToUse) ? devToUse : undefined;
-        const projTicket = ++projectsReqRef.current;
-        const sessTicket = ++sessionsReqRef.current;
-        // 0ms instant hydration from this device's cache
-        setProjects(getCachedProjects(toolId, devForQuery));
-        setSelectedProjectId(targetProjId);
-        selectedProjectIdRef.current = targetProjId;
-        setSessions(targetProjId ? getCachedSessions(targetProjId, devForQuery) : []);
-        setSelectedSessionId(targetSessionId);
-        let projList = await api.listProjects(toolId, devForQuery);
-        if (stale() || projTicket !== projectsReqRef.current) return;
-        if (targetProjId && (!projList || !projList.some((p) => p.id === targetProjId))) {
-          try {
-            const single = await api.getProject(targetProjId);
-            if (stale()) return;
-            if (single && single.id) {
-              projList = [...(projList || []), single];
-              if (single.title && !isUuidOrHash(single.title)) {
-                setSelectedProjectTitle(single.title);
-                selectedProjectTitleRef.current = single.title;
-              }
-            }
-          } catch {}
-        }
-        const projs = projList || [];
-        setProjects(projs);
-        saveCachedProjects(toolId, devForQuery, projs);
-
-        let matchedProj = targetProjId ? projs.find((p) => p.id === targetProjId) : undefined;
-        if (!matchedProj && targetCwd) {
-          const cleanCwd = targetCwd.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-          const folderName = cleanCwd.split("/").filter(Boolean).pop();
-          matchedProj = projs.find((p) => {
-            if (!p.source_path) return false;
-            const sp = p.source_path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-            if (sp === cleanCwd) return true;
-            if (sp.endsWith(cleanCwd) || cleanCwd.endsWith(sp)) return true;
-            if (sp.includes(cleanCwd) || cleanCwd.includes(sp)) return true;
-            if (folderName && (p.title?.toLowerCase() === folderName || p.slug?.toLowerCase() === folderName)) return true;
-            return false;
-          });
-        }
-
-        if (matchedProj && matchedProj.title && !isUuidOrHash(matchedProj.title)) {
-          setSelectedProjectTitle(matchedProj.title);
-          selectedProjectTitleRef.current = matchedProj.title;
-        }
-
-        const effectiveProjId = matchedProj ? matchedProj.id : targetProjId;
-        if (!effectiveProjId) {
-          clearProjectAndSession(targetSessionId);
-          return;
-        }
-        setSelectedProjectId(effectiveProjId);
-        selectedProjectIdRef.current = effectiveProjId;
-        if (effectiveProjId !== targetProjId) snapshot(effectiveProjId);
-        const cachedSess = getCachedSessions(effectiveProjId, devForQuery);
-        setSessions(cachedSess);
-        setLoadingSessions(cachedSess.length === 0);
-        try {
-          const res = await api.getProjectConversations(effectiveProjId, 0, 50, "desc", devForQuery, SESSION_PICKER_LIST);
-          if (stale() || sessTicket !== sessionsReqRef.current) return;
-          const sessList = res?.sessions || [];
-          setSessions(sessList);
-          saveCachedSessions(effectiveProjId, devForQuery, sessList);
-          setSelectedSessionId(targetSessionId);
-          // A conversation saved without a device runs where its session ran
-          const ranOn = sessList.find((x) => (x.session_id || x.conversation_id) === targetSessionId)?.device_id;
-          const pinned = ranOn ? normalizeDeviceId(ranOn) : "";
-          if (!devForQuery && isConcreteDevice(pinned)) {
-            setSelectedDevice(pinned);
-            selectedDeviceRef.current = pinned;
-            const folder = targetCwd || projectPathOn(matchedProj, folderDev(pinned));
-            if (folder) {
-              setCwd(folder);
-              setShowCwd(true);
-            }
-            api.updateAskConversation(data.id, { device_id: pinned, ...(folder ? { cwd: folder } : {}) }).catch(() => {});
-          }
-        } catch (e) {
-          if (stale() || sessTicket !== sessionsReqRef.current) return;
-          console.error("Failed to restore project sessions:", e);
-          setSessions([]);
-          setSelectedSessionId(targetSessionId);
-        } finally {
-          if (sessTicket === sessionsReqRef.current) setLoadingSessions(false);
-        }
-      } catch (e) {
-        if (stale()) return;
-        console.error("Failed to load projects for mode:", e);
-        setProjects([]);
-        clearProjectAndSession(targetSessionId);
-      }
-    },
-    [folderDev, normalizeDeviceId]
-  );
+  const { upsertConversationSummary, restoreCascade, loadEarlierHistoryTurns } = useAskConversationLoader({
+    idParam,
+    qParam,
+    loadingMoreTurns,
+    totalTurns,
+    turns,
+    chatScrollRef,
+    turnsRef,
+    devicesRef,
+    devicesLoadedRef,
+    projectsRef,
+    selectedDeviceRef,
+    codeDeviceRef,
+    executionModeRef,
+    selectedProjectIdRef,
+    selectedProjectTitleRef,
+    projectsReqRef,
+    sessionsReqRef,
+    cascadeGenRef,
+    cascadeDoneRef,
+    activeConversationIdRef,
+    openedConvIdRef,
+    lastRestoredIdRef,
+    initialRestoredFromSnapshotRef,
+    isNewChatModeRef,
+    streamingRef,
+    abortRef,
+    awayFromAskRef,
+    leftAskAtRef,
+    isUnmountedRef,
+    userCancelledRef,
+    pendingScrollToBottomRef,
+    loadConversationRef,
+    loadConversationsRef,
+    attachRunRef,
+    conversationMutations,
+    getAskCache,
+    replaceAskUrl: replaceAskUrlWithRef,
+    folderDev,
+    normalizeDeviceId,
+    beginRestore,
+    endRestore,
+    scrollConversationToBottom,
+    setConversations,
+    setTurns,
+    setVisibleTailCount,
+    setHasMoreTurns,
+    setTotalTurns,
+    setLoadingMoreTurns,
+    setActiveConversationId,
+    setStreaming,
+    setExecutionMode,
+    setSelectedModel,
+    setIsCustomModel,
+    setSelectedEffort,
+    setPermissionMode,
+    setWorktreeMode,
+    setCodeDevice,
+    setCompactMode,
+    setAiContext,
+    setAiCompactSavedText,
+    setSelectedProjectTitle,
+    setSelectedDevice,
+    setCwd,
+    setShowCwd,
+    setProjects,
+    setSelectedProjectId,
+    setSessions,
+    setSelectedSessionId,
+    setLoadingSessions,
+  });
+  const loadAllHistoryTurns = loadEarlierHistoryTurns;
 
   // Load single conversation
   // Defined further down; a conversation that turns out to be gone opens a new chat through it
@@ -1449,53 +1159,7 @@ function AskPageContent() {
       endRestore(gen);
     }
   }, [applyCachedCascade, beginRestore, detachStream, endRestore, restoreCascade, upsertConversationSummary, scrollConversationToBottom, setInput, setTurns]);
-
-  // Load earlier history for long conversation (Cursor Pagination)
-  const loadEarlierHistoryTurns = useCallback(async () => {
-    const currentId = activeConversationIdRef.current;
-    if (!currentId || loadingMoreTurns) return;
-    setLoadingMoreTurns(true);
-    try {
-      const scrollEl = chatScrollRef.current;
-      const prevScrollHeight = scrollEl?.scrollHeight || 0;
-      const prevScrollTop = scrollEl?.scrollTop || 0;
-
-      // 找到当前前端已有轮次的最早 index
-      const earliestTurn = turnsRef.current[0];
-      const beforeIndex = typeof earliestTurn?.index === "number"
-        ? earliestTurn.index
-        : Math.max(0, (totalTurns || turnsRef.current.length) - turnsRef.current.length);
-
-      if (beforeIndex <= 0) {
-        setHasMoreTurns(false);
-        return;
-      }
-
-      const data = await api.getAskConversation(currentId, 40, { before: beforeIndex });
-      if (data.id === activeConversationIdRef.current && Array.isArray(data.turns) && data.turns.length > 0) {
-        const newTurns = [...data.turns, ...turnsRef.current];
-        turnsRef.current = newTurns;
-        setTurns(newTurns);
-        setVisibleTailCount((prev) => prev + data.turns.length);
-        setHasMoreTurns(Boolean(data.has_more));
-        if (data.total_turns) setTotalTurns(data.total_turns);
-
-        requestAnimationFrame(() => {
-          if (scrollEl) {
-            const newScrollHeight = scrollEl.scrollHeight;
-            scrollEl.scrollTop = prevScrollTop + (newScrollHeight - prevScrollHeight);
-          }
-        });
-      } else {
-        setHasMoreTurns(false);
-      }
-    } catch (e) {
-      console.error("Failed to load earlier history turns:", e);
-    } finally {
-      setLoadingMoreTurns(false);
-    }
-  }, [loadingMoreTurns, totalTurns, setTurns]);
-  const loadAllHistoryTurns = loadEarlierHistoryTurns;
+  loadConversationRef.current = loadConversation;
 
   // Start fresh chat
   const startNewChat = useCallback(() => {
@@ -1753,287 +1417,7 @@ function AskPageContent() {
     }
   }, [devices, turns, selectedDevice, normalizeDeviceId, persistCurrentConfig]);
 
-  // Check URL params (?id=... or ?q=...)
-  const qParam = searchParams.get("q");
-  const deviceParam = searchParams.get("device");
-  const modeParam = searchParams.get("mode") as ExecutionMode | null;
   const initialSentRef = useRef(false);
-
-  const loadConversationRef = useRef(loadConversation);
-  loadConversationRef.current = loadConversation;
-  const restoreCascadeRef = useRef(restoreCascade);
-  restoreCascadeRef.current = restoreCascade;
-  const loadConversationsRef = useRef(loadConversations);
-  loadConversationsRef.current = loadConversations;
-
-  useEffect(() => {
-    // If not currently on the /ask route (e.g. view is kept alive in background),
-    // do NOT trigger checkAndRestore or re-fetch conversations!
-    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/ask")) {
-      awayFromAskRef.current = true;
-      if (!leftAskAtRef.current) leftAskAtRef.current = Date.now();
-      return;
-    }
-    // Back on /ask from another menu: what went on meanwhile (a run started elsewhere, replies saved)
-    // is the watchdog's check, cheap for a conversation still open here
-    const cameBack = awayFromAskRef.current;
-    const awayFromAskMs = cameBack && leftAskAtRef.current > 0 ? Date.now() - leftAskAtRef.current : 0;
-    awayFromAskRef.current = false;
-    leftAskAtRef.current = 0;
-
-    // 无论本地是否有缓存，挂载时始终在后台发起全量最新会话 SWR 刷新，保证增量/多端会话实时同步
-    loadConversationsRef.current("all");
-
-    const checkAndRestore = async () => {
-      // 若处于明确的新建对话模式且无显式 URL 参数，彻底阻断任何自动恢复！
-      if (isNewChatModeRef.current && !idParam && !qParam) {
-        return;
-      }
-      // The URL change opening a conversation (or a new chat's run naming its own) makes: it is
-      // already open here, being loaded or its run followed. Restoring it again attached the same
-      // run a second time and replayed it from the start.
-      const followingRun = (id: string) =>
-        activeConversationIdRef.current === id && streamingRef.current && Boolean(abortRef.current && !abortRef.current.signal.aborted);
-      if (idParam && !qParam && (openedConvIdRef.current === idParam || followingRun(idParam))) {
-        let toBottom = false;
-        try {
-          if (localStorage.getItem("memento_pending_jump_conv_id") === idParam) {
-            localStorage.removeItem("memento_pending_jump_conv_id");
-            toBottom = true;
-          }
-          if (new URLSearchParams(window.location.search).get("scroll") === "bottom") {
-            toBottom = true;
-            replaceAskUrl(hiddenUrlRef, `/ask?id=${idParam}`);
-          }
-        } catch {}
-        if (toBottom) {
-          pendingScrollToBottomRef.current = true;
-          scrollConversationToBottom(true);
-        }
-        if (cameBack) {
-          window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: awayFromAskMs } }));
-        }
-        return;
-      }
-      if (idParam || qParam) {
-        isNewChatModeRef.current = false;
-      }
-      // While this looks, the user may start a new chat or open another conversation: theirs stays
-      let openedAtStart = openedConvIdRef.current;
-      const userMovedOn = () => isNewChatModeRef.current || openedConvIdRef.current !== openedAtStart;
-
-      // Determine target conversation ID:
-      // 1) Explicit URL idParam
-      // 2) Stored in localStorage from last session
-      // 3) Currently active in askCache
-      let resolvedTargetId = idParam;
-      if (!resolvedTargetId && !qParam) {
-        if (typeof window !== "undefined") {
-          resolvedTargetId = readLastAskConversationId() || askCache?.activeConversationId || null;
-        }
-        if (!resolvedTargetId) {
-          try {
-            const recent = await api.getRecentActiveConversation();
-            // 只有当服务端存在真正未结束的活跃后台任务 (active_run: true) 时才无缝挂接，绝不可把已结束的旧历史会话强加回填给新建态！
-            if (recent && recent.id && recent.active_run) {
-              resolvedTargetId = recent.id;
-            }
-          } catch {}
-        }
-        // Back on /ask from another menu with the conversation still open here: put its id back in the
-        // URL, nothing to restore
-        if (resolvedTargetId && (openedConvIdRef.current === resolvedTargetId || followingRun(resolvedTargetId))) {
-          if (userMovedOn()) return;
-          replaceAskUrl(hiddenUrlRef, `/ask?id=${resolvedTargetId}`);
-          if (cameBack) {
-            window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: awayFromAskMs } }));
-          }
-          return;
-        }
-      }
-
-      isUnmountedRef.current = false;
-      userCancelledRef.current = false;
-
-      // Check for any active runs: start with in-memory askCache.activeRun
-      let activeRunToAttach: Pick<AskRunSummary, "conversation_id" | "question"> & Partial<AskRunSummary> | null = askCache?.activeRun
-        ? {
-            conversation_id: askCache.activeRun.convId,
-            question: askCache.activeRun.question,
-            started_at: askCache.activeRun.startedAt,
-          }
-        : null;
-
-      try {
-        const activeRuns = await api.listAskRuns(0);
-        if (Array.isArray(activeRuns)) {
-          const serverMatch = resolvedTargetId
-            ? activeRuns.find((r) => r.conversation_id === resolvedTargetId && !r.done && !r.cancelled)
-            : null;
-          if (serverMatch) {
-            activeRunToAttach = serverMatch;
-          } else if (resolvedTargetId && activeRunToAttach && activeRunToAttach.conversation_id === resolvedTargetId) {
-            // Server confirmed this run is NO LONGER running!
-            activeRunToAttach = null;
-            streamingRef.current = false;
-            setStreaming(false);
-            if (askCache) {
-              askCache.streaming = false;
-              askCache.activeRun = null;
-            }
-          } else if (!activeRunToAttach && !idParam && !resolvedTargetId) {
-            // Only when nothing was open here: a run going on elsewhere (another device, a script calling the
-            // API) mustn't take the place of the conversation the user left open (11-17: every test run
-            // started over the API pulled the phone into it, and it then stayed as the last one opened).
-            // The list may hold runs that already ended (a shared answer reaches further back)
-            const running = activeRuns.find((r) => !r.done && !r.cancelled);
-            if (running) {
-              activeRunToAttach = running;
-              resolvedTargetId = running.conversation_id;
-            }
-          }
-        }
-      } catch (err) {
-        console.error("Failed to check active runs:", err);
-      }
-
-      if (!resolvedTargetId || userMovedOn()) return;
-
-      // If an active run is currently ongoing on the server: MUST reattach live stream!
-      if (activeRunToAttach) {
-        const targetConvId = activeRunToAttach.conversation_id || resolvedTargetId;
-        // Opened by this restore: the URL it sets below is its own echo
-        openedConvIdRef.current = targetConvId;
-        openedAtStart = targetConvId;
-        activeConversationIdRef.current = targetConvId;
-        setActiveConversationId(targetConvId);
-        lastRestoredIdRef.current = targetConvId;
-        initialRestoredFromSnapshotRef.current = false;
-        streamingRef.current = true;
-        setStreaming(true);
-        if (askCache) {
-          askCache.streaming = true;
-          askCache.activeRun = {
-            convId: targetConvId,
-            question: activeRunToAttach.question || "",
-            startedAt: normalizeEpochMs(activeRunToAttach.started_at),
-          };
-        }
-        if (!idParam) {
-          replaceAskUrl(hiddenUrlRef, `/ask?id=${targetConvId}`);
-        }
-        setLastAskConversationId(targetConvId);
-
-        let baseTurns = (activeConversationIdRef.current === targetConvId && turns.length > 0)
-          ? turns
-          : (askCache && askCache.activeConversationId === targetConvId && askCache.turns.length > 0 ? askCache.turns : []);
-        // The running conversation's whole cascade, with its device's project and session lists: setting
-        // only the fields it has left the previous conversation's lists (and empty fields) on screen
-        const gen = beginRestore();
-        let restoring: Promise<void> = Promise.resolve();
-        try {
-          const data = await api.getAskConversation(targetConvId, 40);
-          if (data.turns && data.turns.length > 0 && (baseTurns.length === 0 || baseTurns.some((t) => !t.created_at))) {
-            baseTurns = data.turns;
-          }
-          if (gen === cascadeGenRef.current) restoring = restoreCascadeRef.current(data, baseTurns, gen);
-        } catch {}
-        if (userMovedOn()) {
-          void restoring.catch(() => {}).finally(() => endRestore(gen));
-          return;
-        }
-        attachRunRef.current?.(
-          targetConvId,
-          activeRunToAttach.question || "",
-          baseTurns,
-          undefined,
-          activeRunToAttach.started_at,
-          activeRunToAttach.events,
-          activeRunToAttach.attachments,
-        );
-        pendingScrollToBottomRef.current = true;
-        scrollConversationToBottom(true);
-        void restoring.catch(() => {}).finally(() => endRestore(gen));
-        return;
-      }
-
-      let forceJumpToBottom = false;
-      try {
-        const pendingJump = localStorage.getItem("memento_pending_jump_conv_id");
-        if (pendingJump && pendingJump === resolvedTargetId) {
-          forceJumpToBottom = true;
-          localStorage.removeItem("memento_pending_jump_conv_id");
-        }
-        const sp = new URLSearchParams(window.location.search);
-        if (sp.get("scroll") === "bottom") {
-          forceJumpToBottom = true;
-          replaceAskUrl(hiddenUrlRef, `/ask?id=${resolvedTargetId}`);
-        }
-      } catch {}
-
-      if (forceJumpToBottom) {
-        initialRestoredFromSnapshotRef.current = false;
-        loadConversationRef.current(resolvedTargetId, { limit: 40, preserveScroll: false, force: true });
-        return;
-      }
-
-      if (streamingRef.current) return;
-
-      // Kept state is only whole when its restore finished and the picked project's list came with it. The
-      // page can mount twice on the phone: the second copy took the conversation id from askCache while the
-      // first copy's restore filled lists nobody saw, so the project picker said "no projects" and the
-      // session picker showed only the session already picked (seen 2026-11-12).
-      const cascadeKept =
-        cascadeDoneRef.current && (!selectedProjectIdRef.current || projectsRef.current.length > 0);
-
-      if (
-        cascadeKept &&
-        lastRestoredIdRef.current === resolvedTargetId &&
-        activeConversationIdRef.current === resolvedTargetId &&
-        !initialRestoredFromSnapshotRef.current &&
-        !turns.some((t) => !t.created_at)
-      ) {
-        openedConvIdRef.current = resolvedTargetId;
-        setLastAskConversationId(resolvedTargetId);
-        return;
-      }
-
-      // If already cached in memory (and not just hydrated from localStorage snapshot) with complete turns and no active background run: keep in-memory state!
-      if (
-        cascadeKept &&
-        !initialRestoredFromSnapshotRef.current &&
-        askCache &&
-        askCache.activeConversationId === resolvedTargetId &&
-        askCache.turns.length > 0 &&
-        turns.length > 0 &&
-        !turns.some((t) => !t.created_at)
-      ) {
-        lastRestoredIdRef.current = resolvedTargetId;
-        openedConvIdRef.current = resolvedTargetId;
-        setLastAskConversationId(resolvedTargetId);
-        const targetScroll = askCache.scrollTop;
-        if (typeof targetScroll === "number" && targetScroll > 0 && chatScrollRef.current) {
-          chatScrollRef.current.scrollTop = targetScroll;
-          requestAnimationFrame(() => {
-            if (chatScrollRef.current) {
-              chatScrollRef.current.scrollTop = targetScroll;
-            }
-          });
-        }
-        return;
-      }
-
-      const preserveScroll = initialRestoredFromSnapshotRef.current;
-      initialRestoredFromSnapshotRef.current = false;
-      // Load conversation fresh from DB to ensure runtime mode, project, and session are properly restored!
-      loadConversationRef.current(resolvedTargetId, { limit: 40, preserveScroll });
-    };
-
-    checkAndRestore();
-    // Runs when the page is opened or navigated (idParam/qParam), reading the turns as they are then; on every turn
-    // change it would restore the conversation again mid-reply.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idParam, qParam, scrollConversationToBottom, beginRestore, endRestore]);
 
   // Support instantaneous chat navigation / switching via notifications or banners
   useAskNavigation({
@@ -2087,54 +1471,6 @@ function AskPageContent() {
       ro.disconnect();
     };
   }, []);
-
-  // Follow the stream as tokens land & handle conversation switching auto-scroll
-  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isInitialScrollMountRef = useRef<boolean>(true);
-  useEffect(() => {
-    // 1. 切换会话或新加载会话：全速多阶段锁定滚动到最新位置
-    if (pendingScrollToBottomRef.current) {
-      pendingScrollToBottomRef.current = false;
-      userScrolledAwayRef.current = false;
-      isUserInteractingRef.current = false;
-      scrollConversationToBottom(true, true);
-      return;
-    }
-
-    // 2. 跨菜单切回同一会话时保留阅读位置；若是全新挂载但无缓存位置则自动落到最新位置
-    if (isInitialScrollMountRef.current) {
-      isInitialScrollMountRef.current = false;
-      const targetScroll = askCache?.scrollTop;
-      if (typeof targetScroll === "number" && targetScroll > 0 && chatScrollRef.current) {
-        chatScrollRef.current.scrollTop = targetScroll;
-        requestAnimationFrame(() => {
-          if (chatScrollRef.current) chatScrollRef.current.scrollTop = targetScroll;
-        });
-        return;
-      }
-      if (turns.length > 0) {
-        scrollConversationToBottom(true);
-        return;
-      }
-    }
-
-    // 3. 流式生成过程中的防抖自动跟踪滚动（若用户正在触摸或已向上滑看历史，则坚决锁定视图，绝不强行滚底对抗）
-    if (!streamingRef.current) return;
-    if (isUserInteractingRef.current || userScrolledAwayRef.current) return;
-    if (scrollTimerRef.current) return;
-    scrollTimerRef.current = setTimeout(() => {
-      scrollTimerRef.current = null;
-      requestAnimationFrame(() => {
-        if (isUserInteractingRef.current || userScrolledAwayRef.current) return;
-        if (streamingRef.current && chatScrollRef.current) {
-          // Not "the user scrolled away" when it's far from the bottom: a tool card or a long code block
-          // lands more than a screen at once. Only the user scrolling up says that (onScroll).
-          const el = chatScrollRef.current;
-          el.scrollTop = el.scrollHeight;
-        }
-      });
-    }, 60);
-  }, [turns, activeConversationId, scrollConversationToBottom]);
 
   const postNativeLiveActivityRef = useRef<((
     action: LiveActivityAction,
@@ -2247,72 +1583,6 @@ function AskPageContent() {
     onConversationFileSyncedRef,
     wakeCoalesceMs: WAKE_COALESCE_MS,
   });
-
-  // Mobile touch gestures & smooth keyboard dismissal without interrupting iOS WebKit inertia
-  const touchStartY = useRef<number | null>(null);
-
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    isUserInteractingRef.current = true;
-    if (touchInteractionTimeoutRef.current) {
-      clearTimeout(touchInteractionTimeoutRef.current);
-      touchInteractionTimeoutRef.current = null;
-    }
-
-    // 用户一触碰屏幕，立即掐断所有后台滚动定时器，绝不人机对抗
-    if (scrollSettleTimersRef.current.length > 0) {
-      scrollSettleTimersRef.current.forEach(clearTimeout);
-      scrollSettleTimersRef.current = [];
-    }
-
-    touchStartY.current = e.touches[0].clientY;
-  }, []);
-
-  const handleTouchEnd = useCallback((e: React.TouchEvent) => {
-    if (touchStartY.current !== null && e.changedTouches && e.changedTouches[0]) {
-      const deltaY = e.changedTouches[0].clientY - touchStartY.current;
-      // 仅在手势完成且手指向下划动显著（> 45px）时安全失焦收起键盘，不破坏滑动连续性
-      if (deltaY > 45) {
-        const active = document.activeElement;
-        if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
-          (active as HTMLElement).blur();
-        }
-      }
-    }
-
-    touchStartY.current = null;
-
-    // 保留 300ms 的惯性保护窗口，等待 iOS 惯性滑动自然衰减完毕
-    if (touchInteractionTimeoutRef.current) {
-      clearTimeout(touchInteractionTimeoutRef.current);
-    }
-    touchInteractionTimeoutRef.current = setTimeout(() => {
-      isUserInteractingRef.current = false;
-    }, 300);
-  }, []);
-
-  const handleTouchCancel = useCallback(() => {
-    touchStartY.current = null;
-    if (touchInteractionTimeoutRef.current) {
-      clearTimeout(touchInteractionTimeoutRef.current);
-    }
-    touchInteractionTimeoutRef.current = setTimeout(() => {
-      isUserInteractingRef.current = false;
-    }, 300);
-  }, []);
-
-  const handleWheel = useCallback(() => {
-    isUserInteractingRef.current = true;
-    if (scrollSettleTimersRef.current.length > 0) {
-      scrollSettleTimersRef.current.forEach(clearTimeout);
-      scrollSettleTimersRef.current = [];
-    }
-    if (touchInteractionTimeoutRef.current) {
-      clearTimeout(touchInteractionTimeoutRef.current);
-    }
-    touchInteractionTimeoutRef.current = setTimeout(() => {
-      isUserInteractingRef.current = false;
-    }, 300);
-  }, []);
 
   // Voice Input (Speech-to-Text) with real-time recognition & smart mobile fallback
   const syncVoiceInputCache = useCallback((nextVal: string) => {
@@ -2571,711 +1841,63 @@ function AskPageContent() {
   }, []);
   postNativeLiveActivityRef.current = postNativeLiveActivity;
 
-  // Read one SSE response of a run, applying its events. Returns true once the run is done.
-  const consumeRun = useCallback(async (res: Response, cursor: RunCursor, ctrl: AbortController): Promise<boolean> => {
-    const reader = res.body!.getReader();
-    const kick = () => {
-      reader.cancel().catch(() => {});
-    };
-    kickStreamRef.current = kick;
-    lastStreamActivityRef.current = Date.now(); // connected: the watchdog counts silence from here
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let sawDone = false;
-    let laStepCount = 1;
-    let laLastStatus = "";
-    let laStartedSent = false;
-    let runExecutionMode: string | undefined = cursor.executionMode;
-    const laStartEpoch = Math.floor(Date.now() / 1000);
-
-    const postLiveActivity = (
-      action: "start" | "update" | "end",
-      patch: {
-        conversationId?: string;
-        status: string;
-        currentStep: string;
-        toolName?: string | null;
-        executionMode?: string | null;
-        engine?: string | null;
-      },
-    ) => {
-      postNativeLiveActivity(action, {
-        ...patch,
-        executionMode: patch.executionMode || runExecutionMode || cursor.executionMode,
-        conversationId: patch.conversationId || cursor.convId || activeConversationIdRef.current,
-        stepCount: laStepCount,
-        startedAtEpoch: laStartEpoch,
-      });
-    };
-
-    const handleFrame = (frame: string) => {
-      // Detached (another conversation or a new chat opened): a chunk already read is not this screen's
-      if (ctrl.signal.aborted) return;
-      lastStreamActivityRef.current = Date.now();
-      const { id: parsedId, evt: parsedEvt } = parseRunFrame(frame);
-      if (parsedId !== null) {
-        cursor.lastId = parsedId;
-        const cid = cursor.convId || activeConversationIdRef.current;
-        if (cid) {
-          const prevCur = activeRunCursorRef.current;
-          activeRunCursorRef.current = {
-            convId: cid,
-            lastId: parsedId,
-            startedAtSec:
-              prevCur?.convId === cid
-                ? prevCur.startedAtSec
-                : askCache?.activeRun?.startedAt
-                  ? normalizeEpochMs(askCache.activeRun.startedAt) / 1000
-                  : Date.now() / 1000,
-            question: prevCur?.convId === cid ? prevCur.question : lastSentQuestionRef.current || "",
-          };
-        }
-      }
-      if (!parsedEvt) return;
-      const evt = parsedEvt;
-
-      if (evt.type === "run_started" && evt.conversation_id) {
-        cursor.convId = evt.conversation_id;
-        if (evt.execution_mode) {
-          runExecutionMode = evt.execution_mode;
-          cursor.executionMode = evt.execution_mode;
-        }
-        if (!laStartedSent) {
-          laStartedSent = true;
-          postLiveActivity("start", {
-            conversationId: evt.conversation_id,
-            status: "running",
-            currentStep: "正在启动任务...",
-            executionMode: evt.execution_mode,
-          });
-        }
-      } else if (evt.type === "conversation_id" && evt.id) {
-        cursor.convId = evt.id;
-        if (evt.execution_mode) {
-          runExecutionMode = evt.execution_mode;
-          cursor.executionMode = evt.execution_mode;
-        }
-        // A new chat learning its id. Replayed when a run is reattached: the conversation is open
-        // already, and switching to it again re-ran the restore and attached the run twice.
-        if (activeConversationIdRef.current !== evt.id) {
-          openedConvIdRef.current = evt.id;
-          activeConversationIdRef.current = evt.id;
-          setActiveConversationId(evt.id);
-          replaceAskUrl(hiddenUrlRef, `/ask?id=${evt.id}`);
-          setLastAskConversationId(evt.id);
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(new CustomEvent("memento_ask_start", { detail: { conversation_id: evt.id } }));
-          }
-        }
-        if (!laStartedSent) {
-          laStartedSent = true;
-          postLiveActivity("start", {
-            conversationId: evt.id,
-            status: "running",
-            currentStep: "正在启动任务...",
-          });
-        }
-        if (evt.user_created_at) {
-          const cur = [...turnsRef.current];
-          if (cur.length >= 2 && cur[cur.length - 2].role === "user") {
-            cur[cur.length - 2] = {
-              ...cur[cur.length - 2],
-              created_at: evt.user_created_at || normalizeIsoTimestamp(cur[cur.length - 2].created_at),
-            };
-            turnsRef.current = cur;
-          }
-          patchLast((x) => ({
-            ...x,
-            started_at: evt.user_created_at || normalizeIsoTimestamp(x.started_at),
-          }));
-        }
-        if (askCache) {
-          askCache.streaming = true;
-          askCache.activeRun = {
-            convId: evt.id,
-            question: lastSentQuestionRef.current || "",
-            startedAt: normalizeEpochMs(askCache.activeRun?.startedAt),
-          };
-        }
-      } else if (evt.type === "sources") {
-        patchLast((x) => ({ ...x, sources: evt.sources ?? [] }));
-      } else if (evt.type === "context_stats") {
-        setAiContext((prev) => ({
-          ...(prev || { estimated_tokens: 0, budget_tokens: 64000 }),
-          estimated_tokens: typeof evt.estimated_tokens === "number" ? evt.estimated_tokens : (prev?.estimated_tokens ?? 0),
-          ...(typeof evt.raw_tokens === "number" ? { raw_tokens: evt.raw_tokens } : {}),
-          budget_tokens: typeof evt.budget_tokens === "number" ? evt.budget_tokens : (prev?.budget_tokens ?? 64000),
-          ...(typeof evt.total_turns === "number" ? { total_turns: evt.total_turns } : {}),
-          ...(typeof evt.active_turns === "number" ? { active_turns: evt.active_turns } : {}),
-          ...(typeof evt.compacted_turns === "number" ? { compacted_turns: evt.compacted_turns } : {}),
-          ...(typeof evt.has_checkpoint === "boolean" ? { has_checkpoint: evt.has_checkpoint } : {}),
-          ...(typeof evt.checkpoint_summary === "string" ? { checkpoint_summary: evt.checkpoint_summary } : {}),
-          ...(typeof evt.compact_recommended === "boolean" ? { compact_recommended: evt.compact_recommended } : {}),
-          ...(typeof evt.in_loop === "boolean" ? { in_loop: evt.in_loop } : {}),
-        }));
-      } else if (evt.type === "context_compacted") {
-        const notice: TurnCompactionNotice = {
-          scope: evt.scope || "history",
-          mode: evt.mode || "auto",
-          before_tokens: evt.before_tokens ?? 0,
-          after_tokens: evt.after_tokens ?? 0,
-          saved_tokens: evt.saved_tokens ?? 0,
-          compacted_turns: evt.compacted_turns,
-          summary: evt.summary,
-        };
-        patchLast((x) => ({ ...x, compaction: notice }));
-        setAiContext((prev) => ({
-          ...(prev || { estimated_tokens: notice.after_tokens, budget_tokens: 64000 }),
-          estimated_tokens: notice.after_tokens,
-          ...(typeof evt.compacted_turns === "number" && evt.scope === "history" ? { compacted_turns: evt.compacted_turns } : {}),
-          ...(evt.scope === "history" && evt.summary ? { has_checkpoint: true, checkpoint_summary: evt.summary } : {}),
-        }));
-      } else if (evt.type === "tool_call") {
-        laStepCount += 1;
-        laLastStatus = "tool";
-        const callObj: Partial<ToolCallItem> = evt.call || {};
-        const tName = evt.name || callObj.name || "tool";
-        const tArgs = (evt.args || callObj.args || {}) as Record<string, unknown>;
-        const stepDesc = formatLiveActivityToolStep(tName, tArgs);
-        postLiveActivity("update", {
-          status: "tool",
-          currentStep: stepDesc,
-          toolName: tName,
-        });
-        patchLast((x) => withToolCall(x, evt));
-      } else if (evt.type === "task_progress") {
-        if (evt.status) {
-          const isRawRunning = String(evt.status).trim().toLowerCase() === "running";
-          if (!isRawRunning || laLastStatus !== "background") {
-            const nextStatus = laLastStatus === "background" && !isRawRunning ? "background" : "executing";
-            laLastStatus = nextStatus;
-            postLiveActivity("update", {
-              status: nextStatus,
-              currentStep: formatLiveActivityProgressStep(evt.status),
-            });
-          }
-        }
-        const progDev = evt.device_id || evt.device_name;
-        if (progDev && !["auto", "ask_only", "all"].includes(progDev.toLowerCase()) && (!selectedDevice || selectedDevice === "auto")) {
-          const normProgDev = normalizeDeviceId(progDev);
-          if (normProgDev && normProgDev !== "auto") {
-            setSelectedDevice(normProgDev);
-          }
-        }
-        patchLast((x) => withTaskProgress(x, evt));
-      } else if (evt.type === "task_chunk" || evt.type === "tool_stream") {
-        patchLast((x) => withTaskChunk(x, evt));
-      } else if (evt.type === "tool_result") {
-        patchLast((x) => withToolResult(x, evt));
-
-        // 智能瘦身或新会话生成时，无缝同步最新的底层 session_id 与实际执行设备，并复位瘦身模式
-        const evtResult = evt.result as { session_id?: string; device_id?: string; device_name?: string; session_reset?: boolean } | undefined;
-            const newSid = evtResult?.session_id;
-        const resDevRaw = evtResult?.device_id || evtResult?.device_name;
-        const patchCfg: Record<string, unknown> = { compact_mode: false };
-        if (evtResult?.session_reset) {
-          // 设备上的会话已失效：下一问开新会话，而不是再去续接它
-          setSelectedSessionId("");
-          patchCfg.session_id = "";
-        } else if (newSid && typeof newSid === "string") {
-          setSelectedSessionId(newSid);
-          patchCfg.session_id = newSid;
-        }
-        if (resDevRaw && typeof resDevRaw === "string" && !["auto", "ask_only", "all"].includes(resDevRaw.toLowerCase())) {
-          const normResDev = normalizeDeviceId(resDevRaw);
-          if (normResDev && normResDev !== "auto" && (!selectedDevice || selectedDevice === "auto")) {
-            setSelectedDevice(normResDev);
-            patchCfg.device_id = normResDev;
-          }
-        }
-        setCompactMode(false);
-        persistCurrentConfig(patchCfg);
-      } else if (evt.type === "task_event" && evt.event) {
-        const event = evt.event;
-        if (event.kind === "background" && Array.isArray(event.tasks)) {
-          const nextTasks = event.tasks as Array<{ id: string; description?: string }>;
-          setBackgroundTasks((prev) => {
-            if (
-              prev.length === nextTasks.length &&
-              prev.every((t, idx) => t.id === nextTasks[idx]?.id && t.description === nextTasks[idx]?.description)
-            ) {
-              return prev;
-            }
-            return nextTasks;
-          });
-        }
-        if (event.kind === "steer" && (event.status === "late" || event.status === "unsupported") && event.text) {
-          const text = String(event.text);
-          updateFollowUps((items) => requeue(items, text));
-        }
-        const laEventUpdate = formatLiveActivityTaskEvent(event as Record<string, unknown>);
-        if (laEventUpdate) {
-          const isRepeatedThinking = laEventUpdate.status === "thinking" && event.kind === "thinking" && laLastStatus === "thinking";
-          if (!isRepeatedThinking) {
-            if (event.kind === "tool") laStepCount += 1;
-            laLastStatus = laEventUpdate.status;
-            postLiveActivity("update", {
-              status: laEventUpdate.status,
-              currentStep: laEventUpdate.currentStep,
-              ...(laEventUpdate.toolName !== undefined ? { toolName: laEventUpdate.toolName } : {}),
-            });
-          }
-        }
-        const taskEvt = { ...evt, event };
-        patchLast((x) => withTaskEvent(x, taskEvt), event.kind === "question");
-      } else if (evt.type === "thinking" && evt.text) {
-        if (laLastStatus !== "thinking") {
-          laLastStatus = "thinking";
-          postLiveActivity("update", {
-            status: "thinking",
-            currentStep: "正在深度思考与推演...",
-          });
-        }
-        patchLast((x) => ({ ...x, thinking: (x.thinking || "") + evt.text }));
-      } else if (evt.type === "delta" && evt.text) {
-        if (laLastStatus !== "generating") {
-          laLastStatus = "generating";
-          postLiveActivity("update", {
-            status: "generating",
-            currentStep: "正在生成回复...",
-          });
-        }
-        patchLast((x) => ({ ...x, content: x.content + evt.text }));
-      } else if (evt.type === "done") {
-        sawDone = true;
-        streamingRef.current = false;
-        setStreaming(false);
-        setIsReconnecting(false);
-        clearRunningTurnSnapshot(cursor.convId || activeConversationIdRef.current);
-        activeRunCursorRef.current = null;
-        if (askCache) {
-          askCache.streaming = false;
-          askCache.activeRun = null;
-        }
-        postLiveActivity("end", {
-          status: "done",
-          currentStep: "任务完成",
-        });
-        const doneIso = evt.assistant_created_at || new Date().toISOString();
-        patchLast((x) => {
-          const startIso = normalizeIsoTimestamp(x.started_at);
-          const computedDur =
-            typeof evt.duration_ms === "number"
-              ? evt.duration_ms
-              : startIso
-                ? Math.max(0, new Date(doneIso).getTime() - new Date(startIso).getTime())
-                : undefined;
-          const calls = (x.toolCalls || []).map((c) => {
-            if (!c.result || c.result.status === "running" || c.result.status === "queued") {
-              return {
-                ...c,
-                result: {
-                  ...(c.result || {}),
-                  status: c.result?.status === "queued" ? "succeeded" : (c.result?.status || "succeeded"),
-                },
-              };
-            }
-            return c;
-          });
-          return {
-            ...x,
-            toolCalls: calls,
-            started_at: startIso || x.started_at,
-            created_at: doneIso,
-            ...(computedDur !== undefined ? { duration_ms: computedDur } : {}),
-            ...(evt.cached ? { cached: true } : {}),
-          };
-        }, true);
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("memento_ask_done", {
-              detail: { conversation_id: cursor.convId || activeConversationIdRef.current },
-            })
-          );
-        }
-      } else if (evt.type === "cancelled") {
-        // Stopped elsewhere (another device, a new question in this conversation): the button and the island end now,
-        // not after the reconnect loop asks the server (2026-12-04)
-        sawDone = true;
-        streamingRef.current = false;
-        setStreaming(false);
-        setIsReconnecting(false);
-        clearRunningTurnSnapshot(cursor.convId || activeConversationIdRef.current);
-        activeRunCursorRef.current = null;
-        if (askCache) {
-          askCache.streaming = false;
-          askCache.activeRun = null;
-        }
-        postLiveActivity("end", { status: "cancelled", currentStep: "已停止" });
-        patchLast((x) => ({ ...x, created_at: x.created_at || new Date().toISOString() }), true);
-      } else if (evt.type === "error") {
-        sawDone = true;
-        streamingRef.current = false;
-        setStreaming(false);
-        setIsReconnecting(false);
-        clearRunningTurnSnapshot(cursor.convId || activeConversationIdRef.current);
-        activeRunCursorRef.current = null;
-        if (askCache) {
-          askCache.streaming = false;
-          askCache.activeRun = null;
-        }
-        postLiveActivity("end", {
-          status: "error",
-          currentStep: `发生错误: ${(evt.message || t.ask.error || "").slice(0, 36)}`,
-        });
-        patchLast(
-          (x) => ({ ...x, content: evt.message || t.ask.error, error: true, created_at: x.created_at || new Date().toISOString() }),
-          true
-        );
-      }
-    };
-
-    try {
-      for (;;) {
-        // Watchdog: server emits keepalive every 8s. If no data arrives for 16s,
-        // the TCP socket is dead (common after mobile app switch / NAT timeout). Cancel and let followRun reconnect.
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const readPromise = reader.read();
-        const timeoutPromise = new Promise<{ done: true; value: undefined }>((_, reject) => {
-          timer = setTimeout(() => {
-            try { reader.cancel(); } catch {}
-            reject(new Error("Stream idle timeout (zombie socket detected)"));
-          }, 16000);
-        });
-
-        const { done, value } = await Promise.race([readPromise, timeoutPromise]).finally(() => {
-          if (timer) clearTimeout(timer);
-        });
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const split = splitRunFrames(buffer);
-        const frames = split.frames;
-        buffer = split.rest;
-        frames.forEach(handleFrame);
-        if (sawDone) {
-          try {
-            await reader.cancel();
-          } catch {}
-          break;
-        }
-      }
-      if (buffer.trim()) handleFrame(buffer);
-    } catch {
-      // Reader read interrupted (network hiccup, socket drop, etc.)
-    } finally {
-      if (kickStreamRef.current === kick) kickStreamRef.current = null;
-      try {
-        reader.releaseLock();
-      } catch {}
+  const handleStreamTerminalEvent = useCallback((evt: RunStreamEvent) => {
+    // Stopped elsewhere (another device, a new question in this conversation): button and island already settled
+    if (evt.type === "cancelled") {
+      setBackgroundTasks([]);
     }
-    return sawDone;
-  }, [patchLast, persistCurrentConfig, t, selectedDevice, normalizeDeviceId, postNativeLiveActivity, updateFollowUps]);
+  }, []);
 
-  const followRun = useCallback(async (cursor: RunCursor, ctrl: AbortController) => {
-    // The run has ended: show the saved conversation, unless this page has moved on meanwhile
-    // (writing it then put the old conversation over the one opened, or into a new chat)
-    const showSaved = async () => {
-      const data = await api.getAskConversation(cursor.convId!, 40).catch(() => null);
-      if (ctrl.signal.aborted || activeConversationIdRef.current !== cursor.convId) return;
-      if (data?.turns) {
-        const merged = mergeFinishedTurns(turnsRef.current, data.turns);
-        turnsRef.current = merged;
-        setTurns(merged);
-      }
-      scrollConversationToBottom(true);
-    };
-    let attempt = 1;
-    while (!ctrl.signal.aborted) {
-      if (attempt > 1) {
-        setIsReconnecting(true);
-      }
-      try {
-        const res = await authFetch(
-          `${getApiBase()}/api/ask/conversations/${cursor.convId}/stream?after=${cursor.lastId}`,
-          { signal: ctrl.signal },
-        );
-        if (res.status === 404) {
-          setIsReconnecting(false);
-          postNativeLiveActivity("end", {
-            conversationId: cursor.convId,
-            status: "done",
-            currentStep: "任务完成",
-          });
-          // Finished and no longer held by the server: the saved conversation has it all.
-          await showSaved();
-          return;
-        }
-        if (res.ok && res.body) {
-          setIsReconnecting(false);
-          const finished = await consumeRun(res, cursor, ctrl);
-          if (finished) return;
-        }
-      } catch (err) {
-        if ((err as Error)?.name === "AbortError" || ctrl.signal.aborted) {
-          setIsReconnecting(false);
-          return;
-        }
-        setIsReconnecting(true);
-      }
-
-      if (ctrl.signal.aborted) {
-        setIsReconnecting(false);
-        return;
-      }
-
-      // Check server status before sleeping or retrying: is the task still active on the server?
-      try {
-        forgetRunStatus(cursor.convId!);
-        const status = await api.getAskRunStatus(cursor.convId!, ctrl.signal, { force: true });
-        if (status.ok && !status.run) {
-          setIsReconnecting(false);
-          postNativeLiveActivity("end", {
-            conversationId: cursor.convId,
-            status: "done",
-            currentStep: "任务完成",
-          });
-          await showSaved();
-          return;
-        }
-        const run = status.run;
-        if (run) {
-          if (run.done || run.cancelled) {
-            setIsReconnecting(false);
-            postNativeLiveActivity("end", {
-              conversationId: cursor.convId,
-              status: run.cancelled ? "cancelled" : (run.failed ? "error" : "done"),
-              currentStep: run.cancelled ? "任务已取消" : (run.failed ? "任务失败" : "任务完成"),
-            });
-            await showSaved();
-            return;
-          }
-          // Server confirmed task is still running: keep reconnecting!
-          if (attempt > 10) attempt = 3;
-        }
-      } catch {
-        // Network error checking status; continue reconnect loop
-      }
-
-      attempt++;
-      const isVisible = typeof document !== "undefined" && document.visibilityState === "visible";
-      const maxDelay = isVisible ? 1500 : 10000;
-      const sleepTime = Math.min(600 * attempt, maxDelay);
-      await interruptibleSleep(sleepTime, ctrl.signal);
-    }
-    setIsReconnecting(false);
-  }, [consumeRun, scrollConversationToBottom, postNativeLiveActivity, setTurns]);
-
-  const finishStream = useCallback((ctrl: AbortController) => {
-    setIsReconnecting(false);
-    if (abortRef.current !== ctrl) return; // superseded by a newer stream
-    cancelScheduledTurnFlush();
-
-    // If the component is unmounting while a task is still active and user did NOT explicitly cancel,
-    // preserve activeRun in askCache so switching back can seamlessly reattach.
-    if (isUnmountedRef.current && !userCancelledRef.current) {
-      return;
-    }
-
-    const finalTurns = [...turnsRef.current];
-    if (finalTurns.length > 0) {
-      const last = finalTurns[finalTurns.length - 1];
-      if (last.role === "assistant" && !last.created_at) {
-        const finIso = new Date().toISOString();
-        const normStart = normalizeIsoTimestamp(last.started_at);
-        const dur = normStart ? Math.max(0, new Date(finIso).getTime() - new Date(normStart).getTime()) : undefined;
-        finalTurns[finalTurns.length - 1] = {
-          ...last,
-          started_at: normStart || last.started_at,
-          created_at: finIso,
-          ...(dur !== undefined && !last.duration_ms ? { duration_ms: dur } : {}),
-        };
-        turnsRef.current = finalTurns;
-      }
-    }
-    streamingTurnStoreRef.current.set(null);
-    setTurns(finalTurns);
-    if (!userCancelledRef.current) {
-      pendingScrollToBottomRef.current = true;
-      scrollConversationToBottom(true);
-    }
-    streamingRef.current = false;
-    setStreaming(false);
-    clearRunningTurnSnapshot(activeConversationIdRef.current);
-    activeRunCursorRef.current = null;
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent("memento_ask_done", {
-          detail: { conversation_id: activeConversationIdRef.current },
-        })
-      );
-    }
-    if (askCache) {
-      askCache.streaming = false;
-      askCache.activeRun = null;
-    }
-    userCancelledRef.current = false;
-    setCompactMode(false);
-    setSessionCostTick((n) => n + 1);
-    abortRef.current = null;
-    loadConversations();
-    if (activeConversationIdRef.current) {
-      saveLocalConvSnapshot({
-        id: activeConversationIdRef.current,
-        turns: finalTurns,
-        executionMode,
-        selectedModel,
-        selectedEffort,
-        cwd,
-        selectedDevice,
-        selectedProjectId,
-        selectedProjectTitle: selectedProjectTitleRef.current,
-        selectedSessionId,
-        worktreeMode,
-        codeDevice,
-        hasMoreTurns: false,
-        totalTurns: finalTurns.length,
-      });
-    }
-  }, [
-    cancelScheduledTurnFlush,
-    setTurns,
-    loadConversations,
-    scrollConversationToBottom,
+  const { startAskStream, attachRun } = useAskStreamRunner({
+    locale,
+    errorFallbackText: t.ask.error,
+    attachSyncStepLabel: "正在同步任务进度...",
+    selectedDevice,
     executionMode,
     selectedModel,
     selectedEffort,
     cwd,
-    selectedDevice,
     selectedProjectId,
     selectedSessionId,
     worktreeMode,
     codeDevice,
-  ]);
-
-  // Show a run that is still going (opened from history, or after a reload).
-  const attachRun = useCallback(async (
-    convId: string,
-    question: string,
-    baseTurns: Turn[],
-    runImages?: string[],
-    runStartedAt?: number | null,
-    runEvents?: number | null,
-    runAttachments?: ChatAttachment[],
-  ) => {
-    abortRef.current?.abort();
-    userCancelledRef.current = false;
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    lastSentQuestionRef.current = question;
-
-    let turnsToUse = [...baseTurns];
-    const len = turnsToUse.length;
-    const last = len > 0 ? turnsToUse[len - 1] : null;
-    const secondLast = len > 1 ? turnsToUse[len - 2] : null;
-    const resolvedStartedAtMs = runStartedAt
-      ? normalizeEpochMs(runStartedAt)
-      : askCache?.activeRun?.convId === convId && askCache.activeRun.startedAt
-        ? normalizeEpochMs(askCache.activeRun.startedAt)
-        : Date.now();
-    const runStartedIso = new Date(resolvedStartedAtMs).toISOString();
-    const effectiveImgs = (runImages && runImages.length > 0) ? runImages : undefined;
-    const effectiveAtts = (runAttachments && runAttachments.length > 0) ? runAttachments : undefined;
-
-    // Zero-replay instant resume: if we recently detached from this exact live run, render the cached
-    // in-flight turn immediately and open `/stream?after=lastId` for only the new delta frames.
-    const cachedSnap = matchRunningTurnSnapshot(convId, {
-      question,
-      startedAtSec: resolvedStartedAtMs / 1000,
-      serverEvents: runEvents,
-    });
-    const resumeFromId = cachedSnap ? cachedSnap.lastId : 0;
-
-    if (cachedSnap) {
-      const snapUser: Turn = {
-        ...cachedSnap.userTurn,
-        images: cachedSnap.userTurn.images || effectiveImgs,
-        attachments: cachedSnap.userTurn.attachments || effectiveAtts,
-        created_at: normalizeIsoTimestamp(cachedSnap.userTurn.created_at) || runStartedIso,
-      };
-      const snapAsst: Turn = {
-        ...cachedSnap.assistantTurn,
-        started_at: normalizeIsoTimestamp(cachedSnap.assistantTurn.started_at) || snapUser.created_at || runStartedIso,
-      };
-      if (last?.role === "assistant" && secondLast?.role === "user" && secondLast.content === question) {
-        turnsToUse = [...turnsToUse.slice(0, -2), snapUser, snapAsst];
-      } else if (last?.role === "user" && last.content === question) {
-        turnsToUse = [...turnsToUse.slice(0, -1), snapUser, snapAsst];
-      } else {
-        turnsToUse.push(snapUser, snapAsst);
-      }
-    } else if (last?.role === "assistant" && secondLast?.role === "user" && secondLast.content === question) {
-      // Already ends with user question and assistant placeholder, reset assistant content and toolCalls for clean replay
-      const normUserCreated = normalizeIsoTimestamp(secondLast.created_at) || runStartedIso;
-      const normAsstStarted = normalizeIsoTimestamp(last.started_at) || normUserCreated;
-      turnsToUse = [
-        ...turnsToUse.slice(0, -2),
-        { ...secondLast, images: secondLast.images || effectiveImgs, attachments: secondLast.attachments || effectiveAtts, created_at: normUserCreated },
-        { role: "assistant", content: "", toolCalls: [], started_at: normAsstStarted },
-      ];
-    } else if (last?.role === "user" && last.content === question) {
-      // Ends with user question, append assistant placeholder
-      const normUserCreated = normalizeIsoTimestamp(last.created_at) || runStartedIso;
-      turnsToUse[turnsToUse.length - 1] = {
-        ...last,
-        images: last.images || effectiveImgs,
-        attachments: last.attachments || effectiveAtts,
-        created_at: normUserCreated,
-      };
-      turnsToUse.push({ role: "assistant", content: "", toolCalls: [], started_at: normUserCreated });
-    } else {
-      // Normal case: append both user and assistant
-      turnsToUse.push(
-        { role: "user", content: question, images: effectiveImgs, attachments: effectiveAtts, created_at: runStartedIso },
-        { role: "assistant", content: "", toolCalls: [], started_at: runStartedIso }
-      );
-    }
-
-    turnsRef.current = turnsToUse;
-    const activeAttachTurn = turnsToUse.length > 0 && turnsToUse[turnsToUse.length - 1].role === "assistant"
-      ? turnsToUse[turnsToUse.length - 1]
-      : null;
-    if (activeAttachTurn) {
-      streamingTurnStoreRef.current.set(activeAttachTurn);
-      setStaticTurns(turnsToUse.slice(0, -1));
-    } else {
-      streamingTurnStoreRef.current.set(null);
-      setStaticTurns(turnsToUse);
-    }
-    streamingRef.current = true;
-    setStreaming(true);
-    activeRunCursorRef.current = {
-      convId,
-      lastId: resumeFromId,
-      startedAtSec: resolvedStartedAtMs / 1000,
-      question,
-    };
-    if (askCache) {
-      askCache.streaming = true;
-      askCache.activeRun = {
-        convId,
-        question,
-        startedAt: resolvedStartedAtMs,
-      };
-    }
-    // Ensure iOS Dynamic Island starts immediately even when zero-replay resumes with after=lastId
-    // (which skips initial run_started/conversation_id frames) or attaches to a cross-device run.
-    postNativeLiveActivity("start", {
-      conversationId: convId,
-      status: "running",
-      currentStep: "正在同步任务进度...",
-      startedAtEpoch: Math.floor(resolvedStartedAtMs / 1000),
-    });
-    try {
-      await followRun({ lastId: resumeFromId, convId }, ctrl);
-    } finally {
-      finishStream(ctrl);
-    }
-  }, [finishStream, followRun, postNativeLiveActivity]);
+    turnsRef,
+    streamingTurnStoreRef,
+    streamingRef,
+    abortRef,
+    kickStreamRef,
+    lastStreamActivityRef,
+    activeRunCursorRef,
+    activeConversationIdRef,
+    openedConvIdRef,
+    hiddenUrlRef,
+    lastSentQuestionRef,
+    selectedProjectTitleRef,
+    isUnmountedRef,
+    userCancelledRef,
+    pendingScrollToBottomRef,
+    getAskCache,
+    replaceAskUrl: replaceAskUrlWithRef,
+    patchLast,
+    cancelScheduledTurnFlush,
+    setStaticTurns,
+    setStreaming,
+    setIsReconnecting,
+    setActiveConversationId,
+    setAiContext,
+    setSelectedDevice,
+    setSelectedSessionId,
+    setCompactMode,
+    setBackgroundTasks,
+    setSessionCostTick,
+    normalizeDeviceId,
+    persistCurrentConfig,
+    updateFollowUps,
+    postNativeLiveActivity,
+    scrollConversationToBottom,
+    loadConversations,
+    onTerminalEvent: handleStreamTerminalEvent,
+  });
   attachRunRef.current = attachRun;
 
   // The stop button: ends the run on the server, including its device tasks.
@@ -3318,47 +1940,13 @@ function AskPageContent() {
     const sendImages = options?.images || [];
     const sendAttachments = options?.attachments || [];
     if ((!rawQuestion && sendImages.length === 0 && sendAttachments.length === 0) || streamingRef.current) return;
-    const question =
-      rawQuestion ||
-      (sendAttachments.length > 0
-        ? locale === "zh-CN"
-          ? sendAttachments.length === 1
-            ? `请分析附件：${sendAttachments[0].name}`
-            : `请分析这 ${sendAttachments.length} 个附件`
-          : sendAttachments.length === 1
-            ? `Please analyze attachment: ${sendAttachments[0].name}`
-            : `Please analyze these ${sendAttachments.length} attachments`
-        : sendImages.length > 0
-          ? (locale === "zh-CN" ? "请分析这张图片" : "Please analyze this image")
-          : "");
+    const question = resolveQuestionForAttachments(rawQuestion, sendImages, sendAttachments, locale);
     lastSentQuestionRef.current = question;
     userCancelledRef.current = false;
     isNewChatModeRef.current = false;
 
     const effectiveSessionId = options?.overrideSessionId !== undefined ? options.overrideSessionId : selectedSessionId;
-
-    // Snapshot history BEFORE appending, preserving tool execution results for follow-up turns
-    const history = turns
-      .filter((x) => !x.error)
-      .map((x) => ({
-        role: x.role,
-        content: x.content,
-        images: x.images,
-        attachments: x.attachments,
-        created_at: x.created_at,
-        started_at: x.started_at,
-        duration_ms: x.duration_ms,
-        tool_calls: x.toolCalls?.map((tc) => ({
-          name: tc.name,
-          args: tc.args,
-          device_name: tc.device_name || tc.result?.device_name,
-          status: tc.result?.status,
-          exit_code: tc.result?.exit_code,
-          stdout: tc.result?.stdout ? tc.result.stdout.slice(-2000) : undefined,
-          stderr: tc.result?.stderr ? tc.result.stderr.slice(-2000) : undefined,
-          error: tc.result?.error,
-        })),
-      }));
+    const history = buildAskHistoryPayload(turns);
 
     setInput("");
     if (askCache) {
@@ -3385,7 +1973,6 @@ function AskPageContent() {
     streamingTurnStoreRef.current.set(activeTurn);
     setStaticTurns(staticList);
     if (activeConversationId) {
-      // The whole cascade: opening this conversation from the cache sets every field from it
       conversationTurnsCache.set(activeConversationId, {
         turns: initialTurns,
         config: {
@@ -3415,7 +2002,7 @@ function AskPageContent() {
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    const cursor: RunCursor = { lastId: 0, convId: activeConversationId || null };
+    const cursor: RunCursor = { lastId: 0, convId: activeConversationId || null, executionMode };
     const startedAtMs = Date.now();
     activeRunCursorRef.current = activeConversationId
       ? { convId: activeConversationId, lastId: 0, startedAtSec: startedAtMs / 1000, question }
@@ -3428,8 +2015,6 @@ function AskPageContent() {
         startedAt: startedAtMs,
       };
     }
-    // Pre-register iOS Live Activity immediately while app is guaranteed foreground,
-    // so swiping out of the app right after tapping Send still displays Dynamic Island.
     if (activeConversationId) {
       postNativeLiveActivity("start", {
         conversationId: activeConversationId,
@@ -3440,75 +2025,31 @@ function AskPageContent() {
       });
     }
 
-    try {
-      const res = await authFetch(`${getApiBase()}/api/ask`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question,
-          images: sendImages.length > 0 ? sendImages : undefined,
-          attachments: sendAttachments.length > 0 ? sendAttachments : undefined,
-          // Lets the server attach a retried send to the run it already started.
-          request_id: crypto.randomUUID(),
-          conversation_id: activeConversationId || undefined,
-          history,
-          device_id: selectedDevice,
-          // What the selectors show, "" included (no folder / project / session): left out, the server
-          // would fall back to what the conversation used before, a cleared or switched one too
-          cwd: cwd.trim(),
-          agent_mode: selectedDevice !== "ask_only",
-          execution_mode: executionMode,
-          // Sent even when "": that is the choice of the CLI's own default, not "keep the last one"
-          model: selectedModel,
-          effort: selectedEffort,
-          permission_mode: permissionMode,
-          session_id: effectiveSessionId,
-          // Only retrying compacted asks for it; left out, the session goes on in place (the server starts
-          // one from a snapshot only on a device the session isn't on)
-          compact_mode: options?.forceCompact || undefined,
-          project_id: selectedProjectId,
-          worktree: worktreeMode && isCliAgentMode(executionMode) ? true : undefined,
-          // "" goes too: it clears a code device the conversation had
-          source_device_id: isCliAgentMode(executionMode) && isConcreteDevice(selectedDevice) ? codeDevice : undefined,
-        }),
-        signal: ctrl.signal,
-      });
-
-      if (!res.ok || !res.body) {
-        const busy = res.status === 409;
-        if (!busy && activeConversationId) {
-          postNativeLiveActivity("end", {
-            conversationId: activeConversationId,
-            status: "error",
-            currentStep: "任务启动失败",
-          });
-        }
-        patchLast((x) => ({ ...x, content: busy ? "这个对话还有任务在运行，请等它结束或先停止" : t.ask.error, error: true }));
-        return;
-      }
-
-      const done = await consumeRun(res, cursor, ctrl);
-      // The run lives on the server: a dropped connection reattaches, never resends.
-      if (!done && !ctrl.signal.aborted && cursor.convId) await followRun(cursor, ctrl);
-    } catch (err) {
-      if ((err as Error)?.name !== "AbortError" && !userCancelledRef.current) {
-        if (cursor.convId && !ctrl.signal.aborted) {
-          await followRun(cursor, ctrl);
-        } else {
-          if (activeConversationId) {
-            postNativeLiveActivity("end", {
-              conversationId: activeConversationId,
-              status: "error",
-              currentStep: "网络异常",
-            });
-          }
-          patchLast((x) => ({ ...x, content: x.content || t.ask.error, error: true }));
-        }
-      }
-    } finally {
-      finishStream(ctrl);
-    }
-  }, [activeConversationId, consumeRun, cwd, executionMode, finishStream, followRun, locale, patchLast, postNativeLiveActivity, selectedDevice, selectedEffort, selectedModel, selectedProjectId, selectedSessionId, turns, t, worktreeMode, codeDevice, permissionMode, scrollConversationToBottom, setInput]);
+    await startAskStream(
+      {
+        question,
+        images: sendImages.length > 0 ? sendImages : undefined,
+        attachments: sendAttachments.length > 0 ? sendAttachments : undefined,
+        request_id: crypto.randomUUID(),
+        conversation_id: activeConversationId || undefined,
+        history,
+        device_id: selectedDevice,
+        cwd: cwd.trim(),
+        agent_mode: selectedDevice !== "ask_only",
+        execution_mode: executionMode,
+        model: selectedModel,
+        effort: selectedEffort,
+        permission_mode: permissionMode,
+        session_id: effectiveSessionId,
+        compact_mode: options?.forceCompact || undefined,
+        project_id: selectedProjectId,
+        worktree: worktreeMode && isCliAgentMode(executionMode) ? true : undefined,
+        source_device_id: isCliAgentMode(executionMode) && isConcreteDevice(selectedDevice) ? codeDevice : undefined,
+      },
+      cursor,
+      ctrl,
+    );
+  }, [activeConversationId, cwd, executionMode, locale, postNativeLiveActivity, selectedDevice, selectedEffort, selectedModel, selectedProjectId, selectedSessionId, startAskStream, turns, worktreeMode, codeDevice, permissionMode, scrollConversationToBottom, setInput]);
 
   // A follow-up while the reply runs: into the running agent when it reads input mid-run (it sees it at its
   // next step), else queued and sent as the next message when this reply ends. Any number, one after another.
@@ -4302,30 +2843,13 @@ function AskPageContent() {
       }
     }
   }, [isCurrentDevOnline, onlineDeviceCount, refreshQuotasNowRef]);
-  let placeholderText = t.ask.placeholderAgent;
-  let compactPlaceholderText = isZh ? "向 AI 执事提问..." : "Ask Memento...";
-  if (executionMode === "claude") {
-    placeholderText = isZh ? "向 Claude Code 派发任务或提问..." : (t.ask.placeholderClaude || "Dispatch task to Claude Code...");
-    compactPlaceholderText = isZh ? "向 Claude Code 提问..." : "Ask Claude Code...";
-  } else if (executionMode === "codex") {
-    placeholderText = isZh ? "向 Codex 派发任务或提问..." : (t.ask.placeholderCodex || "Dispatch task to OpenAI Codex...");
-    compactPlaceholderText = isZh ? "向 Codex 提问..." : "Ask Codex...";
-  } else if (executionMode === "antigravity") {
-    placeholderText = isZh ? "向 Antigravity 派发任务或提问..." : (t.ask.placeholderAntigravity || "Dispatch task to Antigravity...");
-    compactPlaceholderText = isZh ? "向 Antigravity 提问..." : "Ask Antigravity...";
-  } else if (executionMode === "workbuddy") {
-    placeholderText = isZh ? "向 WorkBuddy 派发任务或提问..." : "Dispatch task to WorkBuddy...";
-    compactPlaceholderText = isZh ? "向 WorkBuddy 提问..." : "Ask WorkBuddy...";
-  } else if (executionMode === "shell") {
-    placeholderText = isZh ? "输入要在目标机执行的 Shell 命令..." : (t.ask.placeholderShell || "Execute Shell command on target device...");
-    compactPlaceholderText = isZh ? "输入 Shell 命令..." : "Run shell command...";
-  } else if (selectedDevice === "ask_only") {
-    placeholderText = t.ask.placeholderAskOnly;
-    compactPlaceholderText = isZh ? "向 AI 执事提问..." : "Ask Memento...";
-  } else if (currentDev) {
-    placeholderText = isZh ? `在 ${currentDev.name} 上执行任务或提问...` : `Run task or question on ${currentDev.name}...`;
-    compactPlaceholderText = isZh ? "向 AI 执事提问..." : "Ask Memento...";
-  }
+  const { placeholderText, compactPlaceholderText } = computeAskPlaceholders({
+    executionMode,
+    selectedDevice,
+    currentDev,
+    isZh,
+    labels: t.ask,
+  });
 
   // Active question waiting for user input across static turns (merged with live streaming store inside ActiveWaitingQuestionBanner)
   const staticWaitingQuestion = useMemo(() => findWaitingQuestionInTurns(turns), [turns]);

@@ -35,7 +35,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: filmkit
-          image: ghcr.io/ddong8/filmkit:fe8cf557f275
+          image: ghcr.io/ddong8/filmkit:9f5cfd88d059
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

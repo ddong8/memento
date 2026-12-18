@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2aacfe0c` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `05bdaca0` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 398 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 336 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `2aacfe0c` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.0 (2058784d675d)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`, `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `R-ISLAND-CLEANUP`
+- 最近改动 (Latest): `6e3ec4e7` (2026-12-18): fix(server): 修复会话时间线合并把历史工具调用卡片错位追加至末尾的问题
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-RUN-NOT-COPIED-MIDWAY`, `R-ENT-DEPLOY`, `T-RESUME`, `F-ASK`, `F-RESUME`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `6e3ec4e7` (2026-12-18): fix(server): 修复会话时间线合并把历史工具调用卡片错位追加至末尾的问题
 - `2aacfe0c` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.0 (2058784d675d)
 - `9428e3bc` (2026-12-18): ci(workflows): 发版后自动联动部署并升级全部 artifact Action 至 Node 24 原生版本
 - `901d1e0e` (2026-12-18): feat(web): 新增后台运行观测面板并模块化拆分 ask 页面
 - `9daae3a9` (2026-12-18): refactor(desktop): 模块化拆分桌面端 main.ts 为高内聚子模块
 - `0469bf48` (2026-12-18): refactor(daemon): 模块化拆分 agy-acp-runner 主流程并补齐单元测试
-- `f49c688c` (2026-12-18): feat(server): 优化滚动单跳零丢帧交接、新增关键路径观测并拆分 ask-runs
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,11 +772,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `6e3ec4e7` fix(server): 修复会话时间线合并把历史工具调用卡片错位追加至末尾的问题 → `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-RUN-NOT-COPIED-MIDWAY`
 - `9428e3bc` ci(workflows): 发版后自动联动部署并升级全部 artifact Action 至 Node 24 原生版本 → `R-ENT-DEPLOY`
 - `901d1e0e` feat(web): 新增后台运行观测面板并模块化拆分 ask 页面 → `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `R-ISLAND-CLEANUP`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-PREVIEW-ONLY-EMPTY`, `R-RESTORE-CONFIG`, `R-CONFIG-LOCK`, `R-DELETE-GONE-EVERYWHERE`, `R-FOLLOWUP-NOT-LOST`, `R-REPLY-VISIBLE`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-MENU-KEEPALIVE`, `R-CONV-PIN-INSTANT`, `R-FULLSTACK-HARDENING-20261213`, `R-ASK-ESC-NO-STOP`, `S-CONV-LIST`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-FOLLOWUPS`
 - `9daae3a9` refactor(desktop): 模块化拆分桌面端 main.ts 为高内聚子模块 → `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-UPGRADE-SAFE`, `R-AUTO-UPDATE-IDLE`, `R-DAEMON-FOLLOWS-SERVER`, `R-LOGIN-PERSIST`, `R-MAC-TRAY`, `R-OFFLINE-RECOVERY`, `R-STANDALONE-DISCOVERY-SYNC`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`
 - `0469bf48` refactor(daemon): 模块化拆分 agy-acp-runner 主流程并补齐单元测试 → `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-NO-HALLUCINATED-SYSMESSAGE`, `R-FULLSTACK-HARDENING-20261213`
-- `f49c688c` feat(server): 优化滚动单跳零丢帧交接、新增关键路径观测并拆分 ask-runs → `T-RUN`, `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`, `R-ENT-AUDIT`, `R-RUN-OUTLIVES-PAGE`, `R-REPLY-RULES-LAST`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-GZIP-UPLOAD`, `R-SERVER-SECURITY-HARDENING`, `S-RUN-STATE`, `S-DEVICE-CONNECTION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

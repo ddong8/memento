@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `58f1b42a` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `8325a2b5` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 344 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `6f0e7232` (2026-12-19): fix(web): 配置弹层避让 iOS 原生底栏和键盘，保持目录操作可见
+- 最近改动 (Latest): `8325a2b5` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.3.1 (d35f9fb50899)
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-LATEX-MATH`, `F-ASK`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -712,7 +712,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (18 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (19 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (6 commits)
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `8325a2b5` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.3.1 (d35f9fb50899)
 - `6f0e7232` (2026-12-19): fix(web): 配置弹层避让 iOS 原生底栏和键盘，保持目录操作可见
 - `8e8c3885` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.3.0 (aad0d0515ca8)
 - `5ea503a6` (2026-12-19): fix(stream): 断网截断事件时保留最后一条完整消息的续传位置
 - `ed68a501` (2026-12-19): feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位
 - `aa665e91` (2026-12-18): feat(ui): 统一多端视觉层级与新会话入口，优化小屏交互和登录恢复体验
-- `c76caf36` (2026-12-18): fix(release): 绑定版本说明并核对三平台安装包摘要和离线回退
 
 ## 10. Key Environment Variables & Configuration
 

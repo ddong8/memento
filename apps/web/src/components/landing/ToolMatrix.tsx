@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import styles from "./Landing.module.css";
 import { useI18n } from "@/lib/i18n";
 import { BrandMark } from "@/components/aurora/BrandMark";
 
@@ -107,6 +109,7 @@ export const SUPPORTED_TOOLS = [
 export function ToolMatrix() {
   const { t, locale } = useI18n();
   const isEn = locale === "en-US";
+  const [expanded, setExpanded] = useState(false);
   const flagship = SUPPORTED_TOOLS.slice(0, 4);
   const ecosystem = SUPPORTED_TOOLS.slice(4);
 
@@ -189,7 +192,9 @@ export function ToolMatrix() {
 
       {/* Tier 2: 10 ACP & Ecosystem Tools in a Clean Hairline Wall */}
       <div
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5"
+        id="tool-ecosystem"
+        className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 ${styles.ecosystem}`}
+        data-expanded={expanded}
         style={{
           borderRadius: 16,
           overflow: "hidden",
@@ -236,6 +241,12 @@ export function ToolMatrix() {
           </div>
         ))}
       </div>
+      <button className={styles.more} type="button" aria-expanded={expanded}
+        aria-controls="tool-ecosystem" onClick={() => setExpanded(!expanded)}>
+        {expanded
+          ? (isEn ? "Show fewer tools" : "收起工具列表")
+          : (isEn ? `Show all ${SUPPORTED_TOOLS.length} tools` : `查看全部 ${SUPPORTED_TOOLS.length} 个工具`)}
+      </button>
     </section>
   );
 }

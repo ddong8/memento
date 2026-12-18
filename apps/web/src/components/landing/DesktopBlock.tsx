@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n";
+import styles from "./Landing.module.css";
 import { Icon } from "@/components/aurora/Icon";
 
 const RELEASES_LATEST = "https://github.com/ddong8/memento/releases/latest";
@@ -83,7 +84,7 @@ export function DesktopBlock() {
         color: "#F3F2FA",
         borderTop: "1px solid rgba(255,255,255,0.08)",
         borderBottom: "1px solid rgba(255,255,255,0.08)",
-        padding: "88px 24px 92px",
+        padding: "clamp(52px, 7vw, 88px) 20px",
       }}
     >
       <div style={{ maxWidth: 1160, margin: "0 auto" }}>
@@ -253,14 +254,9 @@ function DownloadTile({
       rel="noreferrer"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className={hasRightBorder ? "border-b lg:border-b-0 lg:border-r" : ""}
+      className={`${styles.download} ${hasRightBorder ? "border-b lg:border-b-0 lg:border-r" : ""}`}
       style={{
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "space-between",
-        padding: "24px 20px",
         textDecoration: "none",
-        gap: 24,
         borderColor: "rgba(255,255,255,0.08)",
         background: hovered
           ? "rgba(139,92,246,0.12)"
@@ -270,7 +266,7 @@ function DownloadTile({
         transition: "background-color 150ms ease",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <div className={styles.downloadTop}>
         <div
           style={{
             width: 36,
@@ -288,7 +284,7 @@ function DownloadTile({
         </div>
         <span
           style={{
-            color: hovered ? "#C4B5FD" : "rgba(243,242,250,0.45)",
+            color: hovered ? "#C4B5FD" : "rgba(243,242,250,0.74)",
             display: "inline-flex",
             alignItems: "center",
             gap: 4,
@@ -330,7 +326,7 @@ function DownloadTile({
         <div
           style={{
             fontSize: 12,
-            color: "rgba(243,242,250,0.48)",
+            color: "rgba(243,242,250,0.68)",
             marginTop: 6,
             fontFamily: "var(--font-mono)",
             lineHeight: 1.45,

@@ -74,7 +74,7 @@ describe("Landing page SSR hydration integrity (no React #418)", () => {
     document.body.innerHTML = "";
   });
 
-  async function hydrateAndCheckErrors() {
+  async function hydrateAndCheckErrors(interact?: (host: HTMLElement) => Promise<void>) {
     const ssrHtml = renderServerHtml();
     const container = document.createElement("div");
     container.innerHTML = ssrHtml;
@@ -102,6 +102,7 @@ describe("Landing page SSR hydration integrity (no React #418)", () => {
           },
         );
       });
+      await interact?.(container);
     } finally {
       if (root) {
         await act(async () => {
@@ -115,6 +116,34 @@ describe("Landing page SSR hydration integrity (no React #418)", () => {
     expect(recoverableErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   }
+
+  it("keeps navigation, product screenshots and the tool list interactive after hydration", async () => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    });
+    await hydrateAndCheckErrors(async (host) => {
+      const menu = host.querySelector<HTMLButtonElement>('[aria-controls="landing-links"]')!;
+      await act(async () => menu.click());
+      expect(menu.getAttribute("aria-expanded")).toBe("true");
+      for (const link of host.querySelectorAll<HTMLAnchorElement>('nav a[href^="#"]')) {
+        expect(host.querySelector(link.hash)).toBeTruthy();
+      }
+      await act(async () => {
+        menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(menu.getAttribute("aria-expanded")).toBe("false");
+
+      const views = host.querySelectorAll<HTMLButtonElement>("#tour button[aria-pressed]");
+      expect(views).toHaveLength(4);
+      await act(async () => views[3]!.click());
+      expect(views[3]!.getAttribute("aria-pressed")).toBe("true");
+      expect(host.querySelector("#tour button img")?.getAttribute("src")).toBe("/landing/shot-devices.webp");
+
+      const more = host.querySelector<HTMLButtonElement>('[aria-controls="tool-ecosystem"]')!;
+      await act(async () => more.click());
+      expect(host.querySelector("#tool-ecosystem")?.getAttribute("data-expanded")).toBe("true");
+    });
+  });
 
   it("hydrates cleanly with zero mismatches in default zh-CN light logged-out state", async () => {
     window.matchMedia = vi.fn().mockReturnValue({

@@ -530,6 +530,7 @@ const enUS: Translations = {
 
   // Token display + profile
   common: {
+    close: "Close",
     copy: "Copy",
     copied: "Copied",
     reveal: "Show",
@@ -787,9 +788,17 @@ const enUS: Translations = {
     cta_login: "Sign in",
     cta_dashboard: "Open Workbench",
     cta_install: "Download Free",
-    cta_video: "Watch 3-min Demo",
-    hero_title: "One shared brain for every AI.",
-    hero_sub: "Cross-tool memory and multi-device control for 14+ AI agents. Zero-Docker standalone out of the box.",
+    cta_video: "Watch demo",
+    nav_menu: "Site navigation",
+    nav_tour: "Overview",
+    hero_tag: "Open source AI memory platform",
+    hero_title: "One memory",
+    hero_emphasis: "for every AI",
+    hero_sub: "Keep conversations, projects and preferences in sync. Switch tools or devices and pick up where you left off.",
+    hero_platforms: "For macOS, Windows and Linux",
+    hero_tools: "See all tools",
+    tour_title: "Your memory in one place",
+    tour_zoom: "Enlarge screenshot",
     stats_files: "files",
     stats_devices: "devices",
     stats_tools: "tools",

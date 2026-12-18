@@ -539,6 +539,7 @@ const zhCN = {
 
   // Token display + profile
   common: {
+    close: "关闭",
     copy: "复制",
     copied: "已复制",
     reveal: "显示",
@@ -792,17 +793,25 @@ const zhCN = {
   // Landing page (/ )
   landing: {
     nav_video: "产品演示",
-    nav_features: "特性",
+    nav_features: "核心功能",
     nav_workbench: "工作台",
     nav_tools: "支持工具",
     nav_install: "下载",
     nav_github: "GitHub",
     cta_login: "登录",
     cta_dashboard: "进入工作台",
-    cta_install: "免费下载单机版",
-    cta_video: "观看 3 分钟演示",
-    hero_title: "给你的 AI 建个共享大脑",
-    hero_sub: "跨设备记忆同步、14+ 智能体统一调度，免 Docker 单机开箱即用。",
+    cta_install: "免费下载",
+    cta_video: "观看演示",
+    nav_menu: "网站导航",
+    nav_tour: "产品预览",
+    hero_tag: "开源 AI 记忆与协作平台",
+    hero_title: "让每个 AI",
+    hero_emphasis: "共享你的记忆",
+    hero_sub: "跨设备同步对话、项目和偏好。换个 AI 工具，也能接着上次的进度工作。",
+    hero_platforms: "支持 macOS、Windows 和 Linux",
+    hero_tools: "查看全部工具",
+    tour_title: "一个工作台，连接所有记忆",
+    tour_zoom: "放大产品截图",
     stats_files: "个文件",
     stats_devices: "台设备",
     stats_tools: "个工具",

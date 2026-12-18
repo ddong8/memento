@@ -17,7 +17,7 @@ export function HowItWorks() {
   return (
     <section
       style={{
-        padding: "76px 24px 88px",
+        padding: "clamp(28px, 4vw, 54px) 20px clamp(48px, 6vw, 80px)",
         maxWidth: 1160,
         margin: "0 auto",
       }}
@@ -67,13 +67,11 @@ export function HowItWorks() {
           borderBottom: "1px solid var(--aurora-border)",
         }}
       >
-        {steps.map((s, i) => (
+        {steps.map((s) => (
           <div
             key={s.num}
-            className={i < steps.length - 1 ? "border-b md:border-b-0 md:border-r" : ""}
+            className="py-6 md:py-8 md:px-7 first:pl-0 last:pr-0 border-b last:border-0 md:border-b-0 md:border-r"
             style={{
-              padding: "32px 28px 34px",
-              paddingLeft: i === 0 ? 0 : undefined,
               borderColor: "var(--aurora-border)",
               display: "flex",
               flexDirection: "column",

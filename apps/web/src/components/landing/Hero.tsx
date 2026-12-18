@@ -1,12 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type PublicStats } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, type Locale } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
+import { SUPPORTED_TOOLS } from "./ToolMatrix";
+import styles from "./Landing.module.css";
+
+const featuredIds = ["claude_code", "codex", "cursor", "gemini", "antigravity", "obsidian"];
+const featured = SUPPORTED_TOOLS.filter(tool => featuredIds.includes(tool.id));
 
 type StageViewKey = "memory" | "skills" | "persona" | "devices";
 
@@ -21,25 +26,25 @@ const SCENARIOS_BY_LOCALE: Record<Locale, Record<StageViewKey, StageView>> = {
   "zh-CN": {
     memory: {
       label: "3D 认知图谱",
-      caption: "BGE-M3 语义向量 + 中文全文检索，自动构建项目、技术与规则知识星图。",
+      caption: "按项目、技术和规则查看记忆之间的关联，用关键词或自然语言找回决策依据。",
       image: "/landing/shot-memory.webp",
       alt: "Memento 3D 长期记忆知识图谱实景",
     },
     skills: {
-      label: "技能星系进化",
+      label: "技能库",
       caption: "每晚自动复盘会话提炼可复用 Skills，同步写入 Claude Code、Codex、Antigravity 与 WorkBuddy。",
       image: "/landing/shot-skills.webp",
       alt: "Memento 技能自动进化 3D 星系视图",
     },
     persona: {
-      label: "3D 个人分身",
-      caption: "定制专属 3D 数字形象与沟通工程铁律，让所有 AI 工具越用越懂你。",
+      label: "个人画像",
+      caption: "设置你的 3D 形象、沟通偏好和开发规范，在不同 AI 工具中沿用同一套习惯。",
       image: "/landing/shot-persona.webp",
       alt: "Memento 3D 个人画像与数字分身",
     },
     devices: {
-      label: "多设备采集调度",
-      caption: "Mac、Windows、Linux 全自动增量同步、实时额度探测与跨设备远程派活。",
+      label: "设备管理",
+      caption: "查看各台电脑的在线状态和可用额度，选好设备就能远程发起任务。",
       image: "/landing/shot-devices.webp",
       alt: "Memento 多设备采集与在线调度控制台",
     },
@@ -73,252 +78,93 @@ const SCENARIOS_BY_LOCALE: Record<Locale, Record<StageViewKey, StageView>> = {
 };
 
 export function Hero() {
-  const { t, locale } = useI18n();
+  const { t: { landing: copy } } = useI18n();
   const { token, loading } = useAuth();
+  return (
+    <>
+      <section className={styles.intro}>
+        <div className={styles.hero}>
+          <div className={styles.copy}>
+            <a href="#features" className={styles.tag}>
+              <Icon name="sparkles" size={16} />{copy.hero_tag}
+              <Icon name="chevron_right" size={14} />
+            </a>
+            <h1>{copy.hero_title} <span>{copy.hero_emphasis}</span></h1>
+            <p>{copy.hero_sub}</p>
+            <div className={styles.actions}>
+              {!loading && token ? (
+                <Link href="/ask">{copy.cta_dashboard}<Icon name="arrow_right" size={17} /></Link>
+              ) : (
+                <a href="#desktop"><Icon name="download" size={18} />{copy.cta_install}</a>
+              )}
+              <a href="#video"><Icon name="play" size={17} />{copy.cta_video}</a>
+            </div>
+            <small>{copy.hero_platforms}</small>
+          </div>
+          <img className={styles.loop} alt="" width={1152} height={792} fetchPriority="high"
+            src="/landing/memory-loop.webp"
+            srcSet="/landing/memory-loop-sm.webp 648w, /landing/memory-loop.webp 1152w"
+            sizes="(max-width: 760px) 95vw, (max-width: 1280px) 53vw, 680px" />
+        </div>
+        <div className={styles.tools}>
+          {featured.map(tool => (
+            <span key={tool.id}><BrandMark id={tool.id} size={24} colored={tool.id !== "cursor"} />{tool.name}</span>
+          ))}
+          <a href="#tools">{copy.hero_tools}<Icon name="arrow_right" size={15} /></a>
+        </div>
+      </section>
+      <ProductTour />
+    </>
+  );
+}
+
+function ProductTour() {
+  const { t: { landing: copy, common }, locale } = useI18n();
   const [stats, setStats] = useState<PublicStats | null>(null);
   const [view, setView] = useState<StageViewKey>("memory");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const views = SCENARIOS_BY_LOCALE[locale];
+  const current = views[view];
 
   useEffect(() => {
     api.getPublicStats().then(setStats).catch(() => {});
   }, []);
 
-  const views = SCENARIOS_BY_LOCALE[locale] ?? SCENARIOS_BY_LOCALE["zh-CN"];
-  const current = views[view];
-
   return (
-    <section
-      style={{
-        padding: "clamp(44px, 6vw, 76px) 20px clamp(48px, 6vw, 80px)",
-        maxWidth: 1160,
-        margin: "0 auto",
-      }}
-    >
-      {/* Monumental centered editorial headline */}
-      <div style={{ textAlign: "center", maxWidth: 820, margin: "0 auto" }}>
-        <h1
-          style={{
-            margin: 0,
-            fontSize: "clamp(30px, 5.4vw, 64px)",
-            fontWeight: 700,
-            letterSpacing: "-0.042em",
-            lineHeight: 1.1,
-            color: "var(--aurora-fg1)",
-            textWrap: "balance",
-          }}
-        >
-          {t.landing.hero_title}
-        </h1>
-        <p
-          style={{
-            margin: "20px auto 30px",
-            fontSize: "clamp(16px, 1.8vw, 19px)",
-            color: "var(--aurora-fg3)",
-            letterSpacing: "-0.015em",
-            lineHeight: 1.55,
-            maxWidth: 580,
-            textWrap: "balance",
-          }}
-        >
-          {t.landing.hero_sub}
-        </p>
-
-        {/* Single primary CTA + quiet inline video link */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "14px 24px",
-            flexWrap: "wrap",
-          }}
-        >
-          {!loading && token ? (
-            <Link href="/ask" className="aurora-btn aurora-btn-lg" style={{ textDecoration: "none" }}>
-              {t.landing.cta_dashboard}
-              <Icon name="arrow_right" size={16} />
-            </Link>
-          ) : (
-            <a href="#desktop" className="aurora-btn aurora-btn-lg" style={{ textDecoration: "none" }}>
-              <Icon name="download" size={16} />
-              {t.landing.cta_install}
-            </a>
-          )}
-          <a
-            href="#video"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 7,
-              fontSize: 15,
-              fontWeight: 500,
-              color: "var(--aurora-fg2)",
-              textDecoration: "none",
-              padding: "8px 4px",
-              transition: "color 150ms ease",
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = "var(--aurora-accent)")}
-            onMouseLeave={(e) => (e.currentTarget.style.color = "var(--aurora-fg2)")}
-          >
-            <Icon name="play" size={14} />
-            <span>{t.landing.cta_video}</span>
-          </a>
+    <section id="tour" className={styles.tour}>
+      <div className={styles.tourCopy}>
+        <h2>{copy.tour_title}</h2>
+        <div className={styles.options} role="group" aria-label={copy.nav_tour}>
+          {(Object.keys(views) as StageViewKey[]).map(key => (
+            <button key={key} type="button" aria-pressed={key === view}
+              onClick={() => setView(key)}>
+              {views[key].label}<Icon name="chevron_right" size={16} />
+            </button>
+          ))}
         </div>
+        <p aria-live="polite">{current.caption}</p>
       </div>
-
-      {/* Sculptural macOS Product Stage — authentic live Memento interface */}
-      <div
-        style={{
-          marginTop: "clamp(36px, 4.8vw, 56px)",
-          borderRadius: 20,
-          overflow: "hidden",
-          background: "var(--aurora-surface-solid)",
-          border: "1px solid var(--aurora-border-strong)",
-          boxShadow: "0 32px 84px -30px rgba(15, 12, 34, 0.24), 0 4px 16px -4px rgba(15, 12, 34, 0.08)",
-        }}
-      >
-        {/* Window Top Chrome + Connected Segmented Switcher */}
-        <div
-          className="px-3.5 py-2.5 sm:px-5"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            flexWrap: "wrap",
-            borderBottom: "1px solid var(--aurora-border)",
-            background: "var(--aurora-surface-mute)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0, maxWidth: "100%" }}>
-            {/* Window traffic lights */}
-            <div className="hidden sm:flex" style={{ alignItems: "center", gap: 6, flexShrink: 0 }} aria-hidden="true">
-              <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#FF5F56" }} />
-              <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#FFBD2E" }} />
-              <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#27C93F" }} />
-            </div>
-
-            {/* Connected segmented control — 2x2 on phones so all 4 tabs stay visible */}
-            <div
-              role="tablist"
-              aria-label="Product showcase views"
-              className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex items-center"
-              style={{
-                padding: 3,
-                borderRadius: 10,
-                background: "var(--aurora-chip)",
-                border: "1px solid var(--aurora-border)",
-                gap: 2,
-              }}
-            >
-              {(Object.keys(views) as StageViewKey[]).map((key) => {
-                const active = view === key;
-                return (
-                  <button
-                    key={key}
-                    role="tab"
-                    aria-selected={active}
-                    type="button"
-                    onClick={() => setView(key)}
-                    style={{
-                      padding: "6px 12px",
-                      borderRadius: 7,
-                      border: 0,
-                      background: active ? "var(--aurora-surface-solid)" : "transparent",
-                      color: active ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                      fontSize: 12.5,
-                      fontWeight: active ? 600 : 500,
-                      cursor: "pointer",
-                      whiteSpace: "nowrap",
-                      textAlign: "center",
-                      boxShadow: active ? "0 1px 3px rgba(15, 12, 34, 0.08)" : "none",
-                      transition: "background-color 160ms ease, color 160ms ease",
-                    }}
-                  >
-                    {views[key].label}
-                  </button>
-                );
-              })}
-            </div>
+      <div>
+        <button type="button" className={styles.preview} aria-label={copy.tour_zoom}
+          aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+          <img src={current.image} alt={current.alt} loading="lazy" />
+          <span><Icon name="maximize" size={16} /></span>
+        </button>
+        {typeof stats?.total_documents === "number" && (
+          <div className={styles.stats}>
+            <span>{stats.total_documents.toLocaleString(locale)} {copy.stats_files}</span>
+            <span>{(stats.total_devices ?? 0).toLocaleString(locale)} {copy.stats_devices}</span>
+            <span>{(stats.total_messages ?? 0).toLocaleString(locale)} {copy.stats_messages}</span>
           </div>
-
-          {/* Live telemetry or brand row */}
-          {stats && typeof stats.total_documents === "number" ? (
-            <div
-              className="hidden md:flex"
-              style={{
-                alignItems: "center",
-                gap: "4px 12px",
-                fontSize: 13,
-                color: "var(--aurora-fg3)",
-                fontVariantNumeric: "tabular-nums",
-                flexWrap: "wrap",
-              }}
-            >
-              <span style={{ whiteSpace: "nowrap" }}>
-                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{(stats.total_documents ?? 0).toLocaleString()}</strong>{" "}
-                {t.landing.stats_files}
-              </span>
-              <span style={{ color: "var(--aurora-fg5)" }}>·</span>
-              <span style={{ whiteSpace: "nowrap" }}>
-                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{(stats.total_devices ?? 0).toLocaleString()}</strong>{" "}
-                {t.landing.stats_devices}
-              </span>
-              <span style={{ color: "var(--aurora-fg5)" }}>·</span>
-              <span style={{ whiteSpace: "nowrap" }}>
-                <strong style={{ color: "var(--aurora-fg1)", fontWeight: 600 }}>{(stats.total_messages ?? 0).toLocaleString()}</strong>{" "}
-                {t.landing.stats_messages}
-              </span>
-            </div>
-          ) : (
-            <div className="hidden md:flex" style={{ alignItems: "center", gap: 10 }}>
-              {(["claude_code", "antigravity", "codex", "workbuddy", "gemini", "cursor"] as const).map((id) => (
-                <BrandMark key={id} id={id} size={15} colored />
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Real Product Screenshot Viewport */}
-        <div
-          style={{
-            position: "relative",
-            width: "100%",
-            aspectRatio: "16 / 10",
-            background: "#0B0A12",
-            overflow: "hidden",
-          }}
-        >
-          <img
-            src={current.image}
-            alt={current.alt}
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              objectPosition: "top center",
-              display: "block",
-            }}
-          />
-        </div>
-
-        {/* Concise caption bar */}
-        <div
-          className="px-4 py-3 sm:px-5"
-          style={{
-            borderTop: "1px solid var(--aurora-border)",
-            background: "var(--aurora-surface-solid)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
-          <p style={{ margin: 0, fontSize: 13.5, color: "var(--aurora-fg2)", lineHeight: 1.55 }}>
-            {current.caption}
-          </p>
-        </div>
+        )}
       </div>
+      <dialog ref={dialog} className={styles.zoom} aria-label={current.alt}
+        onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+        <button type="button" aria-label={common.close} onClick={() => dialog.current?.close()}>
+          <Icon name="close" size={20} />
+        </button>
+        <div><img src={current.image} alt={current.alt} loading="lazy" /></div>
+      </dialog>
     </section>
   );
 }

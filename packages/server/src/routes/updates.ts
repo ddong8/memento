@@ -101,52 +101,39 @@ function isWindows(plat: string): boolean {
   return /^win(?:dows|32|64)?\b/.test(plat.trim().toLowerCase());
 }
 
-function globToRegex(pat: string): RegExp {
-  const esc = pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-  return new RegExp(`^${esc}$`);
+function platformKey(platform: string): string {
+  const key = platform.toLowerCase();
+  if (isWindows(key)) return "windows";
+  if (key.includes("mac") || key.includes("darwin")) return "macos";
+  if (key.includes("linux")) return "linux";
+  return key;
 }
 
-async function findPlatformAsset(dir: string, platform: string): Promise<{ name: string; path: string; size: number } | null> {
-  if (!existsSync(dir)) return null;
-  let names: string[];
-  try {
-    names = await readdir(dir);
-  } catch {
-    return null;
+// Both local and GitHub downloads must pick a desktop update, never a standalone server archive.
+function* candidates<T extends ReleaseAsset>(assets: T[], platform: string): Generator<T> {
+  const key = platformKey(platform);
+  const patterns = key === "windows" ? [/win.*\.zip$/, /win.*\.exe$/, /\.msi$/, /\.exe$/]
+    : key === "macos" ? [/(?:mac|darwin).*\.zip$/, /\.dmg$/, /\.pkg$/]
+    : key === "linux" ? [/linux.*\.tar\.gz$/, /\.deb$/, /\.appimage$/]
+    : null;
+  const groups: T[][] = [];
+  for (const asset of assets) {
+    const name = asset.name?.toLowerCase();
+    if (!name || name.includes("standalone-") || (key === "windows" && name.includes("darwin"))) continue;
+    if (/\.(?:txt|sha256|json|part|blockmap)$/.test(name)) continue;
+    const index = patterns ? patterns.findIndex((pattern) => pattern.test(name)) : (key && name.includes(key) ? 0 : -1);
+    if (index >= 0) (groups[index] ??= []).push(asset);
   }
-  const plat = platform.toLowerCase();
-  const patterns = isWindows(plat)
-    ? ["*windows*.zip", "*win*.zip", "*win*.exe", "*.msi", "*.exe"]
-    : plat.includes("mac") || plat.includes("darwin")
-      ? ["*macos*.zip", "*mac*.zip", "*.dmg", "*.pkg"]
-      : plat.includes("linux")
-        ? ["*linux*.tar.gz", "*linux*.zip", "*.AppImage", "*.deb"]
-        : [`*${plat}*`];
-
-  for (const pat of patterns) {
-    const re = globToRegex(pat);
-    for (const name of names) {
-      if (!re.test(name) || name.endsWith(".json") || name.endsWith(".part")) continue;
-      const full = resolve(dir, name);
-      try {
-        const st = await stat(full);
-        if (st.isFile()) return { name, path: full, size: st.size };
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return null;
+  for (const group of groups) if (group) yield* group;
 }
 
-function localAssetName(localMeta: Record<string, unknown>, platform: string, localFile: { name: string } | null): string | null {
-  if (localFile) return localFile.name;
-  const platforms = localMeta.platforms;
-  if (platforms && typeof platforms === "object") {
-    const pm = (platforms as Record<string, unknown>)[platform.toLowerCase()];
-    if (pm && typeof pm === "object" && typeof (pm as Record<string, unknown>).asset_name === "string") {
-      return (pm as Record<string, unknown>).asset_name as string;
-    }
+async function findPlatformAsset(dir: string, platform: string, version: string, expected: string | null): Promise<{ name: string; path: string; size: number } | null> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const files = names.filter((name) => expected ? name === expected : !version || assetIsForVersion(name, version));
+  for (const { name } of candidates(files.map((name) => ({ name })), platform)) {
+    const full = resolve(dir, name);
+    const st = await stat(full).catch(() => null);
+    if (st?.isFile()) return { name, path: full, size: st.size };
   }
   return null;
 }
@@ -158,40 +145,7 @@ function assetIsForVersion(name: string | null, version: string): boolean {
 }
 
 export function matchGithubAsset(assets: ReleaseAsset[], platform: string): ReleaseAsset | null {
-  const plat = platform.toLowerCase();
-  if (isWindows(plat)) {
-    for (const a of assets) {
-      const n = (a.name ?? "").toLowerCase();
-      if ((n.includes("win") || n.includes("windows")) && n.endsWith(".zip")) return a;
-    }
-    for (const a of assets) {
-      const n = (a.name ?? "").toLowerCase();
-      if ((n.includes("win") || n.includes("windows")) && (n.endsWith("setup.exe") || n.endsWith(".exe") || n.endsWith(".msi"))) return a;
-    }
-  } else if (plat.includes("mac") || plat.includes("darwin")) {
-    for (const a of assets) {
-      const n = (a.name ?? "").toLowerCase();
-      if ((n.includes("mac") || n.includes("darwin")) && n.endsWith(".zip")) return a;
-    }
-    for (const a of assets) {
-      const n = (a.name ?? "").toLowerCase();
-      if ((n.includes("mac") || n.includes("darwin")) && n.endsWith(".dmg")) return a;
-    }
-  } else if (plat.includes("linux")) {
-    for (const a of assets) {
-      const n = (a.name ?? "").toLowerCase();
-      if (n.includes("linux") && (n.endsWith(".tar.gz") || n.endsWith(".zip"))) return a;
-    }
-    for (const a of assets) {
-      const n = (a.name ?? "").toLowerCase();
-      if (n.includes("linux") && (n.endsWith(".deb") || n.endsWith(".appimage"))) return a;
-    }
-  }
-  for (const a of assets) {
-    const n = (a.name ?? "").toLowerCase();
-    if (n.includes(plat) && !n.endsWith(".txt") && !n.endsWith(".sha256")) return a;
-  }
-  return null;
+  return candidates(assets, platform).next().value ?? null;
 }
 
 async function refreshGithubRelease(settings: Settings, redis?: Redis | null): Promise<ReleaseData | null> {
@@ -338,7 +292,7 @@ async function synthesizeFallbackYaml(dir: string, safeName: string): Promise<Ui
 updateRoutes.get("/check", async (c) => {
   const { settings } = c.var.deps;
   const platform = c.req.query("platform") ?? "windows";
-  const version = c.req.query("version") ?? "1.0.0";
+  const version = c.req.query("version") ?? c.req.query("current_version") ?? "1.0.0";
   const platLower = platform.toLowerCase();
 
   if (["ios", "iphone", "ipad", "android", "mobile"].some((m) => platLower.includes(m))) {
@@ -360,7 +314,10 @@ updateRoutes.get("/check", async (c) => {
   const dir = updatesDirOf(settings);
   const localMeta = await readJsonFile(resolve(dir, "version.json"));
   const localVer = String(localMeta.version ?? "").trim().replace(/^[vV]+/, "");
-  const localPlatformAsset = await findPlatformAsset(dir, platform);
+  const platforms = (localMeta.platforms as Record<string, Record<string, unknown>> | undefined) ?? {};
+  const platMeta = platforms[platLower] ?? platforms[platformKey(platform)];
+  const declared = typeof platMeta?.asset_name === "string" ? platMeta.asset_name : null;
+  const localPlatformAsset = await findPlatformAsset(dir, platform, localVer, declared);
   const ghRelease = await fetchLatestGithubRelease(settings, false, c.var.deps.redis());
 
   let ghVer = "";
@@ -376,7 +333,7 @@ updateRoutes.get("/check", async (c) => {
     if (
       compareSemver(ghVer, localVer) ||
       (ghVer === localVer && Boolean(ghAsset)) ||
-      (compareSemver(localVer, ghVer) && !assetIsForVersion(localAssetName(localMeta, platform, localPlatformAsset), localVer))
+      (compareSemver(localVer, ghVer) && !assetIsForVersion(localPlatformAsset?.name ?? declared, localVer))
     ) {
       latestVer = ghVer;
       useGithub = true;
@@ -420,9 +377,6 @@ updateRoutes.get("/check", async (c) => {
   let assetName: string | null = null;
   let assetSize: number | null = null;
   let sha256Val: string | null = null;
-
-  const platforms = (localMeta.platforms as Record<string, Record<string, unknown>> | undefined) ?? {};
-  const platMeta = platforms[platLower];
 
   if (useGithub && ghRelease) {
     title = String(ghRelease.name || title);

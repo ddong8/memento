@@ -6,10 +6,10 @@
 //   node scripts/release-metadata.mts verify [--file F] [--github-tag v1.0.99]
 //
 // verify checks the rules in AGENTS.md:
-//   1. Windows and macOS must update from a .zip (no setup.exe/msi in auto-update); Linux .tar.gz, .zip or .deb
+//   1. Windows and macOS must update from a .zip (no setup.exe/msi in auto-update); Linux .tar.gz or .deb
 //   2. size and SHA-256 match the binaries if they sit next to version.json
 //   3. the channel YAML has the same version and a checksum
-//   4. with --github-tag, the release has every declared asset at the declared size
+//   4. with --github-tag, the release has every declared asset at the declared size and SHA-256
 // Run it after editing version.json by hand too.
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -25,9 +25,14 @@ const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null 
 
 // ── notes ────────────────────────────────────────────────────
 /** The version's notes from version.json → release-notes.md; `has_notes` for the release step. */
-export function writeNotes(versionFile = repoPath(DEFAULT_FILE), outFile = "release-notes.md"): boolean {
+function notesFor(meta: Json, version: string): string {
+  const target = String(meta.release_notes_version ?? meta.version ?? "").replace(/^v/, "");
+  return target === version && typeof meta.release_notes === "string" ? meta.release_notes.trim() : "";
+}
+
+export function writeNotes(versionFile = repoPath(DEFAULT_FILE), outFile = "release-notes.md", tag?: string): boolean {
   const meta = JSON.parse(readFileSync(versionFile, "utf8")) as Json;
-  const notes = String(meta.release_notes || "").trim();
+  const notes = notesFor(meta, String(tag ?? meta.version ?? "").replace(/^v/, ""));
   writeFileSync(outFile, notes ? `${notes}\n` : "", "utf8");
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `has_notes=${notes ? "true" : "false"}\n`);
   return !!notes;
@@ -73,21 +78,21 @@ async function describe(path: string): Promise<PlatformAsset> {
 type Rule = (lowerName: string) => boolean;
 const hasAny = (n: string, ...words: string[]) => words.some((w) => n.includes(w));
 /** Per platform, the preferred package (hot-replaceable zip / tarball) and the fallback. */
-const PLATFORM_RULES: Record<string, [preferred: Rule, fallback: Rule]> = {
+const PLATFORM_RULES: Record<string, Rule[]> = {
   windows: [
-    (n) => hasAny(n, "win", "windows") && n.endsWith(".zip") && !n.endsWith(".blockmap"),
-    (n) => hasAny(n, "win", "windows") && n.endsWith(".exe") && !n.endsWith(".blockmap"),
+    (n) => n.includes("win") && !n.includes("darwin") && n.endsWith(".zip"),
+    (n) => n.includes("win") && !n.includes("darwin") && n.endsWith(".exe"),
   ],
   macos: [(n) => hasAny(n, "mac", "darwin") && n.endsWith(".zip") && !n.endsWith(".blockmap"), (n) => hasAny(n, "mac", "darwin") && n.endsWith(".dmg")],
   linux: [
-    (n) => n.includes("linux") && (n.endsWith(".tar.gz") || n.endsWith(".zip")),
-    (n) => n.includes("linux") && (n.endsWith(".appimage") || n.endsWith(".deb")),
+    (n) => n.includes("linux") && n.endsWith(".tar.gz"),
+    (n) => n.includes("linux") && n.endsWith(".deb"),
+    (n) => n.includes("linux") && n.endsWith(".appimage"),
   ],
 };
 
 /**
- * Points version.json at this release's packages in `distDir` (keeping its other fields, release notes
- * included, and platforms this build didn't produce) and copies the channel YAML next to it.
+ * Keep only this release's notes and copy the channel YAML next to version.json.
  */
 export async function updateMetadata(version: string, distDir = repoPath("dist"), versionFile = repoPath(DEFAULT_FILE)): Promise<Json> {
   mkdirSync(dirname(versionFile), { recursive: true });
@@ -100,6 +105,10 @@ export async function updateMetadata(version: string, distDir = repoPath("dist")
       meta = {};
     }
   }
+  const notes = notesFor(meta, version);
+  if (notes) meta.release_notes = notes;
+  else delete meta.release_notes;
+  delete meta.release_notes_version;
   meta.version = version;
   meta.title = `Memento v${version}`;
   if (!isObject(meta.platforms)) meta.platforms = {};
@@ -189,8 +198,8 @@ export async function verifyMetadata(versionFile: string, githubTag?: string, lo
     } else if (plat.includes("mac")) {
       if (!assetName.endsWith(".zip")) errors.push(`macOS auto-update package MUST be a .zip file (found: '${assetName}').`);
     } else if (plat.includes("linux")) {
-      if (![".tar.gz", ".zip", ".deb"].some((ext) => assetName.endsWith(ext))) {
-        errors.push(`Linux auto-update package must end with one of ('.tar.gz', '.zip', '.deb') (found: '${assetName}').`);
+      if (![".tar.gz", ".deb"].some((ext) => assetName.endsWith(ext))) {
+        errors.push(`Linux auto-update package must end with one of ('.tar.gz', '.deb') (found: '${assetName}').`);
       }
     }
 
@@ -239,6 +248,10 @@ export async function verifyMetadata(versionFile: string, githubTag?: string, lo
 
   // 5. The GitHub release's assets (a failed fetch only warns)
   if (githubTag) {
+    for (const platform of Object.keys(PLATFORM_RULES)) {
+      if (!platforms[platform]) errors.push(`Missing release platform '${platform}'.`);
+    }
+    if (githubTag.replace(/^v/, "") !== cleanVersion) errors.push(`GitHub tag ${githubTag} differs from version ${cleanVersion}.`);
     const repo = process.env.MEMENTO_GITHUB_REPO || "ddong8/memento";
     const url = `https://api.github.com/repos/${repo}/releases/tags/${githubTag}`;
     log(`[*] Checking GitHub Release assets at: ${url}`);
@@ -248,19 +261,22 @@ export async function verifyMetadata(versionFile: string, githubTag?: string, lo
       if (token) headers.Authorization = `Bearer ${token}`;
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
       if (!res.ok) throw new Error(`HTTP Error ${res.status}: ${res.statusText}`);
-      const release = (await res.json()) as { assets?: { name: string; size: number }[] };
-      const assets = new Map((release.assets ?? []).map((a) => [a.name, a.size]));
+      const release = (await res.json()) as { assets?: { name: string; size: number; digest?: string }[] };
+      const assets = new Map((release.assets ?? []).map((a) => [a.name, a]));
       for (const info of Object.values(platforms)) {
         const p = info as Json;
         const name = p.asset_name as string;
         const size = p.size;
-        if (!assets.has(name)) errors.push(`GitHub Release ${githubTag} missing asset '${shown(name)}' declared in version.json.`);
-        else if (assets.get(name) !== size) {
-          errors.push(`Asset '${name}' size mismatch with GitHub Release! version.json=${shown(size)}, GitHub Release=${assets.get(name)}`);
-        } else log(`[+] Verified GitHub Release asset ${name}: ${size} bytes match.`);
+        const asset = assets.get(name);
+        if (!asset) errors.push(`GitHub Release ${githubTag} missing asset '${shown(name)}' declared in version.json.`);
+        else if (asset.size !== size) {
+          errors.push(`Asset '${name}' size mismatch with GitHub Release! version.json=${shown(size)}, GitHub Release=${asset.size}`);
+        } else if (asset.digest?.toLowerCase() !== `sha256:${String(p.sha256).toLowerCase()}`) {
+          errors.push(`Asset '${name}' GitHub SHA-256 missing or mismatched.`);
+        } else log(`[+] Verified GitHub Release asset ${name}: ${size} bytes and SHA-256 match.`);
       }
     } catch (e) {
-      log(`[-] Warning: Failed to fetch GitHub release ${githubTag}: ${e instanceof Error ? e.message : String(e)}`);
+      errors.push(`Failed to fetch GitHub release ${githubTag}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -274,7 +290,7 @@ export async function verifyMetadata(versionFile: string, githubTag?: string, lo
 }
 
 // ── CLI ──────────────────────────────────────────────────────
-const USAGE = `usage: release-metadata.mts notes [--file F] [--out release-notes.md]
+const USAGE = `usage: release-metadata.mts notes [--tag vX.Y.Z] [--file F] [--out release-notes.md]
        release-metadata.mts update (--tag vX.Y.Z | --version X.Y.Z) [--dist dist] [--file F]
        release-metadata.mts verify [--file F] [--github-tag vX.Y.Z]
 F defaults to ${DEFAULT_FILE}; relative paths are from the repository root.
@@ -302,7 +318,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   let opts: Record<string, string>;
   try {
-    if (cmd === "notes") opts = parseOptions(rest, ["file", "out"]);
+    if (cmd === "notes") opts = parseOptions(rest, ["file", "out", "tag"]);
     else if (cmd === "update") opts = parseOptions(rest, ["tag", "version", "dist", "file"]);
     else if (cmd === "verify") opts = parseOptions(rest, ["file", "github-tag"]);
     else throw new Error(`unknown command: ${cmd}`);
@@ -312,7 +328,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   const file = repoPath(opts.file ?? DEFAULT_FILE);
   if (cmd === "notes") {
-    writeNotes(file, opts.out ?? "release-notes.md");
+    writeNotes(file, opts.out ?? "release-notes.md", opts.tag);
     return 0;
   }
   if (cmd === "update") {

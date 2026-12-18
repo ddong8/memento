@@ -345,11 +345,13 @@ jobs:
             echo "tag=v${DEFAULT_VER}" >> $GITHUB_OUTPUT
           fi
 
-      # The release commit writes this version's notes into data/updates/version.json (the in-app
-      # updater shows them too): use them as the release body, GitHub's commit list only without them
+      # Set release_notes_version alongside release_notes when preparing notes before the binaries.
+      # Otherwise let GitHub generate notes, never reuse the previous version's text.
       - name: Release notes
         id: notes
-        run: node scripts/release-metadata.mts notes
+        env:
+          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
+        run: node scripts/release-metadata.mts notes --tag "$RELEASE_TAG"
 
       - name: Upload Assets & Publish Release
         uses: softprops/action-gh-release@v3

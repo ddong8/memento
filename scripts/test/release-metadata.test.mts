@@ -59,6 +59,26 @@ describe("notes", () => {
     assert.equal(readFileSync(process.env.GITHUB_OUTPUT, "utf8"), "earlier=1\nhas_notes=true\n");
   });
 
+  test("old notes cannot leak into the next GitHub release or the in-app updater", async () => {
+    const d = freshDir();
+    const file = join(d, "version.json");
+    write(file, JSON.stringify({ version: "1.0.98", release_notes: "旧说明" }));
+    process.env.GITHUB_OUTPUT = join(d, "out");
+    assert.equal(writeNotes(file, join(d, "notes.md"), "v1.0.99"), false);
+    assert.equal(readFileSync(join(d, "notes.md"), "utf8"), "");
+    assert.equal((await updateMetadata("1.0.99", fakeDist("1.0.99"), file)).release_notes, undefined);
+  });
+
+  test("notes prepared for a specific tag are used only for that release", () => {
+    const d = freshDir();
+    const file = join(d, "version.json");
+    write(file, JSON.stringify({ version: "1.0.98", release_notes_version: "1.0.99", release_notes: "新版" }));
+    process.env.GITHUB_OUTPUT = join(d, "out");
+    assert.equal(writeNotes(file, join(d, "notes.md"), "v1.0.99"), true);
+    assert.equal(readFileSync(join(d, "notes.md"), "utf8"), "新版\n");
+    assert.equal(writeNotes(file, join(d, "notes.md"), "v1.0.100"), false);
+  });
+
   test("no notes", () => {
     const d = freshDir();
     write(join(d, "version.json"), JSON.stringify({ version: "1.0.99" }));
@@ -73,7 +93,7 @@ describe("update", () => {
   test("points each platform at its update package and keeps the rest", async () => {
     const dist = fakeDist("1.0.99");
     const file = join(freshDir(), "updates", "version.json");
-    write(file, JSON.stringify({ version: "1.0.98", release_notes: "说明", platforms: { freebsd: { asset_name: "keep" } } }));
+    write(file, JSON.stringify({ version: "1.0.98", release_notes_version: "1.0.99", release_notes: "说明", platforms: { freebsd: { asset_name: "keep" } } }));
     const meta = await updateMetadata("1.0.99", dist, file);
     assert.equal(meta.version, "1.0.99");
     assert.equal(meta.title, "Memento v1.0.99");
@@ -89,6 +109,16 @@ describe("update", () => {
     assert.equal(readFileSync(file, "utf8"), JSON.stringify(meta, null, 2));
     assert.equal(readFileSync(join(dirname(file), "latest-mac.yml"), "utf8"), readFileSync(join(dist, "latest-mac.yml"), "utf8"));
     assert.throws(() => readFileSync(join(dirname(file), "latest.yml")));
+  });
+
+  test("darwin cannot become a Windows download and Linux prefers tar.gz", async () => {
+    const dist = freshDir();
+    for (const name of ["darwin.zip", "windows.zip", "linux-a.zip", "linux-b.deb", "linux-c.tar.gz"]) write(join(dist, name), name);
+    const meta = await updateMetadata("1.0.99", dist, join(freshDir(), "version.json"));
+    const platforms = meta.platforms as Record<string, { asset_name: string }>;
+    assert.equal(platforms.windows!.asset_name, "windows.zip");
+    assert.equal(platforms.macos!.asset_name, "darwin.zip");
+    assert.equal(platforms.linux!.asset_name, "linux-c.tar.gz");
   });
 
   test("falls back to the installer when there is no zip", async () => {
@@ -200,7 +230,7 @@ describe("verify", () => {
       requested.push(url);
       return Response.json({
         assets: [
-          { name: meta.platforms.windows.asset_name, size: meta.platforms.windows.size },
+          { name: meta.platforms.windows.asset_name, size: meta.platforms.windows.size, digest: "sha256:" + meta.platforms.windows.sha256 },
           { name: meta.platforms.macos.asset_name, size: 1 },
         ],
       });
@@ -213,12 +243,29 @@ describe("verify", () => {
     assert.match(out, /GitHub Release v1\.0\.99 missing asset 'Memento-1\.0\.99-linux-x64\.tar\.gz'/);
   });
 
-  test("an unreachable GitHub only warns", async (t) => {
+  test("a wrong tag, missing digest or same-size changed file fails verification", async (t) => {
+    const file = await goodRelease();
+    const { platforms } = JSON.parse(readFileSync(file, "utf8"));
+    const assets = Object.values(platforms).map((p: any) => ({ name: p.asset_name, size: p.size, digest: "sha256:" + p.sha256 }));
+    t.mock.method(globalThis, "fetch", async () => Response.json({ assets }));
+    assert.ok((await check(file, "v1.0.99")).passed);
+    assert.equal((await check(file, "v1.0.98")).passed, false);
+    edit(file, (m) => { delete m.platforms.linux; });
+    assert.match((await check(file, "v1.0.99")).out, /Missing release platform 'linux'/);
+    edit(file, (m) => { m.platforms.linux = platforms.linux; });
+    assets[0]!.digest = "sha256:" + "0".repeat(64);
+    assets[1]!.digest = "";
+    const result = await check(file, "v1.0.99");
+    assert.equal(result.passed, false);
+    assert.equal(result.out.match(/GitHub SHA-256 missing or mismatched/g)?.length, 2);
+  });
+
+  test("an explicit GitHub check fails if the API is unavailable", async (t) => {
     const file = await goodRelease();
     t.mock.method(globalThis, "fetch", async () => new Response("nope", { status: 503, statusText: "Service Unavailable" }));
     const { passed, out } = await check(file, "v1.0.99");
-    assert.ok(passed, out);
-    assert.match(out, /\[-\] Warning: Failed to fetch GitHub release v1\.0\.99: HTTP Error 503: Service Unavailable/);
+    assert.ok(!passed, out);
+    assert.match(out, /Failed to fetch GitHub release v1\.0\.99: HTTP Error 503: Service Unavailable/);
   });
 });
 

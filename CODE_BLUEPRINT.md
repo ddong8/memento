@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4906f959` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f2b36032` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 338 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4906f959` (2026-12-18): fix(memento): 统一完成核验与跨副本接管，优化长会话、记忆检索和发布校验
+- 最近改动 (Latest): `3d826183` (2026-12-18): fix(blueprint): 仅在新服务已接管时忽略旧后端缓存目录
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-ENT-DEVICE-POLICY`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L726-L743 |
 | 9. Recent Architectural Evolutions | L745-L752 |
 | 10. Key Environment Variables & Configuration | L754-L766 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L778 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L775 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -713,15 +713,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (17 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (6 commits)
-- [`apps/web/src/app/admin/page.tsx`](apps/web/src/app/admin/page.tsx) (5 commits)
-- [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (5 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (5 commits)
 - [`apps/web/src/components/landing/PromoVideoBlock.tsx`](apps/web/src/components/landing/PromoVideoBlock.tsx) (5 commits)
-- [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (5 commits)
 - [`apps/web/src/lib/i18n/en-US.ts`](apps/web/src/lib/i18n/en-US.ts) (5 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (5 commits)
 - [`apps/web/test/landing-website.test.tsx`](apps/web/test/landing-website.test.tsx) (5 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (5 commits)
+- [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (5 commits)
+- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `3d826183` (2026-12-18): fix(blueprint): 仅在新服务已接管时忽略旧后端缓存目录
 - `4906f959` (2026-12-18): fix(memento): 统一完成核验与跨副本接管，优化长会话、记忆检索和发布校验
 - `06e4f1dd` (2026-12-18): chore(release): 同步 Web 与移动端版本号至 v1.0.215（build 35）
 - `85e5c8a2` (2026-12-18): fix(learning): 保持守门员更新接口响应向后兼容并升级客户端版本至 1.0.215
 - `9e10ef12` (2026-12-18): feat(evolution): 全链路升级自进化纯净化、混合语义指引、细粒度归因、交付前补验与自动反哺
 - `ed8650f4` (2026-12-18): fix(ask): 修复长任务流式回放丢过程与正文及思考耗时重置问题
-- `0d32edc0` (2026-12-18): feat(evolution): 修复直连守门员判定并补齐自进化可配置开关、检索权重、技能胜率与画像回滚
 
 ## 10. Key Environment Variables & Configuration
 
@@ -773,9 +773,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `4906f959` fix(memento): 统一完成核验与跨副本接管，优化长会话、记忆检索和发布校验 → `T-RUN`, `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-ENT-DEVICE-POLICY`, `R-RUN-OUTLIVES-PAGE`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `R-STREAM-REPLAY-ANCHOR`, `S-RUN-STATE`, `S-DEVICE-CONNECTION`
-- `06e4f1dd` chore(release): 同步 Web 与移动端版本号至 v1.0.215（build 35） → `R-LINT-EVERYWHERE`
-- `85e5c8a2` fix(learning): 保持守门员更新接口响应向后兼容并升级客户端版本至 1.0.215 → `R-APP-NAME`, `R-ALL-TYPESCRIPT`
-- `9e10ef12` feat(evolution): 全链路升级自进化纯净化、混合语义指引、细粒度归因、交付前补验与自动反哺 → `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-MEMORY-NO-STALE-FACT`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-SELF-EVOLVE`, `R-LONG-AGENT-ACTIVITY-TIMEOUT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

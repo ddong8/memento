@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { Hono } from "hono";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAccessToken } from "../src/auth/jwt";
 import { loadSettings } from "../src/config";
+import type { AppEnv, Deps } from "../src/context";
 import {
   conversationMessages,
   documentPendingDeltas,
@@ -19,7 +21,7 @@ import {
   tools,
 } from "../src/db/pulled/schema";
 import { parseByteRange } from "../src/routes/media";
-import { compareSemver, matchGithubAsset } from "../src/routes/updates";
+import { compareSemver, matchGithubAsset, resetReleaseCache, updateRoutes } from "../src/routes/updates";
 import { maskSecret, reveal, seal } from "../src/services/secret-box";
 import { mediaKey, mediaSignatureOk, signMediaUrl, signVideoUrl, storeVideoBytes, uploadBytes, videoSignatureOk } from "../src/services/storage";
 import { addUser, json, setupApp, TEST_DB } from "./helpers";
@@ -62,6 +64,39 @@ describe("secret-box & storage helpers", () => {
     expect(compareSemver("1.0.167", "1.0.167")).toBe(false);
     expect(matchGithubAsset([{ name: "Memento-1.0.0-win-x64.exe" }, { name: "Memento-1.0.0-win-x64.zip" }], "windows")?.name).toBe("Memento-1.0.0-win-x64.zip");
     expect(matchGithubAsset([{ name: "Memento-1.0.0-mac.dmg" }, { name: "Memento-1.0.0-mac-arm64.zip" }], "macos")?.name).toBe("Memento-1.0.0-mac-arm64.zip");
+  });
+
+  it("keeps desktop archives separate from standalone builds and respects platform priority", () => {
+    const assets = ["memento-standalone-win32-x64.zip", "darwin.zip", "win.zip", "linux.zip", "linux.deb", "linux.tar.gz"].map(name => ({ name }));
+    expect(matchGithubAsset(assets, "win32")?.name).toBe("win.zip");
+    expect(matchGithubAsset(assets, "macos")?.name).toBe("darwin.zip");
+    expect(matchGithubAsset(assets, "linux")?.name).toBe("linux.tar.gz");
+    expect(matchGithubAsset(assets.slice(0, 2), "windows")).toBeNull();
+  });
+
+  it("keeps declared archive name, size and digest together when GitHub is offline", async () => {
+    const updatesDir = mkdtempSync(join(tmpdir(), "memento-archive-"));
+    resetReleaseCache();
+    try {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
+      const windows = { asset_name: "Memento-2.0.0-win.zip", size: 123, sha256: "a".repeat(64) };
+      writeFileSync(join(updatesDir, "version.json"), JSON.stringify({ version: "2.0.0", platforms: { windows } }));
+      writeFileSync(join(updatesDir, "old-windows-1.0.0.zip"), "old");
+      const app = new Hono<AppEnv>();
+      app.use("*", async (c, next) => {
+        c.set("deps", { settings: { ...loadSettings({}), updatesDir }, redis: () => null } as Deps);
+        await next();
+      });
+      app.route("/update", updateRoutes);
+      const res = await app.request("/update/check?platform=win32&current_version=2.0.0");
+      expect(await res.json()).toMatchObject({
+        has_update: false, latest_version: "2.0.0", asset_name: windows.asset_name, asset_size: 123, sha256: windows.sha256,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      resetReleaseCache();
+      rmSync(updatesDir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -28,6 +28,8 @@ import {
 import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { loadAllUserConversationTurns } from "../services/ask-store";
+import { cluster } from "../services/cluster";
+import { metrics } from "../services/metrics";
 import { cleanupConversationMedia } from "../services/storage";
 import { getSystemSettingsView, updateSystemSettings } from "../services/system-settings";
 import { seesAll } from "../services/visibility";
@@ -457,4 +459,18 @@ adminRoutes.put("/system-settings", async (c) => {
     values: result.values,
     updated: result.updated,
   });
+});
+
+// ---- Key-path runtime metrics ----
+adminRoutes.get("/metrics", async (c) => {
+  const caller = await currentUser(c);
+  requireRole(caller, "admin", "owner");
+  const meta = { podId: cluster.podId, buildSha: c.var.deps.settings.buildSha };
+  if ((c.req.query("format") || "").toLowerCase() === "prometheus") {
+    return new Response(metrics.renderPrometheus(meta), {
+      status: 200,
+      headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8" },
+    });
+  }
+  return c.json(metrics.snapshot(meta));
 });

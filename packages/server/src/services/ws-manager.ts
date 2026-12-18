@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
 
 import { Cluster, cluster, OWN_TTL, PREFIX } from "./cluster";
+import { metrics } from "./metrics";
 
 export const DEVICE = "device:";
 export const TASK_WAITER = "taskwait:";
@@ -179,29 +180,50 @@ export class DeviceConnectionManager {
     }
   }
 
+  private localConnectionCount(): number {
+    return new Set(this.connections.values()).size;
+  }
+
   private onPresence(msg: Record<string, unknown>): void {
     const pod = String(msg.origin ?? "");
     if (!pod || pod === this.cl.podId) return;
     const aliases = Array.isArray(msg.aliases) ? (msg.aliases as string[]) : [];
+    let droppedLocal = false;
     for (const alias of aliases) {
       if (this.touched) this.touched.add(alias);
       if (msg.up) {
         this.remote.set(alias, pod);
         if (this.connections.delete(alias)) {
+          droppedLocal = true;
           this.cl.forget(DEVICE + alias);
         }
       } else if (this.remote.get(alias) === pod) {
         this.remote.delete(alias);
       }
     }
+    if (droppedLocal && this === wsManager) {
+      metrics.setDeviceWsConnected(this.localConnectionCount());
+    }
   }
 
   async register(deviceId: string, ws: WsLike, ...aliases: (string | null | undefined)[]): Promise<void> {
     const names = [...new Set([deviceId, ...aliases].filter((n): n is string => Boolean(n)))];
+    let alreadyTracked = false;
+    for (const existing of this.connections.values()) {
+      if (existing === ws) {
+        alreadyTracked = true;
+        break;
+      }
+    }
     for (const name of names) {
       this.connections.set(name, ws);
       this.remote.delete(name);
       this.touched?.add(name);
+    }
+    if (this === wsManager) {
+      const count = this.localConnectionCount();
+      if (!alreadyTracked) metrics.recordDeviceWsConnect(count);
+      else metrics.setDeviceWsConnected(count);
     }
     for (const name of names) await this.cl.own(DEVICE + name);
     this.cl.publish(PRESENCE, { up: true, aliases: names });
@@ -222,6 +244,9 @@ export class DeviceConnectionManager {
       }
     } else if (this.connections.delete(deviceId)) {
       removed.push(deviceId);
+    }
+    if (removed.length && this === wsManager) {
+      metrics.recordDeviceWsDisconnect(this.localConnectionCount());
     }
     for (const alias of removed) await this.cl.disown(DEVICE + alias);
     if (removed.length) this.cl.publish(PRESENCE, { up: false, aliases: removed });

@@ -184,10 +184,10 @@ async function shutdown(signal: string, exitCode = 0) {
   scheduler.stop();
   relayTunnels.close();
   relayWss.close();
-  wss.close();
-  // Runs are handed over (and announced) while Redis and the database are still there; only then is the rest closed.
-  // Done side by side, the announcement could go out on a closing connection and no replica took the run (2026-12-04)
+  // Runs are handed over (and announced) while Redis, the database, and device WebSockets are still alive;
+  // closing wss first could drop in-flight device chunks before the adopting replica takes over.
   await askRuns.drain().catch(() => {});
+  wss.close();
   // End long-lived /api/events/stream SSE sockets cleanly so httpServer drains short requests immediately instead of hanging 30s.
   closeAllSseStreams();
   // Wait for in-flight HTTP requests to drain cleanly (capped at 30s) before closing DB/Redis.

@@ -172,8 +172,12 @@ function formatSummaryText(
 ): string {
   let answer = "";
   if (resultDict) {
+    const rawStdout =
+      typeof resultDict.stdout === "string" && resultDict.stdout.trim()
+        ? resultDict.stdout
+        : streamedText || (typeof resultDict.stdout === "string" ? resultDict.stdout : "");
     const stdout = extractRealAssistantContent(
-      typeof resultDict.stdout === "string" ? resultDict.stdout : streamedText,
+      rawStdout,
       Array.isArray(resultDict.events) ? resultDict.events : [],
     );
     const stderrClean = cleanStderrNoise(typeof resultDict.stderr === "string" ? resultDict.stderr : "");
@@ -325,9 +329,16 @@ export async function* directAgentStream(
 
   let resultDict: Record<string, unknown> | null = null;
   let streamError: string | null = null;
-  const liveEvents: Record<string, unknown>[] = [];
-  const thinkingBuf: string[] = Array.isArray(ckpt.thinking) ? [...(ckpt.thinking as string[])] : [];
-  let streamedText = "";
+  const liveEvents: Record<string, unknown>[] = Array.isArray(ckpt.live_events)
+    ? (ckpt.live_events as unknown[])
+        .filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === "object" && !Array.isArray(e))
+        .slice(-MAX_TASK_EVENTS)
+        .map((e) => ({ ...e }))
+    : [];
+  const thinkingBuf: string[] = Array.isArray(ckpt.thinking)
+    ? (ckpt.thinking as unknown[]).filter((t): t is string => typeof t === "string" && t.length > 0)
+    : [];
+  let streamedText = typeof ckpt.streamed_text === "string" ? ckpt.streamed_text : "";
   let persisted = false;
   let cancelled = false;
   let detached = false;
@@ -461,6 +472,10 @@ export async function* directAgentStream(
     const events = rawEvents.slice(-MAX_TASK_EVENTS);
     const stderrStr = typeof raw.stderr === "string" ? raw.stderr : "";
     const sid = cleanSessionId(raw.session_id, binary) ?? reportedSessionId(stderrStr, binary);
+    const stdoutStr =
+      typeof raw.stdout === "string" && raw.stdout.trim()
+        ? raw.stdout
+        : streamedText || (typeof raw.stdout === "string" ? raw.stdout : "");
     const res: Record<string, unknown> = markUsageLimit({
       task_id: taskId,
       device_id: deviceId,
@@ -469,7 +484,7 @@ export async function* directAgentStream(
       ...(action === "agent" ? { binary } : {}),
       status: raw.status ?? "succeeded",
       exit_code: raw.exit_code ?? null,
-      stdout: typeof raw.stdout === "string" ? raw.stdout : streamedText,
+      stdout: stdoutStr,
       stderr: stderrStr,
       error: raw.error ?? null,
       error_type: raw.error_type ?? null,

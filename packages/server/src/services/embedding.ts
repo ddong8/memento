@@ -10,6 +10,7 @@ import type { Db } from "../db/client";
 import { conversationMessages, documentEmbeddings, documents, machines, users } from "../db/pulled/schema";
 import { cluster } from "./cluster";
 import { modelEndpointViolation } from "./enterprise-policy";
+import { metrics } from "./metrics";
 import { isStandaloneMode, safeFetch } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
 
@@ -209,6 +210,7 @@ async function storeQueryVector(redis: Redis | null, settings: Settings, q: stri
 }
 
 async function embedBatch(settings: Settings, batch: string[], timeoutMs: number): Promise<number[][]> {
+  const started = performance.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const userCustom = isUserCustomEmbedding(settings);
@@ -242,6 +244,7 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       }
       const json = (await resp.json()) as { data?: { index?: number; embedding: number[] }[] };
       const data = [...(json.data ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+      metrics.recordEmbeddingCall(performance.now() - started, true);
       return data.map((d) => d.embedding);
     }
     const endpoint = /\/embed$/i.test(settings.embeddingServerUrl)
@@ -262,7 +265,11 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       throw new Error(`Embedding server HTTP ${resp.status}`);
     }
     const json = (await resp.json()) as { embeddings?: number[][] };
+    metrics.recordEmbeddingCall(performance.now() - started, true);
     return json.embeddings ?? [];
+  } catch (err) {
+    metrics.recordEmbeddingCall(performance.now() - started, false);
+    throw err;
   } finally {
     clearTimeout(timer);
   }

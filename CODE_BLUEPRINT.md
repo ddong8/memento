@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c20dd959` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d6f9357a` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 423 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 333 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 398 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 336 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `25b58dd4` (2026-12-18): fix(server): 修复滚动停机时旧副本抢占交接导致后台任务误判结束
+- 最近改动 (Latest): `d6f9357a` (2026-12-18): chore(studio): 升级 filmkit 镜像至 v1.9.8 (c813e06ef223，含多人定向锁脸、5200K配角对齐、跨镜声纹门禁、秒级快封、常驻SSH显卡与NAS缓存治理)
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `S-RUN-STATE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -142,7 +142,7 @@ flowchart TD
 - `PUT /api/admin/users/:user_id`
 - `POST /api/admin/users/:user_id/rotate-collector-token`
 - `POST /api/admin/users/:user_id/transfer-ownership`
-- _... (11 more endpoints)_
+- _... (12 more endpoints)_
 
 #### `/ask-conversations` (ask-conversations.ts)
 
@@ -475,12 +475,12 @@ flowchart TD
 
 #### `ipc://electron` (main.ts)
 
-- `IPC boot:retry`
-- `IPC boot:use-cloud`
-- `IPC offline:retry`
 - `IPC offline:use-standalone`
-- `IPC offline:switch-server`
-- _... (33 more endpoints)_
+- `IPC auth:signed-in`
+- `IPC dialog:pick-directory`
+- `IPC app:set-theme`
+- `IPC local-server:migrate`
+- _... (7 more endpoints)_
 
 ### Core Database Models
 
@@ -500,6 +500,7 @@ flowchart TD
 | `ask-followups` | [`packages/server/src/services/ask-followups.ts`](packages/server/src/services/ask-followups.ts) | Per-conversation queued follow-ups when a running agent didn't accept mid-run steer (server/server/services/as |
 | `ask-prompt` | [`packages/server/src/services/ask-prompt.ts`](packages/server/src/services/ask-prompt.ts) | Prompt construction for Ask: system prompt, history + RAG + Mind Resonance + user profile |
 | `ask-retrieval` | [`packages/server/src/services/ask-retrieval.ts`](packages/server/src/services/ask-retrieval.ts) | Hybrid retrieval & Ebbinghaus core-memory recall for /api/ask (server/server/services/ask_retrieval.py). |
+| `ask-run-remote` | [`packages/server/src/services/ask-run-remote.ts`](packages/server/src/services/ask-run-remote.ts) | Shared constants, types, pure handover helpers, Redis mirror/replay/handover utilities, and RemoteRun |
 | `ask-runs` | [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) | Background Ask runs, SSE replay, cross-replica Redis Stream mirror & rolling handover |
 | `ask-store` | [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) | AskConversation persistence, config inference, session reconciliation & orphaned task recovery |
 | `ask-stream` | [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) | Direct agent SSE streaming (with 20ms chunk coalescing, session reconciliation & handover resume) |
@@ -547,6 +548,7 @@ flowchart TD
 | `memory-vectors` | [`packages/server/src/services/memory-vectors.ts`](packages/server/src/services/memory-vectors.ts) | Vector embeddings & cosine nearest-neighbor search for UserMemory (server/server/services/memory_vectors.py). |
 | `message-audit` | [`packages/server/src/services/message-audit.ts`](packages/server/src/services/message-audit.ts) | Checking & repairing conversation_messages against document text (server/server/services/message_audit.py). |
 | `message-store` | [`packages/server/src/services/message-store.ts`](packages/server/src/services/message-store.ts) | Stable-ID message alignment & slice storage (server/server/services/message_store.py). |
+| `metrics` | [`packages/server/src/services/metrics.ts`](packages/server/src/services/metrics.ts) | Lightweight in-memory key-path observability with bounded ring buffers (zero external dependencies). |
 | `mind-resonance-service` | [`packages/server/src/services/mind-resonance-service.ts`](packages/server/src/services/mind-resonance-service.ts) | Mind resonance: user context injected before an agent/ask works on a request |
 | `mission-service` | [`packages/server/src/services/mission-service.ts`](packages/server/src/services/mission-service.ts) | Autonomous Background Missions (server/server/services/mission_service.py). |
 | `model-family` | [`packages/server/src/services/model-family.ts`](packages/server/src/services/model-family.ts) | Thinking levels an agent model id can end with ("gemini-4-argon-medium"). |
@@ -590,8 +592,6 @@ flowchart TD
 | `tokenize` | [`packages/server/src/services/tokenize.ts`](packages/server/src/services/tokenize.ts) | Chinese-aware tokenization for Postgres full-text search (server/server/services/tokenize.py). |
 | `turn-slim` | [`packages/server/src/services/turn-slim.ts`](packages/server/src/services/turn-slim.ts) | Tool steps of older turns, cut to what the page shows of them. The ask page only ever gets the last few turns' |
 | `user-blueprint-service` | [`packages/server/src/services/user-blueprint-service.ts`](packages/server/src/services/user-blueprint-service.ts) | User Living Blueprint synthesizer (USER_BLUEPRINT.md) (server/server/services/user_blueprint_service.py). |
-| `user-filter` | [`packages/server/src/services/user-filter.ts`](packages/server/src/services/user-filter.ts) | Device lookup & name normalization (server/server/services/user_filter.py). |
-| `visibility` | [`packages/server/src/services/visibility.ts`](packages/server/src/services/visibility.ts) | Whose data a user sees (services/enterprise_policy.py sees_all, services/user_filter.py). |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -644,24 +644,24 @@ flowchart TD
 
 - `src/app-usage` ➔ `frontmost-app`
 - `src/app-usage` ➔ `helpers`
-- `src/embedded-server` ➔ `local-server`
-- `src/frontmost-app` ➔ `helpers`
-- `src/local-server` ➔ `embedded-server`
-- `src/main` ➔ `daemon-host`
-- `src/main` ➔ `embedded-server`
-- `src/main` ➔ `file-share`
-- `src/main` ➔ `frontmost-app`
-- `src/main` ➔ `app-usage`
-- `src/main` ➔ `local-server`
-- `src/main` ➔ `media-and-notify`
-- `src/main` ➔ `mobile-connect`
-- `src/main` ➔ `notification-controller`
-- `src/main` ➔ `server-profiles`
-- `src/main` ➔ `updater`
-- `src/main` ➔ `helpers`
-- `app/+native-intent` ➔ `lib/deeplink`
-- `app/_layout` ➔ `lib/session`
-- `app/_layout` ➔ `lib/theme`
+- `src/desktop-auth` ➔ `daemon-host`
+- `src/desktop-auth` ➔ `server-profiles`
+- `src/desktop-auth` ➔ `updater`
+- `src/desktop-ipc-server` ➔ `daemon-host`
+- `src/desktop-ipc-server` ➔ `desktop-auth`
+- `src/desktop-ipc-server` ➔ `desktop-menus`
+- `src/desktop-ipc-server` ➔ `desktop-shell-actions`
+- `src/desktop-ipc-server` ➔ `desktop-window-chrome`
+- `src/desktop-ipc-server` ➔ `embedded-server`
+- `src/desktop-ipc-server` ➔ `helpers`
+- `src/desktop-ipc-server` ➔ `local-server`
+- `src/desktop-ipc-server` ➔ `mobile-connect`
+- `src/desktop-ipc-share` ➔ `file-share`
+- `src/desktop-ipc-share` ➔ `helpers`
+- `src/desktop-media-protocol` ➔ `helpers`
+- `src/desktop-media-protocol` ➔ `media-and-notify`
+- `src/desktop-menus` ➔ `daemon-host`
+- `src/desktop-navigation` ➔ `daemon-host`
 
 ### CLI Binaries & Automation Entrypoints
 
@@ -701,9 +701,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 109 | `active-runs-chip.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 105 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 85 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 110 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 106 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 86 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 15 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 4 | `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts`, `tools-and-compat.test.ts` |
@@ -712,10 +712,10 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (13 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
 - [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (6 commits)
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `d6f9357a` (2026-12-18): chore(studio): 升级 filmkit 镜像至 v1.9.8 (c813e06ef223，含多人定向锁脸、5200K配角对齐、跨镜声纹门禁、秒级快封、常驻SSH显卡与NAS缓存治理)
 - `25b58dd4` (2026-12-18): fix(server): 修复滚动停机时旧副本抢占交接导致后台任务误判结束
 - `1fb0a8fe` (2026-12-18): chore(release): 升版至 v1.0.214（含桌面端、Web 与移动端 build 34）
 - `276b2417` (2026-12-18): feat(relay): 启用独立中继子域 relay.ihasy.com 并加固主机级隔离
 - `e2b1f429` (2026-12-18): feat(web,core): 根除首页水合告警、接入核心 AskStream、清零硬编码中文并上线系统参数面板
 - `5c783791` (2026-12-18): feat(server): 补齐存量引用回填、系统热配置、MinIO 共享缓存与项目路由拆分
-- `0ca71799` (2026-12-18): fix(server): 兼容 MinIO 生命周期 XML 自动降级仅应用过期规则
 
 ## 10. Key Environment Variables & Configuration
 

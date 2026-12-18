@@ -4,6 +4,7 @@ import type { Redis } from "ioredis";
 import { loadSettings, type Settings } from "../config";
 import { reasonForException, reasonForStatus, recordCall } from "./ai-health";
 import { modelEndpointViolation } from "./enterprise-policy";
+import { metrics } from "./metrics";
 import { isStandaloneMode, safeFetch, safeUpstreamErrorSummary, SsrfBlockedError } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
 
@@ -231,10 +232,12 @@ export async function callChatCompletion(
         );
       } catch (e) {
         if (!(e instanceof SsrfBlockedError) && rateRetries < 2) {
+          metrics.recordAiRetry(p.name);
           rateRetries++;
           await sleep(1000 * rateRetries);
           continue;
         }
+        metrics.recordAiCall(p.name, performance.now() - started, false);
         const msg = `Provider '${p.name}' (${p.baseUrl}, ${p.model}) error: ${(e as Error).message || e}`;
         errors.push(msg);
         failures.push({ provider: p.name, model: p.model, reason: reasonForException(e), detail: String(e) });
@@ -243,6 +246,7 @@ export async function callChatCompletion(
 
       if ((resp.status === 400 || resp.status === 422) && switchOffThinking && cut === null) {
         await resp.body?.cancel().catch(() => {});
+        metrics.recordAiRetry(p.name);
         switchOffThinking = false;
         retriedWithoutSwitch = true;
         continue;
@@ -253,11 +257,13 @@ export async function callChatCompletion(
       }
       if ((resp.status === 429 || resp.status === 503) && rateRetries < 2) {
         await resp.body?.cancel().catch(() => {});
+        metrics.recordAiRetry(p.name);
         rateRetries++;
         await sleep(1500 * rateRetries);
         continue;
       }
       if (resp.status !== 200) {
+        metrics.recordAiCall(p.name, performance.now() - started, false);
         const errSummary = await safeUpstreamErrorSummary(resp, { stripBody: Boolean(p.userCustom) });
         errors.push(`Provider '${p.name}' (${p.baseUrl}, ${p.model}) returned ${errSummary}`);
         failures.push({ provider: p.name, model: p.model, reason: reasonForStatus(resp.status), detail: errSummary });
@@ -268,6 +274,7 @@ export async function callChatCompletion(
       const problem = completionProblem(data);
       const roomier = Math.min(budget * 2, CUT_RETRY_MAX_TOKENS);
       if (problem === null && background && !widened && roomier > budget && cutAtCap(data)) {
+        metrics.recordAiRetry(p.name);
         widened = true;
         cut = data;
         failures.push({ provider: p.name, model: p.model, reason: "cut_retry", detail: `max_tokens=${budget}` });
@@ -275,20 +282,24 @@ export async function callChatCompletion(
         continue;
       }
       if (problem === null) {
+        const latencyMs = performance.now() - started;
+        metrics.recordAiCall(p.name, latencyMs, true);
         await recordCall(redis, kind, index === 0 ? "ok" : "fallback", {
           provider: p.name,
           model: p.model,
-          latencyMs: performance.now() - started,
+          latencyMs,
           failures,
         });
         return [data, p];
       }
       if (problem === "reasoning_exhausted" && !widened) {
+        metrics.recordAiRetry(p.name);
         widened = true;
         budget = maxTokens + REASONING_RETRY_EXTRA_TOKENS;
         failures.push({ provider: p.name, model: p.model, reason: "reasoning_retry", detail: `max_tokens=${maxTokens}` });
         continue;
       }
+      metrics.recordAiCall(p.name, performance.now() - started, false);
       errors.push(`Provider '${p.name}' (${p.baseUrl}, ${p.model}) returned no usable answer (${problem}, max_tokens=${budget})`);
       failures.push({ provider: p.name, model: p.model, reason: problem, detail: `max_tokens=${budget}` });
       break;
@@ -355,11 +366,13 @@ export async function* streamChatCompletion(
 
         if ((resp.status === 429 || resp.status === 503) && streamRetries < 2) {
           await resp.body?.cancel().catch(() => {});
+          metrics.recordAiRetry(p.name);
           streamRetries++;
           await sleep(1500 * streamRetries);
           continue;
         }
         if (resp.status !== 200 || !resp.body) {
+          metrics.recordAiCall(p.name, performance.now() - began, false);
           const errSummary = await safeUpstreamErrorSummary(resp, { stripBody: Boolean(p.userCustom) });
           errors.push(`Provider '${p.name}' ${errSummary}`);
           failures.push({ provider: p.name, model: p.model, reason: reasonForStatus(resp.status), detail: errSummary });
@@ -430,15 +443,18 @@ export async function* streamChatCompletion(
           }
         }
 
+        const latencyMs = performance.now() - began;
+        metrics.recordAiCall(p.name, latencyMs, true);
         await recordCall(redis, "stream", index === 0 ? "ok" : "fallback", {
           provider: p.name,
           model: p.model,
-          latencyMs: performance.now() - began,
+          latencyMs,
           failures,
         });
         return;
       } catch (e) {
         if (opts.signal?.aborted) throw e;
+        metrics.recordAiCall(p.name, performance.now() - began, false);
         errors.push(`Provider '${p.name}' stream error: ${(e as Error).message || e}`);
         failures.push({ provider: p.name, model: p.model, reason: reasonForException(e), detail: String(e) });
         if (started) {

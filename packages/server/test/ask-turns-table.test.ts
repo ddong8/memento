@@ -447,7 +447,7 @@ describe("Wave 2 ask_conversation_turns split-table schema & migration contracts
     const job = SCHEDULED_JOBS.find((j) => j.name === "ask-turns-backfill");
     expect(job).toBeDefined();
     expect(job!.cron).toBe("*/5 * * * *");
-    expect(SCHEDULED_JOBS.length).toBe(25);
+    expect(SCHEDULED_JOBS.length).toBe(26);
   });
 });
 

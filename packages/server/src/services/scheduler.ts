@@ -48,6 +48,7 @@ import { wsManager } from "./ws-manager";
 import { reconcile, sweepDormant } from "./memory-lifecycle";
 import { backfillMemoryVectors } from "./memory-vectors";
 import { auditDue } from "./message-audit";
+import { metrics, type MetricAnomaly } from "./metrics";
 import { notifyUser } from "./notify";
 import { buildProfileDraft } from "./profile-draft";
 import { getDraftProfile, getPublishedProfile, profileSaturation } from "./profile-read";
@@ -75,6 +76,7 @@ export interface JobSpec {
   name: string;
   cron: string;
   leaseSeconds: number;
+  perReplica?: boolean;
   run: (deps: SchedulerDeps) => Promise<unknown>;
 }
 
@@ -854,7 +856,25 @@ export async function runEvaluateLearning(deps: SchedulerDeps) {
   return out;
 }
 
-// Exact 21 scheduled jobs matching server/server/tasks/celery_app.py (Asia/Shanghai)
+// 26) metrics-anomaly-check (*/5 * * * *) — lightweight per-replica anomaly check against in-memory metrics
+export async function runMetricsAnomalyCheck(): Promise<{ anomalies: MetricAnomaly[] }> {
+  const anomalies = metrics.evaluateAnomalies();
+  if (anomalies.length) {
+    logWarnThrottled(
+      "metrics:anomaly-check",
+      "metrics_anomaly_detected",
+      {
+        pod_id: cluster.podId,
+        count: anomalies.length,
+        anomalies,
+      },
+      5 * 60_000,
+    );
+  }
+  return { anomalies };
+}
+
+// Exact 21 scheduled jobs matching server/server/tasks/celery_app.py (Asia/Shanghai) plus TS maintenance/observability jobs
 export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "daily-digest", cron: "30 23 * * *", leaseSeconds: 600, run: (d) => runDailyDigest(d, 0) },
   { name: "daily-digest-late", cron: "30 3 * * *", leaseSeconds: 600, run: (d) => runDailyDigest(d, -1) },
@@ -881,6 +901,7 @@ export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "storage-orphan-gc", cron: "45 3 * * *", leaseSeconds: 900, run: runStorageOrphanGc },
   { name: "ask-turns-backfill", cron: "*/5 * * * *", leaseSeconds: 240, run: runAskTurnsBackfill },
   { name: "daily-table-retention", cron: "35 4 * * *", leaseSeconds: 900, run: runDailyTableRetention },
+  { name: "metrics-anomaly-check", cron: "*/5 * * * *", leaseSeconds: 60, perReplica: true, run: () => runMetricsAnomalyCheck() },
 ];
 
 export class Scheduler {
@@ -895,6 +916,17 @@ export class Scheduler {
         if (this.running.has(job.name)) return;
         this.running.add(job.name);
         void (async () => {
+          if (job.perReplica) {
+            try {
+              await job.run(deps);
+            } catch (e) {
+              logErrorThrottled(`scheduler:job:${job.name}`, `scheduled job ${job.name} failed`, {
+                job: job.name,
+                err: formatErr(e),
+              });
+            }
+            return;
+          }
           const leaseKey = `sched:${job.name}`;
           // Use auto-renewing mutex so long-running jobs cannot lose their lock mid-flight and run twice.
           const lock = await cluster.mutex(leaseKey, job.leaseSeconds);

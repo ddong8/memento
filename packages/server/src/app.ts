@@ -57,6 +57,7 @@ import { todoRoutes } from "./routes/todos";
 import { publicRoutes, toolRoutes } from "./routes/tools";
 import { updateRoutes } from "./routes/updates";
 import { accessLogEnabled, logLine, shouldLogRequest } from "./access-log";
+import { metrics } from "./services/metrics";
 
 function skipStreamMiddleware(path: string): boolean {
   return (
@@ -194,20 +195,29 @@ export function createApp(deps: Deps) {
     c.set("deps", deps);
     c.set("requestId", requestId);
     const started = performance.now();
-    await next();
-    if (accessLog) {
-      const ms = Math.round(performance.now() - started);
+    let status = 500;
+    try {
+      await next();
+      status = c.res.status;
+    } finally {
+      const elapsedMs = performance.now() - started;
       const path = c.req.path;
-      if (shouldLogRequest(c.req.method, path, c.res.status, ms)) {
-        logLine("req", {
-          req_id: requestId,
-          m: c.req.method,
-          p: path,
-          s: c.res.status,
-          ms,
-          dev: c.req.header("x-device-id"),
-          ver: c.req.header("x-collector-version"),
-        });
+      if (path === "/api" || path.startsWith("/api/")) {
+        metrics.recordHttpApi(status, elapsedMs);
+      }
+      if (accessLog) {
+        const ms = Math.round(elapsedMs);
+        if (shouldLogRequest(c.req.method, path, status, ms)) {
+          logLine("req", {
+            req_id: requestId,
+            m: c.req.method,
+            p: path,
+            s: status,
+            ms,
+            dev: c.req.header("x-device-id"),
+            ver: c.req.header("x-collector-version"),
+          });
+        }
       }
     }
     c.header("x-request-id", requestId);

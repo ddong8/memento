@@ -1,5 +1,6 @@
 // SSE real-time event bus, cross-replica compatible with server/server/services/sse_service.py.
 import { cluster, PREFIX } from "./cluster";
+import { metrics } from "./metrics";
 
 export interface SseEvent {
   type: string;
@@ -94,6 +95,7 @@ function deliver(userId: string | null, event: SseEvent): void {
     if (userId !== null && sub.userId !== userId) continue;
     if (sub.size() >= MAX_QUEUE) {
       subscribers.delete(sub);
+      metrics.setActiveEventStreams(subscribers.size);
       sub.push(null);
       continue;
     }
@@ -195,6 +197,7 @@ export function closeAllSseStreams(): void {
     subscribers.delete(sub);
     sub.push(null);
   }
+  metrics.setActiveEventStreams(subscribers.size);
 }
 
 export function subscribeStream(userId: string, since: number | null, signal?: AbortSignal): ReadableStream<Uint8Array> {
@@ -217,6 +220,7 @@ export function subscribeStream(userId: string, since: number | null, signal?: A
     size: () => queue.length,
   };
   subscribers.add(sub);
+  metrics.setActiveEventStreams(subscribers.size);
 
   let closed = false;
   let keepaliveTimer: NodeJS.Timeout | null = null;
@@ -226,6 +230,7 @@ export function subscribeStream(userId: string, since: number | null, signal?: A
     closed = true;
     signal?.removeEventListener("abort", cleanup);
     subscribers.delete(sub);
+    metrics.setActiveEventStreams(subscribers.size);
     if (keepaliveTimer) {
       clearInterval(keepaliveTimer);
       keepaliveTimer = null;

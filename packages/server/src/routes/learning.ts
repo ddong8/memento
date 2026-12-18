@@ -405,7 +405,9 @@ learningRoutes.put("/guard", async (c) => {
   await cacheDeletePrefix(deps.redis(), `profile_injection:${user.id}`).catch(() => {});
   return c.json({
     enabled: body.enabled,
-    auto_verify_enabled: guardAutoVerifyEnabled({ proactiveSettings: nextSettings }),
+    ...(typeof body.auto_verify === "boolean"
+      ? { auto_verify_enabled: guardAutoVerifyEnabled({ proactiveSettings: nextSettings }) }
+      : {}),
   });
 });
 

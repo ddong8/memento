@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `1fb0a8fe` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c20dd959` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 423 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 333 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `1fb0a8fe` (2026-12-18): chore(release): 升版至 v1.0.214（含桌面端、Web 与移动端 build 34）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-PUBLIC-REPO-CLEAN`, `R-REPLY-VISIBLE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-LOGIN-PERSIST`
+- 最近改动 (Latest): `25b58dd4` (2026-12-18): fix(server): 修复滚动停机时旧副本抢占交接导致后台任务误判结束
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `S-RUN-STATE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L726-L743 |
 | 9. Recent Architectural Evolutions | L745-L752 |
 | 10. Key Environment Variables & Configuration | L754-L766 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L778 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L777 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -714,14 +714,14 @@ flowchart TD
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (7 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (6 commits)
 - [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (6 commits)
-- [`apps/web/src/components/ask/AskTopBar.tsx`](apps/web/src/components/ask/AskTopBar.tsx) (5 commits)
 - [`apps/web/src/components/ask/GitDiffDrawer.tsx`](apps/web/src/components/ask/GitDiffDrawer.tsx) (5 commits)
 - [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (5 commits)
+- [`apps/web/src/components/landing/PromoVideoBlock.tsx`](apps/web/src/components/landing/PromoVideoBlock.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `25b58dd4` (2026-12-18): fix(server): 修复滚动停机时旧副本抢占交接导致后台任务误判结束
 - `1fb0a8fe` (2026-12-18): chore(release): 升版至 v1.0.214（含桌面端、Web 与移动端 build 34）
 - `276b2417` (2026-12-18): feat(relay): 启用独立中继子域 relay.ihasy.com 并加固主机级隔离
 - `e2b1f429` (2026-12-18): feat(web,core): 根除首页水合告警、接入核心 AskStream、清零硬编码中文并上线系统参数面板
 - `5c783791` (2026-12-18): feat(server): 补齐存量引用回填、系统热配置、MinIO 共享缓存与项目路由拆分
 - `0ca71799` (2026-12-18): fix(server): 兼容 MinIO 生命周期 XML 自动降级仅应用过期规则
-- `3fac2fec` (2026-12-18): fix(server): 修复余额巡检回退读取运行时 DeepSeek 地址被默认值短路的问题
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,10 +772,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `25b58dd4` fix(server): 修复滚动停机时旧副本抢占交接导致后台任务误判结束 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `S-RUN-STATE`
 - `1fb0a8fe` chore(release): 升版至 v1.0.214（含桌面端、Web 与移动端 build 34） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `276b2417` feat(relay): 启用独立中继子域 relay.ihasy.com 并加固主机级隔离 → `R-PUBLIC-REPO-CLEAN`
-- `e2b1f429` feat(web,core): 根除首页水合告警、接入核心 AskStream、清零硬编码中文并上线系统参数面板 → `R-REPLY-VISIBLE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-PLUGIN-MARKETPLACE`, `R-ASK-ESC-NO-STOP`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
-- `5c783791` feat(server): 补齐存量引用回填、系统热配置、MinIO 共享缓存与项目路由拆分 → `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-AUDIT`, `R-INJECTED-NOT-USER`, `R-HANDOVER-ADOPTED`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-PUSH-PUBLIC-ONLY`, `R-DOCS-WRITE-LIGHT`, `R-ASK-ANY-ATTACHMENT`, `R-SESSION-PREVIEW-WHOLE`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `R-BUSINESS-CHECKED`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

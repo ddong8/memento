@@ -74,7 +74,10 @@ const BINARY_OF_TOOL: Record<string, string> = {
 // 6: only true copies fold (same text at the same moment, or a run and its session copy).
 // 7: a half reply copied from the session while its run went on, left beside the run's reply, is dropped.
 // 8: an agent's injected instructions (Codex AGENTS.md) out, and Memento's context ahead of a question stripped (2026-12-09).
-const TIMELINE_FMT_VERSION = 8;
+// 9: distinct line_number turns no longer suppress each other via tailDup, matched user turns always pair their
+//    following assistant reply, and normalizeTimeline detaches & re-homes misplaced historical assistant turns
+//    (and deduplicates run+session assistant pairs in the same group) (2026-12-18).
+export const TIMELINE_FMT_VERSION = 9;
 
 const TOOL_DETAIL_KEYS = [
   "command",
@@ -477,6 +480,40 @@ export function dropCopiesOfRun(turns: TimelineTurn[], question: string, _answer
   return out;
 }
 
+function mergeAssistantReply(cur: TimelineTurn, inc: TimelineTurn): { next: TimelineTurn; changed: boolean } {
+  const betterContent = (inc.content?.length ?? 0) > (cur.content?.length ?? 0);
+  const incSteps = turnStepCount(inc);
+  const curSteps = turnStepCount(cur);
+  const needsToolCallsUpgrade = Boolean(inc.toolCalls?.length) && !(Array.isArray(cur.toolCalls) && cur.toolCalls.length);
+  const betterTools = incSteps > curSteps || needsToolCallsUpgrade;
+  const betterThinking = Boolean(inc.thinking) && !cur.thinking;
+  const needsLineNumber = cur.line_number === undefined && typeof inc.line_number === "number";
+  if (!betterContent && !betterTools && !betterThinking && !needsLineNumber) {
+    return { next: cur, changed: false };
+  }
+  const next: TimelineTurn = {
+    ...cur,
+    ...(betterContent ? { content: inc.content } : {}),
+    ...(betterTools && inc.toolCalls?.length ? { toolCalls: inc.toolCalls } : {}),
+    ...(betterThinking ? { thinking: inc.thinking } : {}),
+    ...(needsLineNumber ? { line_number: inc.line_number } : cur.line_number !== undefined ? {} : inc.line_number !== undefined ? { line_number: inc.line_number } : {}),
+  };
+  if (next.toolCalls?.length) delete next.steps;
+  return { next, changed: true };
+}
+
+function assistantContentMatches(a: TimelineTurn, b: TimelineTurn): boolean {
+  const ka = normKey(a.content || "");
+  const kb = normKey(b.content || "");
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+  const prefixLen = Math.min(40, ka.length, kb.length);
+  if (prefixLen >= 20 && (ka.startsWith(kb.slice(0, prefixLen)) || kb.startsWith(ka.slice(0, prefixLen)))) {
+    return true;
+  }
+  return false;
+}
+
 export function mergeSession(existingTurns: TimelineTurn[], incomingTurns: TimelineTurn[]): { turns: TimelineTurn[]; changed: boolean } {
   if (!incomingTurns.length) return { turns: existingTurns, changed: false };
   if (!existingTurns.length) return { turns: incomingTurns, changed: true };
@@ -490,6 +527,29 @@ export function mergeSession(existingTurns: TimelineTurn[], incomingTurns: Timel
 
   const merged = [...existingTurns];
   let changed = false;
+
+  const tryPairFollowingAssistant = (userIdx: number, nextInc: TimelineTurn | undefined): boolean => {
+    if (!nextInc || nextInc.role !== "assistant") return false;
+    if (typeof nextInc.line_number === "number" && existingByLine.has(nextInc.line_number)) {
+      return false; // let the existingByLine branch upgrade it directly on next iteration
+    }
+    const nextCur = merged[userIdx + 1];
+    if (!nextCur || nextCur.role !== "assistant") return false;
+    const sameExchange =
+      nextCur.line_number === undefined ||
+      (typeof nextInc.line_number === "number" && nextCur.line_number === nextInc.line_number) ||
+      assistantContentMatches(nextCur, nextInc);
+    if (!sameExchange) return false;
+    const res = mergeAssistantReply(nextCur, nextInc);
+    if (res.changed) {
+      merged[userIdx + 1] = res.next;
+      changed = true;
+    }
+    if (typeof nextInc.line_number === "number") {
+      existingByLine.set(nextInc.line_number, userIdx + 1);
+    }
+    return true;
+  };
 
   for (let i = 0; i < incomingTurns.length; i++) {
     const inc = incomingTurns[i]!;
@@ -516,6 +576,9 @@ export function mergeSession(existingTurns: TimelineTurn[], incomingTurns: Timel
         merged[idx] = next;
         changed = true;
       }
+      if (inc.role === "user" && tryPairFollowingAssistant(idx, incomingTurns[i + 1])) {
+        i++;
+      }
       continue;
     }
 
@@ -526,39 +589,37 @@ export function mergeSession(existingTurns: TimelineTurn[], incomingTurns: Timel
         (e) => e.key === key && (e.ms === null || ms === null || Math.abs(e.ms - ms) <= MERGE_MATCH_WINDOW_MS),
       );
       if (match) {
-        const nextInc = incomingTurns[i + 1];
-        const nextCur = merged[match.idx + 1];
-        if (nextInc?.role === "assistant" && nextCur?.role === "assistant") {
-          const betterContent = (nextInc.content?.length ?? 0) > (nextCur.content?.length ?? 0);
-          const incSteps = turnStepCount(nextInc);
-          const curSteps = turnStepCount(nextCur);
-          const needsToolCallsUpgrade = Boolean(nextInc.toolCalls?.length) && !(Array.isArray(nextCur.toolCalls) && nextCur.toolCalls.length);
-          const betterTools = incSteps > curSteps || needsToolCallsUpgrade;
-          const betterThinking = Boolean(nextInc.thinking) && !nextCur.thinking;
-          if (betterContent || betterTools || betterThinking) {
-            const next: TimelineTurn = {
-              ...nextCur,
-              ...(betterContent ? { content: nextInc.content } : {}),
-              ...(betterTools && nextInc.toolCalls?.length ? { toolCalls: nextInc.toolCalls } : {}),
-              ...(betterThinking ? { thinking: nextInc.thinking } : {}),
-              line_number: nextInc.line_number ?? nextCur.line_number,
-            };
-            if (next.toolCalls?.length) delete next.steps;
-            merged[match.idx + 1] = next;
-            changed = true;
-          }
+        if (tryPairFollowingAssistant(match.idx, incomingTurns[i + 1])) {
           i++;
         }
         continue;
       }
     }
 
-    // Avoid tail duplication by fingerprint
+    // Avoid tail duplication by fingerprint, but NEVER suppress distinct line_number turns (e.g. generic
+    // "已完成 1 步工具调用。" placeholders) or turns separated by more than MERGE_MATCH_WINDOW_MS.
     const fp = turnFingerprint(inc);
-    const tailDup = merged.slice(-6).some((t) => turnFingerprint(t) === fp);
+    const incMs = toMs(inc.created_at ?? null);
+    const tailDup = merged.slice(-6).some((t) => {
+      if (turnFingerprint(t) !== fp) return false;
+      if (typeof inc.line_number === "number" && typeof t.line_number === "number" && t.line_number !== inc.line_number) {
+        return false;
+      }
+      const tMs = toMs(t.created_at ?? null);
+      if (incMs !== null && tMs !== null && Math.abs(incMs - tMs) > MERGE_MATCH_WINDOW_MS) {
+        return false;
+      }
+      return true;
+    });
     if (tailDup) continue;
 
     merged.push(inc);
+    if (typeof inc.line_number === "number") {
+      existingByLine.set(inc.line_number, merged.length - 1);
+    }
+    if (inc.role === "user") {
+      existingUserKeys.push({ idx: merged.length - 1, key: normKey(inc.content), ms: incMs });
+    }
     changed = true;
   }
 
@@ -570,6 +631,8 @@ export function mergeSession(existingTurns: TimelineTurn[], incomingTurns: Timel
  * Merging appended any session turn it couldn't match at the end, so an older message (11-13) showed up after
  * today's (the user, 2026-12-03: "会话的历史消息显示不正常"). Each user turn and the replies after it move as one
  * group, ordered by the user turn's time; a group without a time stays after the one before it.
+ * Any orphaned historical assistant turn whose timestamps are strictly earlier than the preceding user group
+ * is detached and re-homed (or deduplicated) back to its true historical group (2026-12-18).
  */
 export function normalizeTimeline(input: TimelineTurn[]): { turns: TimelineTurn[]; changed: boolean } {
   let turns = input;
@@ -604,14 +667,30 @@ export function normalizeTimeline(input: TimelineTurn[]): { turns: TimelineTurn[
   );
   let changed = cleanedCount > 0 || kept.length !== turns.length;
   const groups: { ms: number; idx: number; turns: TimelineTurn[] }[] = [];
+  const detachedAssistants: { turn: TimelineTurn; anchorMs: number; origIdx: number }[] = [];
   let lastMs = -Infinity;
-  for (const t of kept) {
+  for (let origIdx = 0; origIdx < kept.length; origIdx++) {
+    const t = kept[origIdx]!;
     if (t.role === "user" || !groups.length) {
       const ms = toMs(t.created_at ?? null) ?? lastMs;
       groups.push({ ms, idx: groups.length, turns: [t] });
       lastMs = ms;
     } else {
-      groups[groups.length - 1]!.turns.push(t);
+      const curGroup = groups[groups.length - 1]!;
+      const startedMs = toMs(t.started_at ?? null);
+      const createdMs = toMs(t.created_at ?? null);
+      const effectiveMs = Math.max(startedMs ?? -Infinity, createdMs ?? -Infinity);
+      if (
+        t.role === "assistant" &&
+        Number.isFinite(curGroup.ms) &&
+        Number.isFinite(effectiveMs) &&
+        effectiveMs < curGroup.ms - MERGE_MATCH_WINDOW_MS
+      ) {
+        detachedAssistants.push({ turn: t, anchorMs: startedMs ?? createdMs!, origIdx });
+        changed = true;
+        continue;
+      }
+      curGroup.turns.push(t);
     }
   }
   const sorted = [...groups].sort((a, b) => a.ms - b.ms || a.idx - b.idx);
@@ -628,6 +707,129 @@ export function normalizeTimeline(input: TimelineTurn[]): { turns: TimelineTurn[
     }
     deduped.push(g);
   }
+
+  // Re-home any detached historical assistant turns back to their true historical group (or fold into an existing reply).
+  if (detachedAssistants.length) {
+    detachedAssistants.sort(
+      (a, b) =>
+        a.anchorMs - b.anchorMs ||
+        (a.turn.line_number ?? Infinity) - (b.turn.line_number ?? Infinity) ||
+        a.origIdx - b.origIdx,
+    );
+    for (const { turn, anchorMs } of detachedAssistants) {
+      let target: (typeof deduped)[number] | null = null;
+      if (typeof turn.line_number === "number") {
+        let bestLn = -Infinity;
+        for (const g of deduped) {
+          const u = g.turns[0];
+          const uLn = u?.role === "user" && typeof u.line_number === "number" ? u.line_number : null;
+          if (uLn !== null && uLn < turn.line_number && Number.isFinite(g.ms) && Math.abs(g.ms - anchorMs) <= MERGE_MATCH_WINDOW_MS) {
+            if (uLn > bestLn) {
+              bestLn = uLn;
+              target = g;
+            }
+          }
+        }
+      }
+      if (!target) {
+        for (const g of deduped) {
+          if (Number.isFinite(g.ms) && g.ms <= anchorMs + 2000) {
+            target = g;
+          }
+        }
+      }
+      if (!target) {
+        let bestDist = Infinity;
+        for (const g of deduped) {
+          if (!Number.isFinite(g.ms)) continue;
+          const dist = Math.abs(g.ms - anchorMs);
+          if (dist <= MERGE_MATCH_WINDOW_MS && dist < bestDist) {
+            bestDist = dist;
+            target = g;
+          }
+        }
+      }
+      if (!target) {
+        deduped.unshift({ ms: anchorMs, idx: -1, turns: [turn] });
+        continue;
+      }
+
+      // Check whether target group already has this reply (same line_number or matching run/session reply)
+      const existingIdx = target.turns.findIndex((ex) => {
+        if (ex.role !== "assistant") return false;
+        if (typeof turn.line_number === "number" && ex.line_number === turn.line_number) return true;
+        if (assistantContentMatches(ex, turn)) return true;
+        return false;
+      });
+      if (existingIdx >= 0) {
+        const ex = target.turns[existingIdx]!;
+        const preferTurnAsBase = !ex.task_id && Boolean(turn.task_id);
+        const res = preferTurnAsBase ? mergeAssistantReply(turn, ex) : mergeAssistantReply(ex, turn);
+        target.turns[existingIdx] = res.next;
+      } else {
+        // Insert into target group's assistant turns in chronological / line_number order
+        const headIsUser = target.turns[0]?.role === "user";
+        const startPos = headIsUser ? 1 : 0;
+        let insertAt = target.turns.length;
+        const turnCreatedMs = toMs(turn.created_at ?? null) ?? anchorMs;
+        for (let k = startPos; k < target.turns.length; k++) {
+          const cur = target.turns[k]!;
+          if (typeof turn.line_number === "number" && typeof cur.line_number === "number") {
+            if (turn.line_number < cur.line_number) {
+              insertAt = k;
+              break;
+            }
+            continue;
+          }
+          const curMs = toMs(cur.created_at ?? null);
+          if (curMs !== null && turnCreatedMs < curMs) {
+            insertAt = k;
+            break;
+          }
+        }
+        target.turns.splice(insertAt, 0, turn);
+      }
+    }
+  }
+
+  // Deduplicate duplicate assistant replies within the same group (e.g. a session copy beside a Memento run's own reply
+  // with identical text, or identical line_number copies).
+  for (const g of deduped) {
+    if (g.turns.length < 3) continue;
+    const hasUserHead = g.turns[0]?.role === "user";
+    const replies = hasUserHead ? g.turns.slice(1) : g.turns;
+    if (replies.length < 2) continue;
+    const outReplies: TimelineTurn[] = [];
+    let groupChanged = false;
+    for (const r of replies) {
+      if (r.role !== "assistant") {
+        outReplies.push(r);
+        continue;
+      }
+      const dupIdx = outReplies.findIndex((ex) => {
+        if (ex.role !== "assistant") return false;
+        if (typeof r.line_number === "number" && ex.line_number === r.line_number) return true;
+        const oneRunOneSession =
+          (Boolean(ex.task_id) && !r.task_id && typeof r.line_number === "number") ||
+          (Boolean(r.task_id) && !ex.task_id && typeof ex.line_number === "number");
+        if (oneRunOneSession && assistantContentMatches(ex, r)) return true;
+        return false;
+      });
+      if (dupIdx >= 0) {
+        const ex = outReplies[dupIdx]!;
+        const preferRAsBase = !ex.task_id && Boolean(r.task_id);
+        outReplies[dupIdx] = preferRAsBase ? mergeAssistantReply(r, ex).next : mergeAssistantReply(ex, r).next;
+        groupChanged = true;
+      } else {
+        outReplies.push(r);
+      }
+    }
+    if (groupChanged) {
+      g.turns = hasUserHead ? [g.turns[0]!, ...outReplies] : outReplies;
+      changed = true;
+    }
+  }
+
   return { turns: changed ? deduped.flatMap((g) => g.turns) : input, changed };
 }
 

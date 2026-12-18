@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `13e7b00d` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2aacfe0c` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 398 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 336 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `9428e3bc` (2026-12-18): ci(workflows): 发版后自动联动部署并升级全部 artifact Action 至 Node 24 原生版本
+- 最近改动 (Latest): `2aacfe0c` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.0 (2058784d675d)
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`, `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `R-ISLAND-CLEANUP`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -712,16 +712,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (13 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (14 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
-- [`apps/web/src/lib/i18n/en-US.ts`](apps/web/src/lib/i18n/en-US.ts) (6 commits)
-- [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
 - [`apps/web/src/app/admin/page.tsx`](apps/web/src/app/admin/page.tsx) (5 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (5 commits)
 - [`apps/web/src/components/ask/GitDiffDrawer.tsx`](apps/web/src/components/ask/GitDiffDrawer.tsx) (5 commits)
 - [`apps/web/src/components/landing/PromoVideoBlock.tsx`](apps/web/src/components/landing/PromoVideoBlock.tsx) (5 commits)
+- [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (5 commits)
+- [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `2aacfe0c` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.0 (2058784d675d)
 - `9428e3bc` (2026-12-18): ci(workflows): 发版后自动联动部署并升级全部 artifact Action 至 Node 24 原生版本
 - `901d1e0e` (2026-12-18): feat(web): 新增后台运行观测面板并模块化拆分 ask 页面
 - `9daae3a9` (2026-12-18): refactor(desktop): 模块化拆分桌面端 main.ts 为高内聚子模块
 - `0469bf48` (2026-12-18): refactor(daemon): 模块化拆分 agy-acp-runner 主流程并补齐单元测试
 - `f49c688c` (2026-12-18): feat(server): 优化滚动单跳零丢帧交接、新增关键路径观测并拆分 ask-runs
-- `d6f9357a` (2026-12-18): chore(studio): 升级 filmkit 镜像至 v1.9.8 (c813e06ef223，含多人定向锁脸、5200K配角对齐、跨镜声纹门禁、秒级快封、常驻SSH显卡与NAS缓存治理)
 
 ## 10. Key Environment Variables & Configuration
 

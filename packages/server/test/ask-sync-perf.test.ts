@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { etagMatches } from "../src/routes/ask-conversations";
 import { MAX_INLINE_IMAGE_CHARS, sanitizeTurnsForResponse } from "../src/services/ask-store";
-import { syncConversation } from "../src/services/session-timeline";
+import { syncConversation, TIMELINE_FMT_VERSION } from "../src/services/session-timeline";
 
 describe("Ask resume sync performance optimizations", () => {
   describe("etagMatches (RFC 9110 weak comparison)", () => {
@@ -110,7 +110,7 @@ describe("Ask resume sync performance optimizations", () => {
             config: {
               document_id: "doc-1",
               _timeline_hash: "sha-unchanged",
-              _timeline_fmt: 8,
+              _timeline_fmt: TIMELINE_FMT_VERSION,
             },
           },
         ],

@@ -255,3 +255,102 @@ describe("syncing the session while memento runs in the conversation", () => {
     }
   });
 });
+
+// "回答内容怎么多出了这个工具调用的方块？" (2026-12-18): multiple generic "已完成 1 步工具调用。" turns in Nov 21
+// suppressed each other via tailDup(slice(-6)), then resurfaced one-by-one at the bottom of Dec 18 turns and stayed
+// glued onto the latest user group in normalizeTimeline().
+describe("misplaced historical assistant turns and generic tool-call replies (2026-12-18)", () => {
+  it("keeps distinct line_number generic tool-call turns in place instead of suppressing and resurfacing at the tail", () => {
+    const row = (line: number, role: string, msgType: string, content: string, ts: string, meta: Record<string, unknown> = {}): RawMessageRow => ({
+      lineNumber: line,
+      role,
+      messageType: msgType,
+      content,
+      metadata: meta,
+      timestamp: ts,
+    });
+    const rows: RawMessageRow[] = [
+      row(3184, "user", "user", "第一张图", "2026-11-21 11:43:24+00"),
+      row(3185, "tool", "tool_call", "[run_command]", "2026-11-21 11:43:24+00", { tool_name: "run_command" }),
+      row(3186, "tool", "tool_output", "ok 1", "2026-11-21 11:43:36+00"),
+      row(3188, "user", "user", "第二张图", "2026-11-21 11:43:40+00"),
+      row(3189, "tool", "tool_call", "[run_command]", "2026-11-21 11:43:40+00", { tool_name: "run_command" }),
+      row(3190, "tool", "tool_output", "ok 2", "2026-11-21 11:43:51+00"),
+      row(3197, "user", "user", "第三张图", "2026-11-21 11:44:02+00"),
+      row(3198, "tool", "tool_call", "[read_file]", "2026-11-21 11:44:02+00", { tool_name: "read_file" }),
+      row(3199, "tool", "tool_output", "ok 3", "2026-11-21 11:44:11+00"),
+    ];
+    const first = normalizeTimeline(mergeS([], foldExchange(rows, "antigravity")).turns).turns;
+    // Simulate later Dec 18 turns appended by Memento runs
+    const withNew: TimelineTurn[] = [
+      ...first,
+      { role: "user", content: "今天的问题", created_at: "2026-12-18T04:29:51.709Z" },
+      { role: "assistant", content: "今天的回答", created_at: "2026-12-18T04:30:50.200Z", started_at: "2026-12-18T04:29:51.709Z", task_id: "run-new" },
+    ];
+    const resync = normalizeTimeline(mergeS(withNew, foldExchange(rows, "antigravity")).turns);
+    expect(resync.turns.at(-1)?.content).toBe("今天的回答");
+    expect(resync.turns.filter((t) => t.content === "已完成 1 步工具调用。")).toHaveLength(3);
+  });
+
+  it("detaches an already-stored stray Nov 21 tool-call card from the bottom of a Dec 18 turn and re-homes it", () => {
+    const broken: TimelineTurn[] = [
+      { role: "user", content: "11-21 提问", created_at: "2026-11-21T11:44:02+00:00", line_number: 3197 },
+      { role: "user", content: "11-21 下一步", created_at: "2026-11-21T11:44:12+00:00", line_number: 3200 },
+      { role: "assistant", content: "已完成 5 步工具调用。", created_at: "2026-11-21T11:45:58+00:00", started_at: "2026-11-21T11:44:12+00:00", line_number: 3201 },
+      { role: "user", content: "全部是最优的吗", created_at: "2026-12-18T04:29:51.709Z" },
+      { role: "assistant", content: "还不是全部最优。", created_at: "2026-12-18T04:30:50.200Z", started_at: "2026-12-18T04:29:51.709Z", task_id: "run-1022" },
+      { role: "assistant", content: "已完成 1 步工具调用。", created_at: "2026-11-21T11:44:11+00:00", started_at: "2026-11-21T11:44:02+00:00", line_number: 3198 },
+    ];
+    const { turns, changed } = normalizeTimeline(broken);
+    expect(changed).toBe(true);
+    expect(turns.map((t) => `${t.role}:${t.content}:${t.line_number ?? ""}`)).toEqual([
+      "user:11-21 提问:3197",
+      "assistant:已完成 1 步工具调用。:3198",
+      "user:11-21 下一步:3200",
+      "assistant:已完成 5 步工具调用。:3201",
+      "user:全部是最优的吗:",
+      "assistant:还不是全部最优。:",
+    ]);
+    // Idempotent on second pass
+    expect(normalizeTimeline(turns).changed).toBe(false);
+  });
+
+  it("pairs a session reply when its user turn already matched by line_number and deduplicates misplaced/in-group copies", () => {
+    const existing: TimelineTurn[] = [
+      { role: "user", content: "整个系统全部优化好了吗", created_at: "2026-12-18T03:14:00.349Z", line_number: 6386, task_id: "run-a" },
+      { role: "assistant", content: "结论：全部代码、数据库、缓存与独立中继域名优化已经做完并推送", created_at: "2026-12-18T03:21:02.613Z", started_at: "2026-12-18T03:14:00.349Z", task_id: "run-a" },
+      { role: "user", content: "全部优化", created_at: "2026-12-18T03:48:14.186Z" },
+      { role: "assistant", content: "已完成发版流水线自动联动部署", created_at: "2026-12-18T04:20:48.736Z", started_at: "2026-12-18T03:48:14.186Z", task_id: "run-b" },
+    ];
+    const incoming: TimelineTurn[] = [
+      { role: "user", content: "整个系统全部优化好了吗", created_at: "2026-12-18T03:14:03+00:00", line_number: 6386 },
+      { role: "assistant", content: "结论：全部代码、数据库、缓存与独立中继域名优化已经做完并推送", created_at: "2026-12-18T03:19:49+00:00", started_at: "2026-12-18T03:14:03+00:00", line_number: 6387 },
+    ];
+    const merged = mergeS(existing, incoming);
+    const norm = normalizeTimeline(merged.turns);
+    expect(norm.turns).toHaveLength(4);
+    expect(norm.turns[1]).toMatchObject({ task_id: "run-a", line_number: 6387 });
+    expect(norm.turns.at(-1)?.content).toBe("已完成发版流水线自动联动部署");
+
+    // Also repairs already-stored duplicate run+session copies inside the same group
+    const dupGroup: TimelineTurn[] = [
+      { role: "user", content: "为何提前结束", created_at: "2026-12-18T03:21:06Z", line_number: 6412 },
+      { role: "assistant", content: "查明根因并已写好修复与回归测试，正在推送部署。", created_at: "2026-12-18T03:43:08Z", started_at: "2026-12-18T03:21:06Z", line_number: 6413 },
+      { role: "assistant", content: "查明根因并已写好修复与回归测试，正在推送部署。", created_at: "2026-12-18T03:43:23Z", started_at: "2026-12-18T03:21:03Z", task_id: "run-c" },
+    ];
+    const cleaned = normalizeTimeline(dupGroup);
+    expect(cleaned.changed).toBe(true);
+    expect(cleaned.turns).toHaveLength(2);
+    expect(cleaned.turns[1]).toMatchObject({ task_id: "run-c", line_number: 6413 });
+  });
+
+  it("does not detach an assistant turn whose started_at matches its user turn despite a skewed created_at clock", () => {
+    const skewed: TimelineTurn[] = [
+      { role: "user", content: "恢复了么", created_at: "2026-08-10T11:31:26.368Z", line_number: 87650 },
+      { role: "assistant", content: "已恢复", created_at: "2026-08-06T16:52:46.372Z", started_at: "2026-08-10T11:31:26.368Z", line_number: 87653 },
+    ];
+    const res = normalizeTimeline(skewed);
+    expect(res.changed).toBe(false);
+    expect(res.turns).toBe(skewed);
+  });
+});

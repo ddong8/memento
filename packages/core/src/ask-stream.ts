@@ -377,7 +377,6 @@ export class AskStream {
           const id = Number.parseInt(line.slice(4).trim(), 10);
           if (Number.isFinite(id) && id > 0) {
             frameId = id;
-            this.lastEventId = id;
           }
           continue;
         }
@@ -390,6 +389,9 @@ export class AskStream {
         } catch {
           continue; // a single malformed frame
         }
+        // A disconnect can leave only the id line or half of the JSON body.
+        // Advancing before parsing would skip that event on reconnect.
+        if (frameId !== null) this.lastEventId = frameId;
         if (event.type === "conversation_id" && event.id) this.conversationId = event.id;
         if (event.type === "run_started" && event.conversation_id) this.conversationId = event.conversation_id;
         if (event.type === "done" || event.type === "cancelled" || event.type === "error") done = true;
@@ -398,7 +400,7 @@ export class AskStream {
         return;
       }
       if (frame.trim()) {
-        this.options.onActivity?.(frameId);
+        this.options.onActivity?.(null);
       }
     };
 
@@ -425,7 +427,7 @@ export class AskStream {
         armIdle();
         this.options.onActivity?.(null);
         buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split("\n\n");
+        const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() ?? "";
         for (const frame of frames) processFrame(frame);
         if (done) {

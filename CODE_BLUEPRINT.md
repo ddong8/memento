@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0b5e87cb` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ed68a501` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 343 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `aa665e91` (2026-12-18): feat(ui): 统一多端视觉层级与新会话入口，优化小屏交互和登录恢复体验
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-SSO`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-MENU-KEEPALIVE`
+- 最近改动 (Latest): `ed68a501` (2026-12-19): feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -714,14 +714,14 @@ flowchart TD
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (17 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
+- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (6 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (5 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (5 commits)
 - [`apps/web/src/components/landing/PromoVideoBlock.tsx`](apps/web/src/components/landing/PromoVideoBlock.tsx) (5 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (5 commits)
 - [`apps/web/src/lib/i18n/en-US.ts`](apps/web/src/lib/i18n/en-US.ts) (5 commits)
 - [`apps/web/test/landing-website.test.tsx`](apps/web/test/landing-website.test.tsx) (5 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (5 commits)
-- [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (5 commits)
-- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (5 commits)
-- [`packages/server/test/backend-hardening-20261218.test.ts`](packages/server/test/backend-hardening-20261218.test.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -744,11 +744,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `ed68a501` (2026-12-19): feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位
 - `aa665e91` (2026-12-18): feat(ui): 统一多端视觉层级与新会话入口，优化小屏交互和登录恢复体验
 - `c76caf36` (2026-12-18): fix(release): 绑定版本说明并核对三平台安装包摘要和离线回退
 - `3d826183` (2026-12-18): fix(blueprint): 仅在新服务已接管时忽略旧后端缓存目录
 - `4906f959` (2026-12-18): fix(memento): 统一完成核验与跨副本接管，优化长会话、记忆检索和发布校验
-- `06e4f1dd` (2026-12-18): chore(release): 同步 Web 与移动端版本号至 v1.0.215（build 35）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -771,8 +771,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `ed68a501` feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位 → `F-ASK`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`, `R-ASK-ESC-NO-STOP`, `S-CLIENT-VERSION`
 - `aa665e91` feat(ui): 统一多端视觉层级与新会话入口，优化小屏交互和登录恢复体验 → `R-ENT-SSO`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-MENU-KEEPALIVE`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
-- `c76caf36` fix(release): 绑定版本说明并核对三平台安装包摘要和离线回退 → `R-ENT-DEPLOY`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

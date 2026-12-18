@@ -80,6 +80,22 @@ describe("AskStream", () => {
     ]);
   });
 
+  it("replays a partially received frame without advancing the cached cursor", async () => {
+    for (const tail of ["id: 2\n", 'id: 2\ndata: {"type":"delta","text":"partial']) {
+      const server = fakeServer([
+        () => sse([frame(1, { type: "conversation_id", id: "c1" }), tail]),
+        () => sse([frame(2, { type: "delta", text: "完整" }).replaceAll("\n", "\r\n"), frame(3, { type: "done" })]),
+      ]);
+      const cached: number[] = [];
+      const { events } = await run(o => AskStream.ask({ question: "hi" }, {
+        ...o, onActivity: id => { if (id !== null) cached.push(id); },
+      }), server.fetch);
+      expect(server.calls[1]?.url).toContain("?after=1");
+      expect(cached).toEqual([1,2,3]);
+      expect(events.map(e => e.type)).toEqual(["conversation_id", "delta", "done"]);
+    }
+  });
+
   it("retries a send the server never got, with the same request id", async () => {
     const server = fakeServer([
       () => new Response("busy", { status: 503 }),

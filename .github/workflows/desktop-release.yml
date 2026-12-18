@@ -17,6 +17,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 env:
   EMBEDDED_PG: 16.16.0-beta.19
@@ -276,7 +277,7 @@ jobs:
           ' "$pgNative"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: electron-${{ matrix.name }}
           path: |
@@ -291,7 +292,7 @@ jobs:
           retention-days: 2
 
       - name: Upload standalone server archive
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: standalone-${{ matrix.name }}
           path: |
@@ -327,7 +328,7 @@ jobs:
           package-manager-cache: false
 
       - name: Download desktop artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           pattern: electron-*
           path: dist
@@ -374,12 +375,14 @@ jobs:
         run: node scripts/release-metadata.mts verify --github-tag "${{ steps.release_meta.outputs.tag }}"
 
       - name: Commit and push updated version metadata
+        id: push_meta
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git add data/updates/version.json data/updates/latest*.yml
           if git diff --cached --quiet; then
             echo "Version metadata unchanged, skipping commit."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
           else
             git commit -m "ci(release): bump update distribution metadata to ${{ steps.release_meta.outputs.tag }} [skip ci]"
             pushed=false
@@ -397,7 +400,16 @@ jobs:
               echo "::error::Failed to push updated version metadata after 3 attempts"
               exit 1
             fi
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # Commits pushed with GITHUB_TOKEN never trigger push workflows (GitHub anti-recursion rule),
+      # so explicitly dispatch deploy.yml so production /api/system/update/check serves the new version immediately.
+      - name: Trigger production deploy for updated version metadata
+        if: steps.push_meta.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run deploy.yml --repo "${{ github.repository }}" --ref main
 
   attach-standalone:
     name: Attach Standalone Zero-Docker Archives
@@ -405,7 +417,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           pattern: standalone-*
           path: standalone
@@ -422,7 +434,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: android-apk
           path: apk

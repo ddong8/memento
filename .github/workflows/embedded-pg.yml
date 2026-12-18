@@ -71,7 +71,7 @@ jobs:
           npm i --no-audit --no-fund "embedded-postgres@${EMBEDDED_PG}"
           node "$GITHUB_WORKSPACE/packages/server/embedded/verify.mjs" "$GITHUB_WORKSPACE/packages/server/embedded/out/${{ matrix.platform }}"
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: pgvector-${{ matrix.platform }}
           path: packages/server/embedded/out/${{ matrix.platform }}

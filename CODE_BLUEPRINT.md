@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f154396d` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `58f1b42a` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 344 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `8e8c3885` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.3.0 (aad0d0515ca8)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`
+- 最近改动 (Latest): `6f0e7232` (2026-12-19): fix(web): 配置弹层避让 iOS 原生底栏和键盘，保持目录操作可见
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-LATEX-MATH`, `F-ASK`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L726-L743 |
 | 9. Recent Architectural Evolutions | L745-L752 |
 | 10. Key Environment Variables & Configuration | L754-L766 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L775 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L776 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `6f0e7232` (2026-12-19): fix(web): 配置弹层避让 iOS 原生底栏和键盘，保持目录操作可见
 - `8e8c3885` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.3.0 (aad0d0515ca8)
 - `5ea503a6` (2026-12-19): fix(stream): 断网截断事件时保留最后一条完整消息的续传位置
 - `ed68a501` (2026-12-19): feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位
 - `aa665e91` (2026-12-18): feat(ui): 统一多端视觉层级与新会话入口，优化小屏交互和登录恢复体验
 - `c76caf36` (2026-12-18): fix(release): 绑定版本说明并核对三平台安装包摘要和离线回退
-- `3d826183` (2026-12-18): fix(blueprint): 仅在新服务已接管时忽略旧后端缓存目录
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,6 +772,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `6f0e7232` fix(web): 配置弹层避让 iOS 原生底栏和键盘，保持目录操作可见 → `R-LATEX-MATH`
 - `ed68a501` feat(workspace): 核实上线结果，保护草稿并优化多端恢复和记忆定位 → `F-ASK`, `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`, `R-ASK-ESC-NO-STOP`, `S-CLIENT-VERSION`
 
 ---

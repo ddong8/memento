@@ -33,7 +33,12 @@ describe("frosted glass architecture", () => {
 
   it("disables mismatched macOS sidebar vibrancy while keeping Windows Mica and glass toggle IPC", () => {
     const repoRoot = path.resolve(__dirname, "../../..");
-    const desktopMain = fs.readFileSync(path.join(repoRoot, "apps/desktop/src/main.ts"), "utf8");
+    const desktopMain =
+      fs.readFileSync(path.join(repoRoot, "apps/desktop/src/main.ts"), "utf8") +
+      "\n" +
+      fs.readFileSync(path.join(repoRoot, "apps/desktop/src/desktop-window-chrome.ts"), "utf8") +
+      "\n" +
+      fs.readFileSync(path.join(repoRoot, "apps/desktop/src/desktop-ipc-server.ts"), "utf8");
     const desktopPreload = fs.readFileSync(path.join(repoRoot, "apps/desktop/src/preload.ts"), "utf8");
     const userMenu = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/UserMenu.tsx"), "utf8");
 

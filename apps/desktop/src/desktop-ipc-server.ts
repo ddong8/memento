@@ -1,0 +1,405 @@
+import { app, BrowserWindow, ipcMain, net, shell } from "electron";
+import { join, sep } from "node:path";
+import { managedPolicy, type CollectorConfig } from "@memento/daemon";
+import type { DaemonHost, DaemonMode } from "./daemon-host";
+import { exchangeCollectorTokenForJwt } from "./desktop-auth";
+import { daemonModeLabel } from "./desktop-menus";
+import { popupNativeActionMenu, runsWhenOpened } from "./desktop-shell-actions";
+import { NATIVE_GLASS_SUPPORTED } from "./desktop-window-chrome";
+import { migrateServerData } from "./embedded-server";
+import { isBundledStaticPage, isSameLocalOrigin, shouldPromptNativeServerSwitchConfirm, validateSwitchServerUrl } from "./helpers";
+import type { LocalServer } from "./local-server";
+import type { MobileConnectManager, MobileConnectUpdate } from "./mobile-connect";
+
+export type IpcHandleRegistrar = (
+  channel: string,
+  fn: (e: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown,
+) => void;
+
+export interface DaemonIpcDeps {
+  daemon: DaemonHost;
+  getWindow: () => BrowserWindow | undefined;
+  refreshTray: () => void;
+}
+
+export function registerDaemonIpc(handle: IpcHandleRegistrar, deps: DaemonIpcDeps): void {
+  handle("daemon:status", async () => {
+    const base = { mode: deps.daemon.mode, label: daemonModeLabel(deps.daemon.mode) };
+    try {
+      return { ...base, status: await deps.daemon.call("GET", "/status") };
+    } catch {
+      return { ...base, status: null };
+    }
+  });
+  handle("daemon:logs", async () => {
+    try {
+      return ((await deps.daemon.call("GET", "/logs")) as { logs: string[] }).logs;
+    } catch {
+      return [...deps.daemon.recentLogs];
+    }
+  });
+  handle("daemon:action", async (_e, action: unknown) => {
+    const paths: Record<string, string> = { resync: "/resync", rediscover: "/rediscover", "sync-profile": "/sync-profile" };
+    const path = typeof action === "string" ? paths[action] : undefined;
+    if (!path) throw new Error("unknown action");
+    return deps.daemon.call("POST", path);
+  });
+
+  const forward = (channel: string) => (payload: unknown) => {
+    const w = deps.getWindow();
+    if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
+  };
+  deps.daemon.on("status", forward("daemon:status-event"));
+  deps.daemon.on("log", forward("daemon:log-event"));
+  deps.daemon.on("mode", (mode: DaemonMode) => {
+    deps.refreshTray();
+    forward("daemon:mode-event")({ mode, label: daemonModeLabel(mode) });
+  });
+}
+
+export interface AppMiscIpcDeps {
+  baseDir: string;
+  getConfig: () => CollectorConfig;
+  setConfig: (next: CollectorConfig) => void;
+  saveConfig: (cfg: CollectorConfig) => Promise<void>;
+  getOpenAtLogin: () => boolean;
+  setOpenAtLogin: (open: boolean) => boolean;
+  isGlassEnabled: () => boolean;
+  applyWindowMaterial: () => void;
+  checkForUpdates: (manual: boolean) => Promise<void>;
+  captureSnapshot: () => Promise<{ ok: boolean; title?: string; error?: string }>;
+  showNotification: (title: string, body: string, targetUrl?: string) => void;
+}
+
+export function registerAppMiscIpc(handle: IpcHandleRegistrar, deps: AppMiscIpcDeps): void {
+  handle("app:info", () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    openAtLogin: deps.getOpenAtLogin(),
+    packaged: app.isPackaged,
+    nativeGlass: NATIVE_GLASS_SUPPORTED,
+    glassEnabled: deps.isGlassEnabled(),
+    // How AI tools start the bundled MCP server: this app's binary as Node.
+    mcp: {
+      command: process.execPath,
+      args: [join(deps.baseDir, "mcp.mjs").replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)],
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+    },
+  }));
+  handle("app:set-glass", async (_e, enabled: unknown) => {
+    const next = enabled !== false;
+    const updated = { ...deps.getConfig(), glassEnabled: next };
+    deps.setConfig(updated);
+    deps.applyWindowMaterial();
+    await deps.saveConfig(updated).catch(() => {});
+    return { enabled: next, nativeGlass: NATIVE_GLASS_SUPPORTED };
+  });
+  // The page's action menus as the system's own menu (macOS / Windows look, keyboard, accessibility):
+  // resolves with the chosen item's id, null when the menu closed without one.
+  handle("app:popup-menu", (e, rawItems: unknown, rawPos: unknown) => popupNativeActionMenu(e, rawItems, rawPos));
+  handle("app:set-open-at-login", (_e, on: unknown) => deps.setOpenAtLogin(on === true));
+  handle("app:check-updates", () => deps.checkForUpdates(true));
+  handle("desktop:capture-snapshot", () => deps.captureSnapshot());
+  handle("app:notify", (_e, options: unknown) => {
+    const opt = options as { title?: string; body?: string; url?: string } | undefined;
+    if (opt?.title) {
+      deps.showNotification(opt.title, opt.body || "", opt.url);
+      return true;
+    }
+    return false;
+  });
+}
+
+export interface ServerAndLocalIpcDeps {
+  getConfig: () => CollectorConfig;
+  defaultServerUrl: () => string;
+  getWindow: () => BrowserWindow | undefined;
+  showAppMessageBox: (
+    options: Electron.MessageBoxOptions,
+    parentWindow?: BrowserWindow | null,
+  ) => Promise<Electron.MessageBoxReturnValue>;
+  switchServer: (cleanUrl: string, resetAuth: boolean) => Promise<void>;
+  localServer: LocalServer;
+  mobileConnect: MobileConnectManager;
+  getWebToken: () => Promise<string | null>;
+}
+
+export function registerServerAndLocalIpc(handle: IpcHandleRegistrar, deps: ServerAndLocalIpcDeps): void {
+  handle("server:get", () => {
+    const cfg = deps.getConfig();
+    return {
+      current: cfg?.serverUrl || deps.defaultServerUrl(),
+      webUrl: cfg?.webUrl,
+      defaultUrl: deps.defaultServerUrl(),
+      // The company's IT fixed the server: the page hides switching
+      locked: !!managedPolicy().serverUrl,
+    };
+  });
+  handle("server:test", async (_e, url: unknown) => {
+    if (typeof url !== "string") return { ok: false, latencyMs: 0, error: "无效的 URL" };
+    const clean = url.trim().replace(/\/+$/, "");
+    const start = Date.now();
+    try {
+      // A memento server answers /health with {"status":"ok"}; any other site, or one that is down, doesn't.
+      const res = await net.fetch(`${clean}/health`, { signal: AbortSignal.timeout(5000) });
+      const latencyMs = Date.now() - start;
+      const body = (await res.json().catch(() => null)) as { status?: string } | null;
+      if (res.ok && body?.status === "ok") return { ok: true, latencyMs, status: res.status };
+      return { ok: false, latencyMs, status: res.status, error: res.ok ? "不是 memento 服务器" : `HTTP ${res.status}` };
+    } catch (err: unknown) {
+      const latencyMs = Date.now() - start;
+      const errorMsg = err instanceof Error ? err.message : "连接失败或超时";
+      return { ok: false, latencyMs, error: errorMsg };
+    }
+  });
+  handle("server:set", async (e, options: unknown) => {
+    const opt = options as { url?: string; resetAuth?: boolean; confirmed?: boolean; skipConfirm?: boolean } | undefined;
+    const checked = validateSwitchServerUrl(opt?.url, managedPolicy().serverUrl);
+    if (!checked.ok) {
+      return { ok: false, error: checked.error };
+    }
+    const cleanUrl = checked.url;
+
+    if (shouldPromptNativeServerSwitchConfirm(opt ?? {})) {
+      const parent = BrowserWindow.fromWebContents(e.sender) ?? deps.getWindow();
+      const ask: Electron.MessageBoxOptions = {
+        type: "question",
+        buttons: ["切换", "取消"],
+        defaultId: 1,
+        cancelId: 1,
+        message: `切换到 ${cleanUrl}？`,
+        detail: opt?.resetAuth
+          ? "切换后需要在新服务器上重新登录，这台设备也会改为连接新服务器。"
+          : "将保留当前登录：登录凭据会发给新服务器。只有新地址是同一台服务器的另一个地址时才应这样做。",
+      };
+      const { response } = await deps.showAppMessageBox(ask, parent);
+      if (response !== 0) return { ok: false, error: "已取消切换" };
+    }
+
+    await deps.switchServer(cleanUrl, Boolean(opt?.resetAuth));
+    return { ok: true };
+  });
+
+  // 单机模式: run a personal server on this computer (zero-Docker embedded or Docker compose)
+  handle("local-server:status", () => deps.localServer.status());
+  handle("local-server:start", async (e) => {
+    const fixed = managedPolicy().serverUrl;
+    if (fixed) return { ok: false, error: `这台电脑的管理员已指定服务器 ${fixed}，不能改用本机服务` };
+    const parent = BrowserWindow.fromWebContents(e.sender) ?? deps.getWindow();
+    const status = await deps.localServer.status();
+    if (!status.installed) {
+      // Asked here, natively: a script on the page can't start containers on its own
+      const embedded = status.engine === "embedded";
+      const ask = {
+        type: "question" as const,
+        buttons: ["在这台电脑上运行", "取消"],
+        defaultId: 0,
+        cancelId: 1,
+        message: "在这台电脑上运行 Memento？",
+        detail: embedded
+          ? `将使用内置数据库和本机服务端（无需 Docker），数据存放在 ${status.dir}，只有本机能访问（${status.url}）。\n启动后切换到它，第一个注册的账号就是你，后续可随时迁往服务版。`
+          : "会用 Docker 在本机启动一套只给你用的 Memento（数据库、对象存储、接口和网页），第一次要下载约 1.5 GB，占用约 1 GB 内存。\n" +
+            `数据都存在这台电脑上，只有本机能打开（${status.url}）。启动后切换到它，第一个注册的账号就是你。`,
+      };
+      const { response } = await deps.showAppMessageBox(ask, parent);
+      if (response !== 0) return { ok: false, code: "cancelled", error: "已取消" };
+    }
+    const sender = e.sender;
+    const progress = (line: string) => {
+      if (!sender.isDestroyed()) sender.send("local-server:progress", line);
+    };
+    const res = await deps.localServer.start(progress);
+    if (res.ok && res.url && !isSameLocalOrigin(deps.getConfig()?.serverUrl, res.url)) {
+      // A different server: its accounts aren't this one's, so sign in there afresh
+      await deps.switchServer(res.url, true);
+    }
+    return res;
+  });
+  handle("local-server:stop", async (e) => {
+    const parent = BrowserWindow.fromWebContents(e.sender) ?? deps.getWindow();
+    const ask = {
+      type: "question" as const,
+      buttons: ["停止", "取消"],
+      defaultId: 1,
+      cancelId: 1,
+      message: "停止这台电脑上的 Memento 服务？",
+      detail: "数据保留，下次点「在这台电脑上运行」会接着用。停止期间连着它的网页和设备会断开。",
+    };
+    const { response } = await deps.showAppMessageBox(ask, parent);
+    if (response !== 0) return { ok: false, error: "已取消" };
+    await deps.mobileConnect.stop().catch(() => {});
+    return deps.localServer.stop();
+  });
+
+  // 单机模式连接手机：局域网直连 + Tailscale Serve + 无状态 HTTPS 盲隧道
+  const standaloneTarget = () => deps.localServer.url().replace(/\/+$/, "");
+  const isUsingStandalone = () => isSameLocalOrigin(deps.getConfig()?.serverUrl, deps.localServer.url());
+  handle("mobile-connect:status", () => deps.mobileConnect.status(isUsingStandalone(), standaloneTarget()));
+  handle("mobile-connect:update", (_e, patch: unknown) => {
+    const opt = (patch && typeof patch === "object" ? patch : {}) as MobileConnectUpdate;
+    return deps.mobileConnect.update(opt, standaloneTarget());
+  });
+  handle("mobile-connect:enable-tailscale", () => deps.mobileConnect.enableTailscale(standaloneTarget()));
+  handle("mobile-connect:create-pair", async () => {
+    const base = standaloneTarget();
+    if (!isUsingStandalone()) {
+      return { ok: false, error: "请先切换到单机模式后再生成手机配对码" };
+    }
+    let jwt = await deps.getWebToken();
+    const cfg = deps.getConfig();
+    if (!jwt && cfg.token) {
+      jwt = await exchangeCollectorTokenForJwt(base, cfg.token, 8_000);
+    }
+    if (!jwt) {
+      return { ok: false, error: "请先在当前窗口登录本机单机账号，然后再点击连接手机" };
+    }
+    return deps.mobileConnect.createPairing(base, jwt);
+  });
+}
+
+export interface RecoveryIpcDeps {
+  staticDir: string;
+  getConfig: () => CollectorConfig;
+  defaultServerUrl: () => string;
+  localServer: LocalServer;
+  switchServer: (cleanUrl: string, resetAuth: boolean) => Promise<void>;
+  loadBootingPage: (extraQuery?: Record<string, string>) => Promise<void>;
+  bootEmbeddedAndLoad: () => Promise<void>;
+  loadApp: () => Promise<void>;
+}
+
+/** Registers boot/offline recovery IPC channels (excluding `offline:use-standalone` which stays anchored in main.ts). */
+export function registerRecoveryIpc(deps: RecoveryIpcDeps): void {
+  ipcMain.handle("boot:retry", async (e) => {
+    if (!isBundledStaticPage(e.senderFrame?.url, deps.staticDir)) return { ok: false };
+    void deps.bootEmbeddedAndLoad();
+    return { ok: true };
+  });
+  ipcMain.handle("boot:use-cloud", async (e, rawUrl: unknown) => {
+    if (!isBundledStaticPage(e.senderFrame?.url, deps.staticDir)) return { ok: false, error: "not allowed" };
+    if (typeof rawUrl === "string" && rawUrl.trim().length > 0) {
+      const checked = validateSwitchServerUrl(rawUrl, managedPolicy().serverUrl);
+      if (!checked.ok) return { ok: false, error: checked.error };
+      await deps.switchServer(checked.url, true);
+      return { ok: true };
+    }
+    await deps.switchServer(deps.defaultServerUrl(), true);
+    return { ok: true };
+  });
+  ipcMain.handle("offline:retry", async (e) => {
+    if (!isBundledStaticPage(e.senderFrame?.url, deps.staticDir)) return { ok: false };
+    if (deps.localServer.embedded.isAvailable() && isSameLocalOrigin(deps.getConfig()?.serverUrl, deps.localServer.embedded.url())) {
+      await deps.loadBootingPage({ mode: "standalone" });
+      void deps.bootEmbeddedAndLoad();
+      return { ok: true };
+    }
+    await deps.loadApp();
+    return { ok: true };
+  });
+  ipcMain.handle("offline:switch-server", async (e, rawUrl: unknown) => {
+    if (!isBundledStaticPage(e.senderFrame?.url, deps.staticDir)) return { ok: false, error: "not allowed" };
+    const checked = validateSwitchServerUrl(rawUrl, managedPolicy().serverUrl);
+    if (!checked.ok) return { ok: false, error: checked.error };
+    await deps.switchServer(checked.url, true);
+    return { ok: true };
+  });
+}
+
+export interface ParsedMigrationRequest {
+  ok: true;
+  direction: "to-remote" | "to-local";
+  remoteBase: string;
+  remoteEmail?: string;
+  remotePassword?: string;
+  remoteToken?: string;
+}
+
+export function parseMigrationRequest(raw: unknown): ParsedMigrationRequest | { ok: false; error: string } {
+  const opt = (raw && typeof raw === "object" ? raw : {}) as {
+    direction?: "to-remote" | "to-local";
+    remoteUrl?: string;
+    remoteEmail?: string;
+    remotePassword?: string;
+    remoteToken?: string;
+  };
+  const direction = opt.direction === "to-local" ? "to-local" : "to-remote";
+  const remoteBase = String(opt.remoteUrl || "").trim().replace(/\/+$/, "");
+  if (!remoteBase) return { ok: false, error: "请填写服务版地址" };
+  return {
+    ok: true,
+    direction,
+    remoteBase,
+    remoteEmail: opt.remoteEmail,
+    remotePassword: opt.remotePassword,
+    remoteToken: opt.remoteToken,
+  };
+}
+
+export async function dispatchServerMigration(opts: {
+  direction: "to-remote" | "to-local";
+  localBase: string;
+  remoteBase: string;
+  localToken: string | null;
+  remoteToken: string | null;
+  onProgress: (line: string) => void;
+}): Promise<{ ok: boolean; error?: string; stats?: Record<string, number> }> {
+  if (opts.direction === "to-remote") {
+    if (!opts.localToken) return { ok: false, error: "请先在当前窗口登录本机单机账号，或输入本机登录邮箱密码" };
+    if (!opts.remoteToken) return { ok: false, error: "目标服务版登录失败，请检查邮箱密码或先在目标服务器注册账号" };
+    return migrateServerData({
+      fromUrl: opts.localBase,
+      fromToken: opts.localToken,
+      toUrl: opts.remoteBase,
+      toToken: opts.remoteToken,
+      onProgress: opts.onProgress,
+    });
+  }
+  if (!opts.remoteToken) return { ok: false, error: "源服务版登录失败，请检查邮箱密码或先切换到源服务版登录" };
+  if (!opts.localToken) return { ok: false, error: "请先在单机模式下注册本机账号后再迁入数据" };
+  return migrateServerData({
+    fromUrl: opts.remoteBase,
+    fromToken: opts.remoteToken,
+    toUrl: opts.localBase,
+    toToken: opts.localToken,
+    onProgress: opts.onProgress,
+  });
+}
+
+export async function ensureEmbeddedServerForSwitch(opts: {
+  cleanUrl: string;
+  switchingToEmbedded: boolean;
+  localServer: LocalServer;
+  mobileConnect: MobileConnectManager;
+  daemon: DaemonHost;
+  getWindow: () => BrowserWindow | undefined;
+}): Promise<string> {
+  let targetUrl = opts.cleanUrl;
+  if (opts.switchingToEmbedded) {
+    if (opts.localServer.embedded.isAvailable() && !(await opts.localServer.embedded.healthy(opts.cleanUrl))) {
+      const started = await opts.localServer.embedded.start((line) => {
+        opts.daemon.log(`[embedded] ${line}`);
+        const w = opts.getWindow();
+        if (w && !w.isDestroyed()) w.webContents.send("local-server:progress", line);
+      });
+      if (started.ok && started.url) targetUrl = started.url;
+    }
+    void opts.mobileConnect.startIfEnabled(targetUrl).catch(() => {});
+  } else {
+    void opts.mobileConnect.stop().catch(() => {});
+  }
+  return targetUrl;
+}
+
+export function registerShellAuxIpc(handle: IpcHandleRegistrar): void {
+  handle("shell:open-path", async (_e, filePath: unknown) => {
+    if (typeof filePath !== "string") return "无效的路径";
+    if (await runsWhenOpened(filePath)) {
+      shell.showItemInFolder(filePath);
+      return "这是可执行文件，打开即会运行，已改为在文件夹中显示";
+    }
+    return shell.openPath(filePath);
+  });
+  handle("shell:show-item-in-folder", (_e, filePath: unknown) => {
+    if (typeof filePath === "string") shell.showItemInFolder(filePath);
+  });
+}

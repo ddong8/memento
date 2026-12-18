@@ -102,7 +102,7 @@ export async function triggerLocalNotification(
         name: "Memento 通知",
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: "#7C3AED",
+        lightColor: "#6246C9",
         enableVibrate: true,
         showBadge: true,
       });
@@ -137,7 +137,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
       name: "Memento 通知",
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
-      lightColor: "#7C3AED",
+      lightColor: "#6246C9",
     });
   }
 

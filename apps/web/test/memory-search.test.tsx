@@ -37,7 +37,7 @@ it("shows fast matches independently and ignores the older query after switching
     expect(el.textContent).not.toContain("旧结果");
     expect(el.textContent).toContain("图谱暂不可用");
     expect(el.textContent).toContain("第二条");
-    expect(el.querySelector("a")?.getAttribute("href")).toBe("/documents/b");
+    expect(el.querySelector("a")?.getAttribute("href")).toBe("/documents/b#passage");
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

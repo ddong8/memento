@@ -1,5 +1,7 @@
 "use client";
 
+import { insertShortcut } from "@/components/ask/AskEmptyState";
+
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -2124,7 +2126,11 @@ function AskPageContent() {
           onTouchCancel={handleTouchCancel}
           onWheel={handleWheel}
           onOpenFromHistory={openFromHistory}
-          onPickEmptyPrompt={(q) => void sendWithText(q)}
+          onPickEmptyPrompt={executionMode === "shell" ? undefined : (q) => {
+            composerRef.current?.resetHistory();
+            setInput(draft => insertShortcut(draft, q));
+            composerRef.current?.focus();
+          }}
           onLoadAllHistoryTurns={loadEarlierHistoryTurns}
           onToggleSelectTurn={toggleSelectTurn}
           onSourcesClick={handleSourcesClick}

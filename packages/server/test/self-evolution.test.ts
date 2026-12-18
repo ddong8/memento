@@ -316,15 +316,37 @@ describe("self-evolution upgrades", () => {
     expect(disclosed?.blocked).toBe(false);
 
     // Real production trace: kubectl -n memento exec deploy/postgres SELECT is NOT a mutating deploy,
-    // and kubectl -n memento logs counts as passing verification after git push
+    // and reading logs after git push cannot establish a successful deployment
     const kubectlVerified = evaluateDirectAgentCompletionGuard("已经全部修复完成并上线生效。", [
       { kind: "tool", name: "edit_file", detail: "packages/server/src/services/guard-service.ts", status: "done" },
       { kind: "tool", name: "run_command", detail: "git push origin main", status: "done", exit_code: 0 },
       { kind: "tool", name: "run_command", detail: "kubectl -n memento exec deploy/postgres -- psql -c 'SELECT 1'", status: "done", exit_code: 0 },
       { kind: "tool", name: "run_command", detail: "kubectl -n memento logs -l app=api-ts --since=5m", status: "done", exit_code: 0 },
     ]);
-    expect(kubectlVerified?.outcome).toBe("verified");
-    expect(kubectlVerified?.blocked).toBe(false);
+    expect(kubectlVerified?.outcome).toBe("no_evidence");
+    expect(kubectlVerified?.blocked).toBe(true);
+  });
+
+  it("requires matching live image, observed generation, ready replicas and subsequent health", () => {
+    const ready = (image = "api:abcdef123", count = 2, observedGeneration = 3) => ({
+      kind: "tool", name: "bash", status: "done", detail: "kubectl get deploy api -o json",
+      output: JSON.stringify({kind:"Deployment", metadata:{name:"api",generation:3}, spec:{replicas:2,template:{spec:{containers:[{image}]}}},
+        status:{observedGeneration,replicas:2,readyReplicas:count,availableReplicas:2,updatedReplicas:2}}),
+    });
+    const health = {kind:"tool", name:"bash",status:"done",detail:"curl -fsS https://example.com/health",output:'{"status":"ok"}'};
+    const check = (...events: Record<string, unknown>[]) => evaluateDirectAgentCompletionGuard("已上线 abcdef123", events)?.outcome;
+    expect(check(ready(), health)).toBe("verified");
+    for (const ev of [ready("api:123456789"), ready(undefined,1),ready(undefined,2,2),{...ready(),status:"unknown"}])
+      expect(check(ev, health)).toBe("no_evidence");
+    expect(check(health, ready())).toBe("no_evidence");
+    expect(check(ready(), health, ready("api:123456789"), health)).toBe("no_evidence");
+    expect(check(ready(), health, {...health,output:'{"status":"down","child":{"ok":true}}'})).toBe("no_evidence");
+    expect(evaluateAskCompletionGuard("已发布 v1.0.2", [{
+      name:"run_on_device", args:{ action:"shell", command:"gh release view --json tagName,isDraft" },
+      status:"executed", result:{exit_code:0,stdout:'{"tagName":"v1.0.2","isDraft":false}'},
+    }])?.outcome).toBe("verified");
+    expect(check(ready(), health, {kind:"tool",name:"edit_file",status:"done"})).toBe("no_evidence");
+    expect(check()).toBe("no_evidence");
   });
 
   it("enforces safe thresholds for auto-promoting skills, corrections, and profile drafts", () => {

@@ -1347,15 +1347,17 @@ export async function* directAgentStream(
             ? formatSummaryText(verifyResultDict, verifyError, verifyStreamedText, action, binary, null, finalSid)
             : "";
           const combinedEvents = [...innerEvents, ...verifyEvents];
-          const recheck = verifyText
-            ? evaluateDirectAgentCompletionGuard(verifyText, combinedEvents, { taskFailed: verifyFailed })
-            : null;
+          // A follow-up that silently drops the original claim is not a successful check.
+          const recheck = evaluateDirectAgentCompletionGuard(
+            [summaryTextFinal, verifyText].join("\n"), combinedEvents,
+            { taskFailed: verifyFailed, requireEvidence: true },
+          );
 
           void recordServerGuardEvent(db, user.id, {
             tool: guardTool,
             sessionId: finalSid,
-            outcome: recheck ? recheck.outcome : verifyFailed ? "failed_check" : "verified",
-            blocked: Boolean(recheck?.blocked || verifyFailed),
+            outcome: recheck?.outcome ?? (verifyFailed ? "failed_check" : "no_evidence"),
+            blocked: !recheck || recheck.blocked || verifyFailed,
             followup: true,
             deploy: guardRes.deploy || Boolean(recheck?.deploy),
             claim: recheck?.claim ?? guardRes.claim,
@@ -1363,16 +1365,18 @@ export async function* directAgentStream(
             cwd: opts.cwd ?? null,
           });
 
-          if (!verifyFailed && verifyText && (!recheck || !recheck.blocked)) {
+          if (!verifyFailed && verifyText && recheck?.outcome === "verified") {
             summaryTextFinal = verifyText;
             yield `data: ${JSON.stringify({
               type: "alert",
               level: "info",
               code: "completion_guard_verified",
               tool: guardTool,
-              outcome: recheck?.outcome ?? "verified",
+              outcome: recheck.outcome,
               message: "完成守门员自动补验已通过，已更新为核实后的结论。",
             })}\n\n`;
+          } else if (recheck?.outcome === "disclosed" && verifyText && !verifyFailed) {
+            summaryTextFinal = verifyText;
           } else {
             finalBlockedNotice =
               verifyError

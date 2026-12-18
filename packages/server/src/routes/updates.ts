@@ -138,6 +138,11 @@ async function findPlatformAsset(dir: string, platform: string, version: string,
   return null;
 }
 
+export function notesForVersion(meta: Record<string, unknown>, version: string): string {
+  const target = String(meta.release_notes_version ?? meta.version ?? "").trim().replace(/^v/i, "");
+  return target && target === version && typeof meta.release_notes === "string" ? meta.release_notes.trim() : "";
+}
+
 function assetIsForVersion(name: string | null, version: string): boolean {
   if (!name) return false;
   const m = /(\d+\.\d+\.\d+)/.exec(name);
@@ -372,6 +377,7 @@ updateRoutes.get("/check", async (c) => {
   const hasUpdate = latestVer ? compareSemver(latestVer, cleanCurrent) : localPlatformAsset !== null;
 
   let title = `Memento v${latestVer}`;
+  const localNotes = notesForVersion(localMeta, latestVer);
   let releaseNotes = "修复已知问题并提升稳定性。";
   let publishedAt: string | null = null;
   let assetName: string | null = null;
@@ -382,7 +388,7 @@ updateRoutes.get("/check", async (c) => {
     title = String(ghRelease.name || title);
     const ghBody = String(ghRelease.body || "").trim();
     if (ghBody && !ghBody.startsWith("**Full Changelog**")) releaseNotes = ghBody;
-    else if (typeof localMeta.release_notes === "string" && localMeta.release_notes) releaseNotes = localMeta.release_notes;
+    else if (localNotes) releaseNotes = localNotes;
     else releaseNotes = ghBody || releaseNotes;
     publishedAt = ghRelease.published_at ?? null;
     if (ghAsset) {
@@ -396,7 +402,7 @@ updateRoutes.get("/check", async (c) => {
     }
   } else {
     title = (localMeta.title as string | undefined) ?? title;
-    releaseNotes = (localMeta.release_notes as string | undefined) ?? releaseNotes;
+    releaseNotes = localNotes || releaseNotes;
     publishedAt = (localMeta.published_at as string | undefined) ?? null;
     if (platMeta && typeof platMeta === "object") {
       assetName = (platMeta.asset_name as string | undefined) ?? null;

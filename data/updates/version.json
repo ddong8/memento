@@ -1,7 +1,7 @@
 {
   "version": "1.0.217",
   "title": "Memento v1.0.217",
-  "release_notes": "1) 新会话增加四个快捷任务入口，按窗口宽度自动切换单列或双列。\n2) 调整默认深浅配色、侧栏导航、登录页和对话输入区，修复手机打开会话时工具栏重复渲染。\n3) 改进桌面启动和连接恢复界面，优化手机登录、底部导航和读屏操作。\n4) 单机内嵌服务同步更新包匹配和断网回退修复。",
+  "release_notes": "1) 快捷任务支持编辑后发送，保留已有草稿。\n2) 记忆检索可定位原文，加载失败时提供重试与返回。\n3) 优化断网恢复、升级结果提示和多端按钮配色。\n4) 加强任务完成验证与更新说明版本校验。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.217-win-x64.zip",
@@ -21,5 +21,6 @@
       "sha256": "0d7f828dd6a83e6f06055f6ba6a27e2de8f9b5f704d683bb584bb1d27c7fae50",
       "sha512": "7yvIfod1h2ovSkKeli/TFUnkNpz1S9AS0YGdlkENO5E6KeSf/ijJrrh0It/jcHzKn2+ppxjQq3ViubdfRo9uyA=="
     }
-  }
+  },
+  "release_notes_version": "1.0.218"
 }

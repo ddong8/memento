@@ -1,5 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, net, powerMonitor, shell, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
+import { consumeInstall, expectInstall } from "./install-receipt";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -621,6 +622,10 @@ async function runningAgentTasks(): Promise<number> {
 }
 
 function setupUpdater(): void {
+  if (app.isPackaged) {
+    const receipt = consumeInstall(app.getPath("userData"), app.getVersion());
+    if (receipt) showNotification(receipt.title, receipt.body);
+  }
   updateController = new DesktopUpdateController({
     platform: process.platform,
     isPackaged: () => app.isPackaged,
@@ -652,6 +657,9 @@ function setupUpdater(): void {
       pendingUpdate = next;
     },
     onProgress: (progress) => {
+      if (app.isPackaged && progress.status === "installing" && progress.version) {
+        expectInstall(app.getPath("userData"), progress.version);
+      }
       if (win && !win.isDestroyed()) win.webContents.send("app:update-progress", progress);
     },
   });

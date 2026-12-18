@@ -89,8 +89,8 @@ const INJECTED_CLIENT_HELPERS = `(() => {
     const surface = pick("--aurora-surface-solid", isDark ? "#191D2A" : "#FFFFFF");
     const pageBg = pick("--aurora-bg", isDark ? "#10121B" : "#F7F9FC");
     const border = pick("--aurora-border-strong", isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 18, 42, 0.14)");
-    const accent = pick("--aurora-accent", isDark ? "#A78BFA" : "#7C3AED");
-    const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(167, 139, 250, 0.15)" : "rgba(124, 58, 237, 0.10)");
+    const accent = pick("--aurora-accent", isDark ? "#A78BFA" : "#6246C9");
+    const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(167, 139, 250, 0.15)" : "rgba(98, 70, 201, 0.10)");
     const fg = pick("--aurora-fg2", isDark ? "#CDD4E3" : "#343D52");
     let glass = root.getAttribute("data-glass") !== "off";
     try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) {}
@@ -951,6 +951,22 @@ export default function WebShell() {
     })();
   }, [reconnecting, standaloneProfile, reprobeRoute, clearReconnectTimer]);
 
+  // Retry failed top-level loads only. Never tear down a healthy page for a failed subresource.
+  const recoveryAttempts = useRef(0);
+  useEffect(() => {
+    if (!webViewErrored) {
+      recoveryAttempts.current = 0;
+      return;
+    }
+    if (reconnecting || recoveryAttempts.current >= 3) return;
+    const timer = setTimeout(() => {
+      if (AppState.currentState !== "active" || !webViewErroredRef.current || recoveringWebViewRef.current) return;
+      recoveryAttempts.current += 1;
+      handleReconnect();
+    }, 2500 * 2 ** recoveryAttempts.current);
+    return () => clearTimeout(timer);
+  }, [webViewErrored, reconnecting, handleReconnect]);
+
   const handleEscapeToLogin = useCallback(() => {
     Alert.alert(
       "切换服务器或退出登录",
@@ -1058,7 +1074,9 @@ export default function WebShell() {
             rescheduleFeedPollRef.current?.();
           }}
           onHttpError={(e) => {
-            if ((e.nativeEvent?.statusCode ?? 0) >= 500) {
+            if ((e.nativeEvent?.statusCode ?? 0) >= 500 && !initialLoadedRef.current && e.nativeEvent.url?.split("#")[0] === start?.split("#")[0]) {
+              loadHadErrorRef.current = true;
+              setWebViewErrored(true);
               webViewErroredRef.current = true;
               syncWebSseHealthToNative(false);
               rescheduleFeedPollRef.current?.();

@@ -1,5 +1,7 @@
 "use client";
 
+import { rememberPassage } from "@/lib/passage-anchor";
+import { recordTiming } from "@/lib/workspace-timing";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { authFetch, getApiBase } from "@/lib/api-client";
@@ -7,7 +9,7 @@ import { Icon } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 
 type Entity = { id: string; name: string; type: string; entity_type?: string; summary?: string; content?: string };
-type Passage = { id: string; title: string; snippet: string; tool_id: string; happened_at?: string };
+type Passage = { id: string; title: string; snippet: string; synced_at?: string; tool_id: string; happened_at?: string };
 type Matches = { results: Passage[]; semantic_used: boolean; rerank_used: boolean };
 type Search = { query: string; started: number; ms: number; entities?: Entity[] | null; passages?: Matches | null };
 
@@ -21,18 +23,33 @@ export default function MemorySearch({ onEntity }: { onEntity: (name: string) =>
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<Search | null>(null);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => {
+    const current = request.current;
+    request.current = null;
+    current?.abort();
+  }, []);
   const loading = search && (search.entities === undefined || search.passages === undefined);
 
   function submit() {
     const clean = query.trim();
     if (!clean || (loading && search.query === clean)) return;
-    request.current?.abort();
+    const previous = request.current;
     const controller = new AbortController();
     request.current = controller;
+    previous?.abort();
     const started = performance.now();
     setSearch({ query: clean, started, ms: 0 });
+    let pending = 2;
+    const timeout = window.setTimeout(() => controller.abort(), 30000);
+    controller.signal.addEventListener("abort", () => {
+      window.clearTimeout(timeout);
+      if (request.current === controller) setSearch(prev => prev && prev.started === started ? { ...prev, ms: Math.round(performance.now() - started), entities: prev.entities ?? null, passages: prev.passages ?? null } : prev);
+    }, { once: true });
     const update = (patch: Partial<Search>) => {
+      if (--pending === 0) {
+        window.clearTimeout(timeout);
+        if (!controller.signal.aborted) recordTiming("memory.search", started);
+      }
       const ms = Math.round(performance.now() - started);
       if (!controller.signal.aborted) setSearch(prev => prev && prev.started === started ? { ...prev, ...patch, ms } : prev);
     };
@@ -77,8 +94,8 @@ export default function MemorySearch({ onEntity }: { onEntity: (name: string) =>
           passages?.results.length === 0 ? <p className={label}>没有匹配的会话。</p> :
           passages?.results.map(hit => <article key={hit.id} className={card}>
             <div className="mb-1 flex flex-wrap justify-between gap-1">
-              <Link href={`/documents/${encodeURIComponent(hit.id)}`} prefetch={false} className="min-w-0 font-semibold text-[var(--aurora-accent)] hover:underline">{hit.title || "打开原文"}</Link>
-              <span className="text-[var(--aurora-fg3)]">{hit.tool_id} {hit.happened_at?.slice(0, 10)}</span>
+              <Link href={`/documents/${encodeURIComponent(hit.id)}#passage`} onClick={() => rememberPassage(hit)} prefetch={false} className="min-w-0 font-semibold text-[var(--aurora-accent)] hover:underline">{hit.title || "打开原文"}</Link>
+              <span className="text-[var(--aurora-fg3)]">{hit.tool_id} · {hit.happened_at?.slice(0, 10)} · 定位原文</span>
             </div>
             <MarkdownViewer content={hit.snippet} compactText />
           </article>)}

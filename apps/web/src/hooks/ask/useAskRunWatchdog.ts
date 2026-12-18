@@ -368,7 +368,7 @@ export function useAskRunWatchdog({
         typeof CustomEvent !== "undefined" && e instanceof CustomEvent
           ? (e.detail as { force?: boolean; wasAwayMs?: number } | undefined)
           : undefined;
-      const forceWake = Boolean(detail?.force);
+      const forceWake = e?.type === "online" || Boolean(detail?.force);
       const now = Date.now();
       const hiddenAwayMs = hiddenAt > 0 ? now - hiddenAt : 0;
       const detailAwayMs = typeof detail?.wasAwayMs === "number" && detail.wasAwayMs > 0 ? detail.wasAwayMs : 0;
@@ -408,6 +408,8 @@ export function useAskRunWatchdog({
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("offline", markHidden);
+    window.addEventListener("online", onWake);
     window.addEventListener("focus", onWake);
     window.addEventListener("blur", markHidden);
     window.addEventListener("pageshow", onWake);
@@ -422,6 +424,8 @@ export function useAskRunWatchdog({
       offSyncEvent();
       offFileSynced();
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("offline", markHidden);
+      window.removeEventListener("online", onWake);
       window.removeEventListener("focus", onWake);
       window.removeEventListener("blur", markHidden);
       window.removeEventListener("pageshow", onWake);

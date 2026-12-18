@@ -74,7 +74,7 @@ export function shouldTriggerDirectGuardAutoVerify(opts: {
 
 export function buildGuardAutoVerifyPrompt(guardRes: AskGuardEvaluation): string {
   const deployNote = guardRes.deploy
-    ? "本次回答提到了部署或上线，请一并核实实际构建、流水线或线上健康检查状态。"
+    ? "宣称部署或上线请注明目标镜像版本，用 kubectl get deployment -o json 核对目标镜像、代次和全部副本（可用 jq 精简输出），再用 curl -fsS 检查健康端点。仅发布版本时用 gh release view --json tagName,isDraft 核对。无法取得证据请说明尚未验证。"
     : "";
   if (guardRes.outcome === "failed_check") {
     const checkHint = guardRes.check ? `（上次失败检查：${guardRes.check.slice(0, 120)}）` : "";
@@ -97,11 +97,41 @@ export function guardTools(user: Pick<UserRow, "proactiveSettings">, machine: { 
   return CLI_GUARD_TOOLS.filter((t) => targets.includes(t));
 }
 
-const CLAIM_DONE_RE = /(?:已经?(?:全部)?(?:完成|修好|修复|改完|改好|解决|部署|上线|发布|更新|生效)|全部(?:完成|修好|修复|改完|改好|解决|搞定)|已经好了|\b(?:fixed|resolved|deployed|completed|all done)\b)/i;
-const CLAIM_DEPLOY_RE = /(?:部署|上线|发布|发版|滚动更新|pod|k8s|\bdeploy(?:ed|ment)?\b|\breleased\b)/i;
+const CLAIM_DONE_RE = /(?:已经?(?:全部)?(?:完成|修好|修复|改完|改好|解决|部署|上线|发布|更新|生效)|全部(?:完成|修好|修复|改完|改好|解决|搞定)|已经好了|(?:部署|上线|发布|发版)(?:已(?:经)?)?(?:完成|成功|生效)|已发版|\b(?:fixed|resolved|deployed|released|completed|all done)\b)/i;
+const CLAIM_DEPLOY_RE = /(?:(?:已(?:经)?|完成|并|成功)(?:全部|成功|完成)?(?:部署|上线|发布|发版)|(?:部署|上线|发布|发版)(?:已(?:经)?)?(?:完成|成功|生效)|\b(?:deployed|released)\b)/i;
 const DISCLOSED_RE = /(?:尚未验证|未(?:经过?|能|做)(?:验证|测试|确认)|未能(?:运行|连接|执行)|失败|报错|受限|无法验证|unverified|not tested|failed to)/i;
 const VERIFY_CMD_RE =
-  /(?:test|pytest|vitest|tsc|typecheck|lint|build|curl|wget|kubectl\s+(?:-[a-zA-Z0-9_-]+\s+\S+\s+)*(?:get|rollout|logs|describe)|gh\s+run\s+(?:watch|view|list)|git\s+status|health|verify|check|playwright|headless|screenshot)/i;
+  /(?:test|pytest|vitest|tsc|typecheck|lint|build|curl|wget|kubectl\s+(?:-[a-zA-Z0-9_-]+\s+\S+\s+)*(?:get|rollout|logs|describe)|gh\s+run\s+(?:watch|view|list)|health|verify|check|playwright|headless|screenshot)/i;
+// Never treat a successful log read or a truncated command result as rollout evidence.
+function deploymentEvidence(command: string, output: string, claim: string) {
+  const target = (image: string) => {
+    const version = image.split(/[:@]/).at(-1) || "";
+    return /^(?:v?\d+\.\d+\.\d+[\w.-]*|[a-f0-9]{7,64})$/i.test(version) &&
+      claim.split(/[^\w.-]+/).includes(version);
+  };
+  if (/\bcurl\b/.test(command) && /\s(?:-[a-zA-Z]*f[a-zA-Z]*|--fail(?:-with-body)?)\s/.test(command)
+    && /\/(?:healthz?|readyz?)(?:[/?\s"']|$)/.test(command)
+  ) {
+    if (/^(?:ok|healthy|ready|200)$/i.test(output.trim())) return "health";
+    try {
+      const body = JSON.parse(output);
+      if (body.status != null ? /^(ok|healthy|ready)$/i.test(String(body.status)) : body.ok === true || body.healthy === true) return "health";
+    } catch { /* ignore malformed or incomplete health responses */ }
+    return null;
+  }
+  try {
+    const data = JSON.parse(output);
+    if (/\bgh\s+release\s+view\b/.test(command) && data.isDraft === false && typeof data.tagName === "string" && target(data.tagName)) return "release";
+    if (!/\bkubectl\b.*\bget\s+deploy(?:ments?)?\b/.test(command) || data.kind !== "Deployment") return null;
+    const { spec, metadata, status } = data;
+    const count = spec.replicas;
+    if (metadata.name && metadata.generation > 0 && metadata.generation === status.observedGeneration &&
+      Number.isInteger(count) && count > 0 && [status.replicas, status.updatedReplicas, status.availableReplicas, status.readyReplicas].every(n => n === count) &&
+      spec.template.spec.containers.some((c: { image: string }) => target(c.image))) return "ready";
+  } catch { /* incomplete or non-JSON response */ }
+  return null;
+}
+
 const MUTATING_TOOL_RE = /(?:edit_file|write_file|replace_file|multi_replace|apply_patch|patch|create_file|delete_file|notebook_edit|str_replace)/i;
 const SHELL_TOOL_RE = /(?:run_command|bash|shell|exec|terminal|powershell|cmd)/i;
 const MUTATING_SHELL_CMD_RE =
@@ -137,9 +167,11 @@ export function evaluateDirectAgentCompletionGuard(
     }
     return kind === "tool" || kind === "tool_call" || kind === "tool_result" || Boolean(ev.name || ev.tool);
   });
-  if (!toolEvents.length && !opts.taskFailed) return null;
-
   const deploy = CLAIM_DEPLOY_RE.test(text);
+  if (!toolEvents.length && !opts.taskFailed && !deploy) return null;
+  const rollouts = new Map<string, boolean>();
+  let healthy = false;
+  let released = false;
   const claim = text.slice(Math.max(0, claimMatch.index - 20), claimMatch.index + 80).replace(/\s+/g, " ").trim();
   const disclosed = DISCLOSED_RE.test(text);
 
@@ -154,19 +186,33 @@ export function evaluateDirectAgentCompletionGuard(
     const detail = String(ev.detail ?? ev.command ?? ev.input ?? "").trim();
     const status = String(ev.status ?? "").toLowerCase();
     const exitCode = typeof ev.exit_code === "number" ? ev.exit_code : 0;
-    const isFailed = /^(failed|error|timeout|cancelled|canceled)$/.test(status) || exitCode !== 0;
+    const isFailed = /^(failed|error|timeout|cancelled|canceled|aborted|interrupted)$/.test(status) || exitCode !== 0;
     const isDirectMutate = MUTATING_TOOL_RE.test(toolName);
     const isShell = SHELL_TOOL_RE.test(toolName);
     const isMutation = toolName === "agent_boundary" || isDirectMutate || (isShell && MUTATING_SHELL_CMD_RE.test(detail));
-    if (isMutation) lastMutatingIdx = i;
+    if (isMutation) {
+      lastMutatingIdx = i;
+      rollouts.clear();
+      healthy = released = false;
+    }
 
     // A successful unrelated command must never hide a failed check.
     const key = detail || toolName;
     const isVerify = !isMutation && (VERIFY_CMD_RE.test(detail) || VERIFY_CMD_RE.test(toolName));
     if (isFailed && (isVerify || isShell || isMutation)) {
       failures.set(key, key.slice(0, 200));
-    } else if (!isFailed && !/^(pending|running|started|queued|in_progress)$/.test(status)) {
+    } else if (!isFailed && (/^(done|executed|success|succeeded|completed|passed|ok)$/.test(status) || (!status && ev.exit_code === 0))) {
       if (isVerify || isMutation || isShell) failures.delete(key);
+      if (deploy && isShell && !isMutation) {
+        const rollout = /\bkubectl\b.*\bget\s+deploy(?:ments?)?\b/.test(detail);
+        if (rollout) healthy = false;
+        if (/\bcurl\b.*\/(?:healthz?|readyz?)\b/.test(detail)) healthy = false;
+        const observation = deploymentEvidence(detail, String(ev.output ?? ev.stdout ?? ""), text);
+        if (rollout) rollouts.set(detail, observation === "ready");
+        if (observation === "health" && rollouts.size) healthy = true;
+        if (observation === "release") released = true;
+        if (observation) lastCheckDetail = key.slice(0, 200);
+      }
       if (isVerify) {
         lastPassingVerifyIdx = i;
         lastCheckDetail = key.slice(0, 200);
@@ -174,7 +220,7 @@ export function evaluateDirectAgentCompletionGuard(
     }
   }
 
-  if (!opts.requireEvidence && lastMutatingIdx === -1 && !failures.size && !opts.taskFailed) return null;
+  if (!deploy && !opts.requireEvidence && lastMutatingIdx === -1 && !failures.size && !opts.taskFailed) return null;
   const hasUnresolvedFailure = Boolean(opts.taskFailed) || failures.size > 0;
   if (failures.size) lastCheckDetail = Array.from(failures.values()).at(-1) ?? null;
   const hasPassingVerifyAfterEdit =
@@ -189,7 +235,10 @@ export function evaluateDirectAgentCompletionGuard(
       check: lastCheckDetail,
     };
   }
-  if (!hasPassingVerifyAfterEdit) {
+  const evidence = deploy
+    ? (healthy && [...rollouts.values()].every(Boolean)) || (released && !/部署|上线|deploy/i.test(text))
+    : hasPassingVerifyAfterEdit;
+  if (!evidence) {
     return {
       outcome: disclosed ? "disclosed" : "no_evidence",
       blocked: !disclosed,
@@ -232,6 +281,7 @@ export function evaluateAskCompletionGuard(
       detail: agent ? "agent" : String(args.command ?? ""),
       status,
       exit_code: result.exit_code,
+      output: result.stdout ?? result.output,
     });
   }
   return evaluateDirectAgentCompletionGuard(answer, events, { requireEvidence: true });

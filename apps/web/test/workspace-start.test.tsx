@@ -2,8 +2,13 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { AskEmptyState } from "../src/components/ask/AskEmptyState";
+import { AskEmptyState, insertShortcut } from "../src/components/ask/AskEmptyState";
 import { useI18n } from "../src/lib/i18n";
+
+it("inserts an editable shortcut without losing or duplicating the draft", () => {
+  expect(insertShortcut("", "check")).toBe("check");
+  expect(insertShortcut(insertShortcut("draft", "check"), "check")).toBe("draft\ncheck");
+});
 
 it("offers the four actual localized prompts as keyboard-accessible buttons", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

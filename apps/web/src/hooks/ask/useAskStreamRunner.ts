@@ -1,3 +1,4 @@
+import { recordTiming } from "@/lib/workspace-timing";
 import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { AskStream, type AskRequest, type AskStreamEvent, type BeforeReconnectDecision } from "@memento/core";
 import type { ToolCallItem } from "@/components/ExecutionCard";
@@ -274,6 +275,8 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
       cursor: RunCursor,
       ctrl: AbortController,
     ): Promise<void> => {
+      const streamStart = performance.now();
+      let awaitingResponse = true;
       let laStepCount = 1;
       let laLastStatus = "";
       let laStartedSent = mode.kind === "attach";
@@ -329,6 +332,10 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
         if (ctrl.signal.aborted) return;
         recordCursor(eventId);
         const evt = rawEvt as unknown as RunStreamEvent;
+        if (awaitingResponse && /^(delta|thinking|task_event|tool_call|task_chunk|tool_stream|done)$/.test(evt.type)) {
+          awaitingResponse = false;
+          recordTiming(mode.kind === "ask" ? "ask.firstResponse" : "ask.resume", streamStart);
+        }
         const cache = getAskCache();
 
         if (evt.type === "run_started" && evt.conversation_id) {

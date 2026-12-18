@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { locatePassage } from "@/lib/passage-anchor";
+import { recordTiming } from "@/lib/workspace-timing";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, DocumentDetail } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
@@ -15,10 +18,75 @@ import BacklinksPanel from "@/components/BacklinksPanel";
 export default function DocumentPage() {
   const params = useParams();
   const docId = params.id as string;
+  return <DocumentView key={docId} docId={docId} />;
+}
+
+function DocumentView({ docId }: { docId: string }) {
+  const [failed, setFailed] = useState<"missing" | "network" | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [located, setLocated] = useState<boolean | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const router = useRouter();
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const { t, locale } = useI18n();
 
-  useEffect(() => { api.getDocument(docId).then(setDoc).catch(console.error); }, [docId]);
+  const zh = locale === "zh-CN";
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const start = performance.now();
+    api.getDocument(docId, ctrl.signal).then(result => {
+      if (ctrl.signal.aborted) return;
+      recordTiming("document.load", start);
+      setDoc(result);
+    }).catch(error => {
+      if (!ctrl.signal.aborted) setFailed(/API (403|404|410)\b/.test(String(error)) ? "missing" : "network");
+    });
+    return () => ctrl.abort();
+  }, [docId, attempt]);
+
+  useEffect(() => {
+    if (!doc || window.location.hash !== "#passage") return;
+    let range: Range | undefined;
+    const frame = requestAnimationFrame(() => {
+      range = body.current ? locatePassage(body.current, docId, doc.synced_at) : undefined;
+      setLocated(!!range);
+      if (!range) return;
+      if (typeof Highlight !== "undefined" && CSS.highlights) {
+        CSS.highlights.set("memory-passage", new Highlight(range));
+      } else {
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+      const box = range.getBoundingClientRect();
+      const scroller = body.current?.closest("main");
+      if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+        scroller.scrollTop += box.top - scroller.getBoundingClientRect().top - scroller.clientHeight / 3;
+      } else {
+        range.startContainer.parentElement?.scrollIntoView({ block: "center" });
+        const offset = range.getBoundingClientRect().top;
+        if (offset < 0 || offset > window.innerHeight * 0.8) window.scrollBy(0, offset - window.innerHeight / 3);
+      }
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (range && typeof CSS !== "undefined") CSS.highlights?.delete("memory-passage");
+    };
+  }, [doc, docId]);
+
+  const back = <button className="rounded-xl px-3 py-2 text-sm text-[var(--aurora-accent)]" onClick={() => {
+    if (window.history.length > 1) router.back();
+    else router.replace("/memory");
+  }}>{zh ? "返回" : "Back"}</button>;
+
+  if (failed) return (
+    <div role="alert" className="mx-auto mt-20 max-w-md rounded-2xl border border-[var(--aurora-border)] p-6 text-center">
+      <h2 className="font-semibold">{failed === "missing" ? (zh ? "原文已不可用" : "Document unavailable") : (zh ? "暂时无法加载原文" : "Unable to load document")}</h2>
+      <p className="my-3 text-sm text-[var(--aurora-fg3)]">{failed === "missing" ? (zh ? "请返回检索结果查看其他来源。" : "Try another source.") : (zh ? "请检查网络连接后重试。" : "Check your connection and try again.")}</p>
+      {back}
+      {failed === "network" && <button className="rounded-xl bg-[var(--aurora-primary-grad)] px-4 py-2 text-sm text-white" onClick={() => { setFailed(null); setAttempt(n => n + 1); }}>{zh ? "重新加载" : "Retry"}</button>}
+    </div>
+  );
 
   if (!doc) return <div style={{ color: "var(--aurora-fg4)", marginTop: 80, textAlign: "center" }}>{t.loading}</div>;
 
@@ -50,6 +118,10 @@ export default function DocumentPage() {
         </Glass>
       )}
 
+      {located !== null && <div role="status" className="mb-3 flex items-center gap-2 text-xs text-[var(--aurora-fg3)]">
+        {back}{located ? (zh ? "已定位到命中段落" : "Matching passage highlighted") : (zh ? "无法唯一定位该段落，请在原文中查找。" : "No unique match. Search within this document.")}
+      </div>}
+      <div ref={body} className="min-w-0 [overflow-wrap:anywhere]">
       <Glass padding={22} radius={20}>
         {(() => {
           const mediaType = detectMediaType(doc.relative_path || doc.title || "");
@@ -95,6 +167,7 @@ export default function DocumentPage() {
         })()}
       </Glass>
 
+      </div>
       <BacklinksPanel docId={docId} />
 
       {doc.metadata && Object.keys(doc.metadata).length > 0 && (

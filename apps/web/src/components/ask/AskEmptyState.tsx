@@ -4,6 +4,11 @@ import { Icon } from "@/components/aurora/Icon";
 import { WorkspaceMark } from "@/components/aurora/WorkspaceMark";
 import { useI18n } from "@/lib/i18n";
 
+export function insertShortcut(draft: string, prompt: string) {
+  if (draft.trimEnd().endsWith(prompt)) return draft;
+  return draft ? draft + (draft.endsWith("\n") ? "" : "\n") + prompt : prompt;
+}
+
 export function AskEmptyState({ onPick }: { onPick: (question: string) => void }) {
   const { t, locale } = useI18n();
   const zh = locale === "zh-CN";
@@ -17,7 +22,7 @@ export function AskEmptyState({ onPick }: { onPick: (question: string) => void }
     <section className="ask-start" aria-label={t.ask.quickSuggestions}>
       <WorkspaceMark />
       <h2>{zh ? "今天想完成什么？" : "What would you like to do?"}</h2>
-      <p>{zh ? "输入任务，或选择下方的快捷指令" : "Type a task or choose a shortcut below"}</p>
+      <p>{zh ? "选择快捷指令，编辑后发送" : "Choose a shortcut, then edit and send"}</p>
       <div className="ask-shortcuts">
         {actions.map(({ icon, title, prompt }) => (
           <button key={icon} type="button" onClick={() => onPick(prompt)}>

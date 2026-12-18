@@ -32,7 +32,7 @@ const SKIN_CHROME: Record<
   Record<Theme, { surface: string; pageBg: string; border: string; accent: string; accentSoft: string; fg: string }>
 > = {
   aurora: {
-    light: { surface: "#FFFFFF", pageBg: "#F7F9FC", border: "rgba(24, 18, 42, 0.14)", accent: "#7C3AED", accentSoft: "rgba(124, 58, 237, 0.10)", fg: "#343D52" },
+    light: { surface: "#FFFFFF", pageBg: "#F7F9FC", border: "rgba(24, 18, 42, 0.14)", accent: "#6246C9", accentSoft: "rgba(98, 70, 201, 0.10)", fg: "#343D52" },
     dark: { surface: "#191D2A", pageBg: "#10121B", border: "rgba(255, 255, 255, 0.16)", accent: "#A78BFA", accentSoft: "rgba(167, 139, 250, 0.15)", fg: "#CDD4E3" },
   },
   arc: {

@@ -64,7 +64,7 @@ export interface AskMessageListProps {
   onTouchCancel: TouchEventHandler<HTMLDivElement>;
   onWheel: WheelEventHandler<HTMLDivElement>;
   onOpenFromHistory: (id: string) => void;
-  onPickEmptyPrompt: (q: string) => void;
+  onPickEmptyPrompt?: (q: string) => void;
   onLoadAllHistoryTurns: () => void;
   onToggleSelectTurn: (index: number) => void;
   onSourcesClick: (sources: Source[]) => void;
@@ -322,7 +322,7 @@ export function AskMessageList({
             </div>
           )}
 
-          {turns.length === 0 && previewTurns.length === 0 && (
+          {onPickEmptyPrompt && !streaming && turns.length === 0 && previewTurns.length === 0 && (
             <AskEmptyState onPick={onPickEmptyPrompt} />
           )}
 

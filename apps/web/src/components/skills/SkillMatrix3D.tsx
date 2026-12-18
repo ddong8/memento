@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Icon } from "@/components/aurora/Icon";
+import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { LruMap } from "@/lib/lru-map";
+import { disposeThreeScene } from "@/lib/three-dispose";
 
 export interface SkillItem {
   id?: string;
@@ -171,7 +173,7 @@ interface SkillSceneContext {
   };
 }
 
-export default function SkillMatrix3D({
+function SkillMatrix3DInner({
   skills,
   selectedSlug,
   onSelectSkill,
@@ -913,25 +915,16 @@ export default function SkillMatrix3D({
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
-      scene.traverse((obj) => {
-        if ((obj as THREE.Mesh).geometry) {
-          (obj as THREE.Mesh).geometry.dispose();
-        }
-        const mat = (obj as THREE.Mesh | THREE.Sprite).material;
-        if (mat) {
-          if (Array.isArray(mat)) {
-            mat.forEach((m) => m.dispose());
-          } else {
-            mat.dispose();
-          }
-        }
-      });
+      activeSkillMatrixInstances = Math.max(0, activeSkillMatrixInstances - 1);
+      const sharedTextures =
+        activeSkillMatrixInstances > 0
+          ? new Set<THREE.Texture>([...skillTextTextureCache.values(), ...terminalLabelTextureCache.values()])
+          : undefined;
+      disposeThreeScene(scene, renderer, { skipTextures: sharedTextures });
       sharedGeos.oct.dispose();
       sharedGeos.dodec.dispose();
       sharedGeos.icosa.dispose();
       sharedGeos.cage.dispose();
-      renderer.dispose();
-      activeSkillMatrixInstances = Math.max(0, activeSkillMatrixInstances - 1);
       if (activeSkillMatrixInstances === 0) {
         skillTextTextureCache.clearAndEvict();
         terminalLabelTextureCache.clearAndEvict();
@@ -1172,5 +1165,13 @@ export default function SkillMatrix3D({
         </div>
       </div>
     </div>
+  );
+}
+
+export default function SkillMatrix3D(props: SkillMatrix3DProps) {
+  return (
+    <ErrorBoundary variant="card" label="3D Skill Matrix" className={props.className}>
+      <SkillMatrix3DInner {...props} />
+    </ErrorBoundary>
   );
 }

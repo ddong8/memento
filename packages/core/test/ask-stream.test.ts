@@ -116,4 +116,117 @@ describe("AskStream", () => {
     expect(events.map((e) => e.type)).toEqual(["conversation_id", "done"]);
     expect(server.calls[1]!.url).toContain("after=1");
   });
+
+  it("stops reattaching immediately and emits error on non-retryable 400/401/403 status", async () => {
+    for (const status of [400, 401, 403] as const) {
+      const server = fakeServer([() => new Response("", { status })]);
+      const { events } = await run((o) => AskStream.attach("c-auth", 3, o), server.fetch);
+      expect(server.calls).toHaveLength(1);
+      expect(events).toHaveLength(1);
+      expect(events[0]!.type).toBe("error");
+    }
+  });
+
+  it("reconnects immediately with zero backoff when reconnect() is called", async () => {
+    const sleepCalls: number[] = [];
+    let activeStream: AskStream | undefined;
+    const server = fakeServer([
+      (_c, signal) => {
+        const res = sse([frame(1, { type: "run_started", conversation_id: "c-rec" }), frame(2, { type: "delta", text: "hi" })], true);
+        signal?.addEventListener("abort", () => res.body?.cancel().catch(() => {}));
+        setTimeout(() => activeStream?.reconnect(), 10);
+        return res;
+      },
+      () => sse([frame(3, { type: "tool_stream", text: "ok" }), frame(4, { type: "cancelled", message: "stopped" })]),
+    ]);
+    const events: AskStreamEvent[] = [];
+    await new Promise<void>((resolve) => {
+      activeStream = AskStream.attach("c-rec", 0, {
+        baseUrl: "https://mem.example/",
+        token: "tok",
+        fetch: server.fetch,
+        sleep: async (ms) => {
+          sleepCalls.push(ms);
+        },
+        onEvent: (e) => events.push(e),
+        onDone: () => resolve(),
+      });
+    });
+    expect(server.calls).toHaveLength(2);
+    expect(sleepCalls).toEqual([]);
+    expect(events.map((e) => e.type)).toEqual(["run_started", "delta", "tool_stream", "cancelled"]);
+  });
+
+  it("guards open() with a connect timeout watchdog so half-open connections cannot hang forever", async () => {
+    const server = fakeServer([
+      (_c, signal) =>
+        new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+      () =>
+        sse([
+          frame(1, { type: "conversation_id", id: "c-open" }),
+          frame(2, { type: "context_stats", estimated_tokens: 1200, budget_tokens: 64000 }),
+          frame(3, { type: "context_compacted", scope: "history", before_tokens: 50000, after_tokens: 10000 }),
+          frame(4, { type: "done" }),
+        ]),
+    ]);
+    const events: AskStreamEvent[] = [];
+    await new Promise<void>((resolve) => {
+      AskStream.ask(
+        { question: "hi" },
+        {
+          baseUrl: "https://mem.example/",
+          token: "tok",
+          fetch: server.fetch,
+          openTimeoutMs: 30,
+          sleep: async () => {},
+          onEvent: (e) => events.push(e),
+          onDone: () => resolve(),
+        },
+      );
+    });
+    expect(server.calls).toHaveLength(2);
+    expect(events.map((e) => e.type)).toEqual(["conversation_id", "context_stats", "context_compacted", "done"]);
+  });
+
+  it("formats error messages in English when locale is en-US", async () => {
+    const serverBusy = fakeServer([() => new Response("", { status: 409 })]);
+    const busyEvents: AskStreamEvent[] = [];
+    await new Promise<void>((resolve) => {
+      AskStream.ask(
+        { question: "hi" },
+        {
+          baseUrl: "https://mem.example/",
+          token: "tok",
+          locale: "en-US",
+          fetch: serverBusy.fetch,
+          sleep: async () => {},
+          onEvent: (e) => busyEvents.push(e),
+          onDone: () => resolve(),
+        },
+      );
+    });
+    expect(busyEvents).toEqual([
+      {
+        type: "error",
+        message: "A task is already running in this conversation. Wait for it to finish or stop it first.",
+      },
+    ]);
+
+    const server401 = fakeServer([() => new Response("", { status: 401 })]);
+    const authEvents: AskStreamEvent[] = [];
+    await new Promise<void>((resolve) => {
+      AskStream.attach("c-en", 0, {
+        baseUrl: "https://mem.example/",
+        token: "tok",
+        locale: "en-US",
+        fetch: server401.fetch,
+        sleep: async () => {},
+        onEvent: (e) => authEvents.push(e),
+        onDone: () => resolve(),
+      });
+    });
+    expect(authEvents).toEqual([{ type: "error", message: "Session expired, please sign in again" }]);
+  });
 });

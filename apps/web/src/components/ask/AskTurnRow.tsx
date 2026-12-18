@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useSyncExternalStore } from "react";
+import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 
 import { Icon } from "@/components/aurora/Icon";
 import { AssistantBubble, UserBubble, type AssistantBubbleProps } from "@/components/ask/bubbles";
@@ -82,19 +82,44 @@ export const AskTurnRow = memo(function AskTurnRow({
   onShareTurn,
   t,
 }: AskTurnRowProps) {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+
+  // Measure real rendered height and write back to contain-intrinsic-block-size so
+  // content-visibility: auto rows never cause scrollbar jump when scrolling rapidly upward.
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el || isNearEnd || typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.borderBoxSize?.[0]?.blockSize ?? entries[0]?.contentRect?.height ?? 0;
+      if (h > 20) {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          el.style.containIntrinsicBlockSize = `${Math.round(h)}px`;
+        });
+      }
+    });
+    ro.observe(el);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [isNearEnd]);
+
   return (
     <div
-      className={selectMode ? "flex items-start gap-2.5 my-1.5 transition-all group/turn-row" : ""}
+      ref={rowRef}
+      className={selectMode ? "flex items-start gap-2.5 my-1.5 transition-colors group/turn-row" : ""}
       style={!isNearEnd ? { contentVisibility: "auto", containIntrinsicSize: "0 140px" } : undefined}
     >
       {selectMode && (
         <div
           onClick={() => onToggleSelect(index)}
-          className="pt-2 sm:pt-3 shrink-0 cursor-pointer select-none flex items-center justify-center min-h-[32px] min-w-[32px]"
+          className="memento-touch-target pt-2 sm:pt-3 shrink-0 cursor-pointer select-none flex items-center justify-center min-h-[32px] min-w-[32px]"
           aria-label={selected ? "取消选择" : "选择此条消息"}
         >
           <div
-            className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
+            className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
               selected
                 ? "bg-[var(--aurora-accent)] border-[var(--aurora-accent)] text-white shadow-sm"
                 : "border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] text-transparent"

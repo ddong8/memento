@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n, fmt } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
 import { ToolGlyph, PlatformGlyph } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { TokenDisplay } from "@/components/TokenDisplay";
 import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -118,9 +118,15 @@ type Headers = Record<string, string> | undefined;
 function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash: Flash; isOwner: boolean; selfId: string }) {
   const { t } = useI18n();
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [loading, setLoading] = useState(true);
 
   const reload = useCallback(() => {
-    authFetch(`${getApiBase()}/api/admin/users`, { headers }).then((r) => r.json()).then(setUsers).catch((e) => flash("err", e.message));
+    setLoading(true);
+    authFetch(`${getApiBase()}/api/admin/users`, { headers })
+      .then((r) => r.json())
+      .then(setUsers)
+      .catch((e) => flash("err", e.message))
+      .finally(() => setLoading(false));
   }, [headers, flash]);
 
   useEffect(() => { reload(); }, [reload]);
@@ -204,6 +210,7 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
 
   return (
     <Glass padding={6} radius={20}>
+      {loading && users.length === 0 && <AdminRowsSkeleton count={4} />}
       {users.map((u, i) => (
         <div
           key={u.id}
@@ -310,10 +317,15 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
 function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   const { t, locale } = useI18n();
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
-    authFetch(`${getApiBase()}/api/devices`, { headers }).then((r) => r.json()).then(setDevices).catch((e) => flash("err", e.message));
+    authFetch(`${getApiBase()}/api/devices`, { headers })
+      .then((r) => r.json())
+      .then(setDevices)
+      .catch((e) => flash("err", e.message))
+      .finally(() => setLoading(false));
   }, [headers, flash]);
 
   const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
@@ -357,6 +369,7 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
 
   return (
     <Glass padding={6} radius={20}>
+      {loading && devices.length === 0 && <AdminRowsSkeleton count={3} />}
       {devices.map((d, i) => {
         return (
         <div key={d.id} style={{
@@ -396,7 +409,7 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
         </div>
         );
       })}
-      {devices.length === 0 && (
+      {!loading && devices.length === 0 && (
         <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 24 }}>
           {t.devices.noDevices}
         </div>
@@ -412,10 +425,16 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
 function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   const { t } = useI18n();
   const [invites, setInvites] = useState<Invite[]>([]);
+  const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({ max_uses: 1, expires_days: "", role_on_accept: "viewer", note: "" });
 
   const reload = useCallback(() => {
-    authFetch(`${getApiBase()}/api/admin/invites`, { headers }).then((r) => r.json()).then(setInvites).catch((e) => flash("err", e.message));
+    setLoading(true);
+    authFetch(`${getApiBase()}/api/admin/invites`, { headers })
+      .then((r) => r.json())
+      .then(setInvites)
+      .catch((e) => flash("err", e.message))
+      .finally(() => setLoading(false));
   }, [headers, flash]);
   useEffect(() => { reload(); }, [reload]);
 
@@ -500,7 +519,8 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
 
       {/* List */}
       <Glass padding={6} radius={20}>
-        {invites.length === 0 && (
+        {loading && invites.length === 0 && <AdminRowsSkeleton count={3} />}
+        {!loading && invites.length === 0 && (
           <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 24 }}>
             {t.admin.invitesEmpty}
           </div>
@@ -545,10 +565,16 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
 function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   const { t } = useI18n();
   const [perms, setPerms] = useState<Permission[]>([]);
+  const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({ user_id: "", project_id: "", tool_id: "", permission: "read" });
 
   const reload = useCallback(() => {
-    authFetch(`${getApiBase()}/api/admin/permissions`, { headers }).then((r) => r.json()).then(setPerms).catch((e) => flash("err", e.message));
+    setLoading(true);
+    authFetch(`${getApiBase()}/api/admin/permissions`, { headers })
+      .then((r) => r.json())
+      .then(setPerms)
+      .catch((e) => flash("err", e.message))
+      .finally(() => setLoading(false));
   }, [headers, flash]);
   useEffect(() => { reload(); }, [reload]);
 
@@ -630,7 +656,8 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
       </Glass>
 
       <Glass padding={6} radius={20}>
-        {perms.length === 0 && (
+        {loading && perms.length === 0 && <AdminRowsSkeleton count={3} />}
+        {!loading && perms.length === 0 && (
           <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 24 }}>
             {t.admin.permsEmpty}
           </div>
@@ -667,6 +694,7 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
 function AuditTab({ headers }: { headers: Headers }) {
   const { t, locale } = useI18n();
   const [items, setItems] = useState<AuditEntry[]>([]);
+  const [loading, setLoading] = useState(true);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [filterUser, setFilterUser] = useState("");
@@ -689,7 +717,8 @@ function AuditTab({ headers }: { headers: Headers }) {
         setOffset(off);
         setHasMore(rows.length === LIMIT);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, [headers, filterUser, filterAction, auditOnly]);
 
   useEffect(() => { load(false, 0); }, [load]);
@@ -714,7 +743,8 @@ function AuditTab({ headers }: { headers: Headers }) {
       </div>
 
       <Glass padding={6} radius={20}>
-        {items.length === 0 && (
+        {loading && items.length === 0 && <AdminRowsSkeleton count={5} />}
+        {!loading && items.length === 0 && (
           <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 24 }}>
             {t.admin.auditEmpty}
           </div>
@@ -761,11 +791,16 @@ function AuditTab({ headers }: { headers: Headers }) {
 function SyncStatusTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   const { t, locale } = useI18n();
   const [rows, setRows] = useState<SyncStatus[]>([]);
+  const [loading, setLoading] = useState(true);
   const [vacuuming, setVacuuming] = useState(false);
   const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
 
   useEffect(() => {
-    authFetch(`${getApiBase()}/api/admin/sync/status`, { headers }).then((r) => r.json()).then(setRows).catch(() => {});
+    authFetch(`${getApiBase()}/api/admin/sync/status`, { headers })
+      .then((r) => r.json())
+      .then(setRows)
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, [headers]);
 
   const handleVacuum = async () => {
@@ -808,6 +843,7 @@ function SyncStatusTab({ headers, flash }: { headers: Headers; flash: Flash }) {
         </div>
       </Glass>
     <Glass padding={6} radius={20}>
+      {loading && rows.length === 0 && <AdminRowsSkeleton count={4} />}
       {rows.map((s, i) => (
         <div key={s.tool_id} style={{
           display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -838,6 +874,32 @@ function SyncStatusTab({ headers, flash }: { headers: Headers; flash: Flash }) {
 // ──────────────────────────────────────────────────────────────────────────
 // Small helpers
 // ──────────────────────────────────────────────────────────────────────────
+
+function AdminRowsSkeleton({ count = 4 }: { count?: number }) {
+  return (
+    <div style={{ padding: "4px 6px" }}>
+      {Array.from({ length: count }).map((_, i) => (
+        <div
+          key={i}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "12px 10px",
+            borderTop: i === 0 ? "none" : "1px solid var(--aurora-border)",
+          }}
+        >
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+            <Skeleton width={`${36 + (i % 3) * 14}%`} height={14} />
+            <Skeleton width={`${52 + (i % 2) * 18}%`} height={11} />
+          </div>
+          <Skeleton width={68} height={26} radius={8} />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function Field({ label, children, grow }: { label: string; children: React.ReactNode; grow?: boolean }) {
   return (

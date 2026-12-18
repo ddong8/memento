@@ -8,7 +8,9 @@ import { api, AskConversationSummary } from "@/lib/api-client";
 import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash, applyInlineVideoAttributes } from "@/lib/video-compat";
 import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 import { usePlugins } from "@/lib/plugins-context";
+import { fmt, useI18n } from "@/lib/i18n";
 import {
   studioApi,
   studioAssetUrl,
@@ -161,6 +163,8 @@ const fieldStyle = {
 } as const;
 
 function StudioInner() {
+  const { t } = useI18n();
+  const st = t.studio;
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialProjectParam = searchParams.get("project") || "";
@@ -352,117 +356,76 @@ function StudioInner() {
       .catch(() => {});
   });
 
-  // 算力处于连接/启动/运行/关机中时自动轮询最新状态（隐藏标签页暂停 + 在途互斥锁）
+  // 算力处于连接/启动/运行/关机中或处于算力页时，由父级统一轮询（隐藏标签页与切离 /studio 自动暂停）
   const computeStatus = compute?.status;
-  useEffect(() => {
-    if (!computeStatus || computeStatus === "offline" || computeStatus === "error") return;
-    let cancelled = false;
-    let inFlight = false;
-    const poll = async () => {
-      if (cancelled || inFlight) return;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      inFlight = true;
-      try {
-        const res = await studioApi.computeStatus();
-        if (!cancelled) setCompute(res.compute);
-      } catch {} finally {
-        inFlight = false;
-      }
-    };
-    const timer = setInterval(() => void poll(), 3500);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void poll();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [computeStatus]);
+  const computeActive = Boolean(computeStatus && computeStatus !== "offline" && computeStatus !== "error");
+  useVisibilityPoll(
+    async (signal) => {
+      const res = await studioApi.computeStatus();
+      if (!signal.aborted) setCompute(res.compute);
+    },
+    {
+      intervalMs: computeActive ? 3500 : 15000,
+      enabled: computeActive || activeTab === "compute",
+      routePrefix: "/studio",
+    },
+  );
 
-  // Poll render task if active (keyed only by task id + status so status refreshes never recreate the interval)
+  // Poll render task if active
   const renderTaskId = renderTask?.id;
   const renderTaskStatus = renderTask?.status;
-  useEffect(() => {
-    if (!renderTaskId || !renderTaskStatus || !["queued", "running"].includes(renderTaskStatus)) return;
-    let cancelled = false;
-    let inFlight = false;
-    const poll = async () => {
-      if (cancelled || inFlight) return;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      inFlight = true;
-      try {
-        const res = await studioApi.getTask(renderTaskId);
-        if (cancelled) return;
-        setRenderTask(res.task);
-        if (res.task.status === "succeeded" || res.task.status === "done") {
-          setRenderVersionOverride(res.task.id || String(Date.now()));
-          notify(true, "成片母带已渲染完成，可直接预览或发送到对话播放");
-          if (selectedEpisodeId) void loadEpisode(selectedEpisodeId);
-        } else if (res.task.status === "failed") {
-          notify(false, `渲染失败：${res.task.error || "请查看任务日志"}`);
-        }
-      } catch {} finally {
-        inFlight = false;
+  const renderActive = Boolean(renderTaskId && renderTaskStatus && ["queued", "running"].includes(renderTaskStatus));
+  useVisibilityPoll(
+    async (signal) => {
+      if (!renderTaskId) return;
+      const res = await studioApi.getTask(renderTaskId);
+      if (signal.aborted) return;
+      setRenderTask(res.task);
+      if (res.task.status === "succeeded" || res.task.status === "done") {
+        setRenderVersionOverride(res.task.id || String(Date.now()));
+        notify(true, "成片母带已渲染完成，可直接预览或发送到对话播放");
+        if (selectedEpisodeId) void loadEpisode(selectedEpisodeId);
+      } else if (res.task.status === "failed") {
+        notify(false, `渲染失败：${res.task.error || "请查看任务日志"}`);
       }
-    };
-    const timer = setInterval(() => void poll(), 3000);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void poll();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [renderTaskId, renderTaskStatus, selectedEpisodeId, loadEpisode, notify]);
+    },
+    {
+      intervalMs: 3000,
+      enabled: renderActive,
+      routePrefix: "/studio",
+    },
+  );
 
-  // Poll batch job if running (pauses when tab is hidden + in-flight mutex)
+  // Poll batch job if running
   const batchRunning = Boolean(batchState?.running);
-  useEffect(() => {
-    if (!selectedEpisodeId || !batchRunning) return;
-    let cancelled = false;
-    let inFlight = false;
-    const poll = async () => {
-      if (cancelled || inFlight) return;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      inFlight = true;
-      try {
-        const res = await studioApi.batchStatus(selectedEpisodeId);
-        if (cancelled) return;
-        setBatchState(res.batch);
-        if (!res.batch.running) {
-          await loadEpisode(selectedEpisodeId);
-          const modeLabel =
-            res.batch.mode === "upscale"
-              ? "全集 SeedVR2 1080P 超分"
-              : res.batch.mode === "animate"
-              ? "全集 MiniMax-H3 原生音画转动态"
-              : "全集批量生图";
-          notify(
-            res.batch.failed === 0,
-            `${modeLabel}已完成：成功 ${res.batch.succeeded}/${res.batch.total}${
-              res.batch.failed > 0 ? `，失败 ${res.batch.failed}` : ""
-            }`
-          );
-        }
-      } catch {} finally {
-        inFlight = false;
+  useVisibilityPoll(
+    async (signal) => {
+      if (!selectedEpisodeId) return;
+      const res = await studioApi.batchStatus(selectedEpisodeId);
+      if (signal.aborted) return;
+      setBatchState(res.batch);
+      if (!res.batch.running) {
+        await loadEpisode(selectedEpisodeId);
+        const modeLabel =
+          res.batch.mode === "upscale"
+            ? "全集 SeedVR2 1080P 超分"
+            : res.batch.mode === "animate"
+            ? "全集 MiniMax-H3 原生音画转动态"
+            : "全集批量生图";
+        notify(
+          res.batch.failed === 0,
+          `${modeLabel}已完成：成功 ${res.batch.succeeded}/${res.batch.total}${
+            res.batch.failed > 0 ? `，失败 ${res.batch.failed}` : ""
+          }`,
+        );
       }
-    };
-    const timer = setInterval(() => void poll(), 2500);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void poll();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [selectedEpisodeId, batchRunning, loadEpisode, notify]);
+    },
+    {
+      intervalMs: 2500,
+      enabled: Boolean(selectedEpisodeId && batchRunning),
+      routePrefix: "/studio",
+    },
+  );
 
   const handleCreateProject = async () => {
     if (!newProjName.trim()) return;
@@ -772,7 +735,7 @@ function StudioInner() {
     <div className="w-full max-w-6xl mx-auto pb-16 min-w-0 overflow-x-hidden">
       {/* 精简顶部说明，避免与固定 Header 重复「演播台」双重标题 */}
       <p className="text-[12.5px] text-[var(--aurora-fg3)] mb-3 px-0.5 leading-relaxed">
-        AI 剧本拆镜、Gemini 情感配音、Lyria 交响配乐与商业母带出片，成片一键发往对话内联播放
+        {st.subtitle}
       </p>
 
       {/* 状态提示条 */}
@@ -809,15 +772,14 @@ function StudioInner() {
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: "var(--aurora-fg1)" }}>
                 <Icon name="alert" size={16} style={{ color: "#D97706" }} />
-                <span>演播台渲染引擎 (filmkit) 尚未连接</span>
+                <span>{st.engineOfflineTitle}</span>
               </div>
               <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--aurora-fg3)" }}>
-                当前桥接地址：{health.filmkit_url}。请先在本机或集群启动 filmkit serve，或通过环境变量
-                MEMENTO_STUDIO_FILMKIT_URL 指向已运行的演播台服务。
+                {fmt(st.engineOfflineDesc, { url: health.filmkit_url })}
               </p>
             </div>
             <Btn icon="refresh" onClick={bootstrap}>
-              重新检测
+              {st.recheck}
             </Btn>
           </div>
         </Glass>
@@ -859,17 +821,17 @@ function StudioInner() {
                       setPublishedVideoUrl("");
                       void loadProject(pid);
                     }}
-                    options={projects.map((p) => ({ value: p.id, label: `项目：${p.name}` }))}
+                    options={projects.map((p) => ({ value: p.id, label: fmt(st.projectPrefix, { name: p.name }) }))}
                     variant="field"
                     size="sm"
                     searchable={projects.length > 8}
                     maxWidthClass="flex-1 min-w-0 max-w-none"
                     style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                    ariaLabel="选择项目"
-                    menuTitle="选择项目"
+                    ariaLabel={st.selectProject}
+                    menuTitle={st.selectProject}
                   />
                   <Btn icon="plus" variant="ghost" onClick={() => setShowNewProject((v) => !v)}>
-                    新建
+                    {st.newProject}
                   </Btn>
                 </div>
 
@@ -882,14 +844,14 @@ function StudioInner() {
                   }}
                   options={episodes.map((ep) => ({
                     value: ep.id,
-                    label: `剧集：${ep.title} (${ep.shot_count ?? 0} 镜)`,
+                    label: fmt(st.episodePrefix, { title: ep.title, count: ep.shot_count ?? 0 }),
                   }))}
                   variant="field"
                   size="sm"
                   searchable={episodes.length > 8}
                   style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                  ariaLabel="选择剧集"
-                  menuTitle="选择剧集"
+                  ariaLabel={st.selectEpisode}
+                  menuTitle={st.selectEpisode}
                 />
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -898,7 +860,7 @@ function StudioInner() {
                     onClick={handleRender}
                     disabled={!selectedEpisodeId || busyAction === "render"}
                   >
-                    {busyAction === "render" ? "提交中…" : "合成母带"}
+                    {busyAction === "render" ? st.submitting : st.renderMaster}
                   </Btn>
                   <Btn
                     icon="share"
@@ -906,7 +868,7 @@ function StudioInner() {
                     onClick={() => setActiveTab("screening")}
                     disabled={!selectedEpisodeId}
                   >
-                    放映并发送到对话
+                    {st.screenAndSend}
                   </Btn>
                   <Btn
                     icon="rocket"
@@ -914,7 +876,7 @@ function StudioInner() {
                     onClick={() => setActiveTab("publish")}
                     disabled={!selectedEpisodeId}
                   >
-                    多平台分发
+                    {st.multiPlatformPublish}
                   </Btn>
                 </div>
               </div>
@@ -940,19 +902,19 @@ function StudioInner() {
                     variant="field"
                     size="sm"
                     style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                    ariaLabel="项目类型预设"
-                    menuTitle="项目类型预设"
+                    ariaLabel={st.projectPreset}
+                    menuTitle={st.projectPreset}
                   />
                   <input
                     value={newProjName}
                     onChange={(e) => setNewProjName(e.target.value)}
-                    placeholder="新短剧名称，如：豪门暗局"
+                    placeholder={st.newProjectPlaceholder}
                     style={fieldStyle}
                   />
                   <input
                     value={newProjStyle}
                     onChange={(e) => setNewProjStyle(e.target.value)}
-                    placeholder="全局统一画风英文提示词"
+                    placeholder={st.newStylePlaceholder}
                     style={fieldStyle}
                   />
                   <Btn
@@ -960,7 +922,7 @@ function StudioInner() {
                     onClick={handleCreateProject}
                     disabled={!newProjName.trim() || busyAction === "create_project"}
                   >
-                    确认创建
+                    {st.confirmCreate}
                   </Btn>
                 </div>
               )}
@@ -984,27 +946,27 @@ function StudioInner() {
                     }}
                   />
                   <span className="min-w-0 break-words">
-                    云端 GPU：
+                    {st.cloudGpuLabel}
                     {computeOnline
-                      ? `${compute?.gpu || "已就绪"} (${compute?.vram_free_gb?.toFixed(1) ?? "?"}G 可用)`
+                      ? fmt(st.vramFree, { gpu: compute?.gpu || st.gpuReady, vram: compute?.vram_free_gb?.toFixed(1) ?? "?" })
                       : computeBusy
                       ? compute?.stage || compute?.status
                       : (colabAccount?.active_assignments ?? 0) > 0
-                      ? `云端有 ${colabAccount?.active_assignments} 台计费实例`
-                      : "离线（0 消耗）"}
+                      ? fmt(st.activeCloudInstances, { count: colabAccount?.active_assignments ?? 0 })
+                      : st.offlineZeroCost}
                   </span>
                   {colabAccount?.balance_cu != null && (
                     <Chip tone="accent" className="tabular-nums">
-                      余额 {colabAccount.balance_cu.toFixed(1)} CU
+                      {fmt(st.balanceCu, { cu: colabAccount.balance_cu.toFixed(1) })}
                     </Chip>
                   )}
                   {colabAccount && (colabAccount.usage_rate_per_hr ?? 0) > 0 && (
                     <Chip tone="warn" className="tabular-nums">
-                      {(colabAccount.usage_rate_per_hr ?? 0).toFixed(1)} CU/时
+                      {fmt(st.cuPerHr, { rate: (colabAccount.usage_rate_per_hr ?? 0).toFixed(1) })}
                     </Chip>
                   )}
                   {computeOnline && compute?.auto_shutdown_in_sec != null && (
-                    <Chip>{Math.ceil(compute.auto_shutdown_in_sec / 60)} 分钟后自动释放</Chip>
+                    <Chip>{fmt(st.autoShutdownMins, { mins: Math.ceil(compute.auto_shutdown_in_sec / 60) })}</Chip>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1014,7 +976,7 @@ function StudioInner() {
                     variant="ghost"
                     onClick={() => setActiveTab("compute")}
                   >
-                    算力管理
+                    {st.computeManage}
                   </Btn>
                   {!computeOnline ? (
                     <Btn
@@ -1024,7 +986,7 @@ function StudioInner() {
                       onClick={() => handleComputeAction("start")}
                       disabled={!!busyAction || !!computeBusy}
                     >
-                      按需启动 GPU
+                      {st.startGpu}
                     </Btn>
                   ) : (
                     <>
@@ -1035,7 +997,7 @@ function StudioInner() {
                         onClick={() => handleComputeAction("extend")}
                         disabled={!!busyAction}
                       >
-                        续期 15m
+                        {st.extend15m}
                       </Btn>
                       <Btn
                         size="sm"
@@ -1044,7 +1006,7 @@ function StudioInner() {
                         onClick={() => handleComputeAction("stop")}
                         disabled={!!busyAction}
                       >
-                        立即释放
+                        {st.releaseNow}
                       </Btn>
                     </>
                   )}
@@ -1057,16 +1019,16 @@ function StudioInner() {
           <div className="flex flex-wrap items-center gap-2 mb-3.5 max-w-full">
             {(
               [
-                { id: "storyboard", label: `分镜剧场 (${detail?.shots.length ?? 0})`, icon: "layers" },
-                { id: "cast_audio", label: "角色与配乐", icon: "music" },
-                { id: "screening", label: "成片放映", icon: "film" },
-                { id: "publish", label: "多平台分发", icon: "rocket" },
+                { id: "storyboard", label: fmt(st.tabStoryboard, { count: detail?.shots.length ?? 0 }), icon: "layers" },
+                { id: "cast_audio", label: st.tabCastAudio, icon: "music" },
+                { id: "screening", label: st.tabScreening, icon: "film" },
+                { id: "publish", label: st.tabPublish, icon: "rocket" },
                 {
                   id: "compute",
                   label:
                     colabAccount?.balance_cu != null
-                      ? `云算力 (${Math.round(colabAccount.balance_cu)} CU)`
-                      : "云算力管理",
+                      ? fmt(st.tabComputeBalance, { cu: Math.round(colabAccount.balance_cu) })
+                      : st.tabComputeManage,
                   icon: "server",
                 },
               ] as const
@@ -1099,26 +1061,26 @@ function StudioInner() {
               <Glass padding="14px 16px" radius={16}>
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-xs font-semibold" style={{ color: "var(--aurora-fg2)" }}>
-                    故事大纲 AI 拆镜
+                    {st.storyBreakdownTitle}
                   </span>
                   <div className="flex items-center gap-2">
                     <CustomSelect
                       value={String(breakdownCount)}
                       onChange={(v) => setBreakdownCount(Number(v))}
-                      options={[6, 8, 10, 12].map((n) => ({ value: String(n), label: `${n} 镜` }))}
+                      options={[6, 8, 10, 12].map((n) => ({ value: String(n), label: fmt(st.shotsCountOption, { n }) }))}
                       variant="field"
                       size="xs"
                       maxWidthClass="w-[96px]"
                       style={{ padding: "5px 8px", borderRadius: 10, fontSize: 13 }}
-                      ariaLabel="拆镜数量"
-                      menuTitle="拆镜数量"
+                      ariaLabel={st.breakdownCountAria}
+                      menuTitle={st.breakdownCountAria}
                     />
                     <Btn
                       icon="sparkles"
                       onClick={handleBreakdown}
                       disabled={!storyDraft.trim() || busyAction === "breakdown"}
                     >
-                      {busyAction === "breakdown" ? "拆镜中…" : "AI 拆镜"}
+                      {busyAction === "breakdown" ? st.breakingDown : st.aiBreakdown}
                     </Btn>
                   </div>
                 </div>
@@ -1126,7 +1088,7 @@ function StudioInner() {
                   value={storyDraft}
                   onChange={(e) => setStoryDraft(e.target.value)}
                   rows={3}
-                  placeholder="粘贴短剧冲突剧本或小说片段，点击 AI 拆镜自动按正反打/景别/口型标记拆出全集分镜…"
+                  placeholder={st.storyPlaceholder}
                   style={{ ...fieldStyle, resize: "vertical", lineHeight: 1.55 }}
                 />
 
@@ -1142,7 +1104,7 @@ function StudioInner() {
                       onClick={handleBatchGenerate}
                       disabled={!!busyAction || !!batchState?.running || detail.shots.length === 0}
                     >
-                      全集批量生图
+                      {st.batchGenerate}
                     </Btn>
                     <Btn
                       icon="film"
@@ -1150,7 +1112,7 @@ function StudioInner() {
                       onClick={handleBatchAnimate}
                       disabled={!!busyAction || !!batchState?.running || detail.shots.length === 0}
                     >
-                      全集批量转动态 (I2V)
+                      {st.batchAnimate}
                     </Btn>
                     <Btn
                       icon="clock"
@@ -1158,7 +1120,7 @@ function StudioInner() {
                       onClick={handleSyncAudio}
                       disabled={!!busyAction || detail.shots.length === 0}
                     >
-                      {busyAction === "sync_audio" ? "对齐中…" : "以声定画对齐时长"}
+                      {busyAction === "sync_audio" ? st.syncingAudio : st.syncAudio}
                     </Btn>
                     <Btn
                       icon="check"
@@ -1166,7 +1128,7 @@ function StudioInner() {
                       onClick={handleConfirmStory}
                       disabled={!!busyAction || detail.shots.length === 0}
                     >
-                      {detail.episode.story_confirmed ? "剧情已确认" : "确认剧情"}
+                      {detail.episode.story_confirmed ? st.storyConfirmed : st.confirmStory}
                     </Btn>
                     <Btn
                       icon="zap"
@@ -1179,7 +1141,7 @@ function StudioInner() {
                         detail.shots.length === 0
                       }
                     >
-                      全集 1080P 超分
+                      {st.batchUpscale}
                     </Btn>
                   </div>
 
@@ -1192,7 +1154,7 @@ function StudioInner() {
                       checked={chainFrames}
                       onChange={(e) => setChainFrames(e.target.checked)}
                     />
-                    批量动态时按标记自动首尾帧衔接
+                    {st.chainFramesLabel}
                   </label>
                 </div>
 
@@ -1207,16 +1169,24 @@ function StudioInner() {
                   >
                     <span>
                       {batchState.running
-                        ? `后台执行中（${
-                            batchState.mode === "upscale"
-                              ? "阶段二：SeedVR2 1080P 超分"
-                              : batchState.mode === "animate"
-                              ? "阶段一：MiniMax-H3 原生音画"
-                              : "批量生图"
-                          }）：已完成 ${batchState.done}/${batchState.total} 镜`
-                        : `最近批量任务：成功 ${batchState.succeeded}/${batchState.total}${
-                            batchState.failed > 0 ? `，失败 ${batchState.failed}` : ""
-                          }`}
+                        ? fmt(st.batchRunning, {
+                            mode:
+                              batchState.mode === "upscale"
+                                ? st.batchModeUpscale
+                                : batchState.mode === "animate"
+                                ? st.batchModeAnimate
+                                : st.batchModeImages,
+                            done: batchState.done,
+                            total: batchState.total,
+                          })
+                        : fmt(st.batchRecent, {
+                            succeeded: batchState.succeeded,
+                            total: batchState.total,
+                            failed:
+                              batchState.failed > 0
+                                ? fmt(st.batchFailedSuffix, { count: batchState.failed })
+                                : "",
+                          })}
                     </span>
                     {batchState.errors?.length > 0 && (
                       <span style={{ color: "#DC2626" }}>{batchState.errors[0]}</span>
@@ -1259,20 +1229,20 @@ function StudioInner() {
                               ) : (
                                 <img
                                   src={studioAssetUrl(activeCand.path)}
-                                  alt={`第 ${shot.sort_order} 镜`}
+                                  alt={fmt(st.shotAlt, { n: shot.sort_order })}
                                   className="h-full w-full object-cover"
                                 />
                               )
                             ) : (
                               <span className="text-xs" style={{ color: "var(--aurora-fg4)" }}>
-                                暂无画面
+                                {st.noFrameYet}
                               </span>
                             )}
                             <span
                               className="absolute left-2 top-2 rounded-md px-2 py-0.5 text-[11px] font-semibold"
                               style={{ background: "rgba(15,23,42,0.78)", color: "#FFFFFF" }}
                             >
-                              #{shot.sort_order} {isClip ? "动态" : "静态"}
+                              #{shot.sort_order} {isClip ? st.clipTag : st.stillTag}
                             </span>
                           </div>
 
@@ -1289,7 +1259,7 @@ function StudioInner() {
                                 cursor: "pointer",
                               }}
                             >
-                              {busyAction === `generate:${shot.id}` ? "生图中" : "抽卡生图"}
+                              {busyAction === `generate:${shot.id}` ? st.generating : st.rollImage}
                             </button>
                             <button
                               type="button"
@@ -1303,7 +1273,7 @@ function StudioInner() {
                                 cursor: "pointer",
                               }}
                             >
-                              {busyAction === `animate:${shot.id}` ? "I2V中" : "转动态"}
+                              {busyAction === `animate:${shot.id}` ? st.animating : st.toVideo}
                             </button>
                             <button
                               type="button"
@@ -1317,7 +1287,7 @@ function StudioInner() {
                                 cursor: "pointer",
                               }}
                             >
-                              {busyAction === `tts:${shot.id}` ? "合成中" : "试听"}
+                              {busyAction === `tts:${shot.id}` ? st.synthesizing : st.previewVoice}
                             </button>
                           </div>
 
@@ -1335,7 +1305,7 @@ function StudioInner() {
                                 opacity: !shot.dialogue ? 0.5 : 1,
                               }}
                             >
-                              {busyAction === `lipsync:${shot.id}` ? "口型中…" : "对口型"}
+                              {busyAction === `lipsync:${shot.id}` ? st.lipsyncing : st.lipsync}
                             </button>
                             <button
                               type="button"
@@ -1350,7 +1320,7 @@ function StudioInner() {
                                 opacity: shot.sort_order <= 1 ? 0.5 : 1,
                               }}
                             >
-                              {busyAction === `linkprev:${shot.id}` ? "抽帧中" : "取上镜尾帧"}
+                              {busyAction === `linkprev:${shot.id}` ? st.extractingFrame : st.usePrevFrame}
                             </button>
                           </div>
 
@@ -1384,7 +1354,7 @@ function StudioInner() {
                                     preferWeChat: true,
                                   })
                                 }
-                                aria-label="发给微信 / 分享配音文件"
+                                aria-label={st.shareVoiceAria}
                                 className="inline-flex items-center gap-1 px-2 h-8 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] border border-[#07C160]/25 text-[11px] font-medium shrink-0 cursor-pointer transition-colors"
                               >
                                 <SiWechat size={13} />
@@ -1398,7 +1368,7 @@ function StudioInner() {
                         <div className="space-y-2.5 min-w-0">
                           <div>
                             <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
-                              角色台词（格式：角色名: 台词）
+                              {st.dialogueLabel}
                             </label>
                             <input
                               defaultValue={shot.dialogue}
@@ -1414,11 +1384,11 @@ function StudioInner() {
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                             <div>
                               <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
-                                导演表演指导（Gemini TTS 演技情绪）
+                                {st.actingLabel}
                               </label>
                               <input
                                 defaultValue={shot.acting || ""}
-                                placeholder="例如：in a trembling hushed whisper..."
+                                placeholder={st.actingPlaceholder}
                                 onBlur={(e) => {
                                   if (e.target.value !== (shot.acting || "")) {
                                     void handleShotPatch(shot.id, { acting: e.target.value });
@@ -1429,11 +1399,11 @@ function StudioInner() {
                             </div>
                             <div>
                               <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
-                                顶部规则 / 高能警示徽章（可选）
+                                {st.overlayLabel}
                               </label>
                               <input
                                 defaultValue={shot.overlay_text || ""}
-                                placeholder="例如：【铁律第一条】午夜十二点后，绝不开门"
+                                placeholder={st.overlayPlaceholder}
                                 onBlur={(e) => {
                                   if (e.target.value !== (shot.overlay_text || "")) {
                                     void handleShotPatch(shot.id, { overlay_text: e.target.value });
@@ -1453,8 +1423,8 @@ function StudioInner() {
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                              ariaLabel="景别（正反打）"
-                              menuTitle="景别（正反打）"
+                              ariaLabel={st.shotScaleAria}
+                              menuTitle={st.shotScaleAria}
                             />
 
                             <CustomSelect
@@ -1464,8 +1434,8 @@ function StudioInner() {
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                              ariaLabel="机位角度"
-                              menuTitle="机位角度"
+                              ariaLabel={st.cameraAngleAria}
+                              menuTitle={st.cameraAngleAria}
                             />
 
                             <label
@@ -1477,7 +1447,7 @@ function StudioInner() {
                                 checked={Boolean(shot.lip_sync)}
                                 onChange={(e) => void handleShotPatch(shot.id, { lip_sync: e.target.checked })}
                               />
-                              近景对口型
+                              {st.closeupLipsync}
                             </label>
 
                             <label
@@ -1490,7 +1460,7 @@ function StudioInner() {
                                 disabled={shot.sort_order <= 1}
                                 onChange={(e) => void handleShotPatch(shot.id, { link_prev: e.target.checked })}
                               />
-                              衔接上镜尾帧
+                              {st.linkPrevFrame}
                             </label>
                           </div>
 
@@ -1502,8 +1472,8 @@ function StudioInner() {
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                              ariaLabel="运镜"
-                              menuTitle="运镜"
+                              ariaLabel={st.motionAria}
+                              menuTitle={st.motionAria}
                             />
 
                             <CustomSelect
@@ -1513,8 +1483,8 @@ function StudioInner() {
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                              ariaLabel="空间声学"
-                              menuTitle="空间声学"
+                              ariaLabel={st.voiceSpaceAria}
+                              menuTitle={st.voiceSpaceAria}
                             />
 
                             <CustomSelect
@@ -1524,8 +1494,8 @@ function StudioInner() {
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                              ariaLabel="微特效"
-                              menuTitle="微特效"
+                              ariaLabel={st.fxAria}
+                              menuTitle={st.fxAria}
                             />
 
                             <CustomSelect
@@ -1536,8 +1506,8 @@ function StudioInner() {
                               size="sm"
                               searchable
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                              ariaLabel="点状音效"
-                              menuTitle="点状音效"
+                              ariaLabel={st.sfxAria}
+                              menuTitle={st.sfxAria}
                             />
 
                             <CustomSelect
@@ -1547,8 +1517,8 @@ function StudioInner() {
                               variant="field"
                               size="sm"
                               style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                              ariaLabel="转场"
-                              menuTitle="转场"
+                              ariaLabel={st.transitionAria}
+                              menuTitle={st.transitionAria}
                             />
                           </div>
                         </div>
@@ -1566,7 +1536,7 @@ function StudioInner() {
               {/* 角色音色库 */}
               <Glass padding="16px" radius={16}>
                 <h3 className="text-sm font-semibold mb-3" style={{ color: "var(--aurora-fg1)" }}>
-                  角色定妆与棚录音色（{detail.characters.length} 位）
+                  {fmt(st.charactersTitle, { count: detail.characters.length })}
                 </h3>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                   {detail.characters.map((ch: StudioCharacter) => (
@@ -1598,7 +1568,7 @@ function StudioInner() {
                             {ch.name}
                           </div>
                           <div className="text-xs truncate" style={{ color: "var(--aurora-fg3)" }}>
-                            {ch.role || "角色"}
+                            {ch.role || st.roleFallback}
                           </div>
                         </div>
                       </div>
@@ -1614,8 +1584,8 @@ function StudioInner() {
                         size="sm"
                         searchable={voices.length > 8}
                         style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                        ariaLabel={`选择 ${ch.name} 音色`}
-                        menuTitle={`选择 ${ch.name} 音色`}
+                        ariaLabel={fmt(st.selectVoiceAria, { name: ch.name })}
+                        menuTitle={fmt(st.selectVoiceAria, { name: ch.name })}
                       />
                     </div>
                   ))}
@@ -1625,13 +1595,13 @@ function StudioInner() {
               {/* Lyria 3 Pro 电影配乐 + 片头片尾卡 */}
               <Glass padding="16px" radius={16} className="space-y-3">
                 <h3 className="text-sm font-semibold" style={{ color: "var(--aurora-fg1)" }}>
-                  Lyria 3 Pro 电影交响原声配乐与包装
+                  {st.bgmTitle}
                 </h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
                   <input
                     value={bgmPrompt}
                     onChange={(e) => setBgmPrompt(e.target.value)}
-                    placeholder="描述电影配乐风格（纯器乐无歌词）…"
+                    placeholder={st.bgmPromptPlaceholder}
                     style={fieldStyle}
                   />
                   <Btn
@@ -1639,14 +1609,14 @@ function StudioInner() {
                     onClick={handleGenerateBgm}
                     disabled={busyAction === "bgm_gen" || !bgmPrompt.trim()}
                   >
-                    {busyAction === "bgm_gen" ? "谱曲中…" : "一键生成电影配乐"}
+                    {busyAction === "bgm_gen" ? st.composingBgm : st.generateBgm}
                   </Btn>
                 </div>
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div>
                     <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
-                      当前绑定配乐
+                      {st.boundBgm}
                     </label>
                     <CustomSelect
                       value={detail.episode.bgm_path || ""}
@@ -1655,21 +1625,21 @@ function StudioInner() {
                         await loadEpisode(detail.episode.id);
                       }}
                       options={[
-                        { value: "", label: "无背景配乐" },
+                        { value: "", label: st.noBgm },
                         ...bgmList.map((b) => ({ value: b.path, label: b.name })),
                       ]}
                       variant="field"
                       size="sm"
                       searchable={bgmList.length > 8}
                       style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                      ariaLabel="当前绑定配乐"
-                      menuTitle="当前绑定配乐"
+                      ariaLabel={st.boundBgm}
+                      menuTitle={st.boundBgm}
                     />
                   </div>
 
                   <div>
                     <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
-                      片头标题卡（| 分隔主副标题）
+                      {st.titleBannerLabel}
                     </label>
                     <input
                       defaultValue={detail.episode.title_banner || ""}
@@ -1683,7 +1653,7 @@ function StudioInner() {
 
                   <div>
                     <label className="block text-[11px] mb-1" style={{ color: "var(--aurora-fg3)" }}>
-                      片尾悬念追更卡（| 分隔三行）
+                      {st.endCardLabel}
                     </label>
                     <input
                       defaultValue={detail.episode.end_card || ""}
@@ -1710,9 +1680,9 @@ function StudioInner() {
                   {renderTask && (
                     <Chip>
                       {renderTask.status === "running"
-                        ? "渲染中…"
+                        ? st.statusRendering
                         : renderTask.status === "succeeded" || renderTask.status === "done"
-                        ? "已就绪"
+                        ? st.statusReady
                         : renderTask.status}
                     </Chip>
                   )}
@@ -1728,14 +1698,14 @@ function StudioInner() {
                     className="rounded-xl p-10 text-center text-xs"
                     style={{ background: "var(--aurora-chip)", color: "var(--aurora-fg4)" }}
                   >
-                    正在准备在线观看版…
+                    {st.preparingStream}
                   </div>
                 ) : (
                   <div
                     className="rounded-xl p-10 text-center text-xs"
                     style={{ background: "var(--aurora-chip)", color: "var(--aurora-fg4)" }}
                   >
-                    尚未渲染成片，请先点击顶部「合成母带」
+                    {st.notRenderedYet}
                   </div>
                 )}
               </Glass>
@@ -1743,16 +1713,16 @@ function StudioInner() {
               <Glass padding="18px" radius={16} className="space-y-4 min-w-0">
                 <div>
                   <h3 className="text-sm font-semibold" style={{ color: "var(--aurora-fg1)" }}>
-                    一键归档并发送到 AI 执事对话中直接播放
+                    {st.archiveTitle}
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--aurora-fg3)" }}>
-                    点击发送后，系统会将最新成片持久化归档至 Memento 媒体库（支持 HTTP 206 Range 拖动、全屏播放与离线缓存），并在所选对话中插入原生视频播放器气泡，桌面端、Web 端与手机端均可随时秒开。
+                    {st.archiveDesc}
                   </p>
                 </div>
 
                 <div>
                   <label className="block text-xs mb-1.5" style={{ color: "var(--aurora-fg2)" }}>
-                    目标对话
+                    {st.targetConversation}
                   </label>
                   <CustomSelect
                     value={targetConvId}
@@ -1761,26 +1731,26 @@ function StudioInner() {
                       setTargetConvId(v);
                     }}
                     options={[
-                      { value: "", label: `新建专属对话（自动命名为：演播台成片 · ${detail.project.name}）` },
-                      ...conversations.map((c) => ({ value: c.id, label: c.title || "未命名对话" })),
+                      { value: "", label: fmt(st.newDedicatedConv, { name: detail.project.name }) },
+                      ...conversations.map((c) => ({ value: c.id, label: c.title || st.untitledConv })),
                     ]}
                     variant="field"
                     size="sm"
                     searchable={conversations.length > 8}
                     style={{ padding: "8px 10px", borderRadius: 10, fontSize: 13 }}
-                    ariaLabel="目标对话"
-                    menuTitle="目标对话"
+                    ariaLabel={st.targetConversation}
+                    menuTitle={st.targetConversation}
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs mb-1.5" style={{ color: "var(--aurora-fg2)" }}>
-                    附带说明（可选）
+                    {st.optionalNote}
                   </label>
                   <input
                     value={publishNote}
                     onChange={(e) => setPublishNote(e.target.value)}
-                    placeholder="例如：第1集 v4 商业母带，重点听门外红伞女人混响与结尾插销"
+                    placeholder={st.publishNotePlaceholder}
                     style={fieldStyle}
                   />
                 </div>
@@ -1791,7 +1761,7 @@ function StudioInner() {
                     onClick={handlePublishToChat}
                     disabled={busyAction === "publish"}
                   >
-                    {busyAction === "publish" ? "正在归档并发送…" : "发送到对话直接播放"}
+                    {busyAction === "publish" ? st.archivingAndSending : st.sendToChatPlay}
                   </Btn>
 
                   <Btn
@@ -1799,7 +1769,7 @@ function StudioInner() {
                     variant="ghost"
                     onClick={() => setActiveTab("publish")}
                   >
-                    前往多平台自动分发
+                    {st.goMultiPlatform}
                   </Btn>
 
                   {publishedConvId && (
@@ -1815,7 +1785,7 @@ function StudioInner() {
                         }
                       }}
                     >
-                      立即前往对话观看
+                      {st.openChatNow}
                     </Btn>
                   )}
                 </div>
@@ -1849,6 +1819,8 @@ function StudioInner() {
 }
 
 function StudioPluginGate() {
+  const { t } = useI18n();
+  const st = t.studio;
   const { loaded, isPluginReady } = usePlugins();
   if (!loaded) {
     return (
@@ -1874,14 +1846,14 @@ function StudioPluginGate() {
             <Icon name="film" size={24} />
           </div>
           <h2 className="text-lg font-semibold text-[var(--aurora-fg1)]">
-            AI 演播台插件尚未安装或配置
+            {st.pluginNotReadyTitle}
           </h2>
           <p className="text-sm leading-relaxed text-[var(--aurora-fg3)]">
-            演播台属于插件市场可选扩展能力。请先前往插件市场安装「AI 演播台」并配置你的 filmkit 引擎地址（或启用当前服务端托管引擎），保存后即可立即使用。
+            {st.pluginNotReadyDesc}
           </p>
           <div className="pt-2 flex items-center justify-center gap-3">
             <Link href="/plugins?highlight=studio" style={{ textDecoration: "none" }}>
-              <Btn icon="box">前往插件市场安装配置</Btn>
+              <Btn icon="box">{st.goPluginMarket}</Btn>
             </Link>
           </div>
         </Glass>

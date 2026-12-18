@@ -17,6 +17,7 @@
     "node": ">=20"
   },
   "overrides": {
+    "katex": "0.19.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native-gesture-handler": "~2.32.0",

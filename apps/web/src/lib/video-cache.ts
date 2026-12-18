@@ -18,6 +18,8 @@
  *    with zero network download.
  */
 
+import { getApiBase, isOwnUrl } from "@/lib/server-endpoint";
+
 const CACHE_NAME = "memento-video-cache-v1";
 const LRU_STORAGE_KEY = "memento_video_cache_lru_v1";
 const MAX_CACHED_VIDEOS = 12;
@@ -41,6 +43,7 @@ interface BlobPoolEntry {
 
 const blobUrlMap = new Map<string, BlobPoolEntry>();
 const inflightMap = new Map<string, Promise<string | null>>();
+let cacheEpoch = 0;
 
 function revokeBlobEntry(entry: BlobPoolEntry | undefined): void {
   if (!entry) return;
@@ -105,7 +108,16 @@ export function videoCacheKey(rawUrl: string | null | undefined): string | null 
   }
 
   try {
-    const base = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://memento.local";
+    let base: string;
+    if (trimmed.startsWith("/api/")) {
+      const apiBase = getApiBase();
+      base = apiBase && /^https?:\/\//i.test(apiBase) ? apiBase : "https://memento.local";
+    } else {
+      base =
+        typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+          ? window.location.origin
+          : "https://memento.local";
+    }
     const parsed = new URL(trimmed, base);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
 
@@ -117,8 +129,8 @@ export function videoCacheKey(rawUrl: string | null | undefined): string | null 
     }
 
     const qs = keptParams.toString();
-    // Always store under a normalized https synthetic origin so Cache API Request keys are always valid
-    return `https://memento-video-cache.local${parsed.pathname}${qs ? `?${qs}` : ""}`;
+    // Preserve full parsed.origin so identical paths across different servers/domains never collide.
+    return `${parsed.origin}${parsed.pathname}${qs ? `?${qs}` : ""}`;
   } catch {
     return null;
   }
@@ -249,12 +261,16 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
   const conn = typeof navigator !== "undefined" ? (navigator as Navigator & { connection?: { saveData?: boolean } }).connection : undefined;
   if (conn?.saveData) return Promise.resolve(null);
 
-  const task = (async (): Promise<string | null> => {
+  const epoch = cacheEpoch;
+  let task: Promise<string | null> | null = null;
+  task = (async (): Promise<string | null> => {
     try {
       const cache = await caches.open(CACHE_NAME);
       const already = await cache.match(key);
+      if (epoch !== cacheEpoch) return null;
       if (already) {
         const blob = await already.blob();
+        if (epoch !== cacheEpoch) return null;
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
           rememberBlobUrl(key, url, blob.size);
@@ -265,21 +281,26 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
       }
 
       const fetchUrl = rawUrl.split("#")[0];
+      const own = isOwnUrl(fetchUrl);
       const headers: Record<string, string> = {};
-      try {
-        const tok = localStorage.getItem("dr_token");
-        if (tok && !fetchUrl.includes("token=")) {
-          headers.Authorization = `Bearer ${tok}`;
+      if (own) {
+        try {
+          const tok = localStorage.getItem("dr_token");
+          if (tok && !fetchUrl.includes("token=")) {
+            headers.Authorization = `Bearer ${tok}`;
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
       }
 
       const res = await fetch(fetchUrl, {
         method: "GET",
-        credentials: "same-origin",
+        credentials: own ? "same-origin" : "omit",
         headers,
       });
+
+      if (epoch !== cacheEpoch) return null;
 
       // Only cache complete 200 OK video responses (never 206 partial or error pages)
       if (!res.ok || res.status !== 200) return null;
@@ -293,6 +314,7 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
       if (declaredLen > MAX_SINGLE_VIDEO_BYTES) return null;
 
       const blob = await res.blob();
+      if (epoch !== cacheEpoch) return null;
       if (!blob || blob.size === 0 || blob.size > MAX_SINGLE_VIDEO_BYTES) return null;
 
       const storedResponse = new Response(blob, {
@@ -303,6 +325,10 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
         },
       });
       await cache.put(key, storedResponse);
+      if (epoch !== cacheEpoch) {
+        await cache.delete(key).catch(() => {});
+        return null;
+      }
 
       const url = URL.createObjectURL(blob);
       rememberBlobUrl(key, url, blob.size);
@@ -312,7 +338,9 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
     } catch {
       return null;
     } finally {
-      inflightMap.delete(key);
+      if (task && inflightMap.get(key) === task) {
+        inflightMap.delete(key);
+      }
     }
   })();
 
@@ -342,8 +370,43 @@ export async function evictCachedVideo(rawUrl: string | null | undefined): Promi
   }
 }
 
+/**
+ * Clear all cached videos (memory Blob URL pool + persistent Cache Storage + LRU metadata).
+ * Called on logout, account switch, or server switch to prevent cross-account media leakage.
+ */
+export async function clearVideoCache(): Promise<void> {
+  cacheEpoch += 1;
+  for (const entry of blobUrlMap.values()) {
+    revokeBlobEntry(entry);
+  }
+  blobUrlMap.clear();
+  inflightMap.clear();
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(LRU_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+  if (!hasCacheApi()) return;
+  try {
+    if (typeof caches.delete === "function") {
+      await caches.delete(CACHE_NAME);
+    } else {
+      const cache = await caches.open(CACHE_NAME);
+      if (typeof cache.keys === "function") {
+        const keys = await cache.keys();
+        await Promise.all(keys.map((k) => cache.delete(k)));
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
 /** Reset in-memory pools (for unit tests). */
 export function _resetVideoCacheForTests(): void {
+  cacheEpoch += 1;
   for (const entry of blobUrlMap.values()) {
     revokeBlobEntry(entry);
   }

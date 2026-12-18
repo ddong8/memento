@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api, DailyDate } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
-import { Btn, Glass, TopBar, SectionLabel } from "@/components/aurora/primitives";
+import { Btn, Glass, Skeleton, TopBar, SectionLabel } from "@/components/aurora/primitives";
 import { ToolGlyph } from "@/components/aurora/Icon";
 
 /** Return YYYY-MM key for a Date (local). */
@@ -172,17 +172,25 @@ export default function DailyPage() {
               ))}
             </div>
             {/* Cells */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
-              {cells.map((c, i) => (
-                <DayCell
-                  key={i}
-                  cell={c}
-                  intensity={maxCount ? c.count / maxCount : 0}
-                  isLast={i >= cells.length - 7}
-                  isEndOfRow={(i + 1) % 7 === 0}
-                />
-              ))}
-            </div>
+            {loading && allDates.length === 0 ? (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 6, padding: 10 }}>
+                {Array.from({ length: 35 }).map((_, i) => (
+                  <Skeleton key={i} width="100%" height={68} radius={10} />
+                ))}
+              </div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
+                {cells.map((c, i) => (
+                  <DayCell
+                    key={i}
+                    cell={c}
+                    intensity={maxCount ? c.count / maxCount : 0}
+                    isLast={i >= cells.length - 7}
+                    isEndOfRow={(i + 1) % 7 === 0}
+                  />
+                ))}
+              </div>
+            )}
           </Glass>
         </div>
 
@@ -190,38 +198,51 @@ export default function DailyPage() {
         <div>
           <SectionLabel>{isZh ? "本月概览" : "This month"}</SectionLabel>
           <Glass padding={18} radius={16}>
-            <div
-              style={{
-                fontSize: 32,
-                fontWeight: 600,
-                color: "var(--aurora-fg1)",
-                letterSpacing: "-0.03em",
-                lineHeight: 1.05,
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {loading ? "…" : monthTotal.toLocaleString()}
-            </div>
-            <div style={{ fontSize: 12, color: "var(--aurora-fg3)", marginTop: 4 }}>
-              {t.daily.title} · {isZh ? `${activeDays} 天活跃` : `${activeDays} active days`}
-            </div>
-            <div style={{ height: 1, background: "var(--aurora-border)", margin: "14px 0" }} />
+            {loading && allDates.length === 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <Skeleton width={96} height={32} radius={8} />
+                <Skeleton width="68%" height={13} />
+                <div style={{ height: 1, background: "var(--aurora-border)", margin: "4px 0" }} />
+                <Skeleton width="100%" height={16} />
+                <Skeleton width="100%" height={16} />
+                <Skeleton width="100%" height={16} />
+              </div>
+            ) : (
+              <>
+                <div
+                  style={{
+                    fontSize: 32,
+                    fontWeight: 600,
+                    color: "var(--aurora-fg1)",
+                    letterSpacing: "-0.03em",
+                    lineHeight: 1.05,
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {monthTotal.toLocaleString()}
+                </div>
+                <div style={{ fontSize: 12, color: "var(--aurora-fg3)", marginTop: 4 }}>
+                  {t.daily.title} · {isZh ? `${activeDays} 天活跃` : `${activeDays} active days`}
+                </div>
+                <div style={{ height: 1, background: "var(--aurora-border)", margin: "14px 0" }} />
 
-            <StatRow label={isZh ? "日均沉淀" : "Daily average"} value={dailyAvg.toLocaleString()} />
-            <StatRow
-              label={isZh ? "峰值单日" : "Busiest day"}
-              value={
-                busiestDay && busiestDay.count > 0
-                  ? `${busiestDay.day}${isZh ? "日" : ""} · ${busiestDay.count}`
-                  : "—"
-              }
-            />
-            <StatRow label={isZh ? "活跃天数" : "Active days"} value={`${activeDays} / ${monthCells.length}`} />
+                <StatRow label={isZh ? "日均沉淀" : "Daily average"} value={dailyAvg.toLocaleString()} />
+                <StatRow
+                  label={isZh ? "峰值单日" : "Busiest day"}
+                  value={
+                    busiestDay && busiestDay.count > 0
+                      ? `${busiestDay.day}${isZh ? "日" : ""} · ${busiestDay.count}`
+                      : "—"
+                  }
+                />
+                <StatRow label={isZh ? "活跃天数" : "Active days"} value={`${activeDays} / ${monthCells.length}`} />
 
-            {allDates.length === 0 && !loading && (
-              <p style={{ fontSize: 12, color: "var(--aurora-fg4)", marginTop: 14 }}>
-                {t.daily.noActivity}
-              </p>
+                {allDates.length === 0 && (
+                  <p style={{ fontSize: 12, color: "var(--aurora-fg4)", marginTop: 14 }}>
+                    {t.daily.noActivity}
+                  </p>
+                )}
+              </>
             )}
           </Glass>
         </div>

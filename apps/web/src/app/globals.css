@@ -1653,4 +1653,31 @@ html[data-theme="dark"] .quota-badge-blue {
   .inspectorbar-show-420 { display: inline-flex; }
 }
 
+/* =========================================================================
+   Mobile Touch Target Expansion (@media (pointer: coarse))
+   Expands hit area of compact icon/action buttons to >= 44x44px on touch
+   devices without inflating visual layout or altering desktop appearance.
+   ========================================================================= */
+@media (pointer: coarse) {
+  .memento-touch-target {
+    position: relative;
+  }
+  .memento-touch-target::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    min-width: 44px;
+    min-height: 44px;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    background: transparent;
+  }
+  .memento-touch-min {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+
 

@@ -10,6 +10,7 @@ import { Icon } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
 import type { SkillItem } from "@/components/skills/SkillMatrix3D";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 const SkillMatrix3D = dynamic(
   () => import("@/components/skills/SkillMatrix3D"),
@@ -121,7 +122,7 @@ export default function SkillsPage() {
 
   // 3D Skill Matrix Synergy State
   const [selectedSkillSlug, setSelectedSkillSlug] = useState<string | null>(null);
-  const poll = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [pollingReview, setPollingReview] = useState(false);
 
   // Fullscreen Theater & Panel Collapse State (Default: True for 100% 3D Skill Matrix)
   const [isPanelCollapsed, setIsPanelCollapsed] = useState(true);
@@ -177,25 +178,28 @@ export default function SkillsPage() {
     [s]
   );
 
-  const startPolling = useCallback(() => {
-    if (poll.current) return;
-    poll.current = setInterval(async () => {
+  useVisibilityPoll(
+    async (signal) => {
       const running = await load();
-      if (!running && poll.current) {
-        clearInterval(poll.current);
-        poll.current = null;
+      if (signal.aborted) return;
+      if (!running) {
+        setPollingReview(false);
         const rev = await api.getReviews().catch(() => ({}) as Obj);
-        if (obj(rev).job) setNotice(jobSummary(obj(obj(rev).job)));
+        if (!signal.aborted && obj(rev).job) setNotice(jobSummary(obj(obj(rev).job)));
       }
-    }, 5000);
-  }, [load, jobSummary]);
+    },
+    {
+      intervalMs: 5000,
+      enabled: pollingReview || reviewRunning,
+      routePrefix: "/skills",
+    },
+  );
 
   useEffect(() => {
-    load().then((running) => running && startPolling());
-    return () => {
-      if (poll.current) clearInterval(poll.current);
-    };
-  }, [load, startPolling]);
+    void load().then((running) => {
+      if (running) setPollingReview(true);
+    });
+  }, [load]);
 
   const act = async (id: string, action: () => Promise<unknown>, done?: string) => {
     setBusy(id);
@@ -219,7 +223,7 @@ export default function SkillsPage() {
       await api.startReview();
       setNotice(s.reviewStarted);
       await load();
-      startPolling();
+      setPollingReview(true);
     } catch (e) {
       setError((e as Error).message);
     } finally {

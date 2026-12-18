@@ -19,6 +19,7 @@ import {
   type OpenGitDiffEventDetail,
 } from "@/lib/ask/git-review";
 import { showInAppToast } from "@/lib/native-notify";
+import { fmt, useI18n } from "@/lib/i18n";
 import { PullRequestsPanel } from "@/components/ask/PullRequestsPanel";
 import { PreviewPanel } from "@/components/ask/PreviewPanel";
 import { WorkspaceFilesPanel } from "@/components/ask/WorkspaceFilesPanel";
@@ -27,11 +28,11 @@ import dynamic from "next/dynamic";
 // xterm.js only loads when the terminal tab is opened
 const TerminalPanel = dynamic(() => import("@/components/ask/TerminalPanel").then((m) => m.TerminalPanel), { ssr: false });
 
-const STATUS_BADGE: Record<string, { label: string; color: string; bg: string }> = {
-  A: { label: "新增", color: "#059669", bg: "rgba(16, 185, 129, 0.14)" },
-  M: { label: "修改", color: "#D97706", bg: "rgba(217, 119, 6, 0.14)" },
-  D: { label: "删除", color: "#DC2626", bg: "rgba(220, 38, 38, 0.14)" },
-  R: { label: "重命名", color: "#2563EB", bg: "rgba(37, 99, 235, 0.14)" },
+const STATUS_BADGE: Record<string, { key: "statusAdded" | "statusModified" | "statusDeleted" | "statusRenamed"; color: string; bg: string }> = {
+  A: { key: "statusAdded", color: "#059669", bg: "rgba(16, 185, 129, 0.14)" },
+  M: { key: "statusModified", color: "#D97706", bg: "rgba(217, 119, 6, 0.14)" },
+  D: { key: "statusDeleted", color: "#DC2626", bg: "rgba(220, 38, 38, 0.14)" },
+  R: { key: "statusRenamed", color: "#2563EB", bg: "rgba(37, 99, 235, 0.14)" },
 };
 
 const COMMIT_PREFIXES = ["feat:", "fix:", "refactor:", "chore:", "docs:"];
@@ -105,6 +106,8 @@ export function GitDiffDrawer({
   onWorktreeChanged,
   isZh,
 }: GitDiffDrawerProps) {
+  const { t } = useI18n();
+  const gd = t.gitDiff;
   const [activeTab, setActiveTab] = useState<"diff" | "files" | "deliver" | "pr" | "terminal" | "preview">("diff");
   const [diffLayout, setDiffLayout] = useState<"unified" | "split">(() => {
     if (typeof window === "undefined") return "unified";
@@ -216,14 +219,14 @@ export function GitDiffDrawer({
         conversation_id: conversationId || undefined,
       });
       if (res.ok) {
-        showInAppToast(isZh ? "Worktree 已合并回主分支" : "Worktree merged", res.summary || "");
+        showInAppToast(gd.wtMergedTitle, res.summary || "");
         setWtStatus({ exists: false });
         onWorktreeChanged?.();
       } else {
-        showInAppToast(isZh ? "合并失败" : "Merge failed", res.error || "");
+        showInAppToast(gd.wtMergeFailed, res.error || "");
       }
     } catch (e) {
-      showInAppToast(isZh ? "合并失败" : "Merge failed", formatApiError(e, ""));
+      showInAppToast(gd.wtMergeFailed, formatApiError(e, ""));
     } finally {
       setWtBusy("");
     }
@@ -241,11 +244,11 @@ export function GitDiffDrawer({
         delete_branch: true,
         conversation_id: conversationId || undefined,
       });
-      showInAppToast(isZh ? "Worktree 已清理" : "Worktree cleaned up", worktreeBranch || worktreePath);
+      showInAppToast(gd.wtCleanedTitle, worktreeBranch || worktreePath);
       setWtStatus({ exists: false });
       onWorktreeChanged?.();
     } catch (e) {
-      showInAppToast(isZh ? "清理失败" : "Cleanup failed", formatApiError(e, ""));
+      showInAppToast(gd.wtCleanupFailed, formatApiError(e, ""));
     } finally {
       setWtBusy("");
     }
@@ -272,7 +275,7 @@ export function GitDiffDrawer({
   const fetchDiff = useCallback(
     async (bRef: string, tRef: string) => {
       if (!deviceId || !effectiveCwd) {
-        setError(isZh ? "请先在下方选择具体设备和项目目录后再查看代码 Diff" : "Select a device and project folder first");
+        setError(gd.selectDeviceFirst);
         setDiffData(null);
         return;
       }
@@ -290,13 +293,13 @@ export function GitDiffDrawer({
         setSelectedPath((prev) => (prev && files.some((f) => f.path === prev) ? prev : files[0]?.path || ""));
         setSelectedDeliverFiles(new Set(files.map((f) => f.path)));
       } catch (e: unknown) {
-        setError(formatApiError(e, isZh ? "获取 Git Diff 失败" : "Failed to fetch Git diff"));
+        setError(formatApiError(e, gd.fetchFailed));
         setDiffData(null);
       } finally {
         setLoading(false);
       }
     },
-    [deviceId, effectiveCwd, isZh],
+    [deviceId, effectiveCwd, gd.fetchFailed, gd.selectDeviceFirst],
   );
 
   // Reset scope when drawer opens
@@ -470,10 +473,8 @@ export function GitDiffDrawer({
         });
         setConfirmRestore(false);
         showInAppToast(
-          isZh ? "代码与对话已同步回退" : "Code & conversation rewound",
-          isZh
-            ? `已回退 ${res.removed_turns} 条对话记录并恢复工作区快照（已留安全备份）`
-            : `Rewound ${res.removed_turns} turn(s) and restored working tree snapshot`,
+          gd.rewoundTitle,
+          fmt(gd.rewoundBody, { count: res.removed_turns }),
         );
         onRewound?.(res.keep_turns);
       } else {
@@ -484,17 +485,15 @@ export function GitDiffDrawer({
         });
         setConfirmRestore(false);
         showInAppToast(
-          isZh ? "已安全回滚到该回合之前" : "Checkpoint restored",
-          isZh
-            ? `恢复 ${res.files_restored ?? 0} 个文件、清理 ${res.files_removed ?? 0} 个新增文件（已留安全备份）`
-            : `Restored ${res.files_restored ?? 0} file(s), removed ${res.files_removed ?? 0} new file(s)`,
+          gd.restoredTitle,
+          fmt(gd.restoredBody, { restored: res.files_restored ?? 0, removed: res.files_removed ?? 0 }),
         );
       }
       setBaseRef("");
       setTargetRef("");
       await fetchDiff("", "");
     } catch (e: unknown) {
-      showInAppToast(isZh ? "回滚失败" : "Restore failed", formatApiError(e, isZh ? "回滚检查点失败" : "Restore failed"));
+      showInAppToast(gd.restoreFailed, formatApiError(e, gd.restoreFailedFallback));
     } finally {
       setRestoring(false);
     }
@@ -522,16 +521,16 @@ export function GitDiffDrawer({
       });
       setDeliverResult(res);
       if (res.ok) {
-        showInAppToast(isZh ? "Git 交付完成" : "Git delivery succeeded", res.summary || "");
+        showInAppToast(gd.deliverSuccessTitle, res.summary || "");
         setCommitMessage("");
         await fetchDiff("", "");
       } else {
-        showInAppToast(isZh ? "部分步骤未完成" : "Delivery incomplete", res.error || res.pr_error || "");
+        showInAppToast(gd.deliverIncompleteTitle, res.error || res.pr_error || "");
       }
     } catch (e: unknown) {
-      const msg = formatApiError(e, isZh ? "Git 交付失败" : "Delivery failed");
+      const msg = formatApiError(e, gd.deliverFailedFallback);
       setDeliverResult({ ok: false, error: msg });
-      showInAppToast(isZh ? "交付失败" : "Delivery failed", msg);
+      showInAppToast(gd.deliverFailedTitle, msg);
     } finally {
       setDelivering(false);
     }
@@ -587,7 +586,7 @@ export function GitDiffDrawer({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="text-[14px] font-semibold text-[var(--aurora-fg1)] truncate">
-                  {isZh ? "代码审阅与 Git 交付" : "Diff Review & Git Delivery"}
+                  {gd.title}
                 </h2>
                 {diffData?.branch && (
                   <span
@@ -613,15 +612,15 @@ export function GitDiffDrawer({
                     }}
                     options={repos.map((r) => ({
                       value: r,
-                      label: r.replace(cwd.replace(/[\\/]+$/, ""), "") || (isZh ? "（项目根目录）" : "(project root)"),
+                      label: r.replace(cwd.replace(/[\\/]+$/, ""), "") || gd.projectRoot,
                     }))}
                     variant="field"
                     size="xs"
                     searchable={repos.length > 8}
                     maxWidthClass="w-auto max-w-full"
                     className="text-[11px] font-mono"
-                    ariaLabel={isZh ? "选择代码仓库" : "Select repository"}
-                    menuTitle={isZh ? "选择代码仓库" : "Select repository"}
+                    ariaLabel={gd.selectRepo}
+                    menuTitle={gd.selectRepo}
                   />
                 </div>
               ) : (
@@ -649,7 +648,7 @@ export function GitDiffDrawer({
                   border: "none",
                 }}
               >
-                {isZh ? "逐行 Diff" : "Diff"}
+                {gd.tabDiff}
                 {files.length > 0 && (
                   <span className="ml-1 text-[10.5px] tabular-nums opacity-80">{files.length}</span>
                 )}
@@ -665,7 +664,7 @@ export function GitDiffDrawer({
                   border: "none",
                 }}
               >
-                {isZh ? "文件" : "Files"}
+                {gd.tabFiles}
               </button>
               <button
                 type="button"
@@ -684,7 +683,7 @@ export function GitDiffDrawer({
                   border: "none",
                 }}
               >
-                {isZh ? "提交 / PR" : "Commit / PR"}
+                {gd.tabDeliver}
               </button>
               <button
                 type="button"
@@ -697,7 +696,7 @@ export function GitDiffDrawer({
                   border: "none",
                 }}
               >
-                {isZh ? "PR 与 CI" : "PRs & CI"}
+                {gd.tabPrs}
               </button>
               <button
                 type="button"
@@ -710,7 +709,7 @@ export function GitDiffDrawer({
                   border: "none",
                 }}
               >
-                {isZh ? "终端" : "Terminal"}
+                {gd.tabTerminal}
               </button>
               <button
                 type="button"
@@ -723,7 +722,7 @@ export function GitDiffDrawer({
                   border: "none",
                 }}
               >
-                {isZh ? "预览" : "Preview"}
+                {gd.tabPreview}
               </button>
             </div>
             </div>
@@ -735,7 +734,7 @@ export function GitDiffDrawer({
                 icon="refresh"
                 onClick={() => void fetchDiff(baseRef, targetRef)}
                 disabled={loading}
-                aria-label={isZh ? "刷新 Diff" : "Refresh"}
+                aria-label={gd.refreshAria}
                 style={{ width: 32, padding: 0 }}
               />
               <Btn
@@ -743,7 +742,7 @@ export function GitDiffDrawer({
                 size="sm"
                 icon="close"
                 onClick={onClose}
-                aria-label={isZh ? "关闭" : "Close"}
+                aria-label={gd.closeAria}
                 style={{ width: 32, padding: 0 }}
               />
             </div>
@@ -765,19 +764,21 @@ export function GitDiffDrawer({
               options={[
                 {
                   value: "",
-                  label: isZh ? "当前工作区全部改动（HEAD → 工作区）" : "Working Tree (HEAD → Working Tree)",
+                  label: gd.workingTreeScope,
                 },
                 ...checkpoints.map((cp, idx) => ({
                   value: `cp:${cp.id}`,
-                  label: isZh
-                    ? `回合检查点 #${idx + 1} · ${cp.id.slice(0, 14)}${cp.created_at ? ` (${cp.created_at.slice(5, 16).replace("T", " ")})` : ""}`
-                    : `Checkpoint #${idx + 1} · ${cp.id.slice(0, 14)}`,
-                  group: isZh ? "回合检查点（支持回滚）" : "Turn Checkpoints (Revertible)",
+                  label: fmt(gd.checkpointItem, {
+                    index: idx + 1,
+                    id: cp.id.slice(0, 14),
+                    time: cp.created_at ? ` (${cp.created_at.slice(5, 16).replace("T", " ")})` : "",
+                  }),
+                  group: gd.checkpointGroup,
                 })),
                 ...recentCommits.map((cm) => ({
                   value: `commit:${cm.sha}`,
                   label: `${cm.short_sha} · ${cm.subject.length > 44 ? `${cm.subject.slice(0, 44)}…` : cm.subject}`,
-                  group: isZh ? "最近提交记录" : "Recent Commits",
+                  group: gd.recentCommitsGroup,
                 })),
               ]}
               variant="field"
@@ -786,8 +787,8 @@ export function GitDiffDrawer({
               maxWidthClass="w-full sm:w-auto sm:max-w-[360px]"
               className="font-medium"
               style={{ background: "var(--aurora-surface-solid)" }}
-              ariaLabel={isZh ? "选择对比范围" : "Select diff scope"}
-              menuTitle={isZh ? "选择对比范围" : "Select diff scope"}
+              ariaLabel={gd.selectScope}
+              menuTitle={gd.selectScope}
             />
 
             {isCheckpointScope && activeTab === "diff" && (
@@ -802,7 +803,7 @@ export function GitDiffDrawer({
                 }}
               >
                 <Icon name="refresh" size={11.5} />
-                <span>{isZh ? "回滚到此回合前" : "Revert Turn"}</span>
+                <span>{gd.revertTurn}</span>
               </button>
             )}
 
@@ -815,9 +816,7 @@ export function GitDiffDrawer({
                   color: "var(--aurora-fg3)",
                 }}
               >
-                {isZh
-                  ? `兼容模式（设备 ${diffData.client_version || "旧版"}，升级后开启回合检查点）`
-                  : `Compat mode (device ${diffData.client_version || "older"})`}
+                {fmt(gd.compatMode, { version: diffData.client_version || gd.olderVersion })}
               </span>
             )}
           </div>
@@ -825,7 +824,7 @@ export function GitDiffDrawer({
           {diffData?.ok && (
             <div className="flex items-center gap-2.5 text-[11.5px] font-mono shrink-0">
               <span className="text-[var(--aurora-fg3)]">
-                {diffData.total_files ?? files.length} {isZh ? "个文件" : "files"}
+                {fmt(gd.filesCount, { count: diffData.total_files ?? files.length })}
               </span>
               <span style={{ color: "#10B981", fontWeight: 600 }}>+{diffData.total_additions ?? 0}</span>
               <span style={{ color: "#EF4444", fontWeight: 600 }}>-{diffData.total_deletions ?? 0}</span>
@@ -847,14 +846,12 @@ export function GitDiffDrawer({
               </span>
               {typeof wtStatus.ahead === "number" && (
                 <span className="text-[11.5px] text-[var(--aurora-fg2)]">
-                  {isZh
-                    ? `领先 ${wtStatus.target_branch || "主分支"} ${wtStatus.ahead} 个提交`
-                    : `${wtStatus.ahead} commit(s) ahead of ${wtStatus.target_branch || "main"}`}
+                  {fmt(gd.wtAhead, { branch: wtStatus.target_branch || gd.wtDefaultBranch, ahead: wtStatus.ahead })}
                 </span>
               )}
               {(wtStatus.dirty_count ?? 0) > 0 && (
                 <span className="text-[11px] text-[#D97706] font-medium">
-                  {isZh ? `${wtStatus.dirty_count} 个未提交改动` : `${wtStatus.dirty_count} uncommitted`}
+                  {fmt(gd.wtUncommitted, { count: wtStatus.dirty_count ?? 0 })}
                 </span>
               )}
             </div>
@@ -864,16 +861,16 @@ export function GitDiffDrawer({
                 onChange={(v) => setWtStrategy(v as "merge" | "squash" | "rebase")}
                 disabled={wtBusy !== ""}
                 options={[
-                  { value: "merge", label: isZh ? "普通合并" : "Merge" },
-                  { value: "squash", label: isZh ? "压缩合并" : "Squash" },
-                  { value: "rebase", label: isZh ? "变基合并" : "Rebase" },
+                  { value: "merge", label: gd.wtMerge },
+                  { value: "squash", label: gd.wtSquash },
+                  { value: "rebase", label: gd.wtRebase },
                 ]}
                 variant="field"
                 size="xs"
                 maxWidthClass="w-auto min-w-[96px]"
                 style={{ background: "var(--aurora-surface-solid)" }}
-                ariaLabel={isZh ? "选择合并方式" : "Select merge strategy"}
-                menuTitle={isZh ? "选择合并方式" : "Select merge strategy"}
+                ariaLabel={gd.wtSelectStrategy}
+                menuTitle={gd.wtSelectStrategy}
               />
               <button
                 type="button"
@@ -881,7 +878,7 @@ export function GitDiffDrawer({
                 onClick={() => void handleMergeWorktree()}
                 className="px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-50 cursor-pointer"
               >
-                {wtBusy === "merge" ? (isZh ? "合并中…" : "Merging…") : isZh ? "合并回主分支" : "Merge to Main"}
+                {wtBusy === "merge" ? gd.wtMerging : gd.wtMergeToMain}
               </button>
               <button
                 type="button"
@@ -889,7 +886,7 @@ export function GitDiffDrawer({
                 onClick={() => void handleCleanupWorktree()}
                 className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#EF4444] border border-[#EF4444]/35 bg-[#EF4444]/8 disabled:opacity-50 cursor-pointer"
               >
-                {wtBusy === "cleanup" ? (isZh ? "清理中…" : "Cleaning…") : isZh ? "清理 Worktree" : "Cleanup"}
+                {wtBusy === "cleanup" ? gd.wtCleaning : gd.wtCleanup}
               </button>
             </div>
           </div>
@@ -908,9 +905,7 @@ export function GitDiffDrawer({
               <div className="flex items-center gap-2">
                 <Icon name="alert" size={14} style={{ color: "#D97706", flexShrink: 0 }} />
                 <span className="leading-snug">
-                  {isZh
-                    ? "确认将工作区恢复到此回合执行前的快照？不会改动当前分支与 HEAD，且会自动创建防误操作备份快照。"
-                    : "Restore the working tree to before this turn? HEAD and branch stay untouched, and a safety backup ref is created first."}
+                  {gd.confirmRestoreDesc}
                 </span>
               </div>
               {conversationId && matchedRewindKeepTurns !== null && (
@@ -922,16 +917,14 @@ export function GitDiffDrawer({
                     data-testid="checkpoint-rewind-turns-toggle"
                   />
                   <span>
-                    {isZh
-                      ? `同时回退对话记录到该回合前（保留前 ${matchedRewindKeepTurns} 条消息，下一次提问从此处续接）`
-                      : `Also rewind conversation history to before this turn (keep first ${matchedRewindKeepTurns} messages)`}
+                    {fmt(gd.rewindTurnsLabel, { count: matchedRewindKeepTurns })}
                   </span>
                 </label>
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <Btn variant="glass" size="sm" onClick={() => setConfirmRestore(false)} disabled={restoring}>
-                {isZh ? "取消" : "Cancel"}
+                {gd.cancel}
               </Btn>
               <button
                 type="button"
@@ -940,7 +933,7 @@ export function GitDiffDrawer({
                 className="px-3 py-1.5 rounded-lg text-[12px] font-semibold text-white cursor-pointer disabled:opacity-60"
                 style={{ background: "#D97706", border: "none" }}
               >
-                {restoring ? (isZh ? "回滚中..." : "Restoring...") : isZh ? "确认回滚" : "Confirm Revert"}
+                {restoring ? gd.restoring : gd.confirmRevert}
               </button>
             </div>
           </div>
@@ -986,7 +979,7 @@ export function GitDiffDrawer({
             <Icon name="alert" size={22} style={{ color: "#EF4444" }} />
             <div className="text-[13px] text-[var(--aurora-fg1)] max-w-md">{error}</div>
             <Btn variant="glass" size="sm" icon="refresh" onClick={() => void fetchDiff(baseRef, targetRef)}>
-              {isZh ? "重试" : "Retry"}
+              {gd.retry}
             </Btn>
           </div>
         ) : activeTab === "diff" ? (
@@ -994,18 +987,10 @@ export function GitDiffDrawer({
             <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center">
               <Icon name="check" size={22} style={{ color: "#10B981" }} />
               <div className="text-[14px] font-semibold text-[var(--aurora-fg1)]">
-                {selectedScopeValue
-                  ? isZh
-                    ? "该范围无文件差异"
-                    : "No file changes in this scope"
-                  : isZh
-                    ? "工作区干净，暂无未提交改动"
-                    : "Working tree is clean"}
+                {selectedScopeValue ? gd.noChangesInScope : gd.workingTreeClean}
               </div>
               <div className="text-[12px] text-[var(--aurora-fg3)] max-w-md leading-relaxed">
-                {isZh
-                  ? "智能体修改代码后会自动在此呈现逐行差异；也可以直接审阅最近一次提交，或在上方下拉框切换任意历史提交 / 回合检查点。"
-                  : "Uncommitted agent edits appear here automatically; you can also review the latest commit or pick any commit/checkpoint above."}
+                {gd.cleanHint}
               </div>
               {!selectedScopeValue && latestCommit && (
                 <Btn
@@ -1014,9 +999,10 @@ export function GitDiffDrawer({
                   icon="code"
                   onClick={() => handleScopeChange(`commit:${latestCommit.sha}`)}
                 >
-                  {isZh
-                    ? `查看最近提交 ${latestCommit.short_sha} · ${latestCommit.subject.length > 32 ? `${latestCommit.subject.slice(0, 32)}…` : latestCommit.subject}`
-                    : `Review latest commit ${latestCommit.short_sha}`}
+                  {fmt(gd.reviewLatestCommit, {
+                    sha: latestCommit.short_sha,
+                    subject: latestCommit.subject.length > 32 ? `${latestCommit.subject.slice(0, 32)}…` : latestCommit.subject,
+                  })}
                 </Btn>
               )}
             </div>
@@ -1057,7 +1043,7 @@ export function GitDiffDrawer({
               {/* Desktop file list sidebar */}
               <aside className="hidden md:flex flex-col w-64 shrink-0 border-r border-[var(--aurora-border)] overflow-y-auto bg-[var(--aurora-surface-mute)]/50">
                 <div className="px-3 py-2 text-[11px] font-semibold text-[var(--aurora-fg3)] border-b border-[var(--aurora-border)]">
-                  {isZh ? `变更文件（${files.length}）` : `Changed Files (${files.length})`}
+                  {fmt(gd.changedFiles, { count: files.length })}
                 </div>
                 <div className="p-1.5 flex flex-col gap-0.5">
                   {files.map((f) => {
@@ -1132,7 +1118,7 @@ export function GitDiffDrawer({
                           value={diffSearch}
                           onChange={(e) => setDiffSearch(e.target.value)}
                           data-testid="diff-search-input"
-                          placeholder={isZh ? "在 Diff 中搜索…" : "Find in diff…"}
+                          placeholder={gd.findInDiff}
                           className="w-32 sm:w-44 px-2 py-0.5 rounded-md text-[11.5px] bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
                         />
                         <div className="inline-flex items-center rounded-md border border-[var(--aurora-border)] p-0.5 bg-[var(--aurora-surface-mute)]">
@@ -1146,7 +1132,7 @@ export function GitDiffDrawer({
                               color: diffLayout === "unified" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
                             }}
                           >
-                            {isZh ? "单栏" : "Unified"}
+                            {gd.layoutUnified}
                           </button>
                           <button
                             type="button"
@@ -1158,7 +1144,7 @@ export function GitDiffDrawer({
                               color: diffLayout === "split" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
                             }}
                           >
-                            {isZh ? "双栏" : "Split"}
+                            {gd.layoutSplit}
                           </button>
                         </div>
                       </div>
@@ -1166,17 +1152,11 @@ export function GitDiffDrawer({
 
                     {activeFile.binary ? (
                       <div className="p-6 text-[12.5px] text-[var(--aurora-fg3)] text-center">
-                        {isZh ? "二进制文件，不支持文本逐行对比。" : "Binary file — line diff unavailable."}
+                        {gd.binaryFile}
                       </div>
                     ) : activeFile.hunks.length === 0 ? (
                       <div className="p-6 text-[12.5px] text-[var(--aurora-fg3)] text-center">
-                        {activeFile.truncated
-                          ? isZh
-                            ? "文件过大已省略内容展示。"
-                            : "File too large to render inline."
-                          : isZh
-                            ? "空文件或仅权限变更。"
-                            : "Empty file or mode-only change."}
+                        {activeFile.truncated ? gd.fileTruncated : gd.emptyOrModeOnly}
                       </div>
                     ) : (
                       <div
@@ -1332,7 +1312,7 @@ export function GitDiffDrawer({
                                             <button
                                               type="button"
                                               onClick={() => handleDeleteComment(c.id)}
-                                              aria-label={isZh ? "删除批注" : "Delete comment"}
+                                              aria-label={gd.deleteComment}
                                               className="p-1 rounded hover:bg-black/10 text-[var(--aurora-fg3)] cursor-pointer shrink-0"
                                               style={{ border: "none", background: "transparent" }}
                                             >
@@ -1348,9 +1328,7 @@ export function GitDiffDrawer({
                                             onClick={(e) => e.stopPropagation()}
                                           >
                                             <div className="text-[11px] font-mono text-[var(--aurora-accent)] font-semibold mb-1.5">
-                                              {isZh
-                                                ? `批注 ${draftAnchor.path}:${draftAnchor.line}`
-                                                : `Comment on ${draftAnchor.path}:${draftAnchor.line}`}
+                                              {fmt(gd.commentOn, { path: draftAnchor.path, line: draftAnchor.line })}
                                             </div>
                                             <textarea
                                               value={draftText}
@@ -1363,11 +1341,7 @@ export function GitDiffDrawer({
                                               }}
                                               rows={2}
                                               autoFocus
-                                              placeholder={
-                                                isZh
-                                                  ? "写下希望智能体修改的问题或建议（⌘/Ctrl + Enter 保存）"
-                                                  : "Write review feedback for the agent (Cmd/Ctrl+Enter to save)"
-                                              }
+                                              placeholder={gd.commentPlaceholder}
                                               className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)] resize-y"
                                             />
                                             <div className="mt-2 flex items-center justify-end gap-1.5">
@@ -1379,7 +1353,7 @@ export function GitDiffDrawer({
                                                   setDraftText("");
                                                 }}
                                               >
-                                                {isZh ? "取消" : "Cancel"}
+                                                {gd.cancel}
                                               </Btn>
                                               <Btn
                                                 variant="primary"
@@ -1387,7 +1361,7 @@ export function GitDiffDrawer({
                                                 onClick={handleSaveComment}
                                                 disabled={!draftText.trim()}
                                               >
-                                                {isZh ? "添加批注" : "Add Comment"}
+                                                {gd.addComment}
                                               </Btn>
                                             </div>
                                           </div>
@@ -1418,9 +1392,7 @@ export function GitDiffDrawer({
               <div className="rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)]/50 overflow-hidden">
                 <div className="px-3.5 py-2.5 border-b border-[var(--aurora-border)] flex items-center justify-between gap-2">
                   <span className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
-                    {isZh
-                      ? `待提交文件（已选 ${selectedDeliverFiles.size}/${files.length}）`
-                      : `Files to Stage (${selectedDeliverFiles.size}/${files.length})`}
+                    {fmt(gd.filesToStage, { selected: selectedDeliverFiles.size, total: files.length })}
                   </span>
                   {files.length > 0 && (
                     <div className="flex items-center gap-2 text-[11.5px]">
@@ -1430,7 +1402,7 @@ export function GitDiffDrawer({
                         className="text-[var(--aurora-accent)] cursor-pointer"
                         style={{ border: "none", background: "transparent" }}
                       >
-                        {isZh ? "全选" : "All"}
+                        {gd.selectAll}
                       </button>
                       <button
                         type="button"
@@ -1438,16 +1410,14 @@ export function GitDiffDrawer({
                         className="text-[var(--aurora-fg3)] cursor-pointer"
                         style={{ border: "none", background: "transparent" }}
                       >
-                        {isZh ? "清空" : "None"}
+                        {gd.selectNone}
                       </button>
                     </div>
                   )}
                 </div>
                 {files.length === 0 ? (
                   <div className="px-3.5 py-4 text-[12px] text-[var(--aurora-fg3)]">
-                    {isZh
-                      ? "工作区暂无未提交文件；若已有本地提交，可直接勾选下方推送或创建 PR。"
-                      : "No uncommitted files; you can still push existing commits or open a PR below."}
+                    {gd.noUncommittedFiles}
                   </div>
                 ) : (
                   <div className="max-h-48 overflow-y-auto divide-y divide-[var(--aurora-border)]/50">
@@ -1495,7 +1465,7 @@ export function GitDiffDrawer({
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
-                    {isZh ? "提交信息（Commit Message）" : "Commit Message"}
+                    {gd.commitMessage}
                   </label>
                   <div className="flex items-center gap-1 flex-wrap">
                     {/* The user's model writes it from the selected changes, in the repo's style and the user's commit rules */}
@@ -1515,7 +1485,7 @@ export function GitDiffDrawer({
                           if (res.pr_title) setPrTitle(res.pr_title);
                           if (res.pr_body) setPrBody(res.pr_body);
                         } catch (e) {
-                          showInAppToast(isZh ? "没写出来" : "Couldn't write it", formatApiError(e, isZh ? "生成提交说明失败" : "Failed"));
+                          showInAppToast(gd.suggestFailedTitle, formatApiError(e, gd.suggestFailedFallback));
                         } finally {
                           setSuggesting(false);
                         }
@@ -1523,7 +1493,7 @@ export function GitDiffDrawer({
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/40 bg-[var(--aurora-accent-soft)] hover:border-[var(--aurora-accent)] cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                     >
                       <Icon name="sparkles" size={11} />
-                      {suggesting ? (isZh ? "正在写…" : "Writing…") : isZh ? "AI 写说明" : "Write with AI"}
+                      {suggesting ? gd.writingWithAi : gd.writeWithAi}
                     </button>
                     {COMMIT_PREFIXES.map((p) => (
                       <button
@@ -1545,7 +1515,7 @@ export function GitDiffDrawer({
                   value={commitMessage}
                   onChange={(e) => setCommitMessage(e.target.value)}
                   rows={3}
-                  placeholder={isZh ? "例如：feat: 完善行内代码审阅与一键回滚" : "e.g. feat: add inline diff review"}
+                  placeholder={gd.commitPlaceholder}
                   className="w-full rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-3 py-2 text-[13px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
                 />
               </div>
@@ -1555,12 +1525,10 @@ export function GitDiffDrawer({
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
                   <div>
                     <div className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
-                      {isZh ? "提交后自动推送到远端分支" : "Push to remote after commit"}
+                      {gd.pushAfterCommit}
                     </div>
                     <div className="text-[11.5px] text-[var(--aurora-fg3)]">
-                      {isZh
-                        ? `执行 git push -u origin ${diffData?.branch || "当前分支"}`
-                        : `Runs git push -u origin ${diffData?.branch || "current branch"}`}
+                      {fmt(gd.pushAfterCommitSub, { branch: diffData?.branch || gd.currentBranch })}
                     </div>
                   </div>
                   <input
@@ -1577,12 +1545,10 @@ export function GitDiffDrawer({
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
                   <div>
                     <div className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
-                      {isZh ? "一键创建 GitHub Pull Request" : "Create GitHub Pull Request"}
+                      {gd.createPr}
                     </div>
                     <div className="text-[11.5px] text-[var(--aurora-fg3)]">
-                      {isZh
-                        ? "自动推送并调用目标设备上的 gh pr create"
-                        : "Pushes branch and invokes gh pr create on the device"}
+                      {gd.createPrSub}
                     </div>
                   </div>
                   <input
@@ -1602,21 +1568,21 @@ export function GitDiffDrawer({
                       type="text"
                       value={prTitle}
                       onChange={(e) => setPrTitle(e.target.value)}
-                      placeholder={isZh ? "PR 标题（留空默认取提交信息第一行）" : "PR title (defaults to first line of commit message)"}
+                      placeholder={gd.prTitlePlaceholder}
                       className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
                     />
                     <input
                       type="text"
                       value={prBase}
                       onChange={(e) => setPrBase(e.target.value)}
-                      placeholder={isZh ? "目标基础分支（可选，例如 main）" : "Base branch (optional, e.g. main)"}
+                      placeholder={gd.prBasePlaceholder}
                       className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
                     />
                     <textarea
                       value={prBody}
                       onChange={(e) => setPrBody(e.target.value)}
                       rows={3}
-                      placeholder={isZh ? "PR 描述（可选）" : "PR description (optional)"}
+                      placeholder={gd.prBodyPlaceholder}
                       className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
                     />
                   </div>
@@ -1633,20 +1599,12 @@ export function GitDiffDrawer({
                   onClick={() => void handleDeliver()}
                 >
                   {delivering
-                    ? isZh
-                      ? "执行中..."
-                      : "Running..."
+                    ? gd.delivering
                     : doCreatePr
-                      ? isZh
-                        ? "提交、推送并创建 PR"
-                        : "Commit, Push & Create PR"
+                      ? gd.commitPushPr
                       : doPush
-                        ? isZh
-                          ? "提交并推送"
-                          : "Commit & Push"
-                        : isZh
-                          ? "立即提交"
-                          : "Commit Changes"}
+                        ? gd.commitAndPush
+                        : gd.commitChanges}
                 </Btn>
               </div>
 
@@ -1665,7 +1623,7 @@ export function GitDiffDrawer({
                       size={14}
                       style={{ color: deliverResult.ok ? "#10B981" : "#EF4444" }}
                     />
-                    <span>{deliverResult.summary || (deliverResult.ok ? (isZh ? "执行成功" : "Success") : (isZh ? "执行失败" : "Failed"))}</span>
+                    <span>{deliverResult.summary || (deliverResult.ok ? gd.execSuccess : gd.execFailed)}</span>
                   </div>
                   {deliverResult.commit_sha && (
                     <div className="flex items-center gap-2 text-[12px] font-mono text-[var(--aurora-fg2)]">
@@ -1720,15 +1678,15 @@ export function GitDiffDrawer({
                 {comments.length}
               </span>
               <span className="font-medium">
-                {isZh ? `已添加 ${comments.length} 条逐行审阅批注` : `${comments.length} inline comment(s) ready`}
+                {fmt(gd.commentsReady, { count: comments.length })}
               </span>
             </div>
             <div className="flex items-center gap-2">
               <Btn variant="glass" size="sm" onClick={() => setComments([])}>
-                {isZh ? "清空" : "Clear"}
+                {gd.clear}
               </Btn>
               <Btn variant="primary" size="sm" icon="arrow_right" onClick={handleSendAllComments}>
-                {isZh ? `发送 ${comments.length} 条批注给智能体修改` : `Send ${comments.length} comment(s) to Agent`}
+                {fmt(gd.sendCommentsToAgent, { count: comments.length })}
               </Btn>
             </div>
           </div>

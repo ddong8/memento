@@ -2,6 +2,7 @@
 
 import React, { Activity, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import {
   NavigationPromisesContext,
@@ -336,7 +337,9 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
           >
             <KeptViewContext.Provider value={keptViewsRef.current[key] ?? null}>
               <RouterViewProvider view={router}>
-                <Activity mode={isCurrent || LIVE_WHILE_HIDDEN.has(key) ? "visible" : "hidden"}>{content}</Activity>
+                <ErrorBoundary variant="page" label={key}>
+                  <Activity mode={isCurrent || LIVE_WHILE_HIDDEN.has(key) ? "visible" : "hidden"}>{content}</Activity>
+                </ErrorBoundary>
               </RouterViewProvider>
             </KeptViewContext.Provider>
           </div>
@@ -345,7 +348,9 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
       {/* Non-keepalive transient routes (e.g. /projects/[id], /daily/[date], /profile) */}
       {!currentKey && (
         <div key={pathname} style={{ height: "100%" }}>
-          {children}
+          <ErrorBoundary variant="page" label={pathname || undefined} resetKey={pathname}>
+            {children}
+          </ErrorBoundary>
         </div>
       )}
     </>

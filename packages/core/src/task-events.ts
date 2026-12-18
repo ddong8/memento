@@ -1,4 +1,4 @@
-import type { TaskEvent } from "./events.js";
+import type { CoreLocale, TaskEvent } from "./events.js";
 
 /**
  * A tool step arrives as "running" and again when it's done; keep one row per
@@ -17,8 +17,14 @@ export function mergeTaskEvent(events: readonly TaskEvent[], event: TaskEvent): 
   return [...events, event];
 }
 
-/** 3,640 万 / 1.2 亿 / 8,500: a token count the way the run summary shows it. */
-export function formatTokenCount(n: number): string {
+/** 3,640 万 / 1.2 亿 / 8,500 (or 36.4M / 1.2B / 8,500 in en-US): a token count the way the run summary shows it. */
+export function formatTokenCount(n: number, locale: CoreLocale = "zh-CN"): string {
+  if (locale === "en-US") {
+    if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+    if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+    if (n >= 1e4) return `${Math.round(n / 1e3).toLocaleString("en-US")}K`;
+    return Math.round(n).toLocaleString("en-US");
+  }
   if (n >= 1e8) return `${(n / 1e8).toFixed(1)} 亿`;
   if (n >= 1e4) return `${Math.round(n / 1e4).toLocaleString("en-US")} 万`;
   return Math.round(n).toLocaleString("en-US");
@@ -31,26 +37,41 @@ export function formatTokenCount(n: number): string {
  * read, so the hit share says how much of that is cheap (VS Code shows neither, which made a memento run
  * look many times dearer than the same work there).
  */
-export function taskRunSummary(events: readonly TaskEvent[]): string {
+export function taskRunSummary(events: readonly TaskEvent[], locale: CoreLocale = "zh-CN"): string {
+  const isEn = locale === "en-US";
   const steps = events.filter((e) => e.kind === "tool").length;
   const subagents = events.filter((e) => e.kind === "subagent").length;
   const usage = [...events].reverse().find((e) => e.kind === "usage");
-  const parts = [`${steps} 步`];
-  if (subagents > 0) parts.push(`${subagents} 个子智能体`);
+  const parts = [isEn ? `${steps} ${steps === 1 ? "step" : "steps"}` : `${steps} 步`];
+  if (subagents > 0) {
+    parts.push(isEn ? `${subagents} ${subagents === 1 ? "subagent" : "subagents"}` : `${subagents} 个子智能体`);
+  }
   if (usage?.kind === "usage") {
     const read = usage.input_tokens;
     if (typeof read === "number" && read > 0) {
       const cached = usage.cache_read_tokens;
       // Rounded down: a run that missed the cache at all doesn't read as 100%
       const hit = typeof cached === "number" && cached > 0 ? Math.floor((Math.min(cached, read) / read) * 100) : 0;
-      parts.push(hit > 0 ? `读取 ${formatTokenCount(read)} token（缓存命中 ${hit}%）` : `读取 ${formatTokenCount(read)} token`);
+      if (isEn) {
+        parts.push(
+          hit > 0
+            ? `${formatTokenCount(read, locale)} tokens read (${hit}% cached)`
+            : `${formatTokenCount(read, locale)} tokens read`,
+        );
+      } else {
+        parts.push(hit > 0 ? `读取 ${formatTokenCount(read, locale)} token（缓存命中 ${hit}%）` : `读取 ${formatTokenCount(read, locale)} token`);
+      }
     }
     const cost = usage.cost_usd;
     if (typeof cost === "number" && cost > 0) parts.push(`$${cost < 0.01 ? cost.toFixed(3) : cost.toFixed(2)}`);
     const ms = usage.duration_ms;
     if (typeof ms === "number" && ms > 0) {
       const s = Math.round(ms / 1000);
-      parts.push(s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`);
+      if (isEn) {
+        parts.push(s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
+      } else {
+        parts.push(s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`);
+      }
     }
   }
   return parts.join(" · ");
@@ -104,18 +125,46 @@ const TOOL_LABELS: Record<string, string> = {
   AskUserQuestion: "提问", ask_question: "提问",
 };
 
+const TOOL_LABELS_EN: Record<string, string> = {
+  Bash: "Run command", BashOutput: "Run command", Shell: "Run command", run_command: "Run command", command_status: "Command status",
+  Read: "Read", read_file: "Read", view_file: "Read", view_file_outline: "View outline", view_code_item: "Read", NotebookRead: "Read",
+  Write: "Create file", write_file: "Write file", write_to_file: "Write file",
+  Edit: "Edit", MultiEdit: "Edit", NotebookEdit: "Edit", edit_file: "Edit", replace_file_content: "Edit", multi_replace_file_content: "Edit",
+  LS: "List directory", list_dir: "List directory",
+  Grep: "Search", Glob: "Search", grep_search: "Search", find_by_name: "Search", codebase_search: "Search",
+  WebSearch: "Web search", search_web: "Web search", WebFetch: "Open web page", read_url_content: "Open web page", view_content_chunk: "Open web page",
+  Task: "Subtask", Agent: "Subtask", invoke_subagent: "Subtask", manage_subagents: "Manage subtasks", define_subagent: "Define subagent", send_message: "Send message",
+  swarm: "Multi-agent swarm", run_workflow: "Run workflow",
+  spawn_agent: "Spawn subagent", send_input: "Message subagent", wait_agent: "Wait for subagent", close_agent: "Close subagent", collab_agent_tool_call: "Multi-agent swarm",
+  TeamCreate: "Create team", TeamDelete: "Disband team", SendMessage: "Team message",
+  TaskOutput: "Task output", TaskStop: "Stop task", KillShell: "Stop task", manage_task: "Manage task", schedule: "Schedule",
+  Monitor: "Monitor", TodoWrite: "Update todos", ToolSearch: "Load tool", Skill: "Use skill",
+  AskUserQuestion: "Question", ask_question: "Question",
+};
+
 /** What a tool call does, in the user's words; "memento-memory · memory_search" for an MCP tool. */
-export function taskToolLabel(name: string | undefined): string {
-  if (!name) return "工具";
+export function taskToolLabel(name: string | undefined, locale: CoreLocale = "zh-CN"): string {
+  const isEn = locale === "en-US";
+  if (!name) return isEn ? "Tool" : "工具";
   const clean = toolKey(name);
-  const label = own(TOOL_LABELS, clean);
+  const label = own(isEn ? TOOL_LABELS_EN : TOOL_LABELS, clean);
   if (label) return label;
   const mcp = /^mcp__(.+?)__(.+)$/.exec(clean);
   return mcp ? `${mcp[1]} · ${mcp[2]}` : clean;
 }
 
 /** What happened to a follow-up the user sent to a running task. */
-export function steerNote(status: string | undefined): string {
+export function steerNote(status: string | undefined, locale: CoreLocale = "zh-CN"): string {
+  if (locale === "en-US") {
+    switch (status) {
+      case "late":
+        return "Missed this turn; will send automatically when it finishes";
+      case "unsupported":
+        return "This agent can't read mid-run input; will send automatically after this turn";
+      default:
+        return "Delivered; will be read on the next step";
+    }
+  }
   switch (status) {
     case "late":
       return "没赶上这一轮，这轮结束后自动接着发";

@@ -10,9 +10,40 @@ import { sendLocalNotification } from "@/lib/native-notify";
 import { onLiveEvent, onLiveStatus, useLiveConnected } from "@/lib/live-events";
 import { ACTIVE_CHAT_CHANGE_EVENT, readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { postNativeLiveActivityBridge } from "@/lib/ask/live-activity";
+import { fmt, useI18n } from "@/lib/i18n";
+
+const MAX_TRACKED_RUN_ENTRIES = 200;
+
+function addBoundedSet<T>(set: Set<T>, value: T, max = MAX_TRACKED_RUN_ENTRIES): void {
+  if (set.has(value)) set.delete(value);
+  set.add(value);
+  while (set.size > max) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_TRACKED_RUN_ENTRIES): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function addBoundedDismissed(prev: Set<string>, id: string): Set<string> {
+  const next = new Set(prev);
+  addBoundedSet(next, id);
+  return next;
+}
 
 export default function ActiveRunsMonitor() {
   const { token } = useAuth();
+  const { t } = useI18n();
+  const ar = t.activeRuns;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -89,6 +120,27 @@ export default function ActiveRunsMonitor() {
   const locallyFinishedMapRef = useRef<Map<string, number>>(new Map());
   // Mirror active runs to iOS Dynamic Island from ANY page (even when user is outside /ask or task started on desktop)
   const syncedLiveActivitiesRef = useRef<Map<string, string>>(new Map());
+  const pendingFetchTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  // Clean up all completion notice timers and deferred fetch timers on unmount
+  useEffect(() => {
+    const noticeTimers = completedNoticeTimerRef.current;
+    const fetchTimers = pendingFetchTimersRef.current;
+    return () => {
+      for (const timer of noticeTimers.values()) clearTimeout(timer);
+      noticeTimers.clear();
+      for (const timer of fetchTimers) clearTimeout(timer);
+      fetchTimers.clear();
+    };
+  }, []);
+
+  const scheduleFetchRuns = useCallback((fn: () => void, delayMs: number) => {
+    const timer = setTimeout(() => {
+      pendingFetchTimersRef.current.delete(timer);
+      fn();
+    }, delayMs);
+    pendingFetchTimersRef.current.add(timer);
+  }, []);
 
   const syncRunsToNativeLiveActivity = useCallback((runList: AskRunSummary[]) => {
     if (typeof window === "undefined" || !window.ReactNativeWebView?.postMessage) return;
@@ -213,26 +265,28 @@ export default function ActiveRunsMonitor() {
           activeIdsRef.current.has(r.conversation_id) &&
           !notifiedConvIdsRef.current.has(r.conversation_id)
         ) {
-          notifiedConvIdsRef.current.add(r.conversation_id);
+          addBoundedSet(notifiedConvIdsRef.current, r.conversation_id);
           const isActivelyWatching = isWatching(r.conversation_id);
           // 如果用户当前就在 /ask 页面、窗口处于前台且查看的就是该会话，直接静默消除通知
           if (isActivelyWatching) {
-            seenFinishedWhileVisibleRef.current.add(r.conversation_id);
-            setDismissedNotificationIds((prev) => new Set([...prev, r.conversation_id]));
+            addBoundedSet(seenFinishedWhileVisibleRef.current, r.conversation_id);
+            setDismissedNotificationIds((prev) => addBoundedDismissed(prev, r.conversation_id));
           } else {
-            const summaryText = (r.question || r.title || "任务执行完成").trim().slice(0, 60);
+            const summaryText = (r.question || r.title || ar.notifyDefaultBody).trim().slice(0, 60);
             const bodyText = r.device_name ? `${r.device_name}：${summaryText}` : summaryText;
             void sendLocalNotification(
-              r.failed ? "任务出错" : "任务完成",
+              r.failed ? ar.notifyFailed : ar.notifyCompleted,
               bodyText,
               `/ask?id=${r.conversation_id}&scroll=bottom`,
               { skipInAppToast: true, serverBacked: true }
             );
             if (!completedNoticeTimerRef.current.has(r.conversation_id)) {
-              const t = setTimeout(() => {
-                setDismissedNotificationIds((prev) => new Set([...prev, r.conversation_id]));
+              const cid = r.conversation_id;
+              const noticeTimer = setTimeout(() => {
+                completedNoticeTimerRef.current.delete(cid);
+                setDismissedNotificationIds((prev) => addBoundedDismissed(prev, cid));
               }, 6000);
-              completedNoticeTimerRef.current.set(r.conversation_id, t);
+              setBoundedMap(completedNoticeTimerRef.current, cid, noticeTimer);
             }
           }
         }
@@ -250,7 +304,7 @@ export default function ActiveRunsMonitor() {
     } catch {
       // Ignore network errors during polling
     }
-  }, [isWatching, sanitizeRuns]);
+  }, [isWatching, sanitizeRuns, ar.notifyDefaultBody, ar.notifyFailed, ar.notifyCompleted]);
 
   // One request at a time: what asks for one meanwhile (a push, the poll, the page coming back) gets
   // one more after it, not one each
@@ -280,7 +334,7 @@ export default function ActiveRunsMonitor() {
       const convId = (e as CustomEvent<{ id?: string; conversation_id?: string; conversation_ids?: unknown } | undefined>).detail?.conversation_id;
       forgetRunStatus(convId);
       if (convId) {
-        locallyFinishedMapRef.current.set(convId, Date.now());
+        setBoundedMap(locallyFinishedMapRef.current, convId, Date.now());
         activeIdsRef.current.delete(convId);
         if (typeof window !== "undefined") {
           window.dispatchEvent(
@@ -290,15 +344,15 @@ export default function ActiveRunsMonitor() {
           );
         }
         const alreadyNotified = notifiedConvIdsRef.current.has(convId);
-        notifiedConvIdsRef.current.add(convId);
+        addBoundedSet(notifiedConvIdsRef.current, convId);
         const isActivelyWatching = isWatching(convId);
         setRuns((prev) => {
           const target = prev.find((r) => r.conversation_id === convId);
           if (target && !isActivelyWatching && !alreadyNotified) {
-            const summaryText = (target.question || target.title || "任务执行完成").trim().slice(0, 60);
+            const summaryText = (target.question || target.title || ar.notifyDefaultBody).trim().slice(0, 60);
             const bodyText = target.device_name ? `${target.device_name}：${summaryText}` : summaryText;
             void sendLocalNotification(
-              target.failed ? "任务出错" : "任务完成",
+              target.failed ? ar.notifyFailed : ar.notifyCompleted,
               bodyText,
               `/ask?id=${convId}&scroll=bottom`,
               { skipInAppToast: true, serverBacked: true }
@@ -309,11 +363,11 @@ export default function ActiveRunsMonitor() {
           );
         });
         if (isActivelyWatching) {
-          seenFinishedWhileVisibleRef.current.add(convId);
-          setDismissedNotificationIds((prev) => new Set([...prev, convId]));
+          addBoundedSet(seenFinishedWhileVisibleRef.current, convId);
+          setDismissedNotificationIds((prev) => addBoundedDismissed(prev, convId));
         }
       }
-      setTimeout(fetchRuns, 150);
+      scheduleFetchRuns(fetchRuns, 150);
     };
 
     const handleAskStart = (e: Event) => {
@@ -321,7 +375,7 @@ export default function ActiveRunsMonitor() {
       forgetRunStatus(convId);
       if (convId) {
         locallyFinishedMapRef.current.delete(convId);
-        activeIdsRef.current.add(convId);
+        addBoundedSet(activeIdsRef.current, convId);
         if (typeof window !== "undefined") {
           window.dispatchEvent(
             new CustomEvent("memento_active_runs_update", {
@@ -337,7 +391,7 @@ export default function ActiveRunsMonitor() {
           return next;
         });
       }
-      setTimeout(fetchRuns, 150);
+      scheduleFetchRuns(fetchRuns, 150);
     };
 
     window.addEventListener("memento_ask_done", handleAskDone);
@@ -346,7 +400,7 @@ export default function ActiveRunsMonitor() {
       window.removeEventListener("memento_ask_done", handleAskDone);
       window.removeEventListener("memento_ask_start", handleAskStart);
     };
-  }, [fetchRuns, isWatching]);
+  }, [fetchRuns, isWatching, scheduleFetchRuns, ar.notifyDefaultBody, ar.notifyFailed, ar.notifyCompleted]);
 
   // A run starting or ending anywhere (another tab, device or the phone) is pushed: refresh at once
   const live = useLiveConnected();
@@ -375,9 +429,9 @@ export default function ActiveRunsMonitor() {
       setRuns((prev) => {
         const i = prev.findIndex((r) => r.conversation_id === convId && !r.done);
         if (i < 0) {
-          const t = Date.now();
-          if (t - (unlistedFetchedAt.get(convId) || 0) > 5000) {
-            unlistedFetchedAt.set(convId, t);
+          const ts = Date.now();
+          if (ts - (unlistedFetchedAt.get(convId) || 0) > 5000) {
+            setBoundedMap(unlistedFetchedAt, convId, ts);
             refresh();
           }
           return prev;
@@ -490,19 +544,19 @@ export default function ActiveRunsMonitor() {
         if (finishedWhileHidden) {
           const convId = finishedWhileHidden.conversation_id;
           const key = `${convId}:${Math.round(finishedWhileHidden.finished_at || 0)}`;
-          autoJumpedKeysRef.current.add(key);
+          addBoundedSet(autoJumpedKeysRef.current, key);
           // On the chat page what the user has open stays: a new chat being written or another
           // conversation was swapped for the finished one, often a moment after they had left it.
           // The conversation open refreshes itself when the page wakes; another one keeps its notice.
           if (pathnameRef.current === "/ask") {
             if (currentConvIdRef.current === convId) {
-              seenFinishedWhileVisibleRef.current.add(convId);
-              setDismissedNotificationIds((prev) => new Set([...prev, convId]));
+              addBoundedSet(seenFinishedWhileVisibleRef.current, convId);
+              setDismissedNotificationIds((prev) => addBoundedDismissed(prev, convId));
             }
             return;
           }
-          seenFinishedWhileVisibleRef.current.add(convId);
-          setDismissedNotificationIds((prev) => new Set([...prev, convId]));
+          addBoundedSet(seenFinishedWhileVisibleRef.current, convId);
+          setDismissedNotificationIds((prev) => addBoundedDismissed(prev, convId));
           if (typeof window.__memento_open_chat === "function") {
             window.__memento_open_chat(convId, { force: true });
           }
@@ -582,13 +636,13 @@ export default function ActiveRunsMonitor() {
     e.stopPropagation();
     try {
       setCancellingId(convId);
-      locallyFinishedMapRef.current.set(convId, Date.now());
+      setBoundedMap(locallyFinishedMapRef.current, convId, Date.now());
       // 立即在前端标记已停止，无需等待后端与轮询回包
       setRuns((prev) =>
         prev.map((r) => (r.conversation_id === convId ? { ...r, done: true, cancelled: true } : r))
       );
       await api.cancelAskRun(convId);
-      setTimeout(fetchRuns, 200);
+      scheduleFetchRuns(fetchRuns, 200);
     } catch (err) {
       console.error("Failed to cancel run:", err);
     } finally {
@@ -598,7 +652,12 @@ export default function ActiveRunsMonitor() {
 
   const handleDismissNotice = (e: React.MouseEvent, convId: string) => {
     e.stopPropagation();
-    setDismissedNotificationIds((prev) => new Set([...prev, convId]));
+    const timer = completedNoticeTimerRef.current.get(convId);
+    if (timer) {
+      clearTimeout(timer);
+      completedNoticeTimerRef.current.delete(convId);
+    }
+    setDismissedNotificationIds((prev) => addBoundedDismissed(prev, convId));
   };
 
   const jumpToChat = (convId: string) => {
@@ -636,8 +695,8 @@ export default function ActiveRunsMonitor() {
     const diffSec = Math.max(0, Math.floor((end - startedAtSec * 1000) / 1000));
     const mins = Math.floor(diffSec / 60);
     const secs = diffSec % 60;
-    if (mins > 0) return `${mins}分${secs}秒`;
-    return `${secs}秒`;
+    if (mins > 0) return fmt(ar.durationMinSec, { m: mins, s: secs });
+    return fmt(ar.durationSec, { s: secs });
   };
 
   // Mode badge stylings (theme-aware across light and dark modes)
@@ -702,7 +761,7 @@ export default function ActiveRunsMonitor() {
       {/* 1. Finished Notifications Toasts (顶部右上角瞬态通知栏) */}
       {recentFinishedRuns.length > 0 && (
         <div
-          className="fixed z-50 pointer-events-none transition-all duration-300"
+          className="fixed z-50 pointer-events-none transition-[opacity,transform] duration-300"
           style={{
             top: isMobile ? "calc(env(safe-area-inset-top, 0px) + 54px)" : "76px",
             right: isMobile ? "12px" : "calc(var(--inspector-width, 0px) + 24px)",
@@ -719,7 +778,7 @@ export default function ActiveRunsMonitor() {
                 <div
                   key={`notice-${r.conversation_id}`}
                   onClick={() => jumpToChat(r.conversation_id)}
-                  className="group cursor-pointer rounded-2xl p-3.5 transition-all duration-200 hover:scale-[1.02] w-full"
+                  className="group cursor-pointer rounded-2xl p-3.5 transition-transform duration-200 hover:scale-[1.02] w-full"
                   style={{
                     background: "var(--aurora-surface-solid)",
                     border: isError
@@ -732,7 +791,7 @@ export default function ActiveRunsMonitor() {
                     <div className="flex items-center gap-2">
                       <Icon name={isError ? "close" : "check"} size={14} style={{ color: isError ? "#DC2626" : "#059669" }} />
                       <span className="text-xs font-semibold text-[var(--aurora-fg1)] tracking-wide">
-                        {isError ? "智能体任务出错" : "智能体任务已完成"}
+                        {isError ? ar.taskFailed : ar.taskCompleted}
                       </span>
                       <span className="text-[11px] text-[var(--aurora-fg3)]">
                         ({formatDuration(r.started_at, r.finished_at)})
@@ -740,18 +799,19 @@ export default function ActiveRunsMonitor() {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] font-medium text-[var(--aurora-accent)] group-hover:underline flex items-center gap-0.5">
-                        查看成果 <Icon name="arrow_right" size={12} />
+                        {ar.viewResult} <Icon name="arrow_right" size={12} />
                       </span>
                       <button
                         onClick={(e) => handleDismissNotice(e, r.conversation_id)}
-                        className="p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg transition-colors ml-1"
+                        aria-label={ar.collapse}
+                        className="memento-touch-target p-1 text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg transition-colors ml-1"
                       >
                         <Icon name="close" size={13} />
                       </button>
                     </div>
                   </div>
                   <p className="mt-1 text-xs text-[var(--aurora-fg2)] line-clamp-1 pl-6">
-                    {r.question || r.title || "（无描述）"}
+                    {r.question || r.title || ar.noDescription}
                   </p>
                 </div>
               );
@@ -763,7 +823,7 @@ export default function ActiveRunsMonitor() {
       {/* 2. Active Runs Floating Dock (右侧靠中间垂直居中，零功能冲突，单手大拇指舒适区) */}
       {showFloatingDock && (
         <div
-          className="memento-active-runs-dock fixed z-50 pointer-events-none transition-all duration-300 ease-out"
+          className="memento-active-runs-dock fixed z-50 pointer-events-none transition-[opacity,transform,width] duration-300 ease-out"
           style={
             docked
               ? // Wide screens: docked cleanly inside the 240px sidebar (10px side padding + 1px right border -> 219px),
@@ -816,7 +876,7 @@ export default function ActiveRunsMonitor() {
                     color: "var(--aurora-fg1)",
                   }}
                   role="button"
-                  aria-label="展开查看后台智能体任务详情"
+                  aria-label={ar.expandAria}
                   data-testid="active-runs-chip"
                 >
                   {iconOnly ? (
@@ -833,19 +893,19 @@ export default function ActiveRunsMonitor() {
                             <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                           </span>
                           <span className="text-[12px] font-semibold text-[var(--aurora-fg1)] leading-none truncate">
-                            智能体运行中
+                            {ar.runningChip}
                           </span>
                         </div>
                         <span
                           className="text-[11px] flex items-center gap-0.5 font-medium whitespace-nowrap shrink-0 group-hover:underline"
                           style={{ color: "var(--aurora-accent)" }}
                         >
-                          展开 <Icon name="chevron_up" size={12} />
+                          {ar.expand} <Icon name="chevron_up" size={12} />
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-1.5 min-w-0">
                         <span className="text-[11px] text-[var(--aurora-fg3)] truncate min-w-0 flex-1">
-                          {unobservedActiveRuns[0].question || unobservedActiveRuns[0].title || "后台任务"}
+                          {unobservedActiveRuns[0].question || unobservedActiveRuns[0].title || ar.backgroundTask}
                         </span>
                         <div className="flex items-center gap-1 shrink-0">
                           <span
@@ -886,7 +946,7 @@ export default function ActiveRunsMonitor() {
                     color: "var(--aurora-fg1)",
                   }}
                   role="button"
-                  aria-label="展开查看后台智能体任务详情"
+                  aria-label={ar.expandAria}
                   data-testid="active-runs-chip"
                 >
                   <span className="relative flex h-2 w-2 flex-shrink-0">
@@ -894,7 +954,7 @@ export default function ActiveRunsMonitor() {
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                   </span>
                   <span className="text-xs font-semibold text-[var(--aurora-fg1)] whitespace-nowrap truncate min-w-0">
-                    智能体运行中
+                    {ar.runningChip}
                   </span>
                   <span
                     className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-full border whitespace-nowrap shrink-0"
@@ -921,7 +981,7 @@ export default function ActiveRunsMonitor() {
                     className="text-[11px] flex items-center gap-0.5 font-medium whitespace-nowrap shrink-0 pl-0.5 group-hover:underline"
                     style={{ color: "var(--aurora-accent)" }}
                   >
-                    {compactMobile ? null : "展开"} <Icon name="chevron_down" size={12} />
+                    {compactMobile ? null : ar.expand} <Icon name="chevron_down" size={12} />
                   </span>
                 </div>
               )
@@ -953,7 +1013,7 @@ export default function ActiveRunsMonitor() {
                       <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
                     </span>
                     <span className="text-xs font-semibold text-[var(--aurora-fg1)] tracking-wide flex items-center gap-1.5">
-                      后台智能体运行中
+                      {ar.runningPanelTitle}
                       <span
                         className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold"
                         style={{
@@ -970,10 +1030,10 @@ export default function ActiveRunsMonitor() {
                     <button
                       type="button"
                       onClick={() => setCollapsed(true)}
-                      aria-label="收起为精简胶囊"
-                      className="px-2 py-1 rounded-lg text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors flex items-center gap-1 text-[11px]"
+                      aria-label={ar.collapseAria}
+                      className="memento-touch-target px-2 py-1 rounded-lg text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-solid)] transition-colors flex items-center gap-1 text-[11px]"
                     >
-                      <span>收起</span>
+                      <span>{ar.collapse}</span>
                       <Icon name={docked ? "chevron_down" : "chevron_up"} size={13} />
                     </button>
                   </div>
@@ -1055,7 +1115,7 @@ export default function ActiveRunsMonitor() {
 
                         {/* Question / Task title */}
                         <div className="text-xs font-medium text-[var(--aurora-fg1)] line-clamp-1">
-                          {run.question || run.title || "后台长任务"}
+                          {run.question || run.title || ar.backgroundLongTask}
                         </div>
 
                         {/* Current Step */}
@@ -1068,14 +1128,14 @@ export default function ActiveRunsMonitor() {
                         >
                           <Icon name={getStepIcon(run.step_type)} size={12} className="flex-shrink-0 animate-pulse" style={{ color: "var(--aurora-accent)" }} />
                           <span className="text-[11px] text-[var(--aurora-fg2)] line-clamp-1 font-mono flex-1">
-                            {run.current_step || "正在执行…"}
+                            {run.current_step || ar.executing}
                           </span>
                         </div>
 
                         {/* Action buttons */}
                         <div className="flex items-center justify-between gap-2 pt-1">
                           <span className="text-[10px] text-[var(--aurora-fg3)]">
-                            {run.events} 步
+                            {fmt(ar.stepsCount, { count: run.events ?? 0 })}
                           </span>
 
                           <div className="flex items-center gap-1.5">
@@ -1094,7 +1154,7 @@ export default function ActiveRunsMonitor() {
                                 color: isCurrentChat ? "var(--aurora-fg3)" : "var(--aurora-accent)",
                               }}
                             >
-                              <span>{isCurrentChat ? "当前所在对话" : "直达对话"}</span>
+                              <span>{isCurrentChat ? ar.currentChat : ar.jumpToChat}</span>
                               <Icon name="arrow_right" size={11} />
                             </button>
 
@@ -1103,14 +1163,14 @@ export default function ActiveRunsMonitor() {
                               type="button"
                               disabled={isCancelling}
                               onClick={(e) => handleCancel(e, run.conversation_id)}
-                              className="px-2 py-1 rounded-lg text-xs font-medium border transition-all flex items-center gap-1"
+                              className="px-2 py-1 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1"
                               style={{
                                 color: "var(--aurora-danger)",
                                 background: "var(--aurora-danger-soft)",
                                 borderColor: "color-mix(in srgb, var(--aurora-danger) 30%, transparent)",
                               }}
                             >
-                              <span>{isCancelling ? "停止中..." : "终止"}</span>
+                              <span>{isCancelling ? ar.stopping : ar.stop}</span>
                             </button>
                           </div>
                         </div>

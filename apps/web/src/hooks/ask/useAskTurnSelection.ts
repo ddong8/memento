@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { AskConversationSummary } from "@/lib/api-client";
 import { downloadConversationMarkdown } from "@/lib/ask/export-markdown";
 import {
@@ -74,6 +74,11 @@ export function useAskTurnSelection({
     [isZh, onBeforeBatchShare],
   );
 
+  const totalTurnsRef = useRef(totalTurns);
+  useEffect(() => {
+    totalTurnsRef.current = totalTurns;
+  }, [totalTurns]);
+
   const getTurnAbsIndex = useCallback(
     (localIdx: number) => {
       const curTurns = turnsRef.current;
@@ -81,10 +86,11 @@ export function useAskTurnSelection({
       if (t && typeof t.index === "number") {
         return t.index;
       }
-      const baseOffset = totalTurns > curTurns.length ? totalTurns - curTurns.length : 0;
+      const latestTotal = totalTurnsRef.current;
+      const baseOffset = latestTotal > curTurns.length ? latestTotal - curTurns.length : 0;
       return baseOffset + localIdx;
     },
-    [totalTurns, turnsRef],
+    [turnsRef],
   );
 
   const toggleSelectTurn = useCallback((index: number) => {

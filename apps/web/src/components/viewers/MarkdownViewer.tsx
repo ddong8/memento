@@ -2,12 +2,12 @@
 
 import ReactMarkdown, { type Components, type ExtraProps, type Options as MarkdownOptions } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import "highlight.js/styles/github-dark.min.css";
-import "katex/dist/katex.min.css";
 import { Children, cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { MermaidBlock } from "./MermaidBlock";
+import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { Icon, type IconName } from "@/components/aurora/Icon";
+import { fmt, useI18n } from "@/lib/i18n";
 import { ImagePreview } from "./ImagePreview";
 import {
   detectMediaType,
@@ -104,6 +104,8 @@ interface MarkdownViewerProps {
 type ElementLike = { props?: { className?: string; children?: ReactNode } } | null | undefined;
 
 function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
+  const { t } = useI18n();
+  const m = t.markdown;
   const [copied, setCopied] = useState(false);
   const [copiedApply, setCopiedApply] = useState(false);
   const [isWrap, setIsWrap] = useState(false);
@@ -190,7 +192,7 @@ function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
           )}
           {lineCount > 1 && (
             <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg4)]">
-              {lineCount} lines
+              {fmt(m.lines, { count: lineCount })}
             </span>
           )}
         </div>
@@ -199,30 +201,30 @@ function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
             <button
               type="button"
               onClick={handleCopyApply}
-              aria-label="复制 git apply 命令"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/20 transition-colors cursor-pointer"
+              aria-label={m.copyGitApplyAria}
+              className="memento-touch-target inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/20 transition-colors cursor-pointer"
             >
               <Icon name={copiedApply ? "check" : "zap"} size={11} />
-              <span>{copiedApply ? "已复制命令" : "复制 git apply"}</span>
+              <span>{copiedApply ? m.copiedCommand : m.copyGitApply}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setIsWrap((w) => !w)}
-            aria-label={isWrap ? "切换为单行横向滚动" : "切换为自动换行"}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] hover:bg-[var(--aurora-surface-mute)] transition-colors cursor-pointer"
+            aria-label={isWrap ? m.switchToSingleLine : m.switchToWrap}
+            className="memento-touch-target inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] hover:bg-[var(--aurora-surface-mute)] transition-colors cursor-pointer"
           >
             <Icon name={isWrap ? "layers" : "arrow_right"} size={11} />
-            <span>{isWrap ? "换行" : "单行"}</span>
+            <span>{isWrap ? m.wrap : m.singleLine}</span>
           </button>
           <button
             type="button"
             onClick={handleCopy}
-            aria-label="复制代码"
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-mute)] transition-colors cursor-pointer"
+            aria-label={m.copyCodeAria}
+            className="memento-touch-target inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-mute)] transition-colors cursor-pointer"
           >
             <Icon name={copied ? "check" : "copy"} size={11} />
-            <span>{copied ? "已复制" : "复制"}</span>
+            <span>{copied ? m.copied : m.copy}</span>
           </button>
         </div>
       </div>
@@ -452,6 +454,7 @@ function VideoInspectorCard({
   idleActionText: string;
   onOpen: (url: string, label: string) => void;
 }) {
+  const { t } = useI18n();
   const inspector = useMediaInspector();
   const isCurrentlyInspected = Boolean(
     inspector?.isOpen &&
@@ -475,9 +478,9 @@ function VideoInspectorCard({
           e.stopPropagation();
           onOpen(href, label);
         }}
-        className="ml-1 text-[var(--aurora-accent)] hover:underline font-semibold cursor-pointer whitespace-nowrap"
+        className="memento-touch-target ml-1 text-[var(--aurora-accent)] hover:underline font-semibold cursor-pointer whitespace-nowrap"
       >
-        {isCurrentlyInspected ? "对焦视窗 ↗" : idleActionText}
+        {isCurrentlyInspected ? t.markdown.focusViewport : idleActionText}
       </button>
     </div>
   );
@@ -511,8 +514,15 @@ let rehypeExtrasLoading: Promise<RehypeExtras> | null = null;
 let mathPlugins: MathPlugins | null = null;
 let mathPluginsLoading: Promise<MathPlugins> | null = null;
 
+const loadOptionalStyle = (loader: () => Promise<unknown>): Promise<unknown> =>
+  typeof window === "undefined" ? Promise.resolve() : loader().catch(() => undefined);
+
 export function loadRehypeExtras(): Promise<RehypeExtras> {
-  rehypeExtrasLoading ??= Promise.all([import("rehype-raw"), import("rehype-highlight")]).then(
+  rehypeExtrasLoading ??= Promise.all([
+    import("rehype-raw"),
+    import("rehype-highlight"),
+    loadOptionalStyle(() => import("highlight.js/styles/github-dark.min.css")),
+  ]).then(
     ([rawMod, highlightMod]) => {
       const rawTransformer = rawMod.default();
       const highlightTransformer = highlightMod.default();
@@ -545,6 +555,7 @@ export function loadMathPlugins(): Promise<MathPlugins> {
   mathPluginsLoading ??= Promise.all([
     import("remark-math"),
     import("katex"),
+    loadOptionalStyle(() => import("katex/dist/katex.min.css")),
     // `mhchem` patches the same `apps/web/node_modules/katex` singleton imported above;
     // isolate failure so a chemistry extension issue can never break core LaTeX math.
     import("katex/contrib/mhchem").catch(() => undefined),
@@ -609,7 +620,105 @@ function useMathPlugins(needed: boolean): MathPlugins | null {
   return needed ? (loaded ?? mathPlugins) : null;
 }
 
-const MarkdownViewer = memo(function MarkdownViewer({
+/**
+ * Split streaming Markdown into top-level closed blocks so previously finished paragraphs,
+ * code fences, and display math blocks stay memoized while only the trailing live block re-parses.
+ */
+export function splitMarkdownBlocksForStreaming(md: string): string[] {
+  if (!md || md.length < 400 || !md.includes("\n\n")) return [md];
+  // Link reference definitions (`[id]: url`) span blocks — keep document whole when present
+  if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]/m.test(md)) return [md];
+
+  const lines = md.split("\n");
+  const blocks: string[] = [];
+  let current: string[] = [];
+  let fence: { char: "`" | "~"; len: number } | null = null;
+  let inMath = false;
+  let detailsDepth = 0;
+
+  const flush = () => {
+    while (current.length > 0 && current[current.length - 1]!.trim() === "") current.pop();
+    if (current.length > 0) {
+      blocks.push(current.join("\n"));
+      current = [];
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+
+    if (!inMath) {
+      const fenceMatch = line.match(/^[ \t]{0,3}(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        const marker = fenceMatch[1]!;
+        const char = marker[0] as "`" | "~";
+        if (!fence) {
+          fence = { char, len: marker.length };
+        } else if (fence.char === char && marker.length >= fence.len && trimmed === marker) {
+          fence = null;
+        }
+      }
+    }
+
+    if (!fence) {
+      if (trimmed === "$$") {
+        inMath = !inMath;
+      }
+      if (!inMath) {
+        if (/<details\b/i.test(line)) detailsDepth += 1;
+        if (/<\/details>/i.test(line)) detailsDepth = Math.max(0, detailsDepth - 1);
+      }
+    }
+
+    if (trimmed === "" && !fence && !inMath && detailsDepth === 0) {
+      // Peek at next non-empty line to avoid splitting Setext headings, footnote defs, or indented continuations
+      let nextIdx = i + 1;
+      while (nextIdx < lines.length && lines[nextIdx]!.trim() === "") nextIdx++;
+      const nextLine = nextIdx < lines.length ? lines[nextIdx]! : "";
+      const unsafeSplit =
+        /^[ \t]{0,3}(?:=+|-+)\s*$/.test(nextLine) ||
+        /^[ \t]{4,}\S/.test(nextLine) ||
+        /^\[\^/.test(nextLine.trim());
+      if (!unsafeSplit && current.length > 0) {
+        flush();
+        i = nextIdx - 1;
+        continue;
+      }
+    }
+
+    current.push(line);
+  }
+  flush();
+  return blocks.length > 1 ? blocks : [md];
+}
+
+const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
+  block,
+  remarkPlugins,
+  rehypePlugins,
+  skipHtml,
+  components,
+}: {
+  block: string;
+  remarkPlugins: RemarkPluginList;
+  rehypePlugins: PluginList;
+  skipHtml: boolean;
+  components: Components;
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      skipHtml={skipHtml}
+      components={components}
+    >
+      {block}
+    </ReactMarkdown>
+  );
+});
+
+const MarkdownViewerInner = memo(function MarkdownViewerInner({
   content,
   className = "",
   compactMedia = false,
@@ -618,6 +727,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
   isStreaming = false,
   baseDir = null,
 }: MarkdownViewerProps) {
+  const { t } = useI18n();
+  const m = t.markdown;
   const inspectorActions = useMediaInspectorActions();
   // Per-render deduplication tracker for inline videos (cleared on every render)
   const renderedVideosRef = useRef<Set<string>>(new Set());
@@ -721,8 +832,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
                     href={src}
                     cleanHref={cleanHref}
                     label={label}
-                    activeBadgeText="已在右侧视窗展示"
-                    idleActionText="在右侧独立视窗播放 ↗"
+                    activeBadgeText={m.shownInRightViewport}
+                    idleActionText={m.playInRightViewport}
                     onOpen={(u, l) => inspectorActions?.openMediaByUrl(u, l)}
                   />
                 );
@@ -757,8 +868,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
                     href={href}
                     cleanHref={cleanHref}
                     label={label}
-                    activeBadgeText="已在视窗展示"
-                    idleActionText={isDesktopDocked ? "在右侧独立视窗播放 ↗" : "在视窗中打开 ↗"}
+                    activeBadgeText={m.shownInViewport}
+                    idleActionText={isDesktopDocked ? m.playInRightViewport : m.openInViewport}
                     onOpen={(u, l) => inspectorActions?.openMediaByUrl(u, l)}
                   />
                 );
@@ -796,12 +907,12 @@ const MarkdownViewer = memo(function MarkdownViewer({
                   : "file_text";
               const typeDesc =
                 type === "presentation"
-                  ? "演示文稿"
+                  ? m.docPresentation
                   : type === "spreadsheet"
-                  ? "电子表格"
+                  ? m.docSpreadsheet
                   : type === "pdf"
-                  ? "PDF 文档"
-                  : "办公文档";
+                  ? m.docPdf
+                  : m.docOffice;
 
               if (!inspectorActions) {
                 const isLocal = isLocalFilePath(href);
@@ -829,8 +940,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
                     e.stopPropagation();
                     inspectorActions.openMediaByUrl(href, label);
                   }}
-                  aria-label={`在工作台查看${typeDesc}：${label}`}
-                  className="not-prose my-2 inline-flex items-center gap-2.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-xs text-[var(--aurora-fg1)] transition-all hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] cursor-pointer select-none group/doc max-w-full text-left"
+                  aria-label={`${m.viewInWorkbench.replace(" ↗", "")} ${typeDesc}: ${label}`}
+                  className="not-prose my-2 inline-flex items-center gap-2.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-xs text-[var(--aurora-fg1)] transition-[border-color,box-shadow,transform] hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] cursor-pointer select-none group/doc max-w-full text-left"
                 >
                   <Icon name={docIconName} size={15} className="text-[var(--aurora-accent)] shrink-0" />
                   <span className="font-semibold truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/doc:text-[var(--aurora-accent)] transition-colors">
@@ -842,8 +953,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
                   <InspectorStatusBadge
                     cleanHref={cleanHref}
                     label={label}
-                    activeText="已在工作台打开"
-                    idleText="在工作台查看 ↗"
+                    activeText={m.openedInWorkbench}
+                    idleText={m.viewInWorkbench}
                   />
                 </button>
               );
@@ -854,7 +965,7 @@ const MarkdownViewer = memo(function MarkdownViewer({
                 <div className="not-prose my-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 text-xs text-[var(--aurora-fg2)]">
                   <span className="font-bold text-indigo-400">CC</span>
                   <span className="font-mono text-[11px] truncate max-w-[200px]">{label}</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded bg-indigo-500/15 text-indigo-400">同步伴随字幕</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded bg-indigo-500/15 text-indigo-400">{m.syncSubtitle}</span>
                 </div>
               );
             }
@@ -885,8 +996,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
                     e.stopPropagation();
                     inspectorActions.openMediaByUrl(href, label);
                   }}
-                  aria-label={`在工作台预览：${label}`}
-                  className="not-prose my-2 inline-flex items-center gap-2.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-xs text-[var(--aurora-fg1)] transition-all hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] cursor-pointer select-none group/doc max-w-full text-left"
+                  aria-label={`${m.previewInWorkbench.replace(" ↗", "")}: ${label}`}
+                  className="not-prose my-2 inline-flex items-center gap-2.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-xs text-[var(--aurora-fg1)] transition-[border-color,box-shadow,transform] hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] cursor-pointer select-none group/doc max-w-full text-left"
                 >
                   <Icon name="file_text" size={14} className="text-amber-500 shrink-0" />
                   <span className="font-semibold truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/doc:text-[var(--aurora-accent)] transition-colors">
@@ -895,8 +1006,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
                   <InspectorStatusBadge
                     cleanHref={cleanHref}
                     label={label}
-                    activeText="已在工作台打开"
-                    idleText="在工作台预览 ↗"
+                    activeText={m.openedInWorkbench}
+                    idleText={m.previewInWorkbench}
                   />
                 </button>
               );
@@ -954,35 +1065,35 @@ const MarkdownViewer = memo(function MarkdownViewer({
                 { label: string; icon: "file_text" | "sparkles" | "zap" | "alert"; accent: string; bg: string; border: string }
               > = {
                 NOTE: {
-                  label: "说明",
+                  label: m.alertNote,
                   icon: "file_text",
                   accent: "var(--aurora-info, #2563EB)",
                   bg: "var(--aurora-info-soft, rgba(37, 99, 235, 0.08))",
                   border: "color-mix(in srgb, var(--aurora-info, #2563EB) 30%, transparent)",
                 },
                 TIP: {
-                  label: "提示",
+                  label: m.alertTip,
                   icon: "sparkles",
                   accent: "var(--aurora-success, #059669)",
                   bg: "var(--aurora-success-soft, rgba(5, 150, 105, 0.08))",
                   border: "color-mix(in srgb, var(--aurora-success, #059669) 30%, transparent)",
                 },
                 IMPORTANT: {
-                  label: "重要",
+                  label: m.alertImportant,
                   icon: "zap",
                   accent: "var(--aurora-accent, #2563EB)",
                   bg: "var(--aurora-accent-soft, rgba(37, 99, 235, 0.08))",
                   border: "color-mix(in srgb, var(--aurora-accent, #2563EB) 30%, transparent)",
                 },
                 WARNING: {
-                  label: "注意",
+                  label: m.alertWarning,
                   icon: "alert",
                   accent: "var(--aurora-warn, #B45309)",
                   bg: "var(--aurora-warn-soft, rgba(217, 119, 6, 0.10))",
                   border: "color-mix(in srgb, var(--aurora-warn, #B45309) 32%, transparent)",
                 },
                 CAUTION: {
-                  label: "警告",
+                  label: m.alertCaution,
                   icon: "alert",
                   accent: "var(--aurora-danger, #DC2626)",
                   bg: "var(--aurora-danger-soft, rgba(220, 38, 38, 0.08))",
@@ -1085,16 +1196,16 @@ const MarkdownViewer = memo(function MarkdownViewer({
                   : "file_text";
               const typeDesc =
                 mediaType === "presentation"
-                  ? "PPT 演示文稿"
+                  ? m.docPpt
                   : mediaType === "spreadsheet"
-                  ? "Excel 电子表格"
+                  ? m.docExcel
                   : mediaType === "pdf"
-                  ? "PDF 文档"
+                  ? m.docPdf
                   : mediaType === "video"
-                  ? "视频"
+                  ? m.docVideo
                   : mediaType === "audio"
-                  ? "音频"
-                  : "办公文档";
+                  ? m.docAudio
+                  : m.docOffice;
 
               return (
                 <button
@@ -1104,8 +1215,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
                     e.stopPropagation();
                     inspectorActions.openMediaByUrl(rawText, label);
                   }}
-                  aria-label={`在工作台打开${typeDesc}：${label}`}
-                  className="not-prose my-1.5 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] transition-all cursor-pointer select-none group/code max-w-full text-left"
+                  aria-label={`${m.openInWorkbench.replace(" ↗", "")} ${typeDesc}: ${label}`}
+                  className="not-prose my-1.5 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] transition-[border-color,box-shadow,transform] cursor-pointer select-none group/code max-w-full text-left"
                 >
                   <Icon name={codeIconName} size={14} className="text-[var(--aurora-accent)] shrink-0" />
                   <span className="font-semibold text-xs truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/code:text-[var(--aurora-accent)] transition-colors">
@@ -1117,8 +1228,8 @@ const MarkdownViewer = memo(function MarkdownViewer({
                   <InspectorStatusBadge
                     cleanHref={cleanHref}
                     label={label}
-                    activeText="已在视窗展示"
-                    idleText="在工作台打开 ↗"
+                    activeText={m.shownInViewport}
+                    idleText={m.openInWorkbench}
                   />
                 </button>
               );
@@ -1289,24 +1400,61 @@ const MarkdownViewer = memo(function MarkdownViewer({
             </kbd>
           ),
     }),
-    [compactMedia, compactText, inheritFontSize, inspectorActions, baseDir, math]
+    [compactMedia, compactText, inheritFontSize, inspectorActions, baseDir, math, m]
   );
+
+  const streamingBlocks = useMemo(
+    () => (isStreaming ? splitMarkdownBlocksForStreaming(formattedContent) : null),
+    [isStreaming, formattedContent],
+  );
+  const skipHtml = needsRaw && !extras;
 
   return (
     <div
       className={`${baseProse} max-w-full min-w-0 break-words overflow-wrap-anywhere overflow-hidden ${className}`}
       style={inheritFontSize ? { fontSize: "inherit" } : undefined}
     >
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        // Until rehype-raw is in, inline HTML would show as literal tags
-        skipHtml={needsRaw && !extras}
-        components={components}
-      >
-        {formattedContent}
-      </ReactMarkdown>
+      {streamingBlocks && streamingBlocks.length > 1 ? (
+        <>
+          {streamingBlocks.slice(0, -1).map((block, idx) => (
+            <MemoMarkdownBlock
+              key={idx}
+              block={block}
+              remarkPlugins={remarkPlugins}
+              rehypePlugins={rehypePlugins}
+              skipHtml={skipHtml}
+              components={components}
+            />
+          ))}
+          <ReactMarkdown
+            remarkPlugins={remarkPlugins}
+            rehypePlugins={rehypePlugins}
+            skipHtml={skipHtml}
+            components={components}
+          >
+            {streamingBlocks[streamingBlocks.length - 1]}
+          </ReactMarkdown>
+        </>
+      ) : (
+        <ReactMarkdown
+          remarkPlugins={remarkPlugins}
+          rehypePlugins={rehypePlugins}
+          // Until rehype-raw is in, inline HTML would show as literal tags
+          skipHtml={skipHtml}
+          components={components}
+        >
+          {formattedContent}
+        </ReactMarkdown>
+      )}
     </div>
+  );
+});
+
+const MarkdownViewer = memo(function MarkdownViewer(props: MarkdownViewerProps) {
+  return (
+    <ErrorBoundary variant="inline" resetKey={props.content}>
+      <MarkdownViewerInner {...props} />
+    </ErrorBoundary>
   );
 });
 

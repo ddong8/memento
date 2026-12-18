@@ -6,6 +6,7 @@ import { api, DeviceTask, getApiBase, invalidateApiCache } from "@/lib/api-clien
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 // Where a phone push (Bark) lands: what the task is, what risky things it did,
 // how it ended, and a way to stop it.
@@ -68,11 +69,17 @@ export default function TaskPage() {
     load();
   }, [load, router, taskId]);
 
-  useEffect(() => {
-    if (!task || TERMINAL.has(task.status)) return;
-    const timer = setInterval(load, POLL_MS);
-    return () => clearInterval(timer);
-  }, [task, load]);
+  const isPolling = Boolean(task && !TERMINAL.has(task.status));
+  useVisibilityPoll(
+    async () => {
+      await load();
+    },
+    {
+      intervalMs: POLL_MS,
+      enabled: isPolling,
+      routePrefix: "/tasks",
+    },
+  );
 
   const stop = async () => {
     setStopping(true);

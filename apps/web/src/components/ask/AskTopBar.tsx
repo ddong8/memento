@@ -66,8 +66,8 @@ export const AskTopBar = memo(function AskTopBar({
   onExportMarkdown: () => void;
   onShare: () => void;
 }) {
-  const { t, locale } = useI18n();
-  const isZh = locale.startsWith("zh");
+  const { t } = useI18n();
+  const tb = t.askTopBar;
   const inspector = useMediaInspector();
   const { isPluginReady } = usePlugins();
   const studioReady = isPluginReady("studio");
@@ -118,27 +118,27 @@ export const AskTopBar = memo(function AskTopBar({
     const items: NativeMenuItem[] = [];
     if (hideDesktopPrimary) {
       if (inspector && inspector.mediaList.length > 0) {
-        items.push({ id: "workbench", label: inspector.isOpen ? (isZh ? "折叠工作台视窗" : "Close Workbench") : (isZh ? "展开工作台视窗" : "Open Workbench") });
+        items.push({ id: "workbench", label: inspector.isOpen ? tb.closeWorkbench : tb.openWorkbench });
       }
       if (studioReady) {
-        items.push({ id: "studio", label: isZh ? "AI 演播台（工作台插件）" : "AI Studio" });
+        items.push({ id: "studio", label: tb.aiStudioPlugin });
       }
-      items.push({ id: "quota", label: isZh ? "AI 额度监控" : "AI Quotas" });
-      items.push({ id: "theme", label: isZh ? "外观主题切换" : "Toggle Theme" });
+      items.push({ id: "quota", label: tb.aiQuotas });
+      items.push({ id: "theme", label: tb.toggleTheme });
       items.push({ type: "separator" });
     }
     if (activeConversationId) {
       if (hideGit && canReviewGit && onOpenGitDiff) {
-        items.push({ id: "git_diff", label: isZh ? "代码审阅与 Git 交付" : "Diff Review & Git" });
+        items.push({ id: "git_diff", label: tb.diffReviewAndGit });
       }
       if (hideSecondary && turnCount > 0 && onOpenHandoff) {
-        items.push({ id: "handoff", label: isZh ? "跨智能体移交任务" : "Handoff to Another Agent" });
+        items.push({ id: "handoff", label: tb.handoffToAgent });
       }
-      items.push({ id: "select", label: isZh ? "批量多选消息" : "Select messages", checked: selecting });
-      items.push({ id: "export", label: isZh ? "导出 Markdown" : "Export Markdown" });
-      items.push({ id: "share", label: isZh ? "分享完整会话" : "Share conversation" });
+      items.push({ id: "select", label: tb.selectMessages, checked: selecting });
+      items.push({ id: "export", label: tb.exportMarkdown });
+      items.push({ id: "share", label: tb.shareConversation });
     } else if (hideGit && canReviewGit && onOpenGitDiff) {
-      items.push({ id: "git_diff", label: isZh ? "代码审阅与 Git 交付" : "Diff Review & Git" });
+      items.push({ id: "git_diff", label: tb.diffReviewAndGit });
     }
     if (!items.some((it) => !("type" in it))) return;
     const id = await popupNativeMenu(items, moreRef.current);
@@ -173,8 +173,8 @@ export const AskTopBar = memo(function AskTopBar({
         <button
           type="button"
           onClick={() => window.dispatchEvent(new CustomEvent("memento_toggle_sidebar"))}
-          aria-label={isZh ? "打开侧边导航" : "Open sidebar"}
-          className="lg:hidden flex items-center justify-center min-h-[36px] min-w-[36px] -ml-1.5 rounded-lg text-[var(--aurora-fg2)] active:bg-[var(--aurora-chip)] shrink-0 transition-colors app-region-no-drag"
+          aria-label={tb.openSidebar}
+          className="memento-touch-target lg:hidden flex items-center justify-center min-h-[36px] min-w-[36px] -ml-1.5 rounded-lg text-[var(--aurora-fg2)] active:bg-[var(--aurora-chip)] shrink-0 transition-colors app-region-no-drag"
         >
           <Icon name="menu" size={18} />
         </button>
@@ -184,8 +184,8 @@ export const AskTopBar = memo(function AskTopBar({
           <button
             type="button"
             onClick={toggleCollapsed}
-            aria-label={isZh ? "展开侧边栏" : "Expand sidebar"}
-            className="hidden lg:flex items-center justify-center min-h-[32px] min-w-[32px] -ml-1 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] shrink-0 transition-colors app-region-no-drag"
+            aria-label={tb.expandSidebar}
+            className="memento-touch-target hidden lg:flex items-center justify-center min-h-[32px] min-w-[32px] -ml-1 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] shrink-0 transition-colors app-region-no-drag"
             style={{ border: "none", background: "transparent", cursor: "pointer" }}
           >
             <Icon name="sidebar" size={16} />
@@ -233,20 +233,21 @@ export const AskTopBar = memo(function AskTopBar({
               size="sm"
               icon="sidebar"
               onClick={inspector.toggleInspector}
-              aria-label={inspector.isOpen ? (isZh ? "折叠工作台视窗" : "Collapse workbench inspector") : (isZh ? "展开工作台预览" : "Open workbench inspector")}
+              aria-label={inspector.isOpen ? tb.closeWorkbench : tb.openWorkbenchPreview}
+              className="memento-touch-target"
               style={inspector.isOpen ? { background: "var(--aurora-accent-soft)", color: "var(--aurora-accent)", borderColor: "color-mix(in srgb, var(--aurora-accent) 30%, transparent)" } : undefined}
             >
               <span className="flex items-center gap-1 sm:gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                 <span className="font-medium">
                   {inspector.isOpen ? (
-                    <span className="askbar-show-860">{isZh ? "工作台" : "Desk"}</span>
+                    <span className="askbar-show-860">{tb.workbenchShort}</span>
                   ) : (
                     <>
                       <span className="askbar-wb-full">
-                        {inspector.mediaList.some((m) => m.type === "markdown") ? (isZh ? "工作台预览" : "Workbench") : (isZh ? "媒体视窗" : "Media")}
+                        {inspector.mediaList.some((m) => m.type === "markdown") ? tb.workbenchPreview : tb.mediaWindow}
                       </span>
-                      <span className="askbar-wb-short">{isZh ? "工作台" : "Desk"}</span>
+                      <span className="askbar-wb-short">{tb.workbenchShort}</span>
                     </>
                   )}
                 </span>
@@ -266,11 +267,11 @@ export const AskTopBar = memo(function AskTopBar({
               size="sm"
               icon="film"
               onClick={openStudio}
-              aria-label={isZh ? "AI 演播台" : "AI Studio"}
-              className="askbar-icon-1020"
+              aria-label={tb.aiStudio}
+              className="memento-touch-target askbar-icon-1020"
             >
               <span className="askbar-show-1020 font-medium">
-                {isZh ? "演播台" : "Studio"}
+                {tb.studioShort}
               </span>
             </Btn>
           </div>
@@ -284,11 +285,11 @@ export const AskTopBar = memo(function AskTopBar({
               size="sm"
               icon="code"
               onClick={onOpenGitDiff}
-              aria-label={isZh ? "代码审阅与 Git 交付" : "Diff Review & Git"}
-              className="askbar-icon-1020"
+              aria-label={tb.diffReviewAndGit}
+              className="memento-touch-target askbar-icon-1020"
             >
               <span className="askbar-show-1020 font-medium">
-                {isZh ? "代码审阅" : "Diff"}
+                {tb.diffShort}
               </span>
             </Btn>
           </div>
@@ -304,10 +305,11 @@ export const AskTopBar = memo(function AskTopBar({
               void api.getAgentQuotas(selectedDevice);
             }}
             onClick={() => onOpenQuota()}
+            className="memento-touch-target"
             aria-label={
               modelQuota?.perModel && modelQuota.percent != null
-                ? `${isZh ? "当前对话模型" : "This conversation's model"} ${modelQuota.label}: ${Math.round(modelQuota.percent)}%`
-                : isZh ? "查看 AI 额度" : "View AI Quotas"
+                ? `${tb.currentModelQuota} ${modelQuota.label}: ${Math.round(modelQuota.percent)}%`
+                : tb.viewAiQuotas
             }
           >
             <span className="flex items-center gap-1">
@@ -316,19 +318,19 @@ export const AskTopBar = memo(function AskTopBar({
                   quotasData?.device_online === false ? "bg-amber-400" : "bg-cyan-400"
                 }`}
               />
-              <span className="askbar-show-1380 text-xs font-medium">AI 额度</span>
+              <span className="askbar-show-1380 text-xs font-medium">{tb.aiQuotaShort}</span>
               {(() => {
                 if (quotasData?.device_online === false) {
                   return (
                     <span className="quota-badge-amber text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
-                      离线
+                      {tb.quotaOffline}
                     </span>
                   );
                 }
                 if (quotasData?.is_fallback) {
                   return (
                     <span className="quota-badge-neutral text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
-                      未上报
+                      {tb.quotaUnreported}
                     </span>
                   );
                 }
@@ -342,7 +344,7 @@ export const AskTopBar = memo(function AskTopBar({
                 if (!targetTool?.available) {
                   return (
                     <span className="quota-badge-neutral text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
-                      未启动
+                      {tb.quotaStopped}
                     </span>
                   );
                 }
@@ -367,7 +369,7 @@ export const AskTopBar = memo(function AskTopBar({
                 }
                 return (
                   <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full quota-badge-emerald">
-                    可用
+                    {tb.quotaAvailable}
                   </span>
                 );
               })()}
@@ -381,8 +383,8 @@ export const AskTopBar = memo(function AskTopBar({
           size="sm"
           icon="clock"
           onClick={onOpenHistory}
-          aria-label={isZh ? "查看历史对话" : "View history"}
-          className="shrink-0"
+          aria-label={tb.viewHistory}
+          className="memento-touch-target shrink-0"
         >
           <span className="askbar-show-860">{t.ask.historyTitle}</span>
           {conversationCount > 0 && (
@@ -409,7 +411,7 @@ export const AskTopBar = memo(function AskTopBar({
           icon="plus"
           onClick={onNewChat}
           aria-label={t.ask.newChat}
-          className="shrink-0 askbar-icon-1020"
+          className="memento-touch-target shrink-0 askbar-icon-1020"
         >
           <span className="askbar-show-1020">{t.ask.newChat}</span>
         </Btn>
@@ -423,10 +425,10 @@ export const AskTopBar = memo(function AskTopBar({
                 size="sm"
                 icon="arrow_right"
                 onClick={onOpenHandoff}
-                aria-label={isZh ? "跨智能体移交任务" : "Handoff to another agent"}
-                className="shrink-0 askbar-icon-1380"
+                aria-label={tb.handoffToAgent}
+                className="memento-touch-target shrink-0 askbar-icon-1380"
               >
-                <span className="askbar-show-1380 font-medium">{isZh ? "移交" : "Handoff"}</span>
+                <span className="askbar-show-1380 font-medium">{tb.handoffShort}</span>
               </Btn>
             )}
             <Btn
@@ -436,30 +438,30 @@ export const AskTopBar = memo(function AskTopBar({
               onClick={() => {
                 onToggleSelectTurns();
               }}
-              aria-label={isZh ? "多选消息/问答分享" : "Select messages to share"}
-              className="shrink-0 askbar-icon-1380"
+              aria-label={tb.selectMessagesAria}
+              className="memento-touch-target shrink-0 askbar-icon-1380"
             >
-              <span className="askbar-show-1380">{isZh ? "多选" : "Select"}</span>
+              <span className="askbar-show-1380">{tb.selectShort}</span>
             </Btn>
             <Btn
               variant="glass"
               size="sm"
               icon="download"
               onClick={onExportMarkdown}
-              aria-label={isZh ? "导出 Markdown" : "Export Markdown report"}
-              className="shrink-0 askbar-icon-1380"
+              aria-label={tb.exportMarkdown}
+              className="memento-touch-target shrink-0 askbar-icon-1380"
             >
-              <span className="askbar-show-1380">{isZh ? "导出" : "Export"}</span>
+              <span className="askbar-show-1380">{tb.exportShort}</span>
             </Btn>
             <Btn
               variant="glass"
               size="sm"
               icon="share"
               onClick={() => onShare()}
-              aria-label={isZh ? "分享整场对话" : "Share full conversation"}
-              className="shrink-0 askbar-icon-1380"
+              aria-label={tb.shareFullAria}
+              className="memento-touch-target shrink-0 askbar-icon-1380"
             >
-              <span className="askbar-show-1380">{isZh ? "分享" : "Share"}</span>
+              <span className="askbar-show-1380">{tb.shareShort}</span>
             </Btn>
           </div>
         )}
@@ -470,8 +472,8 @@ export const AskTopBar = memo(function AskTopBar({
             size="sm"
             icon="more"
             onClick={() => void openMoreMenu()}
-            aria-label={isZh ? "更多会话操作" : "More actions"}
-            className="shrink-0"
+            aria-label={tb.moreActions}
+            className="memento-touch-target shrink-0"
             style={{ width: 32, padding: 0 }}
           />
 
@@ -496,7 +498,7 @@ export const AskTopBar = memo(function AskTopBar({
                   >
                     <span className="flex items-center gap-2">
                       <Icon name="sidebar" size={14} className="text-emerald-400" />
-                      <span>{inspector.isOpen ? (isZh ? "折叠工作台视窗" : "Close Workbench") : (isZh ? "展开工作台视窗" : "Open Workbench")}</span>
+                      <span>{inspector.isOpen ? tb.closeWorkbench : tb.openWorkbench}</span>
                     </span>
                     <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-mono font-bold">
                       {inspector.mediaList.length}
@@ -516,10 +518,10 @@ export const AskTopBar = memo(function AskTopBar({
                   >
                     <span className="flex items-center gap-2">
                       <Icon name="film" size={14} className="text-[var(--aurora-accent)]" />
-                      <span>{isZh ? "AI 演播台" : "AI Studio"}</span>
+                      <span>{tb.aiStudio}</span>
                     </span>
                     <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] font-medium">
-                      工作台
+                      {tb.workbenchShort}
                     </span>
                   </button>
                 )}
@@ -535,7 +537,7 @@ export const AskTopBar = memo(function AskTopBar({
                 >
                   <span className="flex items-center gap-2">
                     <Icon name="activity" size={14} className="text-cyan-400" />
-                    <span>AI 额度监控</span>
+                    <span>{tb.aiQuotas}</span>
                   </span>
                   {(() => {
                     const targetTool = executionMode === "claude"
@@ -568,7 +570,7 @@ export const AskTopBar = memo(function AskTopBar({
                 >
                   <span className="flex items-center gap-2">
                     <Icon name={theme === "dark" ? "sun" : "moon"} size={14} className="text-amber-400" />
-                    <span>{isZh ? "外观主题切换" : "Toggle Theme"}</span>
+                    <span>{tb.toggleTheme}</span>
                   </span>
                   <span className="text-[10px] text-[var(--aurora-fg3)] capitalize">{theme}</span>
                 </button>
@@ -585,7 +587,7 @@ export const AskTopBar = memo(function AskTopBar({
                     className="askbar-only-lt-680 px-3 py-2 text-xs items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
                   >
                     <Icon name="code" size={14} className="text-[var(--aurora-accent)]" />
-                    <span>{isZh ? "代码审阅与 Git 交付" : "Diff Review & Git"}</span>
+                    <span>{tb.diffReviewAndGit}</span>
                   </button>
                 )}
 
@@ -599,7 +601,7 @@ export const AskTopBar = memo(function AskTopBar({
                     className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
                   >
                     <Icon name="arrow_right" size={14} className="text-[var(--aurora-accent)]" />
-                    <span>{isZh ? "跨智能体移交任务" : "Handoff to Another Agent"}</span>
+                    <span>{tb.handoffToAgent}</span>
                   </button>
                 )}
 
@@ -616,7 +618,7 @@ export const AskTopBar = memo(function AskTopBar({
                       }`}
                     >
                       <Icon name="layers" size={14} />
-                      <span>{selecting ? (isZh ? "退出多选模式" : "Exit selection") : (isZh ? "批量多选消息" : "Select messages")}</span>
+                      <span>{selecting ? tb.exitSelection : tb.selectMessages}</span>
                     </button>
                     <button
                       type="button"
@@ -627,7 +629,7 @@ export const AskTopBar = memo(function AskTopBar({
                       className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
                     >
                       <Icon name="download" size={14} />
-                      <span>{isZh ? "导出 Markdown" : "Export Markdown"}</span>
+                      <span>{tb.exportMarkdown}</span>
                     </button>
                     <button
                       type="button"
@@ -638,7 +640,7 @@ export const AskTopBar = memo(function AskTopBar({
                       className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
                     >
                       <Icon name="share" size={14} />
-                      <span>{isZh ? "分享完整会话" : "Share conversation"}</span>
+                      <span>{tb.shareConversation}</span>
                     </button>
                   </>
                 )}

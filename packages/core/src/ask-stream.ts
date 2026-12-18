@@ -1,4 +1,4 @@
-import type { AskRequest, AskStreamEvent } from "./events.js";
+import type { AskRequest, AskStreamEvent, CoreLocale } from "./events.js";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -9,6 +9,10 @@ export interface AskStreamOptions {
   fetch?: FetchLike;
   /** The server sends a keepalive every 8 s; this long without a byte means the connection is dead. */
   idleTimeoutMs?: number;
+  /** Max time to wait for response headers when opening a connection (guards half-open sockets). */
+  openTimeoutMs?: number;
+  /** Locale for user-facing error messages (defaults to "zh-CN"). */
+  locale?: CoreLocale;
   onEvent: (event: AskStreamEvent) => void;
   /** The run is no longer on the server (finished a while ago, or the server restarted). */
   onRunGone?: () => void;
@@ -23,6 +27,7 @@ export class AskStreamError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly retryable?: boolean,
   ) {
     super(message);
     this.name = "AskStreamError";
@@ -51,7 +56,10 @@ export class AskStream {
   private readonly fetchImpl: FetchLike;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly idleTimeoutMs: number;
+  private readonly openTimeoutMs: number;
+  private readonly locale: CoreLocale;
   private cancelled = false;
+  private reconnecting = false;
   private request: AbortController | undefined;
 
   private constructor(
@@ -64,6 +72,8 @@ export class AskStream {
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.sleep = options.sleep ?? defaultSleep;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 30_000;
+    this.openTimeoutMs = options.openTimeoutMs ?? 15_000;
+    this.locale = options.locale ?? "zh-CN";
   }
 
   /** Start a run. Retries the send (with the same request id) until the server has it. */
@@ -98,9 +108,12 @@ export class AskStream {
     this.request?.abort();
   }
 
-  /** Drop the current connection and resume from the last event right away. */
+  /** Drop the current connection and resume from the last event right away (zero backoff). */
   reconnect(): void {
-    if (this.conversationId) this.request?.abort();
+    if (this.conversationId && !this.cancelled) {
+      this.reconnecting = true;
+      this.request?.abort();
+    }
   }
 
   /** Stop the run itself, including any device task it's waiting on. */
@@ -138,10 +151,10 @@ export class AskStream {
         try {
           const response = await this.open(`${this.base}/api/ask`, { method: "POST", body: JSON.stringify(body) });
           if (response.status === 409) {
-            this.options.onEvent({ type: "error", message: "这个对话还有任务在运行，请等它结束或先停止" });
+            this.options.onEvent({ type: "error", message: describeBusy(this.locale) });
             return;
           }
-          if (!response.ok) throw new AskStreamError(describeStatus(response.status), response.status);
+          if (!response.ok) throw new AskStreamError(describeStatus(response.status, this.locale), response.status);
           done = await this.consume(response);
           break;
         } catch (e) {
@@ -152,7 +165,7 @@ export class AskStream {
             await this.sleep(1200 * attempt);
             continue;
           }
-          this.options.onEvent({ type: "error", message: describeError(e) });
+          this.options.onEvent({ type: "error", message: describeError(e, this.locale) });
           return;
         }
       }
@@ -185,13 +198,24 @@ export class AskStream {
           this.options.onRunGone?.();
           return;
         }
-        if (!response.ok) throw new AskStreamError(describeStatus(response.status), response.status);
+        if (isNonRetryableStatus(response.status)) {
+          this.options.onEvent({ type: "error", message: describeStatus(response.status, this.locale) });
+          return;
+        }
+        if (!response.ok) throw new AskStreamError(describeStatus(response.status, this.locale), response.status);
         const before = this.lastEventId;
         if (await this.consume(response)) return;
         if (this.lastEventId > before) failures = 0;
-      } catch {
+      } catch (e) {
         if (this.cancelled) return;
-        // An abort from reconnect(): resume at once.
+        if (e instanceof AskStreamError && e.status !== undefined && isNonRetryableStatus(e.status)) {
+          this.options.onEvent({ type: "error", message: e.message });
+          return;
+        }
+      }
+      if (this.reconnecting) {
+        this.reconnecting = false;
+        continue;
       }
       failures++;
       await this.sleep(Math.min(2 * failures, 15) * 1000);
@@ -201,13 +225,27 @@ export class AskStream {
   private async open(url: string, init: RequestInit): Promise<Response> {
     const controller = new AbortController();
     this.request = controller;
-    return this.fetchImpl(url, { ...init, headers: this.headers(true), signal: controller.signal });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.openTimeoutMs);
+    try {
+      return await this.fetchImpl(url, { ...init, headers: this.headers(true), signal: controller.signal });
+    } catch (e) {
+      if (timedOut) {
+        throw new AskStreamError(describeOpenTimeout(this.locale), undefined, true);
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Read one SSE response, dispatching events. Resolves true once the run is done. */
   private async consume(response: Response): Promise<boolean> {
     const reader = response.body?.getReader();
-    if (!reader) throw new AskStreamError("服务器没有返回数据流");
+    if (!reader) throw new AskStreamError(describeEmptyStream(this.locale));
     const decoder = new TextDecoder();
     let buffer = "";
     let done = false;
@@ -230,10 +268,16 @@ export class AskStream {
           continue; // a single malformed frame
         }
         if (event.type === "conversation_id" && event.id) this.conversationId = event.id;
-        if (event.type === "done") done = true;
+        if (event.type === "run_started" && event.conversation_id) this.conversationId = event.conversation_id;
+        if (event.type === "done" || event.type === "cancelled") done = true;
         this.options.onEvent(event);
       }
     };
+
+    const onAbort = () => {
+      reader.cancel().catch(() => {});
+    };
+    controller?.signal.addEventListener("abort", onAbort, { once: true });
 
     let idle: ReturnType<typeof setTimeout> | undefined;
     const armIdle = () => {
@@ -265,25 +309,63 @@ export class AskStream {
       if (buffer.trim()) processFrame(buffer);
     } finally {
       if (idle) clearTimeout(idle);
+      controller?.signal.removeEventListener("abort", onAbort);
     }
     return done;
   }
 }
 
-function describeStatus(status: number): string {
+function isNonRetryableStatus(status: number): boolean {
+  return status === 400 || status === 401 || status === 403;
+}
+
+function describeBusy(locale: CoreLocale): string {
+  return locale === "en-US"
+    ? "A task is already running in this conversation. Wait for it to finish or stop it first."
+    : "这个对话还有任务在运行，请等它结束或先停止";
+}
+
+function describeEmptyStream(locale: CoreLocale): string {
+  return locale === "en-US" ? "Server did not return a data stream" : "服务器没有返回数据流";
+}
+
+function describeOpenTimeout(locale: CoreLocale): string {
+  return locale === "en-US"
+    ? "Connection to the server timed out. Please try again."
+    : "连接服务器超时，请稍候重试";
+}
+
+function describeStatus(status: number, locale: CoreLocale = "zh-CN"): string {
+  if (locale === "en-US") {
+    if (status >= 500) return `Server is busy or restarting (HTTP ${status}), please try again shortly`;
+    if (status === 401) return "Session expired, please sign in again";
+    if (status === 403) return "Access denied (HTTP 403)";
+    if (status === 400) return "Invalid request (HTTP 400)";
+    return `Request failed (HTTP ${status})`;
+  }
   if (status >= 500) return `服务端暂时繁忙或正在重启升级（HTTP ${status}），请稍候重试`;
   if (status === 401) return "登录已过期，请重新登录";
+  if (status === 403) return "没有权限访问该资源（HTTP 403）";
+  if (status === 400) return "请求参数有误（HTTP 400）";
   return `请求失败（HTTP ${status}）`;
 }
 
 function isRetryable(e: unknown): boolean {
-  if (e instanceof AskStreamError) return e.status !== undefined && e.status >= 502 && e.status <= 504;
+  if (e instanceof AskStreamError) {
+    if (e.retryable) return true;
+    return e.status !== undefined && e.status >= 502 && e.status <= 504;
+  }
   // fetch rejects with a TypeError when the network is down or the connection dropped.
   return e instanceof TypeError || (e instanceof Error && e.name === "AbortError");
 }
 
-function describeError(e: unknown): string {
+function describeError(e: unknown, locale: CoreLocale = "zh-CN"): string {
   if (e instanceof AskStreamError) return e.message;
-  if (e instanceof TypeError) return "网络连接不可用，请检查网络后重试";
-  return `请求异常：${e instanceof Error ? e.message : String(e)}`;
+  if (e instanceof TypeError) {
+    return locale === "en-US"
+      ? "Network unavailable. Please check your connection and try again."
+      : "网络连接不可用，请检查网络后重试";
+  }
+  const msg = e instanceof Error ? e.message : String(e);
+  return locale === "en-US" ? `Request error: ${msg}` : `请求异常：${msg}`;
 }

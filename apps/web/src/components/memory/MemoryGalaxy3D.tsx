@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Icon } from "@/components/aurora/Icon";
+import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
+import { disposeThreeScene } from "@/lib/three-dispose";
 
 export interface GalaxyNode {
   id: string;
@@ -53,6 +55,7 @@ const TYPE_COLOR_HEX: Record<string, string> = {
 
 // Module-level CanvasTexture cache to avoid redrawing 2D canvases & re-uploading textures on filter/tab switch
 const galaxyTextTextureCache = new Map<string, THREE.CanvasTexture>();
+let activeMemoryGalaxyInstances = 0;
 
 /** Entity types as shown in the legend */
 const TYPE_LABEL: Record<string, string> = {
@@ -138,7 +141,7 @@ interface EdgePulsePair {
   phase: number;
 }
 
-export default function MemoryGalaxy3D({
+function MemoryGalaxy3DInner({
   nodes,
   edges,
   selectedNodeId,
@@ -215,6 +218,8 @@ export default function MemoryGalaxy3D({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+
+    activeMemoryGalaxyInstances += 1;
 
     let lastW = container.clientWidth || 600;
     let lastH = container.clientHeight || 500;
@@ -779,7 +784,16 @@ export default function MemoryGalaxy3D({
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
-      renderer.dispose();
+      activeMemoryGalaxyInstances = Math.max(0, activeMemoryGalaxyInstances - 1);
+      const sharedTextures =
+        activeMemoryGalaxyInstances > 0 ? new Set<THREE.Texture>(galaxyTextTextureCache.values()) : undefined;
+      disposeThreeScene(scene, renderer, { skipTextures: sharedTextures });
+      if (activeMemoryGalaxyInstances === 0) {
+        for (const tex of galaxyTextTextureCache.values()) {
+          tex.dispose();
+        }
+        galaxyTextTextureCache.clear();
+      }
     };
   }, []);
 
@@ -1114,5 +1128,13 @@ export default function MemoryGalaxy3D({
         </div>
       </div>
     </div>
+  );
+}
+
+export default function MemoryGalaxy3D(props: MemoryGalaxy3DProps) {
+  return (
+    <ErrorBoundary variant="card" label="3D Memory Galaxy" className={props.className}>
+      <MemoryGalaxy3DInner {...props} />
+    </ErrorBoundary>
   );
 }

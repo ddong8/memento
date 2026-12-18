@@ -7,7 +7,7 @@ import { api, ConversationMeta, ExportDiagnostics } from "@/lib/api-client";
 import { fmt, useI18n } from "@/lib/i18n";
 import ConversationViewer from "@/components/viewers/ConversationViewer";
 import { ToolGlyph } from "@/components/aurora/Icon";
-import { Chip, Btn } from "@/components/aurora/primitives";
+import { Chip, Btn, Glass, Skeleton } from "@/components/aurora/primitives";
 
 const ShareModal = dynamic(
   () => import("@/components/ShareModal").then((m) => m.ShareModal),
@@ -55,7 +55,36 @@ export default function ConversationPage() {
 
   useEffect(() => { api.getConversation(docId).then(setMeta).catch(console.error); }, [docId]);
 
-  if (!meta) return <div className="text-gray-400 mt-20 text-center">{t.loading}</div>;
+  if (!meta) {
+    return (
+      <div className="max-w-4xl mx-auto space-y-4 py-2" aria-busy="true" aria-label={t.loading}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0 }}>
+            <Skeleton width={32} height={32} radius={8} />
+            <Skeleton width="52%" height={24} />
+          </div>
+          <Skeleton width={76} height={30} radius={8} />
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Skeleton width={78} height={22} radius={999} />
+          <Skeleton width={92} height={22} radius={999} />
+          <Skeleton width={136} height={22} radius={999} />
+        </div>
+        <div className="space-y-3 pt-2">
+          {[0, 1, 2, 3].map((i) => (
+            <Glass key={i} padding={16} radius={16} className="space-y-2.5">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Skeleton width={56} height={18} radius={999} />
+                <Skeleton width={88} height={12} />
+              </div>
+              <Skeleton width="92%" height={14} />
+              <Skeleton width={`${64 + (i % 3) * 11}%`} height={14} />
+            </Glass>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   const plans = meta.related_plans || [];
   const diagnostics = (meta.metadata?.export_diagnostics as ExportDiagnostics | undefined) || null;

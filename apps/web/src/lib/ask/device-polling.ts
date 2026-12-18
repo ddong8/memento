@@ -182,8 +182,10 @@ function defaultVisibility(fn: () => void): () => void {
   if (typeof document === "undefined") return () => {};
   document.addEventListener("visibilitychange", fn);
   window.addEventListener("memento_app_active", fn);
+  window.addEventListener("memento_wake_stream", fn);
   return () => {
     document.removeEventListener("visibilitychange", fn);
     window.removeEventListener("memento_app_active", fn);
+    window.removeEventListener("memento_wake_stream", fn);
   };
 }

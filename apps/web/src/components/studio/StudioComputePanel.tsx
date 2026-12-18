@@ -125,23 +125,6 @@ export function StudioComputePanel({
     void fetchAccount(false);
   }, [fetchAccount]);
 
-  // 面板打开时定期刷新运行态（运行中/启动中 3 秒一次，空闲 15 秒一次）
-  useEffect(() => {
-    const active = compute && compute.status !== "offline" && compute.status !== "error";
-    const interval = active ? 3000 : 15000;
-    const timer = setInterval(async () => {
-      try {
-        const res = await studioApi.computeStatus();
-        onComputeChange(res.compute);
-      } catch {
-        // ignore transient errors
-      }
-    }, interval);
-    return () => clearInterval(timer);
-    // Polls faster while the compute is starting/working; restarts only when its status changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compute?.status, onComputeChange]);
-
   const st = compute?.status || "offline";
   const isReady = st === "ready";
   const isTransitional = st === "connecting" || st === "awaiting_gpu" || st === "booting" || st === "stopping";

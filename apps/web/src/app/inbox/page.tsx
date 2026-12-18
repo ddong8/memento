@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { authFetch, getApiBase } from "@/lib/api-client";
-import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import TodoPanel from "@/components/todos/TodoPanel";
 import ScheduledTasksPanel from "@/components/todos/ScheduledTasksPanel";
 
@@ -53,6 +53,29 @@ export default function InboxPage() {
         </p>
 
       <Glass padding={6} radius={20}>
+        {!loaded && (
+          <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 10 }}>
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "10px 6px",
+                  borderTop: i === 0 ? "none" : "1px solid var(--aurora-border)",
+                }}
+              >
+                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <Skeleton width={`${52 + i * 12}%`} height={15} />
+                  <Skeleton width={`${34 + i * 8}%`} height={11} />
+                </div>
+                <Skeleton width={64} height={28} radius={8} />
+              </div>
+            ))}
+          </div>
+        )}
         {loaded && items.length === 0 && (
           <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 32 }}>
             {t.inbox.empty}

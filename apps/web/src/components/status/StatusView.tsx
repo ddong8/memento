@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api, getApiBase, openServerSwitchModal, testServerConnection } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Btn, Glass, TopBar, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 /* The health overview is a loose JSON document (see server/services/health_service.py). */
 type Obj = Record<string, unknown>;
@@ -222,7 +223,7 @@ export function StatusView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const [evalJob, setEvalJob] = useState<Obj | null>(null);
   const [activeServerUrl, setActiveServerUrl] = useState<string>("");
   const [serverLatencyMs, setServerLatencyMs] = useState<number | null>(null);
-  const poll = useRef<ReturnType<typeof setInterval> | null>(null);
+  const evalRunning = evalJob?.status === "running";
 
   const checkServerLatency = useCallback(async () => {
     let url = getApiBase().replace(/\/+$/, "");
@@ -256,27 +257,27 @@ export function StatusView({ hideTopBar = false }: { hideTopBar?: boolean }) {
     }, 0);
     return () => {
       clearTimeout(id);
-      if (poll.current) clearInterval(poll.current);
     };
   }, [load, checkServerLatency]);
+
+  useVisibilityPoll(
+    async (signal) => {
+      const job = obj((await api.getEvals()).job);
+      if (signal.aborted) return;
+      setEvalJob(job);
+      if (job.status !== "running") {
+        void load();
+      }
+    },
+    {
+      intervalMs: 5000,
+      enabled: evalRunning,
+    },
+  );
 
   const runEval = async (rebuild: boolean) => {
     try {
       setEvalJob(await api.runEval(rebuild));
-      if (poll.current) clearInterval(poll.current);
-      poll.current = setInterval(async () => {
-        try {
-          const job = obj((await api.getEvals()).job);
-          setEvalJob(job);
-          if (job.status !== "running") {
-            if (poll.current) clearInterval(poll.current);
-            poll.current = null;
-            load();
-          }
-        } catch {
-          // keep polling
-        }
-      }, 5000);
     } catch (e) {
       setError(fmt(h.evalStartFailed, { error: (e as Error).message }));
     }

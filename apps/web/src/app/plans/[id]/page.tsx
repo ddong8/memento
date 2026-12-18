@@ -9,6 +9,7 @@ import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { AGENTS, agentName, duration, OPEN_PLAN, PLAN_STATUS, planProgress, planStages, STEP_STATUS, workspaceNote } from "@/lib/plans/display";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 // One collaborative task: its sub-tasks stage by stage (each stage waits on the ones above), who does
 // each one where, what came back, and the summary at the end. Also where a phone push lands.
@@ -187,11 +188,16 @@ export default function PlanPage() {
   }, [load, router, planId]);
 
   const open = !!plan && OPEN_PLAN.has(plan.status);
-  useEffect(() => {
-    if (!open) return;
-    const timer = setInterval(load, POLL_MS);
-    return () => clearInterval(timer);
-  }, [open, load]);
+  useVisibilityPoll(
+    async () => {
+      await load();
+    },
+    {
+      intervalMs: POLL_MS,
+      enabled: open,
+      routePrefix: "/plans",
+    },
+  );
 
   const act = async (fn: () => Promise<AgentPlan>) => {
     setBusy(true);

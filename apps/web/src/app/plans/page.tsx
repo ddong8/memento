@@ -8,6 +8,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { OPEN_PLAN, PLAN_STATUS, planProgress } from "@/lib/plans/display";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 // Collaborative tasks: a big task split into sub-tasks that several agents on several devices do at once.
 
@@ -43,11 +44,16 @@ export default function PlansPage() {
   }, [load]);
 
   const anyOpen = (plans || []).some((p) => OPEN_PLAN.has(p.status));
-  useEffect(() => {
-    if (!anyOpen) return;
-    const timer = setInterval(load, POLL_MS);
-    return () => clearInterval(timer);
-  }, [anyOpen, load]);
+  useVisibilityPoll(
+    async () => {
+      await load();
+    },
+    {
+      intervalMs: POLL_MS,
+      enabled: anyOpen,
+      routePrefix: "/plans",
+    },
+  );
 
   const create = async () => {
     if (!goal.trim()) return;

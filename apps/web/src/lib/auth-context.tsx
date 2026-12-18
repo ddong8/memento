@@ -3,9 +3,22 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { api, invalidateApiCache, UserInfo } from "./api-client";
+import { clearAllAskCaches } from "./ask/cache";
 import { desktop } from "./desktop";
-import { wakeLiveEvents } from "./live-events";
+import { resetLiveEvents, wakeLiveEvents } from "./live-events";
 import { startNotificationFeedPoller } from "./native-notify";
+import { clearVideoCache } from "./video-cache";
+
+/**
+ * Flush all user-scoped in-memory caches, ETag tables, live SSE connections,
+ * Ask local snapshots, and video cache entries when signing out or switching accounts.
+ */
+export function resetUserSessionState(): void {
+  invalidateApiCache();
+  resetLiveEvents();
+  clearAllAskCaches();
+  void clearVideoCache();
+}
 
 interface AuthState {
   user: UserInfo | null;
@@ -142,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const errMsg = err instanceof Error ? err.message : String(err || "");
         if (errMsg === "Unauthorized" || errMsg.includes("401")) {
           localStorage.removeItem("dr_token");
+          resetUserSessionState();
           setToken(null);
         }
       })
@@ -187,9 +201,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await api.login(email, password);
+    resetUserSessionState();
     localStorage.setItem("dr_token", res.access_token);
-    invalidateApiCache("/api/devices");
-    invalidateApiCache("/api/agent/quotas");
     wakeLiveEvents();
     const me = await api.getMe(res.access_token);
     // Desktop hand-off: start the local daemon via Electron IPC BEFORE flipping React auth state,
@@ -201,9 +214,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setAccessToken = useCallback(async (newToken: string) => {
+    resetUserSessionState();
     localStorage.setItem("dr_token", newToken);
-    invalidateApiCache("/api/devices");
-    invalidateApiCache("/api/agent/quotas");
     wakeLiveEvents();
     const me = await api.getMe(newToken);
     maybePostTokenToDesktop(me.collector_token);
@@ -218,10 +230,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
-    invalidateApiCache();
+    localStorage.removeItem("dr_token");
+    resetUserSessionState();
     setUser(null);
     setToken(null);
-    localStorage.removeItem("dr_token");
     router.replace("/auth/login");
   }, [router]);
 

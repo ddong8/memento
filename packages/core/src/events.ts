@@ -1,3 +1,6 @@
+/** Supported UI locales for user-facing labels and messages produced by @memento/core. */
+export type CoreLocale = "zh-CN" | "en-US";
+
 /** One step of a structured agent run, as reported by the device (see the daemon's agent stream). */
 export type TaskToolStatus = "running" | "background" | "done" | "failed";
 
@@ -158,17 +161,52 @@ export interface AskSource {
 
 /** Events of one ask run, in the order the server streams them. */
 export type AskStreamEvent =
-  | { type: "conversation_id"; id: string; title?: string }
+  | { type: "run_started"; conversation_id?: string; run_id?: string; execution_mode?: string }
+  | { type: "conversation_id"; id: string; title?: string; execution_mode?: string; user_created_at?: string }
   | { type: "sources"; sources: AskSource[] }
-  | { type: "tool_call"; id?: string; tool_call_id?: string; name: string; args?: Record<string, unknown>; device_name?: string }
-  | { type: "task_progress"; task_id?: string; tool_call_id?: string; device_name?: string; status?: string }
-  | { type: "task_chunk"; task_id?: string; tool_call_id?: string; device_name?: string; stream: "stdout" | "stderr"; text: string }
+  | {
+      type: "context_stats";
+      estimated_tokens?: number;
+      raw_tokens?: number;
+      budget_tokens?: number;
+      total_turns?: number;
+      active_turns?: number;
+      compacted_turns?: number;
+      has_checkpoint?: boolean;
+      checkpoint_summary?: string;
+      compact_recommended?: boolean;
+      in_loop?: boolean;
+    }
+  | {
+      type: "context_compacted";
+      scope?: "history" | "tool_output" | string;
+      mode?: "auto" | "manual" | string;
+      before_tokens?: number;
+      after_tokens?: number;
+      saved_tokens?: number;
+      compacted_turns?: number;
+      summary?: string;
+    }
+  | {
+      type: "tool_call";
+      id?: string;
+      tool_call_id?: string;
+      name: string;
+      args?: Record<string, unknown>;
+      device_name?: string;
+      call?: Record<string, unknown>;
+    }
+  | { type: "task_progress"; task_id?: string; tool_call_id?: string; device_id?: string; device_name?: string; status?: string }
+  | { type: "task_chunk"; task_id?: string | null; tool_call_id?: string; device_name?: string; stream: "stdout" | "stderr"; text: string }
+  | { type: "tool_stream"; task_id?: string | null; tool_call_id?: string; device_name?: string; stream?: "stdout" | "stderr"; text: string }
   | { type: "task_alert"; task_id?: string; tool_call_id?: string; device_name?: string; alert: TaskAlert }
   | { type: "task_event"; task_id?: string; tool_call_id?: string; event: TaskEvent }
+  | { type: "checkpoint"; data?: { task_id?: string; session_id?: string; [key: string]: unknown } }
   | { type: "tool_result"; task_id?: string; tool_call_id?: string; result: TaskResult }
   | { type: "thinking"; text: string }
   | { type: "delta"; text: string }
-  | { type: "done" }
+  | { type: "done"; assistant_created_at?: string; duration_ms?: number; cached?: boolean }
+  | { type: "cancelled"; message?: string }
   | { type: "error"; message: string }
   | { type: "ping" };
 

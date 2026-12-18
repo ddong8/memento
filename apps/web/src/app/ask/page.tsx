@@ -8,7 +8,7 @@ import { PERMISSION_MODE_OPTIONS, defaultPermissionMode, normalizePermissionMode
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getApiBase, authFetch, api, forgetRunStatus, DeviceSummary, AskConversationSummary, ProjectSummary, seedApiEtagCache, invalidateApiCache, type AgentQuotasResponse, type AskConversationDetail, type AskRunSummary } from "@/lib/api-client";
+import { getApiBase, authFetch, api, forgetRunStatus, DeviceSummary, AskConversationSummary, ProjectSummary, seedApiEtagCache, invalidateApiCache, type AskConversationDetail, type AskRunSummary } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
@@ -76,6 +76,9 @@ import {
 import { MultiSelectShareBar } from "@/components/ask/MultiSelectShareBar";
 import { useMobileKeyboardOffset } from "@/hooks/useMobileKeyboardOffset";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
+import { useAskQuotas } from "@/hooks/ask/useAskQuotas";
+import { modelQuotaOf } from "@/lib/ask/model-limits";
+import { summarizeModeQuota } from "@/lib/ask/quota-status";
 import { useAskNavigation } from "@/hooks/ask/useAskNavigation";
 import { useAskRunWatchdog } from "@/hooks/ask/useAskRunWatchdog";
 import { useAskTurnSelection } from "@/hooks/ask/useAskTurnSelection";
@@ -87,10 +90,8 @@ import {
   sessionMessagesToTurns,
   type AgentSessionItem,
 } from "@/lib/ask/sessions";
-import { CachedAskState, FALLBACK_AGENT_MODELS, LocalConvSnapshot, QUOTAS_CACHE_KEY, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, saveCachedConversations, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveLocalConvSnapshot, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
+import { CachedAskState, FALLBACK_AGENT_MODELS, LocalConvSnapshot, conversationTurnsCache, getCachedConversations, getCachedProjects, getCachedSessions, getImmediateCapabilities, getLocalCachedQuotas, getLocalConvSnapshot, isUuidOrHash, prefetchConversationTurns, registerAskMemoryCacheResetter, saveCachedConversations, saveCachedProjects, saveCachedSessions, saveCapabilitiesCache, saveLocalConvSnapshot, saveToRecentConvTurnsCache, clearLocalConvSnapshot, forgetConversation } from "@/lib/ask/cache";
 import { createConversationMutationTracker } from "@/lib/ask/conversation-mutations";
-import { modelQuotaOf } from "@/lib/ask/model-limits";
-import { summarizeModeQuota } from "@/lib/ask/quota-status";
 import { createDeviceWarmupGuard, startDevicePolling, subscribeDeviceWakeups } from "@/lib/ask/device-polling";
 import { onLiveEvent } from "@/lib/live-events";
 import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt";
@@ -108,7 +109,7 @@ import {
   requeue,
   steerableTaskId,
 } from "@/lib/ask/followups";
-import { AiContextStats, type ChatAttachment, ExecutionMode, type LooseToolCall, RunCursor, Source, Turn, TurnCompactionNotice, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
+import { AiContextStats, type ChatAttachment, ExecutionMode, RunCursor, Source, Turn, TurnCompactionNotice, interruptibleSleep, mergeFinishedTurns, normalizeEpochMs, normalizeIsoTimestamp } from "@/lib/ask/turns";
 import {
   formatLiveActivityProgressStep,
   formatLiveActivityTaskEvent,
@@ -156,6 +157,9 @@ function replaceAskUrl(hiddenUrl: { current: string | null }, url: string) {
 
 // Module-level in-memory cache to preserve state when switching menus in-app
 let askCache: CachedAskState | null = null;
+registerAskMemoryCacheResetter(() => {
+  askCache = null;
+});
 function getAskCache(): CachedAskState | null {
   return askCache;
 }
@@ -459,37 +463,7 @@ function AskPageContent() {
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
   const showScrollBottomRef = useRef<boolean>(false);
   const [quotaOpen, setQuotaOpen] = useState<boolean>(false);
-  const [quotasData, setQuotasData] = useState<AgentQuotasResponse | null>(() => askCache?.quotasData || getLocalCachedQuotas(initSnap?.selectedDevice || selectedDevice));
   const displayConvTitleRef = useRef<string>("");
-
-  const { conversationActiveTool, conversationRecentTools } = useMemo(() => {
-    const active = executionMode;
-    const recent: string[] = [];
-    for (let i = turns.length - 1; i >= 0; i--) {
-      const turn = turns[i];
-      const calls: LooseToolCall[] = turn.toolCalls || turn.tool_calls || [];
-      for (let j = calls.length - 1; j >= 0; j--) {
-        const call = calls[j];
-        if (!call) continue;
-        const b = (
-          (call.args?.binary as string | undefined) ||
-          call.binary ||
-          call.call?.binary ||
-          ((call.result as { binary?: string } | undefined)?.binary) ||
-          ""
-        ).toLowerCase();
-        const name = (call.name || call.call?.name || "").toLowerCase();
-        if (b.includes("claude") || name === "claude") recent.push("claude_code");
-        else if (b.includes("codex") || name === "codex") recent.push("codex");
-        else if (b.includes("agy") || b.includes("antigravity") || name === "antigravity") recent.push("antigravity");
-        else if (b.includes("workbuddy") || name === "workbuddy") recent.push("workbuddy");
-      }
-    }
-    return {
-      conversationActiveTool: active,
-      conversationRecentTools: recent,
-    };
-  }, [executionMode, turns]);
 
   const runningConversationIds = useMemo(() => {
     const ids = new Set<string>();
@@ -502,45 +476,8 @@ function AskPageContent() {
     return ids;
   }, [streaming, activeConversationId]);
 
-  const refreshQuotasNowRef = useRef<(() => void) | null>(null);
   const localDesktopDeviceIdRef = useRef<string | null>(null);
   const [localDesktopDeviceId, setLocalDesktopDeviceId] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    // Switching devices shows that device's last numbers (or none) until fresh ones arrive
-    setQuotasData(getLocalCachedQuotas(selectedDevice));
-    const fetchQuotas = async (force = false, skipCache = false) => {
-      if (!force && typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (!force && typeof window !== "undefined" && !window.location.pathname.startsWith("/ask")) return;
-      try {
-        const res = await api.getAgentQuotas(selectedDevice, { skipCache });
-        if (!cancelled && res) {
-          setQuotasData(res);
-          try {
-            const k = isConcreteDevice(selectedDevice) ? `${QUOTAS_CACHE_KEY}_${selectedDevice}` : QUOTAS_CACHE_KEY;
-            localStorage.setItem(k, JSON.stringify(res));
-          } catch {}
-        }
-      } catch {
-        // ignore
-      }
-    };
-    refreshQuotasNowRef.current = () => {
-      void fetchQuotas(true, true);
-    };
-    void fetchQuotas(true, true);
-    const interval = setInterval(() => void fetchQuotas(false, true), 60_000);
-    const offDevice = subscribeDeviceWakeups(() => void fetchQuotas(true, true));
-    const offQuotas = onLiveEvent("device_quotas", () => void fetchQuotas(true, true));
-    return () => {
-      cancelled = true;
-      refreshQuotasNowRef.current = null;
-      clearInterval(interval);
-      offDevice();
-      offQuotas();
-    };
-  }, [selectedDevice]);
 
   // The model this conversation runs on, for its quota: the one picked, else the one its last turn ran
   // (Antigravity reports what it used), else the agent's default (modelQuotaOf falls back to that).
@@ -552,8 +489,24 @@ function AskPageContent() {
     }
     return "";
   }, [selectedModel, turns, executionMode]);
-  const currentModelQuota = useMemo(() => modelQuotaOf(quotasData, executionMode, quotaModelId), [quotasData, executionMode, quotaModelId]);
 
+  const {
+    quotasData,
+    setQuotasData,
+    refreshQuotasNowRef,
+    conversationActiveTool,
+    conversationRecentTools,
+  } = useAskQuotas({
+    selectedDevice,
+    executionMode,
+    turns,
+    initialQuotas: askCache?.quotasData || getLocalCachedQuotas(initSnap?.selectedDevice || selectedDevice),
+  });
+
+  const currentModelQuota = useMemo(
+    () => modelQuotaOf(quotasData, executionMode, quotaModelId),
+    [quotasData, executionMode, quotaModelId],
+  );
   const getModeQuotaSummary = (mode: ExecutionMode) =>
     summarizeModeQuota(quotasData, mode, executionMode, currentModelQuota);
 
@@ -1739,7 +1692,8 @@ function AskPageContent() {
       });
   }, []);
 
-  // Keep who is online current (real-time SSE device_status, desktop daemon IPC, and post-login warmup polling)
+  // Keep who is online current (real-time SSE device_status, desktop daemon IPC, and post-login warmup polling);
+  // pauses automatically when navigated away from /ask while kept alive in RouteKeepAlive.
   useEffect(
     () =>
       startDevicePolling({
@@ -1749,6 +1703,7 @@ function AskPageContent() {
           devicesRef.current = list;
           setDevices(list);
         },
+        visible: () => (typeof document === "undefined" || document.visibilityState === "visible") && askShown(),
         shouldPollFast: createDeviceWarmupGuard({
           localDeviceId: () => localDesktopDeviceIdRef.current,
         }),
@@ -3662,9 +3617,14 @@ function AskPageContent() {
     })();
   }, [streaming, updateFollowUps, setInput]);
 
+  const selectedSessionIdRef = useRef(selectedSessionId);
+  useEffect(() => {
+    selectedSessionIdRef.current = selectedSessionId;
+  }, [selectedSessionId]);
+
   const handleRetryLastTurn = useCallback(() => {
     if (streamingRef.current) return;
-    const lastUserTurn = [...turns].reverse().find((t) => t.role === "user");
+    const lastUserTurn = [...turnsRef.current].reverse().find((t) => t.role === "user");
     if (!lastUserTurn || !lastUserTurn.content) return;
     setTurns((prev) => {
       const idx = prev.findLastIndex((t) => t.role === "assistant" && t.error);
@@ -3673,23 +3633,20 @@ function AskPageContent() {
       }
       return prev;
     });
-    sendWithText(lastUserTurn.content, { images: lastUserTurn.images, attachments: lastUserTurn.attachments });
-  }, [turns, sendWithText, setTurns]);
+    sendWithTextRef.current(lastUserTurn.content, { images: lastUserTurn.images, attachments: lastUserTurn.attachments });
+  }, [setTurns]);
 
-  const handleSmartCompactAndRetry = useCallback(
-    (targetSid?: string) => {
-      const sidToUse = targetSid || selectedSessionId;
-      if (sidToUse) {
-        setSelectedSessionId(sidToUse);
-      }
-      setCompactMode(true);
-      const lastUserTurn = [...turnsRef.current].reverse().find((t) => t.role === "user" && t.content);
-      if (lastUserTurn?.content) {
-        sendWithText(lastUserTurn.content, { forceCompact: true, overrideSessionId: sidToUse });
-      }
-    },
-    [selectedSessionId, sendWithText]
-  );
+  const handleSmartCompactAndRetry = useCallback((targetSid?: string) => {
+    const sidToUse = targetSid || selectedSessionIdRef.current;
+    if (sidToUse) {
+      setSelectedSessionId(sidToUse);
+    }
+    setCompactMode(true);
+    const lastUserTurn = [...turnsRef.current].reverse().find((t) => t.role === "user" && t.content);
+    if (lastUserTurn?.content) {
+      sendWithTextRef.current(lastUserTurn.content, { forceCompact: true, overrideSessionId: sidToUse });
+    }
+  }, []);
 
   useEffect(() => {
     if (qParam && !initialSentRef.current && !streaming) {
@@ -4344,7 +4301,7 @@ function AskPageContent() {
         }
       }
     }
-  }, [isCurrentDevOnline, onlineDeviceCount]);
+  }, [isCurrentDevOnline, onlineDeviceCount, refreshQuotasNowRef]);
   let placeholderText = t.ask.placeholderAgent;
   let compactPlaceholderText = isZh ? "向 AI 执事提问..." : "Ask Memento...";
   if (executionMode === "claude") {
@@ -4498,8 +4455,8 @@ function AskPageContent() {
           prevUser={prevUser}
           isLast={isLast}
           isNearEnd={i >= turns.length - 3}
-          streaming={streaming}
-          isReconnecting={isReconnecting}
+          streaming={isLast && streaming}
+          isReconnecting={isLast && isReconnecting}
           onToggleSelect={toggleSelectTurn}
           onSourcesClick={handleSourcesClick}
           onSmartCompactAndRetry={handleSmartCompactAndRetry}

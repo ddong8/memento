@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { api, DeviceTask, DeviceSummary, getApiBase, authFetch } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass, GhostInput, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, GhostInput, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 
@@ -36,6 +36,7 @@ export default function TasksPage() {
   const [cwd, setCwd] = useState("");
   const [timeout, setTimeoutSec] = useState(7200);
   const [tasks, setTasks] = useState<DeviceTask[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -56,6 +57,8 @@ export default function TasksPage() {
       setTasks(await api.listDeviceTasks(undefined, undefined, 30));
     } catch {
       /* transient — the next tick retries */
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -211,7 +214,21 @@ export default function TasksPage() {
         {t.tasks.history}
       </div>
 
-      {tasks.length === 0 && (
+      {!loaded && tasks.length === 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {[0, 1, 2].map((i) => (
+            <Glass key={i} padding={14} radius={16}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <Skeleton width={56} height={20} radius={999} />
+                <Skeleton width={48} height={20} radius={999} />
+                <Skeleton width={`${44 + i * 12}%`} height={14} />
+              </div>
+            </Glass>
+          ))}
+        </div>
+      )}
+
+      {loaded && tasks.length === 0 && (
         <Glass padding={30} radius={18} style={{ textAlign: "center" }}>
           <p style={{ color: "var(--aurora-fg4)", fontSize: 13 }}>{t.tasks.empty}</p>
         </Glass>

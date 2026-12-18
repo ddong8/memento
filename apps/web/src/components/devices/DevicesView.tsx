@@ -8,7 +8,7 @@ import { createDeviceWarmupGuard, startDevicePolling, subscribeDeviceWakeups } f
 import { onLiveEvent } from "@/lib/live-events";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { ToolGlyph, PlatformGlyph, Icon } from "@/components/aurora/Icon";
-import { Btn, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { alertDialog } from "@/components/ui/ConfirmDialog";
 import { ExecutorGuide } from "./ExecutorGuide";
 import { AgentLoginModal } from "./AgentLogin";
@@ -93,6 +93,7 @@ function useTimeAgo(t: ReturnType<typeof useI18n>["t"]) {
 
 export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const [devices, setDevices] = useState<Device[]>([]);
+  const [loaded, setLoaded] = useState(false);
   // The latest release, to mark devices still on an older one (they install it by themselves when idle)
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -134,6 +135,7 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const applyDevices = useCallback((devs: Device[]) => {
     devicesRef.current = devs;
     setDevices(devs);
+    setLoaded(true);
     for (const d of devs) {
       const cached = discoveriesRef.current[d.id];
       if (!cached || Object.keys(cached).length === 0) {
@@ -152,7 +154,10 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
     (includeArch: boolean = showArchived) => {
       fetchDevicesList(includeArch)
         .then((devs) => applyDevices(devs))
-        .catch(console.error);
+        .catch((err) => {
+          console.error(err);
+          setLoaded(true);
+        });
     },
     [applyDevices, fetchDevicesList, showArchived],
   );
@@ -271,7 +276,22 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
         </Btn>
       </div>
 
-      {devices.length === 0 ? (
+      {!loaded && devices.length === 0 ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {[0, 1, 2].map((i) => (
+            <Glass key={i} padding={22} radius={20}>
+              <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                <Skeleton width={48} height={48} radius={12} />
+                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <Skeleton width={`${38 + i * 10}%`} height={18} />
+                  <Skeleton width={`${54 + i * 8}%`} height={12} />
+                </div>
+                <Skeleton width={76} height={30} radius={8} />
+              </div>
+            </Glass>
+          ))}
+        </div>
+      ) : devices.length === 0 ? (
         <Glass padding={40} radius={22} style={{ textAlign: "center" }}>
           <div
             style={{

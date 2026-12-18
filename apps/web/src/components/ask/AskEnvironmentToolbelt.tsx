@@ -539,6 +539,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               <button
                 type="button"
                 onClick={() => void handlePickDirectory()}
+                className="memento-touch-target"
                 style={{
                   background: "var(--aurora-surface-solid)",
                   border: "1px solid var(--aurora-border)",
@@ -559,7 +560,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               type="button"
               onClick={() => setShowCwd(false)}
               aria-label={isZh ? "收起工作目录" : "Hide working directory"}
-              className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md hover:bg-[var(--aurora-surface-solid)] transition-colors"
+              className="memento-touch-target inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md hover:bg-[var(--aurora-surface-solid)] transition-colors"
               style={{ background: "none", border: "none", color: "var(--aurora-fg4)", cursor: "pointer", padding: 0, flexShrink: 0 }}
             >
               <Icon name="close" size={12} />
@@ -575,6 +576,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
                 setShowCwd(true);
               }
             }}
+            className="memento-touch-target"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -590,7 +592,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               fontWeight: 500,
               color: "var(--aurora-fg1)",
               cursor: "pointer",
-              transition: "all 0.15s ease",
+              transition: "border-color 0.15s ease, background-color 0.15s ease",
               maxWidth: "min(200px, 45vw)",
               minWidth: 0,
               overflow: "hidden",
@@ -654,7 +656,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
                 persistCurrentConfig({ model: "" });
               }}
               aria-label={isZh ? "返回快捷预设列表" : "Return to preset list"}
-              className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md hover:bg-[var(--aurora-surface-solid)] transition-colors"
+              className="memento-touch-target inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md hover:bg-[var(--aurora-surface-solid)] transition-colors"
               style={{ background: "none", border: "none", color: "var(--aurora-fg4)", cursor: "pointer", padding: 0, flexShrink: 0 }}
             >
               <Icon name="close" size={12} />
@@ -703,7 +705,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               onClick={() => reloadCapabilities(true)}
               disabled={isRefreshingCaps}
               aria-label={isZh ? "刷新模型列表" : "Refresh models"}
-              className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-surface-solid)] transition-colors"
+              className="memento-touch-target inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-surface-solid)] transition-colors"
               style={{
                 background: "none",
                 border: "none",
@@ -795,6 +797,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
       {isCliAgentMode(executionMode) && (
         <button
           type="button"
+          className="memento-touch-target"
           onClick={() => {
             const next = !worktreeMode;
             setWorktreeMode(next);
@@ -942,6 +945,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
           {canPickDir && (
             <button
               type="button"
+              className="memento-touch-target"
               onClick={() => void handlePickDirectory()}
               style={{
                 background: "var(--aurora-surface-solid)",

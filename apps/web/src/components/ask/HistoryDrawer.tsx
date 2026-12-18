@@ -244,6 +244,7 @@ const ConversationItem = memo(function ConversationItem({
 
   return (
     <div
+      data-history-item={c.id}
       onFocus={() => onPrefetch?.(c.id)}
       onClick={() => {
         triggerHapticFeedback(12);
@@ -273,7 +274,7 @@ const ConversationItem = memo(function ConversationItem({
           : "var(--aurora-border)",
         boxShadow: isActive ? "0 0 0 1px var(--aurora-accent)" : "none",
         cursor: "pointer",
-        transition: "all 0.15s ease",
+        transition: "background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease",
         display: "flex",
         flexDirection: editing ? "row" : "column",
         gap: editing ? 6 : 4,
@@ -682,7 +683,7 @@ const ConversationItem = memo(function ConversationItem({
                   alignItems: "center",
                   justifyContent: "center",
                   opacity: c.config?.pinned ? 1 : 0.65,
-                  transition: "all 0.15s ease",
+                  transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.color = "#f59e0b";
@@ -717,7 +718,7 @@ const ConversationItem = memo(function ConversationItem({
                   alignItems: "center",
                   justifyContent: "center",
                   opacity: 0.65,
-                  transition: "all 0.15s ease",
+                  transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.color = "var(--aurora-accent)";
@@ -753,7 +754,7 @@ const ConversationItem = memo(function ConversationItem({
                   alignItems: "center",
                   justifyContent: "center",
                   opacity: 0.65,
-                  transition: "all 0.15s ease",
+                  transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.color = "var(--aurora-accent)";
@@ -785,7 +786,7 @@ const ConversationItem = memo(function ConversationItem({
                   alignItems: "center",
                   justifyContent: "center",
                   opacity: 0.65,
-                  transition: "all 0.15s ease",
+                  transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.color = "#ef4444";
@@ -1113,9 +1114,14 @@ export const HistoryDrawer = memo(function HistoryDrawer({
     return groups;
   }, [filteredConversations, searchQuery, liveRunningIds, isZh]);
 
-  // 性能优化：首屏与视口按需渲染（提升首屏至 64 条，分类完整展现），避免抽屉打开掉帧
+  // 性能优化：中小列表使用渐进式分段加载，超大列表（>120 条，如 500 条会话）启用轻量视口窗口化，仅挂载可见区间 ± 缓冲区节点
   const INITIAL_RENDER_LIMIT = 64;
   const BATCH_RENDER_SIZE = 64;
+  const VIRTUALIZE_THRESHOLD = 120;
+  const VIRTUAL_OVERSCAN = 10;
+  const HEADER_ROW_HEIGHT = 32;
+  const ITEM_ROW_HEIGHT = 78;
+
   const [userExpandedLimit, setUserExpandedLimit] = useState<number | null>(null);
   const [prevFilterKey, setPrevFilterKey] = useState("");
   const currentFilterKey = `${open}:${searchQuery}:${filterDevice}`;
@@ -1125,15 +1131,88 @@ export const HistoryDrawer = memo(function HistoryDrawer({
     setUserExpandedLimit(null);
   }
 
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const [viewportMetrics, setViewportMetrics] = useState<{ scrollTop: number; height: number }>({
+    scrollTop: 0,
+    height: 600,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const el = listContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.clientHeight || 600;
+      setViewportMetrics((prev) => (prev.height === h ? prev : { ...prev, height: h }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open]);
+
   const activeIdx = useMemo(() => {
     return activeConversationId ? filteredConversations.findIndex((c) => c.id === activeConversationId) : -1;
   }, [activeConversationId, filteredConversations]);
 
   const baseLimit = activeIdx >= 0 ? Math.max(INITIAL_RENDER_LIMIT, activeIdx + 12) : INITIAL_RENDER_LIMIT;
   const renderLimit = userExpandedLimit !== null ? Math.max(userExpandedLimit, baseLimit) : baseLimit;
+  const useVirtualWindow = filteredConversations.length > VIRTUALIZE_THRESHOLD;
+
+  type VirtualRow =
+    | { kind: "header"; key: string; groupId: string; title: string; count: number; top: number; height: number }
+    | { kind: "item"; key: string; conversation: AskConversationSummary; top: number; height: number };
+
+  const virtualLayout = useMemo(() => {
+    if (!useVirtualWindow) return null;
+    const rows: VirtualRow[] = [];
+    let offset = 0;
+    for (const group of conversationGroups) {
+      rows.push({
+        kind: "header",
+        key: `hdr:${group.id}`,
+        groupId: group.id,
+        title: group.title,
+        count: group.items.length,
+        top: offset,
+        height: HEADER_ROW_HEIGHT,
+      });
+      offset += HEADER_ROW_HEIGHT;
+      for (const c of group.items) {
+        rows.push({
+          kind: "item",
+          key: c.id,
+          conversation: c,
+          top: offset,
+          height: ITEM_ROW_HEIGHT,
+        });
+        offset += ITEM_ROW_HEIGHT;
+      }
+    }
+    return { rows, totalHeight: offset };
+  }, [useVirtualWindow, conversationGroups]);
+
+  const handleSelectItem = useCallback(
+    (id: string) => {
+      onClose();
+      onSelectConversation(id);
+    },
+    [onClose, onSelectConversation],
+  );
 
   const handleListScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
+    if (useVirtualWindow) {
+      const nextTop = el.scrollTop;
+      const nextH = el.clientHeight || 600;
+      setViewportMetrics((prev) =>
+        Math.abs(prev.scrollTop - nextTop) < 16 && prev.height === nextH
+          ? prev
+          : { scrollTop: nextTop, height: nextH },
+      );
+      return;
+    }
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 260) {
       setUserExpandedLimit((prev) => {
         const current = prev !== null ? Math.max(prev, baseLimit) : baseLimit;
@@ -1141,7 +1220,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
         return Math.min(current + BATCH_RENDER_SIZE, filteredConversations.length);
       });
     }
-  }, [baseLimit, filteredConversations.length]);
+  }, [useVirtualWindow, baseLimit, filteredConversations.length]);
 
   // Keyboard shortcut: Escape to close drawer
   useEffect(() => {
@@ -1349,7 +1428,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
                   border: "1px solid var(--aurora-border)",
                   color: "var(--aurora-fg2)",
                   cursor: "pointer",
-                  transition: "all 0.15s ease",
+                  transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease",
                 }}
               >
                 <Icon name="close" size={14} />
@@ -1375,7 +1454,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
                   borderColor: !filterDevice ? "var(--aurora-accent)" : "var(--aurora-border)",
                   background: !filterDevice ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
                   color: !filterDevice ? "var(--aurora-accent)" : "var(--aurora-fg3)",
-                  transition: "all 0.15s ease",
+                  transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease",
                 }}
               >
                 全部设备
@@ -1400,7 +1479,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
-                  transition: "all 0.15s ease",
+                  transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease",
                 }}
               >
                 当前设备 ({currentDevName})
@@ -1473,6 +1552,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
 
         {/* Drawer List */}
         <div
+          ref={listContainerRef}
           onScroll={handleListScroll}
           style={{
             flex: 1,
@@ -1496,6 +1576,92 @@ export const HistoryDrawer = memo(function HistoryDrawer({
             >
               {searchQuery ? (isZh ? "未找到匹配的会话" : "No matching sessions found") : t.ask.noHistory}
             </div>
+          ) : virtualLayout ? (
+            (() => {
+              const { rows, totalHeight } = virtualLayout;
+              const viewTop = viewportMetrics.scrollTop;
+              const viewBottom = viewTop + Math.max(viewportMetrics.height, 360);
+              let lo = 0;
+              let hi = rows.length - 1;
+              while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (rows[mid]!.top + rows[mid]!.height < viewTop) lo = mid + 1;
+                else hi = mid;
+              }
+              const startIdx = Math.max(0, lo - VIRTUAL_OVERSCAN);
+              let endIdx = startIdx;
+              while (endIdx < rows.length && rows[endIdx]!.top <= viewBottom) endIdx++;
+              endIdx = Math.min(rows.length, endIdx + VIRTUAL_OVERSCAN);
+              const topSpacer = startIdx > 0 ? rows[startIdx]!.top : 0;
+              const lastVisible = endIdx > 0 ? rows[endIdx - 1]! : null;
+              const bottomSpacer = lastVisible ? Math.max(0, totalHeight - (lastVisible.top + lastVisible.height)) : 0;
+              const visibleRows = rows.slice(startIdx, endIdx);
+              return (
+                <div data-virtualized-history="true" style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                  {topSpacer > 0 && <div aria-hidden="true" style={{ height: topSpacer, flexShrink: 0 }} />}
+                  {visibleRows.map((row) =>
+                    row.kind === "header" ? (
+                      <div
+                        key={row.key}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          padding: "6px 6px 4px 6px",
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: "var(--aurora-fg4)",
+                          letterSpacing: "0.02em",
+                          userSelect: "none",
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 5,
+                            height: 5,
+                            borderRadius: "50%",
+                            background:
+                              row.groupId === "running"
+                                ? "#10b981"
+                                : row.groupId === "pinned"
+                                ? "#f59e0b"
+                                : "var(--aurora-accent)",
+                            opacity: 0.85,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span>{row.title}</span>
+                        <span style={{ fontSize: 10.5, opacity: 0.6, fontVariantNumeric: "tabular-nums" }}>
+                          ({row.count})
+                        </span>
+                      </div>
+                    ) : (
+                      <ConversationItem
+                        key={row.key}
+                        conversation={row.conversation}
+                        isActive={row.conversation.id === activeConversationId}
+                        isBatchMode={batchSelectMode}
+                        isSelected={selectedConvIds.has(row.conversation.id)}
+                        isRunning={liveRunningIds.has(row.conversation.id)}
+                        searchQuery={searchQuery}
+                        devices={devices}
+                        projects={projects}
+                        onSelect={handleSelectItem}
+                        onToggleBatch={handleToggleBatch}
+                        onPrefetch={onPrefetchTurns}
+                        onTogglePin={onTogglePinConversation}
+                        onShare={onOpenSingleShare}
+                        onRename={onRenameConversation}
+                        onDelete={onDeleteConversation}
+                        isZh={isZh}
+                        t={t}
+                      />
+                    ),
+                  )}
+                  {bottomSpacer > 0 && <div aria-hidden="true" style={{ height: bottomSpacer, flexShrink: 0 }} />}
+                </div>
+              );
+            })()
           ) : (
             (() => {
               let runningRenderCount = 0;
@@ -1560,10 +1726,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
                             searchQuery={searchQuery}
                             devices={devices}
                             projects={projects}
-                            onSelect={(id) => {
-                              onClose();
-                              onSelectConversation(id);
-                            }}
+                            onSelect={handleSelectItem}
                             onToggleBatch={handleToggleBatch}
                             onPrefetch={onPrefetchTurns}
                             onTogglePin={onTogglePinConversation}
@@ -1590,7 +1753,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
                           color: "var(--aurora-fg3)",
                           fontSize: 12,
                           cursor: "pointer",
-                          transition: "all 0.15s ease",
+                          transition: "background-color 0.15s ease, border-color 0.15s ease",
                         }}
                       >
                         {isZh

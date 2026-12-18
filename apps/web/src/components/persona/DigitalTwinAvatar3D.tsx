@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { Icon } from "@/components/aurora/Icon";
+import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
+import { disposeThreeScene } from "@/lib/three-dispose";
 import type { AvatarSettings } from "@/lib/api-client";
 import CartoonAvatarGraphic from "./CartoonAvatarGraphic";
 import { buildCartoonAvatar, type CartoonAvatar } from "./CartoonAvatar3D";
@@ -204,7 +206,7 @@ const TRAIT_POSES: Record<string, BonePose> = {
   },
 };
 
-export default function DigitalTwinAvatar3D({
+function DigitalTwinAvatar3DInner({
   activeDimension,
   onSelectDimension,
   activeSynapse,
@@ -1351,20 +1353,7 @@ export default function DigitalTwinAvatar3D({
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
-      scene.traverse((obj) => {
-        if ((obj as THREE.Mesh).geometry) {
-          (obj as THREE.Mesh).geometry.dispose();
-        }
-        const mat = (obj as THREE.Mesh).material;
-        if (mat) {
-          if (Array.isArray(mat)) {
-            mat.forEach((m) => m.dispose());
-          } else {
-            mat.dispose();
-          }
-        }
-      });
-      renderer.dispose();
+      disposeThreeScene(scene, renderer);
     };
     // The scene is built once: colour changes are applied by the effect that watches them, and a new gender or
     // preset remounts the component (its key)
@@ -1740,5 +1729,13 @@ export default function DigitalTwinAvatar3D({
         </div>
       </div>
     </div>
+  );
+}
+
+export default function DigitalTwinAvatar3D(props: DigitalTwinAvatar3DProps) {
+  return (
+    <ErrorBoundary variant="card" label="3D Persona Avatar" className={props.className}>
+      <DigitalTwinAvatar3DInner {...props} />
+    </ErrorBoundary>
   );
 }

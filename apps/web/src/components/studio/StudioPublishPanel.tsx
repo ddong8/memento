@@ -15,6 +15,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { parseDownloadProgress } from "@/lib/publish-progress";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 interface Props {
   episode: StudioEpisode;
@@ -156,20 +157,24 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
     void loadAll();
   }, [loadAll]);
 
-  // 有进行中的分发任务时自动轮询本机代理状态
-  useEffect(() => {
-    const runningJobs = (overview?.jobs || []).filter((j) => ACTIVE_STATES.has(j.status));
-    if (runningJobs.length === 0) return;
-    const timer = setInterval(async () => {
-      try {
-        await Promise.all(runningJobs.map((j) => studioApi.syncPublishJob(j.id)));
+  // 有进行中的分发任务时自动轮询本机代理状态（后台标签页或切离 /studio 自动暂停）
+  const runningJobs = useMemo(
+    () => (overview?.jobs || []).filter((j) => ACTIVE_STATES.has(j.status)),
+    [overview?.jobs],
+  );
+  useVisibilityPoll(
+    async (signal) => {
+      await Promise.all(runningJobs.map((j) => studioApi.syncPublishJob(j.id)));
+      if (!signal.aborted) {
         await loadAll();
-      } catch {
-        // 忽略瞬时轮询抖动
       }
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [overview?.jobs, loadAll]);
+    },
+    {
+      intervalMs: 3000,
+      enabled: runningJobs.length > 0,
+      routePrefix: "/studio",
+    },
+  );
 
   const platMap = useMemo(
     () => Object.fromEntries(platforms.map((p) => [p.id, p])),

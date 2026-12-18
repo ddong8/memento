@@ -103,6 +103,7 @@ function AppShellInner({
   children: React.ReactNode;
 }) {
   const { collapsed } = useSidebar();
+  const { user } = useAuth();
   const pathname = usePathname();
   const isAskRoute = Boolean(pathname && (pathname === "/ask" || pathname.startsWith("/ask/")));
   const isStageRoute = Boolean(
@@ -134,7 +135,7 @@ function AppShellInner({
                 : "memento-scroll-main pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-4 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"
           }
         >
-          <RouteKeepAlive>{children}</RouteKeepAlive>
+          <RouteKeepAlive key={user?.id ?? "anon"}>{children}</RouteKeepAlive>
         </main>
       </div>
     </div>

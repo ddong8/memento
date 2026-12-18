@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useI18n } from "@/lib/i18n";
 import { desktop } from "@/lib/desktop";
 import { consumePendingServerSwitchModal, setServerSwitchingInProgress } from "@/lib/server-endpoint";
+import { resetUserSessionState } from "@/lib/auth-context";
 import {
   DEFAULT_LOCAL_SERVER,
   DEFAULT_OFFICIAL_SERVER,
@@ -184,13 +185,15 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
         return;
       }
 
-      // Web flow
+      // Web flow: suppress stale in-flight 401 -> /auth/login redirects before clearing credentials & switching
+      setServerSwitchingInProgress(true);
       setCustomServerUrl(clean);
       if (resetAuth) {
         try {
           localStorage.removeItem("dr_token");
         } catch {}
       }
+      resetUserSessionState();
 
       setStatusMsg({ text: s.connectSuccess, tone: "success" });
 
@@ -453,7 +456,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                   background: currentServer === DEFAULT_OFFICIAL_SERVER ? "var(--aurora-accent-soft)" : "var(--aurora-surface-mute)",
                   border: `1px solid ${currentServer === DEFAULT_OFFICIAL_SERVER ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
                   cursor: switching ? "not-allowed" : "pointer",
-                  transition: "all .15s",
+                  transition: "background-color .15s, border-color .15s",
                   display: "flex",
                   flexDirection: "column",
                   justifyContent: "space-between",
@@ -488,7 +491,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                   background: currentServer === DEFAULT_LOCAL_SERVER ? "var(--aurora-accent-soft)" : "var(--aurora-surface-mute)",
                   border: `1px solid ${currentServer === DEFAULT_LOCAL_SERVER ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
                   cursor: switching ? "not-allowed" : "pointer",
-                  transition: "all .15s",
+                  transition: "background-color .15s, border-color .15s",
                   display: "flex",
                   flexDirection: "column",
                   justifyContent: "space-between",

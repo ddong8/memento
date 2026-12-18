@@ -12,6 +12,8 @@ import { isConcreteDevice } from "@/lib/ask/devices";
 import { isQuotaOffline, quotaDeviceBadge } from "@/lib/ask/quota-status";
 import { subscribeDeviceWakeups } from "@/lib/ask/device-polling";
 import { onLiveEvent } from "@/lib/live-events";
+import { fmt, useI18n } from "@/lib/i18n";
+import type { Translations } from "@/lib/i18n/zh-CN";
 
 export type QuotaToolKey = "antigravity" | "claude_code" | "codex" | "workbuddy";
 
@@ -79,20 +81,20 @@ interface AgyQuotaGroup {
   buckets: Array<{ label: string; remaining_percent: number; reset_time?: string }>;
 }
 
-function formatRelativeReset(isoStr?: string | null): string {
+function formatRelativeReset(isoStr: string | null | undefined, qt: Translations["quota"]): string {
   if (!isoStr) return "";
   try {
     const d = new Date(isoStr);
     const diffMs = d.getTime() - Date.now();
-    if (diffMs <= 0) return "即将重置";
+    if (diffMs <= 0) return qt.resetSoon;
     const mins = Math.floor(diffMs / 60000);
-    if (mins < 60) return `${mins} 分钟后重置`;
+    if (mins < 60) return fmt(qt.resetMins, { m: mins });
     const hours = Math.floor(mins / 60);
     const remMins = mins % 60;
-    if (hours < 24) return `${hours} 小时 ${remMins} 分钟后重置`;
+    if (hours < 24) return fmt(qt.resetHoursMins, { h: hours, m: remMins });
     const days = Math.floor(hours / 24);
     const remHours = hours % 24;
-    return `${days} 天 ${remHours} 小时后重置`;
+    return fmt(qt.resetDaysHours, { d: days, h: remHours });
   } catch {
     return "";
   }
@@ -133,6 +135,8 @@ export function AgentQuotaPopover({
   recentTools,
   activeModelId,
 }: AgentQuotaPopoverProps) {
+  const { t, locale } = useI18n();
+  const qt = t.quota;
   const [data, setData] = useState<AgentQuotasResponse | null>(() => initialData || getLocalCachedQuotas(deviceId));
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -198,7 +202,7 @@ export function AgentQuotaPopover({
     try {
       if (forceRefresh) {
         setRefreshing(true);
-        showInAppToast("正在校准 AI 额度", "后台静默探活各 Agent 最新配额...");
+        showInAppToast(qt.toastProbingTitle, qt.toastProbingBody);
       } else if (!data) {
         setLoading(true);
       }
@@ -217,11 +221,11 @@ export function AgentQuotaPopover({
       });
       if (forceRefresh) {
         if (res.device_online === false) {
-          showInAppToast("设备当前离线", "无法实时探测，暂显示离线前最后一次缓存额度");
+          showInAppToast(qt.toastOfflineTitle, qt.toastOfflineBody);
         } else if (res.refreshed === false) {
-          showInAppToast("探测暂未返回新数据", "设备响应超时，暂显示上次上报的缓存额度");
+          showInAppToast(qt.toastTimeoutTitle, qt.toastTimeoutBody);
         } else {
-          showInAppToast("AI 额度已就绪", "已获取最新 Agent 订阅与模型配额");
+          showInAppToast(qt.toastReadyTitle, qt.toastReadyBody);
         }
       }
     } catch (e) {
@@ -272,7 +276,7 @@ export function AgentQuotaPopover({
       display: "flex",
       flexDirection: "column" as const,
       gap: 12,
-      transition: "all 0.2s ease",
+      transition: "border-color 0.2s ease, box-shadow 0.2s ease",
     };
   };
 
@@ -288,7 +292,7 @@ export function AgentQuotaPopover({
         }}
       >
         <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-accent)] animate-pulse shrink-0" />
-        当前会话使用
+        {qt.activeInChat}
       </span>
     );
   };
@@ -319,7 +323,7 @@ export function AgentQuotaPopover({
               Google Antigravity
             </div>
             <div style={{ fontSize: 11.5, color: "var(--aurora-fg3)", marginTop: 1, display: "flex", alignItems: "center", gap: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{agy?.account_email || agy?.account_name || (agy?.available ? "已关联本地服务" : "未检测到本地服务")}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{agy?.account_email || agy?.account_name || (agy?.available ? qt.localServiceLinked : qt.localServiceMissing)}</span>
               {agy?.probe_source && (
                 <span style={{ fontSize: 10, color: "var(--aurora-fg4)", flexShrink: 0 }}>· {agy.probe_source}</span>
               )}
@@ -334,19 +338,19 @@ export function AgentQuotaPopover({
               <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 <span>{agy?.plan_name || "Google AI Pro"}</span>
-                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
+                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">{qt.offlineCache}</span>
               </span>
             ) : (
               <span className="quota-badge-blue px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
                 <span>{agy?.plan_name || "Google AI Pro"}</span>
-                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 在线"}</span>
+                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? qt.cached : qt.online}</span>
               </span>
             )
           ) : (
             <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-              未启动
+              {qt.notStarted}
             </span>
           )}
         </div>
@@ -364,7 +368,7 @@ export function AgentQuotaPopover({
             border: "1px solid rgba(239, 68, 68, 0.2)",
           }}
         >
-          {agy?.error || "无法连接本地 Antigravity 语言服务，请确保已启动客户端并点击刷新。"}
+          {agy?.error || qt.agyFallbackError}
         </div>
       )}
 
@@ -380,10 +384,12 @@ export function AgentQuotaPopover({
           <div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, marginBottom: 6 }}>
               <span style={{ color: "var(--aurora-fg3)" }}>
-                {own ? `当前对话模型配额 (${own.label})` : `默认模型配额 (${primaryModel?.label || "Antigravity"})`}
+                {own
+                  ? fmt(qt.currentModelQuota, { label: own.label })
+                  : fmt(qt.defaultModelQuota, { label: primaryModel?.label || "Antigravity" })}
               </span>
               <span style={{ fontWeight: 600, color: quotaColor.text }}>
-                {Math.round(pct)}% 剩余
+                {fmt(qt.remainingSuffix, { pct: Math.round(pct) })}
               </span>
             </div>
             <div
@@ -407,7 +413,7 @@ export function AgentQuotaPopover({
             </div>
             {resetTime && (
               <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginTop: 5, textAlign: "right" }}>
-                {formatRelativeReset(resetTime)}
+                {formatRelativeReset(resetTime, qt)}
               </div>
             )}
           </div>
@@ -435,11 +441,11 @@ export function AgentQuotaPopover({
                     <div key={bucket.label} style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
                       <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>{bucket.label}</span>
                       <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
-                        <span style={{ fontSize: 13, fontWeight: 700, color: used > 85 ? "#EF4444" : "var(--aurora-fg1)" }}>已用 {used}%</span>
-                        <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>(剩 {100 - used}%)</span>
+                        <span style={{ fontSize: 13, fontWeight: 700, color: used > 85 ? "#EF4444" : "var(--aurora-fg1)" }}>{fmt(qt.usedPercent, { used })}</span>
+                        <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>{fmt(qt.leftPercent, { left: 100 - used })}</span>
                       </div>
                       {bucket.reset_time && (
-                        <span style={{ fontSize: 10.5, color: "var(--aurora-fg3)", marginTop: 2 }}>{formatRelativeReset(bucket.reset_time)}</span>
+                        <span style={{ fontSize: 10.5, color: "var(--aurora-fg3)", marginTop: 2 }}>{formatRelativeReset(bucket.reset_time, qt)}</span>
                       )}
                     </div>
                   );
@@ -494,7 +500,7 @@ export function AgentQuotaPopover({
               gap: 4,
             }}
           >
-            <span>{expandedMap.antigravity ? "收起全模型额度" : `查看全部 ${agy.models.length} 个模型阶梯配额`}</span>
+            <span>{expandedMap.antigravity ? qt.collapseAllModels : fmt(qt.viewAllModels, { count: agy.models.length })}</span>
             <Icon name={expandedMap.antigravity ? "chevron_up" : "chevron_down"} size={12} />
           </button>
 
@@ -527,7 +533,7 @@ export function AgentQuotaPopover({
                     }}
                   >
                     <span style={{ color: current ? "var(--aurora-accent)" : "var(--aurora-fg1)", fontWeight: current ? 700 : 500, textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap", maxWidth: "260px" }}>
-                      {m.label}{current ? " · 当前对话" : ""}
+                      {m.label}{current ? qt.currentChatTag : ""}
                     </span>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       {m.remaining_percent != null ? (
@@ -536,7 +542,7 @@ export function AgentQuotaPopover({
                         </span>
                       ) : (
                         <span className="quota-badge-neutral px-2 py-0.5 rounded text-[10.5px] font-medium">
-                          {m.status_text || "无配额限制"}
+                          {m.status_text || qt.unlimited}
                         </span>
                       )}
                     </div>
@@ -576,7 +582,7 @@ export function AgentQuotaPopover({
               Claude Code
             </div>
             <div style={{ fontSize: 11.5, color: "var(--aurora-fg3)", marginTop: 1, display: "flex", alignItems: "center", gap: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{claude?.account_email || claude?.account_name || (claude?.available ? "已授权 Anthropic 智能体" : "未检测到本地凭据")}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{claude?.account_email || claude?.account_name || (claude?.available ? qt.claudeAuthorized : qt.localCredsMissing)}</span>
               {claude?.probe_source && (
                 <span style={{ fontSize: 10, color: "var(--aurora-fg4)", flexShrink: 0 }}>· {claude.probe_source}</span>
               )}
@@ -591,19 +597,19 @@ export function AgentQuotaPopover({
               <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 <span>{claude?.plan_name || "Claude Pro"}</span>
-                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
+                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">{qt.offlineCache}</span>
               </span>
             ) : (
               <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
                 <span>{claude?.plan_name || "Claude Pro"}</span>
-                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已授权"}</span>
+                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? qt.cached : qt.authorized}</span>
               </span>
             )
           ) : (
             <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-              未检测到
+              {qt.notDetected}
             </span>
           )}
         </div>
@@ -621,7 +627,7 @@ export function AgentQuotaPopover({
             border: "1px solid rgba(239, 68, 68, 0.2)",
           }}
         >
-          {claude?.error || "未找到 Claude Code 登录凭据，请确认 CLI 已登录。"}
+          {claude?.error || qt.claudeFallbackError}
         </div>
       )}
 
@@ -657,7 +663,7 @@ export function AgentQuotaPopover({
                       <line x1="12" y1="8" x2="12" y2="12" />
                       <line x1="12" y1="16" x2="12.01" y2="16" />
                     </svg>
-                    <span>滑动窗口用量已达瓶颈 (5小时已用 {fiveHour ?? 0}%, 7天已用 {sevenDay ?? 0}%)</span>
+                    <span>{fmt(qt.claudeCritical, { fiveHour: fiveHour ?? 0, sevenDay: sevenDay ?? 0 })}</span>
                   </div>
                 )}
 
@@ -672,39 +678,39 @@ export function AgentQuotaPopover({
                   }}
                 >
                   <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                    <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>7天滑动窗口 (周额度)</span>
+                    <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>{qt.sevenDayWindow}</span>
                     <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
                       <span style={{ fontSize: 13, fontWeight: 700, color: sevenDay != null && sevenDay > 85 ? "#EF4444" : "var(--aurora-fg1)" }}>
-                        {sevenDay != null ? `已用 ${sevenDay}%` : "-"}
+                        {sevenDay != null ? fmt(qt.usedPercent, { used: sevenDay }) : "-"}
                       </span>
                       {sevenDay != null && (
                         <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>
-                          (剩 {Math.max(0, 100 - sevenDay)}%)
+                          {fmt(qt.leftPercent, { left: Math.max(0, 100 - sevenDay) })}
                         </span>
                       )}
                     </div>
                     {claude.details?.seven_day_resets_at && (
                       <span style={{ fontSize: 10.5, color: "var(--aurora-fg3)", marginTop: 2 }}>
-                        {formatRelativeReset(claude.details.seven_day_resets_at)}
+                        {formatRelativeReset(claude.details.seven_day_resets_at, qt)}
                       </span>
                     )}
                   </div>
 
                   <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                    <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>5小时会话窗口 (速率)</span>
+                    <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>{qt.fiveHourWindow}</span>
                     <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
                       <span style={{ fontSize: 13, fontWeight: 700, color: fiveHour != null && fiveHour > 85 ? "#EF4444" : "var(--aurora-fg1)" }}>
-                        {fiveHour != null ? `已用 ${fiveHour}%` : "-"}
+                        {fiveHour != null ? fmt(qt.usedPercent, { used: fiveHour }) : "-"}
                       </span>
                       {fiveHour != null && (
                         <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>
-                          (剩 {Math.max(0, 100 - fiveHour)}%)
+                          {fmt(qt.leftPercent, { left: Math.max(0, 100 - fiveHour) })}
                         </span>
                       )}
                     </div>
                     {claude.details?.five_hour_resets_at && (
                       <span style={{ fontSize: 10.5, color: "var(--aurora-fg3)", marginTop: 2 }}>
-                        {formatRelativeReset(claude.details.five_hour_resets_at)}
+                        {formatRelativeReset(claude.details.five_hour_resets_at, qt)}
                       </span>
                     )}
                   </div>
@@ -713,9 +719,9 @@ export function AgentQuotaPopover({
                 {/* Remaining bar */}
                 <div>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, marginBottom: 6 }}>
-                    <span style={{ color: "var(--aurora-fg3)" }}>综合瓶颈可用额度 (全模型共享)</span>
+                    <span style={{ color: "var(--aurora-fg3)" }}>{qt.bottleneckQuota}</span>
                     <span style={{ fontWeight: 600, color: quotaColor.text }}>
-                      {claude.remaining_percent}% 剩余
+                      {fmt(qt.remainingSuffix, { pct: claude.remaining_percent })}
                     </span>
                   </div>
                   <div
@@ -753,13 +759,13 @@ export function AgentQuotaPopover({
               }}
             >
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
-                <span style={{ color: "var(--aurora-fg3)" }}>限流机制</span>
+                <span style={{ color: "var(--aurora-fg3)" }}>{qt.rateLimitMode}</span>
                 <span style={{ fontWeight: 600, color: "#D97706" }}>
-                  {claude.quota_type === "token_payg" ? "API Key 按量计费" : "动态滑动窗口"}
+                  {claude.quota_type === "token_payg" ? qt.paygMode : qt.slidingWindowMode}
                 </span>
               </div>
               <div style={{ fontSize: 11.5, color: "var(--aurora-fg2)", lineHeight: 1.5 }}>
-                {claude.quota_desc || "Claude 订阅根据官方动态队列与滑动速率轮转。"}
+                {claude.quota_desc || qt.claudeQuotaDefaultDesc}
               </div>
             </div>
           )}
@@ -786,8 +792,11 @@ export function AgentQuotaPopover({
           >
             <span>
               {expandedMap.claude_code
-                ? "收起可用模型"
-                : `查看支持模型 (${claude.models.length} 个，${claude.quota_type === "token_payg" ? "按量计费" : "共享订阅额度"})`}
+                ? qt.collapseModels
+                : fmt(qt.viewClaudeModels, {
+                    count: claude.models.length,
+                    mode: claude.quota_type === "token_payg" ? qt.paygShort : qt.sharedSubShort,
+                  })}
             </span>
             <Icon name={expandedMap.claude_code ? "chevron_up" : "chevron_down"} size={12} />
           </button>
@@ -809,8 +818,8 @@ export function AgentQuotaPopover({
             >
               <div style={{ fontSize: 10.5, color: "var(--aurora-fg3)", paddingBottom: 4, borderBottom: "1px dashed var(--aurora-border)" }}>
                 {claude.quota_type === "token_payg"
-                  ? (claude.details?.custom_gateway ? `所有模型通过反向网关 (${claude.details.custom_gateway}) 直连按 Token 计费` : "所有模型通过 API Key 直连按 Token 计费")
-                  : "所有模型共享 Anthropic Pro 滑动窗口配额"}
+                  ? (claude.details?.custom_gateway ? fmt(qt.claudeGatewayBilling, { gateway: String(claude.details.custom_gateway) }) : qt.claudeApiBilling)
+                  : qt.claudeSharedBilling}
               </div>
               {claude.models.map((m, idx) => {
                 return (
@@ -826,7 +835,7 @@ export function AgentQuotaPopover({
                   >
                     <span style={{ color: "var(--aurora-fg1)", fontWeight: 500 }}>{m.label}</span>
                     <span className="quota-badge-amber px-2 py-0.5 rounded text-[11px] font-semibold">
-                      {m.status_text || (m.remaining_percent != null ? `${m.remaining_percent}%` : "可用")}
+                      {m.status_text || (m.remaining_percent != null ? `${m.remaining_percent}%` : qt.available)}
                     </span>
                   </div>
                 );
@@ -864,7 +873,7 @@ export function AgentQuotaPopover({
               OpenAI Codex
             </div>
             <div style={{ fontSize: 11.5, color: "var(--aurora-fg3)", marginTop: 1, display: "flex", alignItems: "center", gap: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{codex?.account_email ? `${codex.account_name ? codex.account_name + " · " : ""}${codex.account_email}` : (codex?.available ? "Codex 智能体" : "未检测到本地凭据")}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{codex?.account_email ? `${codex.account_name ? codex.account_name + " · " : ""}${codex.account_email}` : (codex?.available ? qt.codexAgent : qt.localCredsMissing)}</span>
               {codex?.probe_source && (
                 <span style={{ fontSize: 10, color: "var(--aurora-fg4)", flexShrink: 0 }}>· {codex.probe_source}</span>
               )}
@@ -879,19 +888,19 @@ export function AgentQuotaPopover({
               <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 <span>{codex?.plan_name || "ChatGPT Plus"}</span>
-                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
+                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">{qt.offlineCache}</span>
               </span>
             ) : (
               <span className="quota-badge-emerald px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
                 <span>{codex?.plan_name || "ChatGPT Plus"}</span>
-                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已授权"}</span>
+                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? qt.cached : qt.authorized}</span>
               </span>
             )
           ) : (
             <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-              未配置
+              {qt.notConfigured}
             </span>
           )}
         </div>
@@ -909,7 +918,7 @@ export function AgentQuotaPopover({
             border: "1px solid rgba(239, 68, 68, 0.2)",
           }}
         >
-          {codex?.error || "未找到 OpenAI Codex 凭据，请确认 CLI 已登录。"}
+          {codex?.error || qt.codexFallbackError}
         </div>
       )}
 
@@ -927,15 +936,15 @@ export function AgentQuotaPopover({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
-            <span style={{ color: "var(--aurora-fg3)" }}>额度计算机制</span>
+            <span style={{ color: "var(--aurora-fg3)" }}>{qt.quotaMechanism}</span>
             <span className="quota-badge-emerald px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0">
               {codex.quota_type === "token_payg"
-                ? "API Key 按量扣费"
-                : (codex.tier === "FREE" ? "动态队列 (Free)" : "Plus 动态滑动限流")}
+                ? qt.codexPayg
+                : (codex.tier === "FREE" ? qt.codexFreeQueue : qt.codexPlusWindow)}
             </span>
           </div>
           <div style={{ fontSize: 11.5, color: "var(--aurora-fg2)", lineHeight: 1.5 }}>
-            {codex.quota_desc || "ChatGPT Plus 依据 3 小时滑动窗口频次动态限流，不设单一百分比电池池，全模型均受 Plus 通道保障。"}
+            {codex.quota_desc || qt.codexDefaultDesc}
           </div>
         </div>
       )}
@@ -958,7 +967,7 @@ export function AgentQuotaPopover({
               gap: 4,
             }}
           >
-            <span>{expandedMap.codex ? "收起可用模型" : `查看可用模型 (${codex.models.length})`}</span>
+            <span>{expandedMap.codex ? qt.collapseModels : fmt(qt.viewAvailableModels, { count: codex.models.length })}</span>
             <Icon name={expandedMap.codex ? "chevron_up" : "chevron_down"} size={12} />
           </button>
 
@@ -991,7 +1000,7 @@ export function AgentQuotaPopover({
                   <span style={{ color: "var(--aurora-fg1)", fontWeight: 500 }}>{m.label}</span>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span className="quota-badge-emerald px-2 py-0.5 rounded text-[11px] font-semibold">
-                      {m.status_text || "Plus 动态保障"}
+                      {m.status_text || qt.plusProtected}
                     </span>
                   </div>
                 </div>
@@ -1030,7 +1039,7 @@ export function AgentQuotaPopover({
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {workbuddy?.account_name
                   ? `${workbuddy.account_name}${workbuddy.account_email ? " · " + workbuddy.account_email : ""}`
-                  : (workbuddy?.available ? "腾讯全场景智能体工作台" : "未检测到本地凭据")}
+                  : (workbuddy?.available ? qt.workbuddyDesc : qt.localCredsMissing)}
               </span>
               {workbuddy?.probe_source && (
                 <span style={{ fontSize: 10, color: "var(--aurora-fg4)", flexShrink: 0 }}>· {workbuddy.probe_source}</span>
@@ -1046,19 +1055,19 @@ export function AgentQuotaPopover({
               <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                 <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
-                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">· 离线缓存</span>
+                <span className="text-[10px] font-normal opacity-80 hidden sm:inline">{qt.offlineCache}</span>
               </span>
             ) : (
               <span className="quota-badge-teal px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-teal-500"} shrink-0`} />
                 <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
-                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? "· 缓存" : "· 已连接"}</span>
+                <span className="text-[10px] font-normal opacity-75 hidden sm:inline">{isStaleLive ? qt.cached : qt.connected}</span>
               </span>
             )
           ) : (
             <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
               <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-              未运行
+              {qt.notRunning}
             </span>
           )}
         </div>
@@ -1075,7 +1084,7 @@ export function AgentQuotaPopover({
             border: "1px solid rgba(239, 68, 68, 0.2)",
           }}
         >
-          {workbuddy?.error || "未检测到 WorkBuddy 账号快照或本地网关。"}
+          {workbuddy?.error || qt.workbuddyFallbackError}
         </div>
       )}
 
@@ -1092,13 +1101,13 @@ export function AgentQuotaPopover({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
-            <span style={{ color: "var(--aurora-fg3)" }}>本地网关与额度</span>
+            <span style={{ color: "var(--aurora-fg3)" }}>{qt.localGatewayAndQuota}</span>
             <span className="quota-badge-teal px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0">
-              {(workbuddy.details?.gateway_online || workbuddy.details?.gateway_alive) ? "ACP 网关在线" : "动态免费调用"}
+              {(workbuddy.details?.gateway_online || workbuddy.details?.gateway_alive) ? qt.acpGatewayOnline : qt.dynamicFreeCalls}
             </span>
           </div>
           <div style={{ fontSize: 11.5, color: "var(--aurora-fg2)", lineHeight: 1.5 }}>
-            {workbuddy.quota_desc || "WorkBuddy 个人版支持免费动态调用，自定义模型通过本地端点直连。"}
+            {workbuddy.quota_desc || qt.workbuddyDefaultDesc}
           </div>
         </div>
       )}
@@ -1120,7 +1129,7 @@ export function AgentQuotaPopover({
               gap: 4,
             }}
           >
-            <span>{expandedMap.workbuddy ? "收起可用模型" : `查看可用模型 (${workbuddy.models.length})`}</span>
+            <span>{expandedMap.workbuddy ? qt.collapseModels : fmt(qt.viewAvailableModels, { count: workbuddy.models.length })}</span>
             <Icon name={expandedMap.workbuddy ? "chevron_up" : "chevron_down"} size={12} />
           </button>
 
@@ -1152,7 +1161,7 @@ export function AgentQuotaPopover({
                 >
                   <span style={{ color: "var(--aurora-fg1)", fontWeight: 500 }}>{m.label}</span>
                   <span className="quota-badge-teal px-2 py-0.5 rounded text-[11px] font-semibold">
-                    {m.status_text || "免费额度可用"}
+                    {m.status_text || qt.freeQuotaAvailable}
                   </span>
                 </div>
               ))}
@@ -1180,7 +1189,7 @@ export function AgentQuotaPopover({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="智能体实时额度面板"
+      aria-label={qt.dialogAria}
       className="app-region-no-drag fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4"
       style={{ paddingBottom: "var(--memento-tabbar-inset, 0px)" }}
     >
@@ -1259,16 +1268,16 @@ export function AgentQuotaPopover({
                 }}
               >
                 <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  AI 工具订阅与额度监控
+                  {qt.title}
                 </span>
                 {deviceBadge.kind === "offline" && (
                   <span className="quota-badge-amber px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0">
-                    设备已离线
+                    {qt.deviceOffline}
                   </span>
                 )}
                 {deviceBadge.kind === "stale" && (
                   <span className="quota-badge-amber px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0">
-                    数据已过期
+                    {qt.dataStale}
                   </span>
                 )}
               </div>
@@ -1282,7 +1291,7 @@ export function AgentQuotaPopover({
                   textOverflow: "ellipsis",
                 }}
               >
-                {data?.device_name ? `探测设备: ${data.device_name}` : "实时监控各智能体额度与滑动窗口"}
+                {data?.device_name ? fmt(qt.probeDevice, { name: data.device_name }) : qt.subtitle}
               </div>
             </div>
           </div>
@@ -1291,7 +1300,7 @@ export function AgentQuotaPopover({
             <button
               type="button"
               onClick={toggleAll}
-              aria-label={allExpanded ? "全部收起" : "展开全部"}
+              aria-label={allExpanded ? qt.collapseAll : qt.expandAll}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -1304,21 +1313,21 @@ export function AgentQuotaPopover({
                 fontSize: 12,
                 fontWeight: 500,
                 cursor: "pointer",
-                transition: "all 0.15s ease",
+                transition: "background-color 0.15s ease, border-color 0.15s ease",
                 whiteSpace: "nowrap",
                 flexShrink: 0,
                 userSelect: "none",
               }}
             >
               <Icon name={allExpanded ? "chevron_up" : "chevron_down"} size={13} style={{ flexShrink: 0 }} />
-              <span className="hidden min-[440px]:inline">{allExpanded ? "全部收起" : "展开全部"}</span>
+              <span className="hidden min-[440px]:inline">{allExpanded ? qt.collapseAll : qt.expandAll}</span>
             </button>
 
             <button
               type="button"
               onClick={() => loadQuotas(true)}
               disabled={refreshing || loading}
-              aria-label="刷新配额"
+              aria-label={qt.refreshAria}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -1331,7 +1340,7 @@ export function AgentQuotaPopover({
                 fontSize: 12,
                 fontWeight: 500,
                 cursor: refreshing ? "not-allowed" : "pointer",
-                transition: "all 0.15s ease",
+                transition: "background-color 0.15s ease, opacity 0.15s ease",
                 whiteSpace: "nowrap",
                 flexShrink: 0,
                 userSelect: "none",
@@ -1347,13 +1356,13 @@ export function AgentQuotaPopover({
                   flexShrink: 0,
                 }}
               />
-              <span className="hidden min-[380px]:inline">{refreshing ? "探测中..." : "刷新"}</span>
+              <span className="hidden min-[380px]:inline">{refreshing ? qt.probing : qt.refresh}</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              aria-label="关闭"
+              aria-label={qt.close}
               className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
               style={{ background: "transparent", border: "none" }}
             >
@@ -1367,7 +1376,7 @@ export function AgentQuotaPopover({
           <div style={{ padding: "20px", display: "flex", flexDirection: "column", gap: 14 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--aurora-fg3)", fontSize: 12 }}>
               <Icon name="refresh" size={13} style={{ animation: "spin 1s linear infinite", color: "var(--aurora-accent)" }} />
-              <span>正在实时探测各 AI 智能体订阅状态与本地配额...</span>
+              <span>{qt.loadingHint}</span>
             </div>
             {[1, 2, 3, 4].map((i) => (
               <div
@@ -1418,7 +1427,7 @@ export function AgentQuotaPopover({
               >
                 <span>
                   {deviceBadge.detail}
-                  {data?.updated_at ? `（最后上报：${new Date(data.updated_at).toLocaleString()}）` : ""}
+                  {data?.updated_at ? fmt(qt.lastReport, { time: new Date(data.updated_at).toLocaleString(locale) }) : ""}
                 </span>
               </div>
             )}
@@ -1439,8 +1448,8 @@ export function AgentQuotaPopover({
             color: "var(--aurora-fg3)",
           }}
         >
-          <span>数据来源：设备驻留探测进程与语言服务实时接口</span>
-          <span>{data?.updated_at ? `更新于 ${new Date(data.updated_at).toLocaleTimeString()}` : ""}</span>
+          <span>{qt.footerSource}</span>
+          <span>{data?.updated_at ? fmt(qt.updatedAt, { time: new Date(data.updated_at).toLocaleTimeString(locale) }) : ""}</span>
         </div>
       </Glass>
     </div>

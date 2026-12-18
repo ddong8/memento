@@ -6,6 +6,7 @@ import { authFetch, getApiBase } from "@/lib/api-client";
 import { timeAgo } from "@/lib/constants";
 import { Btn, Chip, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 /**
  * Projects the user doesn't collect (server: services/project_exclusion.py). Excluding one stops
@@ -207,16 +208,28 @@ export function ExcludedProjectsCard() {
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    exclusionsApi.list().then(setItems).catch((e: Error) => setError(e.message));
+  const load = useCallback(async () => {
+    try {
+      const list = await exclusionsApi.list();
+      setItems(list);
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }, []);
-  useEffect(() => load(), [load]);
-  // While a cleanup runs, look again every few seconds
   useEffect(() => {
-    if (!items?.some((e) => e.state === "purging")) return;
-    const t = setInterval(load, 4000);
-    return () => clearInterval(t);
-  }, [items, load]);
+    void load();
+  }, [load]);
+  // While a cleanup runs, look again every few seconds (pauses when tab is hidden)
+  const isPurging = Boolean(items?.some((e) => e.state === "purging"));
+  useVisibilityPoll(
+    async () => {
+      await load();
+    },
+    {
+      intervalMs: 4000,
+      enabled: isPurging,
+    },
+  );
 
   const restore = async (key: string) => {
     setBusyKey(key);

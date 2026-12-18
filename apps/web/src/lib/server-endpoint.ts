@@ -114,9 +114,9 @@ export async function testServerConnection(url: string): Promise<{ ok: boolean; 
 
 export function getApiBase(): string {
   if (typeof window !== "undefined") {
-    const custom = localStorage.getItem("memento_custom_server");
+    const custom = getCustomServerUrl();
     if (custom) {
-      return custom.replace(/\/+$/, "");
+      return custom;
     }
     const { protocol, hostname, port } = window.location;
     // Standard ports (80/443) behind reverse proxy -> API at same origin
@@ -173,5 +173,11 @@ export function authFetch(url: string, init?: RequestInit): Promise<Response> {
 
 export function _getToken(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("dr_token");
+  try {
+    return typeof localStorage !== "undefined" && typeof localStorage.getItem === "function"
+      ? localStorage.getItem("dr_token")
+      : null;
+  } catch {
+    return null;
+  }
 }

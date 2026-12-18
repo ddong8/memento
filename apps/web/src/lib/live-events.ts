@@ -31,10 +31,12 @@ const handlers = new Map<string, Set<Handler>>();
 const statusHandlers = new Set<(connected: boolean) => void>();
 let connected = false;
 let started = false;
+let stopped = false;
+let sessionEpoch = 0;
 let abort: AbortController | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryDelay = 2_000;
-let lastEventId = "";
+let lastEventId: string | null = null;
 let lastDataAt = 0;
 let hiddenAt = 0;
 let connectStartedAt = 0;
@@ -85,6 +87,40 @@ export function onLiveStatus(handler: (connected: boolean) => void): () => void 
   };
 }
 
+/**
+ * Abort the active SSE stream, cancel any scheduled reconnect timer, and clear connection & cursor state.
+ * Used on logout, account switch, or server switch so old-account events never bleed into the new session.
+ */
+export function stopLiveEvents(): void {
+  sessionEpoch += 1;
+  stopped = true;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  const active = abort;
+  abort = null;
+  connectStartedAt = 0;
+  lastDataAt = 0;
+  hiddenAt = 0;
+  wakeTriggered = false;
+  retryDelay = 2_000;
+  lastEventId = null;
+  if (active) {
+    try {
+      active.abort();
+    } catch {
+      // ignore
+    }
+  }
+  setConnected(false);
+}
+
+/** Alias for {@link stopLiveEvents} — full session reset on logout / account switch. */
+export function resetLiveEvents(): void {
+  stopLiveEvents();
+}
+
 function setConnected(value: boolean): void {
   if (connected === value) return;
   connected = value;
@@ -99,11 +135,13 @@ function setConnected(value: boolean): void {
 
 /**
  * Called right after login / token update: if the live stream was started before dr_token existed
- * (so it sat in the 10 s backoff), connect immediately instead of waiting for that timer.
+ * (so it sat in the 10 s backoff) or was stopped on account switch, connect immediately.
  */
 export function wakeLiveEvents(): void {
-  if (!started || typeof window === "undefined") return;
+  if (typeof window === "undefined") return;
   if (!localStorage.getItem("dr_token")) return;
+  stopped = false;
+  if (!started) return;
   if (connected || abort) return;
   retryDelay = 2_000;
   reconnectSoon(0);
@@ -140,8 +178,17 @@ function dispatch(event: LiveEvent): void {
 }
 
 function ensureStarted(): void {
-  if (started || typeof window === "undefined") return;
+  if (typeof window === "undefined") return;
+  if (started) {
+    if (stopped && localStorage.getItem("dr_token")) {
+      stopped = false;
+      retryDelay = 2_000;
+      reconnectSoon(0);
+    }
+    return;
+  }
   started = true;
+  stopped = false;
   const markHidden = () => {
     if (!hiddenAt) hiddenAt = Date.now();
   };
@@ -149,6 +196,7 @@ function ensureStarted(): void {
   // Separate true OS background resumes (`memento_app_active`) from in-app route switches (`memento_wake_stream`):
   // switching from /devices back to /ask keeps the TCP socket healthy, so only reconnect when disconnected or truly silent.
   const wake = (mode: "passive" | "app_resume" | "route" = "passive") => {
+    if (stopped) return;
     if (document.visibilityState === "hidden") {
       markHidden();
       return;
@@ -198,16 +246,28 @@ function ensureStarted(): void {
 }
 
 function reconnectSoon(delay: number): void {
+  if (stopped) return;
   if (retryTimer) clearTimeout(retryTimer);
+  const myEpoch = sessionEpoch;
   retryTimer = setTimeout(() => {
     retryTimer = null;
+    if (stopped || myEpoch !== sessionEpoch) return;
     void connect();
   }, delay);
 }
 
 async function connect(): Promise<void> {
-  if (abort) return;
-  const token = localStorage.getItem("dr_token");
+  if (stopped || abort) return;
+  const myEpoch = sessionEpoch;
+  let token: string | null = null;
+  try {
+    token =
+      typeof localStorage !== "undefined" && typeof localStorage.getItem === "function"
+        ? localStorage.getItem("dr_token")
+        : null;
+  } catch {
+    token = null;
+  }
   if (!token) {
     reconnectSoon(10_000); // not logged in yet
     return;
@@ -225,13 +285,14 @@ async function connect(): Promise<void> {
       cache: "no-store",
       signal: ctrl.signal,
     });
+    if (myEpoch !== sessionEpoch || stopped) return;
     if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done || myEpoch !== sessionEpoch || stopped) break;
       clearTimeout(watchdog);
       watchdog = setTimeout(() => ctrl.abort(), SILENCE_TIMEOUT_MS);
       lastDataAt = Date.now();
@@ -243,6 +304,7 @@ async function connect(): Promise<void> {
       buf += decoder.decode(value, { stream: true });
       let sep: number;
       while ((sep = buf.indexOf("\n\n")) !== -1) {
+        if (myEpoch !== sessionEpoch || stopped) break;
         const block = buf.slice(0, sep);
         buf = buf.slice(sep + 2);
         const lines = block.split("\n");
@@ -269,8 +331,11 @@ async function connect(): Promise<void> {
       abort = null;
       connectStartedAt = 0;
     }
-    setConnected(false);
+    if (myEpoch === sessionEpoch) {
+      setConnected(false);
+    }
   }
+  if (stopped || myEpoch !== sessionEpoch) return;
   // Wake-triggered abort reopens immediately (no backoff); otherwise a connection that was up a while
   // reopens fast, while one that failed straight away backs off up to a minute.
   const woke = wakeTriggered;

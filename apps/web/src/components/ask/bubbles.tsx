@@ -870,6 +870,9 @@ function areAssistantPropsEqual(prev: AssistantBubbleProps, next: AssistantBubbl
     if (prev.turn.compaction !== next.turn.compaction) return false;
     if (prev.turn.created_at !== next.turn.created_at) return false;
     if (prev.turn.cached !== next.turn.cached) return false;
+    if (prev.turn.error !== next.turn.error) return false;
+    if (prev.turn.sources !== next.turn.sources) return false;
+    if (prev.turn.model !== next.turn.model) return false;
   }
   return true;
 }
@@ -1007,7 +1010,7 @@ export const AssistantBubble = memo(function AssistantBubble({
                 color: "var(--aurora-fg2)",
                 fontSize: 12,
                 cursor: "pointer",
-                transition: "all 0.15s ease",
+                transition: "background-color 0.15s ease, border-color 0.15s ease",
               }}
             >
               <Icon name="book" size={13} style={{ color: "var(--aurora-accent)" }} />
@@ -1160,7 +1163,7 @@ export const AssistantBubble = memo(function AssistantBubble({
                 fontSize: 12,
                 cursor: "pointer",
                 fontWeight: 500,
-                transition: "all 0.15s ease",
+                transition: "background-color 0.15s ease, border-color 0.15s ease",
               }}
             >
               <Icon name="refresh" size={12} />
@@ -1261,7 +1264,7 @@ export const AssistantBubble = memo(function AssistantBubble({
                   e.stopPropagation();
                   onShareTurn(index);
                 }}
-                className="inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="memento-touch-target inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 aria-label="分享这组问答"
               >
                 <Icon name="share" size={13} />
@@ -1271,7 +1274,7 @@ export const AssistantBubble = memo(function AssistantBubble({
               <button
                 type="button"
                 onClick={handleCopyContent}
-                className="inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="memento-touch-target inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 aria-label={copied ? "已复制" : "复制回答全文"}
               >
                 <Icon name={copied ? "check" : "copy"} size={13} style={{ color: copied ? "#10b981" : undefined }} />
@@ -1283,7 +1286,7 @@ export const AssistantBubble = memo(function AssistantBubble({
                 type="button"
                 onClick={handleSaveToTodo}
                 disabled={savedTodo}
-                className="inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="memento-touch-target inline-flex items-center justify-center gap-1 min-h-[32px] min-w-[32px] px-1.5 sm:px-2 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 aria-label={savedTodo ? "已存为待办" : "存为待办"}
               >
                 <Icon name={savedTodo ? "check" : "inbox"} size={13} style={{ color: savedTodo ? "#10b981" : undefined }} />

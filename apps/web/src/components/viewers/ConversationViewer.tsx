@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { api, ConversationMessage } from "@/lib/api-client";
@@ -23,6 +23,42 @@ interface Artifact {
   file_size_bytes: number;
 }
 
+const MSG_VIRTUALIZE_THRESHOLD = 60;
+const MSG_VIRTUAL_OVERSCAN = 8;
+const MSG_GAP_PX = 16;
+
+function estimateMessageHeight(msg: ConversationMessage): number {
+  const role = msg.role || msg.message_type || "unknown";
+  if (role === "user") return 110;
+  if (role === "tool") return 130;
+  const len = msg.content?.length || 0;
+  return len > 400 ? 280 : 180;
+}
+
+const MeasuredMessageRow = memo(function MeasuredMessageRow({
+  index,
+  onHeight,
+  children,
+}: {
+  index: number;
+  onHeight: (index: number, height: number) => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.borderBoxSize?.[0]?.blockSize ?? entries[0]?.contentRect?.height ?? 0;
+      if (h > 10) onHeight(index, Math.round(h));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [index, onHeight]);
+
+  return <div ref={ref}>{children}</div>;
+});
+
 function ConversationViewerContent({
   documentId,
   totalMessages,
@@ -39,7 +75,43 @@ function ConversationViewerContent({
   const containerRef = useRef<HTMLDivElement>(null);
   const offsetRef = useRef(0);
   const loadingRef = useRef(false);
+  const measuredHeightsRef = useRef<Map<number, number>>(new Map());
+  const heightFlushRafRef = useRef<number>(0);
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  const [viewport, setViewport] = useState<{ scrollTop: number; height: number }>({ scrollTop: 0, height: 720 });
   const { t, locale } = useI18n();
+
+  const reportRowHeight = useCallback((index: number, height: number) => {
+    const prev = measuredHeightsRef.current.get(index);
+    if (prev !== undefined && Math.abs(prev - height) < 4) return;
+    measuredHeightsRef.current.set(index, height);
+    if (!heightFlushRafRef.current) {
+      heightFlushRafRef.current = requestAnimationFrame(() => {
+        heightFlushRafRef.current = 0;
+        setLayoutVersion((v) => v + 1);
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (heightFlushRafRef.current) cancelAnimationFrame(heightFlushRafRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.clientHeight || 720;
+      setViewport((prev) => (prev.height === h ? prev : { ...prev, height: h }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const loadMore = async () => {
     if (loadingRef.current || !hasMore) return;
@@ -66,15 +138,26 @@ function ConversationViewerContent({
 
   useEffect(() => {
     setMessages([]);
+    measuredHeightsRef.current.clear();
     offsetRef.current = 0;
     loadingRef.current = false;
     setHasMore(true);
+    setViewport((prev) => ({ ...prev, scrollTop: 0 }));
     loadMore();
   }, [documentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleScroll = () => {
     const el = containerRef.current;
     if (!el) return;
+    if (messages.length > MSG_VIRTUALIZE_THRESHOLD) {
+      const nextTop = el.scrollTop;
+      const nextH = el.clientHeight || 720;
+      setViewport((prev) =>
+        Math.abs(prev.scrollTop - nextTop) < 24 && prev.height === nextH
+          ? prev
+          : { scrollTop: nextTop, height: nextH },
+      );
+    }
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 300) {
       loadMore();
     }
@@ -102,6 +185,39 @@ function ConversationViewerContent({
     return arr;
   }, [messages]);
 
+  const virtualWindow = useMemo(() => {
+    if (messages.length <= MSG_VIRTUALIZE_THRESHOLD) return null;
+    void layoutVersion;
+    const offsets: number[] = new Array(messages.length);
+    const heights: number[] = new Array(messages.length);
+    let y = 0;
+    for (let i = 0; i < messages.length; i++) {
+      offsets[i] = y;
+      const h = measuredHeightsRef.current.get(i) ?? estimateMessageHeight(messages[i]!);
+      heights[i] = h;
+      y += h + MSG_GAP_PX;
+    }
+    const totalHeight = y;
+    const viewTop = viewport.scrollTop;
+    const viewBottom = viewTop + Math.max(viewport.height, 480);
+    let lo = 0;
+    let hi = messages.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (offsets[mid]! + heights[mid]! < viewTop) lo = mid + 1;
+      else hi = mid;
+    }
+    const startIdx = Math.max(0, lo - MSG_VIRTUAL_OVERSCAN);
+    let endIdx = startIdx;
+    while (endIdx < messages.length && offsets[endIdx]! <= viewBottom) endIdx++;
+    endIdx = Math.min(messages.length, endIdx + MSG_VIRTUAL_OVERSCAN);
+    const topSpacer = startIdx > 0 ? offsets[startIdx]! : 0;
+    const lastIdx = endIdx - 1;
+    const bottomSpacer =
+      lastIdx >= 0 ? Math.max(0, totalHeight - (offsets[lastIdx]! + heights[lastIdx]! + MSG_GAP_PX)) : 0;
+    return { startIdx, endIdx, topSpacer, bottomSpacer };
+  }, [messages, layoutVersion, viewport.scrollTop, viewport.height]);
+
   return (
     <div className="flex h-[calc(100dvh-8rem)] sm:h-[calc(100dvh-10rem)] md:h-[calc(100dvh-12rem)] min-w-0 overflow-hidden">
       <div
@@ -114,23 +230,50 @@ function ConversationViewerContent({
             {fmt(t.conversation.messagesTotal, { total: totalMessages, loaded: messages.length })}
           </div>
 
-          <div className="ask-content-column space-y-4 pb-8">
-            {messages.map((msg, idx) => (
-              <div
-                key={`${msg.id}-${idx}`}
-                style={{
-                  contentVisibility: "auto",
-                  containIntrinsicSize: msg.role === "user" ? "0 80px" : "0 160px",
-                }}
-              >
-                <ChatBubble
-                  msg={msg}
-                  prevUserTimestamp={prevUserTimestamps[idx]}
-                  locale={locale}
-                  t={t}
-                />
-              </div>
-            ))}
+          <div
+            className="ask-content-column space-y-4 pb-8"
+            data-virtualized-messages={virtualWindow ? "true" : undefined}
+          >
+            {virtualWindow ? (
+              <>
+                {virtualWindow.topSpacer > 0 && (
+                  <div aria-hidden="true" style={{ height: virtualWindow.topSpacer, marginTop: 0 }} />
+                )}
+                {messages.slice(virtualWindow.startIdx, virtualWindow.endIdx).map((msg, offset) => {
+                  const idx = virtualWindow.startIdx + offset;
+                  return (
+                    <MeasuredMessageRow key={`${msg.id}-${idx}`} index={idx} onHeight={reportRowHeight}>
+                      <ChatBubble
+                        msg={msg}
+                        prevUserTimestamp={prevUserTimestamps[idx]}
+                        locale={locale}
+                        t={t}
+                      />
+                    </MeasuredMessageRow>
+                  );
+                })}
+                {virtualWindow.bottomSpacer > 0 && (
+                  <div aria-hidden="true" style={{ height: virtualWindow.bottomSpacer }} />
+                )}
+              </>
+            ) : (
+              messages.map((msg, idx) => (
+                <div
+                  key={`${msg.id}-${idx}`}
+                  style={{
+                    contentVisibility: "auto",
+                    containIntrinsicSize: msg.role === "user" ? "0 80px" : "0 160px",
+                  }}
+                >
+                  <ChatBubble
+                    msg={msg}
+                    prevUserTimestamp={prevUserTimestamps[idx]}
+                    locale={locale}
+                    t={t}
+                  />
+                </div>
+              ))
+            )}
 
             {artifacts && artifacts.length > 0 && !hasMore && (
               <>
@@ -581,7 +724,7 @@ export const ChatBubble = memo(function ChatBubble({
                 alignItems: "center",
                 gap: 4,
                 fontSize: 10.5,
-                transition: "all 0.15s ease",
+                transition: "color 0.15s ease",
               }}
             >
               <Icon name={copied ? "check" : "copy"} size={11} />

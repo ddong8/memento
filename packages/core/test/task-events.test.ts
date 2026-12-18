@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatTokenCount, mergeTaskEvent, taskRunSummary, taskToolKind, taskToolLabel, type TaskEvent } from "../src/index.js";
+import { formatTokenCount, mergeTaskEvent, steerNote, taskRunSummary, taskToolKind, taskToolLabel, type TaskEvent } from "../src/index.js";
 
 describe("task events", () => {
   it("updates a tool step in place and appends the rest", () => {
@@ -66,5 +66,30 @@ describe("task events", () => {
     expect(taskToolKind("Read: Read a.md")).toBe("read");
     expect(taskToolKind("toString")).toBe("other");
     expect(taskToolKind(undefined)).toBe("other");
+  });
+
+  it("supports optional en-US locale for token counts, summaries, tool labels, and steer notes", () => {
+    expect(formatTokenCount(8500, "en-US")).toBe("8,500");
+    expect(formatTokenCount(342_668, "en-US")).toBe("343K");
+    expect(formatTokenCount(36_402_801, "en-US")).toBe("36.4M");
+    expect(formatTokenCount(1_250_000_000, "en-US")).toBe("1.3B");
+
+    expect(
+      taskRunSummary(
+        [
+          { kind: "tool", id: "a" },
+          { kind: "subagent", id: "s1", name: "helper" },
+          { kind: "usage", input_tokens: 36_402_801, cache_read_tokens: 35_600_000, cost_usd: 5.78, duration_ms: 124_000 },
+        ],
+        "en-US",
+      ),
+    ).toBe("1 step · 1 subagent · 36.4M tokens read (97% cached) · $5.78 · 2m 4s");
+
+    expect(taskToolLabel("Bash", "en-US")).toBe("Run command");
+    expect(taskToolLabel("read_file", "en-US")).toBe("Read");
+    expect(taskToolLabel(undefined, "en-US")).toBe("Tool");
+    expect(steerNote("late", "en-US")).toContain("Missed this turn");
+    expect(steerNote("unsupported", "en-US")).toContain("can't read mid-run input");
+    expect(steerNote("sent", "en-US")).toContain("Delivered");
   });
 });

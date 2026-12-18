@@ -3,44 +3,8 @@
 // Generated from packages/daemon/src/agy-acp-runner by packages/daemon/scripts/build-runners.mjs: do not edit.
 
 // packages/daemon/src/agy-acp-runner/main.ts
-import { execFile, spawn } from "node:child_process";
-import { existsSync as existsSync2, statSync as statSync2 } from "node:fs";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
-
-// packages/daemon/src/acp-runner/protocol.ts
-var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var str = (v) => typeof v === "string" ? v : "";
-var clip = (s, n) => s.length > n ? `${s.slice(0, n)}…` : s;
-var READ_ONLY_KINDS = /* @__PURE__ */ new Set(["read", "search", "think", "fetch"]);
-var EDIT_KINDS = /* @__PURE__ */ new Set(["edit", "delete", "move"]);
-function autoPermissionOption(options, toolKind, mode) {
-  const allow = options.find((o) => o.kind === "allow_once") ?? options.find((o) => o.kind === "allow_always");
-  if (!allow) return null;
-  const kind = toolKind.toLowerCase();
-  if (mode === "full") return allow.optionId;
-  if (mode === "supervised") return null;
-  if (READ_ONLY_KINDS.has(kind)) return allow.optionId;
-  if (mode === "auto_edits" && EDIT_KINDS.has(kind)) return allow.optionId;
-  return null;
-}
-function chosenPermissionOption(options, answer) {
-  const a = answer.trim();
-  const allowAll = a.startsWith("本次都允许");
-  if (a === "允许" || allowAll) {
-    const o = allowAll ? options.find((x) => x.kind === "allow_always") ?? options.find((x) => x.kind === "allow_once") : options.find((x) => x.kind === "allow_once") ?? options.find((x) => x.kind === "allow_always");
-    return o ? { optionId: o.optionId, allowAll } : null;
-  }
-  const no = options.find((x) => x.kind === "reject_once") ?? options.find((x) => x.kind === "reject_always");
-  return no ? { optionId: no.optionId, allowAll: false } : null;
-}
-function toolDetail(tc) {
-  const title = str(tc.title);
-  const loc = Array.isArray(tc.locations) && isObj(tc.locations[0]) ? str(tc.locations[0].path) : "";
-  const raw = isObj(tc.rawInput) ? tc.rawInput : {};
-  const cmd = str(raw.command) || (Array.isArray(raw.command) ? raw.command.join(" ") : "");
-  return clip(title || cmd || loc || str(tc.kind) || "tool", 300);
-}
+import { join as join3 } from "node:path";
+import { createInterface as createInterface2 } from "node:readline";
 
 // packages/daemon/src/agy-acp-runner/helpers.ts
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
@@ -110,9 +74,9 @@ function sqliteRows(path, sql, params = [], timeout = 3e3) {
 }
 
 // packages/daemon/src/agy-acp-runner/helpers.ts
-var isObj2 = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-var str2 = (v) => typeof v === "string" ? v : v == null ? "" : String(v);
-var clip2 = (s, max) => {
+var isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+var str = (v) => typeof v === "string" ? v : v == null ? "" : String(v);
+var clip = (s, max) => {
   const t = s.trim();
   return t.length <= max ? t : `${t.slice(0, max)}…`;
 };
@@ -163,7 +127,7 @@ function acpToolDetail(name, args2, fallbackTitle = "") {
     }
     return "";
   };
-  const join2 = (x, y, sep = "  ") => [x, y].filter(Boolean).join(sep);
+  const join22 = (x, y, sep = "  ") => [x, y].filter(Boolean).join(sep);
   let d = "";
   switch (name) {
     case "run_command":
@@ -191,10 +155,10 @@ function acpToolDetail(name, args2, fallbackTitle = "") {
       break;
     case "grep_search":
     case "codebase_search":
-      d = join2(first("Query", "Pattern", "query", "pattern"), first("SearchPath", "SearchDirectory", "Path"));
+      d = join22(first("Query", "Pattern", "query", "pattern"), first("SearchPath", "SearchDirectory", "Path"));
       break;
     case "find_by_name":
-      d = join2(first("Pattern", "pattern"), first("SearchDirectory", "SearchPath"));
+      d = join22(first("Pattern", "pattern"), first("SearchDirectory", "SearchPath"));
       break;
     case "search_web":
       d = first("query", "Query");
@@ -204,18 +168,18 @@ function acpToolDetail(name, args2, fallbackTitle = "") {
       d = first("Url", "url", "DocumentId");
       break;
     case "manage_task":
-      d = join2(first("Action"), first("TaskId"), " ");
+      d = join22(first("Action"), first("TaskId"), " ");
       break;
     case "schedule": {
       const secs = first("DurationSeconds");
-      d = join2(secs ? `${secs}s 后` : "", first("Prompt"), "：");
+      d = join22(secs ? `${secs}s 后` : "", first("Prompt"), "：");
       break;
     }
     case "invoke_subagent":
-      d = join2(first("Role", "TypeName"), first("Prompt"), "：");
+      d = join22(first("Role", "TypeName"), first("Prompt"), "：");
       break;
     case "swarm":
-      d = join2([first("action"), first("name")].filter(Boolean).join(" "), first("brief", "title"), "：");
+      d = join22([first("action"), first("name")].filter(Boolean).join(" "), first("brief", "title"), "：");
       break;
     case "run_workflow":
       d = first("Description", "ScriptPath");
@@ -229,18 +193,18 @@ function extractAcpToolOutput(rawOutput, content) {
   const parts = [];
   if (typeof rawOutput === "string" && rawOutput.trim()) {
     parts.push(rawOutput.trim());
-  } else if (isObj2(rawOutput)) {
+  } else if (isObj(rawOutput)) {
     const out = rawOutput.output ?? rawOutput.text ?? rawOutput.content ?? rawOutput.stdout;
     if (typeof out === "string" && out.trim()) parts.push(out.trim());
     const err2 = rawOutput.error;
     if (typeof err2 === "string" && err2.trim()) parts.push(err2.trim());
-    else if (isObj2(err2) && typeof err2.message === "string" && err2.message.trim()) parts.push(err2.message.trim());
+    else if (isObj(err2) && typeof err2.message === "string" && err2.message.trim()) parts.push(err2.message.trim());
   }
   if (!parts.length && Array.isArray(content)) {
     for (const item of content) {
-      if (isObj2(item)) {
+      if (isObj(item)) {
         if (typeof item.text === "string" && item.text.trim()) parts.push(item.text.trim());
-        else if (isObj2(item.content) && typeof item.content.text === "string" && item.content.text.trim()) {
+        else if (isObj(item.content) && typeof item.content.text === "string" && item.content.text.trim()) {
           parts.push(item.content.text.trim());
         }
       }
@@ -291,17 +255,17 @@ function parseAskQuestionArgs(args2) {
   const rawList = Array.isArray(args2.questions) ? args2.questions : [];
   const items = [];
   for (const q of rawList) {
-    if (!isObj2(q)) continue;
-    const text = str2(q.question).trim();
+    if (!isObj(q)) continue;
+    const text = str(q.question).trim();
     if (!text) continue;
     const opts = [];
     if (Array.isArray(q.options)) {
       for (const o of q.options) {
         if (typeof o === "string" && o.trim()) {
           opts.push({ label: o.trim() });
-        } else if (isObj2(o)) {
-          const label = str2(o.label || o.text || o.value).trim();
-          const description = str2(o.description).trim() || void 0;
+        } else if (isObj(o)) {
+          const label = str(o.label || o.text || o.value).trim();
+          const description = str(o.description).trim() || void 0;
           if (label) opts.push(description ? { label, description } : { label });
         }
       }
@@ -371,11 +335,11 @@ function unwrapTranscriptArgs(raw) {
   if (typeof raw === "string") {
     try {
       const parsed = JSON.parse(raw);
-      if (isObj2(parsed)) obj = parsed;
+      if (isObj(parsed)) obj = parsed;
     } catch {
       return {};
     }
-  } else if (isObj2(raw)) {
+  } else if (isObj(raw)) {
     obj = { ...raw };
   }
   for (const [k, v] of Object.entries(obj)) {
@@ -399,7 +363,7 @@ function readAgyConversationState(dbPath, conversationId) {
   );
   const row = rows?.[0];
   if (!row) return null;
-  const status = str2(row[0]).trim();
+  const status = str(row[0]).trim();
   const nfiRaw = row[1];
   const notFullyIdle = nfiRaw === 1 || nfiRaw === true || String(nfiRaw).toLowerCase() === "true" || String(nfiRaw) === "1";
   const stepCount = Number(row[2] ?? 0) || 0;
@@ -717,7 +681,7 @@ var JsonlTailer = class {
       if (!t) continue;
       try {
         const parsed = JSON.parse(t);
-        if (isObj2(parsed)) rows.push(parsed);
+        if (isObj(parsed)) rows.push(parsed);
       } catch {
       }
     }
@@ -747,6 +711,885 @@ function buildAgyAcpFlags(opts = {}) {
     ...safeAppDataDir2 !== "antigravity-cli" ? ["--app-data-dir", safeAppDataDir2] : []
   ];
 }
+
+// packages/daemon/src/agy-acp-runner/ask-question-bridge.ts
+var AskQuestionBridge = class {
+  constructor(emit2) {
+    this.emit = emit2;
+  }
+  emit;
+  openQuestions = [];
+  askToolCallIds = /* @__PURE__ */ new Set();
+  suppressFallback = false;
+  get hasOpen() {
+    return this.openQuestions.length > 0;
+  }
+  get shouldSuppressFallbackText() {
+    return this.suppressFallback && this.openQuestions.length > 0;
+  }
+  clearFallbackSuppression() {
+    this.suppressFallback = false;
+  }
+  handleToolUpdate(toolCallId, status, toolArgs) {
+    const items = parseAskQuestionArgs(toolArgs);
+    if ((status === "pending" || status === "in_progress") && items.length > 0 && !this.askToolCallIds.has(toolCallId)) {
+      this.askToolCallIds.add(toolCallId);
+      this.suppressFallback = true;
+      const batch = {
+        toolCallId,
+        items,
+        questionIds: items.map((_, i) => `agy_q_${toolCallId}:${i}`),
+        answers: items.map(() => void 0)
+      };
+      items.forEach((q, i) => {
+        const qid = batch.questionIds[i];
+        this.openQuestions.push({ id: qid, batch, index: i });
+        this.emit({
+          kind: "question",
+          id: qid,
+          tool: "ask_question",
+          question: q.question,
+          options: q.options,
+          is_multi_select: q.isMultiSelect,
+          status: "waiting"
+        });
+      });
+    } else if (status === "completed") {
+      this.suppressFallback = false;
+    }
+  }
+  tryAnswer(qid, text) {
+    const qIdx = this.openQuestions.findIndex((q) => qid ? q.id === qid : true);
+    if (qIdx < 0) return { handled: false };
+    const [entry] = this.openQuestions.splice(qIdx, 1);
+    if (!entry) return { handled: false };
+    entry.batch.answers[entry.index] = text;
+    this.emit({ kind: "question", id: entry.id, status: "answered", answer: clip(text, 200) });
+    if (entry.batch.answers.every((a) => a !== void 0)) {
+      const reply = formatAskQuestionAnswers(
+        entry.batch.items,
+        entry.batch.answers.map((a) => a ?? "")
+      );
+      return { handled: true, reply };
+    }
+    return { handled: true };
+  }
+};
+
+// packages/daemon/src/agy-acp-runner/background-tracker.ts
+import { existsSync as existsSync2, statSync as statSync2 } from "node:fs";
+import { join } from "node:path";
+var BackgroundTaskTracker = class {
+  constructor(deps) {
+    this.deps = deps;
+  }
+  deps;
+  inProgressTools = /* @__PURE__ */ new Map();
+  emittedTools = /* @__PURE__ */ new Set();
+  completedTools = /* @__PURE__ */ new Set();
+  activeBgTasks = /* @__PURE__ */ new Map();
+  taskLogSizes = /* @__PURE__ */ new Map();
+  hasPendingTimer(now = Date.now()) {
+    for (const bg2 of this.activeBgTasks.values()) {
+      if (!bg2.isDaemon && bg2.timerDue !== void 0 && now < bg2.timerDue + this.deps.timerWakeGraceMs) {
+        return true;
+      }
+    }
+    return false;
+  }
+  hasOpenNonDaemon() {
+    for (const bg2 of this.activeBgTasks.values()) {
+      if (!bg2.isDaemon) return true;
+    }
+    for (const tool of this.inProgressTools.values()) {
+      if (!tool.isDaemon) return true;
+    }
+    return false;
+  }
+  hasAnyDaemonRunning() {
+    for (const bg2 of this.activeBgTasks.values()) if (bg2.isDaemon) return true;
+    for (const tool of this.inProgressTools.values()) if (tool.isDaemon) return true;
+    return false;
+  }
+  activeSnapshots() {
+    const tasks = [];
+    for (const [, bg2] of this.activeBgTasks) {
+      if (bg2.isDaemon) continue;
+      tasks.push({ id: bg2.shortId, description: bg2.description || `后台任务 ${bg2.shortId}` });
+    }
+    for (const tool of this.inProgressTools.values()) {
+      if (tool.isDaemon || !tool.backgrounded || tool.taskId) continue;
+      tasks.push({ id: tool.id, description: tool.detail || tool.name });
+    }
+    return tasks;
+  }
+  summaryNames(subagentNames) {
+    const names = [];
+    for (const bg2 of this.activeBgTasks.values()) names.push(bg2.shortId);
+    for (const subName of subagentNames) names.push(subName);
+    for (const tool of this.inProgressTools.values()) if (!tool.taskId) names.push(tool.detail || tool.name);
+    return names.join(", ") || "background";
+  }
+  removeByTarget(target) {
+    if (!target) return false;
+    const targetShort = target.split("/").pop() || target;
+    let removed = false;
+    for (const [fullId, bg2] of [...this.activeBgTasks]) {
+      if (fullId.includes(target) || target.includes(fullId) || bg2.shortId === targetShort) {
+        this.activeBgTasks.delete(fullId);
+        if (bg2.toolCallId) {
+          const open = this.inProgressTools.get(bg2.toolCallId);
+          if (open) {
+            this.inProgressTools.delete(bg2.toolCallId);
+            this.completedTools.add(bg2.toolCallId);
+            this.deps.emit({
+              kind: "tool",
+              id: open.id,
+              name: open.name,
+              detail: open.detail,
+              status: "done",
+              output: "后台任务已终止。"
+            });
+          }
+        }
+        removed = true;
+      }
+    }
+    if (removed) this.deps.onSnapshotChange();
+    return removed;
+  }
+  promoteOpenToolsToBackground() {
+    let changed = false;
+    for (const tool of this.inProgressTools.values()) {
+      if (tool.backgrounded) continue;
+      if (!isAsyncToolName(tool.name)) continue;
+      tool.backgrounded = true;
+      changed = true;
+      this.deps.emit({
+        kind: "tool",
+        id: tool.id,
+        name: tool.name,
+        detail: tool.detail,
+        status: "background",
+        output: tool.isDaemon ? "已作为后台常驻进程启动（IsDaemon）。" : "已转入后台持续运行，完成后将自动通知智能体继续。"
+      });
+    }
+    if (changed) {
+      this.deps.onLeaveWakeup();
+      this.deps.onSnapshotChange();
+    }
+    return changed;
+  }
+  attachBackgroundTask(bg2, content, createdAt, explicitTool) {
+    if (this.activeBgTasks.has(bg2.fullId)) return;
+    let matchedTool = explicitTool;
+    if (!matchedTool) {
+      for (const t of this.inProgressTools.values()) {
+        if (!t.taskId && isAsyncToolName(t.name)) {
+          matchedTool = t;
+          break;
+        }
+      }
+    }
+    if (!matchedTool) {
+      for (const t of this.inProgressTools.values()) {
+        if (!t.taskId) {
+          matchedTool = t;
+          break;
+        }
+      }
+    }
+    const secs = timerSeconds(content);
+    const due = secs !== void 0 ? (Number.isFinite(createdAt) ? createdAt : Date.now()) + secs * 1e3 : void 0;
+    this.activeBgTasks.set(bg2.fullId, {
+      shortId: bg2.shortId,
+      description: bg2.description || matchedTool?.detail || bg2.shortId,
+      toolCallId: matchedTool?.id,
+      isDaemon: matchedTool?.isDaemon,
+      timerDue: due
+    });
+    if (matchedTool) {
+      matchedTool.backgrounded = true;
+      matchedTool.taskId = bg2.fullId;
+      this.deps.emit({
+        kind: "tool",
+        id: matchedTool.id,
+        name: matchedTool.name,
+        detail: matchedTool.detail,
+        status: "background",
+        output: matchedTool.isDaemon ? `已作为后台常驻进程启动（${bg2.shortId}）。
+${cleanToolOutput(content)}` : `已转入后台持续运行（${bg2.shortId}），完成后将自动通知智能体继续。
+${cleanToolOutput(content)}`
+      });
+    }
+    if (!matchedTool?.isDaemon) this.deps.onLeaveWakeup();
+    this.deps.onActivity();
+    this.deps.onSnapshotChange();
+  }
+  /**
+   * Records a non-terminal tool update. Returns `false` if the tool is already backgrounded
+   * so the caller preserves its background state without reverting to `"running"`.
+   */
+  trackRunningTool(toolCallId, name, detail, isDaemon) {
+    const existing = this.inProgressTools.get(toolCallId);
+    if (existing?.backgrounded) return false;
+    if (!existing) {
+      this.inProgressTools.set(toolCallId, {
+        id: toolCallId,
+        name,
+        detail,
+        isDaemon,
+        backgrounded: false,
+        startedAt: Date.now()
+      });
+    }
+    if (!this.emittedTools.has(toolCallId)) {
+      this.emittedTools.add(toolCallId);
+      this.deps.emit({ kind: "tool", id: toolCallId, name, detail, status: "running" });
+    }
+    return true;
+  }
+  /**
+   * Guard for async tools that report `status="completed"` immediately upon returning a
+   * background task ID (without an end marker): keeps them tracked as live background tasks.
+   */
+  tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText) {
+    const bgStart = parseBackgroundStart(rawText);
+    if (!bgStart) return false;
+    let open = this.inProgressTools.get(toolCallId);
+    if (!open) {
+      open = {
+        id: toolCallId,
+        name,
+        detail,
+        isDaemon,
+        backgrounded: false,
+        startedAt: Date.now()
+      };
+      this.inProgressTools.set(toolCallId, open);
+    }
+    this.attachBackgroundTask(bgStart, rawText, Date.now(), open);
+    return true;
+  }
+  completeTool(toolCallId, name, detail, status, rawText) {
+    const prev = this.inProgressTools.get(toolCallId);
+    const wasBackgrounded = Boolean(prev?.backgrounded);
+    const wasDaemon = Boolean(prev?.isDaemon);
+    let removedNonDaemonBg = false;
+    this.inProgressTools.delete(toolCallId);
+    this.completedTools.add(toolCallId);
+    for (const [fullId, bg2] of [...this.activeBgTasks]) {
+      if (bg2.toolCallId === toolCallId) {
+        if (!bg2.isDaemon) removedNonDaemonBg = true;
+        this.activeBgTasks.delete(fullId);
+      }
+    }
+    const cleanedOutput = rawText ? cleanToolOutput(rawText) : "";
+    const finalStatus = status === "completed" && !isFailedToolOutput(rawText) ? "done" : "failed";
+    this.deps.emit({
+      kind: "tool",
+      id: toolCallId,
+      name: prev?.name || name,
+      detail: prev?.detail || detail,
+      status: finalStatus,
+      ...cleanedOutput ? { output: cleanedOutput } : {}
+    });
+    return { wasBackgrounded, wasDaemon, removedNonDaemonBg };
+  }
+  completeFromSystemMessage(content, msgIsCancel) {
+    let asyncFinished = false;
+    let endedCount = 0;
+    let cancelledCount = 0;
+    for (const [fullId, bg2] of [...this.activeBgTasks]) {
+      const sender = content.includes(`sender=${fullId}`) || content.includes(`sender=${bg2.shortId}`);
+      const mentioned = new RegExp(`(?:^|[^\\w-])${bg2.shortId}(?!\\d)`).test(content);
+      if (sender || mentioned && hasBackgroundEndMarker(content)) {
+        this.activeBgTasks.delete(fullId);
+        if (!bg2.isDaemon) {
+          asyncFinished = true;
+          endedCount++;
+          if (msgIsCancel) cancelledCount++;
+        }
+        if (bg2.toolCallId) {
+          const open = this.inProgressTools.get(bg2.toolCallId);
+          if (open) {
+            this.inProgressTools.delete(bg2.toolCallId);
+            this.completedTools.add(bg2.toolCallId);
+            const failed = isFailedToolOutput(content);
+            this.deps.emit({
+              kind: "tool",
+              id: open.id,
+              name: open.name,
+              detail: open.detail,
+              status: failed ? "failed" : "done",
+              output: cleanToolOutput(content)
+            });
+          }
+        }
+        this.deps.onSnapshotChange();
+      }
+    }
+    return { asyncFinished, endedCount, cancelledCount };
+  }
+  pollLogs(sessionId2) {
+    if (!sessionId2 || this.activeBgTasks.size === 0) return;
+    const tasksDir = join(this.deps.cliBrainRoot, sessionId2, ".system_generated", "tasks");
+    if (!existsSync2(tasksDir)) return;
+    for (const bg2 of this.activeBgTasks.values()) {
+      const p = join(tasksDir, `${bg2.shortId}.log`);
+      try {
+        const sz = statSync2(p).size;
+        const prev = this.taskLogSizes.get(bg2.shortId);
+        if (prev !== void 0 && sz > prev) {
+          this.deps.onActivity();
+        }
+        this.taskLogSizes.set(bg2.shortId, sz);
+      } catch {
+      }
+    }
+  }
+};
+
+// packages/daemon/src/agy-acp-runner/rpc-client.ts
+import { execFile, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+
+// packages/daemon/src/acp-runner/protocol.ts
+var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var str2 = (v) => typeof v === "string" ? v : "";
+var clip2 = (s, n) => s.length > n ? `${s.slice(0, n)}…` : s;
+var READ_ONLY_KINDS = /* @__PURE__ */ new Set(["read", "search", "think", "fetch"]);
+var EDIT_KINDS = /* @__PURE__ */ new Set(["edit", "delete", "move"]);
+function autoPermissionOption(options, toolKind, mode) {
+  const allow = options.find((o) => o.kind === "allow_once") ?? options.find((o) => o.kind === "allow_always");
+  if (!allow) return null;
+  const kind = toolKind.toLowerCase();
+  if (mode === "full") return allow.optionId;
+  if (mode === "supervised") return null;
+  if (READ_ONLY_KINDS.has(kind)) return allow.optionId;
+  if (mode === "auto_edits" && EDIT_KINDS.has(kind)) return allow.optionId;
+  return null;
+}
+function chosenPermissionOption(options, answer) {
+  const a = answer.trim();
+  const allowAll = a.startsWith("本次都允许");
+  if (a === "允许" || allowAll) {
+    const o = allowAll ? options.find((x) => x.kind === "allow_always") ?? options.find((x) => x.kind === "allow_once") : options.find((x) => x.kind === "allow_once") ?? options.find((x) => x.kind === "allow_always");
+    return o ? { optionId: o.optionId, allowAll } : null;
+  }
+  const no = options.find((x) => x.kind === "reject_once") ?? options.find((x) => x.kind === "reject_always");
+  return no ? { optionId: no.optionId, allowAll: false } : null;
+}
+function toolDetail(tc) {
+  const title = str2(tc.title);
+  const loc = Array.isArray(tc.locations) && isObj2(tc.locations[0]) ? str2(tc.locations[0].path) : "";
+  const raw = isObj2(tc.rawInput) ? tc.rawInput : {};
+  const cmd = str2(raw.command) || (Array.isArray(raw.command) ? raw.command.join(" ") : "");
+  return clip2(title || cmd || loc || str2(tc.kind) || "tool", 300);
+}
+
+// packages/daemon/src/agy-acp-runner/rpc-client.ts
+function filterAgyStderr(text) {
+  const kept = text.split(/\r?\n/).filter((l) => !/root agent idle;\s*waiting/i.test(l)).join("\n");
+  if (!kept.trim()) return "";
+  return kept.endsWith("\n") ? kept : `${kept}
+`;
+}
+var AcpStdioClient = class {
+  constructor(handlers) {
+    this.handlers = handlers;
+  }
+  handlers;
+  server;
+  nextRpcId = 1;
+  pendingRpc = /* @__PURE__ */ new Map();
+  get child() {
+    return this.server;
+  }
+  spawn(opts) {
+    const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(opts.bin);
+    const proc = viaShell ? spawn(`"${opts.bin}" ${opts.flags.join(" ")}`, {
+      cwd: opts.cwd || void 0,
+      env: opts.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      shell: true
+    }) : spawn(opts.bin, opts.flags, {
+      cwd: opts.cwd || void 0,
+      env: opts.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true
+    });
+    this.server = proc;
+    proc.stdin.on("error", () => {
+    });
+    proc.on("error", (e) => this.handlers.onError(e));
+    proc.on("exit", (code, signal) => this.handlers.onExit(code, signal));
+    proc.stderr.on("data", (chunk) => {
+      const kept = filterAgyStderr(chunk.toString("utf8"));
+      if (kept) this.handlers.onStderr(kept);
+    });
+    createInterface({ input: proc.stdout, crlfDelay: Infinity }).on("line", (line) => {
+      this.handleStdoutLine(line);
+    });
+  }
+  handleStdoutLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let msg;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!isObj(msg)) return;
+    if (msg.id != null && typeof msg.method === "string") {
+      this.handlers.onServerRequest(msg);
+      return;
+    }
+    if (msg.id != null && typeof msg.id === "number" && this.pendingRpc.has(msg.id)) {
+      const waiter = this.pendingRpc.get(msg.id);
+      this.pendingRpc.delete(msg.id);
+      if (isObj(msg.error)) {
+        const em = str(msg.error.message) || JSON.stringify(msg.error);
+        waiter.reject(new Error(em));
+      } else {
+        waiter.resolve(msg.result);
+      }
+      return;
+    }
+    if (typeof msg.method === "string") {
+      this.handlers.onNotification(msg);
+    }
+  }
+  safeWriteStdin(line) {
+    const stdin = this.server?.stdin;
+    if (!stdin || !stdin.writable || stdin.destroyed) return false;
+    try {
+      stdin.write(line);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  request(method, params, timeoutMs = 0) {
+    const id = this.nextRpcId++;
+    const payload = params === void 0 ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params };
+    if (!this.safeWriteStdin(`${JSON.stringify(payload)}
+`)) {
+      return Promise.reject(new Error(`Antigravity ACP stdin closed before sending ${method}`));
+    }
+    return new Promise((resolve, reject) => {
+      let timer;
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (!this.pendingRpc.delete(id)) return;
+          reject(new Error(`Antigravity ACP "${method}" timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+        timer.unref();
+      }
+      this.pendingRpc.set(id, {
+        resolve: (v) => {
+          if (timer) clearTimeout(timer);
+          resolve(isObj(v) ? v : {});
+        },
+        reject: (e) => {
+          if (timer) clearTimeout(timer);
+          reject(e);
+        },
+        timer
+      });
+    });
+  }
+  notify(method, params) {
+    const payload = params === void 0 ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", method, params };
+    this.safeWriteStdin(`${JSON.stringify(payload)}
+`);
+  }
+  respond(id, result) {
+    this.safeWriteStdin(`${JSON.stringify({ jsonrpc: "2.0", id, result })}
+`);
+  }
+  respondError(id, code, message) {
+    this.safeWriteStdin(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } })}
+`);
+  }
+  /**
+   * Gracefully closes the child subprocess and forces tree termination across Windows
+   * (`taskkill /F /T /PID` + SIGKILL fallback) and POSIX (`SIGTERM` -> `SIGKILL`).
+   */
+  shutdown(onDone) {
+    let exited = false;
+    let killTimer;
+    let hardFallback;
+    const done = () => {
+      if (exited) return;
+      exited = true;
+      if (killTimer) clearTimeout(killTimer);
+      if (hardFallback) clearTimeout(hardFallback);
+      onDone();
+    };
+    const proc = this.server;
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+      done();
+      return;
+    }
+    proc.once("exit", done);
+    try {
+      proc.stdin.end();
+    } catch {
+    }
+    if (process.platform === "win32") {
+      const pid = proc.pid;
+      killTimer = setTimeout(() => {
+        if (pid && pid > 0) {
+          hardFallback = setTimeout(done, 1500);
+          hardFallback.unref();
+          execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
+            if (hardFallback) clearTimeout(hardFallback);
+            try {
+              proc.kill("SIGKILL");
+            } catch {
+            }
+            done();
+          });
+        } else {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+          }
+          done();
+        }
+      }, 150);
+      killTimer.unref();
+      return;
+    }
+    try {
+      proc.kill("SIGTERM");
+    } catch {
+    }
+    killTimer = setTimeout(() => {
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+      }
+      done();
+    }, 150);
+    killTimer.unref();
+  }
+};
+var PermissionBridge = class {
+  constructor(deps) {
+    this.deps = deps;
+  }
+  deps;
+  pendingPerms = /* @__PURE__ */ new Map();
+  permAllowedKinds = /* @__PURE__ */ new Set();
+  get pendingCount() {
+    return this.pendingPerms.size;
+  }
+  handlePermissionRequest(rpcId, params) {
+    const opts = Array.isArray(params.options) ? params.options.filter(isObj) : [];
+    const options = opts.map((o) => ({
+      optionId: str(o.optionId),
+      name: str(o.name),
+      kind: str(o.kind)
+    }));
+    const tc = isObj(params.toolCall) ? params.toolCall : {};
+    const kind = str(tc.kind) || "other";
+    const mode = this.deps.permissionMode;
+    const effectivePerm = shouldSkipAgyPermissions(mode) ? "full" : mode === "supervised" || mode === "auto_edits" || mode === "auto" ? mode : "auto";
+    const auto = this.permAllowedKinds.has(kind) ? autoPermissionOption(options, kind, "full") : autoPermissionOption(options, kind, effectivePerm);
+    if (auto || !options.length) {
+      const allow = opts.find((o) => str(o.kind).startsWith("allow")) ?? opts[0];
+      this.deps.respond(rpcId, {
+        outcome: { outcome: "selected", optionId: auto ?? (str(allow?.optionId) || "allow") }
+      });
+      return;
+    }
+    const qid = `agy-perm-${String(rpcId)}`;
+    this.pendingPerms.set(qid, { rpcId, options, kind });
+    this.deps.emit({
+      kind: "question",
+      id: qid,
+      tool: kind,
+      header: "需要你批准",
+      question: `Antigravity 想要：${toolDetail(tc)}`,
+      options: [
+        { label: "允许" },
+        { label: `本次都允许 ${kind}`, description: "这次运行里同类操作不再询问" },
+        { label: "拒绝" }
+      ],
+      is_multi_select: false,
+      approval: true,
+      status: "waiting"
+    });
+  }
+  answerPermission(qid, text) {
+    const key = qid && this.pendingPerms.has(qid) ? qid : !qid && this.pendingPerms.size ? [...this.pendingPerms.keys()][0] : "";
+    const w = key ? this.pendingPerms.get(key) : void 0;
+    if (!w) return false;
+    this.pendingPerms.delete(key);
+    const choice = chosenPermissionOption(w.options, text);
+    if (choice?.allowAll) this.permAllowedKinds.add(w.kind);
+    this.deps.respond(w.rpcId, {
+      outcome: choice ? { outcome: "selected", optionId: choice.optionId } : { outcome: "cancelled" }
+    });
+    this.deps.emit({ kind: "question", id: key, status: "answered", answer: clip(text, 200) });
+    return true;
+  }
+};
+
+// packages/daemon/src/agy-acp-runner/session-setup.ts
+var SESSION_MISSING_RE = /\b(?:session|conversation|trajectory)\b.*\b(?:not found|does not exist|missing|unknown)\b|\bno (?:such )?(?:session|conversation)\b/i;
+async function openAcpSession(opts) {
+  const { request, conversation, baseParams, startupTimeoutMs, setReplayingHistory } = opts;
+  if (!conversation) {
+    const sessionRes = await request("session/new", baseParams, startupTimeoutMs);
+    return { sessionRes };
+  }
+  try {
+    const sessionRes = await request("session/resume", { sessionId: conversation, ...baseParams }, startupTimeoutMs);
+    return { sessionRes };
+  } catch (resumeErr) {
+    const msg = resumeErr instanceof Error ? resumeErr.message : String(resumeErr);
+    const sessionMissing = SESSION_MISSING_RE.test(msg);
+    if (/session\/load/i.test(msg) && !sessionMissing) {
+      try {
+        setReplayingHistory(true);
+        const sessionRes = await request("session/load", { sessionId: conversation, ...baseParams }, startupTimeoutMs);
+        return { sessionRes };
+      } catch (loadErr) {
+        setReplayingHistory(false);
+        const lm = loadErr instanceof Error ? loadErr.message : String(loadErr);
+        const loadMissing = SESSION_MISSING_RE.test(lm);
+        return {
+          error: loadMissing ? `Error: failed to resume conversation ${conversation}: session not found (${lm})` : `Error: Antigravity ACP startup error on session/load (${conversation}): ${lm}`
+        };
+      } finally {
+        setReplayingHistory(false);
+      }
+    }
+    return {
+      error: sessionMissing ? `Error: failed to resume conversation ${conversation}: session not found (${msg})` : `Error: Antigravity ACP startup error on session/resume (${conversation}): ${msg}`
+    };
+  }
+}
+async function configureAcpModel(opts) {
+  const { request, sessionId: sessionId2, sessionRes, requestedModel, requestedEffort, startupTimeoutMs } = opts;
+  const modelsObj = isObj(sessionRes.models) ? sessionRes.models : {};
+  const availableModels = (Array.isArray(modelsObj.availableModels) ? modelsObj.availableModels : []).filter(isObj).map((m) => ({ modelId: str(m.modelId), name: str(m.name) || void 0 })).filter((m) => Boolean(m.modelId));
+  const configOptions = Array.isArray(sessionRes.configOptions) ? sessionRes.configOptions.filter(isObj) : [];
+  const cfgModel = str(configOptions.find((c) => c.id === "model")?.currentValue);
+  const cfgLevel = str(configOptions.find((c) => c.id === "thought_level")?.currentValue);
+  let activeModel2 = str(modelsObj.currentModelId) || (cfgModel && cfgLevel ? `${cfgModel}-${cfgLevel}` : cfgModel);
+  const resolved = resolveAcpModel(requestedModel, requestedEffort, availableModels);
+  if (resolved.invalidError) {
+    return { error: resolved.invalidError };
+  }
+  if (resolved.modelId) {
+    try {
+      await request("session/set_model", { sessionId: sessionId2, modelId: resolved.modelId }, startupTimeoutMs);
+      activeModel2 = resolved.modelId;
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      if (/unknown model|not recognized|invalid model/i.test(m)) {
+        return { error: `invalid model selection (--model "${requestedModel}"): ${m}` };
+      }
+      return { error: `Error setting model ${resolved.modelId}: ${m}` };
+    }
+  }
+  if (resolved.applyEffortSeparately) {
+    const eff = normalizeAcpEffort(requestedEffort);
+    if (eff) {
+      await request(
+        "session/set_config_option",
+        { sessionId: sessionId2, configId: "thought_level", value: eff },
+        Math.min(startupTimeoutMs, 15e3)
+      ).catch(() => {
+      });
+    }
+  }
+  return { activeModel: activeModel2 };
+}
+
+// packages/daemon/src/agy-acp-runner/subagent-tracker.ts
+import { join as join2 } from "node:path";
+var SubagentTracker = class {
+  constructor(deps) {
+    this.deps = deps;
+  }
+  deps;
+  activeSubagents = /* @__PURE__ */ new Map();
+  pendingSubagentMeta = [];
+  get size() {
+    return this.activeSubagents.size;
+  }
+  has(subCid) {
+    return this.activeSubagents.has(subCid);
+  }
+  queuePendingMeta(meta) {
+    this.pendingSubagentMeta.push(meta);
+  }
+  registerFromTranscript(subCid, logPath) {
+    const queuedMeta = !this.activeSubagents.has(subCid) ? this.pendingSubagentMeta.shift() : void 0;
+    this.registerSubagent(subCid, { ...queuedMeta, logPath });
+  }
+  registerSubagent(subCid, meta) {
+    const existing = this.activeSubagents.get(subCid);
+    if (existing) {
+      const fallbackPrefix = `子智能体 ${subCid.slice(0, 8)}`;
+      const betterName = meta.name || meta.role;
+      if (betterName && existing.name === fallbackPrefix) {
+        existing.name = clip(betterName, 80);
+        if (meta.role) existing.role = clip(meta.role, 60);
+        if (meta.detail) existing.detail = clip(meta.detail, 200);
+        this.deps.emit({
+          kind: "subagent",
+          id: existing.id,
+          name: existing.name,
+          ...existing.role ? { role: existing.role } : {},
+          agent_type: "subagent",
+          ...existing.detail ? { detail: existing.detail } : {},
+          status: "running"
+        });
+        this.deps.onSnapshotChange?.();
+      }
+      return;
+    }
+    const logPath = meta.logPath || join2(this.deps.cliBrainRoot, subCid, ".system_generated", "logs", "transcript.jsonl");
+    const name = clip(meta.name || meta.role || `子智能体 ${subCid.slice(0, 8)}`, 80);
+    const sub = {
+      id: subCid,
+      name,
+      role: meta.role ? clip(meta.role, 60) : void 0,
+      detail: meta.detail ? clip(meta.detail, 200) : void 0,
+      tailer: new JsonlTailer(logPath, false),
+      stepTools: /* @__PURE__ */ new Map(),
+      pendingTools: [],
+      stepSeq: 0
+    };
+    this.activeSubagents.set(subCid, sub);
+    this.deps.onRegistered?.();
+    this.deps.emit({
+      kind: "subagent",
+      id: sub.id,
+      name: sub.name,
+      ...sub.role ? { role: sub.role } : {},
+      agent_type: "subagent",
+      ...sub.detail ? { detail: sub.detail } : {},
+      status: "running"
+    });
+    this.deps.onSnapshotChange?.();
+  }
+  closeSubagent(subCid, status, output) {
+    const sub = this.activeSubagents.get(subCid);
+    if (!sub) return;
+    for (const tid of sub.pendingTools) {
+      this.deps.emit({
+        kind: "tool",
+        id: tid,
+        status: status === "failed" ? "failed" : "done",
+        subagent_id: sub.id,
+        subagent_name: sub.name
+      });
+    }
+    sub.pendingTools.length = 0;
+    this.activeSubagents.delete(subCid);
+    this.deps.emit({
+      kind: "subagent",
+      id: sub.id,
+      status,
+      ...output ? { output: cleanToolOutput(output) } : {}
+    });
+    this.deps.onSnapshotChange?.();
+  }
+  killAll() {
+    for (const sid of [...this.activeSubagents.keys()]) {
+      this.closeSubagent(sid, "done");
+    }
+  }
+  killByIds(ids) {
+    for (const rawSid of ids) {
+      this.closeSubagent(str(rawSid), "done");
+    }
+  }
+  completeFromSystemMessage(content) {
+    let endedCount = 0;
+    for (const [subCid] of [...this.activeSubagents]) {
+      if (content.includes(`sender=${subCid}`) || content.includes(subCid)) {
+        const failed = /failed|error|terminated|cancelled/i.test(content) && !/completed/i.test(content);
+        this.closeSubagent(subCid, failed ? "failed" : "done", content);
+        endedCount++;
+      }
+    }
+    return endedCount;
+  }
+  pollSubagents() {
+    let activity = false;
+    for (const sub of this.activeSubagents.values()) {
+      const steps = sub.tailer.poll();
+      for (const step of steps) {
+        activity = true;
+        const stype = str(step.type).toUpperCase();
+        const sstatus = str(step.status).toUpperCase();
+        const scontent = str(step.content);
+        const stepIdx = typeof step.step_index === "number" ? step.step_index : -1;
+        if (str(step.source).toUpperCase() === "MODEL" && stype === "PLANNER_RESPONSE") {
+          const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
+          for (const rawCall of calls) {
+            if (!isObj(rawCall)) continue;
+            const name = str(rawCall.name) || "tool";
+            const tcArgs = unwrapTranscriptArgs(rawCall.args);
+            const tid = `agy_sub_${sub.id.slice(0, 8)}_${++sub.stepSeq}`;
+            sub.pendingTools.push(tid);
+            this.deps.emit({
+              kind: "tool",
+              id: tid,
+              name,
+              detail: acpToolDetail(name, tcArgs),
+              status: "running",
+              subagent_id: sub.id,
+              subagent_name: sub.name
+            });
+          }
+        } else if (stype === "GENERIC" && (sstatus === "DONE" || sstatus === "ERROR" || sstatus === "FAILED")) {
+          let tid = stepIdx >= 0 ? sub.stepTools.get(stepIdx) : void 0;
+          if (!tid && sub.pendingTools.length > 0) {
+            tid = sub.pendingTools.shift();
+            if (tid && stepIdx >= 0) sub.stepTools.set(stepIdx, tid);
+          }
+          if (tid) {
+            this.deps.emit({
+              kind: "tool",
+              id: tid,
+              status: sstatus === "ERROR" || sstatus === "FAILED" ? "failed" : "done",
+              ...scontent.trim() ? { output: cleanToolOutput(scontent) } : {},
+              subagent_id: sub.id,
+              subagent_name: sub.name
+            });
+          }
+        }
+      }
+    }
+    if (activity) this.deps.onActivity?.();
+    return activity;
+  }
+  activeSnapshots() {
+    const tasks = [];
+    for (const sub of this.activeSubagents.values()) {
+      tasks.push({ id: sub.id, description: `子智能体 · ${sub.name}` });
+    }
+    return tasks;
+  }
+  summaryNames() {
+    const names = [];
+    for (const sub of this.activeSubagents.values()) {
+      names.push(sub.name || sub.id.slice(0, 8));
+    }
+    return names;
+  }
+};
 
 // packages/daemon/src/agy-acp-runner/main.ts
 var argv = process.argv.slice(2);
@@ -789,9 +1632,9 @@ var emit = (event) => {
 var err = (msg) => process.stderr.write(msg);
 var home = resolveAgyHome();
 var safeAppDataDir = /^[\w.-]+$/.test(args.appDataDir) ? args.appDataDir : "antigravity-cli";
-var cliDataDir = join(home, ".gemini", safeAppDataDir);
-var cliBrainRoot = join(cliDataDir, "brain");
-var cliSummariesDb = join(cliDataDir, "conversation_summaries.db");
+var cliDataDir = join3(home, ".gemini", safeAppDataDir);
+var cliBrainRoot = join3(cliDataDir, "brain");
+var cliSummariesDb = join3(cliDataDir, "conversation_summaries.db");
 var NO_WAKEUP_IDLE_MS = Number(process.env.MEMENTO_AGY_NO_WAKEUP_MS) || 5e3;
 var CANCEL_NO_WAKEUP_IDLE_MS = Number(process.env.MEMENTO_AGY_CANCEL_NO_WAKEUP_MS) || 2e3;
 var POST_RUNNING_TEXT_IDLE_MS = Number(process.env.MEMENTO_AGY_POST_RUNNING_TEXT_IDLE_MS) || 1500;
@@ -804,12 +1647,6 @@ var STARTUP_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_AGY_STARTUP_TIMEOUT_MS) 
 var FALLBACK_WAKEUP_QUIET_MS = Number(process.env.MEMENTO_AGY_WAKEUP_FALLBACK_MS) || 12e4;
 var KEEPALIVE_INTERVAL_MS = Number(process.env.MEMENTO_AGY_KEEPALIVE_MS) || 3e4;
 var TIMER_WAKE_GRACE_MS = 12e4;
-var viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.agy);
-var acpFlags = buildAgyAcpFlags({ permission: args.permission, appDataDir: safeAppDataDir });
-var agyEnv = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
-var server = viaShell ? spawn(`"${args.agy}" ${acpFlags.join(" ")}`, { cwd: args.cwd || void 0, env: agyEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true }) : spawn(args.agy, acpFlags, { cwd: args.cwd || void 0, env: agyEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-server.stdin.on("error", () => {
-});
 var exiting = false;
 var finished = false;
 var sessionId = "";
@@ -819,142 +1656,6 @@ var startedAt = Date.now();
 var pollTimer;
 var timeoutTimer;
 var lastTimeoutArmedAt = 0;
-function cleanupTimers() {
-  if (pollTimer) clearInterval(pollTimer);
-  if (timeoutTimer) clearTimeout(timeoutTimer);
-}
-function shutdown(code) {
-  if (exiting) return;
-  exiting = true;
-  cleanupTimers();
-  let exited = false;
-  const done = () => {
-    if (exited) return;
-    exited = true;
-    process.exit(code);
-  };
-  if (server.exitCode !== null || server.signalCode !== null) {
-    done();
-    return;
-  }
-  server.once("exit", done);
-  try {
-    server.stdin.end();
-  } catch {
-  }
-  if (process.platform === "win32") {
-    const pid = server.pid;
-    const killTimer2 = setTimeout(() => {
-      if (pid && pid > 0) {
-        const hardFallback = setTimeout(done, 1500);
-        hardFallback.unref();
-        execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
-          clearTimeout(hardFallback);
-          try {
-            server.kill("SIGKILL");
-          } catch {
-          }
-          done();
-        });
-      } else {
-        try {
-          server.kill("SIGKILL");
-        } catch {
-        }
-        done();
-      }
-    }, 150);
-    killTimer2.unref();
-    return;
-  }
-  try {
-    server.kill("SIGTERM");
-  } catch {
-  }
-  const killTimer = setTimeout(() => {
-    try {
-      server.kill("SIGKILL");
-    } catch {
-    }
-    done();
-  }, 150);
-  killTimer.unref();
-}
-function fail(message, code = 1) {
-  emit({ kind: "error", message: clip2(message, 2e3) });
-  err(`${message}
-`);
-  shutdown(code);
-}
-server.on("error", (e) => fail(`Antigravity ACP failed to start: ${e.message}`));
-server.on("exit", (code) => {
-  if (!finished && !exiting) fail(`Antigravity ACP exited (${code ?? "signal"}) before the turn finished`);
-});
-server.stderr.on("data", (chunk) => {
-  const text = chunk.toString("utf8");
-  const kept = text.split(/\r?\n/).filter((l) => !/root agent idle;\s*waiting/i.test(l)).join("\n");
-  if (kept.trim()) err(kept.endsWith("\n") ? kept : `${kept}
-`);
-});
-var nextRpcId = 1;
-var pendingRpc = /* @__PURE__ */ new Map();
-function safeWriteStdin(line) {
-  if (!server.stdin.writable || server.stdin.destroyed) return false;
-  try {
-    server.stdin.write(line);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function request(method, params, timeoutMs = 0) {
-  const id = nextRpcId++;
-  const payload = params === void 0 ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params };
-  if (!safeWriteStdin(`${JSON.stringify(payload)}
-`)) {
-    return Promise.reject(new Error(`Antigravity ACP stdin closed before sending ${method}`));
-  }
-  return new Promise((resolve, reject) => {
-    let timer;
-    if (timeoutMs > 0) {
-      timer = setTimeout(() => {
-        if (!pendingRpc.delete(id)) return;
-        reject(new Error(`Antigravity ACP "${method}" timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      timer.unref();
-    }
-    pendingRpc.set(id, {
-      resolve: (v) => {
-        if (timer) clearTimeout(timer);
-        resolve(isObj2(v) ? v : {});
-      },
-      reject: (e) => {
-        if (timer) clearTimeout(timer);
-        reject(e);
-      },
-      timer
-    });
-  });
-}
-function notify(method, params) {
-  const payload = params === void 0 ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", method, params };
-  safeWriteStdin(`${JSON.stringify(payload)}
-`);
-}
-function respond(id, result) {
-  safeWriteStdin(`${JSON.stringify({ jsonrpc: "2.0", id, result })}
-`);
-}
-var inProgressTools = /* @__PURE__ */ new Map();
-var emittedTools = /* @__PURE__ */ new Set();
-var completedTools = /* @__PURE__ */ new Set();
-var activeBgTasks = /* @__PURE__ */ new Map();
-var activeSubagents = /* @__PURE__ */ new Map();
-var pendingSubagentMeta = [];
-var taskLogSizes = /* @__PURE__ */ new Map();
-var openQuestions = [];
-var askToolCallIds = /* @__PURE__ */ new Set();
-var suppressAskFallbackText = false;
 var inFlightPrompts = 0;
 var turns = 0;
 var totalInputTokens = 0;
@@ -963,6 +1664,78 @@ var totalOutputTokens = 0;
 var hasEmittedText = false;
 var textEndsWithNewline = true;
 var streamTextFilter = new HallucinatedSystemMessageFilter();
+var awaitingWakeup = false;
+var wakeupStartedAt = 0;
+var wakeupActivityAt = 0;
+var wakeupStreamActivityAt = 0;
+var wakeupConfirmedAt = 0;
+var wakeupSeenRunning = false;
+var wakeupDoneConfirmed = false;
+var wakeupEmittedText = false;
+var wakeupTriggerWasCancel = false;
+var wakeupIdleSince = 0;
+var wakeupStepIndex = -1;
+var wakeupError = "";
+var maxParentStepIndex = -1;
+var pendingWakeupAfterStep = -1;
+var pendingWakeupWasCancel = false;
+var lastDbState = null;
+var lastDbReadAt = 0;
+var parentTailer;
+var seenParentStepKeys = /* @__PURE__ */ new Set();
+var earlyInputs = [];
+var rpc = new AcpStdioClient({
+  onServerRequest: (msg) => onServerRequest(msg),
+  onNotification: (msg) => onNotification(msg),
+  onStderr: (text) => err(text),
+  onError: (e) => fail(`Antigravity ACP failed to start: ${e.message}`),
+  onExit: (code) => {
+    if (!finished && !exiting) fail(`Antigravity ACP exited (${code ?? "signal"}) before the turn finished`);
+  }
+});
+var permissions = new PermissionBridge({
+  permissionMode: args.permission,
+  respond: (id, result) => rpc.respond(id, result),
+  emit
+});
+var askQuestions = new AskQuestionBridge(emit);
+var subagents = new SubagentTracker({
+  cliBrainRoot,
+  emit,
+  onSnapshotChange: () => emitBackgroundSnapshot(),
+  onActivity: () => markActivity(),
+  onRegistered: () => {
+    leaveWakeupForAsync();
+    markActivity();
+  }
+});
+var bg = new BackgroundTaskTracker({
+  cliBrainRoot,
+  timerWakeGraceMs: TIMER_WAKE_GRACE_MS,
+  emit,
+  onSnapshotChange: () => emitBackgroundSnapshot(),
+  onLeaveWakeup: () => leaveWakeupForAsync(),
+  onActivity: () => markActivity()
+});
+var acpFlags = buildAgyAcpFlags({ permission: args.permission, appDataDir: safeAppDataDir });
+var agyEnv = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
+rpc.spawn({ bin: args.agy, flags: acpFlags, cwd: args.cwd || void 0, env: agyEnv });
+function cleanupTimers() {
+  if (pollTimer) clearInterval(pollTimer);
+  if (timeoutTimer) clearTimeout(timeoutTimer);
+}
+function shutdown(code) {
+  if (exiting) return;
+  exiting = true;
+  cleanupTimers();
+  rpc.shutdown(() => process.exit(code));
+}
+function fail(message, code = 1) {
+  emit({ kind: "error", message: clip(message, 2e3) });
+  err(`${message}
+`);
+  shutdown(code);
+}
 function emitFilteredText(raw, isWakeupChunk = false) {
   if (!raw) return;
   let chunk = raw;
@@ -985,25 +1758,6 @@ function flushStreamFilter(resetAfter = false) {
   if (tail) emitFilteredText(tail, awaitingWakeup);
   if (resetAfter) streamTextFilter.reset();
 }
-var awaitingWakeup = false;
-var wakeupStartedAt = 0;
-var wakeupActivityAt = 0;
-var wakeupStreamActivityAt = 0;
-var wakeupConfirmedAt = 0;
-var wakeupSeenRunning = false;
-var wakeupDoneConfirmed = false;
-var wakeupEmittedText = false;
-var wakeupTriggerWasCancel = false;
-var wakeupIdleSince = 0;
-var wakeupStepIndex = -1;
-var wakeupError = "";
-var maxParentStepIndex = -1;
-var pendingWakeupAfterStep = -1;
-var pendingWakeupWasCancel = false;
-var lastDbState = null;
-var lastDbReadAt = 0;
-var parentTailer;
-var seenParentStepKeys = /* @__PURE__ */ new Set();
 function readDbState(force = false) {
   if (!sessionId) return null;
   const now = Date.now();
@@ -1011,15 +1765,6 @@ function readDbState(force = false) {
   lastDbReadAt = now;
   lastDbState = readAgyConversationState(cliSummariesDb, sessionId);
   return lastDbState;
-}
-function hasPendingTimer() {
-  const now = Date.now();
-  for (const bg of activeBgTasks.values()) {
-    if (!bg.isDaemon && bg.timerDue !== void 0 && now < bg.timerDue + TIMER_WAKE_GRACE_MS) {
-      return true;
-    }
-  }
-  return false;
 }
 function armActivityTimeout(force = false) {
   if (args.timeout <= 0 || finished || exiting) return;
@@ -1029,7 +1774,7 @@ function armActivityTimeout(force = false) {
   if (timeoutTimer) clearTimeout(timeoutTimer);
   timeoutTimer = setTimeout(() => {
     if (finished || exiting) return;
-    if (openQuestions.length > 0 || hasPendingTimer()) {
+    if (askQuestions.hasOpen || bg.hasPendingTimer()) {
       armActivityTimeout(true);
       return;
     }
@@ -1089,60 +1834,18 @@ function leaveWakeupForAsync() {
 function maybeEmitKeepalive() {
   if (finished || exiting) return;
   if (Date.now() - lastStdoutEmitAt < KEEPALIVE_INTERVAL_MS) return;
-  const hasWork = hasOpenNonDaemonAsync() || openQuestions.length > 0 || awaitingWakeup && (wakeupSeenRunning || isCascadeRunning(lastDbState) || Boolean(lastDbState?.notFullyIdle));
+  const hasWork = hasOpenNonDaemonAsync() || askQuestions.hasOpen || awaitingWakeup && (wakeupSeenRunning || isCascadeRunning(lastDbState) || Boolean(lastDbState?.notFullyIdle));
   if (!hasWork) return;
   emit({ kind: "keepalive" });
 }
-function removeBgTaskByTarget(target) {
-  if (!target) return false;
-  const targetShort = target.split("/").pop() || target;
-  let removed = false;
-  for (const [fullId, bg] of [...activeBgTasks]) {
-    if (fullId.includes(target) || target.includes(fullId) || bg.shortId === targetShort) {
-      activeBgTasks.delete(fullId);
-      if (bg.toolCallId) {
-        const open = inProgressTools.get(bg.toolCallId);
-        if (open) {
-          inProgressTools.delete(bg.toolCallId);
-          completedTools.add(bg.toolCallId);
-          emit({ kind: "tool", id: open.id, name: open.name, detail: open.detail, status: "done", output: "后台任务已终止。" });
-        }
-      }
-      removed = true;
-    }
-  }
-  if (removed) emitBackgroundSnapshot();
-  return removed;
-}
 function emitBackgroundSnapshot() {
-  const tasks = [];
-  for (const [, bg] of activeBgTasks) {
-    if (bg.isDaemon) continue;
-    tasks.push({ id: bg.shortId, description: bg.description || `后台任务 ${bg.shortId}` });
-  }
-  for (const tool of inProgressTools.values()) {
-    if (tool.isDaemon || !tool.backgrounded || tool.taskId) continue;
-    tasks.push({ id: tool.id, description: tool.detail || tool.name });
-  }
-  for (const sub of activeSubagents.values()) {
-    tasks.push({ id: sub.id, description: `子智能体 · ${sub.name}` });
-  }
-  emit({ kind: "background", tasks });
+  emit({ kind: "background", tasks: [...bg.activeSnapshots(), ...subagents.activeSnapshots()] });
 }
 function hasOpenNonDaemonAsync() {
-  for (const bg of activeBgTasks.values()) {
-    if (!bg.isDaemon) return true;
-  }
-  for (const tool of inProgressTools.values()) {
-    if (!tool.isDaemon) return true;
-  }
-  if (activeSubagents.size > 0) return true;
-  return false;
+  return bg.hasOpenNonDaemon() || subagents.size > 0;
 }
-function hasAnyDaemonRunning() {
-  for (const bg of activeBgTasks.values()) if (bg.isDaemon) return true;
-  for (const tool of inProgressTools.values()) if (tool.isDaemon) return true;
-  return false;
+function backgroundSummaryNames() {
+  return bg.summaryNames(subagents.summaryNames());
 }
 function emitUsage() {
   const duration_ms = Math.max(0, Date.now() - startedAt);
@@ -1153,212 +1856,24 @@ function emitUsage() {
   if (turns > 0) usage.turns = turns;
   emit(usage);
 }
-function backgroundSummaryNames() {
-  const names = [];
-  for (const bg of activeBgTasks.values()) names.push(bg.shortId);
-  for (const sub of activeSubagents.values()) names.push(sub.name || sub.id.slice(0, 8));
-  for (const tool of inProgressTools.values()) if (!tool.taskId) names.push(tool.detail || tool.name);
-  return names.join(", ") || "background";
-}
 function finishCleanly(stillRunning = false) {
   if (finished || exiting) return;
   flushStreamFilter(true);
   finished = true;
   emitUsage();
-  if (stillRunning || hasAnyDaemonRunning()) {
+  if (stillRunning || bg.hasAnyDaemonRunning()) {
     err(`
 [STATUS_STILL_RUNNING: tasks=${backgroundSummaryNames()}]
 `);
   }
   shutdown(0);
 }
-function promoteOpenToolsToBackground() {
-  let changed = false;
-  for (const tool of inProgressTools.values()) {
-    if (tool.backgrounded) continue;
-    if (!isAsyncToolName(tool.name)) continue;
-    tool.backgrounded = true;
-    changed = true;
-    emit({
-      kind: "tool",
-      id: tool.id,
-      name: tool.name,
-      detail: tool.detail,
-      status: "background",
-      output: tool.isDaemon ? "已作为后台常驻进程启动（IsDaemon）。" : "已转入后台持续运行，完成后将自动通知智能体继续。"
-    });
-  }
-  if (changed) {
-    leaveWakeupForAsync();
-    emitBackgroundSnapshot();
-  }
-}
-function registerSubagent(subCid, meta) {
-  const existing = activeSubagents.get(subCid);
-  if (existing) {
-    const fallbackPrefix = `子智能体 ${subCid.slice(0, 8)}`;
-    const betterName = meta.name || meta.role;
-    if (betterName && existing.name === fallbackPrefix) {
-      existing.name = clip2(betterName, 80);
-      if (meta.role) existing.role = clip2(meta.role, 60);
-      if (meta.detail) existing.detail = clip2(meta.detail, 200);
-      emit({
-        kind: "subagent",
-        id: existing.id,
-        name: existing.name,
-        ...existing.role ? { role: existing.role } : {},
-        agent_type: "subagent",
-        ...existing.detail ? { detail: existing.detail } : {},
-        status: "running"
-      });
-      emitBackgroundSnapshot();
-    }
-    return;
-  }
-  const logPath = meta.logPath || join(cliBrainRoot, subCid, ".system_generated", "logs", "transcript.jsonl");
-  const name = clip2(meta.name || meta.role || `子智能体 ${subCid.slice(0, 8)}`, 80);
-  const sub = {
-    id: subCid,
-    name,
-    role: meta.role ? clip2(meta.role, 60) : void 0,
-    detail: meta.detail ? clip2(meta.detail, 200) : void 0,
-    tailer: new JsonlTailer(logPath, false),
-    stepTools: /* @__PURE__ */ new Map(),
-    pendingTools: [],
-    stepSeq: 0
-  };
-  activeSubagents.set(subCid, sub);
-  leaveWakeupForAsync();
-  markActivity();
-  emit({
-    kind: "subagent",
-    id: sub.id,
-    name: sub.name,
-    ...sub.role ? { role: sub.role } : {},
-    agent_type: "subagent",
-    ...sub.detail ? { detail: sub.detail } : {},
-    status: "running"
-  });
-  emitBackgroundSnapshot();
-}
-function closeSubagent(subCid, status, output) {
-  const sub = activeSubagents.get(subCid);
-  if (!sub) return;
-  for (const tid of sub.pendingTools) {
-    emit({ kind: "tool", id: tid, status: status === "failed" ? "failed" : "done", subagent_id: sub.id, subagent_name: sub.name });
-  }
-  sub.pendingTools.length = 0;
-  activeSubagents.delete(subCid);
-  emit({
-    kind: "subagent",
-    id: sub.id,
-    status,
-    ...output ? { output: cleanToolOutput(output) } : {}
-  });
-  emitBackgroundSnapshot();
-}
-function pollSubagents() {
-  let activity = false;
-  for (const sub of activeSubagents.values()) {
-    const steps = sub.tailer.poll();
-    for (const step of steps) {
-      activity = true;
-      const stype = str2(step.type).toUpperCase();
-      const sstatus = str2(step.status).toUpperCase();
-      const scontent = str2(step.content);
-      const stepIdx = typeof step.step_index === "number" ? step.step_index : -1;
-      if (str2(step.source).toUpperCase() === "MODEL" && stype === "PLANNER_RESPONSE") {
-        const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
-        for (const rawCall of calls) {
-          if (!isObj2(rawCall)) continue;
-          const name = str2(rawCall.name) || "tool";
-          const tcArgs = unwrapTranscriptArgs(rawCall.args);
-          const tid = `agy_sub_${sub.id.slice(0, 8)}_${++sub.stepSeq}`;
-          sub.pendingTools.push(tid);
-          emit({
-            kind: "tool",
-            id: tid,
-            name,
-            detail: acpToolDetail(name, tcArgs),
-            status: "running",
-            subagent_id: sub.id,
-            subagent_name: sub.name
-          });
-        }
-      } else if (stype === "GENERIC" && (sstatus === "DONE" || sstatus === "ERROR" || sstatus === "FAILED")) {
-        let tid = stepIdx >= 0 ? sub.stepTools.get(stepIdx) : void 0;
-        if (!tid && sub.pendingTools.length > 0) {
-          tid = sub.pendingTools.shift();
-          if (tid && stepIdx >= 0) sub.stepTools.set(stepIdx, tid);
-        }
-        if (tid) {
-          emit({
-            kind: "tool",
-            id: tid,
-            status: sstatus === "ERROR" || sstatus === "FAILED" ? "failed" : "done",
-            ...scontent.trim() ? { output: cleanToolOutput(scontent) } : {},
-            subagent_id: sub.id,
-            subagent_name: sub.name
-          });
-        }
-      }
-    }
-  }
-  if (activity) markActivity();
-  return activity;
-}
-function attachBackgroundTask(bg, content, createdAt, explicitTool) {
-  if (activeBgTasks.has(bg.fullId)) return;
-  let matchedTool = explicitTool;
-  if (!matchedTool) {
-    for (const t of inProgressTools.values()) {
-      if (!t.taskId && isAsyncToolName(t.name)) {
-        matchedTool = t;
-        break;
-      }
-    }
-  }
-  if (!matchedTool) {
-    for (const t of inProgressTools.values()) {
-      if (!t.taskId) {
-        matchedTool = t;
-        break;
-      }
-    }
-  }
-  const secs = timerSeconds(content);
-  const due = secs !== void 0 ? (Number.isFinite(createdAt) ? createdAt : Date.now()) + secs * 1e3 : void 0;
-  activeBgTasks.set(bg.fullId, {
-    shortId: bg.shortId,
-    description: bg.description || matchedTool?.detail || bg.shortId,
-    toolCallId: matchedTool?.id,
-    isDaemon: matchedTool?.isDaemon,
-    timerDue: due
-  });
-  if (matchedTool) {
-    matchedTool.backgrounded = true;
-    matchedTool.taskId = bg.fullId;
-    emit({
-      kind: "tool",
-      id: matchedTool.id,
-      name: matchedTool.name,
-      detail: matchedTool.detail,
-      status: "background",
-      output: matchedTool.isDaemon ? `已作为后台常驻进程启动（${bg.shortId}）。
-${cleanToolOutput(content)}` : `已转入后台持续运行（${bg.shortId}），完成后将自动通知智能体继续。
-${cleanToolOutput(content)}`
-    });
-  }
-  if (!matchedTool?.isDaemon) leaveWakeupForAsync();
-  markActivity();
-  emitBackgroundSnapshot();
-}
 function pollParentTranscript() {
   if (!parentTailer) return;
   const steps = parentTailer.poll();
   for (const step of steps) {
     const idx = typeof step.step_index === "number" ? step.step_index : -1;
-    const statusRaw = str2(step.status).toUpperCase();
+    const statusRaw = str(step.status).toUpperCase();
     const key = `${idx}:${statusRaw}`;
     if (idx >= 0 && seenParentStepKeys.has(key)) continue;
     const createdAt = typeof step.created_at === "string" ? Date.parse(step.created_at) : NaN;
@@ -1370,63 +1885,24 @@ function pollParentTranscript() {
       seenParentStepKeys.add(key);
       if (idx > maxParentStepIndex) maxParentStepIndex = idx;
     }
-    const type = str2(step.type).toUpperCase();
-    const source = str2(step.source).toUpperCase();
-    const content = str2(step.content);
-    const isFinalPlanner = type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE" && (!Array.isArray(step.tool_calls) || step.tool_calls.filter(isObj2).length === 0);
+    const type = str(step.type).toUpperCase();
+    const source = str(step.source).toUpperCase();
+    const content = str(step.content);
+    const isFinalPlanner = type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE" && (!Array.isArray(step.tool_calls) || step.tool_calls.filter(isObj).length === 0);
     if (!isFinalPlanner) markActivity();
     if (type === "GENERIC" && statusRaw === "RUNNING" && content.startsWith("Created At:")) {
-      const bg = parseBackgroundStart(content);
-      if (bg) attachBackgroundTask(bg, content, createdAt);
+      const startedBg = parseBackgroundStart(content);
+      if (startedBg) bg.attachBackgroundTask(startedBg, content, createdAt);
     } else if (type === "GENERIC" && (statusRaw === "DONE" || statusRaw === "RUNNING")) {
       const launched = parseSubagentLaunch(content);
-      if (launched) {
-        const queuedMeta = !activeSubagents.has(launched.conversationId) ? pendingSubagentMeta.shift() : void 0;
-        registerSubagent(launched.conversationId, { ...queuedMeta, logPath: launched.logPath });
-      }
+      if (launched) subagents.registerFromTranscript(launched.conversationId, launched.logPath);
     } else if (type === "SYSTEM_MESSAGE" && content) {
-      let asyncFinished = false;
-      let endedCount = 0;
-      let cancelledCount = 0;
       const msgIsCancel = isCancelOutput(content);
-      for (const [fullId, bg] of [...activeBgTasks]) {
-        const sender = content.includes(`sender=${fullId}`) || content.includes(`sender=${bg.shortId}`);
-        const mentioned = new RegExp(`(?:^|[^\\w-])${bg.shortId}(?!\\d)`).test(content);
-        if (sender || mentioned && hasBackgroundEndMarker(content)) {
-          activeBgTasks.delete(fullId);
-          if (!bg.isDaemon) {
-            asyncFinished = true;
-            endedCount++;
-            if (msgIsCancel) cancelledCount++;
-          }
-          if (bg.toolCallId) {
-            const open = inProgressTools.get(bg.toolCallId);
-            if (open) {
-              inProgressTools.delete(bg.toolCallId);
-              completedTools.add(bg.toolCallId);
-              const failed = isFailedToolOutput(content);
-              emit({
-                kind: "tool",
-                id: open.id,
-                name: open.name,
-                detail: open.detail,
-                status: failed ? "failed" : "done",
-                output: cleanToolOutput(content)
-              });
-            }
-          }
-          emitBackgroundSnapshot();
-        }
-      }
-      for (const [subCid] of [...activeSubagents]) {
-        if (content.includes(`sender=${subCid}`) || content.includes(subCid)) {
-          const failed = /failed|error|terminated|cancelled/i.test(content) && !/completed/i.test(content);
-          closeSubagent(subCid, failed ? "failed" : "done", content);
-          asyncFinished = true;
-          endedCount++;
-          if (msgIsCancel) cancelledCount++;
-        }
-      }
+      const bgRes = bg.completeFromSystemMessage(content, msgIsCancel);
+      const subEnded = subagents.completeFromSystemMessage(content);
+      const asyncFinished = bgRes.asyncFinished || subEnded > 0;
+      const endedCount = bgRes.endedCount + subEnded;
+      const cancelledCount = bgRes.cancelledCount + (msgIsCancel ? subEnded : 0);
       if (asyncFinished) {
         const allCancelled = endedCount > 0 && cancelledCount === endedCount;
         if (idx >= 0) {
@@ -1444,34 +1920,30 @@ function pollParentTranscript() {
         wakeupIdleSince = 0;
       }
     } else if (type === "ERROR_MESSAGE") {
-      const errMsg = str2(step.error) || str2(step.message) || content;
+      const errMsg = str(step.error) || str(step.message) || content;
       if (errMsg && !isTransientAgyError(errMsg) && awaitingWakeup) {
         wakeupError = errMsg;
       }
     } else if (type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE") {
-      const calls = Array.isArray(step.tool_calls) ? step.tool_calls.filter(isObj2) : [];
+      const calls = Array.isArray(step.tool_calls) ? step.tool_calls.filter(isObj) : [];
       for (const rawCall of calls) {
-        const cname = str2(rawCall.name);
+        const cname = str(rawCall.name);
         const cargs = unwrapTranscriptArgs(rawCall.args);
         if (cname === "invoke_subagent") {
-          pendingSubagentMeta.push({
-            name: str2(cargs.Role) || str2(cargs.TypeName) || void 0,
-            role: str2(cargs.TypeName) || void 0,
-            detail: str2(cargs.Prompt) || void 0
+          subagents.queuePendingMeta({
+            name: str(cargs.Role) || str(cargs.TypeName) || void 0,
+            role: str(cargs.TypeName) || void 0,
+            detail: str(cargs.Prompt) || void 0
           });
-        } else if (cname === "manage_task" && ["kill", "stop", "cancel"].includes(str2(cargs.Action).toLowerCase())) {
-          removeBgTaskByTarget(str2(cargs.TaskId));
+        } else if (cname === "manage_task" && ["kill", "stop", "cancel"].includes(str(cargs.Action).toLowerCase())) {
+          bg.removeByTarget(str(cargs.TaskId));
         } else if (cname === "manage_subagents") {
-          const act = str2(cargs.Action).toLowerCase();
-          if (act === "kill_all") {
-            for (const sid of [...activeSubagents.keys()]) closeSubagent(sid, "done");
-          } else if (act === "kill" && Array.isArray(cargs.ConversationIds)) {
-            for (const rawSid of cargs.ConversationIds) closeSubagent(str2(rawSid), "done");
-          }
+          const act = str(cargs.Action).toLowerCase();
+          if (act === "kill_all") subagents.killAll();
+          else if (act === "kill" && Array.isArray(cargs.ConversationIds)) subagents.killByIds(cargs.ConversationIds);
         }
       }
-      const hasToolCalls = calls.length > 0;
-      if (hasToolCalls) {
+      if (calls.length > 0) {
         if (awaitingWakeup) {
           wakeupSeenRunning = true;
           wakeupDoneConfirmed = false;
@@ -1483,7 +1955,7 @@ function pollParentTranscript() {
           pendingWakeupAfterStep = -1;
           pendingWakeupWasCancel = false;
         }
-        if (awaitingWakeup && !hasOpenNonDaemonAsync() && openQuestions.length === 0 && inFlightPrompts === 0 && (idx < 0 || idx > wakeupStepIndex)) {
+        if (awaitingWakeup && !hasOpenNonDaemonAsync() && !askQuestions.hasOpen && inFlightPrompts === 0 && (idx < 0 || idx > wakeupStepIndex)) {
           wakeupSeenRunning = true;
           wakeupDoneConfirmed = true;
           if (!wakeupConfirmedAt) wakeupConfirmedAt = Date.now();
@@ -1492,26 +1964,9 @@ function pollParentTranscript() {
     }
   }
 }
-function pollBackgroundLogs() {
-  if (!sessionId || activeBgTasks.size === 0) return;
-  const tasksDir = join(cliBrainRoot, sessionId, ".system_generated", "tasks");
-  if (!existsSync2(tasksDir)) return;
-  for (const bg of activeBgTasks.values()) {
-    const p = join(tasksDir, `${bg.shortId}.log`);
-    try {
-      const sz = statSync2(p).size;
-      const prev = taskLogSizes.get(bg.shortId);
-      if (prev !== void 0 && sz > prev) {
-        markActivity();
-      }
-      taskLogSizes.set(bg.shortId, sz);
-    } catch {
-    }
-  }
-}
 function evaluateWakeupCompletion() {
   if (finished || exiting) return;
-  if (inFlightPrompts > 0 || openQuestions.length > 0) return;
+  if (inFlightPrompts > 0 || askQuestions.hasOpen) return;
   if (hasOpenNonDaemonAsync()) return;
   if (!awaitingWakeup) return;
   const now = Date.now();
@@ -1564,94 +2019,30 @@ function evaluateWakeupCompletion() {
   }
 }
 function onServerRequest(msg) {
-  const method = str2(msg.method);
-  const p = isObj2(msg.params) ? msg.params : {};
+  const method = str(msg.method);
+  const p = isObj(msg.params) ? msg.params : {};
   if (method === "session/request_permission") {
-    const opts = Array.isArray(p.options) ? p.options.filter(isObj2) : [];
-    const options = opts.map((o) => ({ optionId: str2(o.optionId), name: str2(o.name), kind: str2(o.kind) }));
-    const tc = isObj2(p.toolCall) ? p.toolCall : {};
-    const kind = str2(tc.kind) || "other";
-    const effectivePerm = shouldSkipAgyPermissions(args.permission) ? "full" : args.permission === "supervised" || args.permission === "auto_edits" || args.permission === "auto" ? args.permission : "auto";
-    const auto = permAllowedKinds.has(kind) ? autoPermissionOption(options, kind, "full") : autoPermissionOption(options, kind, effectivePerm);
-    if (auto || !options.length) {
-      const allow = opts.find((o) => str2(o.kind).startsWith("allow")) ?? opts[0];
-      respond(msg.id, { outcome: { outcome: "selected", optionId: auto ?? (str2(allow?.optionId) || "allow") } });
-      return;
-    }
-    const qid = `agy-perm-${String(msg.id)}`;
-    pendingPerms.set(qid, { rpcId: msg.id, options, kind });
-    emit({
-      kind: "question",
-      id: qid,
-      tool: kind,
-      header: "需要你批准",
-      question: `Antigravity 想要：${toolDetail(tc)}`,
-      options: [{ label: "允许" }, { label: `本次都允许 ${kind}`, description: "这次运行里同类操作不再询问" }, { label: "拒绝" }],
-      is_multi_select: false,
-      approval: true,
-      status: "waiting"
-    });
+    permissions.handlePermissionRequest(msg.id, p);
     return;
   }
-  safeWriteStdin(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unsupported method: ${method}` } })}
-`);
+  rpc.respondError(msg.id, -32601, `Unsupported method: ${method}`);
 }
 function handleToolUpdate(upd) {
-  const toolCallId = str2(upd.toolCallId) || `acp_tool_${Date.now()}`;
-  const name = str2(upd.name) || "tool";
-  const toolArgs = isObj2(upd.args) ? upd.args : isObj2(upd.rawInput) ? upd.rawInput : {};
-  const title = str2(upd.title);
-  const status = str2(upd.status).toLowerCase();
+  const toolCallId = str(upd.toolCallId) || `acp_tool_${Date.now()}`;
+  const name = str(upd.name) || "tool";
+  const toolArgs = isObj(upd.args) ? upd.args : isObj(upd.rawInput) ? upd.rawInput : {};
+  const title = str(upd.title);
+  const status = str(upd.status).toLowerCase();
   const detail = acpToolDetail(name, toolArgs, title);
   if (name === "ask_question") {
-    const items = parseAskQuestionArgs(toolArgs);
-    if ((status === "pending" || status === "in_progress") && items.length > 0 && !askToolCallIds.has(toolCallId)) {
-      askToolCallIds.add(toolCallId);
-      suppressAskFallbackText = true;
-      const batch = {
-        toolCallId,
-        items,
-        questionIds: items.map((_, i) => `agy_q_${toolCallId}:${i}`),
-        answers: items.map(() => void 0)
-      };
-      items.forEach((q, i) => {
-        const qid = batch.questionIds[i];
-        openQuestions.push({ id: qid, batch, index: i });
-        emit({
-          kind: "question",
-          id: qid,
-          tool: "ask_question",
-          question: q.question,
-          options: q.options,
-          is_multi_select: q.isMultiSelect,
-          status: "waiting"
-        });
-      });
-    } else if (status === "completed") {
-      suppressAskFallbackText = false;
-    }
+    askQuestions.handleToolUpdate(toolCallId, status, toolArgs);
     return;
   }
   const isTerminal = status === "completed" || status === "failed" || status === "cancelled" || status === "canceled";
   markActivity(true);
   if (!isTerminal) {
-    const existing = inProgressTools.get(toolCallId);
-    if (existing?.backgrounded) return;
     const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
-    if (!existing) {
-      inProgressTools.set(toolCallId, {
-        id: toolCallId,
-        name,
-        detail,
-        isDaemon,
-        backgrounded: false,
-        startedAt: Date.now()
-      });
-    }
-    if (!emittedTools.has(toolCallId)) {
-      emittedTools.add(toolCallId);
-      emit({ kind: "tool", id: toolCallId, name, detail, status: "running" });
-    }
+    if (!bg.trackRunningTool(toolCallId, name, detail, isDaemon)) return;
     if (awaitingWakeup) {
       wakeupSeenRunning = true;
       wakeupDoneConfirmed = false;
@@ -1661,64 +2052,24 @@ function handleToolUpdate(upd) {
   }
   const rawText = extractAcpToolOutput(upd.rawOutput, upd.content);
   if (status === "completed" && rawText && !hasBackgroundEndMarker(rawText)) {
-    const bgStart = parseBackgroundStart(rawText);
-    if (bgStart) {
-      let open = inProgressTools.get(toolCallId);
-      if (!open) {
-        const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
-        open = {
-          id: toolCallId,
-          name,
-          detail,
-          isDaemon,
-          backgrounded: false,
-          startedAt: Date.now()
-        };
-        inProgressTools.set(toolCallId, open);
-      }
-      attachBackgroundTask(bgStart, rawText, Date.now(), open);
-      return;
-    }
+    const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
+    if (bg.tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText)) return;
   }
-  const prev = inProgressTools.get(toolCallId);
-  const wasBackgrounded = Boolean(prev?.backgrounded);
-  const wasDaemon = Boolean(prev?.isDaemon);
-  let removedNonDaemonBg = false;
-  inProgressTools.delete(toolCallId);
-  completedTools.add(toolCallId);
-  for (const [fullId, bg] of [...activeBgTasks]) {
-    if (bg.toolCallId === toolCallId) {
-      if (!bg.isDaemon) removedNonDaemonBg = true;
-      activeBgTasks.delete(fullId);
-    }
-  }
-  const cleanedOutput = rawText ? cleanToolOutput(rawText) : "";
-  const finalStatus = status === "completed" && !isFailedToolOutput(rawText) ? "done" : "failed";
-  emit({
-    kind: "tool",
-    id: toolCallId,
-    name: prev?.name || name,
-    detail: prev?.detail || detail,
-    status: finalStatus,
-    ...cleanedOutput ? { output: cleanedOutput } : {}
-  });
-  if (name === "manage_task" && ["kill", "stop", "cancel"].includes(str2(toolArgs.Action).toLowerCase())) {
-    removeBgTaskByTarget(str2(toolArgs.TaskId));
+  const { wasBackgrounded, wasDaemon, removedNonDaemonBg } = bg.completeTool(toolCallId, name, detail, status, rawText);
+  if (name === "manage_task" && ["kill", "stop", "cancel"].includes(str(toolArgs.Action).toLowerCase())) {
+    bg.removeByTarget(str(toolArgs.TaskId));
   } else if (name === "manage_subagents") {
-    const act = str2(toolArgs.Action).toLowerCase();
-    if (act === "kill_all") {
-      for (const sid of [...activeSubagents.keys()]) closeSubagent(sid, "done");
-    } else if (act === "kill" && Array.isArray(toolArgs.ConversationIds)) {
-      for (const rawSid of toolArgs.ConversationIds) closeSubagent(str2(rawSid), "done");
-    }
+    const act = str(toolArgs.Action).toLowerCase();
+    if (act === "kill_all") subagents.killAll();
+    else if (act === "kill" && Array.isArray(toolArgs.ConversationIds)) subagents.killByIds(toolArgs.ConversationIds);
   }
   if (name === "invoke_subagent" && status === "completed") {
     const launched = parseSubagentLaunch(rawText);
     if (launched) {
-      registerSubagent(launched.conversationId, {
-        name: str2(toolArgs.Role) || str2(toolArgs.TypeName),
-        role: str2(toolArgs.TypeName) || void 0,
-        detail: str2(toolArgs.Prompt) || void 0,
+      subagents.registerSubagent(launched.conversationId, {
+        name: str(toolArgs.Role) || str(toolArgs.TypeName),
+        role: str(toolArgs.TypeName) || void 0,
+        detail: str(toolArgs.Prompt) || void 0,
         logPath: launched.logPath
       });
     } else {
@@ -1740,14 +2091,14 @@ function handleToolUpdate(upd) {
 }
 function onNotification(msg) {
   if (replayingHistory) return;
-  if (str2(msg.method) !== "session/update") return;
-  const params = isObj2(msg.params) ? msg.params : {};
-  const upd = isObj2(params.update) ? params.update : {};
-  const kind = str2(upd.sessionUpdate);
+  if (str(msg.method) !== "session/update") return;
+  const params = isObj(msg.params) ? msg.params : {};
+  const upd = isObj(params.update) ? params.update : {};
+  const kind = str(upd.sessionUpdate);
   switch (kind) {
     case "agent_thought_chunk": {
-      const content = isObj2(upd.content) ? upd.content : {};
-      const text = str2(content.text);
+      const content = isObj(upd.content) ? upd.content : {};
+      const text = str(content.text);
       if (text) {
         markActivity(true);
         emit({ kind: "thinking", text });
@@ -1761,12 +2112,12 @@ function onNotification(msg) {
       break;
     }
     case "agent_message_chunk": {
-      const content = isObj2(upd.content) ? upd.content : {};
-      const text = str2(content.text);
+      const content = isObj(upd.content) ? upd.content : {};
+      const text = str(content.text);
       if (!text) break;
-      if (suppressAskFallbackText && openQuestions.length > 0) break;
+      if (askQuestions.shouldSuppressFallbackText) break;
       markActivity(true);
-      promoteOpenToolsToBackground();
+      bg.promoteOpenToolsToBackground();
       const cleaned = streamTextFilter.push(text);
       if (!cleaned) break;
       emitFilteredText(cleaned, awaitingWakeup);
@@ -1784,35 +2135,6 @@ function onNotification(msg) {
       break;
   }
 }
-createInterface({ input: server.stdout, crlfDelay: Infinity }).on("line", (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  let msg;
-  try {
-    msg = JSON.parse(trimmed);
-  } catch {
-    return;
-  }
-  if (!isObj2(msg)) return;
-  if (msg.id != null && typeof msg.method === "string") {
-    onServerRequest(msg);
-    return;
-  }
-  if (msg.id != null && typeof msg.id === "number" && pendingRpc.has(msg.id)) {
-    const waiter = pendingRpc.get(msg.id);
-    pendingRpc.delete(msg.id);
-    if (isObj2(msg.error)) {
-      const em = str2(msg.error.message) || JSON.stringify(msg.error);
-      waiter.reject(new Error(em));
-    } else {
-      waiter.resolve(msg.result);
-    }
-    return;
-  }
-  if (typeof msg.method === "string") {
-    onNotification(msg);
-  }
-});
 function sendPrompt(text, isSteer = false) {
   if (finished || exiting || !sessionId) {
     if (isSteer) emit({ kind: "steer", text, status: "late" });
@@ -1823,28 +2145,28 @@ function sendPrompt(text, isSteer = false) {
     emit({ kind: "text_delta", text: "\n\n" });
     textEndsWithNewline = true;
   }
-  suppressAskFallbackText = false;
+  askQuestions.clearFallbackSuppression();
   leaveWakeupForAsync();
   markActivity();
   inFlightPrompts++;
-  void request("session/prompt", {
+  void rpc.request("session/prompt", {
     sessionId,
     prompt: [{ type: "text", text }]
   }).then((res) => {
     inFlightPrompts = Math.max(0, inFlightPrompts - 1);
     turns++;
     markActivity();
-    const usage = isObj2(res.usage) ? res.usage : void 0;
+    const usage = isObj(res.usage) ? res.usage : void 0;
     if (usage) {
       if (typeof usage.inputTokens === "number") totalInputTokens += usage.inputTokens;
       if (typeof usage.cachedReadTokens === "number") totalCachedReadTokens += usage.cachedReadTokens;
       if (typeof usage.outputTokens === "number") totalOutputTokens += usage.outputTokens;
     }
     pollParentTranscript();
-    pollSubagents();
-    promoteOpenToolsToBackground();
+    subagents.pollSubagents();
+    bg.promoteOpenToolsToBackground();
     if (inFlightPrompts > 0) return;
-    if (openQuestions.length > 0) return;
+    if (askQuestions.hasOpen) return;
     if (hasOpenNonDaemonAsync()) {
       emitBackgroundSnapshot();
       return;
@@ -1866,22 +2188,8 @@ function sendPrompt(text, isSteer = false) {
     fail(message, 1);
   });
 }
-var earlyInputs = [];
-var pendingPerms = /* @__PURE__ */ new Map();
-var permAllowedKinds = /* @__PURE__ */ new Set();
-function answerPermission(qid, text) {
-  const key = qid && pendingPerms.has(qid) ? qid : !qid && pendingPerms.size ? [...pendingPerms.keys()][0] : "";
-  const w = key ? pendingPerms.get(key) : void 0;
-  if (!w) return false;
-  pendingPerms.delete(key);
-  const choice = chosenPermissionOption(w.options, text);
-  if (choice?.allowAll) permAllowedKinds.add(w.kind);
-  respond(w.rpcId, { outcome: choice ? { outcome: "selected", optionId: choice.optionId } : { outcome: "cancelled" } });
-  emit({ kind: "question", id: key, status: "answered", answer: clip2(text, 200) });
-  return true;
-}
 function handleUserInput(qid, text) {
-  if (answerPermission(qid, text)) return;
+  if (permissions.answerPermission(qid, text)) return;
   if (finished || exiting) {
     emit({ kind: "steer", text, status: "late" });
     return;
@@ -1890,25 +2198,14 @@ function handleUserInput(qid, text) {
     earlyInputs.push({ qid, text });
     return;
   }
-  const qIdx = openQuestions.findIndex((q) => qid ? q.id === qid : true);
-  if (qIdx >= 0) {
-    const [entry] = openQuestions.splice(qIdx, 1);
-    if (entry) {
-      entry.batch.answers[entry.index] = text;
-      emit({ kind: "question", id: entry.id, status: "answered", answer: clip2(text, 200) });
-      if (entry.batch.answers.every((a) => a !== void 0)) {
-        const reply = formatAskQuestionAnswers(
-          entry.batch.items,
-          entry.batch.answers.map((a) => a ?? "")
-        );
-        sendPrompt(reply, false);
-      }
-      return;
-    }
+  const ans = askQuestions.tryAnswer(qid, text);
+  if (ans.handled) {
+    if (ans.reply !== void 0) sendPrompt(ans.reply, false);
+    return;
   }
   sendPrompt(text, true);
 }
-createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
+createInterface2({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
   const raw = line.trim();
   if (!raw) return;
   let qid;
@@ -1916,9 +2213,9 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   if (raw.startsWith("{")) {
     try {
       const m = JSON.parse(raw);
-      if (isObj2(m) && m.type === "memento_answer") {
-        qid = str2(m.question_id) || void 0;
-        text = str2(m.answer);
+      if (isObj(m) && m.type === "memento_answer") {
+        qid = str(m.question_id) || void 0;
+        text = str(m.answer);
       }
     } catch {
     }
@@ -1929,7 +2226,7 @@ async function cancelAndExit(code, note) {
   if (note) err(note);
   if (sessionId && !finished) {
     try {
-      notify("session/cancel", { sessionId });
+      rpc.notify("session/cancel", { sessionId });
     } catch {
     }
     await new Promise((r) => setTimeout(r, 350));
@@ -1943,7 +2240,8 @@ async function main() {
     fail("Error: no prompt given");
     return;
   }
-  await request(
+  const rpcReq = (method, params, timeoutMs) => rpc.request(method, params, timeoutMs);
+  await rpcReq(
     "initialize",
     {
       protocolVersion: 1,
@@ -1958,44 +2256,25 @@ async function main() {
     mcpServers: [],
     ...meta
   };
-  let sessionRes;
   if (args.conversation) {
-    const prePath = join(cliBrainRoot, args.conversation, ".system_generated", "logs", "transcript.jsonl");
+    const prePath = join3(cliBrainRoot, args.conversation, ".system_generated", "logs", "transcript.jsonl");
     parentTailer = new JsonlTailer(prePath, true);
     parentTailer.snapshotEof();
-    try {
-      sessionRes = await request("session/resume", { sessionId: args.conversation, ...baseParams }, STARTUP_RPC_TIMEOUT_MS);
-    } catch (resumeErr) {
-      const msg = resumeErr instanceof Error ? resumeErr.message : String(resumeErr);
-      const sessionMissing = /\b(?:session|conversation|trajectory)\b.*\b(?:not found|does not exist|missing|unknown)\b|\bno (?:such )?(?:session|conversation)\b/i.test(msg);
-      if (/session\/load/i.test(msg) && !sessionMissing) {
-        try {
-          replayingHistory = true;
-          sessionRes = await request("session/load", { sessionId: args.conversation, ...baseParams }, STARTUP_RPC_TIMEOUT_MS);
-        } catch (loadErr) {
-          replayingHistory = false;
-          const lm = loadErr instanceof Error ? loadErr.message : String(loadErr);
-          const loadMissing = /\b(?:session|conversation|trajectory)\b.*\b(?:not found|does not exist|missing|unknown)\b|\bno (?:such )?(?:session|conversation)\b/i.test(lm);
-          fail(
-            loadMissing ? `Error: failed to resume conversation ${args.conversation}: session not found (${lm})` : `Error: Antigravity ACP startup error on session/load (${args.conversation}): ${lm}`,
-            1
-          );
-          return;
-        } finally {
-          replayingHistory = false;
-        }
-      } else {
-        fail(
-          sessionMissing ? `Error: failed to resume conversation ${args.conversation}: session not found (${msg})` : `Error: Antigravity ACP startup error on session/resume (${args.conversation}): ${msg}`,
-          1
-        );
-        return;
-      }
-    }
-  } else {
-    sessionRes = await request("session/new", baseParams, STARTUP_RPC_TIMEOUT_MS);
   }
-  sessionId = str2(sessionRes.sessionId) || args.conversation;
+  const opened = await openAcpSession({
+    request: rpcReq,
+    conversation: args.conversation,
+    baseParams,
+    startupTimeoutMs: STARTUP_RPC_TIMEOUT_MS,
+    setReplayingHistory: (v) => {
+      replayingHistory = v;
+    }
+  });
+  if (opened.error || !opened.sessionRes) {
+    fail(opened.error || "Error: Antigravity ACP failed to open session", 1);
+    return;
+  }
+  sessionId = str(opened.sessionRes.sessionId) || args.conversation;
   if (!sessionId) {
     fail("Error: Antigravity ACP returned no sessionId", 1);
     return;
@@ -2003,51 +2282,28 @@ async function main() {
   err(`session id: ${sessionId}
 `);
   if (!parentTailer) {
-    const transcriptPath = join(cliBrainRoot, sessionId, ".system_generated", "logs", "transcript.jsonl");
+    const transcriptPath = join3(cliBrainRoot, sessionId, ".system_generated", "logs", "transcript.jsonl");
     parentTailer = new JsonlTailer(transcriptPath, false);
   }
-  const modelsObj = isObj2(sessionRes.models) ? sessionRes.models : {};
-  const availableModels = (Array.isArray(modelsObj.availableModels) ? modelsObj.availableModels : []).filter(isObj2).map((m) => ({ modelId: str2(m.modelId), name: str2(m.name) || void 0 })).filter((m) => Boolean(m.modelId));
-  const configOptions = Array.isArray(sessionRes.configOptions) ? sessionRes.configOptions.filter(isObj2) : [];
-  const cfgModel = str2(configOptions.find((c) => c.id === "model")?.currentValue);
-  const cfgLevel = str2(configOptions.find((c) => c.id === "thought_level")?.currentValue);
-  activeModel = str2(modelsObj.currentModelId) || (cfgModel && cfgLevel ? `${cfgModel}-${cfgLevel}` : cfgModel);
-  const resolved = resolveAcpModel(args.model, args.effort, availableModels);
-  if (resolved.invalidError) {
-    fail(resolved.invalidError, 1);
+  const modelRes = await configureAcpModel({
+    request: rpcReq,
+    sessionId,
+    sessionRes: opened.sessionRes,
+    requestedModel: args.model,
+    requestedEffort: args.effort,
+    startupTimeoutMs: STARTUP_RPC_TIMEOUT_MS
+  });
+  if (modelRes.error) {
+    fail(modelRes.error, 1);
     return;
   }
-  if (resolved.modelId) {
-    try {
-      await request("session/set_model", { sessionId, modelId: resolved.modelId }, STARTUP_RPC_TIMEOUT_MS);
-      activeModel = resolved.modelId;
-    } catch (e) {
-      const m = e instanceof Error ? e.message : String(e);
-      if (/unknown model|not recognized|invalid model/i.test(m)) {
-        fail(`invalid model selection (--model "${args.model}"): ${m}`, 1);
-        return;
-      }
-      fail(`Error setting model ${resolved.modelId}: ${m}`, 1);
-      return;
-    }
-  }
-  if (resolved.applyEffortSeparately) {
-    const eff = normalizeAcpEffort(args.effort);
-    if (eff) {
-      await request(
-        "session/set_config_option",
-        { sessionId, configId: "thought_level", value: eff },
-        Math.min(STARTUP_RPC_TIMEOUT_MS, 15e3)
-      ).catch(() => {
-      });
-    }
-  }
+  activeModel = modelRes.activeModel ?? "";
   emit({ kind: "session", session_id: sessionId, ...activeModel ? { model: activeModel } : {} });
   pollTimer = setInterval(() => {
     if (finished || exiting) return;
     pollParentTranscript();
-    pollSubagents();
-    pollBackgroundLogs();
+    subagents.pollSubagents();
+    bg.pollLogs(sessionId);
     evaluateWakeupCompletion();
     maybeEmitKeepalive();
   }, POLL_INTERVAL_MS);

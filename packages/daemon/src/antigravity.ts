@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { homeDir, mementoDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { executionEnvironment, findExecutable, withAgySilentEnv } from "./exec-env.js";
 import { sqliteRows, sqliteRun } from "./sqlite.js";
 import { stripMementoContext } from "./memento-context.js";
@@ -266,8 +267,8 @@ function extractTitleFromFileStream(filePath: string, maxLines = 50): string | u
     if (fd !== undefined) {
       try {
         closeSync(fd);
-      } catch {
-        // ignore close error
+      } catch (closeErr) {
+        logDaemonDiagIfUnexpected("antigravity.pb.closeFd", closeErr);
       }
     }
   }
@@ -313,8 +314,8 @@ export function updateAntigravitySessionTitle(sessionId: string, newTitle: strin
     const annPath = join(annDir, `${sessionId}.pbtxt`);
     const escapedForPbtxt = trimmedTitle.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     writeFileSync(annPath, `title:"${escapedForPbtxt}"\n`, "utf8");
-  } catch {
-    // ignore annotation write failure
+  } catch (err) {
+    logDaemonDiagIfUnexpected("antigravity.writeAnnotation", err, { sessionId });
   }
 
   return updatedDb;
@@ -455,8 +456,8 @@ function normalizeFolderForCompare(raw: string): string {
     s = s.slice("file://".length);
     try {
       s = decodeURIComponent(s);
-    } catch {
-      // keep raw
+    } catch (err) {
+      if (!(err instanceof URIError)) logDaemonDiagIfUnexpected("antigravity.decodeFolderUri", err);
     }
     if (/^\/[a-zA-Z]:/.test(s)) s = s.slice(1);
   }
@@ -473,8 +474,8 @@ function folderCandidates(dir: string): Set<string> {
   out.add(normalizeFolderForCompare(resolved));
   try {
     out.add(normalizeFolderForCompare(realpathSync(resolved)));
-  } catch {
-    // non-existent or unreadable
+  } catch (err) {
+    logDaemonDiagIfUnexpected("antigravity.realpathFolder", err, { path: resolved });
   }
   return out;
 }
@@ -536,8 +537,8 @@ export function resolveAntigravityDesktopProjectId(workDir: string, home = homeD
         for (const uri of extractProjectFolderUris(parsed)) {
           if (targets.has(normalizeFolderForCompare(uri))) return id;
         }
-      } catch {
-        // skip unreadable project json
+      } catch (err) {
+        logDaemonDiagIfUnexpected("antigravity.readProjectJson", err, undefined, { ignoreSyntaxError: true });
       }
     }
   }
@@ -645,8 +646,8 @@ export function bindAntigravitySessionProject(
           db.close();
         }
       }
-    } catch {
-      // non-fatal: summary DB already updated
+    } catch (err) {
+      logDaemonDiagIfUnexpected("antigravity.bindProject.extraDb", err);
     }
   }
 
@@ -789,8 +790,8 @@ export function openBackgroundTasks(transcript: string, since: number): string[]
       let a: Record<string, unknown> = {};
       try {
         a = (typeof c.args === "string" ? JSON.parse(c.args) : c.args ?? {}) as Record<string, unknown>;
-      } catch {
-        // not JSON
+      } catch (err) {
+        logDaemonDiagIfUnexpected("antigravity.parseToolArgs", err, undefined, { ignoreSyntaxError: true });
       }
       if (c.name === "invoke_subagent") {
         if (!(at < since - 1000)) pendingSubagent++;
@@ -846,8 +847,8 @@ export function agyCliOpenBackgroundTasks(
     for (const name of ["transcript_full.jsonl", "transcript.jsonl"]) {
       try {
         return openBackgroundTasks(readFileSync(join(logs, name), "utf8"), since);
-      } catch {
-        // try the next one
+      } catch (err) {
+        logDaemonDiagIfUnexpected("antigravity.readBgTranscript", err, { file: name });
       }
     }
   }
@@ -948,8 +949,8 @@ export class AgyCliTranscriptTailer {
       if (fd !== undefined) {
         try {
           closeSync(fd);
-        } catch {
-          // ignore
+        } catch (closeErr) {
+          logDaemonDiagIfUnexpected("antigravity.tailer.closeFd", closeErr);
         }
       }
     }
@@ -966,8 +967,8 @@ export class AgyCliTranscriptTailer {
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           steps.push(parsed as Record<string, unknown>);
         }
-      } catch {
-        // ignore malformed line
+      } catch (err) {
+        logDaemonDiagIfUnexpected("antigravity.tailer.parseLine", err, undefined, { ignoreSyntaxError: true });
       }
     }
     return steps;
@@ -985,8 +986,8 @@ export class AgyCliTranscriptTailer {
         const prev = this.taskLogSizes.get(shortId);
         if (prev !== undefined && sz > prev) grew = true;
         this.taskLogSizes.set(shortId, sz);
-      } catch {
-        // log not created yet
+      } catch (err) {
+        logDaemonDiagIfUnexpected("antigravity.tailer.statTaskLog", err, { shortId });
       }
     }
     return grew;
@@ -1034,8 +1035,8 @@ export async function officialAgySupportsAcp(cli: string, env?: NodeJS.ProcessEn
   try {
     const st = statSync(cli);
     cacheKey = `${cli}@${st.mtimeMs}:${st.size}`;
-  } catch {
-    // ignore stat failure
+  } catch (err) {
+    logDaemonDiagIfUnexpected("antigravity.statCli", err, { cli });
   }
   const hit = acpSupportCache.get(cacheKey);
   if (hit !== undefined) return hit;
@@ -1124,8 +1125,8 @@ async function olderWrappers(home: string, dirs: string[]): Promise<string[]> {
         const info = await stat(file);
         // Google's agy is a binary of many MB; ours is a few lines
         if (info.isFile() && info.size < 64 * 1024 && OUR_WRAPPER.test(await readFile(file, "utf8"))) found.add(file);
-      } catch {
-        // none there, or unreadable
+      } catch (err) {
+        logDaemonDiagIfUnexpected("antigravity.probeWrapper", err);
       }
     }
   }
@@ -1168,8 +1169,8 @@ export async function ensureAgyCliInstalled(home = homeDir(), pathDirs?: string[
       // In place, so the links to it run the new runner too
       if (older !== own) await writeIfChanged(older, wrapper.text, 0o755).catch(() => {});
     }
-  } catch {
-    // only for running `agy` by hand; tasks run the script itself
+  } catch (err) {
+    logDaemonDiagIfUnexpected("antigravity.installWrapper", err);
   }
   return script;
 }
@@ -1394,8 +1395,8 @@ async function probePorts(ports: number[], csrf: string | undefined): Promise<{ 
       if (body.toLowerCase().includes("antigravity") || body.includes("csrfToken")) {
         return { port, csrf: /"csrfToken":"([^"]+)"/.exec(body)?.[1] || csrf };
       }
-    } catch {
-      // not this one
+    } catch (err) {
+      logDaemonDiagIfUnexpected("antigravity.probeLsPort", err, { port }, { extraExpectedCodes: ["ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT", "ETIMEDOUT"] });
     }
   }
   return {};

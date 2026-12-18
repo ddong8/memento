@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { homeDir, mementoDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
 /**
  * One collector per device. Whoever runs the collector (the desktop app's embedded
@@ -59,8 +60,8 @@ export async function acquirePidFile(home = homeDir()): Promise<boolean> {
     try {
       // Only remove it if it's still ours.
       if (readFileSync(file, "utf8").trim() === String(process.pid)) rmSync(file);
-    } catch {
-      // gone already
+    } catch (err) {
+      logDaemonDiagIfUnexpected("autostart.releasePidLock", err, { file });
     }
   };
   process.once("exit", release);

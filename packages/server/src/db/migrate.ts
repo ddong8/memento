@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261218_010_system_settings_and_trgm_dedupe";
+export const CURRENT_SCHEMA_VERSION = "20261219_011_metrics_snapshots";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 function locateSchemaSql(): string {
@@ -84,6 +84,24 @@ export const IDEMPOTENT_TABLES: string[] = [
     value JSONB NOT NULL,
     updated_by UUID,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE TABLE IF NOT EXISTS metrics_snapshots (
+    id BIGSERIAL PRIMARY KEY,
+    captured_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    pod_id VARCHAR(128) NOT NULL,
+    build_sha VARCHAR(64) NOT NULL DEFAULT '',
+    http_requests INTEGER NOT NULL DEFAULT 0,
+    http_5xx INTEGER NOT NULL DEFAULT 0,
+    http_p50_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+    http_p95_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+    http_p99_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+    sse_first_chunk_p95_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+    ai_calls INTEGER NOT NULL DEFAULT 0,
+    ai_errors INTEGER NOT NULL DEFAULT 0,
+    ai_p95_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+    device_ws_connected INTEGER NOT NULL DEFAULT 0,
+    anomalies_count INTEGER NOT NULL DEFAULT 0,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb
   )`,
 ];
 
@@ -199,6 +217,8 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_doc_embedding_hnsw_half ON document_embeddings USING hnsw (CAST(embedding AS HALFVEC(1024)) halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_storage_object_refs_owner_ref ON storage_object_refs (owner_user_id, ref_type, ref_id)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_storage_object_refs_ref ON storage_object_refs (ref_type, ref_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_metrics_snapshots_captured_at ON metrics_snapshots (captured_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_metrics_snapshots_build_sha ON metrics_snapshots (build_sha, captured_at DESC)",
 ];
 
 // Verified duplicate / unused indexes safe to drop concurrently on existing databases:
@@ -357,6 +377,7 @@ export async function checkSchemaReady(sqlClient: postgres.Sql): Promise<boolean
   await sqlClient`SELECT 1 FROM ask_conversation_turns LIMIT 1`;
   await sqlClient`SELECT 1 FROM storage_object_refs LIMIT 1`;
   await sqlClient`SELECT 1 FROM system_settings LIMIT 1`;
+  await sqlClient`SELECT 1 FROM metrics_snapshots LIMIT 1`;
   await sqlClient`SELECT 1 FROM schema_migrations LIMIT 1`;
   return true;
 }

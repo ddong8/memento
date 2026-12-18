@@ -1,5 +1,7 @@
 import { execFile, type ChildProcess } from "node:child_process";
 
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
+
 export interface KillProcessTreeOptions {
   /** Unix grace period between SIGTERM and SIGKILL (default 800ms). */
   graceMs?: number;
@@ -202,8 +204,8 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
         if (typeof proc === "object" && proc?.kill) {
           try {
             proc.kill("SIGKILL");
-          } catch {
-            // already dead
+          } catch (err) {
+            logDaemonDiagIfUnexpected("process-tree.winFallbackKill", err);
           }
         }
       });
@@ -226,26 +228,26 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
       for (const d of descendants) {
         try {
           process.kill(d, sig);
-        } catch {
-          // already exited
+        } catch (err) {
+          logDaemonDiagIfUnexpected("process-tree.killDescendant", err, { pid: d, sig });
         }
       }
       if (typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
         try {
           proc.kill(sig);
-        } catch {
-          // already exited
+        } catch (err) {
+          logDaemonDiagIfUnexpected("process-tree.killProc", err, { sig });
         }
       }
       try {
         process.kill(-pid, sig);
-      } catch {
-        // not a process group leader or already exited
+      } catch (err) {
+        logDaemonDiagIfUnexpected("process-tree.killGroup", err, { pid, sig });
       }
       try {
         process.kill(pid, sig);
-      } catch {
-        // already exited
+      } catch (err) {
+        logDaemonDiagIfUnexpected("process-tree.killPid", err, { pid, sig });
       }
     };
 

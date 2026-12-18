@@ -1,5 +1,6 @@
 // Assembling CODE_BLUEPRINT.md (the code blueprint; PROJECT_BLUEPRINT.md before 20261124) from the scans: the architecture diagram, every section in order,
 // and section 0 (the quick summary with a line-numbered index) put in front.
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { clearRepoFileCache, exists, pjoin, pname, readTextIgnore, runGit } from "./files.js";
 import { isDict, pyGet, pyLstrip, pySlice, pySplitlines, pyStrip, reMatch, reSub } from "./py.js";
 import { loads } from "./pyjson.js";
@@ -173,8 +174,8 @@ function repoName(root: string): string {
         const parts = n.split("/");
         name = parts[parts.length - 1]!;
       }
-    } catch {
-      // not a readable manifest
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.content.readManifest", err, undefined, { ignoreSyntaxError: true });
     }
   }
   return name;

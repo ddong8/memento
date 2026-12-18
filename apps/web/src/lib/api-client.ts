@@ -16,6 +16,7 @@ export {
 } from "./server-endpoint";
 import { _getToken, authFetch, getApiBase, isOwnUrl, isServerSwitchingInProgress } from "./server-endpoint";
 import { LruMap } from "./lru-map";
+import { dedupeFetch, invalidateDedupeKey } from "./request-dedupe";
 import type {
   ToolSummary,
   ToolDetail,
@@ -128,6 +129,7 @@ export function seedApiEtagCache<T>(path: string, etag: string, data: T) {
 
 export function invalidateApiCache(prefix?: string) {
   _cacheEpoch += 1;
+  invalidateDedupeKey(prefix);
   if (!prefix) {
     _cache.clear();
     _etagCache.clear();
@@ -806,6 +808,48 @@ export interface AdminMetricsSnapshot {
   };
 }
 
+export interface AdminMetricsHistoryPoint {
+  captured_at: string;
+  build_sha: string;
+  pod_id?: string;
+  http_requests: number;
+  http_5xx: number;
+  http_p50_ms: number;
+  http_p95_ms: number;
+  http_p99_ms: number;
+  sse_first_chunk_p95_ms: number;
+  ai_calls: number;
+  ai_errors: number;
+  ai_p95_ms: number;
+  device_ws_connected: number;
+  anomalies_count: number;
+}
+
+export interface AdminMetricsVersionSummary {
+  build_sha: string;
+  samples: number;
+  first_seen: string;
+  last_seen: string;
+  http_requests: number;
+  http_5xx: number;
+  error_rate_pct: number;
+  http_p50_ms: number;
+  http_p95_ms: number;
+  http_p99_ms: number;
+  sse_first_chunk_p95_ms: number;
+  ai_calls: number;
+  ai_errors: number;
+  ai_error_rate_pct: number;
+  ai_p95_ms: number;
+}
+
+export interface AdminMetricsHistoryResponse {
+  hours: number;
+  group_by: "timeline" | "version";
+  series: AdminMetricsHistoryPoint[];
+  by_version: AdminMetricsVersionSummary[];
+}
+
 export const api = {
   // === Health, learning, evals ===
   getHealthOverview: () => fresh<Json>("/api/health/overview"),
@@ -853,9 +897,19 @@ export const api = {
   updateTodo: (id: string, fields: Json) => put(`/api/todos/${id}`, fields),
 
   // === Devices ===
-  getDevices: () => apiFetch<DeviceSummary[]>("/api/devices"),
+  getDevices: () =>
+    dedupeFetch(
+      `get:${getApiBase()}/api/devices`,
+      () => apiFetch<DeviceSummary[]>("/api/devices"),
+      3_000,
+    ),
   /** The device list straight from the server (who is online changes by the second; the 60 s cache would hide it). */
-  getDevicesFresh: () => fresh<DeviceSummary[]>("/api/devices"),
+  getDevicesFresh: () =>
+    dedupeFetch(
+      `fresh:${getApiBase()}/api/devices`,
+      () => fresh<DeviceSummary[]>("/api/devices"),
+      0,
+    ),
   listDeviceDirectories: (deviceId: string, path = "", showHidden = false) => {
     const qs = new URLSearchParams();
     if (path.trim()) qs.set("path", path.trim());
@@ -1063,7 +1117,12 @@ export const api = {
       body: JSON.stringify({ image }),
     }),
 
-  getTools: () => apiFetch<ToolSummary[]>("/api/tools"),
+  getTools: () =>
+    dedupeFetch(
+      `get:${getApiBase()}/api/tools`,
+      () => apiFetch<ToolSummary[]>("/api/tools"),
+      5_000,
+    ),
   getTool: (id: string) => apiFetch<ToolDetail>(`/api/tools/${id}`),
   getToolFiles: (id: string, category?: string, offset = 0, limit = 50) => {
     const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
@@ -1538,7 +1597,12 @@ export const api = {
       params.set("device_id", deviceId);
     }
     const q = params.toString() ? `?${params.toString()}` : "";
-    return apiFetch<ProjectSummary[]>(`/api/projects${q}`);
+    const path = `/api/projects${q}`;
+    return dedupeFetch(
+      `get:${getApiBase()}${path}`,
+      () => apiFetch<ProjectSummary[]>(path),
+      5_000,
+    );
   },
   getProject: (projectId: string) =>
     apiFetch<ProjectSummary>(`/api/projects/${projectId}`),
@@ -1632,9 +1696,16 @@ export const api = {
       params.set("device_id", deviceId);
     }
     const q = params.toString() ? `?${params.toString()}` : "";
-    return apiFetch<AgentQuotasResponse>(
-      `/api/agent/quotas${q}`,
-      opts?.skipCache ? { skipCache: true, dedupInflight: true } : undefined,
+    const path = `/api/agent/quotas${q}`;
+    const keyPrefix = opts?.skipCache ? "fresh" : "get";
+    return dedupeFetch(
+      `${keyPrefix}:${getApiBase()}${path}`,
+      () =>
+        apiFetch<AgentQuotasResponse>(
+          path,
+          opts?.skipCache ? { skipCache: true, dedupInflight: true } : undefined,
+        ),
+      opts?.skipCache ? 0 : 3_000,
     );
   },
 
@@ -1644,7 +1715,9 @@ export const api = {
       params.set("device_id", deviceId);
     }
     const q = params.toString() ? `?${params.toString()}` : "";
-    return apiFetch<AgentQuotasResponse>(`/api/agent/quotas/refresh${q}`, { method: "POST" });
+    return apiFetch<AgentQuotasResponse>(`/api/agent/quotas/refresh${q}`, { method: "POST" }).finally(() => {
+      invalidateApiCache("/api/agent/quotas");
+    });
   },
 
   getMediaConfig: async (): Promise<MediaUploadConfig> => {
@@ -1734,9 +1807,29 @@ export const api = {
 
   getAdminMetrics: (): Promise<AdminMetricsSnapshot> =>
     apiFetch<AdminMetricsSnapshot>("/api/admin/metrics", { skipCache: true }),
+
+  getAdminMetricsHistory: (
+    hours = 24,
+    groupBy: "timeline" | "version" = "timeline",
+  ): Promise<AdminMetricsHistoryResponse> => {
+    const params = new URLSearchParams({
+      hours: String(hours),
+      group_by: groupBy,
+    });
+    return apiFetch<AdminMetricsHistoryResponse>(`/api/admin/metrics/history?${params.toString()}`, {
+      skipCache: true,
+    });
+  },
 };
 
 export function getAdminMetrics(): Promise<AdminMetricsSnapshot> {
   return api.getAdminMetrics();
+}
+
+export function getAdminMetricsHistory(
+  hours = 24,
+  groupBy: "timeline" | "version" = "timeline",
+): Promise<AdminMetricsHistoryResponse> {
+  return api.getAdminMetricsHistory(hours, groupBy);
 }
 

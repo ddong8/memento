@@ -37,6 +37,97 @@ export const TURNS_STORAGE_JSONB = "jsonb";
 const TURN_INSERT_CHUNK_SIZE = 500;
 const TAIL_DEDUP_WINDOW = 20;
 
+/** Unified predicate for whether a conversation stores turns in `ask_conversation_turns`. */
+export function isTableBackedTurns(storage: string | null | undefined): boolean {
+  return storage === TURNS_STORAGE_TABLE;
+}
+
+/** Partitions conversation metadata rows into table-backed vs legacy JSONB ID buckets. */
+export function partitionByTurnsStorage<T extends { id: string }>(
+  rows: readonly T[],
+  getStorage: (row: T) => string | null | undefined,
+): { tableIds: string[]; legacyIds: string[] } {
+  const tableIds: string[] = [];
+  const legacyIds: string[] = [];
+  for (const row of rows) {
+    if (isTableBackedTurns(getStorage(row))) tableIds.push(row.id);
+    else legacyIds.push(row.id);
+  }
+  return { tableIds, legacyIds };
+}
+
+/** Resolves a conversation's storage mode once and dispatches to the matching reader without scattering checks. */
+async function dispatchByTurnsStorage<T>(
+  db: DbOrTx,
+  convId: string,
+  knownStorage: string | null | undefined,
+  handlers: {
+    onTable: () => Promise<T>;
+    onLegacy: () => Promise<T>;
+    onMissing: () => T;
+  },
+): Promise<T> {
+  const storage = await resolveTurnsStorage(db, convId, knownStorage);
+  if (!storage) return handlers.onMissing();
+  return isTableBackedTurns(storage) ? handlers.onTable() : handlers.onLegacy();
+}
+
+/** Ensures a row-locked conversation is table-backed, performing zero work when already migrated. */
+export async function ensureConvTableBackedTx(
+  tx: DbOrTx,
+  convId: string,
+  currentStorage?: string | null,
+): Promise<number> {
+  if (isTableBackedTurns(currentStorage)) return 0;
+  return ensureTurnsInTableTx(tx, convId);
+}
+
+/** Updates `ask_conversations` metadata after writing to `ask_conversation_turns`. */
+async function markConversationTableBackedTx(
+  tx: DbOrTx,
+  convId: string,
+  messageCount: number,
+  metaPatch?: Partial<typeof askConversations.$inferInsert>,
+): Promise<void> {
+  await tx
+    .update(askConversations)
+    .set({
+      ...metaPatch,
+      turnsStorage: TURNS_STORAGE_TABLE,
+      turns: [],
+      messageCount,
+    })
+    .where(eq(askConversations.id, convId));
+}
+
+/** Appends turns to a table-backed conversation inside a row-locked transaction and updates its counters. */
+async function appendTurnRowsTx(
+  tx: DbOrTx,
+  convId: string,
+  appended: TimelineTurn[],
+  metaPatch?: Partial<typeof askConversations.$inferInsert>,
+): Promise<{ totalAfter: number; startIdx: number }> {
+  const [cntRow] = await tx
+    .select({
+      cnt: sql<number>`count(*)::int`,
+      maxIdx: sql<number>`coalesce(max(${askConversationTurns.turnIndex}), -1)::int`,
+    })
+    .from(askConversationTurns)
+    .where(eq(askConversationTurns.conversationId, convId));
+  const existingCount = Number(cntRow?.cnt ?? 0);
+  const startIdx = Math.max(existingCount, Number(cntRow?.maxIdx ?? -1) + 1);
+  const nowIso = new Date().toISOString();
+  await tx
+    .insert(askConversationTurns)
+    .values(appended.map((turn, offset) => buildTurnInsertRow(convId, startIdx + offset, turn, nowIso)));
+  const totalAfter = existingCount + appended.length;
+  await markConversationTableBackedTx(tx, convId, totalAfter, {
+    updatedAt: nowIso,
+    ...metaPatch,
+  });
+  return { totalAfter, startIdx };
+}
+
 export const ASK_CONV_META_COLUMNS = {
   id: askConversations.id,
   userId: askConversations.userId,
@@ -115,7 +206,7 @@ async function migrateLegacyTurnsTx(
     .where(eq(askConversations.id, convId))
     .for("update")
     .limit(1);
-  if (!meta || meta.turnsStorage === TURNS_STORAGE_TABLE) {
+  if (!meta || isTableBackedTurns(meta.turnsStorage)) {
     return { transitioned: false, migratedTurns: 0 };
   }
 
@@ -137,14 +228,7 @@ async function migrateLegacyTurnsTx(
   }
 
   // Never touch updated_at during storage migration so conversation sidebar ordering & ETags remain intact.
-  await tx
-    .update(askConversations)
-    .set({
-      turnsStorage: TURNS_STORAGE_TABLE,
-      turns: [],
-      messageCount: rawTurns.length,
-    })
-    .where(eq(askConversations.id, convId));
+  await markConversationTableBackedTx(tx, convId, rawTurns.length);
 
   return { transitioned: true, migratedTurns: rawTurns.length };
 }
@@ -164,22 +248,25 @@ export async function loadConversationTurns(
   convId: string,
   knownStorage?: string | null,
 ): Promise<Record<string, unknown>[]> {
-  const storage = await resolveTurnsStorage(db, convId, knownStorage);
-  if (!storage) return [];
-  if (storage === TURNS_STORAGE_TABLE) {
-    const rows = await db
-      .select({ payload: askConversationTurns.payload })
-      .from(askConversationTurns)
-      .where(eq(askConversationTurns.conversationId, convId))
-      .orderBy(asc(askConversationTurns.turnIndex));
-    return rows.map((r) => normalizeTurnObj(r.payload));
-  }
-  const [row] = await db
-    .select({ turns: askConversations.turns })
-    .from(askConversations)
-    .where(eq(askConversations.id, convId))
-    .limit(1);
-  return Array.isArray(row?.turns) ? (row.turns as Record<string, unknown>[]) : [];
+  return dispatchByTurnsStorage(db, convId, knownStorage, {
+    onMissing: () => [],
+    onTable: async () => {
+      const rows = await db
+        .select({ payload: askConversationTurns.payload })
+        .from(askConversationTurns)
+        .where(eq(askConversationTurns.conversationId, convId))
+        .orderBy(asc(askConversationTurns.turnIndex));
+      return rows.map((r) => normalizeTurnObj(r.payload));
+    },
+    onLegacy: async () => {
+      const [row] = await db
+        .select({ turns: askConversations.turns })
+        .from(askConversations)
+        .where(eq(askConversations.id, convId))
+        .limit(1);
+      return Array.isArray(row?.turns) ? (row.turns as Record<string, unknown>[]) : [];
+    },
+  });
 }
 
 /**
@@ -193,12 +280,7 @@ export async function loadTurnsMapForConversations(
   const byConv = new Map<string, Record<string, unknown>[]>();
   if (!convs.length) return byConv;
 
-  const tableIds: string[] = [];
-  const legacyIds: string[] = [];
-  for (const c of convs) {
-    if (c.turnsStorage === TURNS_STORAGE_TABLE) tableIds.push(c.id);
-    else legacyIds.push(c.id);
-  }
+  const { tableIds, legacyIds } = partitionByTurnsStorage(convs, (c) => c.turnsStorage);
 
   for (let i = 0; i < tableIds.length; i += TURN_INSERT_CHUNK_SIZE) {
     const batch = tableIds.slice(i, i + TURN_INSERT_CHUNK_SIZE);
@@ -255,21 +337,24 @@ export function storedTurnCount(conv: { messageCount?: number | null; turns?: un
 }
 
 export async function turnCount(db: DbOrTx, convId: string, knownStorage?: string | null): Promise<number> {
-  const storage = await resolveTurnsStorage(db, convId, knownStorage);
-  if (!storage) return 0;
-  if (storage === TURNS_STORAGE_TABLE) {
-    const [row] = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(askConversationTurns)
-      .where(eq(askConversationTurns.conversationId, convId));
-    return Number(row?.n ?? 0);
-  }
-  const [row] = await db
-    .select({ n: sql<number>`jsonb_array_length(coalesce(${askConversations.turns}, '[]'::jsonb))::int` })
-    .from(askConversations)
-    .where(eq(askConversations.id, convId))
-    .limit(1);
-  return Number(row?.n ?? 0);
+  return dispatchByTurnsStorage(db, convId, knownStorage, {
+    onMissing: () => 0,
+    onTable: async () => {
+      const [row] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(askConversationTurns)
+        .where(eq(askConversationTurns.conversationId, convId));
+      return Number(row?.n ?? 0);
+    },
+    onLegacy: async () => {
+      const [row] = await db
+        .select({ n: sql<number>`jsonb_array_length(coalesce(${askConversations.turns}, '[]'::jsonb))::int` })
+        .from(askConversations)
+        .where(eq(askConversations.id, convId))
+        .limit(1);
+      return Number(row?.n ?? 0);
+    },
+  });
 }
 
 export async function tailTurns(
@@ -279,25 +364,28 @@ export async function tailTurns(
   knownStorage?: string | null,
 ): Promise<TimelineTurn[]> {
   if (limit <= 0) return [];
-  const storage = await resolveTurnsStorage(db, convId, knownStorage);
-  if (!storage) return [];
-  if (storage === TURNS_STORAGE_TABLE) {
-    const rows = await db
-      .select({ turnIndex: askConversationTurns.turnIndex, payload: askConversationTurns.payload })
-      .from(askConversationTurns)
-      .where(eq(askConversationTurns.conversationId, convId))
-      .orderBy(desc(askConversationTurns.turnIndex))
-      .limit(limit);
-    rows.reverse();
-    return rows.map((r) => normalizeTurnObj(r.payload) as TimelineTurn);
-  }
-  // Legacy JSONB fallback while background backfill migrates older conversations.
-  const rows = (await db.execute(sql`
-    SELECT jsonb_path_query_array(coalesce(turns, '[]'::jsonb), '$[last - $n + 1 to last]', jsonb_build_object('n', ${limit}::int)) AS turns
-    FROM ask_conversations
-    WHERE id = ${convId}::uuid
-  `)) as unknown as { turns: TimelineTurn[] | null }[];
-  return rows[0]?.turns ?? [];
+  return dispatchByTurnsStorage(db, convId, knownStorage, {
+    onMissing: () => [],
+    onTable: async () => {
+      const rows = await db
+        .select({ turnIndex: askConversationTurns.turnIndex, payload: askConversationTurns.payload })
+        .from(askConversationTurns)
+        .where(eq(askConversationTurns.conversationId, convId))
+        .orderBy(desc(askConversationTurns.turnIndex))
+        .limit(limit);
+      rows.reverse();
+      return rows.map((r) => normalizeTurnObj(r.payload) as TimelineTurn);
+    },
+    onLegacy: async () => {
+      // Legacy JSONB fallback while background backfill migrates older conversations.
+      const rows = (await db.execute(sql`
+        SELECT jsonb_path_query_array(coalesce(turns, '[]'::jsonb), '$[last - $n + 1 to last]', jsonb_build_object('n', ${limit}::int)) AS turns
+        FROM ask_conversations
+        WHERE id = ${convId}::uuid
+      `)) as unknown as { turns: TimelineTurn[] | null }[];
+      return rows[0]?.turns ?? [];
+    },
+  });
 }
 
 export async function sliceTurns(
@@ -314,34 +402,34 @@ export async function sliceTurns(
   const start = Math.max(0, end - limit);
   if (end <= start) return { turns: [], total, hasMore: false, nextBefore: null };
 
-  if (storage === TURNS_STORAGE_TABLE) {
-    const rows = await db
-      .select({ turnIndex: askConversationTurns.turnIndex, payload: askConversationTurns.payload })
-      .from(askConversationTurns)
-      .where(
-        and(
-          eq(askConversationTurns.conversationId, convId),
-          gte(askConversationTurns.turnIndex, start),
-          lt(askConversationTurns.turnIndex, end),
-        ),
-      )
-      .orderBy(asc(askConversationTurns.turnIndex));
-    return {
-      turns: rows.map((r) => normalizeTurnObj(r.payload) as TimelineTurn),
-      total,
-      hasMore: start > 0,
-      nextBefore: start > 0 ? start : null,
-    };
-  }
-
-  // Legacy JSONB fallback for turns [start, end)
-  const rows = (await db.execute(sql`
-    SELECT jsonb_path_query_array(coalesce(turns, '[]'::jsonb), '$[$s to $e]', jsonb_build_object('s', ${start}::int, 'e', ${end - 1}::int)) AS turns
-    FROM ask_conversations
-    WHERE id = ${convId}::uuid
-  `)) as unknown as { turns: TimelineTurn[] | null }[];
+  const turns = await dispatchByTurnsStorage(db, convId, storage, {
+    onMissing: () => [],
+    onTable: async () => {
+      const rows = await db
+        .select({ turnIndex: askConversationTurns.turnIndex, payload: askConversationTurns.payload })
+        .from(askConversationTurns)
+        .where(
+          and(
+            eq(askConversationTurns.conversationId, convId),
+            gte(askConversationTurns.turnIndex, start),
+            lt(askConversationTurns.turnIndex, end),
+          ),
+        )
+        .orderBy(asc(askConversationTurns.turnIndex));
+      return rows.map((r) => normalizeTurnObj(r.payload) as TimelineTurn);
+    },
+    onLegacy: async () => {
+      // Legacy JSONB fallback for turns [start, end)
+      const rows = (await db.execute(sql`
+        SELECT jsonb_path_query_array(coalesce(turns, '[]'::jsonb), '$[$s to $e]', jsonb_build_object('s', ${start}::int, 'e', ${end - 1}::int)) AS turns
+        FROM ask_conversations
+        WHERE id = ${convId}::uuid
+      `)) as unknown as { turns: TimelineTurn[] | null }[];
+      return rows[0]?.turns ?? [];
+    },
+  });
   return {
-    turns: rows[0]?.turns ?? [],
+    turns,
     total,
     hasMore: start > 0,
     nextBefore: start > 0 ? start : null,
@@ -380,15 +468,7 @@ export async function replaceConversationTurnsTx(
       });
   }
 
-  await tx
-    .update(askConversations)
-    .set({
-      ...metaPatch,
-      turnsStorage: TURNS_STORAGE_TABLE,
-      turns: [],
-      messageCount: nextTurns.length,
-    })
-    .where(eq(askConversations.id, convId));
+  await markConversationTableBackedTx(tx, convId, nextTurns.length, metaPatch);
 
   return nextTurns.length;
 }
@@ -419,15 +499,7 @@ export async function truncateConversationTurnsTx(
       .delete(askConversationTurns)
       .where(and(eq(askConversationTurns.conversationId, convId), gte(askConversationTurns.turnIndex, safeKeep)));
   }
-  await tx
-    .update(askConversations)
-    .set({
-      ...metaPatch,
-      turnsStorage: TURNS_STORAGE_TABLE,
-      turns: [],
-      messageCount: safeKeep,
-    })
-    .where(eq(askConversations.id, convId));
+  await markConversationTableBackedTx(tx, convId, safeKeep, metaPatch);
   return {
     totalBefore,
     keptCount: safeKeep,
@@ -470,6 +542,50 @@ export async function backfillAskConversationTurns(
     .from(askConversations)
     .where(ne(askConversations.turnsStorage, TURNS_STORAGE_TABLE));
   return { migrated, remaining: Number(remRow?.n ?? 0) };
+}
+
+export const ASK_TURNS_BACKFILL_EMPTY_STREAK = 2;
+export const ASK_TURNS_BACKFILL_SKIP_WINDOW_MS = 6 * 3600_000;
+
+const askTurnsBackfillCache = {
+  consecutiveEmpty: 0,
+  skipUntilMs: 0,
+};
+
+/** Resets the ask-turns backfill fast-path cache so the next tick immediately re-scans (e.g. after ZIP import). */
+export function resetAskTurnsBackfillCache(): void {
+  askTurnsBackfillCache.consecutiveEmpty = 0;
+  askTurnsBackfillCache.skipUntilMs = 0;
+}
+
+/**
+ * Fast-path wrapper around `backfillAskConversationTurns`: once consecutive empty scans confirm
+ * zero legacy JSONB rows remain, skips redundant scans for `skipWindowMs` (default 6h) until either
+ * the window expires or `resetAskTurnsBackfillCache()` is called after new data import.
+ */
+export async function backfillAskConversationTurnsWithFastPath(
+  db: Db,
+  opts: { batchSize?: number; nowMs?: number; skipWindowMs?: number; emptyStreakThreshold?: number } = {},
+): Promise<{ migrated: number; remaining: number; skipped?: boolean }> {
+  const nowMs = opts.nowMs ?? Date.now();
+  if (askTurnsBackfillCache.skipUntilMs > 0 && nowMs < askTurnsBackfillCache.skipUntilMs) {
+    return { migrated: 0, remaining: 0, skipped: true };
+  }
+
+  const res = await backfillAskConversationTurns(db, { batchSize: opts.batchSize });
+  const threshold = Math.max(1, Math.trunc(opts.emptyStreakThreshold ?? ASK_TURNS_BACKFILL_EMPTY_STREAK));
+  const skipWindowMs = Math.max(1000, Math.trunc(opts.skipWindowMs ?? ASK_TURNS_BACKFILL_SKIP_WINDOW_MS));
+
+  if (res.migrated === 0 && res.remaining === 0) {
+    askTurnsBackfillCache.consecutiveEmpty += 1;
+    if (askTurnsBackfillCache.consecutiveEmpty >= threshold) {
+      askTurnsBackfillCache.skipUntilMs = nowMs + skipWindowMs;
+    }
+  } else {
+    askTurnsBackfillCache.consecutiveEmpty = 0;
+    askTurnsBackfillCache.skipUntilMs = 0;
+  }
+  return res;
 }
 
 const MAX_TASK_EVENTS = 800;
@@ -521,12 +637,7 @@ export async function fetchAskUserTurnsSince(
 
   const latestUpdatedAt = pgToIso(String(metaRows[metaRows.length - 1]!.updated_at)) ?? String(metaRows[metaRows.length - 1]!.updated_at);
   const metaMap = new Map(metaRows.map((m) => [m.id, m]));
-  const tableIds: string[] = [];
-  const legacyIds: string[] = [];
-  for (const m of metaRows) {
-    if (m.turns_storage === TURNS_STORAGE_TABLE) tableIds.push(m.id);
-    else legacyIds.push(m.id);
-  }
+  const { tableIds, legacyIds } = partitionByTurnsStorage(metaRows, (m) => m.turns_storage);
 
   type RawUserTurnRow = { conv_id: string; turn_idx: number; content: string; created_at: string | null };
   const turnRows: RawUserTurnRow[] = [];
@@ -1156,9 +1267,7 @@ export async function appendConversationTurns(
     if (!ownerUserId && conv.userId) ownerUserId = conv.userId;
 
     // Lazily migrate legacy JSONB conversations into `ask_conversation_turns` inside this row-locked tx.
-    if (conv.turnsStorage !== TURNS_STORAGE_TABLE) {
-      await ensureTurnsInTableTx(tx, convId);
-    }
+    await ensureConvTableBackedTx(tx, convId, conv.turnsStorage);
 
     const curCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
     const savedTaskIds: string[] = [];
@@ -1301,19 +1410,13 @@ export async function appendConversationTurns(
           ]);
       }
 
-      await tx
-        .update(askConversations)
-        .set({
-          title: nextTitle,
-          turns: [],
-          turnsStorage: TURNS_STORAGE_TABLE,
-          messageCount: newTotal,
-          config: withoutNul(nextCfg),
-          ...(opts.deviceId ? { deviceId: opts.deviceId.slice(0, 255) } : {}),
-          ...(opts.cwd ? { cwd: opts.cwd.slice(0, 500) } : {}),
-          updatedAt: nowIso,
-        })
-        .where(eq(askConversations.id, convId));
+      await markConversationTableBackedTx(tx, convId, newTotal, {
+        title: nextTitle,
+        config: withoutNul(nextCfg),
+        ...(opts.deviceId ? { deviceId: opts.deviceId.slice(0, 255) } : {}),
+        ...(opts.cwd ? { cwd: opts.cwd.slice(0, 500) } : {}),
+        updatedAt: nowIso,
+      });
       return newTotal;
     };
 
@@ -1481,9 +1584,7 @@ export async function recordStoppedOrphans(
       .for("update")
       .limit(1);
     if (!conv) return;
-    if (conv.turnsStorage !== TURNS_STORAGE_TABLE) {
-      await ensureTurnsInTableTx(tx, convId);
-    }
+    await ensureConvTableBackedTx(tx, convId, conv.turnsStorage);
 
     const recorded = await findRecordedTaskIdsTx(tx, convId, uniqueIds);
     const appended: TimelineTurn[] = [];
@@ -1515,28 +1616,7 @@ export async function recordStoppedOrphans(
     }
 
     if (appended.length) {
-      const [cntRow] = await tx
-        .select({
-          cnt: sql<number>`count(*)::int`,
-          maxIdx: sql<number>`coalesce(max(${askConversationTurns.turnIndex}), -1)::int`,
-        })
-        .from(askConversationTurns)
-        .where(eq(askConversationTurns.conversationId, convId));
-      const existingCount = Number(cntRow?.cnt ?? 0);
-      const startIdx = Math.max(existingCount, Number(cntRow?.maxIdx ?? -1) + 1);
-      const nowIso = new Date().toISOString();
-      await tx
-        .insert(askConversationTurns)
-        .values(appended.map((turn, offset) => buildTurnInsertRow(convId, startIdx + offset, turn, nowIso)));
-      await tx
-        .update(askConversations)
-        .set({
-          turns: [],
-          turnsStorage: TURNS_STORAGE_TABLE,
-          messageCount: existingCount + appended.length,
-          updatedAt: nowIso,
-        })
-        .where(eq(askConversations.id, convId));
+      await appendTurnRowsTx(tx, convId, appended);
     }
   });
 }
@@ -1566,9 +1646,7 @@ export async function fillStoppedTurn(db: Db, taskId: string): Promise<boolean> 
       .for("update")
       .limit(1);
     if (!conv) return false;
-    if (conv.turnsStorage !== TURNS_STORAGE_TABLE) {
-      await ensureTurnsInTableTx(tx, convId);
-    }
+    await ensureConvTableBackedTx(tx, convId, conv.turnsStorage);
 
     const candidates = await tx
       .select({ turnIndex: askConversationTurns.turnIndex, payload: askConversationTurns.payload })
@@ -1651,9 +1729,7 @@ export async function recoverOrphanedTasksForConv(db: Db, convId: string): Promi
     const pendingTasks = tasks.filter((t) => !latestChecked.has(t.id));
     if (!pendingTasks.length) return 0;
 
-    if (locked.turnsStorage !== TURNS_STORAGE_TABLE) {
-      await ensureTurnsInTableTx(tx, convId);
-    }
+    await ensureConvTableBackedTx(tx, convId, locked.turnsStorage);
 
     const existingTaskIds = await findRecordedTaskIdsTx(
       tx,
@@ -1705,33 +1781,11 @@ export async function recoverOrphanedTasksForConv(db: Db, convId: string): Promi
       ),
     };
     if (recovered > 0) {
-      const [cntRow] = await tx
-        .select({
-          cnt: sql<number>`count(*)::int`,
-          maxIdx: sql<number>`coalesce(max(${askConversationTurns.turnIndex}), -1)::int`,
-        })
-        .from(askConversationTurns)
-        .where(eq(askConversationTurns.conversationId, convId));
-      const existingCount = Number(cntRow?.cnt ?? 0);
-      const startIdx = Math.max(existingCount, Number(cntRow?.maxIdx ?? -1) + 1);
-      const nowIso = new Date().toISOString();
-      await tx
-        .insert(askConversationTurns)
-        .values(appended.map((turn, offset) => buildTurnInsertRow(convId, startIdx + offset, turn, nowIso)));
       if (nextSession) {
         nextCfg.session_id = nextSession;
         nextCfg.agent_session_id = nextSession;
       }
-      await tx
-        .update(askConversations)
-        .set({
-          turns: [],
-          turnsStorage: TURNS_STORAGE_TABLE,
-          messageCount: existingCount + appended.length,
-          config: withoutNul(nextCfg),
-          updatedAt: nowIso,
-        })
-        .where(eq(askConversations.id, convId));
+      await appendTurnRowsTx(tx, convId, appended, { config: withoutNul(nextCfg) });
     } else {
       // Persist checked IDs without changing updatedAt so ETag 304 stays valid and future reads skip TOAST completely.
       await tx.update(askConversations).set({ config: withoutNul(nextCfg) }).where(eq(askConversations.id, convId));

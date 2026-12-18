@@ -4,6 +4,7 @@ import { cp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
 interface GitResult {
   code: number;
@@ -74,8 +75,8 @@ export async function readWorktreeRepoConfig(repoRoot: string): Promise<Worktree
   try {
     const incRaw = await readFile(join(repoRoot, ".worktreeinclude"), "utf8");
     for (const line of incRaw.split(/\r?\n/)) addInclude(line);
-  } catch {
-    // optional
+  } catch (err) {
+    logDaemonDiagIfUnexpected("worktree.readIncludeFile", err, { repoRoot });
   }
 
   let setupCommand: string | undefined;
@@ -105,8 +106,8 @@ export async function readWorktreeRepoConfig(repoRoot: string): Promise<Worktree
           }
         }
       }
-    } catch {
-      // optional or invalid json
+    } catch (err) {
+      logDaemonDiagIfUnexpected("worktree.readRepoConfig", err, { repoRoot });
     }
   }
 
@@ -156,8 +157,8 @@ export async function copyWorktreeIncludes(
       await cp(src, dst, { recursive: st.isDirectory(), force: false, errorOnExist: false });
       seenDst.add(dst);
       copied.push(normRel.replaceAll("\\", "/"));
-    } catch {
-      // missing or unreadable optional file
+    } catch (err) {
+      logDaemonDiagIfUnexpected("worktree.copyIncludeEntry", err, { src, dst });
     }
   };
 
@@ -174,8 +175,8 @@ export async function copyWorktreeIncludes(
             await copyRel(parentRel === "." ? entry : join(parentRel, entry));
           }
         }
-      } catch {
-        // parent dir missing
+      } catch (err) {
+        logDaemonDiagIfUnexpected("worktree.readdirIncludeParent", err, { parentRel });
       }
     } else {
       await copyRel(pat);
@@ -524,9 +525,13 @@ export class TaskWorktree {
               cleaned++;
             }
           }
-        } catch {}
+        } catch (err) {
+          logDaemonDiagIfUnexpected("worktree.cleanupStale.worktreeEntry", err, { targetDir }, { extraExpectedCodes: ["EBUSY"] });
+        }
       }
-    } catch {}
+    } catch (err) {
+      logDaemonDiagIfUnexpected("worktree.cleanupStale.worktreeDir", err, { worktreeDir });
+    }
 
     // 2. Clean stale temporary cache/media artifacts
     try {
@@ -540,9 +545,13 @@ export class TaskWorktree {
             await rm(targetPath, { recursive: true, force: true });
             cleaned++;
           }
-        } catch {}
+        } catch (err) {
+          logDaemonDiagIfUnexpected("worktree.cleanupStale.cacheEntry", err, { targetPath }, { extraExpectedCodes: ["EBUSY"] });
+        }
       }
-    } catch {}
+    } catch (err) {
+      logDaemonDiagIfUnexpected("worktree.cleanupStale.cacheDir", err, { cacheDir });
+    }
 
     // 3. Clean stale temporary agent image & attachment folders (/data2/memento/{images,attachments} & /tmp/memento_{images,attachments})
     const imgDirs = [
@@ -563,9 +572,13 @@ export class TaskWorktree {
               await rm(targetPath, { recursive: true, force: true });
               cleaned++;
             }
-          } catch {}
+          } catch (err) {
+            logDaemonDiagIfUnexpected("worktree.cleanupStale.mediaEntry", err, { targetPath }, { extraExpectedCodes: ["EBUSY"] });
+          }
         }
-      } catch {}
+      } catch (err) {
+        logDaemonDiagIfUnexpected("worktree.cleanupStale.mediaDir", err, { idir });
+      }
     }
 
     return cleaned;

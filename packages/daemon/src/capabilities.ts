@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { listAgyModels, type AgyModel } from "./agy-models.js";
 import { antigravityExecutable, findAntigravityLanguageServer, officialAgyCli, type AntigravityLanguageServer } from "./antigravity.js";
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { executionEnvironment, findExecutable, findPython, resetExecutionEnvironmentCache } from "./exec-env.js";
 import { ensureWorkbuddyCliInstalled, isWorkbuddyInstalled } from "./workbuddy.js";
 import { workbuddyProductModels } from "./workbuddy-models.js";
@@ -224,8 +225,8 @@ async function claudeCapabilities(claudePath: string, home: string): Promise<Rec
           }
         }
       }
-    } catch {
-      // 忽略网络或证书错误，优雅回退
+    } catch (err) {
+      logDaemonDiagIfUnexpected("capabilities.fetchAnthropicModels", err, undefined, { extraExpectedCodes: ["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "ABORT_ERR"] });
     }
   }
 
@@ -237,8 +238,8 @@ async function claudeCapabilities(claudePath: string, home: string): Promise<Rec
       const bin = join(ext, d, "resources", "native-binary", "claude");
       if (existsSync(bin)) candidates.push(bin);
     }
-  } catch {
-    // no VS Code extensions
+  } catch (err) {
+    logDaemonDiagIfUnexpected("capabilities.scanVscodeClaudeBin", err);
   }
 
   // 扫描 Node/NVM 版本目录中的全局 Claude Code 二进制与脚本
@@ -254,8 +255,8 @@ async function claudeCapabilities(claudePath: string, home: string): Promise<Rec
         );
       }
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    logDaemonDiagIfUnexpected("capabilities.scanClaudeVersions", err);
   }
 
   candidates.push(
@@ -271,8 +272,8 @@ async function claudeCapabilities(claudePath: string, home: string): Promise<Rec
     targets.add(p);
     try {
       targets.add(realpathSync(p));
-    } catch {
-      // keep the link itself
+    } catch (err) {
+      logDaemonDiagIfUnexpected("capabilities.realpathClaudeBin", err, { path: p });
     }
   }
   const discovered = new Set<string>();
@@ -479,8 +480,8 @@ export async function antigravityCapabilities(
         ),
         "utf8",
       );
-    } catch {
-      // 忽略缓存写入异常
+    } catch (err) {
+      logDaemonDiagIfUnexpected("capabilities.saveModelCache", err);
     }
   };
 
@@ -508,8 +509,8 @@ export async function antigravityCapabilities(
         }
         await saveModelCache();
       }
-    } catch {
-      // 忽略 CLI 探测异常
+    } catch (err) {
+      logDaemonDiagIfUnexpected("capabilities.probeAgyCliModels", err);
     }
   };
 
@@ -556,8 +557,8 @@ export async function antigravityCapabilities(
 
       await saveModelCache();
     }
-  } catch {
-    // 忽略实时 RPC 异常，降级读取官方 CLI 或本地缓存
+  } catch (err) {
+    logDaemonDiagIfUnexpected("capabilities.probeAgyLsModels", err, undefined, { extraExpectedCodes: ["ECONNREFUSED", "ETIMEDOUT", "ABORT_ERR"] });
   }
 
   // 1.5 测试显式注入 CLI 模型列表时直接同步获取
@@ -854,8 +855,8 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
   }
   try {
     caps.environment = await probeEnvironmentFingerprint(home);
-  } catch {
-    // Ignore environment probing failures
+  } catch (err) {
+    logDaemonDiagIfUnexpected("capabilities.probeEnvironment", err);
   }
   cachedCapabilities = { caps, expiresAt: now + 15000, home };
   return caps;

@@ -1,4 +1,5 @@
-import type { AskRequest, AskStreamEvent, CoreLocale } from "./events.js";
+import type { AskRequest, AskStreamEvent } from "./events.js";
+import { resolveCoreLocale, type CoreLocale } from "./locale.js";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -23,8 +24,8 @@ export interface AskStreamOptions {
   openTimeoutMs?: number;
   /** Max retries for the initial POST /api/ask before the server assigns a conversation_id (defaults to 3). */
   maxAskAttempts?: number;
-  /** Locale for user-facing error messages (defaults to "zh-CN"). */
-  locale?: CoreLocale;
+  /** Locale for user-facing error messages (e.g. "zh", "zh-CN", "en", "en-US"; defaults to "zh"). */
+  locale?: string;
   /** Called for each parsed SSE event, along with the frame's numeric event id (or null if omitted). */
   onEvent: (event: AskStreamEvent, eventId: number | null) => void;
   /** Called on every received SSE chunk/frame (including keepalives) so callers can track connection liveness. */
@@ -107,7 +108,7 @@ export class AskStream {
     this.idleTimeoutMs = options.idleTimeoutMs ?? 30_000;
     this.openTimeoutMs = options.openTimeoutMs ?? 15_000;
     this.maxAskAttempts = Math.max(1, options.maxAskAttempts ?? 3);
-    this.locale = options.locale ?? "zh-CN";
+    this.locale = resolveCoreLocale(options.locale);
     this.onExternalAbort = () => this.detach();
     if (options.signal) {
       if (options.signal.aborted) {
@@ -452,23 +453,23 @@ function isNonRetryableStatus(status: number): boolean {
 }
 
 function describeBusy(locale: CoreLocale): string {
-  return locale === "en-US"
+  return locale === "en"
     ? "A task is already running in this conversation. Wait for it to finish or stop it first."
     : "这个对话还有任务在运行，请等它结束或先停止";
 }
 
 function describeEmptyStream(locale: CoreLocale): string {
-  return locale === "en-US" ? "Server did not return a data stream" : "服务器没有返回数据流";
+  return locale === "en" ? "Server did not return a data stream" : "服务器没有返回数据流";
 }
 
 function describeOpenTimeout(locale: CoreLocale): string {
-  return locale === "en-US"
+  return locale === "en"
     ? "Connection to the server timed out. Please try again."
     : "连接服务器超时，请稍候重试";
 }
 
-function describeStatus(status: number, locale: CoreLocale = "zh-CN"): string {
-  if (locale === "en-US") {
+function describeStatus(status: number, locale: CoreLocale = "zh"): string {
+  if (locale === "en") {
     if (status >= 500) return `Server is busy or restarting (HTTP ${status}), please try again shortly`;
     if (status === 401) return "Session expired, please sign in again";
     if (status === 403) return "Access denied (HTTP 403)";
@@ -491,13 +492,13 @@ function isRetryable(e: unknown): boolean {
   return e instanceof TypeError || (e instanceof Error && e.name === "AbortError");
 }
 
-function describeError(e: unknown, locale: CoreLocale = "zh-CN"): string {
+function describeError(e: unknown, locale: CoreLocale = "zh"): string {
   if (e instanceof AskStreamError) return e.message;
   if (e instanceof TypeError) {
-    return locale === "en-US"
+    return locale === "en"
       ? "Network unavailable. Please check your connection and try again."
       : "网络连接不可用，请检查网络后重试";
   }
   const msg = e instanceof Error ? e.message : String(e);
-  return locale === "en-US" ? `Request error: ${msg}` : `请求异常：${msg}`;
+  return locale === "en" ? `Request error: ${msg}` : `请求异常：${msg}`;
 }

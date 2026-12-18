@@ -1,0 +1,90 @@
+# Dedicated background scheduler & worker Deployment for @memento/server.
+# Runs all 26 scheduled cron jobs, proactive pulse and collaborative plan runner,
+# completely isolated from online HTTP/WebSocket API traffic (no Service/Ingress).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-worker
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: api-worker } }
+  # Recreate ensures the old worker releases memory and scheduler leases before the new one starts.
+  strategy:
+    type: Recreate
+  template:
+    metadata: { labels: { app: api-worker } }
+    spec:
+      terminationGracePeriodSeconds: 180
+      securityContext:
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: db-migrate
+          image: ghcr.io/ddong8/memento-server:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command: ["sh", "-c", "if [ -f dist/migrate.mjs ]; then node --enable-source-maps dist/migrate.mjs; fi"]
+          envFrom:
+            - configMapRef: { name: memento-config }
+            - secretRef: { name: memento-secret }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+      containers:
+        - name: api-worker
+          image: ghcr.io/ddong8/memento-server:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - configMapRef: { name: memento-config }
+            - secretRef: { name: memento-secret }
+          env:
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size=1536"
+            - name: MEMENTO_SKIP_DDL_MIGRATIONS
+              value: "1"
+            - name: MEMENTO_ENABLE_SCHEDULER
+              value: "true"
+            - name: MEMENTO_S3_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: memento-secret, key: MINIO_ROOT_USER } }
+            - name: MEMENTO_S3_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: memento-secret, key: MINIO_ROOT_PASSWORD } }
+            - name: MEMENTO_APNS_AUTH_KEY
+              valueFrom: { secretKeyRef: { name: memento-apns, key: auth_key, optional: true } }
+            - name: MEMENTO_APNS_KEY_ID
+              valueFrom: { secretKeyRef: { name: memento-apns, key: key_id, optional: true } }
+            - name: MEMENTO_APNS_TEAM_ID
+              valueFrom: { secretKeyRef: { name: memento-apns, key: team_id, optional: true } }
+            - name: MEMENTO_APNS_BUNDLE_ID
+              valueFrom: { secretKeyRef: { name: memento-apns, key: bundle_id, optional: true } }
+            - name: MEMENTO_STUDIO_FILMKIT_TOKEN
+              valueFrom: { secretKeyRef: { name: memento-studio, key: filmkit_token, optional: true } }
+          ports:
+            - containerPort: 8000
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 150m, memory: 384Mi }
+            limits: { cpu: "1500m", memory: 2Gi }
+          volumeMounts:
+            - name: media-cache
+              mountPath: /data2
+      volumes:
+        - name: media-cache
+          emptyDir:
+            sizeLimit: 10Gi

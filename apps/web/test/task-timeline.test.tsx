@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TaskTimeline, { isRenderableTimelineEvent, stepFiles } from "../src/components/TaskTimeline";
+import { I18nContext, locales } from "../src/lib/i18n";
 import ExecutionCard, { type ToolCallItem } from "../src/components/ExecutionCard";
 import { MediaInspectorProvider, useMediaInspector } from "../src/components/viewers/MediaInspectorContext";
 import { fileDevice } from "../src/lib/file-devices";
@@ -306,5 +307,41 @@ describe("stepFiles", () => {
     expect(stepFiles("a.ts, src/very/long/pa…")).toEqual([]);
     expect(stepFiles("Read file src/a.ts")).toEqual([]);
     expect(stepFiles("")).toEqual([]);
+  });
+});
+
+describe("TaskTimeline bilingual i18n", () => {
+  it("renders tool labels, steer notes, token counts, and run summary in English with zero Chinese characters when locale is en-US", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const events: TaskEvent[] = [
+      { kind: "tool", id: "t1", name: "Bash", detail: "npm test", status: "done" },
+      { kind: "tool", id: "t2", name: "read_file", detail: "src/app.ts", status: "done" },
+      { kind: "steer", text: "also check types", status: "sent" },
+      { kind: "compact", pre_tokens: 36_402_801 },
+      { kind: "usage", input_tokens: 36_402_801, cache_read_tokens: 35_600_000, cost_usd: 1.25, duration_ms: 95_000 },
+    ];
+    try {
+      act(() => {
+        root.render(
+          <I18nContext.Provider
+            value={{ locale: "en-US", t: locales["en-US"].translations, setLocale: () => {} }}
+          >
+            <TaskTimeline events={events} running={false} taskId="task-en" />
+          </I18nContext.Provider>,
+        );
+      });
+      const text = container.textContent || "";
+      expect(text).toContain("Run command");
+      expect(text).toContain("Read");
+      expect(text).toContain("Delivered; will be read on the next step");
+      expect(text).toContain("36.4M");
+      expect(text).toContain("2 steps · 36.4M tokens read (97% cached) · $1.25 · 1m 35s");
+      expect(/[\u4e00-\u9fff]/.test(text)).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
   });
 });

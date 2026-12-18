@@ -5,6 +5,7 @@ import { chmod, copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs
 import { dirname, join } from "node:path";
 
 import { homeDir, mementoDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { executionEnvironment, findExecutable, prepareCommand } from "./exec-env.js";
 import type { GuardTool } from "./guard.js";
 
@@ -163,8 +164,8 @@ export async function trustCodexHook(hooksFile: string, command: string, home = 
           pending.delete(Number(msg.id));
           resolve(msg);
         }
-      } catch {
-        // a notification or log line
+      } catch (err) {
+        logDaemonDiagIfUnexpected("guard-inject.parseServerLine", err, undefined, { ignoreSyntaxError: true });
       }
     }
   });
@@ -202,8 +203,8 @@ export async function trustCodexHook(hooksFile: string, command: string, home = 
     try {
       server.stdin.end();
       server.kill();
-    } catch {
-      // already gone
+    } catch (err) {
+      logDaemonDiagIfUnexpected("guard-inject.stopServer", err);
     }
   }
 }

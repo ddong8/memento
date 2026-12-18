@@ -10,6 +10,7 @@ import {
   updateAntigravitySessionTitle,
 } from "./antigravity.js";
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { DirectPullError, pullDirect } from "./p2p.js";
 import { syncWorkbuddySessionToDesktop, workbuddyCliDir, workbuddyProjectDirName } from "./workbuddy.js";
 
@@ -268,8 +269,8 @@ function codexLineHash(line: string): string {
         delete rest.runtime_workspace_roots;
         return `codex:${createHash("sha1").update(JSON.stringify({ type: obj.type, payload: rest })).digest("hex").slice(0, 24)}`;
       }
-    } catch {
-      // fall through
+    } catch (err) {
+      logDaemonDiagIfUnexpected("session-sync.codexEventKey.parse", err, undefined, { ignoreSyntaxError: true });
     }
   }
   return `codex:${createHash("sha1").update(trimmed).digest("hex").slice(0, 24)}`;
@@ -363,8 +364,8 @@ export function moveCodexSessionCwd(text: string, toCwd: string): string {
       }
       lines[i] = JSON.stringify(obj);
       return lines.join("\n");
-    } catch {
-      // leave untouched
+    } catch (err) {
+      logDaemonDiagIfUnexpected("session-sync.rewriteCodexCwd.parse", err, undefined, { ignoreSyntaxError: true });
     }
   }
   return text;
@@ -398,14 +399,14 @@ export function updateCodexStateDb(home: string, sessionId: string, rolloutPath:
         if (!hasThreads) continue;
         const res = db.prepare("UPDATE threads SET rollout_path = ?, cwd = ? WHERE id = ?").run(rolloutPath, cwd, sessionId);
         if ((res?.changes ?? 0) > 0) updated = true;
-      } catch {
-        // non-fatal
+      } catch (err) {
+        logDaemonDiagIfUnexpected("session-sync.updateCodexStateDb.query", err, { sessionId });
       } finally {
         db.close();
       }
     }
-  } catch {
-    // non-fatal
+  } catch (err) {
+    logDaemonDiagIfUnexpected("session-sync.updateCodexStateDb.scan", err, { sessionId });
   }
   return updated;
 }
@@ -489,8 +490,8 @@ function workbuddyLineHash(line: string): string {
       delete rest.cwd;
       return `wb:${createHash("sha1").update(JSON.stringify(rest)).digest("hex").slice(0, 24)}`;
     }
-  } catch {
-    // fall through to raw line hash
+  } catch (err) {
+    logDaemonDiagIfUnexpected("session-sync.workbuddyEventKey.parse", err, undefined, { ignoreSyntaxError: true });
   }
   return `wb:${createHash("sha1").update(trimmed).digest("hex").slice(0, 24)}`;
 }
@@ -655,8 +656,8 @@ function renameCodexStateDb(home: string, sessionId: string, title: string): boo
       params.push(sessionId);
       const res = db.prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`).run(...params);
       if ((res?.changes ?? 0) > 0) updated = true;
-    } catch {
-      // non-fatal
+    } catch (err) {
+      logDaemonDiagIfUnexpected("session-sync.renameCodexDb", err, { sessionId });
     } finally {
       db.close();
     }
@@ -717,8 +718,8 @@ async function renameWorkbuddyMetaFiles(home: string, sessionId: string, title: 
           throw e;
         });
         updated = true;
-      } catch {
-        // skip unreadable meta
+      } catch (err) {
+        logDaemonDiagIfUnexpected("session-sync.renameWorkbuddyMeta", err, { sessionId });
       }
     }
   }

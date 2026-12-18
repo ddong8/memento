@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { workbuddyBundledNode } from "./workbuddy.js";
 
 export {
@@ -351,8 +352,8 @@ export async function executionEnvironment(options?: { refresh?: boolean }): Pro
         for (const [k, v] of Object.entries(parseShellExports(await readFile(posix.join(home, rc), "utf8")))) {
           if (env[k] === undefined) env[k] = v;
         }
-      } catch {
-        // no such rc file
+      } catch (err) {
+        logDaemonDiagIfUnexpected("exec-env.readShellRc", err, { rc });
       }
     }
     Object.assign(env, utf8Locale(env, process.platform));
@@ -384,8 +385,8 @@ export async function executionEnvironment(options?: { refresh?: boolean }): Pro
     for (const base of [`${home}/.nvm/versions/node`, `${home}/.asdf/installs/nodejs`]) {
       try {
         for (const d of readdirSync(base)) extra.push(`${base}/${d}/bin`);
-      } catch {
-        // not installed
+      } catch (err) {
+        logDaemonDiagIfUnexpected("exec-env.scanVersionMgrBin", err, { base });
       }
     }
     // Preserve priority order: login shell PATH first, then standard tool dirs (e.g. /opt/homebrew/bin), then inherited PATH.
@@ -458,8 +459,8 @@ export async function findExecutable(
             }
             return file;
           }
-        } catch {
-          // not here
+        } catch (err) {
+          logDaemonDiagIfUnexpected("exec-env.probeExecutable", err, { file });
         }
       }
     }
@@ -481,8 +482,8 @@ export async function findPython(env?: NodeJS.ProcessEnv): Promise<string | unde
   if (!alias) return undefined;
   try {
     if (readdirSync(win32.dirname(alias)).some((n) => n.startsWith("PythonSoftwareFoundation.Python."))) return alias;
-  } catch {
-    // no Store Python
+  } catch (err) {
+    logDaemonDiagIfUnexpected("exec-env.probeStorePython", err);
   }
   return undefined;
 }
@@ -587,8 +588,8 @@ export async function prepareCommand(
         return { executable: "node", args: [mjs[1]!, ...args] };
       }
     }
-  } catch {
-    // fall through to cmd
+  } catch (err) {
+    logDaemonDiagIfUnexpected("exec-env.parseCmdShim", err, { exe });
   }
   const comSpec = options.comSpec ?? process.env.COMSPEC ?? "cmd.exe";
   return { executable: comSpec, args: ["/d", "/c", "call", exe, ...args] };

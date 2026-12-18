@@ -2,6 +2,7 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import {
   cleanToolOutput,
   hasBackgroundEndMarker,
@@ -345,8 +346,8 @@ export class BackgroundTaskTracker {
           this.deps.onActivity();
         }
         this.taskLogSizes.set(bg.shortId, sz);
-      } catch {
-        // log not yet created
+      } catch (err) {
+        logDaemonDiagIfUnexpected("agy-acp.bgTracker.statLog", err, { shortId: bg.shortId });
       }
     }
   }

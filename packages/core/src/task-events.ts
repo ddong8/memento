@@ -1,4 +1,5 @@
-import type { CoreLocale, TaskEvent } from "./events.js";
+import type { TaskEvent } from "./events.js";
+import { resolveCoreLocale, type CoreLocale } from "./locale.js";
 
 /**
  * A tool step arrives as "running" and again when it's done; keep one row per
@@ -17,9 +18,10 @@ export function mergeTaskEvent(events: readonly TaskEvent[], event: TaskEvent): 
   return [...events, event];
 }
 
-/** 3,640 万 / 1.2 亿 / 8,500 (or 36.4M / 1.2B / 8,500 in en-US): a token count the way the run summary shows it. */
-export function formatTokenCount(n: number, locale: CoreLocale = "zh-CN"): string {
-  if (locale === "en-US") {
+/** 3,640 万 / 1.2 亿 / 8,500 (or 36.4M / 1.2B / 8,500 in English): a token count the way the run summary shows it. */
+export function formatTokenCount(n: number, locale?: string): string {
+  const lang: CoreLocale = resolveCoreLocale(locale);
+  if (lang === "en") {
     if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
     if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
     if (n >= 1e4) return `${Math.round(n / 1e3).toLocaleString("en-US")}K`;
@@ -37,8 +39,9 @@ export function formatTokenCount(n: number, locale: CoreLocale = "zh-CN"): strin
  * read, so the hit share says how much of that is cheap (VS Code shows neither, which made a memento run
  * look many times dearer than the same work there).
  */
-export function taskRunSummary(events: readonly TaskEvent[], locale: CoreLocale = "zh-CN"): string {
-  const isEn = locale === "en-US";
+export function taskRunSummary(events: readonly TaskEvent[], locale?: string): string {
+  const lang: CoreLocale = resolveCoreLocale(locale);
+  const isEn = lang === "en";
   const steps = events.filter((e) => e.kind === "tool").length;
   const subagents = events.filter((e) => e.kind === "subagent").length;
   const usage = [...events].reverse().find((e) => e.kind === "usage");
@@ -55,11 +58,11 @@ export function taskRunSummary(events: readonly TaskEvent[], locale: CoreLocale 
       if (isEn) {
         parts.push(
           hit > 0
-            ? `${formatTokenCount(read, locale)} tokens read (${hit}% cached)`
-            : `${formatTokenCount(read, locale)} tokens read`,
+            ? `${formatTokenCount(read, lang)} tokens read (${hit}% cached)`
+            : `${formatTokenCount(read, lang)} tokens read`,
         );
       } else {
-        parts.push(hit > 0 ? `读取 ${formatTokenCount(read, locale)} token（缓存命中 ${hit}%）` : `读取 ${formatTokenCount(read, locale)} token`);
+        parts.push(hit > 0 ? `读取 ${formatTokenCount(read, lang)} token（缓存命中 ${hit}%）` : `读取 ${formatTokenCount(read, lang)} token`);
       }
     }
     const cost = usage.cost_usd;
@@ -143,8 +146,8 @@ const TOOL_LABELS_EN: Record<string, string> = {
 };
 
 /** What a tool call does, in the user's words; "memento-memory · memory_search" for an MCP tool. */
-export function taskToolLabel(name: string | undefined, locale: CoreLocale = "zh-CN"): string {
-  const isEn = locale === "en-US";
+export function taskToolLabel(name: string | undefined, locale?: string): string {
+  const isEn = resolveCoreLocale(locale) === "en";
   if (!name) return isEn ? "Tool" : "工具";
   const clean = toolKey(name);
   const label = own(isEn ? TOOL_LABELS_EN : TOOL_LABELS, clean);
@@ -154,8 +157,8 @@ export function taskToolLabel(name: string | undefined, locale: CoreLocale = "zh
 }
 
 /** What happened to a follow-up the user sent to a running task. */
-export function steerNote(status: string | undefined, locale: CoreLocale = "zh-CN"): string {
-  if (locale === "en-US") {
+export function steerNote(status: string | undefined, locale?: string): string {
+  if (resolveCoreLocale(locale) === "en") {
     switch (status) {
       case "late":
         return "Missed this turn; will send automatically when it finishes";

@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as nodePath from "node:path";
 
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { cmpStr, endsWithAny, pyStrip, reEscape, reMatch, sortedStr } from "./py.js";
 
 export const IS_WIN = process.platform === "win32";
@@ -247,8 +248,8 @@ const FATAL = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function decodeIgnore(buf: Uint8Array): string {
   try {
     return FATAL.decode(buf);
-  } catch {
-    // fall through to the byte-level decoder
+  } catch (err) {
+    if (!(err instanceof TypeError)) logDaemonDiagIfUnexpected("blueprint.files.decodeUtf8", err);
   }
   const parts: string[] = [];
   let runStart = 0;
@@ -374,8 +375,8 @@ export function readCode(p: string, maxChars = 200_000): string {
     if (fd !== undefined) {
       try {
         fs.closeSync(fd);
-      } catch {
-        // ignore
+      } catch (closeErr) {
+        logDaemonDiagIfUnexpected("blueprint.files.closeFd", closeErr);
       }
     }
   }
@@ -385,8 +386,8 @@ export function readCode(p: string, maxChars = 200_000): string {
 export function atomicWrite(p: string, content: string): boolean {
   try {
     if (readTextStrict(p) === content) return false;
-  } catch {
-    // missing or unreadable: write it
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.files.atomicWrite.readExisting", err, { path: p });
   }
   const tmp = pjoin(pparent(p), `.${pname(p)}.${process.pid}.tmp`);
   try {
@@ -396,8 +397,8 @@ export function atomicWrite(p: string, content: string): boolean {
     if (exists(tmp)) {
       try {
         fs.unlinkSync(toNative(tmp));
-      } catch {
-        // ignore
+      } catch (unlinkErr) {
+        logDaemonDiagIfUnexpected("blueprint.files.atomicWrite.cleanupTmp", unlinkErr, { tmp });
       }
     }
   }

@@ -1028,6 +1028,28 @@ export const systemSettings = pgTable("system_settings", {
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 });
 
+export const metricsSnapshots = pgTable("metrics_snapshots", {
+	id: bigserial({ mode: "bigint" }).primaryKey().notNull(),
+	capturedAt: timestamp("captured_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	podId: varchar("pod_id", { length: 128 }).notNull(),
+	buildSha: varchar("build_sha", { length: 64 }).default('').notNull(),
+	httpRequests: integer("http_requests").default(0).notNull(),
+	http5xx: integer("http_5xx").default(0).notNull(),
+	httpP50Ms: doublePrecision("http_p50_ms").default(0).notNull(),
+	httpP95Ms: doublePrecision("http_p95_ms").default(0).notNull(),
+	httpP99Ms: doublePrecision("http_p99_ms").default(0).notNull(),
+	sseFirstChunkP95Ms: doublePrecision("sse_first_chunk_p95_ms").default(0).notNull(),
+	aiCalls: integer("ai_calls").default(0).notNull(),
+	aiErrors: integer("ai_errors").default(0).notNull(),
+	aiP95Ms: doublePrecision("ai_p95_ms").default(0).notNull(),
+	deviceWsConnected: integer("device_ws_connected").default(0).notNull(),
+	anomaliesCount: integer("anomalies_count").default(0).notNull(),
+	payload: jsonb().default({}).notNull(),
+}, (table) => [
+	index("idx_metrics_snapshots_captured_at").using("btree", table.capturedAt.desc().nullsFirst().op("timestamptz_ops")),
+	index("idx_metrics_snapshots_build_sha").using("btree", table.buildSha.asc().nullsLast().op("text_ops"), table.capturedAt.desc().nullsFirst().op("timestamptz_ops")),
+]);
+
 export const schemaMigrations = pgTable("schema_migrations", {
 	version: varchar({ length: 64 }).primaryKey().notNull(),
 	appliedAt: timestamp("applied_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`).notNull(),

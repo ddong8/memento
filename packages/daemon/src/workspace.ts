@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
 /**
  * Code on one device, agent on another. The device holding the code (the source) packs its
@@ -142,7 +143,9 @@ async function untrackedToLeave(root: string, env?: NodeJS.ProcessEnv): Promise<
     try {
       const st = await lstat(join(root, rel));
       if (st.isFile()) files.push({ path: rel, size: st.size });
-    } catch {}
+    } catch (err) {
+      logDaemonDiagIfUnexpected("workspace.lstatUntracked", err, { rel });
+    }
   }
   files.sort((a, b) => b.size - a.size);
   let total = files.reduce((n, f) => n + f.size, 0);
@@ -205,7 +208,9 @@ async function sweepOutbox(home?: string): Promise<void> {
       const st = await stat(p).catch(() => null);
       if (st && now - st.mtimeMs > 3_600_000) await rm(p, { force: true }).catch(() => {});
     }
-  } catch {}
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workspace.sweepTempBundles", err);
+  }
 }
 
 export async function exportWorkspace(
@@ -643,7 +648,9 @@ async function findMirror(base: string): Promise<string | undefined> {
     for (const entry of await readdir(base, { withFileTypes: true })) {
       if (entry.isDirectory() && existsSync(join(base, entry.name, ".git"))) return join(base, entry.name);
     }
-  } catch {}
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workspace.findNestedGitRepo", err, { base });
+  }
   return undefined;
 }
 
@@ -928,9 +935,13 @@ export async function listPending(home?: string): Promise<PendingPatch[]> {
       try {
         const p = JSON.parse(await readFile(join(dir, name), "utf8")) as PendingPatch;
         if (p.taskId && existsSync(p.patchFile)) out.push(p);
-      } catch {}
+      } catch (err) {
+        logDaemonDiagIfUnexpected("workspace.readPendingPatch", err, { file: name });
+      }
     }
-  } catch {}
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workspace.listPendingPatches", err, { dir });
+  }
   return out;
 }
 

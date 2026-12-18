@@ -31,7 +31,7 @@ import {
   userProfiles,
   users,
 } from "../db/pulled/schema";
-import { replaceConversationTurnsTx, TURNS_STORAGE_TABLE } from "./ask-store";
+import { replaceConversationTurnsTx, resetAskTurnsBackfillCache, TURNS_STORAGE_TABLE } from "./ask-store";
 import { tokenizeForIndex } from "./tokenize";
 
 const _importLimits = loadSettings();
@@ -750,6 +750,7 @@ export async function runImport(db: Db, user: UserRow, zipBytes: Uint8Array): Pr
         n++;
       }
       counts.ask_conversations = n;
+      resetAskTurnsBackfillCache();
     }
 
     if (entries["correction_topics.jsonl"]) {

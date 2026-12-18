@@ -6,6 +6,158 @@
 import { join as join3 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 
+// packages/daemon/src/diag-log.ts
+var DEFAULT_DIAG_WINDOW_MS = 5 * 60 * 1e3;
+var MAX_THROTTLE_KEYS = 512;
+var EXPECTED_FS_ERROR_CODES = /* @__PURE__ */ new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ESRCH",
+  "EPIPE",
+  "ERR_STREAM_DESTROYED",
+  "ERR_USE_AFTER_CLOSE",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ECANCELED"
+]);
+var throttleMap = /* @__PURE__ */ new Map();
+var customSink = null;
+var diagForwarder = null;
+var SENSITIVE_KEY_RE = /(?:token|secret|password|passwd|pwd|authorization|cookie|csrf|api[_-]?key|credential|bearer|private[_-]?key|session[_-]?key|access[_-]?key|(?:^|[_-])auth(?:$|[_-]))/i;
+var SENSITIVE_CAMEL_AUTH_RE = /(?:^|[_-])auth[A-Z]/;
+function isSensitiveKey(key) {
+  return SENSITIVE_KEY_RE.test(key) || SENSITIVE_CAMEL_AUTH_RE.test(key);
+}
+var SECRET_PATTERNS = [
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [REDACTED]"],
+  [/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, "Basic [REDACTED]"],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_JWT]"],
+  [/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|glpat|xoxb|xoxp|AIza)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]"],
+  [/([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|password|csrf|auth)=)[^&\s]+/gi, "$1[REDACTED]"],
+  [/((?:authorization|cookie|x-api-key|x-csrf-token)\s*[:=]\s*)[^\s,;]+/gi, "$1[REDACTED]"]
+];
+function extractErrorCode(err2) {
+  let cur = err2;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth++) {
+    const rec = cur;
+    if (typeof rec.code === "string" && rec.code.trim()) {
+      return rec.code.trim();
+    }
+    cur = rec.cause;
+  }
+  return void 0;
+}
+function isExpectedFsError(err2, extraCodes) {
+  const code = extractErrorCode(err2);
+  if (!code) return false;
+  if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
+  if (extraCodes && extraCodes.includes(code)) return true;
+  return false;
+}
+function sanitizeDiagValue(value, maxLen = 160) {
+  let raw;
+  if (value === null) raw = "null";
+  else if (value === void 0) raw = "";
+  else if (typeof value === "string") raw = value;
+  else if (typeof value === "number" || typeof value === "boolean") raw = String(value);
+  else if (value instanceof Error) raw = value.message || value.name;
+  else {
+    try {
+      raw = JSON.stringify(value);
+    } catch {
+      raw = Object.prototype.toString.call(value);
+    }
+  }
+  let clean = raw.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  for (const [pattern, replacement] of SECRET_PATTERNS) {
+    clean = clean.replace(pattern, replacement);
+  }
+  if (clean.length > maxLen) {
+    return `${clean.slice(0, Math.max(0, maxLen - 3))}...`;
+  }
+  return clean;
+}
+function formatDiagContext(context) {
+  if (!context) return "";
+  const parts = [];
+  for (const [rawKey, rawVal] of Object.entries(context)) {
+    if (rawVal === void 0) continue;
+    const key = rawKey.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 48);
+    if (!key) continue;
+    const val = isSensitiveKey(rawKey) ? "[REDACTED]" : sanitizeDiagValue(rawVal, 160);
+    parts.push(/\s/.test(val) || !val ? `${key}=${JSON.stringify(val)}` : `${key}=${val}`);
+  }
+  return parts.join(" ");
+}
+function extractErrorMessage(err2) {
+  if (err2 instanceof Error) {
+    const base = err2.message ? `${err2.name}: ${err2.message}` : err2.name;
+    return sanitizeDiagValue(base, 240);
+  }
+  return sanitizeDiagValue(err2, 240);
+}
+function emitDiagLine(line) {
+  if (customSink) {
+    try {
+      customSink(line);
+    } catch (_sinkErr) {
+      void _sinkErr;
+    }
+    return;
+  }
+  try {
+    process.stderr.write(`${line}
+`);
+  } catch (_stderrErr) {
+    void _stderrErr;
+  }
+  if (diagForwarder) {
+    try {
+      diagForwarder(line);
+    } catch (_forwardErr) {
+      void _forwardErr;
+    }
+  }
+}
+function logDaemonDiag(key, err2, context, opts) {
+  if (process.env.MEMENTO_DIAG_LOG === "0") return false;
+  const now = opts?.now ?? Date.now();
+  const windowMs = opts?.windowMs ?? DEFAULT_DIAG_WINDOW_MS;
+  const existing = throttleMap.get(key);
+  let suppressed = 0;
+  if (existing) {
+    if (windowMs > 0 && now - existing.lastLoggedAt < windowMs) {
+      existing.suppressed += 1;
+      return false;
+    }
+    suppressed = existing.suppressed;
+    existing.lastLoggedAt = now;
+    existing.suppressed = 0;
+  } else {
+    if (throttleMap.size >= MAX_THROTTLE_KEYS) {
+      const oldestKey = throttleMap.keys().next().value;
+      if (oldestKey !== void 0) throttleMap.delete(oldestKey);
+    }
+    throttleMap.set(key, { lastLoggedAt: now, suppressed: 0 });
+  }
+  const safeKey = sanitizeDiagValue(key, 80) || "unknown";
+  const code = extractErrorCode(err2);
+  const msg = extractErrorMessage(err2);
+  const ctx = formatDiagContext(context);
+  const segments = [`[daemon:diag]`, `key=${safeKey}`];
+  if (code) segments.push(`code=${sanitizeDiagValue(code, 48)}`);
+  segments.push(`msg=${JSON.stringify(msg)}`);
+  if (ctx) segments.push(ctx);
+  if (suppressed > 0) segments.push(`suppressed=${suppressed}`);
+  emitDiagLine(segments.join(" "));
+  return true;
+}
+function logDaemonDiagIfUnexpected(key, err2, context, opts) {
+  if (isExpectedFsError(err2, opts?.extraExpectedCodes)) return false;
+  if (opts?.ignoreSyntaxError && err2 instanceof SyntaxError) return false;
+  return logDaemonDiag(key, err2, context, opts);
+}
+
 // packages/daemon/src/agy-acp-runner/helpers.ts
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -348,7 +500,8 @@ function unwrapTranscriptArgs(raw) {
       try {
         const inner = JSON.parse(v);
         if (typeof inner === "string") obj[k] = inner;
-      } catch {
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("agy-acp.helpers.unwrapJsonString", err2, void 0, { ignoreSyntaxError: true });
       }
     }
   }
@@ -628,7 +781,8 @@ var JsonlTailer = class {
       try {
         this.offset = this.startAtEnd ? statSync(this.path).size : 0;
         this.initialized = true;
-      } catch {
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("agy-acp.tailer.initStat", err2, { path: this.path });
       }
     } else if (!this.startAtEnd) {
       this.offset = 0;
@@ -670,7 +824,8 @@ var JsonlTailer = class {
       if (fd !== void 0) {
         try {
           closeSync(fd);
-        } catch {
+        } catch (closeErr) {
+          logDaemonDiagIfUnexpected("agy-acp.tailer.closeFd", closeErr);
         }
       }
     }
@@ -683,7 +838,8 @@ var JsonlTailer = class {
       try {
         const parsed = JSON.parse(t);
         if (isObj(parsed)) rows.push(parsed);
-      } catch {
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("agy-acp.tailer.parseLine", err2, void 0, { ignoreSyntaxError: true });
       }
     }
     return rows;
@@ -1045,7 +1201,8 @@ ${cleanToolOutput(content)}`
           this.deps.onActivity();
         }
         this.taskLogSizes.set(bg2.shortId, sz);
-      } catch {
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("agy-acp.bgTracker.statLog", err2, { shortId: bg2.shortId });
       }
     }
   }
@@ -1238,7 +1395,8 @@ var AcpStdioClient = class {
     proc.once("exit", done);
     try {
       proc.stdin.end();
-    } catch {
+    } catch (err2) {
+      logDaemonDiagIfUnexpected("agy-acp.rpc.endStdin", err2);
     }
     if (process.platform === "win32") {
       const pid = proc.pid;
@@ -1250,14 +1408,16 @@ var AcpStdioClient = class {
             if (hardFallback) clearTimeout(hardFallback);
             try {
               proc.kill("SIGKILL");
-            } catch {
+            } catch (err2) {
+              logDaemonDiagIfUnexpected("agy-acp.rpc.winSigkill", err2);
             }
             done();
           });
         } else {
           try {
             proc.kill("SIGKILL");
-          } catch {
+          } catch (err2) {
+            logDaemonDiagIfUnexpected("agy-acp.rpc.winSigkillNoPid", err2);
           }
           done();
         }
@@ -1267,12 +1427,14 @@ var AcpStdioClient = class {
     }
     try {
       proc.kill("SIGTERM");
-    } catch {
+    } catch (err2) {
+      logDaemonDiagIfUnexpected("agy-acp.rpc.sigterm", err2);
     }
     killTimer = setTimeout(() => {
       try {
         proc.kill("SIGKILL");
-      } catch {
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("agy-acp.rpc.sigkill", err2);
       }
       done();
     }, 150);
@@ -2237,7 +2399,8 @@ createInterface2({ input: process.stdin, crlfDelay: Infinity }).on("line", (line
         qid = str(m.question_id) || void 0;
         text = str(m.answer);
       }
-    } catch {
+    } catch (diagErr) {
+      logDaemonDiagIfUnexpected("agy-acp.main.parseStdin", diagErr, void 0, { ignoreSyntaxError: true });
     }
   }
   handleUserInput(qid, text);
@@ -2247,7 +2410,8 @@ async function cancelAndExit(code, note) {
   if (sessionId && !finished) {
     try {
       rpc.notify("session/cancel", { sessionId });
-    } catch {
+    } catch (diagErr) {
+      logDaemonDiagIfUnexpected("agy-acp.main.sessionCancel", diagErr, { sessionId });
     }
     await new Promise((r) => setTimeout(r, 350));
   }

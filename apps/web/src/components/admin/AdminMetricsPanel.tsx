@@ -11,6 +11,7 @@ import {
 import { useI18n, fmt } from "@/lib/i18n";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
+import { AdminMetricsHistorySection } from "@/components/admin/AdminMetricsHistorySection";
 
 type Flash = (tone: "ok" | "err", text: string) => void;
 
@@ -55,6 +56,7 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [copiedProm, setCopiedProm] = useState(false);
+  const [historyRefreshNonce, setHistoryRefreshNonce] = useState(0);
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -238,7 +240,10 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
               <Btn
                 size="sm"
                 icon="refresh"
-                onClick={() => void loadMetrics({ silent: Boolean(snapshot) })}
+                onClick={() => {
+                  void loadMetrics({ silent: Boolean(snapshot) });
+                  setHistoryRefreshNonce((n) => n + 1);
+                }}
                 disabled={loading || refreshing}
               >
                 {loading || refreshing ? t.admin.metricsRefreshing : t.admin.metricsRefresh}
@@ -683,6 +688,14 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
             )}
           </MetricCard>
         </div>
+      )}
+
+      {/* Cross-version performance trends (degrades gracefully if history API is unavailable) */}
+      {!unsupported && (
+        <AdminMetricsHistorySection
+          currentBuildSha={snapshot?.build_sha}
+          refreshNonce={historyRefreshNonce}
+        />
       )}
     </div>
   );

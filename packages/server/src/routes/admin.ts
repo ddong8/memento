@@ -25,11 +25,12 @@ import {
   tools,
   users,
 } from "../db/pulled/schema";
-import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
+import { HttpError, normalizeUuid, pathUuid, queryInt } from "../http";
+import { optionalNullableString, parseJsonBody, parseQueryParams, queryIntSchema, uuidStringSchema, z } from "../lib/validate";
 import { pgToIso } from "../pytime";
 import { loadAllUserConversationTurns } from "../services/ask-store";
 import { cluster } from "../services/cluster";
-import { metrics } from "../services/metrics";
+import { metrics, queryMetricsHistory } from "../services/metrics";
 import { cleanupConversationMedia } from "../services/storage";
 import { getSystemSettingsView, updateSystemSettings } from "../services/system-settings";
 import { seesAll } from "../services/visibility";
@@ -38,6 +39,34 @@ const VALID_ROLES = new Set(["pending", "viewer", "admin", "owner"]);
 const VALID_STATUSES = new Set(["pending", "active", "disabled"]);
 
 export const adminRoutes = new Hono<AppEnv>();
+
+const updateAdminUserBodySchema = z.object({
+  role: optionalNullableString,
+  status: optionalNullableString,
+});
+
+const createInviteBodySchema = z.object({
+  role_on_accept: optionalNullableString,
+  max_uses: z.union([z.number(), z.string()]).optional(),
+  expires_days: z.number().finite().nullable().optional(),
+  note: optionalNullableString,
+});
+
+const grantPermissionBodySchema = z.object({
+  user_id: uuidStringSchema,
+  permission: optionalNullableString,
+  project_id: optionalNullableString,
+  tool_id: optionalNullableString,
+});
+
+const updateSystemSettingsBodySchema = z.looseObject({
+  values: z.record(z.string(), z.unknown()).optional(),
+});
+
+const metricsHistoryQuerySchema = z.object({
+  hours: queryIntSchema(24, { ge: 1, le: 720 }),
+  group_by: z.enum(["timeline", "version"]).optional().default("timeline"),
+});
 
 // ---- Users ----
 adminRoutes.get("/users", async (c) => {
@@ -88,9 +117,9 @@ adminRoutes.put("/users/:user_id", async (c) => {
   requireRole(caller, "admin", "owner");
   const { db } = c.var.deps;
   const uid = pathUuid(c, "user_id");
-  const body = await parseJsonObject(c);
-  const role = typeof body.role === "string" && body.role ? body.role : null;
-  const status = typeof body.status === "string" && body.status ? body.status : null;
+  const body = await parseJsonBody(c, updateAdminUserBodySchema);
+  const role = body.role ? body.role : null;
+  const status = body.status ? body.status : null;
   if (role && !VALID_ROLES.has(role)) throw new HttpError(400, `role must be one of ${JSON.stringify([...VALID_ROLES].sort())}`);
   if (status && !VALID_STATUSES.has(status)) throw new HttpError(400, `status must be one of ${JSON.stringify([...VALID_STATUSES].sort())}`);
   if (role === "owner" && caller.role !== "owner") throw new HttpError(403, "only owner can promote to owner");
@@ -256,8 +285,8 @@ adminRoutes.post("/invites", async (c) => {
   const admin = await currentUser(c);
   requireRole(admin, "admin", "owner");
   const { db } = c.var.deps;
-  const body = await parseJsonObject(c);
-  const roleOnAccept = typeof body.role_on_accept === "string" ? body.role_on_accept : "viewer";
+  const body = await parseJsonBody(c, createInviteBodySchema);
+  const roleOnAccept = body.role_on_accept ?? "viewer";
   const maxUses = body.max_uses === undefined ? 1 : Number(body.max_uses);
   if (roleOnAccept !== "viewer" && roleOnAccept !== "admin") throw new HttpError(400, "role_on_accept must be viewer or admin");
   if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 1000) throw new HttpError(400, "max_uses out of range (1..1000)");
@@ -273,7 +302,7 @@ adminRoutes.post("/invites", async (c) => {
       useCount: 0,
       roleOnAccept,
       expiresAt,
-      note: typeof body.note === "string" ? body.note : null,
+      note: body.note ?? null,
       createdBy: admin.id,
     })
     .returning();
@@ -321,12 +350,11 @@ adminRoutes.post("/permissions/grant", async (c) => {
   const admin = await currentUser(c);
   requireRole(admin, "admin", "owner");
   const { db } = c.var.deps;
-  const body = await parseJsonObject(c);
-  const permLevel = typeof body.permission === "string" ? body.permission : "read";
-  const projectId = typeof body.project_id === "string" && body.project_id ? normalizeUuid(body.project_id) : null;
-  const toolId = typeof body.tool_id === "string" && body.tool_id ? body.tool_id : null;
-  const targetUid = normalizeUuid(typeof body.user_id === "string" ? body.user_id : "");
-  if (!targetUid) throw new HttpError(422, [{ type: "uuid_parsing", loc: ["body", "user_id"], msg: "invalid user_id", input: body.user_id }]);
+  const body = await parseJsonBody(c, grantPermissionBodySchema);
+  const permLevel = body.permission ?? "read";
+  const projectId = body.project_id ? normalizeUuid(body.project_id) : null;
+  const toolId = body.tool_id ? body.tool_id : null;
+  const targetUid = body.user_id;
   if (permLevel !== "read" && permLevel !== "write") throw new HttpError(400, "permission must be read or write");
   if (!projectId && !toolId) throw new HttpError(400, "project_id or tool_id required");
 
@@ -445,11 +473,8 @@ adminRoutes.put("/system-settings", async (c) => {
   const caller = await currentUser(c);
   requireRole(caller, "admin", "owner");
   const { db, settings, redis } = c.var.deps;
-  const body = await parseJsonObject(c);
-  const rawPatch =
-    "values" in body && body.values && typeof body.values === "object" && !Array.isArray(body.values)
-      ? (body.values as Record<string, unknown>)
-      : body;
+  const body = await parseJsonBody(c, updateSystemSettingsBodySchema);
+  const rawPatch = body.values !== undefined ? body.values : (body as Record<string, unknown>);
   const result = await updateSystemSettings(db, settings, redis(), rawPatch, caller.id);
   await recordAudit(db, caller, "admin.system_settings.update", auditRequest(c), {
     detail: { updated: result.updated, before: result.before, after: result.after },
@@ -473,4 +498,15 @@ adminRoutes.get("/metrics", async (c) => {
     });
   }
   return c.json(metrics.snapshot(meta));
+});
+
+adminRoutes.get("/metrics/history", async (c) => {
+  const caller = await currentUser(c);
+  requireRole(caller, "admin", "owner");
+  const query = parseQueryParams(c, metricsHistoryQuerySchema);
+  const history = await queryMetricsHistory(c.var.deps.db, {
+    hours: query.hours,
+    groupBy: query.group_by,
+  });
+  return c.json(history);
 });

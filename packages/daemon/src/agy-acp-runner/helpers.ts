@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { sqliteRows } from "../sqlite.js";
 
 export type Json = Record<string, unknown>;
@@ -301,8 +302,8 @@ export function unwrapTranscriptArgs(raw: unknown): Json {
       try {
         const inner = JSON.parse(v) as unknown;
         if (typeof inner === "string") obj[k] = inner;
-      } catch {
-        // keep as-is
+      } catch (err) {
+        logDaemonDiagIfUnexpected("agy-acp.helpers.unwrapJsonString", err, undefined, { ignoreSyntaxError: true });
       }
     }
   }
@@ -656,8 +657,8 @@ export class JsonlTailer {
       try {
         this.offset = this.startAtEnd ? statSync(this.path).size : 0;
         this.initialized = true;
-      } catch {
-        // wait until readable
+      } catch (err) {
+        logDaemonDiagIfUnexpected("agy-acp.tailer.initStat", err, { path: this.path });
       }
     } else if (!this.startAtEnd) {
       this.offset = 0;
@@ -700,8 +701,8 @@ export class JsonlTailer {
       if (fd !== undefined) {
         try {
           closeSync(fd);
-        } catch {
-          // ignore
+        } catch (closeErr) {
+          logDaemonDiagIfUnexpected("agy-acp.tailer.closeFd", closeErr);
         }
       }
     }
@@ -714,8 +715,8 @@ export class JsonlTailer {
       try {
         const parsed = JSON.parse(t) as unknown;
         if (isObj(parsed)) rows.push(parsed);
-      } catch {
-        // ignore partial/malformed
+      } catch (err) {
+        logDaemonDiagIfUnexpected("agy-acp.tailer.parseLine", err, undefined, { ignoreSyntaxError: true });
       }
     }
     return rows;

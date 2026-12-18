@@ -1,4 +1,11 @@
-// Lightweight in-memory key-path observability with bounded ring buffers (zero external dependencies).
+// Lightweight in-memory key-path observability with bounded ring buffers (zero external dependencies)
+// plus PostgreSQL snapshot persistence and cross-version trend aggregation.
+import { asc, gte } from "drizzle-orm";
+
+import type { Db } from "../db/client";
+import { metricsSnapshots } from "../db/pulled/schema";
+import { formatErr, logWarnThrottled } from "../lib/throttled-log";
+import { pgToIso } from "../pytime";
 
 const RING_CAPACITY = 512;
 const MAX_PROVIDERS = 32;
@@ -509,3 +516,318 @@ export class MetricsRegistry {
 }
 
 export const metrics = new MetricsRegistry();
+
+// ---------------------------------------------------------------------------
+// PostgreSQL persistence & cross-version trend aggregation
+// ---------------------------------------------------------------------------
+
+export type MetricsHistoryGroupBy = "timeline" | "version";
+
+export interface MetricsHistorySeriesPoint {
+  captured_at: string;
+  build_sha: string;
+  pod_id?: string;
+  http_requests: number;
+  http_5xx: number;
+  http_p50_ms: number;
+  http_p95_ms: number;
+  http_p99_ms: number;
+  sse_first_chunk_p95_ms: number;
+  ai_calls: number;
+  ai_errors: number;
+  ai_p95_ms: number;
+  device_ws_connected: number;
+  anomalies_count: number;
+}
+
+export interface MetricsHistoryVersionSummary {
+  build_sha: string;
+  samples: number;
+  first_seen: string;
+  last_seen: string;
+  http_requests: number;
+  http_5xx: number;
+  error_rate_pct: number;
+  http_p50_ms: number;
+  http_p95_ms: number;
+  http_p99_ms: number;
+  sse_first_chunk_p95_ms: number;
+  ai_calls: number;
+  ai_errors: number;
+  ai_error_rate_pct: number;
+  ai_p95_ms: number;
+}
+
+export interface MetricsHistoryResult {
+  hours: number;
+  group_by: MetricsHistoryGroupBy;
+  series: MetricsHistorySeriesPoint[];
+  by_version: MetricsHistoryVersionSummary[];
+}
+
+export interface MetricsSnapshotRow {
+  capturedAt: string;
+  podId: string;
+  buildSha: string;
+  httpRequests: number;
+  http5xx: number;
+  httpP50Ms: number;
+  httpP95Ms: number;
+  httpP99Ms: number;
+  sseFirstChunkP95Ms: number;
+  aiCalls: number;
+  aiErrors: number;
+  aiP95Ms: number;
+  deviceWsConnected: number;
+  anomaliesCount: number;
+}
+
+const MAX_SERIES_POINTS = 1500;
+const DOWNSAMPLE_BUCKETS = 720;
+
+function round2(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+function safeNonNegInt(n: unknown): number {
+  const v = Number(n ?? 0);
+  return Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0;
+}
+
+function safeNonNegFloat(n: unknown): number {
+  const v = Number(n ?? 0);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+function normalizeIso(raw: string): string {
+  return pgToIso(raw) ?? raw;
+}
+
+function avgOrZero(values: number[]): number {
+  if (!values.length) return 0;
+  let sum = 0;
+  for (const v of values) sum += v;
+  return round2(sum / values.length);
+}
+
+/**
+ * Computes restart-safe cumulative counter totals across per-pod monotonic series:
+ * within a pod, `cur >= prev` adds `(cur - prev)`, while a reset (`cur < prev`) adds `cur`.
+ */
+function sumCounterAcrossPods(entries: { podId: string; value: number }[]): number {
+  const prevByPod = new Map<string, number>();
+  let total = 0;
+  for (const e of entries) {
+    const cur = Math.max(0, e.value);
+    const prev = prevByPod.get(e.podId);
+    if (prev === undefined) {
+      total += cur;
+    } else if (cur >= prev) {
+      total += cur - prev;
+    } else {
+      total += cur;
+    }
+    prevByPod.set(e.podId, cur);
+  }
+  return total;
+}
+
+/**
+ * Best-effort inserts one point-in-time metrics snapshot into `metrics_snapshots`.
+ * Failures are throttled-logged and never throw so caller loops remain unaffected.
+ */
+export async function persistMetricsSnapshot(
+  db: Db | null | undefined,
+  snapshot: MetricsSnapshot,
+): Promise<boolean> {
+  if (!db) return false;
+  try {
+    await db.insert(metricsSnapshots).values({
+      capturedAt: snapshot.captured_at || new Date().toISOString(),
+      podId: (snapshot.pod_id || "unknown").slice(0, 128),
+      buildSha: (snapshot.build_sha || "").slice(0, 64),
+      httpRequests: safeNonNegInt(snapshot.http_api.requests),
+      http5xx: safeNonNegInt(snapshot.http_api.status_5xx),
+      httpP50Ms: safeNonNegFloat(snapshot.http_api.latency_ms.p50),
+      httpP95Ms: safeNonNegFloat(snapshot.http_api.latency_ms.p95),
+      httpP99Ms: safeNonNegFloat(snapshot.http_api.latency_ms.p99),
+      sseFirstChunkP95Ms: safeNonNegFloat(snapshot.sse.first_chunk_ms.p95),
+      aiCalls: safeNonNegInt(snapshot.ai_provider.calls),
+      aiErrors: safeNonNegInt(snapshot.ai_provider.errors),
+      aiP95Ms: safeNonNegFloat(snapshot.ai_provider.latency_ms.p95),
+      deviceWsConnected: safeNonNegInt(snapshot.device_ws.connected),
+      anomaliesCount: Array.isArray(snapshot.anomalies) ? snapshot.anomalies.length : 0,
+      payload: snapshot as unknown as Record<string, unknown>,
+    });
+    return true;
+  } catch (err) {
+    logWarnThrottled(
+      "metrics:persist-snapshot",
+      "failed to persist metrics snapshot",
+      { pod_id: snapshot.pod_id, build_sha: snapshot.build_sha, err: formatErr(err) },
+      5 * 60_000,
+    );
+    return false;
+  }
+}
+
+function downsampleSeries(points: MetricsHistorySeriesPoint[]): MetricsHistorySeriesPoint[] {
+  if (points.length <= MAX_SERIES_POINTS) return points;
+  const bucketSize = Math.ceil(points.length / DOWNSAMPLE_BUCKETS);
+  const out: MetricsHistorySeriesPoint[] = [];
+  for (let i = 0; i < points.length; i += bucketSize) {
+    const chunk = points.slice(i, i + bucketSize);
+    const last = chunk[chunk.length - 1]!;
+    const httpActive = chunk.filter((p) => p.http_requests > 0 || p.http_p95_ms > 0);
+    const sseActive = chunk.filter((p) => p.sse_first_chunk_p95_ms > 0);
+    const aiActive = chunk.filter((p) => p.ai_calls > 0 || p.ai_p95_ms > 0);
+    out.push({
+      captured_at: last.captured_at,
+      build_sha: last.build_sha,
+      http_requests: sumCounterAcrossPods(chunk.map((p) => ({ podId: p.pod_id || "pod", value: p.http_requests }))),
+      http_5xx: sumCounterAcrossPods(chunk.map((p) => ({ podId: p.pod_id || "pod", value: p.http_5xx }))),
+      http_p50_ms: avgOrZero(httpActive.map((p) => p.http_p50_ms)),
+      http_p95_ms: avgOrZero(httpActive.map((p) => p.http_p95_ms)),
+      http_p99_ms: avgOrZero(httpActive.map((p) => p.http_p99_ms)),
+      sse_first_chunk_p95_ms: avgOrZero(sseActive.map((p) => p.sse_first_chunk_p95_ms)),
+      ai_calls: sumCounterAcrossPods(chunk.map((p) => ({ podId: p.pod_id || "pod", value: p.ai_calls }))),
+      ai_errors: sumCounterAcrossPods(chunk.map((p) => ({ podId: p.pod_id || "pod", value: p.ai_errors }))),
+      ai_p95_ms: avgOrZero(aiActive.map((p) => p.ai_p95_ms)),
+      device_ws_connected: Math.max(...chunk.map((p) => p.device_ws_connected), 0),
+      anomalies_count: Math.max(...chunk.map((p) => p.anomalies_count), 0),
+    });
+  }
+  return out;
+}
+
+/** Pure aggregation helper shared by `queryMetricsHistory` and unit tests. */
+export function aggregateMetricsHistory(
+  rows: MetricsSnapshotRow[],
+  opts: { hours?: number; groupBy?: MetricsHistoryGroupBy } = {},
+): MetricsHistoryResult {
+  const hours = Math.max(1, Math.min(720, Math.trunc(opts.hours ?? 24)));
+  const groupBy: MetricsHistoryGroupBy = opts.groupBy === "version" ? "version" : "timeline";
+
+  const normalized = rows
+    .map((r) => {
+      const iso = normalizeIso(r.capturedAt);
+      const ms = Date.parse(iso);
+      return {
+        ms: Number.isFinite(ms) ? ms : 0,
+        captured_at: iso,
+        pod_id: r.podId || "unknown",
+        build_sha: (r.buildSha || "").trim() || "unknown",
+        http_requests: safeNonNegInt(r.httpRequests),
+        http_5xx: safeNonNegInt(r.http5xx),
+        http_p50_ms: round2(safeNonNegFloat(r.httpP50Ms)),
+        http_p95_ms: round2(safeNonNegFloat(r.httpP95Ms)),
+        http_p99_ms: round2(safeNonNegFloat(r.httpP99Ms)),
+        sse_first_chunk_p95_ms: round2(safeNonNegFloat(r.sseFirstChunkP95Ms)),
+        ai_calls: safeNonNegInt(r.aiCalls),
+        ai_errors: safeNonNegInt(r.aiErrors),
+        ai_p95_ms: round2(safeNonNegFloat(r.aiP95Ms)),
+        device_ws_connected: safeNonNegInt(r.deviceWsConnected),
+        anomalies_count: safeNonNegInt(r.anomaliesCount),
+      };
+    })
+    .sort((a, b) => a.ms - b.ms || a.pod_id.localeCompare(b.pod_id));
+
+  const rawSeries: MetricsHistorySeriesPoint[] = normalized.map((r) => ({
+    captured_at: r.captured_at,
+    build_sha: r.build_sha,
+    pod_id: r.pod_id,
+    http_requests: r.http_requests,
+    http_5xx: r.http_5xx,
+    http_p50_ms: r.http_p50_ms,
+    http_p95_ms: r.http_p95_ms,
+    http_p99_ms: r.http_p99_ms,
+    sse_first_chunk_p95_ms: r.sse_first_chunk_p95_ms,
+    ai_calls: r.ai_calls,
+    ai_errors: r.ai_errors,
+    ai_p95_ms: r.ai_p95_ms,
+    device_ws_connected: r.device_ws_connected,
+    anomalies_count: r.anomalies_count,
+  }));
+
+  const grouped = new Map<string, typeof normalized>();
+  for (const row of normalized) {
+    const list = grouped.get(row.build_sha) ?? [];
+    list.push(row);
+    grouped.set(row.build_sha, list);
+  }
+
+  const byVersion: MetricsHistoryVersionSummary[] = [];
+  for (const [buildSha, list] of grouped.entries()) {
+    const httpRequests = sumCounterAcrossPods(list.map((r) => ({ podId: r.pod_id, value: r.http_requests })));
+    const http5xx = sumCounterAcrossPods(list.map((r) => ({ podId: r.pod_id, value: r.http_5xx })));
+    const aiCalls = sumCounterAcrossPods(list.map((r) => ({ podId: r.pod_id, value: r.ai_calls })));
+    const aiErrors = sumCounterAcrossPods(list.map((r) => ({ podId: r.pod_id, value: r.ai_errors })));
+
+    const httpActive = list.filter((r) => r.http_requests > 0 || r.http_p95_ms > 0);
+    const sseActive = list.filter((r) => r.sse_first_chunk_p95_ms > 0);
+    const aiActive = list.filter((r) => r.ai_calls > 0 || r.ai_p95_ms > 0);
+
+    byVersion.push({
+      build_sha: buildSha,
+      samples: list.length,
+      first_seen: list[0]!.captured_at,
+      last_seen: list[list.length - 1]!.captured_at,
+      http_requests: httpRequests,
+      http_5xx: http5xx,
+      error_rate_pct: httpRequests > 0 ? round2((http5xx / httpRequests) * 100) : 0,
+      http_p50_ms: avgOrZero(httpActive.map((r) => r.http_p50_ms)),
+      http_p95_ms: avgOrZero(httpActive.map((r) => r.http_p95_ms)),
+      http_p99_ms: avgOrZero(httpActive.map((r) => r.http_p99_ms)),
+      sse_first_chunk_p95_ms: avgOrZero(sseActive.map((r) => r.sse_first_chunk_p95_ms)),
+      ai_calls: aiCalls,
+      ai_errors: aiErrors,
+      ai_error_rate_pct: aiCalls > 0 ? round2((aiErrors / aiCalls) * 100) : 0,
+      ai_p95_ms: avgOrZero(aiActive.map((r) => r.ai_p95_ms)),
+    });
+  }
+  byVersion.sort((a, b) => Date.parse(b.last_seen) - Date.parse(a.last_seen));
+
+  return {
+    hours,
+    group_by: groupBy,
+    series: downsampleSeries(rawSeries),
+    by_version: byVersion,
+  };
+}
+
+/**
+ * Queries persisted `metrics_snapshots` over the last `hours` (1..720) and returns both timeline
+ * series and cross-version (`build_sha`) trend summaries.
+ */
+export async function queryMetricsHistory(
+  db: Db,
+  opts: { hours?: number; groupBy?: MetricsHistoryGroupBy; nowMs?: number } = {},
+): Promise<MetricsHistoryResult> {
+  const hours = Math.max(1, Math.min(720, Math.trunc(opts.hours ?? 24)));
+  const groupBy: MetricsHistoryGroupBy = opts.groupBy === "version" ? "version" : "timeline";
+  const sinceIso = new Date((opts.nowMs ?? Date.now()) - hours * 3600_000).toISOString();
+
+  const rows = await db
+    .select({
+      capturedAt: metricsSnapshots.capturedAt,
+      podId: metricsSnapshots.podId,
+      buildSha: metricsSnapshots.buildSha,
+      httpRequests: metricsSnapshots.httpRequests,
+      http5xx: metricsSnapshots.http5xx,
+      httpP50Ms: metricsSnapshots.httpP50Ms,
+      httpP95Ms: metricsSnapshots.httpP95Ms,
+      httpP99Ms: metricsSnapshots.httpP99Ms,
+      sseFirstChunkP95Ms: metricsSnapshots.sseFirstChunkP95Ms,
+      aiCalls: metricsSnapshots.aiCalls,
+      aiErrors: metricsSnapshots.aiErrors,
+      aiP95Ms: metricsSnapshots.aiP95Ms,
+      deviceWsConnected: metricsSnapshots.deviceWsConnected,
+      anomaliesCount: metricsSnapshots.anomaliesCount,
+    })
+    .from(metricsSnapshots)
+    .where(gte(metricsSnapshots.capturedAt, sinceIso))
+    .orderBy(asc(metricsSnapshots.capturedAt));
+
+  return aggregateMetricsHistory(rows, { hours, groupBy });
+}

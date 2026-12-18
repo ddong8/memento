@@ -15,6 +15,8 @@
  * Codex: `codex exec --json`, or assets/codex_app.mjs, which prints the same lines.
  * Google's Antigravity CLI: `agy -p --output-format stream-json` (AgyCliStreamParser).
  */
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
+
 export type AgentEvent = Record<string, unknown> & { kind: string };
 
 type Json = Record<string, unknown>;
@@ -1031,8 +1033,8 @@ export class UniversalStreamParser extends AgentStreamParser {
           }
           if (consumed) return null;
         }
-      } catch {
-        // Not a JSON event, proceed
+      } catch (err) {
+        logDaemonDiagIfUnexpected("agent-stream.parseEventLine", err, undefined, { ignoreSyntaxError: true });
       }
     }
 
@@ -1247,8 +1249,8 @@ function unwrapTranscriptArgs(raw: unknown): Json {
       try {
         const inner = JSON.parse(v) as unknown;
         if (typeof inner === "string") obj[k] = inner;
-      } catch {
-        // leave as-is
+      } catch (err) {
+        logDaemonDiagIfUnexpected("agent-stream.unwrapJsonArg", err, undefined, { ignoreSyntaxError: true });
       }
     }
   }

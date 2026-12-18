@@ -2,8 +2,14 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nContext, locales } from "../src/lib/i18n";
-import { api, getAdminMetrics, type AdminMetricsSnapshot } from "../src/lib/api-client";
+import { I18nContext, locales, type Locale } from "../src/lib/i18n";
+import {
+  api,
+  getAdminMetrics,
+  getAdminMetricsHistory,
+  type AdminMetricsHistoryResponse,
+  type AdminMetricsSnapshot,
+} from "../src/lib/api-client";
 
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({
@@ -101,14 +107,87 @@ const ANOMALY_SNAPSHOT: AdminMetricsSnapshot = {
   },
 };
 
-function renderAdmin(container: HTMLElement) {
+const HISTORY_FIXTURE: AdminMetricsHistoryResponse = {
+  hours: 24,
+  group_by: "timeline",
+  series: [
+    {
+      captured_at: "2026-12-17T10:00:00Z",
+      build_sha: "old9876543210aaa",
+      http_requests: 1200,
+      http_5xx: 3,
+      http_p50_ms: 18,
+      http_p95_ms: 95,
+      http_p99_ms: 240,
+      sse_first_chunk_p95_ms: 520,
+      ai_calls: 45,
+      ai_errors: 2,
+      ai_p95_ms: 2800,
+      device_ws_connected: 4,
+      anomalies_count: 1,
+    },
+    {
+      captured_at: "2026-12-18T02:00:00Z",
+      build_sha: "abc1234567890def",
+      http_requests: 2100,
+      http_5xx: 0,
+      http_p50_ms: 11,
+      http_p95_ms: 58,
+      http_p99_ms: 160,
+      sse_first_chunk_p95_ms: 390,
+      ai_calls: 72,
+      ai_errors: 0,
+      ai_p95_ms: 2100,
+      device_ws_connected: 5,
+      anomalies_count: 0,
+    },
+  ],
+  by_version: [
+    {
+      build_sha: "abc1234567890def",
+      samples: 12,
+      first_seen: "2026-12-18T00:00:00Z",
+      last_seen: "2026-12-18T03:40:00Z",
+      http_requests: 4821,
+      http_5xx: 0,
+      error_rate_pct: 0,
+      http_p50_ms: 11.2,
+      http_p95_ms: 62.5,
+      http_p99_ms: 185,
+      sse_first_chunk_p95_ms: 410,
+      ai_calls: 152,
+      ai_errors: 1,
+      ai_error_rate_pct: 0.66,
+      ai_p95_ms: 2350,
+    },
+    {
+      build_sha: "old9876543210aaa",
+      samples: 24,
+      first_seen: "2026-12-17T06:00:00Z",
+      last_seen: "2026-12-17T23:55:00Z",
+      http_requests: 6400,
+      http_5xx: 5,
+      error_rate_pct: 0.08,
+      http_p50_ms: 18.4,
+      http_p95_ms: 98.2,
+      http_p99_ms: 260,
+      sse_first_chunk_p95_ms: 540,
+      ai_calls: 190,
+      ai_errors: 4,
+      ai_error_rate_pct: 2.1,
+      ai_p95_ms: 2950,
+    },
+  ],
+};
+
+function renderAdmin(container: HTMLElement, locale: Locale = "zh-CN") {
   const root = createRoot(container);
   act(() => {
     root.render(
       <I18nContext.Provider
         value={{
-          locale: "zh-CN",
-          t: locales["zh-CN"].translations,
+          locale,
+          t: locales[locale].translations,
           setLocale: () => {},
         }}
       >
@@ -176,6 +255,12 @@ describe("admin key-path observability metrics API and panel", () => {
       const url = String(input);
       if (url.includes("/api/admin/users")) {
         return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/admin/metrics/history")) {
+        return new Response(JSON.stringify(HISTORY_FIXTURE), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -280,6 +365,12 @@ describe("admin key-path observability metrics API and panel", () => {
   it("renders anomaly alert banner with critical and warn severities", async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes("/api/admin/metrics/history")) {
+        return new Response(JSON.stringify(HISTORY_FIXTURE), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (url.includes("/api/admin/metrics")) {
         return new Response(JSON.stringify(ANOMALY_SNAPSHOT), {
           status: 200,
@@ -351,6 +442,172 @@ describe("admin key-path observability metrics API and panel", () => {
     } finally {
       act(() => root.unmount());
       container.remove();
+    }
+  });
+
+  it("fetches GET /api/admin/metrics/history with hours and group_by query params", async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return new Response(JSON.stringify(HISTORY_FIXTURE), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const res1 = await api.getAdminMetricsHistory();
+    const res2 = await getAdminMetricsHistory(168, "version");
+    expect(res1.by_version).toHaveLength(2);
+    expect(res2.series).toHaveLength(2);
+    expect(requestedUrls[0]).toContain("/api/admin/metrics/history?hours=24&group_by=timeline");
+    expect(requestedUrls[1]).toContain("/api/admin/metrics/history?hours=168&group_by=version");
+  });
+
+  it("renders cross-version performance trends, switches 24h/7d/30d ranges & metrics, and supports English i18n", async () => {
+    const historyUrls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/admin/metrics/history")) {
+        historyUrls.push(url);
+        return new Response(JSON.stringify(HISTORY_FIXTURE), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/admin/metrics")) {
+        return new Response(JSON.stringify(HEALTHY_SNAPSHOT), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = renderAdmin(container, "zh-CN");
+    try {
+      const metricsTab = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "运行观测",
+      );
+      await act(async () => {
+        metricsTab!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const section = container.querySelector('[data-testid="admin-metrics-history-section"]');
+      expect(section).toBeTruthy();
+      expect(section?.textContent).toContain("跨版本性能趋势");
+      expect(section?.querySelectorAll('[data-testid="metrics-history-bar"]').length).toBe(2);
+      const table = section?.querySelector('[data-testid="metrics-history-version-table"]');
+      expect(table?.textContent).toContain("abc1234567");
+      expect(table?.textContent).toContain("old9876543");
+      expect(table?.textContent).toContain("当前");
+
+      // Switch to 7d (168h) and 30d (720h)
+      const btn7d = section?.querySelector<HTMLButtonElement>('[data-testid="metrics-history-range-168"]');
+      const btn30d = section?.querySelector<HTMLButtonElement>('[data-testid="metrics-history-range-720"]');
+      expect(btn7d).toBeTruthy();
+      expect(btn30d).toBeTruthy();
+
+      await act(async () => {
+        btn7d!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        btn30d!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(historyUrls.some((u) => u.includes("hours=168"))).toBe(true);
+      expect(historyUrls.some((u) => u.includes("hours=720"))).toBe(true);
+
+      // Switch chart metric dimension to HTTP 5xx
+      const metric5xxBtn = section?.querySelector<HTMLButtonElement>('[data-testid="metrics-history-metric-http_5xx"]');
+      await act(async () => {
+        metric5xxBtn!.click();
+      });
+      expect(metric5xxBtn?.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+
+    // English locale check: zero Chinese characters in the history section
+    const enContainer = document.createElement("div");
+    document.body.appendChild(enContainer);
+    const enRoot = renderAdmin(enContainer, "en-US");
+    try {
+      const metricsTab = [...enContainer.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Metrics",
+      );
+      await act(async () => {
+        metricsTab!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const section = enContainer.querySelector('[data-testid="admin-metrics-history-section"]');
+      expect(section?.textContent).toContain("Cross-Version Performance Trends");
+      expect(section?.textContent).toContain("Current");
+      expect(/[\u4e00-\u9fff]/.test(section?.textContent || "")).toBe(false);
+    } finally {
+      act(() => enRoot.unmount());
+      enContainer.remove();
+    }
+  });
+
+  it("degrades gracefully when /api/admin/metrics/history returns 404 or empty data without breaking live snapshot", async () => {
+    for (const mode of ["404", "empty"] as const) {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/admin/metrics/history")) {
+          if (mode === "404") return new Response("Not Found", { status: 404 });
+          return new Response(
+            JSON.stringify({ hours: 24, group_by: "timeline", series: [], by_version: [] }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/api/admin/metrics")) {
+          return new Response(JSON.stringify(HEALTHY_SNAPSHOT), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = renderAdmin(container, "zh-CN");
+      try {
+        const metricsTab = [...container.querySelectorAll("button")].find(
+          (b) => b.textContent?.trim() === "运行观测",
+        );
+        await act(async () => {
+          metricsTab!.click();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        // Live metrics remain healthy and intact
+        expect(container.querySelector('[data-testid="metric-card-http"]')).toBeTruthy();
+        if (mode === "404") {
+          expect(container.querySelector('[data-testid="metrics-history-unavailable"]')).toBeTruthy();
+        } else {
+          expect(container.querySelector('[data-testid="metrics-history-empty"]')).toBeTruthy();
+        }
+      } finally {
+        act(() => root.unmount());
+        container.remove();
+      }
     }
   });
 });

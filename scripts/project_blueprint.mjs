@@ -2,6 +2,158 @@
 // Memento living blueprint generator: writes and maintains the code blueprint CODE_BLUEPRINT.md and checks BUSINESS_BLUEPRINT.md, for AI agents. Run with --help.
 // Generated from packages/daemon/src/blueprint by packages/daemon/scripts/build-runners.mjs: do not edit.
 
+// packages/daemon/src/diag-log.ts
+var DEFAULT_DIAG_WINDOW_MS = 5 * 60 * 1e3;
+var MAX_THROTTLE_KEYS = 512;
+var EXPECTED_FS_ERROR_CODES = /* @__PURE__ */ new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ESRCH",
+  "EPIPE",
+  "ERR_STREAM_DESTROYED",
+  "ERR_USE_AFTER_CLOSE",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ECANCELED"
+]);
+var throttleMap = /* @__PURE__ */ new Map();
+var customSink = null;
+var diagForwarder = null;
+var SENSITIVE_KEY_RE = /(?:token|secret|password|passwd|pwd|authorization|cookie|csrf|api[_-]?key|credential|bearer|private[_-]?key|session[_-]?key|access[_-]?key|(?:^|[_-])auth(?:$|[_-]))/i;
+var SENSITIVE_CAMEL_AUTH_RE = /(?:^|[_-])auth[A-Z]/;
+function isSensitiveKey(key) {
+  return SENSITIVE_KEY_RE.test(key) || SENSITIVE_CAMEL_AUTH_RE.test(key);
+}
+var SECRET_PATTERNS = [
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [REDACTED]"],
+  [/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, "Basic [REDACTED]"],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_JWT]"],
+  [/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|glpat|xoxb|xoxp|AIza)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]"],
+  [/([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|password|csrf|auth)=)[^&\s]+/gi, "$1[REDACTED]"],
+  [/((?:authorization|cookie|x-api-key|x-csrf-token)\s*[:=]\s*)[^\s,;]+/gi, "$1[REDACTED]"]
+];
+function extractErrorCode(err) {
+  let cur = err;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth++) {
+    const rec = cur;
+    if (typeof rec.code === "string" && rec.code.trim()) {
+      return rec.code.trim();
+    }
+    cur = rec.cause;
+  }
+  return void 0;
+}
+function isExpectedFsError(err, extraCodes) {
+  const code = extractErrorCode(err);
+  if (!code) return false;
+  if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
+  if (extraCodes && extraCodes.includes(code)) return true;
+  return false;
+}
+function sanitizeDiagValue(value, maxLen = 160) {
+  let raw;
+  if (value === null) raw = "null";
+  else if (value === void 0) raw = "";
+  else if (typeof value === "string") raw = value;
+  else if (typeof value === "number" || typeof value === "boolean") raw = String(value);
+  else if (value instanceof Error) raw = value.message || value.name;
+  else {
+    try {
+      raw = JSON.stringify(value);
+    } catch {
+      raw = Object.prototype.toString.call(value);
+    }
+  }
+  let clean = raw.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  for (const [pattern, replacement] of SECRET_PATTERNS) {
+    clean = clean.replace(pattern, replacement);
+  }
+  if (clean.length > maxLen) {
+    return `${clean.slice(0, Math.max(0, maxLen - 3))}...`;
+  }
+  return clean;
+}
+function formatDiagContext(context) {
+  if (!context) return "";
+  const parts = [];
+  for (const [rawKey, rawVal] of Object.entries(context)) {
+    if (rawVal === void 0) continue;
+    const key = rawKey.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 48);
+    if (!key) continue;
+    const val = isSensitiveKey(rawKey) ? "[REDACTED]" : sanitizeDiagValue(rawVal, 160);
+    parts.push(/\s/.test(val) || !val ? `${key}=${JSON.stringify(val)}` : `${key}=${val}`);
+  }
+  return parts.join(" ");
+}
+function extractErrorMessage(err) {
+  if (err instanceof Error) {
+    const base = err.message ? `${err.name}: ${err.message}` : err.name;
+    return sanitizeDiagValue(base, 240);
+  }
+  return sanitizeDiagValue(err, 240);
+}
+function emitDiagLine(line) {
+  if (customSink) {
+    try {
+      customSink(line);
+    } catch (_sinkErr) {
+      void _sinkErr;
+    }
+    return;
+  }
+  try {
+    process.stderr.write(`${line}
+`);
+  } catch (_stderrErr) {
+    void _stderrErr;
+  }
+  if (diagForwarder) {
+    try {
+      diagForwarder(line);
+    } catch (_forwardErr) {
+      void _forwardErr;
+    }
+  }
+}
+function logDaemonDiag(key, err, context, opts) {
+  if (process.env.MEMENTO_DIAG_LOG === "0") return false;
+  const now = opts?.now ?? Date.now();
+  const windowMs = opts?.windowMs ?? DEFAULT_DIAG_WINDOW_MS;
+  const existing = throttleMap.get(key);
+  let suppressed = 0;
+  if (existing) {
+    if (windowMs > 0 && now - existing.lastLoggedAt < windowMs) {
+      existing.suppressed += 1;
+      return false;
+    }
+    suppressed = existing.suppressed;
+    existing.lastLoggedAt = now;
+    existing.suppressed = 0;
+  } else {
+    if (throttleMap.size >= MAX_THROTTLE_KEYS) {
+      const oldestKey = throttleMap.keys().next().value;
+      if (oldestKey !== void 0) throttleMap.delete(oldestKey);
+    }
+    throttleMap.set(key, { lastLoggedAt: now, suppressed: 0 });
+  }
+  const safeKey = sanitizeDiagValue(key, 80) || "unknown";
+  const code = extractErrorCode(err);
+  const msg = extractErrorMessage(err);
+  const ctx = formatDiagContext(context);
+  const segments = [`[daemon:diag]`, `key=${safeKey}`];
+  if (code) segments.push(`code=${sanitizeDiagValue(code, 48)}`);
+  segments.push(`msg=${JSON.stringify(msg)}`);
+  if (ctx) segments.push(ctx);
+  if (suppressed > 0) segments.push(`suppressed=${suppressed}`);
+  emitDiagLine(segments.join(" "));
+  return true;
+}
+function logDaemonDiagIfUnexpected(key, err, context, opts) {
+  if (isExpectedFsError(err, opts?.extraExpectedCodes)) return false;
+  if (opts?.ignoreSyntaxError && err instanceof SyntaxError) return false;
+  return logDaemonDiag(key, err, context, opts);
+}
+
 // packages/daemon/src/blueprint/files.ts
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -815,7 +967,8 @@ var FATAL = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function decodeIgnore(buf) {
   try {
     return FATAL.decode(buf);
-  } catch {
+  } catch (err) {
+    if (!(err instanceof TypeError)) logDaemonDiagIfUnexpected("blueprint.files.decodeUtf8", err);
   }
   const parts = [];
   let runStart = 0;
@@ -928,7 +1081,8 @@ function readCode(p, maxChars = 2e5) {
     if (fd !== void 0) {
       try {
         fs.closeSync(fd);
-      } catch {
+      } catch (closeErr) {
+        logDaemonDiagIfUnexpected("blueprint.files.closeFd", closeErr);
       }
     }
   }
@@ -936,7 +1090,8 @@ function readCode(p, maxChars = 2e5) {
 function atomicWrite(p, content) {
   try {
     if (readTextStrict(p) === content) return false;
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.files.atomicWrite.readExisting", err, { path: p });
   }
   const tmp = pjoin(pparent(p), `.${pname(p)}.${process.pid}.tmp`);
   try {
@@ -946,7 +1101,8 @@ function atomicWrite(p, content) {
     if (exists(tmp)) {
       try {
         fs.unlinkSync(toNative(tmp));
-      } catch {
+      } catch (unlinkErr) {
+        logDaemonDiagIfUnexpected("blueprint.files.atomicWrite.cleanupTmp", unlinkErr, { tmp });
       }
     }
   }
@@ -4690,7 +4846,8 @@ function detectTechStack(root) {
       if (depKeys.has("socket.io") || depKeys.has("socket.io-client")) frameworks.push("Socket.IO");
       if (depKeys.has("@modelcontextprotocol/sdk")) frameworks.push("Model Context Protocol (MCP)");
       stack.push("TypeScript/JavaScript");
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.detectTechStack.pkg", err, void 0, { ignoreSyntaxError: true });
     }
   }
   const pyManifests = [
@@ -4855,7 +5012,8 @@ function detectProjectAbout(root) {
     try {
       const desc = pyGet(loads(readCode(pj, 5e4)), "description");
       if (typeof desc === "string" && pyStrip(desc)) return clipSentence(sanitizeBlueprintText(plainMarkdown(desc)));
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.detectAbout.pkg", err, void 0, { ignoreSyntaxError: true });
     }
   }
   for (const [manifest, section] of [
@@ -4913,7 +5071,8 @@ function inferDirRoleAndDesc(d) {
       const pdata = loads(readCode(pj, 2e4));
       const desc = pyGet(pdata, "description");
       if (typeof desc === "string" && pyStrip(desc)) return [role, pySlice(pyStrip(desc), 0, 120)];
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.subsystemDesc.pkg", err, void 0, { ignoreSyntaxError: true });
     }
   }
   const pp = pjoin(d, "pyproject.toml");
@@ -5145,7 +5304,8 @@ function scanFrontendRoutes(root) {
       try {
         const content = readTextIgnore(rf);
         for (const pm of reFinditer(R`\bpath\s*:\s*["\'](/[^"\']*)["\']`, content)) routes.push(pm.g(1));
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.frontendRoutes", err, { file: rf });
       }
     }
   }
@@ -5628,7 +5788,8 @@ function scanServicesAndSchedules(root) {
         path: rel(f, root),
         summary: doc ? sanitizeBlueprintText(pySlice(doc, 0, 110)) : "Core domain service module"
       });
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.serviceSummary", err, { file: f });
     }
   }
   for (const pyF of iterRepoFiles(root, "**/*.py", 60)) {
@@ -5657,7 +5818,8 @@ function scanServicesAndSchedules(root) {
           schedules.push({ name: nm.g(2), task: `${pstem(tsF)}.${nm.g(2)}`, schedule: `@Cron(${nm.g(1)})` });
         }
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.schedules", err, { file: tsF });
     }
   }
   return { services: services.slice(0, 100), schedules: schedules.slice(0, 25) };
@@ -5705,7 +5867,8 @@ function scanMcpAndWsProtocols(root) {
           if (!wsEvents.includes(ev)) wsEvents.push(ev);
         }
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.mcpTools", err);
     }
   }
   for (const pf of iterRepoFiles(root, "**/*.proto", 20)) {
@@ -5758,7 +5921,8 @@ function scanCicdAndDeploy(root) {
           path: rel(wf, root),
           details: jobs.length ? `Jobs: ${jobs.slice(0, 6).join(", ")}` : "CI/CD pipeline"
         });
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.cicdWorkflow", err, { file: wf });
       }
     }
   }
@@ -5783,7 +5947,8 @@ function scanCicdAndDeploy(root) {
         if (kinds.length) {
           items.push({ kind: "K8s / GitOps", name: pname(ym), path: rel(ym, root), details: `Resources: ${kinds.slice(0, 5).join(", ")}` });
         }
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.k8sYaml", err, { file: ym });
       }
     }
   }
@@ -5848,7 +6013,8 @@ function scanAstCallGraphAndDeps(root) {
       const name = pyGet(data, "name");
       const relDir = rel(pparent(pj), root);
       if (typeof name === "string" && name) workspacePkgs.set(name, relDir);
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.workspacePkgMap", err, { file: pj }, { ignoreSyntaxError: true });
     }
   }
   for (const pj of iterRepoFiles(root, "**/package.json", 40)) {
@@ -5864,7 +6030,8 @@ function scanAstCallGraphAndDeps(root) {
           if (!pkgEdges.includes(edge)) pkgEdges.push(edge);
         }
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.workspacePkgEdges", err, { file: pj }, { ignoreSyntaxError: true });
     }
   }
   const pyFiles = [
@@ -5947,7 +6114,8 @@ function scanOpenapiAndDtoSchemas(root) {
           });
         }
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.openapiSpec", err, void 0, { ignoreSyntaxError: true });
     }
   }
   for (const pyFile of uniqPaths([...iterRepoFiles(root, "**/api/*.py", 30), ...iterRepoFiles(root, "**/schemas*.py", 20)])) {
@@ -5974,7 +6142,8 @@ function scanOpenapiAndDtoSchemas(root) {
           });
         }
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.pyDtoSchema", err, void 0, { ignoreSyntaxError: true });
     }
   }
   if (schemas.length < 20) {
@@ -5997,7 +6166,8 @@ function scanOpenapiAndDtoSchemas(root) {
             });
           }
         }
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.tsDtoSchema", err);
       }
     }
   }
@@ -6016,7 +6186,8 @@ function scanCliAndEntrypoints(root) {
       } else if (typeof bins === "string" && truthy(pyGet(data, "name"))) {
         entries.push({ name: pyStr(pyGet(data, "name")), kind: "Node CLI Binary", path: rel(pjoin(pparent(pj), bins), root) });
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.cliBinManifest", err, { file: pj }, { ignoreSyntaxError: true });
     }
   }
   for (const pp of iterRepoFiles(root, "**/pyproject.toml", 15)) {
@@ -6072,14 +6243,16 @@ function scanExternalInfra(root) {
       try {
         const raw = readTextIgnore(p).toLowerCase();
         manifestTexts.push(fname.endsWith(".json") ? raw : raw.replace(/(^|[ \t])#.*$/gm, "$1"));
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.rootManifestText", err, { file: fname });
       }
     }
   }
   for (const subM of [...iterRepoFiles(root, "**/pyproject.toml", 10), ...iterRepoFiles(root, "**/package.json", 15)]) {
     try {
       manifestTexts.push(readTextIgnore(subM).toLowerCase());
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.subManifestText", err, { file: subM });
     }
   }
   const blob = manifestTexts.join("\n");
@@ -6181,7 +6354,8 @@ function detectVerificationCommands(root) {
       if (pyIn("typecheck", scripts) || exists(pjoin(root, "tsconfig.json"))) commands.push("# Typecheck", "npx tsc --noEmit");
       if (pyIn("lint", scripts)) commands.push("# Code Lint", "npm run lint");
       if (pyIn("build", scripts)) commands.push("# Build Package", "npm run build");
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.verifyCommands.rootPkg", err, void 0, { ignoreSyntaxError: true });
     }
   } else {
     for (const subNode of ["frontend", "desktop", "client", "web"]) {
@@ -6191,7 +6365,8 @@ function detectVerificationCommands(root) {
         const scripts = manifestScripts(loads(readCode(subPj, 2e4)));
         if (pyIn("test", scripts)) commands.push(`# ${pyCapitalize(subNode)} Tests`, `cd ${subNode} && npm test`);
         if (pyIn("build", scripts)) commands.push(`# ${pyCapitalize(subNode)} Build`, `cd ${subNode} && npm run build`);
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.verifyCommands.subPkg", err, { subNode }, { ignoreSyntaxError: true });
       }
     }
   }
@@ -6893,7 +7068,8 @@ function repoName(root) {
         const parts = n.split("/");
         name = parts[parts.length - 1];
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.content.readManifest", err, void 0, { ignoreSyntaxError: true });
     }
   }
   return name;
@@ -7238,7 +7414,8 @@ function recordState(root, changes) {
     const path = stateFile(root);
     fs2.mkdirSync(toNative(pparent(path)), { recursive: true });
     atomicWrite(path, dumps(state) + "\n");
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.saveState", err, { root });
   }
 }
 var GUIDANCE_FILES = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".windsurfrules", ".clinerules", ".github/copilot-instructions.md"];
@@ -7269,7 +7446,8 @@ ${ANCHOR_MARKER}
       const newText = lines.length && lines[0].startsWith("#") ? lines[0] + "\n" + anchorSnippet + lines.slice(1).join("") : anchorSnippet + text;
       atomicWrite(gf, newText);
       modified.push(rel2);
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.updateAnchor", err, { file: rel2 });
     }
   }
   if (modified.length) recordState(root, { anchors: modified });
@@ -7298,7 +7476,8 @@ function recordBlueprintHead(root) {
   try {
     const sha = runGit(["rev-parse", "--short", "HEAD"], root);
     if (sha) atomicWrite(pjoin(gitDir, HEAD_MARKER), pyStrip(sha) + "\n");
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.writeHeadMarker", err, { root });
   }
 }
 function ensureExcluded(root) {
@@ -7342,7 +7521,8 @@ function ensureExcludedLegacy(root) {
     atomicWrite(exclude, `${text}${sep}${EXCLUDE_MARK}
 /${LEGACY_BLUEPRINT_FILE}
 `);
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.writeGitExclude", err, { exclude });
   }
 }
 function removeExcluded(root) {
@@ -7376,12 +7556,14 @@ function writeBlueprint(root, outPath = null) {
     if (isFile(legacy) && isGenerated(legacy)) {
       try {
         fs2.unlinkSync(toNative(legacy));
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.repo.unlinkLegacy", err, { legacy }, { extraExpectedCodes: ["EBUSY"] });
       }
     }
     try {
       refreshBusinessBlueprint(root);
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.refreshBusinessBlueprint", err, { root });
     }
     recordBlueprintHead(root);
     const untracked = !isTracked(root);
@@ -7497,7 +7679,8 @@ function syncGlobalScript() {
     fs2.mkdirSync(toNative(pparent(globalScript)), { recursive: true });
     atomicWrite(globalScript, curContent);
     chmodExec(globalScript);
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.syncGlobalScript", err);
   }
 }
 function installGitHook(root) {
@@ -7579,7 +7762,8 @@ function hasOurTraces(root) {
   for (const hname of MANAGED_GIT_HOOKS) {
     try {
       if (readTextIgnore(pjoin(common, "hooks", hname)).includes(HOOK_MARKER_START)) return true;
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.checkManagedHook", err, { hook: hname });
     }
   }
   try {
@@ -7621,7 +7805,8 @@ function uninstallRepo(root) {
   try {
     fs2.rmSync(toNative(stateFile(root)), { force: true });
     if (!iterdir(stateDir()).length) fs2.rmdirSync(toNative(stateDir()));
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.removeStateFile", err, { root }, { extraExpectedCodes: ["ENOTEMPTY", "EEXIST", "EBUSY"] });
   }
   return ok;
 }
@@ -7646,7 +7831,8 @@ function discoverGitRoots() {
     if (depth === 2) return;
     try {
       for (const child of childDirs(d)) visit(child, depth + 1);
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.discoverWalk", err, { dir: d });
     }
   };
   for (const rel2 of DISCOVERY_BASES) {
@@ -7654,7 +7840,8 @@ function discoverGitRoots() {
     if (!isDir(base)) continue;
     try {
       for (const child of childDirs(base)) visit(child, 1);
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.discoverBase", err, { base });
     }
   }
   return roots;
@@ -7692,7 +7879,8 @@ function uninstallAll(quiet = false) {
   }
   try {
     if (isDir(dir) && !iterdir(dir).length) fs2.rmdirSync(toNative(dir));
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.rmdirEmpty", err, { dir }, { extraExpectedCodes: ["ENOTEMPTY", "EEXIST", "EBUSY"] });
   }
   return failed ? 1 : 0;
 }
@@ -7715,7 +7903,8 @@ function bootstrapDiscoveredProjects(quiet = false, anchor = false) {
         const cand = toPosix(pyStrip(m.g(1)));
         if (exists(pjoin(cand, ".git"))) add(resolvePath(cand));
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.readHistoryRepos", err);
     }
   }
   for (const r of discoverGitRoots()) add(r);

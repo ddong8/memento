@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { hostname, platform as osPlatform } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { managedPolicy } from "./managed-policy.js";
 import { normalizeCustomAcpAgents, type AcpAgent } from "./acp-runner/protocol.js";
 
@@ -114,8 +115,8 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
     try {
       await mkdir(paths.dir, { recursive: true });
       await writeFile(paths.deviceId, deviceId);
-    } catch {
-      // A read-only home still gets an id for this run.
+    } catch (err) {
+      logDaemonDiagIfUnexpected("config.writeDeviceId", err, { path: paths.deviceId });
     }
   }
 
@@ -150,8 +151,8 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
         else if (t.startsWith("token") && t.includes("=") && value()) token = value();
       }
     }
-  } catch {
-    // A broken config file falls back to environment and defaults.
+  } catch (err) {
+    logDaemonDiagIfUnexpected("config.readConfigFile", err);
   }
 
   // The company's IT fixed the server on this computer (managed-policy.ts): it wins over everything

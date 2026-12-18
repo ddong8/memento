@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
 export interface ExtractedAcpSession {
   toolId: "opencode" | "kiro";
@@ -36,7 +37,8 @@ function openReadOnlySqlite(dbPath: string): SqliteDbLike | null {
     ).getBuiltinModule?.("node:sqlite");
     if (!sqlite?.DatabaseSync) return null;
     return new sqlite.DatabaseSync(dbPath, { readOnly: true });
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.openSqlite", err, { dbPath });
     return null;
   }
 }
@@ -45,7 +47,8 @@ function tableSet(db: SqliteDbLike): Set<string> {
   try {
     const rows = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
     return new Set(rows.map((r) => String(r.name ?? "")));
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.tableSet", err);
     return new Set();
   }
 }
@@ -55,7 +58,8 @@ function columnSet(db: SqliteDbLike, table: string): Set<string> {
   try {
     const rows = db.prepare(`PRAGMA table_info(${table})`).all();
     return new Set(rows.map((r) => String(r.name ?? "")));
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.columnSet", err, { table });
     return new Set();
   }
 }
@@ -93,7 +97,8 @@ function parseJsonSafe(raw: unknown): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.parseJson", err, undefined, { ignoreSyntaxError: true });
     return null;
   }
 }
@@ -272,7 +277,8 @@ export function readOpenCodeSessions(dbPath: string): ExtractedAcpSession[] {
       });
     }
     return results;
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.readOpenCodeSessions", err, { dbPath });
     return [];
   } finally {
     db.close();
@@ -461,7 +467,8 @@ export function readKiroSessions(dbPath: string): ExtractedAcpSession[] {
       });
     }
     return results;
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.readKiroSessions", err, { dbPath });
     return [];
   } finally {
     db.close();
@@ -477,7 +484,8 @@ export function readGeminiProjectRoot(chatFileOrProjectDir: string): string | un
   try {
     const raw = readFileSync(join(dir, ".project_root"), "utf8").trim();
     return raw || undefined;
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.readGeminiProjectRoot", err, { dir });
     return undefined;
   }
 }
@@ -489,7 +497,8 @@ export function readCopilotWorkspaceCwd(sessionFileOrDir: string): string | unde
     const raw = readFileSync(join(dir, "workspace.yaml"), "utf8");
     const m = /^\s*(?:cwd|git_root)\s*:\s*["']?([^"'\r\n]+)["']?\s*$/m.exec(raw);
     return m?.[1]?.trim() || undefined;
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.readCopilotWorkspaceCwd", err, { dir });
     return undefined;
   }
 }

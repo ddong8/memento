@@ -3,6 +3,7 @@ import { mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs
 import { basename, dirname, extname, join } from "node:path";
 
 import { homeDir, type CollectorConfig } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { cleanPath, decodeClaudeDir, isInvalidProjectName, type DiscoveredTool } from "./discovery.js";
 import { getAntigravitySessionInfo, healAntigravitySession, healAllAntigravitySessions, isJunkAntigravityTitle } from "./antigravity.js";
 import { findKiroDb, findOpenCodeDb, readCopilotWorkspaceCwd, readGeminiProjectRoot, readKiroSessions, readOpenCodeSessions } from "./acp-sync.js";
@@ -432,8 +433,8 @@ export function sessionMetadata(
         if (t && !t.endsWith(".pbtxt") && !isJunkAntigravityTitle(t, sessionId)) {
           title = t;
         }
-      } catch {
-        // no annotation
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.readAntigravityAnnotation", err, { sessionId });
       }
     }
 
@@ -466,13 +467,15 @@ export function sessionMetadata(
             const buf = Buffer.alloc(CONVERSATION_DB_HEAD_BYTES);
             const n = readSync(fd, buf, 0, CONVERSATION_DB_HEAD_BYTES, 0);
             if (n > 0) haystack = buf.subarray(0, n).toString("utf8");
-          } catch {
-            // unreadable db
+          } catch (err) {
+            logDaemonDiagIfUnexpected("watcher.readConversationPbHead", err, { file: filePath });
           } finally {
             if (fd !== undefined) {
               try {
                 closeSync(fd);
-              } catch {}
+              } catch (closeErr) {
+                logDaemonDiagIfUnexpected("watcher.closeConversationPbFd", closeErr);
+              }
             }
           }
         }
@@ -507,8 +510,8 @@ export function sessionMetadata(
           setProject(cleanPath(obj.cwd));
           break;
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.parseCwdLine", err, undefined, { ignoreSyntaxError: true });
       }
     }
     if (toolId === "workbuddy" && cwd && /[/\\]WorkBuddy[/\\]\d{4}[-_]?\d{2}/i.test(cwd)) {
@@ -589,8 +592,8 @@ export function sessionMetadata(
             }
           }
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.parseGeminiHead", err, undefined, { ignoreSyntaxError: true });
       }
     }
   }
@@ -616,8 +619,8 @@ export function sessionMetadata(
           const text = String(data.content ?? data.message ?? "").trim().split("\n")[0]?.trim();
           if (text) title = text.slice(0, 60);
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.parseCopilotHead", err, undefined, { ignoreSyntaxError: true });
       }
     }
   }
@@ -668,8 +671,8 @@ export function sessionMetadata(
           if (nativeTitle) title = nativeTitle;
         }
       }
-    } catch {
-      // not JSON
+    } catch (err) {
+      logDaemonDiagIfUnexpected("watcher.parseCodexSessionMeta", err, undefined, { ignoreSyntaxError: true });
     }
     if (cwd === undefined && toolId === "antigravity") {
       const top = head.slice(0, 50).join("\n");
@@ -1069,8 +1072,8 @@ export class FileWatcher {
       try {
         const st = statSync(p);
         parts.push(`${p}:${st.mtimeMs}:${st.size}`);
-      } catch {
-        // missing
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.antigravityDbSig.stat", err, { path: p });
       }
     }
     return parts.join("|");
@@ -1100,8 +1103,8 @@ export class FileWatcher {
       try {
         const st = statSync(p);
         parts.push(`${p}:${st.mtimeMs}:${st.size}`);
-      } catch {
-        // missing
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.sqliteSig.stat", err, { path: p });
       }
     }
     return parts.join("|");
@@ -1234,8 +1237,8 @@ export class FileWatcher {
           if (typeof v === "string") this.nativeTitles.set(k, v);
         }
         loaded = true;
-      } catch {
-        // first run on this machine: seed baseline unless initialPush is explicitly requested
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.loadNativeTitles", err, { path: this.nativeTitlesPath });
       }
       if (!loaded && !opts?.initialPush) {
         for (const item of all) {
@@ -1269,8 +1272,8 @@ export class FileWatcher {
       try {
         await mkdir(dirname(this.nativeTitlesPath), { recursive: true });
         await writeWhole(this.nativeTitlesPath, JSON.stringify(Object.fromEntries(this.nativeTitles)));
-      } catch {
-        // non-fatal
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.saveNativeTitles", err, { path: this.nativeTitlesPath });
       }
     });
     this.nativeTitlesFlushing = run;
@@ -1294,8 +1297,8 @@ export class FileWatcher {
       if (watcher) {
         try {
           watcher.close();
-        } catch {
-          // ignore
+        } catch (err) {
+          logDaemonDiagIfUnexpected("watcher.closeFsWatcher", err);
         }
       }
       return;
@@ -1720,8 +1723,8 @@ export class FileWatcher {
         if (pruned > 0) this.offsetsDirty = true;
         loaded = true;
         break;
-      } catch {
-        // missing, or cut short by a crash while a collector before v1.0.95 wrote it in place
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.loadOffsets", err);
       }
     }
     try {
@@ -1729,8 +1732,8 @@ export class FileWatcher {
       this.mtimes.clear();
       // A file since deleted is dropped (with the next save)
       for (const [k, v] of Object.entries(map)) if (typeof v === "number" && existsSync(k)) this.mtimes.set(k, v);
-    } catch {
-      // first run, or a collector from before these were kept: everything goes up once more
+    } catch (err) {
+      logDaemonDiagIfUnexpected("watcher.loadMtimes", err);
     }
     await this.loadSqliteSynced();
     return loaded;
@@ -1747,8 +1750,8 @@ export class FileWatcher {
           if (typeof v === "string") this.sqliteSynced.set(k, v);
         }
         return;
-      } catch {
-        // missing or partial
+      } catch (err) {
+        logDaemonDiagIfUnexpected("watcher.loadSqliteSynced", err);
       }
     }
   }
@@ -1865,16 +1868,16 @@ export function nativeTitleStoreSignature(home = homeDir()): string {
     for (const f of stateFiles) {
       candidates.push(join(codexRoot, f));
     }
-  } catch {
-    // ~/.codex missing
+  } catch (err) {
+    logDaemonDiagIfUnexpected("watcher.nativeTitleSig.codexReaddir", err, { codexRoot });
   }
   const parts: string[] = [];
   for (const p of candidates) {
     try {
       const st = statSync(p);
       parts.push(`${p}:${st.mtimeMs}:${st.size}`);
-    } catch {
-      // missing
+    } catch (err) {
+      logDaemonDiagIfUnexpected("watcher.nativeTitleSig.stat", err, { path: p });
     }
   }
   return parts.join("|");
@@ -1894,8 +1897,8 @@ export function extractSliceTitle(lines: string[]): string | undefined {
     try {
       const parsed = JSON.parse(line) as unknown;
       if (isObj(parsed)) obj = parsed;
-    } catch {
-      // ignore non-JSON line
+    } catch (err) {
+      logDaemonDiagIfUnexpected("watcher.extractSliceTitle.parseLine", err, undefined, { ignoreSyntaxError: true });
     }
 
     if (hasCustom) {

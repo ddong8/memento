@@ -7,6 +7,7 @@ import { chmodSync, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { utf8Locale } from "./exec-env.js";
 
 /** The part of node-pty this file uses. */
@@ -39,8 +40,8 @@ export function loadPty(): PtyModule | null {
       if (name === "node-pty") ensureSpawnHelperExecutable(req);
       ptyModule = req(name) as PtyModule;
       break;
-    } catch {
-      // next
+    } catch (err) {
+      logDaemonDiagIfUnexpected("terminal.loadPtyModule", err, { module: name }, { extraExpectedCodes: ["MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"] });
     }
   }
   return ptyModule;
@@ -58,8 +59,8 @@ function ensureSpawnHelperExecutable(req: NodeJS.Require): void {
       const helper = join(dir, "spawn-helper");
       if (existsSync(helper) && (statSync(helper).mode & 0o111) === 0) chmodSync(helper, 0o755);
     }
-  } catch {
-    // read-only install: the build already set it, or spawning reports the problem
+  } catch (err) {
+    logDaemonDiagIfUnexpected("terminal.chmodSpawnHelper", err);
   }
 }
 
@@ -159,8 +160,8 @@ export class TerminalManager {
     if (!s) return;
     try {
       s.pty.resize(clampSize(cols, 80), clampSize(rows, 24));
-    } catch {
-      // the shell just exited
+    } catch (err) {
+      logDaemonDiagIfUnexpected("terminal.ptyResize", err, { id });
     }
   }
 
@@ -170,8 +171,8 @@ export class TerminalManager {
     this.drop(id);
     try {
       s.pty.kill();
-    } catch {
-      // already gone
+    } catch (err) {
+      logDaemonDiagIfUnexpected("terminal.ptyKill", err, { id });
     }
   }
 

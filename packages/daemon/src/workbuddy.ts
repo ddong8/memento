@@ -6,6 +6,7 @@ import { basename, dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { homeDir, mementoDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { executionEnvironment, findExecutable } from "./exec-env.js";
 
 /**
@@ -83,8 +84,8 @@ export async function ensureWorkbuddyCliInstalled(home = homeDir()): Promise<voi
         await chmod(wrapper, 0o755);
       }
     }
-  } catch {
-    // WorkBuddy tasks will report if the runner is missing.
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workbuddy.installCliWrapper", err);
   }
 }
 
@@ -113,8 +114,8 @@ export async function discoverWorkbuddyGateway(home = homeDir()): Promise<Workbu
             };
           }
         }
-      } catch {
-        // fallback to sessions dir
+      } catch (err) {
+        logDaemonDiagIfUnexpected("workbuddy.discoverGateway.currentJson", err);
       }
     }
 
@@ -167,8 +168,8 @@ export async function discoverWorkbuddyGateway(home = homeDir()): Promise<Workbu
     } catch {
       return null;
     }
-  } catch {
-    // no sessions directory
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workbuddy.discoverGateway.sessionsDir", err);
   }
   return null;
 }
@@ -300,8 +301,8 @@ export function expandWorkbuddyResourceDirs(installDir: string, platform: NodeJS
     try {
       activeVer = parseActivationRecordVersion(readFileSync(pointer, "utf8"));
       if (activeVer) break;
-    } catch {
-      // pointer absent
+    } catch (err) {
+      logDaemonDiagIfUnexpected("workbuddy.readActivationRecord", err, { pointer });
     }
   }
   if (activeVer) {
@@ -326,8 +327,8 @@ export function expandWorkbuddyResourceDirs(installDir: string, platform: NodeJS
     for (const ver of subdirs) {
       push(join(versionsDir, ver, "resources"));
     }
-  } catch {
-    // no versioned layout under this root
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workbuddy.expandVersionedDirs", err, { versionsDir });
   }
 
   // Flat layout (WorkBuddy 5.8–5.11) or `installDir` already pointing at `versions/<ver>`
@@ -472,8 +473,8 @@ export function workbuddyBundledNode(home = homeDir(), platform = process.platfo
   try {
     const current = readFileSync(join(versions, "current"), "utf8").trim();
     if (current) names.push(current);
-  } catch {
-    // no pointer file: fall back to whatever versions are there, newest name first
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workbuddy.readVersionsCurrent", err, { versions });
   }
   try {
     const others = readdirSync(versions).filter((n) => !n.startsWith(".") && n !== "current" && !names.includes(n));
@@ -718,8 +719,8 @@ async function readGatewayFile(file: string): Promise<MementoWorkbuddyGateway | 
         ...(typeof gw.lastUsedAt === "number" ? { lastUsedAt: gw.lastUsedAt } : {}),
       };
     }
-  } catch {
-    // none yet
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workbuddy.readManagedGateway", err);
   }
   return null;
 }
@@ -829,8 +830,8 @@ async function startGateway(
   }
   try {
     process.kill(pid);
-  } catch {
-    // already gone
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workbuddy.killPid", err, { pid });
   }
   const detail = summarizeGatewayLog(await readFile(logPath, "utf8").catch(() => ""));
   throw new Error(`WorkBuddy gateway did not come up (see ${logPath})${detail ? `: ${detail}` : ""}`);
@@ -876,8 +877,8 @@ async function killGateway(gw: MementoWorkbuddyGateway, cli: Pick<WorkbuddyLiteC
     if (!killedViaTaskkill && pidAlive(gw.pid)) {
       try {
         process.kill(gw.pid, "SIGKILL");
-      } catch {
-        // already stopped
+      } catch (err) {
+        logDaemonDiagIfUnexpected("workbuddy.stopGateway.winSigkill", err, { pid: gw.pid });
       }
     }
     for (let i = 0; i < 10 && pidAlive(gw.pid); i++) await new Promise((r) => setTimeout(r, 50));
@@ -892,8 +893,8 @@ async function killGateway(gw: MementoWorkbuddyGateway, cli: Pick<WorkbuddyLiteC
   if (pidAlive(gw.pid)) {
     try {
       process.kill(gw.pid, "SIGKILL");
-    } catch {
-      // already stopped
+    } catch (err) {
+      logDaemonDiagIfUnexpected("workbuddy.stopGateway.posixSigkill", err, { pid: gw.pid });
     }
     for (let i = 0; i < 10 && pidAlive(gw.pid); i++) await new Promise((r) => setTimeout(r, 50));
   }
@@ -1209,8 +1210,8 @@ export function hasWorkbuddyDesktopSession(sessionId: string, home = homeDir()):
         if (f.endsWith(".jsonl")) sessions.add(f.slice(0, -".jsonl".length));
       }
     }
-  } catch {
-    // no desktop projects dir
+  } catch (err) {
+    logDaemonDiagIfUnexpected("workbuddy.scanDesktopSessions", err);
   }
   if (!desktopSessionCache.has(home) && desktopSessionCache.size >= 16) {
     const oldest = desktopSessionCache.keys().next().value;
@@ -1319,8 +1320,8 @@ export async function syncWorkbuddySessionToDesktop(
       try {
         const row = ro.prepare("SELECT cwd FROM sessions WHERE id = ? LIMIT 1").get(sessionId);
         if (typeof row?.cwd === "string" && row.cwd.trim()) dbCwd = row.cwd.trim();
-      } catch {
-        // table may differ
+      } catch (err) {
+        logDaemonDiagIfUnexpected("workbuddy.readDesktopSessionCwd", err, { sessionId });
       } finally {
         ro.close();
       }
@@ -1431,8 +1432,8 @@ export async function syncWorkbuddySessionToDesktop(
             db.prepare("INSERT OR IGNORE INTO workspaces (path, last_opened_at) VALUES (?, ?)").run(desktopCwd, now);
           }
         }
-      } catch {
-        // non-fatal: desktop file sync already succeeded
+      } catch (err) {
+        logDaemonDiagIfUnexpected("workbuddy.syncDesktopDb", err, { sessionId });
       } finally {
         db.close();
       }

@@ -10,6 +10,7 @@ import {
   type PermissionMode,
   type PermissionOption,
 } from "../acp-runner/protocol.js";
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { clip, isObj, shouldSkipAgyPermissions, str, type Json } from "./helpers.js";
 
 export interface AcpStdioSpawnOptions {
@@ -196,8 +197,8 @@ export class AcpStdioClient {
     proc.once("exit", done);
     try {
       proc.stdin.end();
-    } catch {
-      // ignore
+    } catch (err) {
+      logDaemonDiagIfUnexpected("agy-acp.rpc.endStdin", err);
     }
     if (process.platform === "win32") {
       const pid = proc.pid;
@@ -209,16 +210,16 @@ export class AcpStdioClient {
             if (hardFallback) clearTimeout(hardFallback);
             try {
               proc.kill("SIGKILL");
-            } catch {
-              // ignore
+            } catch (err) {
+              logDaemonDiagIfUnexpected("agy-acp.rpc.winSigkill", err);
             }
             done();
           });
         } else {
           try {
             proc.kill("SIGKILL");
-          } catch {
-            // ignore
+          } catch (err) {
+            logDaemonDiagIfUnexpected("agy-acp.rpc.winSigkillNoPid", err);
           }
           done();
         }
@@ -228,14 +229,14 @@ export class AcpStdioClient {
     }
     try {
       proc.kill("SIGTERM");
-    } catch {
-      // ignore
+    } catch (err) {
+      logDaemonDiagIfUnexpected("agy-acp.rpc.sigterm", err);
     }
     killTimer = setTimeout(() => {
       try {
         proc.kill("SIGKILL");
-      } catch {
-        // ignore
+      } catch (err) {
+        logDaemonDiagIfUnexpected("agy-acp.rpc.sigkill", err);
       }
       done();
     }, 150);

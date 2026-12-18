@@ -179,6 +179,49 @@ CREATE TABLE public.system_settings (
 
 
 --
+-- Name: metrics_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.metrics_snapshots (
+    id bigint NOT NULL,
+    captured_at timestamp with time zone DEFAULT now() NOT NULL,
+    pod_id character varying(128) NOT NULL,
+    build_sha character varying(64) DEFAULT ''::character varying NOT NULL,
+    http_requests integer DEFAULT 0 NOT NULL,
+    http_5xx integer DEFAULT 0 NOT NULL,
+    http_p50_ms double precision DEFAULT 0 NOT NULL,
+    http_p95_ms double precision DEFAULT 0 NOT NULL,
+    http_p99_ms double precision DEFAULT 0 NOT NULL,
+    sse_first_chunk_p95_ms double precision DEFAULT 0 NOT NULL,
+    ai_calls integer DEFAULT 0 NOT NULL,
+    ai_errors integer DEFAULT 0 NOT NULL,
+    ai_p95_ms double precision DEFAULT 0 NOT NULL,
+    device_ws_connected integer DEFAULT 0 NOT NULL,
+    anomalies_count integer DEFAULT 0 NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL
+);
+
+
+--
+-- Name: metrics_snapshots_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.metrics_snapshots_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: metrics_snapshots_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.metrics_snapshots_id_seq OWNED BY public.metrics_snapshots.id;
+
+
+--
 -- Name: conversation_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1122,6 +1165,13 @@ ALTER TABLE ONLY public.sync_state ALTER COLUMN id SET DEFAULT nextval('public.s
 
 
 --
+-- Name: metrics_snapshots id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.metrics_snapshots ALTER COLUMN id SET DEFAULT nextval('public.metrics_snapshots_id_seq'::regclass);
+
+
+--
 -- Name: access_logs access_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1175,6 +1225,14 @@ ALTER TABLE ONLY public.storage_object_refs
 
 ALTER TABLE ONLY public.system_settings
     ADD CONSTRAINT system_settings_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: metrics_snapshots metrics_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.metrics_snapshots
+    ADD CONSTRAINT metrics_snapshots_pkey PRIMARY KEY (id);
 
 
 --
@@ -2003,6 +2061,20 @@ CREATE INDEX idx_storage_object_refs_owner_ref ON public.storage_object_refs USI
 --
 
 CREATE INDEX idx_storage_object_refs_ref ON public.storage_object_refs USING btree (ref_type, ref_id);
+
+
+--
+-- Name: idx_metrics_snapshots_captured_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_metrics_snapshots_captured_at ON public.metrics_snapshots USING btree (captured_at DESC);
+
+
+--
+-- Name: idx_metrics_snapshots_build_sha; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_metrics_snapshots_build_sha ON public.metrics_snapshots USING btree (build_sha, captured_at DESC);
 
 
 --

@@ -3,6 +3,8 @@ import { createWriteStream } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import http from "node:http";
 
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
+
 /** The server's LAN addresses, as the heartbeat hands them out. */
 export interface LanInfo {
   urls: string[];
@@ -170,8 +172,8 @@ export function streamHostDownload(
       settled = true;
       try {
         ws?.destroy();
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logDaemonDiagIfUnexpected("server-route.destroyWriteStream", err);
       }
       void rm(tmpPath, { force: true }).catch(() => {});
       reject(err);

@@ -1,4 +1,5 @@
-# The TypeScript server (packages/server) — sole production API, WebSocket & scheduled-jobs server.
+# The TypeScript server (packages/server) — production online HTTP & WebSocket API server.
+# Background scheduled jobs are isolated to the dedicated `api-worker` Deployment.
 # Runs an idempotent DB migration initContainer (pg_advisory_xact_lock) before rolling out replicas.
 apiVersion: apps/v1
 kind: Deployment
@@ -61,8 +62,9 @@ spec:
               value: "--max-old-space-size=1536"
             - name: MEMENTO_SKIP_DDL_MIGRATIONS
               value: "1"
+            # 后台 26 个定时任务（以及主动执事/协作任务调度）已由独立的 api-worker Deployment 承担，在线 API 副本仅处理 HTTP/WebSocket 与每副本轻量指标采集。
             - name: MEMENTO_ENABLE_SCHEDULER
-              value: "true"
+              value: "false"
             - name: MEMENTO_S3_ACCESS_KEY
               valueFrom: { secretKeyRef: { name: memento-secret, key: MINIO_ROOT_USER } }
             - name: MEMENTO_S3_SECRET_KEY

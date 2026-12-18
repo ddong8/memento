@@ -12,6 +12,7 @@
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { AskQuestionBridge } from "./ask-question-bridge.js";
 import { BackgroundTaskTracker } from "./background-tracker.js";
 import {
@@ -769,8 +770,8 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
         qid = str(m.question_id) || undefined;
         text = str(m.answer);
       }
-    } catch {
-      // plain text steering
+    } catch (diagErr) {
+      logDaemonDiagIfUnexpected("agy-acp.main.parseStdin", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   handleUserInput(qid, text);
@@ -781,8 +782,8 @@ async function cancelAndExit(code: number, note: string): Promise<void> {
   if (sessionId && !finished) {
     try {
       rpc.notify("session/cancel", { sessionId });
-    } catch {
-      // ignore
+    } catch (diagErr) {
+      logDaemonDiagIfUnexpected("agy-acp.main.sessionCancel", diagErr, { sessionId });
     }
     await new Promise((r) => setTimeout(r, 350));
   }

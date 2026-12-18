@@ -28,7 +28,8 @@ import {
   syncState,
   users,
 } from "../db/pulled/schema";
-import { HttpError, assertRemoteExec, parseJsonObject, pathUuid, queryOptionalInt, queryRequiredString, requiredHeader } from "../http";
+import { HttpError, assertRemoteExec, pathUuid, queryOptionalInt, queryRequiredString, requiredHeader } from "../http";
+import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import { pgToIso } from "../pytime";
 import { loadChatImage, storageKey as chatImageStorageKey } from "../services/chat-images";
 import { chatAttachmentRefKey, headChatAttachment } from "../services/chat-attachments";
@@ -477,6 +478,21 @@ const LOGIN_AGENTS = new Set(["", "claude", "codex", "agy"]);
 
 export const deviceRoutes = new Hono<AppEnv>();
 
+const p2pOfferBodySchema = z.object({
+  sdp: z.string(),
+});
+
+const agentLoginBodySchema = z.object({
+  action: optionalNullableString,
+  agent: optionalNullableString,
+  code: optionalNullableString,
+});
+
+const createRemoteDirBodySchema = z.object({
+  parent: optionalNullableString,
+  name: optionalNullableString,
+});
+
 // 1. Device list with L1/L2 caching and ETag 304
 deviceRoutes.get("", async (c) => {
   const user = await currentUser(c);
@@ -827,10 +843,7 @@ deviceRoutes.get("/:device_id/files/locate", async (c) => {
 deviceRoutes.post("/:device_id/p2p/offer", async (c) => {
   const user = await currentUser(c);
   const deviceId = c.req.param("device_id");
-  const body = await parseJsonObject(c);
-  if (typeof body.sdp !== "string") {
-    throw new HttpError(422, [{ type: "string_type", loc: ["body", "sdp"], msg: "Input should be a valid string", input: body.sdp }]);
-  }
+  const body = await parseJsonBody(c, p2pOfferBodySchema);
   const { targetMachine } = await authorizedMachine(c, deviceId, user);
   if (!targetMachine && !seesAll(user, c.var.deps.settings)) throw new HttpError(404, "Unknown device");
   const token = targetMachine?.collectorTokenHash || deviceId;
@@ -843,10 +856,10 @@ deviceRoutes.post("/:device_id/p2p/offer", async (c) => {
 deviceRoutes.post("/:device_db_id/agent-login", async (c) => {
   const user = await currentUser(c);
   const deviceDbId = pathUuid(c, "device_db_id");
-  const body = await parseJsonObject(c);
-  const action = typeof body.action === "string" ? body.action : "status";
-  const agent = typeof body.agent === "string" ? body.agent : "";
-  const code = typeof body.code === "string" ? body.code : "";
+  const body = await parseJsonBody(c, agentLoginBodySchema);
+  const action = body.action ?? "status";
+  const agent = body.agent ?? "";
+  const code = body.code ?? "";
   if (!LOGIN_ACTIONS.has(action) || !LOGIN_AGENTS.has(agent) || (action !== "status" && !agent)) {
     throw new HttpError(400, "Bad action or agent");
   }
@@ -1234,9 +1247,9 @@ deviceRoutes.post("/:device_id/dirs", async (c) => {
   }
   const { targetMachine } = await authorizedMachine(c, deviceId, user);
   if (!targetMachine) throw new HttpError(404, "未找到目标设备");
-  const body = await parseJsonObject(c);
-  const parent = typeof body.parent === "string" ? body.parent : "";
-  const name = typeof body.name === "string" ? body.name : "";
+  const body = await parseJsonBody(c, createRemoteDirBodySchema);
+  const parent = body.parent ?? "";
+  const name = body.name ?? "";
   const result = await createRemoteDirectory(c.var.deps, user, targetMachine, deviceCandidatesFor(targetMachine, deviceId), {
     parent,
     name,

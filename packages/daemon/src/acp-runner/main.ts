@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import {
   autoPermissionOption,
   buildAcpSpawnSpec,
@@ -84,8 +85,8 @@ let exiting = false;
 async function terminateAgentTree(force = false): Promise<void> {
   try {
     agent.stdin.end();
-  } catch {
-    // ignore
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-runner.endAgentStdin", err);
   }
   if (!agent.pid) return;
   // On Windows `.cmd` shims can exit while grandchildren stay alive; on Unix the process group
@@ -239,8 +240,8 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
         qid = str(m.question_id);
         text = str(m.answer);
       }
-    } catch {
-      // a plain follow-up
+    } catch (err) {
+      logDaemonDiagIfUnexpected("acp-runner.parseStdin", err, undefined, { ignoreSyntaxError: true });
     }
   }
   const w = qid ? waiting.get(qid) : waiting.size ? [...waiting.entries()][0]![1] : undefined;
@@ -351,8 +352,8 @@ agent.on("exit", (code) => {
       const tmp = `${cachePath}.tmp`;
       writeFileSync(tmp, JSON.stringify({ models: availableModels, defaultModel: currentModelId, updatedAt: new Date().toISOString() }, null, 2), "utf8");
       renameSync(tmp, cachePath);
-    } catch {
-      // non-fatal cache write
+    } catch (err) {
+      logDaemonDiagIfUnexpected("acp-runner.writeModelCache", err);
     }
   }
 

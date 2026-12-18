@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { formatTokenCount, mergeTaskEvent, steerNote, taskRunSummary, taskToolKind, taskToolLabel, type TaskEvent } from "../src/index.js";
+import {
+  formatTokenCount,
+  mergeTaskEvent,
+  resolveCoreLocale,
+  steerNote,
+  taskRunSummary,
+  taskToolKind,
+  taskToolLabel,
+  type TaskEvent,
+} from "../src/index.js";
 
 describe("task events", () => {
   it("updates a tool step in place and appends the rest", () => {
@@ -91,5 +100,70 @@ describe("task events", () => {
     expect(steerNote("late", "en-US")).toContain("Missed this turn");
     expect(steerNote("unsupported", "en-US")).toContain("can't read mid-run input");
     expect(steerNote("sent", "en-US")).toContain("Delivered");
+  });
+
+  it("normalizes short and regional locale codes via resolveCoreLocale and leaves zero Chinese characters in English mode", () => {
+    expect(resolveCoreLocale()).toBe("zh");
+    expect(resolveCoreLocale("")).toBe("zh");
+    expect(resolveCoreLocale("zh")).toBe("zh");
+    expect(resolveCoreLocale("zh-CN")).toBe("zh");
+    expect(resolveCoreLocale("en")).toBe("en");
+    expect(resolveCoreLocale("en-US")).toBe("en");
+    expect(resolveCoreLocale("en-GB")).toBe("en");
+    expect(resolveCoreLocale("EN_us")).toBe("en");
+
+    const hasCjk = /[\u4e00-\u9fff]/;
+    const allKnownTools = [
+      "Bash", "BashOutput", "Shell", "run_command", "command_status",
+      "Read", "read_file", "view_file", "view_file_outline", "view_code_item", "NotebookRead",
+      "Write", "write_file", "write_to_file",
+      "Edit", "MultiEdit", "NotebookEdit", "edit_file", "replace_file_content", "multi_replace_file_content",
+      "LS", "list_dir",
+      "Grep", "Glob", "grep_search", "find_by_name", "codebase_search",
+      "WebSearch", "search_web", "WebFetch", "read_url_content", "view_content_chunk",
+      "Task", "Agent", "invoke_subagent", "manage_subagents", "define_subagent", "send_message",
+      "swarm", "run_workflow",
+      "spawn_agent", "send_input", "wait_agent", "close_agent", "collab_agent_tool_call",
+      "TeamCreate", "TeamDelete", "SendMessage",
+      "TaskOutput", "TaskStop", "KillShell", "manage_task", "schedule",
+      "Monitor", "TodoWrite", "ToolSearch", "Skill",
+      "AskUserQuestion", "ask_question",
+      undefined,
+    ];
+
+    for (const loc of ["en", "en-US", "en-GB"] as const) {
+      for (const tool of allKnownTools) {
+        const label = taskToolLabel(tool, loc);
+        expect(label.length).toBeGreaterThan(0);
+        expect(hasCjk.test(label), `tool=${String(tool)} loc=${loc} label=${label}`).toBe(false);
+      }
+
+      for (const n of [0, 8500, 12_345, 342_668, 36_402_801, 1_250_000_000]) {
+        expect(hasCjk.test(formatTokenCount(n, loc))).toBe(false);
+      }
+
+      const pluralSummary = taskRunSummary(
+        [
+          { kind: "tool", id: "1" },
+          { kind: "tool", id: "2" },
+          { kind: "subagent", id: "s1" },
+          { kind: "subagent", id: "s2" },
+          { kind: "usage", input_tokens: 200_000, cache_read_tokens: 0, cost_usd: 0.004, duration_ms: 42_000 },
+        ],
+        loc,
+      );
+      expect(pluralSummary).toBe("2 steps · 2 subagents · 200K tokens read · $0.004 · 42s");
+      expect(hasCjk.test(pluralSummary)).toBe(false);
+
+      for (const status of ["sent", "late", "unsupported", undefined] as const) {
+        const note = steerNote(status, loc);
+        expect(hasCjk.test(note), `status=${String(status)} loc=${loc} note=${note}`).toBe(false);
+      }
+    }
+
+    // Explicit "zh" produces identical Chinese output to default
+    expect(taskToolLabel("Bash", "zh")).toBe("运行命令");
+    expect(formatTokenCount(342_668, "zh")).toBe("34 万");
+    expect(steerNote("late", "zh")).toBe("没赶上这一轮，这轮结束后自动接着发");
   });
 });

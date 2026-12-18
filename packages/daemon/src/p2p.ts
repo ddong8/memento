@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { deviceFilePath } from "./file-path.js";
 
 /**
@@ -154,8 +155,8 @@ export class P2PHost {
       if (closed) return;
       try {
         dc.sendMessage(JSON.stringify(obj));
-      } catch {
-        // channel closed
+      } catch (err) {
+        logDaemonDiagIfUnexpected("p2p.dcSendMessage", err);
       }
     };
 
@@ -231,8 +232,8 @@ export class P2PHost {
     this.sessions.delete(id);
     try {
       s.pc.close();
-    } catch {
-      // already closed
+    } catch (err) {
+      logDaemonDiagIfUnexpected("p2p.closeSession", err, { id });
     }
   }
 }
@@ -404,8 +405,8 @@ export async function pullDirect(o: {
     if (idleTimer) clearTimeout(idleTimer);
     try {
       pc.close();
-    } catch {
-      // already closed
+    } catch (err) {
+      logDaemonDiagIfUnexpected("p2p.closePullPc", err);
     }
   }
 }

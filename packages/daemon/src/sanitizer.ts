@@ -1,3 +1,5 @@
+import { logDaemonDiag } from "./diag-log.js";
+
 /** Strips secrets, tokens and big inline images from text before it leaves the machine. */
 
 const PATTERNS: [RegExp, string][] = [
@@ -53,8 +55,8 @@ function sanitizeChunk(chunk: string): SanitizeResult {
         count += matches.length;
         current = current.replace(pattern, replacement);
       }
-    } catch {
-      // keep going with the other patterns
+    } catch (err) {
+      logDaemonDiag("sanitizer.applyPattern", err);
     }
   }
   return { content: current, redactionCount: count };

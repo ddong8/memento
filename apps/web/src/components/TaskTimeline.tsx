@@ -355,7 +355,7 @@ export default function TaskTimeline({
       detail = rawDetail.slice(rawName.length + 1).trim();
     }
 
-    const label = taskToolLabel(toolName || undefined);
+    const label = taskToolLabel(toolName || undefined, locale);
     const showDetail = Boolean(detail && detail !== label && detail !== toolName);
     const kind = taskToolKind(toolName || rawName || undefined);
     const files = showDetail && (kind === "read" || kind === "edit" || kind === "write") ? stepFiles(detail) : [];
@@ -736,7 +736,7 @@ export default function TaskTimeline({
       case "steer":
         return (
           <div key={i}>
-            {plain("message", fmt(tl.youAdded, { text: str(ev.text) }), steerNote(str(ev.status) || undefined), ev.status === "sent" ? "var(--aurora-accent)" : "#D97706")}
+            {plain("message", fmt(tl.youAdded, { text: str(ev.text) }), steerNote(str(ev.status) || undefined, locale), ev.status === "sent" ? "var(--aurora-accent)" : "#D97706")}
           </div>
         );
       case "worktree":
@@ -896,7 +896,7 @@ export default function TaskTimeline({
         return <div key={i}>{plain("close", str(ev.message) || tl.error, null, "#DC2626")}</div>;
       case "compact": {
         const pre = Number(ev.pre_tokens);
-        const text = pre > 0 ? fmt(tl.compacted, { n: formatTokenCount(pre) }) : tl.compactedPlain;
+        const text = pre > 0 ? fmt(tl.compacted, { n: formatTokenCount(pre, locale) }) : tl.compactedPlain;
         return <div key={i}>{plain("sparkles", text, null, "#10B981")}</div>;
       }
       case "source_exec": {
@@ -952,7 +952,7 @@ export default function TaskTimeline({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, maxWidth: "100%", overflow: "hidden" }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: "var(--aurora-fg2)", flexShrink: 0 }}>{tl.title}</span>
-        <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--aurora-fg3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{taskRunSummary(events)}</span>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--aurora-fg3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{taskRunSummary(events, locale)}</span>
         {rows.length > COLLAPSED && (
           <button
             type="button"

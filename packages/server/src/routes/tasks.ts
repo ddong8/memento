@@ -16,7 +16,8 @@ import { auditRequest, type AppEnv, type Deps } from "../context";
 import { safeEqual } from "../utils/common";
 import { withoutNul, type Db } from "../db/client";
 import { deviceTasks, machines, users } from "../db/pulled/schema";
-import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
+import { HttpError, normalizeUuid, pathUuid, queryInt } from "../http";
+import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import { pgToIso } from "../pytime";
 import { cleanSessionId, reportedSessionId } from "../services/agent-ids";
 import { classifyAgentFailure, extractWorktreeFromEvents, markUsageLimit, usageLimitMessage } from "../services/agent-limits";
@@ -681,26 +682,43 @@ export function attachDeviceWebSocket(server: HttpServer, deps: Deps): WebSocket
 // ---------------------------------------------------------------------------
 export const taskRoutes = new Hono<AppEnv>();
 
+const dispatchTaskBodySchema = z.object({
+  action: z.string().min(1),
+  timeout_seconds: z.union([z.number(), z.string()]).optional().transform((val, ctx) => {
+    if (val === undefined) return 7200;
+    const n = Number(val);
+    if (!Number.isInteger(n) || n < 0 || n > 86400) {
+      ctx.addIssue({
+        code: "custom",
+        message: "timeout_seconds must be 0..86400",
+        params: { errorType: "int_parsing" },
+      });
+      return z.NEVER;
+    }
+    return n;
+  }),
+  payload: z.record(z.string(), z.unknown()).nullable().optional(),
+});
+
+const taskInputBodySchema = z.object({
+  input: z.string(),
+  question_id: optionalNullableString,
+});
+
 taskRoutes.post("/dispatch/:device_id", async (c) => {
   const user = await currentUser(c);
   const { db, settings } = c.var.deps;
   const deviceId = c.req.param("device_id");
-  const body = await parseJsonObject(c);
-  const action = typeof body.action === "string" ? body.action : "";
-  if (!action) throw new HttpError(422, [{ type: "missing", loc: ["body", "action"], msg: "Field required", input: body }]);
+  const body = await parseJsonBody(c, dispatchTaskBodySchema);
+  const action = body.action;
   if (!EXEC_ACTIONS.has(action)) throw new HttpError(400, `unknown action: ${action}`);
-
-  const timeoutRaw = body.timeout_seconds === undefined ? 7200 : Number(body.timeout_seconds);
-  if (!Number.isInteger(timeoutRaw) || timeoutRaw < 0 || timeoutRaw > 86400) {
-    throw new HttpError(422, [{ type: "int_parsing", loc: ["body", "timeout_seconds"], msg: "timeout_seconds must be 0..86400", input: body.timeout_seconds }]);
-  }
+  const timeoutRaw = body.timeout_seconds;
 
   requireExecEnabled(settings, action);
   const machine = await authorizeDevice(db, settings, deviceId, user);
   const targetDeviceId = machine ? machine.collectorTokenHash : deviceId;
 
-  const taskPayload: Record<string, unknown> =
-    body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? { ...(body.payload as Record<string, unknown>) } : {};
+  const taskPayload: Record<string, unknown> = body.payload ? { ...body.payload } : {};
 
   // Server-enforced cross-agent delegation depth & loop guard
   const delegationMeta = await resolveDelegationMeta(db, user, settings, taskPayload);
@@ -832,12 +850,9 @@ taskRoutes.post("/:task_id/cancel", async (c) => {
 taskRoutes.post("/:task_id/input", async (c) => {
   const user = await currentUser(c);
   const rawId = c.req.param("task_id");
-  const body = await parseJsonObject(c);
-  if (typeof body.input !== "string") {
-    throw new HttpError(422, [{ type: "string_type", loc: ["body", "input"], msg: "Input should be a valid string", input: body.input }]);
-  }
+  const body = await parseJsonBody(c, taskInputBodySchema);
   const inputText = body.input;
-  const questionId = typeof body.question_id === "string" && body.question_id ? body.question_id : null;
+  const questionId = body.question_id ? body.question_id : null;
 
   const tid = normalizeUuid(rawId);
   if (!tid) return c.json({ ok: false, reason: `invalid task id format: ${rawId}` });

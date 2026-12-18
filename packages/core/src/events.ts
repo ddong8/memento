@@ -1,5 +1,4 @@
-/** Supported UI locales for user-facing labels and messages produced by @memento/core. */
-export type CoreLocale = "zh-CN" | "en-US";
+export { resolveCoreLocale, type CoreLocale } from "./locale.js";
 
 /** One step of a structured agent run, as reported by the device (see the daemon's agent stream). */
 export type TaskToolStatus = "running" | "background" | "done" | "failed";

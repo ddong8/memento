@@ -647,7 +647,7 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
           signal: ctrl.signal,
           idleTimeoutMs: 16_000,
           openTimeoutMs: 15_000,
-          locale: (locale === "en-US" ? "en-US" : "zh-CN") as "zh-CN" | "en-US",
+          locale,
           onActivity: (eventId: number | null) => recordCursor(eventId),
           onReconnecting: (reconnecting: boolean) => {
             if (!ctrl.signal.aborted) setIsReconnecting(reconnecting);

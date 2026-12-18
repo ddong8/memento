@@ -246,6 +246,141 @@ describe("AskStream", () => {
     expect(authEvents).toEqual([{ type: "error", message: "Session expired, please sign in again" }]);
   });
 
+  it("produces zero Chinese characters across all AskStream errors when locale is 'en' or 'en-US'", async () => {
+    const hasCjk = /[\u4e00-\u9fff]/;
+
+    const scenarios: Array<{
+      name: string;
+      run: (locale: string) => Promise<AskStreamEvent[]>;
+    }> = [
+      {
+        name: "409 busy",
+        run: (locale) =>
+          new Promise((resolve) => {
+            const events: AskStreamEvent[] = [];
+            AskStream.ask(
+              { question: "hi" },
+              {
+                baseUrl: "https://mem.example/",
+                locale,
+                fetch: async () => new Response("", { status: 409 }),
+                sleep: async () => {},
+                onEvent: (e) => events.push(e),
+                onDone: () => resolve(events),
+              },
+            );
+          }),
+      },
+      {
+        name: "400 / 403 / 500 statuses",
+        run: async (locale) => {
+          const all: AskStreamEvent[] = [];
+          for (const status of [400, 403, 500, 418] as const) {
+            const events = await new Promise<AskStreamEvent[]>((resolve) => {
+              const collected: AskStreamEvent[] = [];
+              AskStream.ask(
+                { question: "hi" },
+                {
+                  baseUrl: "https://mem.example/",
+                  locale,
+                  maxAskAttempts: 1,
+                  fetch: async () => new Response("", { status }),
+                  sleep: async () => {},
+                  onEvent: (e) => collected.push(e),
+                  onDone: () => resolve(collected),
+                },
+              );
+            });
+            all.push(...events);
+          }
+          return all;
+        },
+      },
+      {
+        name: "empty stream body",
+        run: (locale) =>
+          new Promise((resolve) => {
+            const events: AskStreamEvent[] = [];
+            AskStream.ask(
+              { question: "hi" },
+              {
+                baseUrl: "https://mem.example/",
+                locale,
+                maxAskAttempts: 1,
+                fetch: async () => ({ ok: true, status: 200, body: null } as unknown as Response),
+                sleep: async () => {},
+                onEvent: (e) => events.push(e),
+                onDone: () => resolve(events),
+              },
+            );
+          }),
+      },
+      {
+        name: "open timeout",
+        run: (locale) =>
+          new Promise((resolve) => {
+            const events: AskStreamEvent[] = [];
+            AskStream.ask(
+              { question: "hi" },
+              {
+                baseUrl: "https://mem.example/",
+                locale,
+                maxAskAttempts: 1,
+                openTimeoutMs: 15,
+                fetch: (_u, init) =>
+                  new Promise<Response>((_res, rej) => {
+                    init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")));
+                  }),
+                sleep: async () => {},
+                onEvent: (e) => events.push(e),
+                onDone: () => resolve(events),
+              },
+            );
+          }),
+      },
+      {
+        name: "network TypeError and generic Error",
+        run: async (locale) => {
+          const all: AskStreamEvent[] = [];
+          for (const err of [new TypeError("Failed to fetch"), new Error("socket closed")]) {
+            const events = await new Promise<AskStreamEvent[]>((resolve) => {
+              const collected: AskStreamEvent[] = [];
+              AskStream.ask(
+                { question: "hi" },
+                {
+                  baseUrl: "https://mem.example/",
+                  locale,
+                  maxAskAttempts: 1,
+                  fetch: async () => {
+                    throw err;
+                  },
+                  sleep: async () => {},
+                  onEvent: (e) => collected.push(e),
+                  onDone: () => resolve(collected),
+                },
+              );
+            });
+            all.push(...events);
+          }
+          return all;
+        },
+      },
+    ];
+
+    for (const loc of ["en", "en-US"] as const) {
+      for (const scenario of scenarios) {
+        const events = await scenario.run(loc);
+        expect(events.length, `${scenario.name} (${loc})`).toBeGreaterThan(0);
+        for (const ev of events) {
+          expect(ev.type).toBe("error");
+          const message = (ev as { message: string }).message;
+          expect(message.length).toBeGreaterThan(0);
+          expect(hasCjk.test(message), `${scenario.name} (${loc}): ${message}`).toBe(false);
+        }
+      }
+    }
+  });
+
   it("forwards custom headers, credentials, event ids, keepalive activity, and reconnect transitions", async () => {
     const seenInits: Array<RequestInit | undefined> = [];
     const seenEventIds: Array<number | null> = [];

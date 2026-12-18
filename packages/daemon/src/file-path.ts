@@ -1,5 +1,7 @@
 import { homedir } from "node:os";
 
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
+
 /**
  * The file a request names, spelled the way this device's file system wants it. Agents on Windows report
  * paths the way Git Bash, Cygwin, WSL or a file:// URL writes them ("/c/Users/a/x.md", "/cygdrive/c/...",
@@ -12,8 +14,8 @@ export function deviceFilePath(raw: string, platform: NodeJS.Platform = process.
     p = p.replace(/^file:\/\/(?:localhost(?=\/))?/i, "");
     try {
       p = decodeURIComponent(p);
-    } catch {
-      // a literal "%" in the name: keep it as it is
+    } catch (err) {
+      if (!(err instanceof URIError)) logDaemonDiagIfUnexpected("file-path.decodeUri", err);
     }
   }
   if (p === "~" || p.startsWith("~/") || p.startsWith("~\\")) p = home + p.slice(1);

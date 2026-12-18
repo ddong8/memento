@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import { logDaemonDiag } from "./diag-log.js";
+
 export interface ToolUse {
   tool: string;
   input: Record<string, string>;
@@ -68,8 +70,8 @@ export class HookBridge {
             const reason = this.decide(taskId, use);
             if (reason) reply = JSON.stringify(denyReply(reason));
           }
-        } catch {
-          // Malformed hook input: still answer, so the agent carries on.
+        } catch (err) {
+          logDaemonDiag("hook-bridge.handleHookPayload", err);
         }
         res.writeHead(200, { "Content-Type": "application/json" }).end(reply);
       });

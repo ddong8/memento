@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { prepareCommand } from "./exec-env.js";
 
 /**
@@ -137,8 +138,8 @@ export async function idleCompactPolicy(env: NodeJS.ProcessEnv, home = homeDir()
   try {
     const settings = JSON.parse(await readFile(join(home, ".claude", "settings.json"), "utf8")) as Record<string, unknown>;
     if (settings.idleCompaction === false) on = false;
-  } catch {
-    // no settings: Claude Code's defaults
+  } catch (err) {
+    logDaemonDiagIfUnexpected("claude-cache.readSettings", err);
   }
   const min = Number(env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS);
   return { on, minTokens: Number.isFinite(min) && min > 0 ? min : IDLE_COMPACT_MIN_TOKENS };
@@ -241,8 +242,8 @@ export class IdleCompactor {
             result.ok = d.is_error !== true;
             proc.stdin?.end();
           }
-        } catch {
-          // not a JSON line
+        } catch (err) {
+          logDaemonDiagIfUnexpected("claude-cache.compactParseLine", err, undefined, { ignoreSyntaxError: true });
         }
       }
     });

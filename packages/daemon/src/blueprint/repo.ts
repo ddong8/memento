@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import {
   atomicWrite,
   chmodExec,
@@ -133,8 +134,8 @@ function recordState(root: string, changes: Record<string, StateChange>): void {
     const path = stateFile(root);
     fs.mkdirSync(toNative(pparent(path)), { recursive: true });
     atomicWrite(path, dumps(state) + "\n");
-  } catch {
-    // the state dir can't be written: nothing to take back later
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.saveState", err, { root });
   }
 }
 
@@ -175,8 +176,8 @@ export function ensureAgentGuidanceAnchor(root: string): string[] {
       const newText = lines.length && lines[0]!.startsWith("#") ? lines[0]! + "\n" + anchorSnippet + lines.slice(1).join("") : anchorSnippet + text;
       atomicWrite(gf, newText);
       modified.push(rel);
-    } catch {
-      // unreadable or read-only: left as it is
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.updateAnchor", err, { file: rel });
     }
   }
   if (modified.length) recordState(root, { anchors: modified });
@@ -212,8 +213,8 @@ function recordBlueprintHead(root: string): void {
   try {
     const sha = runGit(["rev-parse", "--short", "HEAD"], root);
     if (sha) atomicWrite(pjoin(gitDir, HEAD_MARKER), pyStrip(sha) + "\n");
-  } catch {
-    // a read-only git dir: the collector regenerates when it can't tell
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.writeHeadMarker", err, { root });
   }
 }
 
@@ -256,8 +257,8 @@ function ensureExcludedLegacy(root: string): void {
     fs.mkdirSync(toNative(pparent(exclude)), { recursive: true });
     const sep = !text || text.endsWith("\n") ? "" : "\n";
     atomicWrite(exclude, `${text}${sep}${EXCLUDE_MARK}\n/${LEGACY_BLUEPRINT_FILE}\n`);
-  } catch {
-    // the file shows in git status: harmless
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.writeGitExclude", err, { exclude });
   }
 }
 
@@ -302,15 +303,15 @@ export function writeBlueprint(root: string, outPath: string | null = null): [st
     if (isFile(legacy) && isGenerated(legacy)) {
       try {
         fs.unlinkSync(toNative(legacy));
-      } catch {
-        // read-only or locked: it goes on the next run
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.repo.unlinkLegacy", err, { legacy }, { extraExpectedCodes: ["EBUSY"] });
       }
     }
     // The business blueprint's generated regions (index, check results) follow the same code
     try {
       refreshBusinessBlueprint(root);
-    } catch {
-      // a business file that can't be read or written: the code blueprint still stands
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.refreshBusinessBlueprint", err, { root });
     }
     recordBlueprintHead(root);
     const untracked = !isTracked(root);
@@ -448,8 +449,8 @@ function syncGlobalScript(): void {
     fs.mkdirSync(toNative(pparent(globalScript)), { recursive: true });
     atomicWrite(globalScript, curContent);
     chmodExec(globalScript);
-  } catch {
-    // the hooks fall back to a repo's own copy, or skip
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.syncGlobalScript", err);
   }
 }
 
@@ -538,8 +539,8 @@ function hasOurTraces(root: string): boolean {
   for (const hname of MANAGED_GIT_HOOKS) {
     try {
       if (readTextIgnore(pjoin(common, "hooks", hname)).includes(HOOK_MARKER_START)) return true;
-    } catch {
-      // no such hook
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.checkManagedHook", err, { hook: hname });
     }
   }
   try {
@@ -586,8 +587,8 @@ export function uninstallRepo(root: string): boolean {
   try {
     fs.rmSync(toNative(stateFile(root)), { force: true });
     if (!iterdir(stateDir()).length) fs.rmdirSync(toNative(stateDir()));
-  } catch {
-    // shared with other repos still recorded
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.removeStateFile", err, { root }, { extraExpectedCodes: ["ENOTEMPTY", "EEXIST", "EBUSY"] });
   }
   return ok;
 }
@@ -617,8 +618,8 @@ function discoverGitRoots(): string[] {
     if (depth === 2) return;
     try {
       for (const child of childDirs(d)) visit(child, depth + 1);
-    } catch {
-      // unreadable
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.discoverWalk", err, { dir: d });
     }
   };
 
@@ -627,8 +628,8 @@ function discoverGitRoots(): string[] {
     if (!isDir(base)) continue;
     try {
       for (const child of childDirs(base)) visit(child, 1);
-    } catch {
-      // unreadable
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.discoverBase", err, { base });
     }
   }
   return roots;
@@ -669,8 +670,8 @@ export function uninstallAll(quiet = false): number {
   }
   try {
     if (isDir(dir) && !iterdir(dir).length) fs.rmdirSync(toNative(dir));
-  } catch {
-    // ignore
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint.repo.rmdirEmpty", err, { dir }, { extraExpectedCodes: ["ENOTEMPTY", "EEXIST", "EBUSY"] });
   }
   return failed ? 1 : 0;
 }
@@ -697,8 +698,8 @@ export function bootstrapDiscoveredProjects(quiet = false, anchor = false): numb
         const cand = toPosix(pyStrip(m.g(1)));
         if (exists(pjoin(cand, ".git"))) add(resolvePath(cand));
       }
-    } catch {
-      // unreadable
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.repo.readHistoryRepos", err);
     }
   }
 

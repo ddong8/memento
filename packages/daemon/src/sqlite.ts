@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import type * as NodeSqlite from "node:sqlite";
 
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
+
 /**
  * Reading and writing other apps' SQLite files (Antigravity's conversation_summaries.db)
  * without Python: node:sqlite where the runtime has it (the desktop app's Electron, Node 22.13+),
@@ -120,21 +122,23 @@ export function sqliteRunBatch(path: string, statements: readonly SqliteBatchIte
         }
         db.exec("COMMIT");
         return true;
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("sqlite.batch.exec", err, { path });
         try {
           db.exec("ROLLBACK");
-        } catch {
-          // ignore rollback error
+        } catch (rbErr) {
+          logDaemonDiagIfUnexpected("sqlite.batch.rollback", rbErr, { path });
         }
         return false;
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("sqlite.batch.open", err, { path });
       return false;
     } finally {
       try {
         db?.close();
-      } catch {
-        // ignore close error
+      } catch (closeErr) {
+        logDaemonDiagIfUnexpected("sqlite.batch.close", closeErr, { path });
       }
     }
   }

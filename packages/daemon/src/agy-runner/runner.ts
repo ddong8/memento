@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import { agyToolDetail, agyToolOutput } from "../agent-stream.js";
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 
 export { agyToolDetail, agyToolOutput };
 import { sqliteRows } from "../sqlite.js";
@@ -148,8 +149,8 @@ export async function autoDiscoverLanguageServer(): Promise<void> {
         break;
       }
     }
-  } catch {
-    // not found: the caller says Antigravity isn't running
+  } catch (diagErr) {
+    logDaemonDiagIfUnexpected("agy-runner.discoverLs", diagErr);
   }
 }
 
@@ -189,8 +190,8 @@ export function agentapiCommand(fileExists: (p: string) => boolean = isFile): st
   try {
     const m = /"([^"]+)"\s+agentapi/.exec(readFileSync(join(binDir, "agentapi.cmd"), "utf8"));
     if (m) candidates.push(m[1]!);
-  } catch {
-    // none
+  } catch (diagErr) {
+    logDaemonDiagIfUnexpected("agy-runner.readAgentapiCmd", diagErr);
   }
   for (const c of candidates) if (fileExists(c)) return [c, "agentapi"];
   const wrapper = join(binDir, "agentapi");
@@ -266,8 +267,8 @@ export function sameAgyFolder(a: string, b: string, platform: NodeJS.Platform = 
     let p = u.trim();
     try {
       p = decodeURIComponent(p);
-    } catch {
-      // keep as is
+    } catch (diagErr) {
+      if (!(diagErr instanceof URIError)) logDaemonDiagIfUnexpected("agy-runner.decodeProjectUri", diagErr);
     }
     p = p.replace(/^file:\/\//i, "").replace(/\\/g, "/").replace(/\/+$/, "");
     if (/^\/[A-Za-z]:/.test(p)) p = p.slice(1);
@@ -281,8 +282,8 @@ function realFolder(uriOrPath: string): string {
   let p = uriOrPath.trim();
   try {
     p = decodeURIComponent(p);
-  } catch {
-    // keep as is
+  } catch (diagErr) {
+    if (!(diagErr instanceof URIError)) logDaemonDiagIfUnexpected("agy-runner.decodeUriOrPath", diagErr);
   }
   p = p.replace(/^file:\/\//i, "");
   if (/^\/[A-Za-z]:/.test(p)) p = p.slice(1);
@@ -443,8 +444,8 @@ async function activeModelId(): Promise<string> {
       }
     }
     if (models.length) return String(models[0]!.modelId ?? "").trim();
-  } catch {
-    // no default
+  } catch (diagErr) {
+    logDaemonDiagIfUnexpected("agy-runner.defaultModel", diagErr);
   }
   return "";
 }
@@ -644,8 +645,8 @@ class TranscriptReader {
         JSON.parse(text);
         this.lines.push(text);
         this.rest = Buffer.alloc(0);
-      } catch {
-        // wait for the rest
+      } catch (diagErr) {
+        logDaemonDiagIfUnexpected("agy-runner.lineBuffer.parseChunk", diagErr, undefined, { ignoreSyntaxError: true });
       }
     }
   }
@@ -759,8 +760,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   if (!prompt && !process.stdin.isTTY) {
     try {
       prompt = (await readAll(process.stdin)).trim();
-    } catch {
-      // no prompt
+    } catch (diagErr) {
+      logDaemonDiagIfUnexpected("agy-runner.readStdinPrompt", diagErr);
     }
   }
   if (!prompt) {
@@ -974,8 +975,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
           qid = truthy(m.question_id) ? String(m.question_id) : null;
           ans = truthy(m.answer) ? String(m.answer) : "";
         }
-      } catch {
-        // plain text
+      } catch (diagErr) {
+        logDaemonDiagIfUnexpected("agy-runner.parseAnswerLine", diagErr, undefined, { ignoreSyntaxError: true });
       }
     }
     const at = openQuestions.findIndex((q) => qid === null || q.id === qid);
@@ -1064,8 +1065,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     if (!sub) return;
     try {
       sub.reader?.close();
-    } catch {
-      // ignore
+    } catch (diagErr) {
+      logDaemonDiagIfUnexpected("agy-runner.closeSubagentReader", diagErr);
     }
     for (const tid of sub.pendingTools) {
       if (tid) emit({ kind: "tool", id: tid, status: status === "failed" ? "failed" : "done", subagent_id: sub.id, subagent_name: sub.name });
@@ -1195,8 +1196,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
                 err(`\n✅ [后台任务 ${tc} 执行完毕/已结束]\n\n`);
                 idle = 0;
               }
-            } catch {
-              // log unreadable this time
+            } catch (diagErr) {
+              logDaemonDiagIfUnexpected("agy-runner.readBgLog.active", diagErr, { tc });
             }
           }
           // A log still being written means the task is alive
@@ -1404,8 +1405,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
               err(`\n✅ [后台任务 ${tc} 执行完毕/已结束]\n\n`);
               idle = 0;
             }
-          } catch {
-            // log unreadable this time
+          } catch (diagErr) {
+            logDaemonDiagIfUnexpected("agy-runner.readBgLog.idle", diagErr, { tc });
           }
         }
       }
@@ -1599,8 +1600,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     for (const sub of activeSubagents.values()) {
       try {
         sub.reader?.close();
-      } catch {
-        // ignore
+      } catch (diagErr) {
+        logDaemonDiagIfUnexpected("agy-runner.cleanupSubagentReader", diagErr);
       }
     }
     // Every row ends with the run, except the background ones it leaves running

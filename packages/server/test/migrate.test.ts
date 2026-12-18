@@ -38,9 +38,9 @@ describe.skipIf(!TEST_DB)("P7 DDL migration runner (empty DB -> full schema -> i
       const tables = await sql<{ tablename: string }[]>`
         SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
       `;
-      expect(tables.length).toBeGreaterThanOrEqual(43);
+      expect(tables.length).toBeGreaterThanOrEqual(44);
       const names = new Set(tables.map((t) => t.tablename));
-      for (const required of ["users", "machines", "documents", "document_embeddings", "document_search", "user_memories", "agent_plans", "agent_missions", "ask_conversations", "ask_conversation_turns", "storage_object_refs", "system_settings", "schema_migrations"]) {
+      for (const required of ["users", "machines", "documents", "document_embeddings", "document_search", "user_memories", "agent_plans", "agent_missions", "ask_conversations", "ask_conversation_turns", "storage_object_refs", "system_settings", "metrics_snapshots", "schema_migrations"]) {
         expect(names.has(required), `missing table ${required}`).toBe(true);
       }
 

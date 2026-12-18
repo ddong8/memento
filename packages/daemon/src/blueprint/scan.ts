@@ -1,6 +1,7 @@
 // The repository scans behind each blueprint section. A line-by-line port of the Python generator:
 // the same files are read in the same order, the same regexes applied, the same exceptions end a
 // file's scan early, so the blueprint comes out byte-for-byte the same.
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import {
   IGNORED_DIRS,
   exists,
@@ -164,8 +165,8 @@ export function detectTechStack(root: string): TechStack {
       if (depKeys.has("socket.io") || depKeys.has("socket.io-client")) frameworks.push("Socket.IO");
       if (depKeys.has("@modelcontextprotocol/sdk")) frameworks.push("Model Context Protocol (MCP)");
       stack.push("TypeScript/JavaScript");
-    } catch {
-      // not a readable manifest
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.detectTechStack.pkg", err, undefined, { ignoreSyntaxError: true });
     }
   }
 
@@ -369,8 +370,8 @@ export function detectProjectAbout(root: string): string {
     try {
       const desc = pyGet(loads(readCode(pj, 50_000)), "description");
       if (typeof desc === "string" && pyStrip(desc)) return clipSentence(sanitizeBlueprintText(plainMarkdown(desc)));
-    } catch {
-      // not a readable manifest
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.detectAbout.pkg", err, undefined, { ignoreSyntaxError: true });
     }
   }
   for (const [manifest, section] of [
@@ -438,8 +439,8 @@ function inferDirRoleAndDesc(d: string): [string, string] {
       const pdata = loads(readCode(pj, 20_000));
       const desc = pyGet(pdata, "description");
       if (typeof desc === "string" && pyStrip(desc)) return [role, pySlice(pyStrip(desc), 0, 120)];
-    } catch {
-      // not a readable manifest
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.subsystemDesc.pkg", err, undefined, { ignoreSyntaxError: true });
     }
   }
 
@@ -718,8 +719,8 @@ export function scanFrontendRoutes(root: string): string[] {
       try {
         const content = readTextIgnore(rf);
         for (const pm of reFinditer(R`\bpath\s*:\s*["\'](/[^"\']*)["\']`, content)) routes.push(pm.g(1));
-      } catch {
-        // unreadable
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.frontendRoutes", err, { file: rf });
       }
     }
   }
@@ -1290,8 +1291,8 @@ export function scanServicesAndSchedules(root: string): { services: ServiceInfo[
         path: rel(f, root),
         summary: doc ? sanitizeBlueprintText(pySlice(doc, 0, 110)) : "Core domain service module",
       });
-    } catch {
-      // an empty docstring (IndexError) or a path outside the root
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.serviceSummary", err, { file: f });
     }
   }
 
@@ -1323,8 +1324,8 @@ export function scanServicesAndSchedules(root: string): { services: ServiceInfo[
           schedules.push({ name: nm.g(2), task: `${pstem(tsF)}.${nm.g(2)}`, schedule: `@Cron(${nm.g(1)})` });
         }
       }
-    } catch {
-      // a path outside the root
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.schedules", err, { file: tsF });
     }
   }
 
@@ -1384,8 +1385,8 @@ export function scanMcpAndWsProtocols(root: string): { mcp_tools: McpTool[]; ws_
           if (!wsEvents.includes(ev)) wsEvents.push(ev);
         }
       }
-    } catch {
-      // an empty MCP tool docstring (IndexError) ends this file
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.mcpTools", err);
     }
   }
 
@@ -1453,8 +1454,8 @@ export function scanCicdAndDeploy(root: string): CicdItem[] {
           path: rel(wf, root),
           details: jobs.length ? `Jobs: ${jobs.slice(0, 6).join(", ")}` : "CI/CD pipeline",
         });
-      } catch {
-        // a path outside the root
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.cicdWorkflow", err, { file: wf });
       }
     }
   }
@@ -1485,8 +1486,8 @@ export function scanCicdAndDeploy(root: string): CicdItem[] {
         if (kinds.length) {
           items.push({ kind: "K8s / GitOps", name: pname(ym), path: rel(ym, root), details: `Resources: ${kinds.slice(0, 5).join(", ")}` });
         }
-      } catch {
-        // a path outside the root
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.k8sYaml", err, { file: ym });
       }
     }
   }
@@ -1587,8 +1588,8 @@ export function scanAstCallGraphAndDeps(root: string): { package_edges: string[]
       const name = pyGet(data, "name");
       const relDir = rel(pparent(pj), root);
       if (typeof name === "string" && name) workspacePkgs.set(name, relDir);
-    } catch {
-      // not a readable manifest
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.workspacePkgMap", err, { file: pj }, { ignoreSyntaxError: true });
     }
   }
 
@@ -1605,8 +1606,8 @@ export function scanAstCallGraphAndDeps(root: string): { package_edges: string[]
           if (!pkgEdges.includes(edge)) pkgEdges.push(edge);
         }
       }
-    } catch {
-      // not a readable manifest
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.workspacePkgEdges", err, { file: pj }, { ignoreSyntaxError: true });
     }
   }
 
@@ -1707,8 +1708,8 @@ export function scanOpenapiAndDtoSchemas(root: string): DtoSchema[] {
           });
         }
       }
-    } catch {
-      // not a readable spec
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.openapiSpec", err, undefined, { ignoreSyntaxError: true });
     }
   }
 
@@ -1740,8 +1741,8 @@ export function scanOpenapiAndDtoSchemas(root: string): DtoSchema[] {
           });
         }
       }
-    } catch {
-      // a syntax error, or an annotation that can't be written back
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.pyDtoSchema", err, undefined, { ignoreSyntaxError: true });
     }
   }
 
@@ -1769,8 +1770,8 @@ export function scanOpenapiAndDtoSchemas(root: string): DtoSchema[] {
             });
           }
         }
-      } catch {
-        // a path outside the root
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.tsDtoSchema", err);
       }
     }
   }
@@ -1802,8 +1803,8 @@ export function scanCliAndEntrypoints(root: string): CliEntry[] {
       } else if (typeof bins === "string" && truthy(pyGet(data, "name"))) {
         entries.push({ name: pyStr(pyGet(data, "name")), kind: "Node CLI Binary", path: rel(pjoin(pparent(pj), bins), root) });
       }
-    } catch {
-      // not a readable manifest, or a bin outside the root
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.cliBinManifest", err, { file: pj }, { ignoreSyntaxError: true });
     }
   }
 
@@ -1871,16 +1872,16 @@ export function scanExternalInfra(root: string): string[] {
       try {
         const raw = readTextIgnore(p).toLowerCase();
         manifestTexts.push(fname.endsWith(".json") ? raw : raw.replace(/(^|[ \t])#.*$/gm, "$1"));
-      } catch {
-        // unreadable
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.rootManifestText", err, { file: fname });
       }
     }
   }
   for (const subM of [...iterRepoFiles(root, "**/pyproject.toml", 10), ...iterRepoFiles(root, "**/package.json", 15)]) {
     try {
       manifestTexts.push(readTextIgnore(subM).toLowerCase());
-    } catch {
-      // unreadable
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.subManifestText", err, { file: subM });
     }
   }
   const blob = manifestTexts.join("\n");
@@ -2007,8 +2008,8 @@ export function detectVerificationCommands(root: string): string[] {
       if (pyIn("typecheck", scripts) || exists(pjoin(root, "tsconfig.json"))) commands.push("# Typecheck", "npx tsc --noEmit");
       if (pyIn("lint", scripts)) commands.push("# Code Lint", "npm run lint");
       if (pyIn("build", scripts)) commands.push("# Build Package", "npm run build");
-    } catch {
-      // not a readable manifest
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint.scan.verifyCommands.rootPkg", err, undefined, { ignoreSyntaxError: true });
     }
   } else {
     for (const subNode of ["frontend", "desktop", "client", "web"]) {
@@ -2018,8 +2019,8 @@ export function detectVerificationCommands(root: string): string[] {
         const scripts = manifestScripts(loads(readCode(subPj, 20_000)));
         if (pyIn("test", scripts)) commands.push(`# ${pyCapitalize(subNode)} Tests`, `cd ${subNode} && npm test`);
         if (pyIn("build", scripts)) commands.push(`# ${pyCapitalize(subNode)} Build`, `cd ${subNode} && npm run build`);
-      } catch {
-        // not a readable manifest
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint.scan.verifyCommands.subPkg", err, { subNode }, { ignoreSyntaxError: true });
       }
     }
   }

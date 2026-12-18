@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { isJunkAntigravityTitle } from "./antigravity.js";
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { workbuddyCliDir } from "./workbuddy.js";
 
 export interface NativeSessionTitle {
@@ -34,8 +35,8 @@ function openSqliteReadOnly(dbPath: string): BuiltinSqliteRo | null {
     const db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
     try {
       db.exec("PRAGMA busy_timeout = 1000");
-    } catch {
-      // ignore on read-only DB
+    } catch (err) {
+      logDaemonDiagIfUnexpected("native-titles.sqlite.busyTimeout", err, { dbPath });
     }
     return db;
   } catch {
@@ -102,8 +103,8 @@ function codexTitlesSignature(home: string): string {
       const sp = statPart(join(codexRoot, f));
       if (sp) parts.push(sp);
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    logDaemonDiagIfUnexpected("native-titles.codexSignature", err, { codexRoot });
   }
   return parts.join("|");
 }
@@ -162,14 +163,14 @@ function loadCodexNativeTitles(home: string, opts?: { force?: boolean }): Map<st
           const title = cleanNativeTitle(r.t, sid);
           if (sid && title) out.set(sid, title);
         }
-      } catch {
-        // non-fatal
+      } catch (err) {
+        logDaemonDiagIfUnexpected("native-titles.codexDbQuery", err);
       } finally {
         db.close();
       }
     }
-  } catch {
-    // non-fatal
+  } catch (err) {
+    logDaemonDiagIfUnexpected("native-titles.codexDbScan", err);
   }
 
   const indexPath = join(codexRoot, "session_index.jsonl");
@@ -184,12 +185,12 @@ function loadCodexNativeTitles(home: string, opts?: { force?: boolean }): Map<st
           const sid = typeof obj.id === "string" ? obj.id.trim() : "";
           const title = cleanNativeTitle(obj.thread_name, sid);
           if (sid && title) out.set(sid, title);
-        } catch {
-          // ignore malformed line
+        } catch (err) {
+          logDaemonDiagIfUnexpected("native-titles.codexIndexLine", err, undefined, { ignoreSyntaxError: true });
         }
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      logDaemonDiagIfUnexpected("native-titles.codexIndexRead", err);
     }
   }
 
@@ -245,13 +246,13 @@ function loadWorkbuddyNativeTitles(home: string, opts?: { force?: boolean }): Ma
             const parsed = JSON.parse(readFileSync(join(sub, f), "utf8")) as { title?: unknown };
             const title = cleanNativeTitle(parsed?.title, sid);
             if (title) out.set(sid, title);
-          } catch {
-            // ignore
+          } catch (err) {
+            logDaemonDiagIfUnexpected("native-titles.workbuddyMetaFile", err, { file: f }, { ignoreSyntaxError: true });
           }
         }
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logDaemonDiagIfUnexpected("native-titles.workbuddyMetaDir", err);
     }
   }
 
@@ -275,8 +276,8 @@ function loadWorkbuddyNativeTitles(home: string, opts?: { force?: boolean }): Ma
           }
         }
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      logDaemonDiagIfUnexpected("native-titles.workbuddyDbQuery", err, { dbPath });
     } finally {
       db.close();
     }
@@ -313,8 +314,8 @@ export function readAntigravityNativeTitles(home = homeDir()): Map<string, strin
         const title = cleanNativeTitle(r.title, sid);
         if (sid && title) out.set(sid, title);
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      logDaemonDiagIfUnexpected("native-titles.antigravityDbQuery", err);
     } finally {
       db.close();
     }

@@ -26,7 +26,7 @@ import {
 } from "../db/pulled/schema";
 import { generateDailySummaryFromDigests } from "./ai-summary";
 import * as aiHealth from "./ai-health";
-import { backfillAskConversationTurns } from "./ask-store";
+import { backfillAskConversationTurnsWithFastPath, resetAskTurnsBackfillCache } from "./ask-store";
 import { cluster } from "./cluster";
 import { mergeDue } from "./content-staging";
 import { decayStalePendingTopics, learnFromCorrections, summarizeNewTopics, sweepAutoAcceptablePendingTopics } from "./correction-service";
@@ -48,7 +48,7 @@ import { wsManager } from "./ws-manager";
 import { reconcile, sweepDormant } from "./memory-lifecycle";
 import { backfillMemoryVectors } from "./memory-vectors";
 import { auditDue } from "./message-audit";
-import { metrics, type MetricAnomaly } from "./metrics";
+import { metrics, persistMetricsSnapshot, type MetricAnomaly } from "./metrics";
 import { notifyUser } from "./notify";
 import { autoPublishProfileDraft, buildProfileDraft } from "./profile-draft";
 import { getDraftProfile, getPublishedProfile, profileSaturation } from "./profile-read";
@@ -77,8 +77,62 @@ export interface JobSpec {
   cron: string;
   leaseSeconds: number;
   perReplica?: boolean;
+  /** Heavy batch maintenance job serialized by the in-process semaphore to cap DB pool & memory spikes. */
+  heavy?: boolean;
   run: (deps: SchedulerDeps) => Promise<unknown>;
 }
+
+export interface HeavyJobLimiter {
+  run<T>(fn: () => Promise<T>): Promise<T>;
+  readonly active: number;
+  readonly pending: number;
+}
+
+/** Lightweight FIFO async semaphore preventing heavy overnight jobs from piling up concurrently in one process. */
+export function createHeavyJobLimiter(maxConcurrent = 1): HeavyJobLimiter {
+  const cap = Math.max(1, Math.trunc(maxConcurrent));
+  let activeCount = 0;
+  const waiters: Array<() => void> = [];
+
+  const acquire = async (): Promise<void> => {
+    if (activeCount < cap) {
+      activeCount++;
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      waiters.push(() => {
+        activeCount++;
+        resolve();
+      });
+    });
+  };
+
+  const release = (): void => {
+    activeCount = Math.max(0, activeCount - 1);
+    const next = waiters.shift();
+    if (next) next();
+  };
+
+  return {
+    get active() {
+      return activeCount;
+    },
+    get pending() {
+      return waiters.length;
+    },
+    async run<T>(fn: () => Promise<T>): Promise<T> {
+      await acquire();
+      try {
+        return await fn();
+      } finally {
+        release();
+      }
+    },
+  };
+}
+
+export const heavyJobLimiter = createHeavyJobLimiter(1);
+export { resetAskTurnsBackfillCache };
 
 const PUSH_COOLDOWN = 3600;
 const HEALTH_ALERT_COOLDOWN = 6 * 3600;
@@ -386,32 +440,47 @@ export async function runStorageOrphanGc(deps: SchedulerDeps): Promise<Record<st
 }
 
 // 23) ask-turns-backfill (*/5 * * * *) — gradually migrates legacy JSONB turns into `ask_conversation_turns`
-export async function runAskTurnsBackfill(deps: SchedulerDeps): Promise<{ migrated: number; remaining: number }> {
-  return backfillAskConversationTurns(deps.db, { batchSize: 25 });
+// with a fast-path cache that skips repeated scans once consecutive empty runs confirm full migration.
+export async function runAskTurnsBackfill(
+  deps: SchedulerDeps,
+  opts?: { batchSize?: number; nowMs?: number; skipWindowMs?: number; emptyStreakThreshold?: number },
+): Promise<{ migrated: number; remaining: number; skipped?: boolean }> {
+  return backfillAskConversationTurnsWithFastPath(deps.db, {
+    batchSize: opts?.batchSize ?? 25,
+    nowMs: opts?.nowMs,
+    skipWindowMs: opts?.skipWindowMs,
+    emptyStreakThreshold: opts?.emptyStreakThreshold,
+  });
 }
 
-// 24) daily-table-retention (35 4 * * *) — trims heavy blobs on >30d terminal device_tasks & prunes >50 and >90d document_versions
+// 24) daily-table-retention (35 4 * * *) — trims heavy blobs on >30d terminal device_tasks,
+// prunes >50 and >90d document_versions, and removes >30d metrics_snapshots rows.
 export async function runDailyTableRetention(
   deps: SchedulerDeps,
   opts?: {
     taskDays?: number;
     versionKeepPerDoc?: number;
     versionDays?: number;
+    metricsDays?: number;
     taskBatchSize?: number;
     versionBatchSize?: number;
+    metricsBatchSize?: number;
     maxBatches?: number;
   },
-): Promise<{ tasks_trimmed: number; document_versions_deleted: number }> {
+): Promise<{ tasks_trimmed: number; document_versions_deleted: number; metrics_snapshots_deleted: number }> {
   const taskDays = Math.max(7, opts?.taskDays ?? 30);
   const versionKeepPerDoc = Math.max(10, opts?.versionKeepPerDoc ?? 50);
   const versionDays = Math.max(30, opts?.versionDays ?? 90);
+  const metricsDays = Math.max(7, opts?.metricsDays ?? 30);
   const taskBatchSize = Math.max(10, opts?.taskBatchSize ?? 200);
   const versionBatchSize = Math.max(10, opts?.versionBatchSize ?? 500);
+  const metricsBatchSize = Math.max(10, opts?.metricsBatchSize ?? 1000);
   const maxBatches = Math.max(1, opts?.maxBatches ?? 10);
 
   const nowMs = Date.now();
   const taskCutoffIso = new Date(nowMs - taskDays * 86400_000).toISOString();
   const verCutoffIso = new Date(nowMs - versionDays * 86400_000).toISOString();
+  const metricsCutoffIso = new Date(nowMs - metricsDays * 86400_000).toISOString();
 
   let tasksTrimmed = 0;
   for (let i = 0; i < maxBatches; i++) {
@@ -468,7 +537,29 @@ export async function runDailyTableRetention(
     if (count < versionBatchSize) break;
   }
 
-  return { tasks_trimmed: tasksTrimmed, document_versions_deleted: docVersionsDeleted };
+  let metricsSnapshotsDeleted = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const deleted = (await deps.db.execute(sql`
+      WITH doomed AS (
+        SELECT id FROM metrics_snapshots
+        WHERE captured_at < ${metricsCutoffIso}::timestamptz
+        LIMIT ${metricsBatchSize}
+      )
+      DELETE FROM metrics_snapshots ms
+      USING doomed
+      WHERE ms.id = doomed.id
+      RETURNING ms.id
+    `)) as unknown as { id: string }[];
+    const count = Array.isArray(deleted) ? deleted.length : 0;
+    metricsSnapshotsDeleted += count;
+    if (count < metricsBatchSize) break;
+  }
+
+  return {
+    tasks_trimmed: tasksTrimmed,
+    document_versions_deleted: docVersionsDeleted,
+    metrics_snapshots_deleted: metricsSnapshotsDeleted,
+  };
 }
 
 // 10) health-check (5,35 * * * *)
@@ -896,9 +987,15 @@ export async function runEvaluateLearning(deps: SchedulerDeps) {
   return out;
 }
 
-// 26) metrics-anomaly-check (*/5 * * * *) — lightweight per-replica anomaly check against in-memory metrics
-export async function runMetricsAnomalyCheck(): Promise<{ anomalies: MetricAnomaly[] }> {
-  const anomalies = metrics.evaluateAnomalies();
+// 26) metrics-anomaly-check (*/5 * * * *) — lightweight per-replica anomaly check & snapshot persistence
+export async function runMetricsAnomalyCheck(
+  deps?: Partial<Pick<SchedulerDeps, "db" | "settings">>,
+): Promise<{ anomalies: MetricAnomaly[]; persisted: boolean }> {
+  const snap = metrics.snapshot({
+    podId: cluster.podId,
+    buildSha: deps?.settings?.buildSha ?? "",
+  });
+  const anomalies = snap.anomalies;
   if (anomalies.length) {
     logWarnThrottled(
       "metrics:anomaly-check",
@@ -911,37 +1008,38 @@ export async function runMetricsAnomalyCheck(): Promise<{ anomalies: MetricAnoma
       5 * 60_000,
     );
   }
-  return { anomalies };
+  const persisted = deps?.db ? await persistMetricsSnapshot(deps.db, snap) : false;
+  return { anomalies, persisted };
 }
 
 // Exact 21 scheduled jobs matching server/server/tasks/celery_app.py (Asia/Shanghai) plus TS maintenance/observability jobs
 export const SCHEDULED_JOBS: JobSpec[] = [
-  { name: "daily-digest", cron: "30 23 * * *", leaseSeconds: 600, run: (d) => runDailyDigest(d, 0) },
-  { name: "daily-digest-late", cron: "30 3 * * *", leaseSeconds: 600, run: (d) => runDailyDigest(d, -1) },
-  { name: "nightly-dreaming", cron: "0 3 * * *", leaseSeconds: 1800, run: (d) => runAllUsersNightlyDreaming(d, 1) },
+  { name: "daily-digest", cron: "30 23 * * *", leaseSeconds: 600, heavy: true, run: (d) => runDailyDigest(d, 0) },
+  { name: "daily-digest-late", cron: "30 3 * * *", leaseSeconds: 600, heavy: true, run: (d) => runDailyDigest(d, -1) },
+  { name: "nightly-dreaming", cron: "0 3 * * *", leaseSeconds: 1800, heavy: true, run: (d) => runAllUsersNightlyDreaming(d, 1) },
   { name: "embedding-retry", cron: "* * * * *", leaseSeconds: 55, run: (d) => embedPendingDocuments(d.db, d.settings, 50) },
   { name: "merge-staged-deltas", cron: "* * * * *", leaseSeconds: 55, run: (d) => mergeDue(d.db, 50) },
   { name: "message-audit", cron: "3-58/5 * * * *", leaseSeconds: 240, run: (d) => auditDue(d.db, d.settings.messageAuditMode, d.redis(), 120) },
   { name: "knowledge-retry", cron: "2,17,32,47 * * * *", leaseSeconds: 600, run: runKnowledgeRetry },
-  { name: "weekly-db-backup", cron: "30 3 * * 0", leaseSeconds: 1800, run: runWeeklyBackup },
+  { name: "weekly-db-backup", cron: "30 3 * * 0", leaseSeconds: 1800, heavy: true, run: runWeeklyBackup },
   { name: "title-backfill", cron: "7 * * * *", leaseSeconds: 600, run: runTitleBackfill },
   { name: "health-check", cron: "5,35 * * * *", leaseSeconds: 300, run: runHealthCheck },
-  { name: "audit-retention", cron: "20 4 * * *", leaseSeconds: 600, run: runAuditRetention },
+  { name: "audit-retention", cron: "20 4 * * *", leaseSeconds: 600, heavy: true, run: runAuditRetention },
   { name: "close-stale-tasks", cron: "9,19,29,39,49,59 * * * *", leaseSeconds: 300, run: runCloseStaleTasks },
   { name: "learn-corrections", cron: "*/10 * * * *", leaseSeconds: 500, run: runLearnCorrections },
   { name: "learn-todos", cron: "4,14,24,34,44,54 * * * *", leaseSeconds: 500, run: runLearnTodos },
-  { name: "review-sessions", cron: "20 2 * * *", leaseSeconds: 2900, run: runReviewSessions },
-  { name: "memory-lifecycle", cron: "10 4 * * *", leaseSeconds: 1700, run: runMemoryLifecycle },
-  { name: "memory-compaction", cron: "15 4 * * *", leaseSeconds: 1200, run: (d) => runCompaction(d.db, d.settings, d.redis()) },
+  { name: "review-sessions", cron: "20 2 * * *", leaseSeconds: 2900, heavy: true, run: runReviewSessions },
+  { name: "memory-lifecycle", cron: "10 4 * * *", leaseSeconds: 1700, heavy: true, run: runMemoryLifecycle },
+  { name: "memory-compaction", cron: "15 4 * * *", leaseSeconds: 1200, heavy: true, run: (d) => runCompaction(d.db, d.settings, d.redis()) },
   { name: "memory-vectors", cron: "6,16,26,36,46,56 * * * *", leaseSeconds: 540, run: (d) => backfillMemoryVectors(d.db, d.settings, d.redis()) },
   { name: "remind-todos", cron: "5 9 * * *", leaseSeconds: 600, run: runRemindTodos },
-  { name: "tsvector-backfill", cron: "25 4 * * *", leaseSeconds: 1700, run: runTsvectorBackfill },
-  { name: "evaluate-retrieval", cron: "40 4 * * *", leaseSeconds: 1700, run: runEvaluateRetrieval },
-  { name: "evaluate-learning", cron: "50 4 * * 1", leaseSeconds: 1700, run: runEvaluateLearning },
-  { name: "storage-orphan-gc", cron: "45 3 * * *", leaseSeconds: 900, run: runStorageOrphanGc },
+  { name: "tsvector-backfill", cron: "25 4 * * *", leaseSeconds: 1700, heavy: true, run: runTsvectorBackfill },
+  { name: "evaluate-retrieval", cron: "40 4 * * *", leaseSeconds: 1700, heavy: true, run: runEvaluateRetrieval },
+  { name: "evaluate-learning", cron: "50 4 * * 1", leaseSeconds: 1700, heavy: true, run: runEvaluateLearning },
+  { name: "storage-orphan-gc", cron: "45 3 * * *", leaseSeconds: 900, heavy: true, run: runStorageOrphanGc },
   { name: "ask-turns-backfill", cron: "*/5 * * * *", leaseSeconds: 240, run: runAskTurnsBackfill },
-  { name: "daily-table-retention", cron: "35 4 * * *", leaseSeconds: 900, run: runDailyTableRetention },
-  { name: "metrics-anomaly-check", cron: "*/5 * * * *", leaseSeconds: 60, perReplica: true, run: () => runMetricsAnomalyCheck() },
+  { name: "daily-table-retention", cron: "35 4 * * *", leaseSeconds: 900, heavy: true, run: runDailyTableRetention },
+  { name: "metrics-anomaly-check", cron: "*/5 * * * *", leaseSeconds: 60, perReplica: true, run: (d) => runMetricsAnomalyCheck(d) },
 ];
 
 export class Scheduler {
@@ -949,24 +1047,17 @@ export class Scheduler {
   private running = new Set<string>();
 
   start(deps: SchedulerDeps): void {
-    if (!deps.settings.enableScheduler) return;
     if (this.tasks.length) return;
-    for (const job of SCHEDULED_JOBS) {
+    // When MEMENTO_ENABLE_SCHEDULER=false (online api-ts replicas isolated from api-worker),
+    // skip cluster-wide background cron jobs but still run lightweight perReplica observability ticks
+    // so online HTTP/SSE/WS latency metrics keep persisting to `metrics_snapshots`.
+    const jobsToRun = deps.settings.enableScheduler ? SCHEDULED_JOBS : SCHEDULED_JOBS.filter((j) => j.perReplica);
+    if (!jobsToRun.length) return;
+    for (const job of jobsToRun) {
       const cronTask = new Cron(job.cron, { timezone: TZ, protect: true }, () => {
         if (this.running.has(job.name)) return;
         this.running.add(job.name);
-        void (async () => {
-          if (job.perReplica) {
-            try {
-              await job.run(deps);
-            } catch (e) {
-              logErrorThrottled(`scheduler:job:${job.name}`, `scheduled job ${job.name} failed`, {
-                job: job.name,
-                err: formatErr(e),
-              });
-            }
-            return;
-          }
+        const executeLeased = async () => {
           const leaseKey = `sched:${job.name}`;
           // Use auto-renewing mutex so long-running jobs cannot lose their lock mid-flight and run twice.
           const lock = await cluster.mutex(leaseKey, job.leaseSeconds);
@@ -985,13 +1076,35 @@ export class Scheduler {
             // release immediately on failure so recovery isn't blocked.
             await lock.release(failed ? 0 : 5);
           }
+        };
+        void (async () => {
+          if (job.perReplica) {
+            try {
+              await job.run(deps);
+            } catch (e) {
+              logErrorThrottled(`scheduler:job:${job.name}`, `scheduled job ${job.name} failed`, {
+                job: job.name,
+                err: formatErr(e),
+              });
+            }
+            return;
+          }
+          if (job.heavy) {
+            await heavyJobLimiter.run(executeLeased);
+          } else {
+            await executeLeased();
+          }
         })().finally(() => {
           this.running.delete(job.name);
         });
       });
       this.tasks.push(cronTask);
     }
-    console.log(`[scheduler] started ${this.tasks.length} cron jobs (${TZ})`);
+    if (deps.settings.enableScheduler) {
+      console.log(`[scheduler] started ${this.tasks.length} cron jobs (${TZ})`);
+    } else {
+      console.log(`[scheduler] background cron disabled; started ${this.tasks.length} per-replica observability job(s) (${TZ})`);
+    }
   }
 
   stop(): void {

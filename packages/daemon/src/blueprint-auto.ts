@@ -22,6 +22,7 @@ import {
   scriptVersionOf,
 } from "./blueprint/meta.js";
 import { homeDir, mementoDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
 /** Cache ttl in milliseconds for git roots verified to have blueprint configured */
 const VERIFIED_TTL_MS = 10 * 60 * 1000;
@@ -191,8 +192,8 @@ export async function discoverLocalGitRepositories(): Promise<{ name: string; pa
           await checkDir(join(dirPath, entry.name), depth + 1);
         }
       }
-    } catch {
-      // ignore permission or missing dir errors
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint-auto.discoverRepos.walk", err, { dirPath });
     }
   };
 
@@ -205,8 +206,8 @@ export async function discoverLocalGitRepositories(): Promise<{ name: string; pa
           await checkDir(join(base, entry.name), 1);
         }
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logDaemonDiagIfUnexpected("blueprint-auto.discoverRepos.base", err, { base });
     }
   }
   return found;
@@ -329,16 +330,16 @@ function locateBundledBlueprintGenerator(): string | null {
     if (existsSync(repoCandidate)) {
       return repoCandidate;
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint-auto.locateRepoScript", err);
   }
   try {
     const assetCandidate = fileURLToPath(new URL(`../assets/${SCRIPT_NAME}`, import.meta.url));
     if (existsSync(assetCandidate)) {
       return assetCandidate;
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    logDaemonDiagIfUnexpected("blueprint-auto.locateAssetScript", err);
   }
   return null;
 }
@@ -519,8 +520,8 @@ async function runGenerator(generator: string, args: string[], cwd: string): Pro
     const timer = setTimeout(() => {
       try {
         proc.kill("SIGKILL");
-      } catch {
-        // ignore
+      } catch (err) {
+        logDaemonDiagIfUnexpected("blueprint-auto.killTimeoutProc", err);
       }
       done(null, `timed out after ${GENERATOR_TIMEOUT_MS / 1000}s`, "timeout");
     }, GENERATOR_TIMEOUT_MS);

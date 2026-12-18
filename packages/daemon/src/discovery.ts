@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { getAntigravityWorkspaces } from "./antigravity.js";
 import { findKiroDb, findOpenCodeDb, readCopilotWorkspaceCwd, readGeminiProjectRoot, readKiroSessions, readOpenCodeSessions } from "./acp-sync.js";
 import { workbuddyCliDir } from "./workbuddy.js";
@@ -79,8 +80,8 @@ export function cleanPath(path: string, platform: NodeJS.Platform = process.plat
   }
   try {
     cleaned = decodeURIComponent(cleaned);
-  } catch {
-    // keep as is
+  } catch (err) {
+    if (!(err instanceof URIError)) logDaemonDiagIfUnexpected("discovery.decodePath", err);
   }
   return stripQuotes(cleaned);
 }
@@ -164,8 +165,8 @@ async function firstCwd(dir: string): Promise<string | undefined> {
         try {
           const obj = JSON.parse(line) as { cwd?: unknown };
           if (typeof obj.cwd === "string" && obj.cwd) return obj.cwd.replace(/\\/g, "/");
-        } catch {
-          // not JSON
+        } catch (err) {
+          logDaemonDiagIfUnexpected("discovery.firstCwd.parseLine", err, undefined, { ignoreSyntaxError: true });
         }
       }
     } finally {
@@ -185,8 +186,8 @@ export async function discoverClaudeCode(env = defaultEnv()): Promise<Discovered
   let dirs: string[] = [];
   try {
     dirs = (await readdir(projectsDir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
-  } catch {
-    // no projects yet
+  } catch (err) {
+    logDaemonDiagIfUnexpected("discovery.claude.readdir", err, { projectsDir });
   }
   for (const dirName of dirs) {
     let name = "";
@@ -220,8 +221,8 @@ async function collectRecentJsonlFiles(rootDir: string, limit = 80, maxDepth = 4
         try {
           const st = await stat(full);
           files.push({ path: full, mtimeMs: st.mtimeMs });
-        } catch {
-          // ignore unreadable file
+        } catch (err) {
+          logDaemonDiagIfUnexpected("discovery.codex.statSession", err, { path: full });
         }
       }
     }
@@ -242,8 +243,8 @@ async function firstCodexCwd(filePath: string): Promise<string | undefined> {
         const obj = JSON.parse(line) as { cwd?: unknown; payload?: { cwd?: unknown } };
         const cwd = typeof obj.payload?.cwd === "string" ? obj.payload.cwd : typeof obj.cwd === "string" ? obj.cwd : "";
         if (cwd) return cwd.replace(/\\/g, "/");
-      } catch {
-        // not JSON
+      } catch (err) {
+        logDaemonDiagIfUnexpected("discovery.firstCodexCwd.parseLine", err, undefined, { ignoreSyntaxError: true });
       }
     }
   } finally {
@@ -280,8 +281,8 @@ export async function discoverCodex(env = defaultEnv()): Promise<DiscoveredTool 
       const roots = data[key];
       if (Array.isArray(roots)) for (const r of roots) add(String(r));
     }
-  } catch {
-    // no global state (Codex CLI users don't have .codex-global-state.json)
+  } catch (err) {
+    logDaemonDiagIfUnexpected("discovery.codex.globalState", err);
   }
   let sessions = 0;
   const sessionsDir = join(root, "sessions");
@@ -293,8 +294,8 @@ export async function discoverCodex(env = defaultEnv()): Promise<DiscoveredTool 
         const cwd = await firstCodexCwd(file);
         if (cwd) add(cwd);
       }
-    } catch {
-      // none
+    } catch (err) {
+      logDaemonDiagIfUnexpected("discovery.codex.scanSessions", err);
     }
   }
   return { id: "codex", name: "OpenAI Codex", root, projects, metadata: { total_sessions: sessions } };
@@ -335,8 +336,8 @@ export async function extractVscWorkspaces(globalStorage: string, platform: Node
     for (const f of data.backupWorkspaces?.folders ?? []) if (f?.folderUri) add(String(f.folderUri));
     for (const k of Object.keys(data.profileAssociations?.workspaces ?? {})) add(k);
     for (const m of raw.matchAll(/"(?:folderUri|path)"\s*:\s*"([^"]+)"/g)) if (m[1]) add(m[1]);
-  } catch {
-    // no storage.json
+  } catch (err) {
+    logDaemonDiagIfUnexpected("discovery.vscode.storageJson", err);
   }
   try {
     const content = (await readFile(join(globalStorage, "state.vscdb"))).toString("utf8");
@@ -345,8 +346,8 @@ export async function extractVscWorkspaces(globalStorage: string, platform: Node
       const candidate = m[0].replace(/[\]},);]+$/, "");
       if (candidate.length > 8) add(candidate);
     }
-  } catch {
-    // no state db
+  } catch (err) {
+    logDaemonDiagIfUnexpected("discovery.vscode.stateDb", err);
   }
   return paths;
 }
@@ -390,8 +391,8 @@ async function vscTool(
       for (const ws of getAntigravityWorkspaces(env.home)) {
         addProject(ws);
       }
-    } catch {
-      // db unreadable
+    } catch (err) {
+      logDaemonDiagIfUnexpected("discovery.antigravity.workspaces", err);
     }
   }
   return { id, name, root: hasRoot ? homeRoot : dirname(storage!), projects };
@@ -431,8 +432,8 @@ export async function discoverObsidian(env = defaultEnv()): Promise<DiscoveredTo
       const name = basename(path);
       if (!isInvalidProjectName(name)) projects.push({ name, path, metadata: { ts: v.ts } });
     }
-  } catch {
-    // unreadable
+  } catch (err) {
+    logDaemonDiagIfUnexpected("discovery.obsidian.readJson", err, { file });
   }
   return { id: "obsidian", name: "Obsidian", root: dir, projects };
 }
@@ -449,8 +450,8 @@ export async function discoverWorkbuddy(env = defaultEnv()): Promise<DiscoveredT
     let dirs: string[] = [];
     try {
       dirs = (await readdir(projectsDir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
-    } catch {
-      // no projects yet
+    } catch (err) {
+      logDaemonDiagIfUnexpected("discovery.workbuddy.readdir", err, { projectsDir });
     }
     for (const dirName of dirs) {
       if (dirName.toLowerCase().includes(".memento-workbuddy-cli")) continue;
@@ -492,8 +493,8 @@ export async function discoverGeminiCli(env = defaultEnv()): Promise<DiscoveredT
         projects.push({ name, path: clean, metadata: { hash: entry.name } });
       }
     }
-  } catch {
-    // unreadable
+  } catch (err) {
+    logDaemonDiagIfUnexpected("discovery.gemini.readdir", err, { root });
   }
   return { id: "gemini", name: "Gemini CLI", root, projects };
 }
@@ -517,8 +518,8 @@ export async function discoverCopilotCli(env = defaultEnv()): Promise<Discovered
         projects.push({ name, path: clean });
       }
     }
-  } catch {
-    // unreadable
+  } catch (err) {
+    logDaemonDiagIfUnexpected("discovery.copilot.readdir", err, { stateDir });
   }
   return { id: "copilot", name: "Copilot CLI", root, projects };
 }

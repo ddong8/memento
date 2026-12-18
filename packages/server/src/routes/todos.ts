@@ -8,6 +8,7 @@ import type { AppEnv } from "../context";
 import { withoutNul } from "../db/client";
 import { todos } from "../db/pulled/schema";
 import { HttpError } from "../http";
+import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import { addTodo, cleanTitle, closedTodos, fingerprint, openTodos, parseDue, pySlice, todoCounts, todoOut } from "../services/todos";
 
 const CLOSED_DAYS = 14;
@@ -15,35 +16,22 @@ const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{1
 
 export const todoRoutes = new Hono<AppEnv>();
 
-/** A JSON object body whose listed fields are strings or null (pydantic `str | None`), 422 otherwise. */
-async function optionalStrings<K extends string>(c: Parameters<typeof currentUser>[0], keys: readonly K[], required: readonly K[] = []) {
-  let body: unknown;
-  const text = await c.req.text();
-  try {
-    body = JSON.parse(text);
-  } catch (e) {
-    const pos = Number(/position (\d+)/.exec(String((e as Error).message))?.[1] ?? 0);
-    throw new HttpError(422, [{ type: "json_invalid", loc: ["body", pos], msg: "JSON decode error", input: {}, ctx: { error: String((e as Error).message) } }]);
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new HttpError(422, [{ type: "model_attributes_type", loc: ["body"], msg: "Input should be a valid dictionary or object to extract fields from", input: body }]);
-  }
-  const b = body as Record<string, unknown>;
-  const errors: unknown[] = [];
-  const out = {} as Record<K, string | null | undefined>;
-  for (const k of keys) {
-    if (!(k in b)) {
-      if (required.includes(k)) errors.push({ type: "missing", loc: ["body", k], msg: "Field required", input: b });
-      continue;
-    }
-    const v = b[k];
-    if (v === null && !required.includes(k)) out[k] = null;
-    else if (typeof v === "string") out[k] = v;
-    else errors.push({ type: "string_type", loc: ["body", k], msg: "Input should be a valid string", input: v });
-  }
-  if (errors.length) throw new HttpError(422, errors);
-  return out;
-}
+const createTodoBodySchema = z.object({
+  title: z.string(),
+  detail: optionalNullableString,
+  project: optionalNullableString,
+  due: optionalNullableString,
+  source: optionalNullableString,
+});
+
+const updateTodoBodySchema = z.object({
+  title: optionalNullableString,
+  detail: optionalNullableString,
+  project: optionalNullableString,
+  due: optionalNullableString,
+  status: optionalNullableString,
+  evidence: optionalNullableString,
+});
 
 const bust = (c: Parameters<typeof currentUser>[0], userId: string) => cacheDeletePrefix(c.var.deps.redis(), `todos:${userId}:`);
 
@@ -67,10 +55,10 @@ todoRoutes.get("/", async (c) => {
 
 todoRoutes.post("/", async (c) => {
   const user = await currentUser(c);
-  const body = await optionalStrings(c, ["title", "detail", "project", "due", "source"] as const, ["title"] as const);
+  const body = await parseJsonBody(c, createTodoBodySchema);
   if (!cleanTitle(body.title)) throw new HttpError(400, "待办内容不能为空");
   const source = body.source === "manual" || body.source === "mcp" || body.source === "agent" ? body.source : "manual";
-  const [todo, created] = await addTodo(c.var.deps.db, user.id, body.title!, {
+  const [todo, created] = await addTodo(c.var.deps.db, user.id, body.title, {
     detail: body.detail,
     project: body.project,
     dueAt: parseDue(body.due),
@@ -83,7 +71,7 @@ todoRoutes.post("/", async (c) => {
 todoRoutes.put("/:id", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
-  const body = await optionalStrings(c, ["title", "detail", "project", "due", "status", "evidence"] as const);
+  const body = await parseJsonBody(c, updateTodoBodySchema);
   const id = c.req.param("id");
   if (!UUID_RE.test(id)) throw new HttpError(404, "not found");
   const [todo] = await db.select().from(todos).where(eq(todos.id, id.replace(/^(.{8})-?(.{4})-?(.{4})-?(.{4})-?(.{12})$/, "$1-$2-$3-$4-$5").toLowerCase())).limit(1);

@@ -5,6 +5,7 @@ export * from "./blueprint-auto.js";
 export * from "./capabilities.js";
 export * from "./config.js";
 export { Daemon, type DaemonStatus } from "./daemon.js";
+export * from "./diag-log.js";
 export * from "./discovery.js";
 export * from "./exec-env.js";
 export * from "./file-path.js";

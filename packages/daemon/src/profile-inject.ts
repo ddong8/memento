@@ -3,6 +3,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { homeDir, mementoDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
 /**
  * Resident-profile injection: keeps the user's published "about me" block in
@@ -166,8 +167,8 @@ export async function applyProfileInjection(options: {
         snapshotPath,
         JSON.stringify({ version: options.version ?? null, block, updatedAt: new Date().toISOString() }, null, 2),
       );
-    } catch {
-      // Best-effort offline snapshot
+    } catch (err) {
+      logDaemonDiagIfUnexpected("profile-inject.writeOfflineSnapshot", err);
     }
   }
 

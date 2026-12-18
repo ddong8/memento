@@ -1,0 +1,103 @@
+"use client";
+
+import { useCallback, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { api, authFetch, getApiBase } from "@/lib/api-client";
+import { steerableTaskId, type FollowUp } from "@/lib/ask/followups";
+import type { ChatAttachment, Turn } from "@/lib/ask/turns";
+
+export interface UseAskFollowUpQueueParams {
+  activeConversationIdRef: MutableRefObject<string | null>;
+  turnsRef: MutableRefObject<Turn[]>;
+}
+
+/**
+ * Manages mid-run follow-ups: steering directly into a running task when supported,
+ * queueing locally and on the server when not steerable, and withdrawing queued items.
+ */
+export function useAskFollowUpQueue({
+  activeConversationIdRef,
+  turnsRef,
+}: UseAskFollowUpQueueParams) {
+  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+  const followUpsRef = useRef<FollowUp[]>([]);
+  const flushingFollowUpsRef = useRef(false);
+  const followUpConvRef = useRef<string | null>(null);
+
+  const waitingFollowUps = useMemo(
+    () => followUps.filter((f) => f.status !== "sent"),
+    [followUps],
+  );
+  const sentFollowUpTexts = useMemo(
+    () => followUps.filter((f) => f.status === "sent").map((f) => f.text),
+    [followUps],
+  );
+
+  const updateFollowUps = useCallback((fn: (items: FollowUp[]) => FollowUp[]) => {
+    followUpsRef.current = fn(followUpsRef.current);
+    setFollowUps(followUpsRef.current);
+  }, []);
+
+  const dispatchFollowUp = useCallback(
+    (text: string, images: string[], attachments: ChatAttachment[] = []) => {
+      const at = Date.now();
+      const id = `fu-${at}-${Math.random().toString(36).slice(2, 8)}`;
+      const convId = activeConversationIdRef.current;
+      followUpConvRef.current = convId;
+      const hasMedia = images.length > 0 || attachments.length > 0;
+      const taskId = !hasMedia ? steerableTaskId(turnsRef.current) : null;
+      if (!taskId) {
+        updateFollowUps((items) => [...items, { id, text, at, images, attachments, status: "queued" }]);
+        if (convId && text.trim() && !hasMedia) {
+          api
+            .queueAskFollowUp(convId, text)
+            .then(
+              (r) =>
+                r?.queued &&
+                updateFollowUps((items) => items.map((f) => (f.id === id ? { ...f, held: true } : f))),
+            )
+            .catch(() => {});
+        }
+        return;
+      }
+      updateFollowUps((items) => [...items, { id, text, at, status: "sending" }]);
+      const settle = (ok: boolean, held = false) =>
+        updateFollowUps((items) =>
+          items.map((f) =>
+            f.id === id && f.status === "sending" ? { ...f, status: ok ? "sent" : "queued", held } : f,
+          ),
+        );
+      authFetch(`${getApiBase()}/api/tasks/${taskId}/input`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: text }),
+      })
+        .then((res) => res.json().catch(() => ({})))
+        .then((data: { ok?: boolean; queued?: boolean }) => settle(Boolean(data?.ok), Boolean(data?.queued)))
+        .catch(() => settle(false));
+    },
+    [activeConversationIdRef, turnsRef, updateFollowUps],
+  );
+
+  const removeWaitingFollowUp = useCallback(
+    (item: FollowUp) => {
+      updateFollowUps((items) => items.filter((x) => x.id !== item.id));
+      const convId = followUpConvRef.current;
+      if (item.held && convId) {
+        void api.withdrawAskFollowUp(convId, item.text).catch(() => {});
+      }
+    },
+    [updateFollowUps],
+  );
+
+  return {
+    followUps,
+    followUpsRef,
+    flushingFollowUpsRef,
+    followUpConvRef,
+    waitingFollowUps,
+    sentFollowUpTexts,
+    updateFollowUps,
+    dispatchFollowUp,
+    removeWaitingFollowUp,
+  };
+}

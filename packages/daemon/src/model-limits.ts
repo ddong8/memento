@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { homeDir, mementoDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
 /**
  * Models out of quota while the agent's other models still answer: Antigravity counts each model on its
@@ -57,8 +58,8 @@ function load(): Map<string, Entry> {
   try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, Entry>;
     for (const [k, v] of Object.entries(saved)) if (v && typeof v.until === "number" && v.until > Date.now()) state.set(k, v);
-  } catch {
-    // none yet, or unreadable: start empty
+  } catch (err) {
+    logDaemonDiagIfUnexpected("model-limits.load", err, { file });
   }
   return state;
 }
@@ -70,8 +71,8 @@ function save(): void {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(`${file}.tmp`, JSON.stringify(Object.fromEntries(load())));
     renameSync(`${file}.tmp`, file);
-  } catch {
-    // kept in memory
+  } catch (err) {
+    logDaemonDiagIfUnexpected("model-limits.save", err, { file });
   }
 }
 

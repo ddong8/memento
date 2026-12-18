@@ -3,6 +3,7 @@ import { mkdir, readdir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { deviceFilePath } from "./file-path.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { assertPathAllowed, managedPolicy, pathAllowed, type ManagedPolicy } from "./managed-policy.js";
 import { homeDir } from "./config.js";
 
@@ -239,8 +240,8 @@ export async function createDirectory(
         return { ok: true, path: target, name: check.name, parent, created: false };
       }
       return { ok: false, error: `已存在同名文件：${check.name}` };
-    } catch {
-      // Does not exist yet; create it below.
+    } catch (err) {
+      logDaemonDiagIfUnexpected("fs-browse.statTargetBeforeMkdir", err, { target });
     }
 
     await mkdir(target, { recursive: false });

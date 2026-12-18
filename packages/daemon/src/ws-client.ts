@@ -7,6 +7,7 @@ import WebSocket from "ws";
 import { AgentLogins, LOGIN_AGENTS, type LoginAgent } from "./agent-login.js";
 import { probeCapabilities } from "./capabilities.js";
 import type { CollectorConfig } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { deviceFilePath } from "./file-path.js";
 import { createDirectory, listDirectories } from "./fs-browse.js";
 import { executionEnvironment, resetExecutionEnvironmentCache } from "./exec-env.js";
@@ -177,8 +178,8 @@ export class WsTaskClient {
       } catch (err) {
         try {
           await reader.cancel();
-        } catch {
-          /* ignore */
+        } catch (cancelErr) {
+          logDaemonDiagIfUnexpected("ws-client.cancelStreamReader", cancelErr);
         }
         ws.destroy();
         throw err;
@@ -300,8 +301,8 @@ export class WsTaskClient {
         this.log("WebSocket close handshake timed out; forcing terminate()");
         try {
           ws.terminate();
-        } catch {
-          // ignore
+        } catch (err) {
+          logDaemonDiagIfUnexpected("ws-client.closeGrace.timeoutTerminate", err);
         }
       }
     }, this.rerouteCloseGraceMs);
@@ -313,8 +314,8 @@ export class WsTaskClient {
       clearTimeout(timer);
       try {
         ws.terminate();
-      } catch {
-        // ignore
+      } catch (err) {
+        logDaemonDiagIfUnexpected("ws-client.closeGrace.fallbackTerminate", err);
       }
     }
   }
@@ -324,8 +325,8 @@ export class WsTaskClient {
     this.terminatingSockets.add(ws);
     try {
       ws.terminate();
-    } catch {
-      // ignore
+    } catch (err) {
+      logDaemonDiagIfUnexpected("ws-client.terminateStaleSocket", err, { reason });
     }
     if (wasLan) {
       this.route?.drop(reason);
@@ -728,7 +729,9 @@ export class WsTaskClient {
       if (ws?.readyState === WebSocket.OPEN) {
         try {
           ws.send(JSON.stringify(message));
-        } catch {}
+        } catch (err) {
+          logDaemonDiagIfUnexpected("ws-client.sendImmediate", err);
+        }
       }
       return;
     }

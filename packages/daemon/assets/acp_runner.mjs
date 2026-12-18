@@ -9,6 +9,158 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
+// packages/daemon/src/diag-log.ts
+var DEFAULT_DIAG_WINDOW_MS = 5 * 60 * 1e3;
+var MAX_THROTTLE_KEYS = 512;
+var EXPECTED_FS_ERROR_CODES = /* @__PURE__ */ new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ESRCH",
+  "EPIPE",
+  "ERR_STREAM_DESTROYED",
+  "ERR_USE_AFTER_CLOSE",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ECANCELED"
+]);
+var throttleMap = /* @__PURE__ */ new Map();
+var customSink = null;
+var diagForwarder = null;
+var SENSITIVE_KEY_RE = /(?:token|secret|password|passwd|pwd|authorization|cookie|csrf|api[_-]?key|credential|bearer|private[_-]?key|session[_-]?key|access[_-]?key|(?:^|[_-])auth(?:$|[_-]))/i;
+var SENSITIVE_CAMEL_AUTH_RE = /(?:^|[_-])auth[A-Z]/;
+function isSensitiveKey(key) {
+  return SENSITIVE_KEY_RE.test(key) || SENSITIVE_CAMEL_AUTH_RE.test(key);
+}
+var SECRET_PATTERNS = [
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [REDACTED]"],
+  [/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, "Basic [REDACTED]"],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_JWT]"],
+  [/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|glpat|xoxb|xoxp|AIza)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]"],
+  [/([?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|password|csrf|auth)=)[^&\s]+/gi, "$1[REDACTED]"],
+  [/((?:authorization|cookie|x-api-key|x-csrf-token)\s*[:=]\s*)[^\s,;]+/gi, "$1[REDACTED]"]
+];
+function extractErrorCode(err) {
+  let cur = err;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth++) {
+    const rec = cur;
+    if (typeof rec.code === "string" && rec.code.trim()) {
+      return rec.code.trim();
+    }
+    cur = rec.cause;
+  }
+  return void 0;
+}
+function isExpectedFsError(err, extraCodes) {
+  const code = extractErrorCode(err);
+  if (!code) return false;
+  if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
+  if (extraCodes && extraCodes.includes(code)) return true;
+  return false;
+}
+function sanitizeDiagValue(value, maxLen = 160) {
+  let raw;
+  if (value === null) raw = "null";
+  else if (value === void 0) raw = "";
+  else if (typeof value === "string") raw = value;
+  else if (typeof value === "number" || typeof value === "boolean") raw = String(value);
+  else if (value instanceof Error) raw = value.message || value.name;
+  else {
+    try {
+      raw = JSON.stringify(value);
+    } catch {
+      raw = Object.prototype.toString.call(value);
+    }
+  }
+  let clean = raw.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  for (const [pattern, replacement] of SECRET_PATTERNS) {
+    clean = clean.replace(pattern, replacement);
+  }
+  if (clean.length > maxLen) {
+    return `${clean.slice(0, Math.max(0, maxLen - 3))}...`;
+  }
+  return clean;
+}
+function formatDiagContext(context) {
+  if (!context) return "";
+  const parts = [];
+  for (const [rawKey, rawVal] of Object.entries(context)) {
+    if (rawVal === void 0) continue;
+    const key = rawKey.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 48);
+    if (!key) continue;
+    const val = isSensitiveKey(rawKey) ? "[REDACTED]" : sanitizeDiagValue(rawVal, 160);
+    parts.push(/\s/.test(val) || !val ? `${key}=${JSON.stringify(val)}` : `${key}=${val}`);
+  }
+  return parts.join(" ");
+}
+function extractErrorMessage(err) {
+  if (err instanceof Error) {
+    const base = err.message ? `${err.name}: ${err.message}` : err.name;
+    return sanitizeDiagValue(base, 240);
+  }
+  return sanitizeDiagValue(err, 240);
+}
+function emitDiagLine(line) {
+  if (customSink) {
+    try {
+      customSink(line);
+    } catch (_sinkErr) {
+      void _sinkErr;
+    }
+    return;
+  }
+  try {
+    process.stderr.write(`${line}
+`);
+  } catch (_stderrErr) {
+    void _stderrErr;
+  }
+  if (diagForwarder) {
+    try {
+      diagForwarder(line);
+    } catch (_forwardErr) {
+      void _forwardErr;
+    }
+  }
+}
+function logDaemonDiag(key, err, context, opts2) {
+  if (process.env.MEMENTO_DIAG_LOG === "0") return false;
+  const now = opts2?.now ?? Date.now();
+  const windowMs = opts2?.windowMs ?? DEFAULT_DIAG_WINDOW_MS;
+  const existing = throttleMap.get(key);
+  let suppressed = 0;
+  if (existing) {
+    if (windowMs > 0 && now - existing.lastLoggedAt < windowMs) {
+      existing.suppressed += 1;
+      return false;
+    }
+    suppressed = existing.suppressed;
+    existing.lastLoggedAt = now;
+    existing.suppressed = 0;
+  } else {
+    if (throttleMap.size >= MAX_THROTTLE_KEYS) {
+      const oldestKey = throttleMap.keys().next().value;
+      if (oldestKey !== void 0) throttleMap.delete(oldestKey);
+    }
+    throttleMap.set(key, { lastLoggedAt: now, suppressed: 0 });
+  }
+  const safeKey = sanitizeDiagValue(key, 80) || "unknown";
+  const code = extractErrorCode(err);
+  const msg = extractErrorMessage(err);
+  const ctx = formatDiagContext(context);
+  const segments = [`[daemon:diag]`, `key=${safeKey}`];
+  if (code) segments.push(`code=${sanitizeDiagValue(code, 48)}`);
+  segments.push(`msg=${JSON.stringify(msg)}`);
+  if (ctx) segments.push(ctx);
+  if (suppressed > 0) segments.push(`suppressed=${suppressed}`);
+  emitDiagLine(segments.join(" "));
+  return true;
+}
+function logDaemonDiagIfUnexpected(key, err, context, opts2) {
+  if (isExpectedFsError(err, opts2?.extraExpectedCodes)) return false;
+  if (opts2?.ignoreSyntaxError && err instanceof SyntaxError) return false;
+  return logDaemonDiag(key, err, context, opts2);
+}
+
 // packages/daemon/src/acp-runner/protocol.ts
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var str = (v) => typeof v === "string" ? v : "";
@@ -308,7 +460,8 @@ function killProcessTree(proc, options) {
         if (typeof proc === "object" && proc?.kill) {
           try {
             proc.kill("SIGKILL");
-          } catch {
+          } catch (err) {
+            logDaemonDiagIfUnexpected("process-tree.winFallbackKill", err);
           }
         }
       });
@@ -327,22 +480,26 @@ function killProcessTree(proc, options) {
       for (const d of descendants) {
         try {
           process.kill(d, sig);
-        } catch {
+        } catch (err) {
+          logDaemonDiagIfUnexpected("process-tree.killDescendant", err, { pid: d, sig });
         }
       }
       if (typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
         try {
           proc.kill(sig);
-        } catch {
+        } catch (err) {
+          logDaemonDiagIfUnexpected("process-tree.killProc", err, { sig });
         }
       }
       try {
         process.kill(-pid, sig);
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("process-tree.killGroup", err, { pid, sig });
       }
       try {
         process.kill(pid, sig);
-      } catch {
+      } catch (err) {
+        logDaemonDiagIfUnexpected("process-tree.killPid", err, { pid, sig });
       }
     };
     const hardKill = async () => {
@@ -431,7 +588,8 @@ var exiting = false;
 async function terminateAgentTree(force = false) {
   try {
     agent.stdin.end();
-  } catch {
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-runner.endAgentStdin", err);
   }
   if (!agent.pid) return;
   const target = agent.exitCode === null && agent.signalCode === null ? agent : agent.pid;
@@ -571,7 +729,8 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
         qid = str(m.question_id);
         text = str(m.answer);
       }
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("acp-runner.parseStdin", err, void 0, { ignoreSyntaxError: true });
     }
   }
   const w = qid ? waiting.get(qid) : waiting.size ? [...waiting.entries()][0][1] : void 0;
@@ -677,7 +836,8 @@ agent.on("exit", (code) => {
       const tmp = `${cachePath}.tmp`;
       writeFileSync(tmp, JSON.stringify({ models: availableModels, defaultModel: currentModelId, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2), "utf8");
       renameSync(tmp, cachePath);
-    } catch {
+    } catch (err) {
+      logDaemonDiagIfUnexpected("acp-runner.writeModelCache", err);
     }
   }
   let activeModel = currentModelId;

@@ -704,18 +704,21 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
     const res = await runDailyTableRetention({ db: fakeDb, settings: makeSettings(), redis: () => null });
     expect(res.tasks_trimmed).toBe(2);
     expect(res.document_versions_deleted).toBe(1);
+    expect(res.metrics_snapshots_deleted).toBe(1);
     expect(executed[0]).toContain("device_tasks");
     expect(executed[0]).toContain("system_prompt_append");
     expect(executed[1]).toContain("document_versions");
     expect(executed[1]).toContain("row_number()");
+    expect(executed[2]).toContain("metrics_snapshots");
     expect(SCHEDULED_JOBS.some((j) => j.name === "daily-table-retention")).toBe(true);
   });
 
   it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 6 redundant indexes including summary_trgm, and keeps idx_doc_versions_doc_synced", async () => {
     expect(ALTER_LOCK_TIMEOUT).toBe("5s");
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261218_010_system_settings_and_trgm_dedupe");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261219_011_metrics_snapshots");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("storage_object_refs");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("system_settings");
+    expect(IDEMPOTENT_TABLES.join("\n")).toContain("metrics_snapshots");
 
     for (const stmt of IDEMPOTENT_INDEXES) {
       expect(stmt).toMatch(/^CREATE (?:UNIQUE )?INDEX CONCURRENTLY IF NOT EXISTS /);

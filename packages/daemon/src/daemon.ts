@@ -18,6 +18,7 @@ import {
   syncLocalUserBlueprint,
 } from "./blueprint-auto.js";
 import { homeDir, loadConfig, mementoDir, saveConfig, withRemoteExecKey, type CollectorConfig } from "./config.js";
+import { logDaemonDiagIfUnexpected, setDaemonDiagForwarder } from "./diag-log.js";
 import { discoverAll, toolReport, type DiscoveredTool } from "./discovery.js";
 import { resetExecutionEnvironmentCache, waitForPendingProcessKills } from "./exec-env.js";
 import { checkStop, GUARD_TOOLS, type GuardTool, type StopInput, type Verdict } from "./guard.js";
@@ -121,6 +122,7 @@ export class Daemon extends EventEmitter {
 
   async start(configOverride?: CollectorConfig): Promise<void> {
     if (this.running) return;
+    setDaemonDiagForwarder(this.log);
     this.log("Starting Memento daemon (Node)...");
     let config = configOverride ?? (await loadConfig());
     if (!config.token) throw new Error("没有 collector token：先在应用里登录，或设置 MEMENTO_SERVER_TOKEN");
@@ -244,6 +246,7 @@ export class Daemon extends EventEmitter {
     this.ingest = undefined;
     this.running = false;
     this.online = false;
+    setDaemonDiagForwarder(null);
     this.notify();
     this.log("Daemon stopped.");
   }
@@ -468,8 +471,8 @@ export class Daemon extends EventEmitter {
     try {
       const text = await readFile(join(mementoDir(homeDir()), "logs", "desktop-daemon.log"), "utf8");
       fileLines = text.split("\n").filter(Boolean).slice(-DEVICE_LOG_FILE_LINES);
-    } catch {
-      // headless daemon: no app log file
+    } catch (err) {
+      logDaemonDiagIfUnexpected("daemon.uploadLogs.readAppLog", err);
     }
     const lines = [...fileLines, "---- daemon (this run) ----", ...this.logs];
     const ok = await this.ingest?.uploadDeviceLog(lines);

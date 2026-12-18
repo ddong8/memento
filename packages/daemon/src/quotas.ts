@@ -9,6 +9,7 @@ import https from "node:https";
 import { type AgyModel, listAgyModels } from "./agy-models.js";
 import { type AntigravityLanguageServer, findAntigravityLanguageServer, officialAgyCli } from "./antigravity.js";
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { clearModelLimit, defaultModel, limitedModels, modelFamily, noteModelLimit, type LimitAgent, type LimitedModel } from "./model-limits.js";
 import { executionEnvironment, findExecutable, killProcessTree, prepareCommand, withAgySilentEnv } from "./exec-env.js";
 import { discoverWorkbuddyGateway, isWorkbuddyInstalled, workbuddyAuthDir, workbuddyGatewayLoginSaved } from "./workbuddy.js";
@@ -488,7 +489,9 @@ async function cloudcode(method: string, token: string, body: unknown): Promise<
         signal: AbortSignal.timeout(8000),
       });
       if (res.ok) return (await res.json()) as unknown;
-    } catch {}
+    } catch (err) {
+      logDaemonDiagIfUnexpected("quotas.antigravityLsRpc", err, undefined, { extraExpectedCodes: ["ECONNREFUSED", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "ABORT_ERR"] });
+    }
   }
   return undefined;
 }
@@ -662,8 +665,8 @@ async function writeAgyCliDiskCache(home: string, usage: AgyQuotaSummaryRaw | un
       JSON.stringify({ updated_at: Date.now(), usage, ...(models?.length ? { models } : {}) }, null, 2),
       "utf8",
     );
-  } catch {
-    // ignore cache write failure
+  } catch (err) {
+    logDaemonDiagIfUnexpected("quotas.saveAntigravityCache", err);
   }
 }
 
@@ -852,7 +855,9 @@ async function readClaudeCredentials(env: NodeJS.ProcessEnv): Promise<unknown> {
     if (res.code === 0 && res.stdout.trim()) {
       try {
         return JSON.parse(res.stdout.trim());
-      } catch {}
+      } catch (err) {
+        logDaemonDiagIfUnexpected("quotas.readKeychainJson", err);
+      }
     }
   }
   // Linux and Windows, or a Mac without a usable keychain: Claude Code's plaintext store.
@@ -898,7 +903,9 @@ async function rememberClaudeUsage(usage: ClaudeUsage, account?: string): Promis
   try {
     await mkdir(join(homeDir(), ".memento"), { recursive: true });
     await writeFile(claudeUsageFile(), JSON.stringify(lastClaudeUsage));
-  } catch {}
+  } catch (err) {
+    logDaemonDiagIfUnexpected("quotas.saveClaudeUsage", err);
+  }
 }
 
 async function rememberedClaudeUsage(account?: string): Promise<{ usage: ClaudeUsage; at: number } | undefined> {
@@ -1006,7 +1013,9 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
     if (existsSync(cJsonPath)) {
       try {
         d = JSON.parse(await readFile(cJsonPath, "utf8")) as ClaudeJsonFile;
-      } catch {}
+      } catch (err) {
+        logDaemonDiagIfUnexpected("quotas.readClaudeJson", err, { path: cJsonPath });
+      }
     }
 
     const sJsonPath = join(claudeDir, "settings.json");
@@ -1014,7 +1023,9 @@ export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaI
     if (existsSync(sJsonPath)) {
       try {
         sJson = JSON.parse(await readFile(sJsonPath, "utf8")) as ClaudeSettingsFile;
-      } catch {}
+      } catch (err) {
+        logDaemonDiagIfUnexpected("quotas.readClaudeSettings", err, { path: sJsonPath });
+      }
     }
 
     const oauth = d.oauthAccount || {};
@@ -1362,8 +1373,8 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Pro
         clearTimeout(timer);
         try {
           child.stdin?.end();
-        } catch {
-          // gone already
+        } catch (err) {
+          logDaemonDiagIfUnexpected("quotas.codexAppServer.endStdin", err);
         }
         const isDirectNativeCodex = process.platform === "win32" && /[\\/]codex\.exe$/i.test(resolved.executable);
         if (process.platform === "win32" && !isDirectNativeCodex) {
@@ -1371,8 +1382,8 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Pro
         } else {
           try {
             child.kill();
-          } catch {
-            // gone already
+          } catch (err) {
+            logDaemonDiagIfUnexpected("quotas.codexAppServer.kill", err);
           }
         }
         resolve(v);
@@ -1396,8 +1407,8 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Pro
           try {
             const msg = JSON.parse(line) as { id?: number; result?: unknown };
             if (msg.id === 2) finish(msg.result && typeof msg.result === "object" ? (msg.result as CodexRateLimits) : undefined);
-          } catch {
-            // not JSON
+          } catch (err) {
+            logDaemonDiagIfUnexpected("quotas.codexAppServer.parseLine", err, undefined, { ignoreSyntaxError: true });
           }
         }
       });
@@ -1448,7 +1459,9 @@ export async function probeCodexQuota(home = homeDir()): Promise<ToolQuotaInfo> 
               planType = authInfo.chatgpt_plan_type;
             }
           }
-        } catch {}
+        } catch (err) {
+          logDaemonDiagIfUnexpected("quotas.codex.decodeJwt", err, undefined, { ignoreSyntaxError: true });
+        }
       }
 
       const hasApiKey = Boolean(d.OPENAI_API_KEY || process.env.OPENAI_API_KEY);
@@ -1492,7 +1505,9 @@ export async function probeCodexQuota(home = homeDir()): Promise<ToolQuotaInfo> 
               });
             }
           }
-        } catch {}
+        } catch (err) {
+          logDaemonDiagIfUnexpected("quotas.codex.parseCachedModels", err);
+        }
       }
 
       // The real quota left, from Codex itself (a ChatGPT sign-in; an API key is billed per token instead)
@@ -1583,7 +1598,9 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
         uid = String(primary.uid || "").trim();
         editionType = String(primary.editionType || "free").trim();
         isPro = Boolean(primary.isPro);
-      } catch {}
+      } catch (err) {
+        logDaemonDiagIfUnexpected("quotas.workbuddy.parseUserInfo", err);
+      }
     }
 
     const gateway = await discoverWorkbuddyGateway(home);
@@ -1609,7 +1626,9 @@ export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaIn
             });
           }
         }
-      } catch {}
+      } catch (err) {
+        logDaemonDiagIfUnexpected("quotas.workbuddy.readModels", err);
+      }
     }
 
     const defaultModelStatus = gateway

@@ -5,10 +5,38 @@ import { Hono } from "hono";
 import { currentUser, type UserRow } from "../auth/current-user";
 import type { AppEnv, Deps } from "../context";
 import { agentPlans } from "../db/pulled/schema";
-import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
+import { HttpError, normalizeUuid, queryInt } from "../http";
+import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import * as planService from "../services/plan-service";
 
 export const planRoutes = new Hono<AppEnv>();
+
+const finiteNumField = z
+  .union([
+    z.number().finite(),
+    z
+      .string()
+      .regex(/^\s*[+-]?\d+(?:\.\d+)?\s*$/)
+      .transform((s) => Number(s.trim())),
+  ])
+  .nullable()
+  .optional();
+
+const createPlanBodySchema = z.object({
+  goal: optionalNullableString,
+  cwd: optionalNullableString,
+  source_device_id: optionalNullableString,
+  project_id: optionalNullableString,
+  auto_start: z.boolean().nullable().optional(),
+  title: optionalNullableString,
+  review: z.boolean().nullable().optional(),
+  max_parallel: finiteNumField,
+  step_timeout: finiteNumField,
+});
+
+const editPlanStepsBodySchema = z.object({
+  steps: z.array(z.unknown()).optional().default([]),
+});
 
 async function ownPlan(deps: Deps, user: UserRow, planId: string) {
   const pid = normalizeUuid(planId);
@@ -25,18 +53,18 @@ function mustPlan(plan: planService.AgentPlanRow | null) {
 
 planRoutes.post("", async (c) => {
   const user = await currentUser(c);
-  const body = await parseJsonObject(c);
+  const body = await parseJsonBody(c, createPlanBodySchema);
   const goal = typeof body.goal === "string" ? body.goal.trim() : "";
   if (!goal) throw new HttpError(400, "任务内容不能为空");
   const options: Record<string, unknown> = { review: body.review !== false };
-  if (body.max_parallel) options.max_parallel = Math.max(1, Math.min(Number(body.max_parallel), 8));
-  if (body.step_timeout) options.step_timeout = Math.max(300, Math.min(Number(body.step_timeout), 14400));
+  if (body.max_parallel) options.max_parallel = Math.max(1, Math.min(body.max_parallel, 8));
+  if (body.step_timeout) options.step_timeout = Math.max(300, Math.min(body.step_timeout, 14400));
   const plan = await planService.createPlan(c.var.deps, user, goal, {
-    cwd: typeof body.cwd === "string" ? body.cwd : null,
-    sourceDeviceId: typeof body.source_device_id === "string" ? body.source_device_id : null,
-    projectId: typeof body.project_id === "string" ? body.project_id : null,
+    cwd: body.cwd ?? null,
+    sourceDeviceId: body.source_device_id ?? null,
+    projectId: body.project_id ?? null,
     autoStart: body.auto_start !== false,
-    title: typeof body.title === "string" ? body.title : "",
+    title: body.title ?? "",
     options,
   });
   return c.json(planService.planOut(plan));
@@ -89,9 +117,8 @@ planRoutes.put("/:plan_id/steps", async (c) => {
   const user = await currentUser(c);
   const plan = await ownPlan(c.var.deps, user, c.req.param("plan_id"));
   if (plan.status !== "ready") throw new HttpError(409, "只能在开始前修改子任务");
-  const body = await parseJsonObject(c);
-  const steps = Array.isArray(body.steps) ? body.steps : [];
-  return c.json(mustPlan(await planService.editSteps(c.var.deps, user, plan.id, steps)));
+  const body = await parseJsonBody(c, editPlanStepsBodySchema);
+  return c.json(mustPlan(await planService.editSteps(c.var.deps, user, plan.id, body.steps)));
 });
 
 planRoutes.post("/:plan_id/steps/:step_id/retry", async (c) => {

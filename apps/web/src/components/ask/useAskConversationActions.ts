@@ -5,7 +5,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -168,7 +167,6 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
     isZh,
   } = params;
 
-  const [isCompactingAi, setIsCompactingAi] = useState(false);
   const warmedAskRef = useRef(false);
   const pendingConfigPatchRef = useRef<{ convId: string; patch: Record<string, unknown> } | null>(null);
 
@@ -455,67 +453,6 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
     [activeConversationIdRef, deleteConfirmMessage, deletedConversationIds, isZh, setConversations],
   );
 
-  const handleCompactAiNow = useCallback(async () => {
-    const cid = activeConversationIdRef.current;
-    if (!cid || isCompactingAi || streamingRef.current) return;
-    setIsCompactingAi(true);
-    setAiCompactSavedText(null);
-    try {
-      const res = await api.compactAskConversation(cid, 4);
-      conversationTurnsCache.delete(cid);
-      if (activeConversationIdRef.current !== cid) return;
-      if (res.stats) {
-        setAiContext(res.stats);
-      }
-      if (res.compacted) {
-        const beforeK = (res.before_tokens / 1000).toFixed(1);
-        const afterK = (res.after_tokens / 1000).toFixed(1);
-        setAiCompactSavedText(isZh ? `已压缩 ${beforeK}k → ${afterK}k` : `Compacted ${beforeK}k → ${afterK}k`);
-        showInAppToast(
-          isZh ? "上下文已压缩" : "Context compacted",
-          isZh ? `已提炼前 ${res.compacted_turns ?? 0} 条对话（${beforeK}k → ${afterK}k）` : `${beforeK}k → ${afterK}k tokens`,
-        );
-      } else {
-        showInAppToast(
-          isZh ? "暂无需压缩" : "No compaction needed",
-          res.reason || (isZh ? "当前上下文仍在轻量化范围内" : "Context is already compact"),
-        );
-      }
-    } catch (e) {
-      showInAppToast(isZh ? "压缩失败" : "Compaction failed", e instanceof Error ? e.message : String(e));
-    } finally {
-      setIsCompactingAi(false);
-    }
-  }, [activeConversationIdRef, isCompactingAi, isZh, setAiCompactSavedText, setAiContext, streamingRef]);
-
-  const handleResetAiCheckpoint = useCallback(async () => {
-    const cid = activeConversationIdRef.current;
-    if (!cid || isCompactingAi || streamingRef.current) return;
-    try {
-      await api.resetAskConversationCompact(cid);
-      conversationTurnsCache.delete(cid);
-      if (activeConversationIdRef.current !== cid) return;
-      setAiContext((prev) =>
-        prev
-          ? {
-              ...prev,
-              has_checkpoint: false,
-              checkpoint_summary: "",
-              compacted_turns: 0,
-              estimated_tokens: prev.raw_tokens ?? prev.estimated_tokens,
-            }
-          : null,
-      );
-      setAiCompactSavedText(null);
-      showInAppToast(
-        isZh ? "已清除压缩快照" : "Checkpoint cleared",
-        isZh ? "后续对话将重新基于原始上下文计算" : "History context reset",
-      );
-    } catch (e) {
-      showInAppToast(isZh ? "操作失败" : "Failed", e instanceof Error ? e.message : String(e));
-    }
-  }, [activeConversationIdRef, isCompactingAi, isZh, setAiCompactSavedText, setAiContext, streamingRef]);
-
   const handleWarmupAsk = useCallback(() => {
     if (!warmedAskRef.current) {
       warmedAskRef.current = true;
@@ -588,9 +525,6 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
     renameConversation,
     performTogglePinConversation,
     performDeleteConversation,
-    isCompactingAi,
-    handleCompactAiNow,
-    handleResetAiCheckpoint,
     handleWarmupAsk,
     activeConversation,
     runningConversationIds,

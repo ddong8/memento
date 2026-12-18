@@ -5,6 +5,7 @@ namespace: memento
 
 resources:
 - api-ts.yaml
+- api-worker.yaml
 - web.yaml
 - studio.yaml
 - ingress.yaml

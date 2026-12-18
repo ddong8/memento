@@ -19,7 +19,8 @@ import {
   knowledgeObservations,
   knowledgeRelations,
   userMemories } from "../db/pulled/schema";
-import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
+import { HttpError, normalizeUuid, pathUuid, queryInt } from "../http";
+import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import { pgToIso } from "../pytime";
 import { DEFAULT_SEARCH_MAX_TOKENS, documentHappenedAt, retrieveMemoryPassages } from "../services/ask-retrieval";
 import { cluster } from "../services/cluster";
@@ -39,6 +40,34 @@ import { isRerankConfigured, resolveUserRerankSettings } from "../services/reran
 import { seesAll } from "../services/visibility";
 
 export const memoryRoutes = new Hono<AppEnv>();
+
+const createObservationBodySchema = z.object({
+  content: z.string().min(1),
+  entity_name: optionalNullableString,
+  entity_type: optionalNullableString,
+});
+
+const upsertCoreMemoryBodySchema = z.object({
+  category: optionalNullableString,
+  key: optionalNullableString,
+  content: optionalNullableString,
+  confidence: z.number().finite().nullable().optional(),
+  parent_id: optionalNullableString,
+  tree_path: optionalNullableString,
+  is_folder: z.boolean().nullable().optional(),
+});
+
+const runDreamBodySchema = z.object({
+  days_back: z.number().finite().nullable().optional(),
+  start_date: optionalNullableString,
+  end_date: optionalNullableString,
+});
+
+const dreamBackfillBodySchema = z.object({
+  chunk_days: z.number().finite().nullable().optional(),
+  max_chunks: z.number().finite().nullable().optional(),
+  run_async: z.boolean().nullable().optional(),
+});
 
 async function bustUserMemoryCache(deps: Deps, userId: string): Promise<void> {
   const redis = deps.redis();
@@ -288,11 +317,10 @@ memoryRoutes.get("/search", async (c) => {
 memoryRoutes.post("/observations", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
-  const body = await parseJsonObject(c);
-  const content = typeof body.content === "string" ? body.content : "";
-  if (!content) throw new HttpError(422, [{ type: "missing", loc: ["body", "content"], msg: "Field required", input: body }]);
-  const name = (typeof body.entity_name === "string" ? body.entity_name.trim() : "") || "Note";
-  const etype = (typeof body.entity_type === "string" ? body.entity_type.trim() : "") || "concept";
+  const body = await parseJsonBody(c, createObservationBodySchema);
+  const content = body.content;
+  const name = (body.entity_name?.trim() || "") || "Note";
+  const etype = (body.entity_type?.trim() || "") || "concept";
 
   let entity = await findEntity(db, user.id, name, etype);
   if (!entity) {
@@ -649,17 +677,17 @@ memoryRoutes.post("/core", async (c) => {
   const { db, settings } = deps;
   const redis = deps.redis();
   const user = await currentUser(c);
-  const body = await parseJsonObject(c);
-  const cat = String(body.category || "general").trim().toLowerCase();
-  const key = String(body.key || "").trim().toLowerCase().replaceAll(" ", "_");
-  const content = String(body.content || "").trim();
+  const body = await parseJsonBody(c, upsertCoreMemoryBodySchema);
+  const cat = (body.category || "general").trim().toLowerCase();
+  const key = (body.key || "").trim().toLowerCase().replaceAll(" ", "_");
+  const content = (body.content || "").trim();
   const confidence = typeof body.confidence === "number" ? body.confidence : 1.0;
-  const parentId = typeof body.parent_id === "string" && body.parent_id ? normalizeUuid(body.parent_id) : null;
+  const parentId = body.parent_id ? normalizeUuid(body.parent_id) : null;
   const isFolder = Boolean(body.is_folder ?? false);
 
   if (!key || !content) return c.json({ error: "key and content are required" });
 
-  let treePath = typeof body.tree_path === "string" ? body.tree_path : "";
+  let treePath = body.tree_path ?? "";
   if (!treePath) {
     if (parentId) {
       const [parent] = await db
@@ -734,7 +762,7 @@ memoryRoutes.put("/core/:memory_id", async (c) => {
   const redis = deps.redis();
   const user = await currentUser(c);
   const mid = pathUuid(c, "memory_id");
-  const body = await parseJsonObject(c);
+  const body = await parseJsonBody(c, upsertCoreMemoryBodySchema);
 
   const [mem] = await db
     .select()
@@ -832,10 +860,10 @@ memoryRoutes.get("/dreams/:dream_id", async (c) => {
 memoryRoutes.post("/dream", async (c) => {
   const { db, settings } = c.var.deps;
   const user = await currentUser(c);
-  const body = await parseJsonObject(c).catch(() => ({} as Record<string, unknown>));
+  const body = await parseJsonBody(c, runDreamBodySchema, { allowEmpty: true });
   const daysBack = typeof body.days_back === "number" ? body.days_back : 1;
-  const startDate = typeof body.start_date === "string" && body.start_date ? body.start_date : null;
-  const endDate = typeof body.end_date === "string" && body.end_date ? body.end_date : null;
+  const startDate = body.start_date ? body.start_date : null;
+  const endDate = body.end_date ? body.end_date : null;
   const journal = await runDreamingPipeline(db, settings, c.var.deps.redis(), user, {
     daysBack,
     startDate,
@@ -859,7 +887,7 @@ memoryRoutes.get("/dream/backfill/status", async (c) => {
 memoryRoutes.post("/dream/backfill", async (c) => {
   const deps = c.var.deps;
   const user = await currentUser(c);
-  const body = await parseJsonObject(c).catch(() => ({} as Record<string, unknown>));
+  const body = await parseJsonBody(c, dreamBackfillBodySchema, { allowEmpty: true });
   const chunkDays = typeof body.chunk_days === "number" ? body.chunk_days : 3;
   const maxChunks = typeof body.max_chunks === "number" ? body.max_chunks : 30;
   const runAsync = body.run_async !== false;

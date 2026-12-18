@@ -1,25 +1,25 @@
 {
-  "version": "1.0.214",
-  "title": "Memento v1.0.214",
+  "version": "1.0.215",
+  "title": "Memento v1.0.215",
   "release_notes": "1. 全链路安全与稳定性加固：修补分享文档越权访问（IDOR）与 4 处服务端 SSRF、收紧生产 CORS 策略、消除 WS 超时未捕获异常崩溃风险、密码校验升级为异步 bcrypt 不再阻塞事件循环，并补齐 Web 与移动端消息桥同源与深链协议校验\n2. 桌面单机版与 Windows 体验大幅升级：Windows 前台采样改为单常驻轻量进程（彻底告别每 5 秒触发 C# 编译器占用 CPU）、修复 macOS 退出自动安装与单机版更新兜底、内嵌 PG 支持并发启动/端口冲突自动改选/日志与备份轮转/崩溃自愈、单机模式 AI 健康统计完整可用且所有本地缓存均加 TTL 与容量上限\n3. 守护进程与 MCP 核心可靠性修复：合并流式思考块防止撑爆事件日志丢失追问弹窗、修复全平台 PATH 优先级倒置、修复任务异常路径 WorkBuddy 网关泄漏与 Codex JWT 额度误判、优化 Watcher 增量扫盘与 P2P 并发背压；MCP 支持切单机/云端自动热跟随且未登录不崩溃\n4. 前端首屏与交互提速：切断重型预览与 Markdown 组件的桶导出静态依赖恢复首屏按需加载、稳定根级 Context 消除切页整树重渲染、优化 Diff 批注查询与 Studio 后台暂停轮询、清理 6 处内存/Blob/GPU 纹理泄漏、补全 9 个弹窗无障碍与 Esc 支持，并修复代码蓝图扫描器完整识别全量 Hono 路由与测试",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.214-win-x64.zip",
-      "size": 228570525,
-      "sha256": "1606771624e4015e2398b4048fbde13e6f4c28ac646a4dbb096a60c2fb71f982",
-      "sha512": "5mt4ldG6aVdJMfRUhCcft2L4iRnaI7OtAmxHRDrhx/2+Ptvz8ta963oZZKg39VbRQV86sFfPp/ZZk8n4up12gw=="
+      "asset_name": "Memento-1.0.215-win-x64.zip",
+      "size": 228638033,
+      "sha256": "d8e8ecf4b572495076fcd908b5362e5cea6f7403e47d66b7d025a496d01cebd1",
+      "sha512": "vx1JtHbc8oyrMHXCvp8sJ2RFJiEuXO3GmhOs3O4At5aD3kJW//n0kn1lnAIFSv7vTtFOEhc+oVFXUGKTNVJR3Q=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.214-mac-arm64.zip",
-      "size": 225615165,
-      "sha256": "4440114937d0d3c4bdc70e979fe9fdf63a352086c5550cf929dfdcbbd703ea1d",
-      "sha512": "4G+0UKG6X8Hm7irQmBOj6+cuxgx8/BftDKaeV1auviBZMvPSvo5wE1/AKIuT/iGIRkXlopbbimdsNeZm9dYPTw=="
+      "asset_name": "Memento-1.0.215-mac-arm64.zip",
+      "size": 225686698,
+      "sha256": "23f34a7fb563d04e73b08179b218a95b3b09426b7dca58c700ab309bca867f8e",
+      "sha512": "TSdaA2wtaZ1gKdBz8eeYD+TLgnb05+xjaC54O31IfGfOTVLnr7apNzjM3x/dl6PxX3U2Sb8oT4GMWkj5lk+7DA=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.214-linux-x64.tar.gz",
-      "size": 198221262,
-      "sha256": "b41ddcc34c6004426c9e236556d1af4251a62899d7f084fbc4a81c54883fb765",
-      "sha512": "27U0s3spkNwleihucXUwClTp3lz5/4rnXxvtpyCCyJDVb/vupX2SSo61/nx8pQvLDYbk/eSNEJ0DfL+yOE/Y1Q=="
+      "asset_name": "Memento-1.0.215-linux-x64.tar.gz",
+      "size": 198286243,
+      "sha256": "393eee0687c7bbcea18985e11486a52e83f038d35f7062228ac50163322ae7ca",
+      "sha512": "wAmR1xeT+0Pp5+i90DmOjYVQ54OwEgasBubtXgAvpYJsK+0EOvw7b0Oq3I5qdoSWFbwRIgBIOXhEtS3HVV5a1g=="
     }
   }
 }

@@ -745,6 +745,67 @@ export type SystemSettingsResult =
   | { supported: true; data: SystemSettingsResponse }
   | { supported: false; status: number };
 
+export interface LatencyStats {
+  count: number;
+  p50: number;
+  p95: number;
+  p99: number;
+}
+
+export interface MetricsAnomaly {
+  code: string;
+  severity: "warn" | "critical";
+  message: string;
+  value: number;
+  threshold: number;
+}
+
+export interface AdminMetricsSnapshot {
+  pod_id: string;
+  build_sha: string;
+  uptime_seconds: number;
+  captured_at: string;
+  anomalies: MetricsAnomaly[];
+  handover: {
+    drains: number;
+    adopts: number;
+    single_hop_adopts: number;
+    deferred_adopts: number;
+    failures: number;
+    adopt_ms: LatencyStats;
+  };
+  sse: {
+    active_event_streams: number;
+    active_run_streams: number;
+    first_chunk_ms: LatencyStats;
+  };
+  ai_provider: {
+    calls: number;
+    errors: number;
+    retries: number;
+    latency_ms: LatencyStats;
+    by_provider: Record<
+      string,
+      { calls: number; errors: number; retries: number; latency_ms: LatencyStats }
+    >;
+  };
+  embedding: {
+    calls: number;
+    errors: number;
+    latency_ms: LatencyStats;
+  };
+  device_ws: {
+    connected: number;
+    connects: number;
+    disconnects: number;
+  };
+  http_api: {
+    requests: number;
+    status_5xx: number;
+    latency_ms: LatencyStats;
+  };
+}
+
 export const api = {
   // === Health, learning, evals ===
   getHealthOverview: () => fresh<Json>("/api/health/overview"),
@@ -1666,5 +1727,12 @@ export const api = {
       ...(Array.isArray(raw.updated) ? { updated: raw.updated } : {}),
     };
   },
+
+  getAdminMetrics: (): Promise<AdminMetricsSnapshot> =>
+    apiFetch<AdminMetricsSnapshot>("/api/admin/metrics", { skipCache: true }),
 };
+
+export function getAdminMetrics(): Promise<AdminMetricsSnapshot> {
+  return api.getAdminMetrics();
+}
 

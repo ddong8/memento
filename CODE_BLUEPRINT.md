@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0469bf48` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9daae3a9` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 398 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 336 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `0469bf48` (2026-12-18): refactor(daemon): 模块化拆分 agy-acp-runner 主流程并补齐单元测试
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-NO-HALLUCINATED-SYSMESSAGE`, `R-FULLSTACK-HARDENING-20261213`, `T-RUN`, `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`
+- 最近改动 (Latest): `9daae3a9` (2026-12-18): refactor(desktop): 模块化拆分桌面端 main.ts 为高内聚子模块
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-UPGRADE-SAFE`, `R-AUTO-UPDATE-IDLE`, `R-DAEMON-FOLLOWS-SERVER`, `R-LOGIN-PERSIST`, `R-MAC-TRAY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L726-L743 |
 | 9. Recent Architectural Evolutions | L745-L752 |
 | 10. Key Environment Variables & Configuration | L754-L766 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L777 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L778 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -715,13 +715,13 @@ flowchart TD
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (13 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
 - [`apps/web/src/app/studio/page.tsx`](apps/web/src/app/studio/page.tsx) (5 commits)
 - [`apps/web/src/components/ask/GitDiffDrawer.tsx`](apps/web/src/components/ask/GitDiffDrawer.tsx) (5 commits)
 - [`apps/web/src/components/landing/PromoVideoBlock.tsx`](apps/web/src/components/landing/PromoVideoBlock.tsx) (5 commits)
 - [`apps/web/src/components/status/StatusView.tsx`](apps/web/src/components/status/StatusView.tsx) (5 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (5 commits)
 - [`apps/web/src/components/viewers/VideoPlayer.tsx`](apps/web/src/components/viewers/VideoPlayer.tsx) (5 commits)
-- [`apps/web/src/lib/i18n/en-US.ts`](apps/web/src/lib/i18n/en-US.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `9daae3a9` (2026-12-18): refactor(desktop): 模块化拆分桌面端 main.ts 为高内聚子模块
 - `0469bf48` (2026-12-18): refactor(daemon): 模块化拆分 agy-acp-runner 主流程并补齐单元测试
 - `f49c688c` (2026-12-18): feat(server): 优化滚动单跳零丢帧交接、新增关键路径观测并拆分 ask-runs
 - `d6f9357a` (2026-12-18): chore(studio): 升级 filmkit 镜像至 v1.9.8 (c813e06ef223，含多人定向锁脸、5200K配角对齐、跨镜声纹门禁、秒级快封、常驻SSH显卡与NAS缓存治理)
 - `25b58dd4` (2026-12-18): fix(server): 修复滚动停机时旧副本抢占交接导致后台任务误判结束
 - `1fb0a8fe` (2026-12-18): chore(release): 升版至 v1.0.214（含桌面端、Web 与移动端 build 34）
-- `276b2417` (2026-12-18): feat(relay): 启用独立中继子域 relay.ihasy.com 并加固主机级隔离
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,6 +772,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `9daae3a9` refactor(desktop): 模块化拆分桌面端 main.ts 为高内聚子模块 → `F-CLIENT-UPGRADE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-UPGRADE-SAFE`, `R-AUTO-UPDATE-IDLE`, `R-DAEMON-FOLLOWS-SERVER`, `R-LOGIN-PERSIST`, `R-MAC-TRAY`, `R-OFFLINE-RECOVERY`, `R-STANDALONE-DISCOVERY-SYNC`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`
 - `0469bf48` refactor(daemon): 模块化拆分 agy-acp-runner 主流程并补齐单元测试 → `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-NO-HALLUCINATED-SYSMESSAGE`, `R-FULLSTACK-HARDENING-20261213`
 - `f49c688c` feat(server): 优化滚动单跳零丢帧交接、新增关键路径观测并拆分 ask-runs → `T-RUN`, `F-ASK`, `F-STOP`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`, `R-ENT-AUDIT`, `R-RUN-OUTLIVES-PAGE`, `R-REPLY-RULES-LAST`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-GZIP-UPLOAD`, `R-SERVER-SECURITY-HARDENING`, `S-RUN-STATE`, `S-DEVICE-CONNECTION`
 - `25b58dd4` fix(server): 修复滚动停机时旧副本抢占交接导致后台任务误判结束 → `T-RUN`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-OUTLIVES-PAGE`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `S-RUN-STATE`

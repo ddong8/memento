@@ -10,6 +10,7 @@ import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitiv
 import { TokenDisplay } from "@/components/TokenDisplay";
 import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import { CustomSelect } from "@/components/ui/CustomSelect";
+import { AdminMetricsPanel } from "@/components/admin/AdminMetricsPanel";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Shared types
@@ -26,7 +27,7 @@ interface Invite { id: string; code: string; max_uses: number; use_count: number
 interface Permission { id: string; user_id: string; project_id: string | null; tool_id: string | null; permission: string; created_at: string; }
 interface AuditEntry { id: number; user_id: string | null; document_id: string | null; action: string; ip_address: string | null; created_at: string; metadata?: Record<string, unknown>; }
 
-type Tab = "users" | "devices" | "invites" | "perms" | "audit" | "sync" | "settings";
+type Tab = "users" | "devices" | "invites" | "perms" | "audit" | "sync" | "settings" | "metrics";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Root
@@ -58,6 +59,7 @@ export default function AdminPage() {
     { id: "audit", label: t.admin.tabAudit },
     { id: "sync", label: t.admin.tabSync },
     { id: "settings", label: t.admin.tabSettings },
+    { id: "metrics", label: t.admin.tabMetrics },
   ];
 
   return (
@@ -106,6 +108,7 @@ export default function AdminPage() {
       {tab === "audit" && <AuditTab headers={headers} />}
       {tab === "sync" && <SyncStatusTab headers={headers} flash={flash} />}
       {tab === "settings" && <SystemSettingsTab flash={flash} />}
+      {tab === "metrics" && <AdminMetricsPanel flash={flash} />}
     </div>
   );
 }

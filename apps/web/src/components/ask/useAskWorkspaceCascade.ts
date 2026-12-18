@@ -1,0 +1,987 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from "react";
+import {
+  api,
+  invalidateApiCache,
+  type AgentCapabilities,
+  type AskConversationDetail,
+  type AskConversationSummary,
+  type DeviceSummary,
+  type ProjectSummary,
+  type SessionResumeCost,
+} from "@/lib/api-client";
+import { isCliAgentMode } from "@/lib/ask/agent-modes";
+import {
+  getCachedSessions,
+  getImmediateCapabilities,
+  isUuidOrHash,
+  saveCachedProjects,
+  saveCachedSessions,
+  saveCapabilitiesCache,
+} from "@/lib/ask/cache";
+import { AGENT_TOOL_ID, usableDevice } from "@/lib/ask/cascade";
+import {
+  cleanProjectPath,
+  homeDeviceOf,
+  isConcreteDevice,
+  isDeviceOnline,
+  projectPathOn,
+} from "@/lib/ask/devices";
+import { inferConfigFromTurns } from "@/lib/ask/infer-turn-config";
+import {
+  fetchLatestSessionMessages,
+  sessionMessagesToTurns,
+  type AgentSessionItem,
+} from "@/lib/ask/sessions";
+import type { ChatAttachment, ExecutionMode, Turn } from "@/lib/ask/turns";
+import { showInAppToast } from "@/lib/native-notify";
+
+export const SESSION_PICKER_LIST = { messagesPerSession: 5, artifacts: false };
+
+export interface UseAskWorkspaceCascadeParams {
+  devices: DeviceSummary[];
+  setDevices: Dispatch<SetStateAction<DeviceSummary[]>>;
+  devicesRef: MutableRefObject<DeviceSummary[]>;
+  devicesLoadedRef: MutableRefObject<Promise<DeviceSummary[]> | null>;
+  selectedDevice: string;
+  setSelectedDevice: Dispatch<SetStateAction<string>>;
+  selectedDeviceRef: MutableRefObject<string>;
+  codeDeviceRef: MutableRefObject<string>;
+  setCodeDevice: Dispatch<SetStateAction<string>>;
+  executionMode: ExecutionMode;
+  setExecutionMode: Dispatch<SetStateAction<ExecutionMode>>;
+  executionModeRef: MutableRefObject<ExecutionMode>;
+  selectedModel: string;
+  setSelectedModel: Dispatch<SetStateAction<string>>;
+  isCustomModel: boolean;
+  setIsCustomModel: Dispatch<SetStateAction<boolean>>;
+  setCapabilities: Dispatch<SetStateAction<AgentCapabilities | null>>;
+  projects: ProjectSummary[];
+  setProjects: Dispatch<SetStateAction<ProjectSummary[]>>;
+  projectsRef: MutableRefObject<ProjectSummary[]>;
+  selectedProjectIdRef: MutableRefObject<string>;
+  setSelectedProjectId: Dispatch<SetStateAction<string>>;
+  selectedProjectTitleRef: MutableRefObject<string>;
+  setSelectedProjectTitle: Dispatch<SetStateAction<string>>;
+  sessions: AgentSessionItem[];
+  setSessions: Dispatch<SetStateAction<AgentSessionItem[]>>;
+  selectedSessionId: string;
+  setSelectedSessionId: Dispatch<SetStateAction<string>>;
+  setLoadingSessions: Dispatch<SetStateAction<boolean>>;
+  setCompactMode: Dispatch<SetStateAction<boolean>>;
+  sessionCostTick: number;
+  setSessionCosts: Dispatch<SetStateAction<Record<string, SessionResumeCost>>>;
+  sessionPreview: { convId: string; sid: string; turns: Turn[] } | null;
+  setSessionPreview: Dispatch<SetStateAction<{ convId: string; sid: string; turns: Turn[] } | null>>;
+  emptyConvId: string | null;
+  setEmptyConvId: Dispatch<SetStateAction<string | null>>;
+  cwdRef: MutableRefObject<string>;
+  setCwd: Dispatch<SetStateAction<string>>;
+  setShowCwd: Dispatch<SetStateAction<boolean>>;
+  conversations: AskConversationSummary[];
+  activeConversationId: string | null;
+  activeConversationIdRef: MutableRefObject<string | null>;
+  turns: Turn[];
+  setTurns: Dispatch<SetStateAction<Turn[]>>;
+  turnsRef: MutableRefObject<Turn[]>;
+  setHasMoreTurns: Dispatch<SetStateAction<boolean>>;
+  setTotalTurns: Dispatch<SetStateAction<number>>;
+  streaming: boolean;
+  streamingRef: MutableRefObject<boolean>;
+  isRestoringRef: MutableRefObject<boolean>;
+  configLockedRef: MutableRefObject<boolean>;
+  cascadeGenRef: MutableRefObject<number>;
+  sessionsReqRef: MutableRefObject<number>;
+  capsReqRef: MutableRefObject<number>;
+  autoPinnedRef: MutableRefObject<string>;
+  pendingScrollToBottomRef: MutableRefObject<boolean>;
+  loadProjectsRef: MutableRefObject<
+    ((mode: ExecutionMode, targetDev?: string, preferredTitle?: string) => Promise<void>) | null
+  >;
+  attachRunRef: MutableRefObject<
+    | ((
+        convId: string,
+        question: string,
+        baseTurns: Turn[],
+        runImages?: string[],
+        runStartedAt?: number | null,
+        runEvents?: number | null,
+        runAttachments?: ChatAttachment[],
+      ) => Promise<void>)
+    | null
+  >;
+  refreshQuotasNowRef: MutableRefObject<(() => void) | null>;
+  onConversationFileSyncedRef: MutableRefObject<((toolId: string) => void) | null>;
+  folderDev: (dev: string) => string;
+  normalizeDeviceId: (devStr?: string | null) => string;
+  persistCurrentConfig: (patch: Record<string, unknown>) => void;
+  takeOverCascade: () => void;
+  detachStream: () => void;
+  startNewChat: () => void;
+  loadConversation: (id: string, options?: { limit?: number; preserveScroll?: boolean; force?: boolean }) => Promise<void>;
+  loadConversations: (filterDev?: string, opts?: { force?: boolean }) => Promise<void>;
+  upsertConversationSummary: (detail: AskConversationDetail, fallbackTitle?: string) => void;
+  scrollConversationToBottom: (instant?: boolean, force?: boolean) => void;
+  isZh: boolean;
+}
+
+export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
+  const {
+    devices,
+    setDevices,
+    devicesRef,
+    devicesLoadedRef,
+    selectedDevice,
+    setSelectedDevice,
+    selectedDeviceRef,
+    codeDeviceRef,
+    setCodeDevice,
+    executionMode,
+    setExecutionMode,
+    executionModeRef,
+    selectedModel,
+    setSelectedModel,
+    isCustomModel,
+    setIsCustomModel,
+    setCapabilities,
+    projects,
+    setProjects,
+    projectsRef,
+    selectedProjectIdRef,
+    setSelectedProjectId,
+    selectedProjectTitleRef,
+    setSelectedProjectTitle,
+    sessions,
+    setSessions,
+    selectedSessionId,
+    setSelectedSessionId,
+    setLoadingSessions,
+    setCompactMode,
+    sessionCostTick,
+    setSessionCosts,
+    sessionPreview,
+    setSessionPreview,
+    emptyConvId,
+    setEmptyConvId,
+    cwdRef,
+    setCwd,
+    setShowCwd,
+    conversations,
+    activeConversationId,
+    activeConversationIdRef,
+    turns,
+    setTurns,
+    turnsRef,
+    setHasMoreTurns,
+    setTotalTurns,
+    streaming,
+    streamingRef,
+    isRestoringRef,
+    configLockedRef,
+    cascadeGenRef,
+    sessionsReqRef,
+    capsReqRef,
+    autoPinnedRef,
+    pendingScrollToBottomRef,
+    loadProjectsRef,
+    attachRunRef,
+    refreshQuotasNowRef,
+    onConversationFileSyncedRef,
+    folderDev,
+    normalizeDeviceId,
+    persistCurrentConfig,
+    takeOverCascade,
+    detachStream,
+    startNewChat,
+    loadConversation,
+    loadConversations,
+    upsertConversationSummary,
+    scrollConversationToBottom,
+    isZh,
+  } = params;
+
+  const [isRefreshingCaps, setIsRefreshingCaps] = useState(false);
+
+  const reloadCapabilities = useCallback(
+    async (manual = false) => {
+      if (executionMode === "ai" || executionMode === "shell") {
+        setCapabilities(null);
+        return;
+      }
+      const immediate = getImmediateCapabilities(executionMode, selectedDevice);
+      if (immediate) {
+        setCapabilities(immediate);
+      }
+      if (manual) {
+        setIsRefreshingCaps(true);
+        showInAppToast(
+          isZh ? "已即时同步最新模型" : "Models Synced",
+          isZh
+            ? `已就绪 ${immediate?.models?.length || 0} 个可用模型 (零延迟)`
+            : `Ready with ${immediate?.models?.length || 0} models`,
+        );
+      }
+      const ticket = ++capsReqRef.current;
+      try {
+        const data = await api.getAgentCapabilities(executionMode, selectedDevice, manual);
+        if (ticket !== capsReqRef.current) return;
+        if (data) {
+          saveCapabilitiesCache(executionMode, selectedDevice, data);
+          setCapabilities(data);
+          if (!isCustomModel) {
+            const hasModel = (data.models || []).some((m) => m.id === selectedModel);
+            if (!hasModel && selectedModel !== "") {
+              setSelectedModel("");
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to load agent capabilities:", err);
+        if (manual && !immediate) {
+          showInAppToast(
+            isZh ? "模型列表已刷新" : "Refreshed",
+            isZh ? "已加载默认推荐模型列表" : "Default model list loaded",
+          );
+        }
+      } finally {
+        if (manual) {
+          setTimeout(() => setIsRefreshingCaps(false), 200);
+        }
+      }
+    },
+    [capsReqRef, executionMode, isCustomModel, isZh, selectedDevice, selectedModel, setCapabilities, setSelectedModel],
+  );
+
+  const reloadCapabilitiesRef = useRef<((manual?: boolean) => Promise<void>) | null>(null);
+  useEffect(() => {
+    reloadCapabilitiesRef.current = reloadCapabilities;
+  }, [reloadCapabilities]);
+
+  useEffect(() => {
+    const imm = getImmediateCapabilities(executionMode, selectedDevice);
+    if (imm) {
+      setCapabilities(imm);
+    }
+    void reloadCapabilities(false);
+  }, [executionMode, selectedDevice, reloadCapabilities, setCapabilities]);
+
+  // Fetch initial registered/online devices fresh on mount
+  useEffect(() => {
+    devicesLoadedRef.current = api
+      .getDevicesFresh()
+      .then((d: DeviceSummary[]) => {
+        const list = Array.isArray(d) ? d : [];
+        devicesRef.current = list;
+        setDevices(list);
+        return list;
+      })
+      .catch(() => {
+        setDevices([]);
+        return [] as DeviceSummary[];
+      });
+  }, [devicesLoadedRef, devicesRef, setDevices]);
+
+  // Normalize selectedDevice once devices load; auto-pin from turns when stuck on "auto"
+  useEffect(() => {
+    if (selectedDevice && !["auto", "ask_only", "all"].includes(selectedDevice)) {
+      const norm = normalizeDeviceId(selectedDevice);
+      if (norm && norm !== selectedDevice) {
+        setSelectedDevice(norm);
+        return;
+      }
+      if (usableDevice(norm, devices) !== norm) {
+        setSelectedDevice("auto");
+        return;
+      }
+    }
+
+    if (selectedDevice === "auto" && turns.length > 0) {
+      const inferred = inferConfigFromTurns(turns);
+      if (inferred.deviceId) {
+        const norm = normalizeDeviceId(inferred.deviceId);
+        const pinKey = `${activeConversationIdRef.current}|${norm}`;
+        if (norm && norm !== "auto" && usableDevice(norm, devices) === norm && autoPinnedRef.current !== pinKey) {
+          autoPinnedRef.current = pinKey;
+          setSelectedDevice(norm);
+          persistCurrentConfig({ device_id: norm });
+        }
+      }
+    }
+  }, [
+    activeConversationIdRef,
+    autoPinnedRef,
+    devices,
+    normalizeDeviceId,
+    persistCurrentConfig,
+    selectedDevice,
+    setSelectedDevice,
+    turns,
+  ]);
+
+  // Refresh Claude Code session resume context size & cost
+  useEffect(() => {
+    const sid = selectedSessionId;
+    if (!sid || executionMode !== "claude") return;
+    setCompactMode(false);
+    let cancelled = false;
+    const apply = (cost: SessionResumeCost) => {
+      if (cancelled) return;
+      setSessionCosts((prev) => ({ ...prev, [sid]: cost }));
+    };
+    const fetchCost = () =>
+      api
+        .getSessionStats(sid)
+        .then((st) => {
+          if (st.resume && "context_tokens" in st.resume) apply(st.resume as SessionResumeCost);
+        })
+        .catch(() => {});
+    const listed = sessionCostTick
+      ? undefined
+      : sessions.find((s) => (s.session_id || s.conversation_id) === sid)?.resume;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (listed) apply(listed);
+    else if (sessionCostTick) timer = setTimeout(fetchCost, 6000);
+    else fetchCost();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [selectedSessionId, sessions, executionMode, sessionCostTick, setCompactMode, setSessionCosts]);
+
+  // Background refresh when a conversation transcript file syncs for the active agent tool
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let alive = true;
+    onConversationFileSyncedRef.current = (toolId: string) => {
+      const currentMode = executionModeRef.current;
+      if (AGENT_TOOL_ID[currentMode] !== toolId) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (!alive) return;
+        const modeNow = executionModeRef.current;
+        if (AGENT_TOOL_ID[modeNow] !== toolId) return;
+        const projId = selectedProjectIdRef.current;
+        const dev = selectedDeviceRef.current;
+        invalidateApiCache("/api/projects");
+        if (projId) {
+          void api
+            .getProjectConversations(projId, 0, 50, "desc", dev, SESSION_PICKER_LIST)
+            .then((res) => {
+              if (!alive) return;
+              if (selectedProjectIdRef.current !== projId || AGENT_TOOL_ID[executionModeRef.current] !== toolId) return;
+              const sessList = res.sessions || [];
+              setSessions(sessList);
+              saveCachedSessions(projId, dev, sessList);
+            })
+            .catch(() => {});
+        } else if (configLockedRef.current || streamingRef.current || cwdRef.current.trim()) {
+          const listDev = folderDev(dev);
+          void api
+            .listProjects(toolId, listDev)
+            .then((list) => {
+              if (!alive || !Array.isArray(list)) return;
+              setProjects(list);
+              saveCachedProjects(toolId, listDev, list);
+            })
+            .catch(() => {});
+        } else {
+          void loadProjectsRef.current?.(modeNow, dev);
+        }
+      }, 1000);
+    };
+    return () => {
+      alive = false;
+      onConversationFileSyncedRef.current = null;
+      if (timer) clearTimeout(timer);
+    };
+  }, [
+    configLockedRef,
+    cwdRef,
+    executionModeRef,
+    folderDev,
+    loadProjectsRef,
+    onConversationFileSyncedRef,
+    selectedDeviceRef,
+    selectedProjectIdRef,
+    setProjects,
+    setSessions,
+    streamingRef,
+  ]);
+
+  const handleSelectProject = useCallback(
+    async (projId: string, customProjects?: ProjectSummary[], explicitDev?: string) => {
+      const isSameProj = projId === selectedProjectIdRef.current;
+      setSelectedProjectId(projId);
+      selectedProjectIdRef.current = projId;
+      if (!isSameProj && !isRestoringRef.current) {
+        setSelectedSessionId("");
+      }
+      const ticket = ++sessionsReqRef.current;
+      if (!projId) {
+        setSessions([]);
+        if (!isRestoringRef.current) {
+          persistCurrentConfig({ project_id: "", session_id: "" });
+        }
+        return;
+      }
+      const projs = customProjects || projectsRef.current;
+      const proj = projs.find((p) => p.id === projId);
+      if (proj && proj.title && !isUuidOrHash(proj.title)) {
+        setSelectedProjectTitle(proj.title);
+        selectedProjectTitleRef.current = proj.title;
+      }
+
+      let dev = explicitDev !== undefined ? explicitDev : selectedDeviceRef.current;
+      let pinned = false;
+      if (!isConcreteDevice(dev) && dev !== "ask_only") {
+        const home = homeDeviceOf(proj, devices);
+        if (home) {
+          dev = home.device_id;
+          setSelectedDevice(dev);
+          selectedDeviceRef.current = dev;
+          pinned = true;
+        }
+      }
+      const folder = projectPathOn(proj, folderDev(dev));
+      setCwd(folder);
+      setShowCwd(Boolean(folder));
+      if (pinned) {
+        void loadProjectsRef.current?.(executionModeRef.current, dev, proj?.title);
+      }
+
+      if (!isRestoringRef.current) {
+        persistCurrentConfig(
+          isSameProj ? { cwd: folder, device_id: dev } : { project_id: projId, session_id: "", cwd: folder, device_id: dev },
+        );
+      }
+      const cachedSess = getCachedSessions(projId, dev);
+      setSessions(cachedSess);
+      setLoadingSessions(cachedSess.length === 0);
+      try {
+        const res = await api.getProjectConversations(projId, 0, 50, "desc", dev, SESSION_PICKER_LIST);
+        if (ticket !== sessionsReqRef.current) return;
+        const sessList = res.sessions || [];
+        setSessions(sessList);
+        saveCachedSessions(projId, dev, sessList);
+        const serverFolder =
+          isConcreteDevice(dev) && !codeDeviceRef.current ? cleanProjectPath(res.project?.source_path) : "";
+        if (!folder && serverFolder) {
+          setCwd(serverFolder);
+          setShowCwd(true);
+        }
+      } catch (e) {
+        if (ticket !== sessionsReqRef.current) return;
+        console.error("Failed to load project sessions:", e);
+        setSessions([]);
+      } finally {
+        if (ticket === sessionsReqRef.current) setLoadingSessions(false);
+      }
+    },
+    [
+      codeDeviceRef,
+      devices,
+      executionModeRef,
+      folderDev,
+      isRestoringRef,
+      loadProjectsRef,
+      persistCurrentConfig,
+      projectsRef,
+      selectedDeviceRef,
+      selectedProjectIdRef,
+      selectedProjectTitleRef,
+      sessionsReqRef,
+      setCwd,
+      setLoadingSessions,
+      setSelectedDevice,
+      setSelectedProjectId,
+      setSelectedProjectTitle,
+      setSelectedSessionId,
+      setSessions,
+      setShowCwd,
+    ],
+  );
+
+  const performDeviceChange = useCallback(
+    (newDev: string) => {
+      takeOverCascade();
+      setSelectedDevice(newDev);
+      selectedDeviceRef.current = newDev;
+      try {
+        localStorage.setItem("memento_last_device", newDev);
+      } catch {}
+      const isMobileViewport = typeof window !== "undefined" && window.innerWidth < 768;
+      const prevTitle = projectsRef.current.find((p) => p.id === selectedProjectIdRef.current)?.title;
+      setProjects([]);
+      projectsRef.current = [];
+      ++sessionsReqRef.current;
+      setSelectedProjectId("");
+      selectedProjectIdRef.current = "";
+      setSelectedSessionId("");
+      setSessions([]);
+      cwdRef.current = "";
+      setCwd("");
+      setShowCwd(false);
+      const dropCodeDev = Boolean(codeDeviceRef.current) && (!isConcreteDevice(newDev) || newDev === codeDeviceRef.current);
+      if (dropCodeDev) {
+        setCodeDevice("");
+        codeDeviceRef.current = "";
+      }
+      persistCurrentConfig({
+        device_id: newDev,
+        project_id: "",
+        session_id: "",
+        cwd: "",
+        ...(dropCodeDev ? { source_device_id: "" } : {}),
+      });
+      if (isCliAgentMode(executionModeRef.current)) {
+        void loadProjectsRef.current?.(executionModeRef.current, newDev, isConcreteDevice(newDev) ? prevTitle : undefined);
+      }
+      void loadConversations(isMobileViewport && isConcreteDevice(newDev) ? newDev : "all");
+    },
+    [
+      codeDeviceRef,
+      cwdRef,
+      executionModeRef,
+      loadConversations,
+      loadProjectsRef,
+      persistCurrentConfig,
+      projectsRef,
+      selectedDeviceRef,
+      selectedProjectIdRef,
+      sessionsReqRef,
+      setCodeDevice,
+      setCwd,
+      setProjects,
+      setSelectedDevice,
+      setSelectedProjectId,
+      setSelectedSessionId,
+      setSessions,
+      setShowCwd,
+      takeOverCascade,
+    ],
+  );
+
+  const performCodeDeviceChange = useCallback(
+    (next: string) => {
+      takeOverCascade();
+      setCodeDevice(next);
+      codeDeviceRef.current = next;
+      setProjects([]);
+      projectsRef.current = [];
+      ++sessionsReqRef.current;
+      setSelectedProjectId("");
+      selectedProjectIdRef.current = "";
+      setSelectedSessionId("");
+      setSessions([]);
+      cwdRef.current = "";
+      setCwd("");
+      setShowCwd(false);
+      persistCurrentConfig({ source_device_id: next, project_id: "", session_id: "", cwd: "" });
+      void loadProjectsRef.current?.(executionModeRef.current, selectedDeviceRef.current);
+    },
+    [
+      codeDeviceRef,
+      cwdRef,
+      executionModeRef,
+      loadProjectsRef,
+      persistCurrentConfig,
+      projectsRef,
+      selectedDeviceRef,
+      selectedProjectIdRef,
+      sessionsReqRef,
+      setCodeDevice,
+      setCwd,
+      setProjects,
+      setSelectedProjectId,
+      setSelectedSessionId,
+      setSessions,
+      setShowCwd,
+      takeOverCascade,
+    ],
+  );
+
+  const performSelectMode = useCallback(
+    (mode: ExecutionMode) => {
+      takeOverCascade();
+      ++sessionsReqRef.current;
+      setExecutionMode(mode);
+      executionModeRef.current = mode;
+      try {
+        localStorage.setItem("memento_last_execution_mode", mode);
+      } catch {}
+      let dev = selectedDeviceRef.current;
+      if (mode !== "ai" && dev === "ask_only") {
+        dev = "auto";
+        setSelectedDevice("auto");
+      }
+      setSelectedModel("");
+      setIsCustomModel(false);
+      persistCurrentConfig({ execution_mode: mode, model: "", project_id: "", session_id: "" });
+      const prevTitle = projectsRef.current.find((p) => p.id === selectedProjectIdRef.current)?.title;
+      setSelectedProjectId("");
+      selectedProjectIdRef.current = "";
+      setSelectedSessionId("");
+      setSessions([]);
+      void loadProjectsRef.current?.(mode, dev, prevTitle);
+    },
+    [
+      executionModeRef,
+      loadProjectsRef,
+      persistCurrentConfig,
+      projectsRef,
+      selectedDeviceRef,
+      selectedProjectIdRef,
+      sessionsReqRef,
+      setExecutionMode,
+      setIsCustomModel,
+      setSelectedDevice,
+      setSelectedModel,
+      setSelectedProjectId,
+      setSelectedSessionId,
+      setSessions,
+      takeOverCascade,
+    ],
+  );
+
+  const pinDeviceForCwd = useCallback(
+    (devId: string, pickedCwd: string) => {
+      if (configLockedRef.current) return;
+      const clean = pickedCwd.trim();
+      setSelectedDevice(devId);
+      selectedDeviceRef.current = devId;
+      try {
+        localStorage.setItem("memento_last_device", devId);
+      } catch {}
+      ++sessionsReqRef.current;
+      setSelectedProjectId("");
+      selectedProjectIdRef.current = "";
+      setSelectedSessionId("");
+      setSessions([]);
+      cwdRef.current = clean;
+      setCwd(clean);
+      setShowCwd(true);
+      const dropCodeDev = Boolean(codeDeviceRef.current) && codeDeviceRef.current === devId;
+      if (dropCodeDev) {
+        setCodeDevice("");
+        codeDeviceRef.current = "";
+      }
+      persistCurrentConfig({
+        device_id: devId,
+        project_id: "",
+        session_id: "",
+        cwd: clean,
+        ...(dropCodeDev ? { source_device_id: "" } : {}),
+      });
+      if (isCliAgentMode(executionModeRef.current)) {
+        void loadProjectsRef.current?.(executionModeRef.current, devId);
+      }
+    },
+    [
+      codeDeviceRef,
+      configLockedRef,
+      cwdRef,
+      executionModeRef,
+      loadProjectsRef,
+      persistCurrentConfig,
+      selectedDeviceRef,
+      selectedProjectIdRef,
+      sessionsReqRef,
+      setCodeDevice,
+      setCwd,
+      setSelectedDevice,
+      setSelectedProjectId,
+      setSelectedSessionId,
+      setSessions,
+      setShowCwd,
+    ],
+  );
+
+  const performSelectSession = useCallback(
+    async (sid: string, openSessionConversation: (id: string) => void) => {
+      takeOverCascade();
+      const gen = cascadeGenRef.current;
+      const superseded = () => gen !== cascadeGenRef.current;
+      setSelectedSessionId(sid);
+      if (!sid) {
+        persistCurrentConfig({ session_id: "" });
+        if (!activeConversationIdRef.current) {
+          startNewChat();
+        }
+        return;
+      }
+      const targetSession = sessions.find((s) => (s.session_id || s.conversation_id) === sid);
+      const ranOn = targetSession?.device_id ? normalizeDeviceId(targetSession.device_id) : "";
+      if (isConcreteDevice(ranOn) && ranOn !== selectedDeviceRef.current) {
+        setSelectedDevice(ranOn);
+        selectedDeviceRef.current = ranOn;
+        if (ranOn === codeDeviceRef.current) {
+          setCodeDevice("");
+          codeDeviceRef.current = "";
+        }
+        const folder = projectPathOn(
+          projectsRef.current.find((p) => p.id === selectedProjectIdRef.current),
+          folderDev(ranOn),
+        );
+        setCwd(folder);
+        setShowCwd(Boolean(folder));
+      }
+      if (!targetSession) {
+        const matchedAskConv = conversations.find((c) => c.config?.session_id === sid || c.id === sid);
+        if (matchedAskConv) {
+          openSessionConversation(matchedAskConv.id);
+          void loadConversation(matchedAskConv.id);
+        }
+        return;
+      }
+
+      setCompactMode(false);
+
+      let loadedTurns = sessionMessagesToTurns(targetSession.messages || []);
+      if (targetSession.conversation_id) {
+        try {
+          const latest = await fetchLatestSessionMessages(api.getMessages, targetSession.conversation_id);
+          if (superseded()) return;
+          if (latest.length > 0) loadedTurns = sessionMessagesToTurns(latest);
+        } catch (err) {
+          console.warn("Failed to load full conversation messages:", err);
+        }
+      }
+
+      if (superseded()) return;
+      detachStream();
+      const matchedAskConv = conversations.find((c) => c.config?.session_id === sid || c.id === sid);
+      const applySessionConversationDetail = (detail: AskConversationDetail): boolean => {
+        const detailTurns = (detail.turns || []) as Turn[];
+        setHasMoreTurns(Boolean(detail.has_more));
+        setTotalTurns(detail.total_turns ?? detailTurns.length);
+        const activeRun = detail.active_run;
+        if (activeRun && !activeRun.done && !activeRun.cancelled) {
+          setEmptyConvId(null);
+          turnsRef.current = detailTurns;
+          setTurns(detailTurns);
+          pendingScrollToBottomRef.current = true;
+          scrollConversationToBottom(true);
+          void attachRunRef.current?.(
+            detail.id,
+            activeRun.question || "",
+            detailTurns,
+            activeRun.images,
+            activeRun.started_at,
+            activeRun.events,
+            activeRun.attachments,
+          );
+          return true;
+        }
+        if (detailTurns.length > 0) {
+          setEmptyConvId(null);
+          turnsRef.current = detailTurns;
+          setTurns(detailTurns);
+          return true;
+        }
+        return false;
+      };
+
+      if (matchedAskConv) {
+        openSessionConversation(matchedAskConv.id);
+        try {
+          const detail = await api.getAskConversation(matchedAskConv.id, 40);
+          if (superseded()) return;
+          if (detail) upsertConversationSummary(detail, targetSession.title);
+          if (detail?.device_id && detail.device_id !== "auto") {
+            setSelectedDevice(normalizeDeviceId(detail.device_id));
+          }
+          if (detail && applySessionConversationDetail(detail)) return;
+        } catch {}
+      } else {
+        try {
+          const ensured = await api.ensureConversationBySession({
+            session_id: sid,
+            project_id: selectedProjectIdRef.current || undefined,
+            execution_mode: executionModeRef.current,
+            device_id: selectedDeviceRef.current,
+            cwd: cwdRef.current.trim() || undefined,
+            limit: 40,
+          });
+          if (superseded()) return;
+          if (ensured && ensured.id) {
+            upsertConversationSummary(ensured, targetSession.title);
+            openSessionConversation(ensured.id);
+            if (ensured.device_id && ensured.device_id !== "auto") {
+              setSelectedDevice(normalizeDeviceId(ensured.device_id));
+            }
+            if (applySessionConversationDetail(ensured)) return;
+          }
+        } catch (e) {
+          console.warn("Failed to ensure conversation by session:", e);
+        }
+      }
+      if (superseded()) return;
+      turnsRef.current = [];
+      setTurns([]);
+      setEmptyConvId(activeConversationIdRef.current || null);
+      setSessionPreview({ convId: activeConversationIdRef.current || "", sid, turns: loadedTurns });
+    },
+    [
+      activeConversationIdRef,
+      attachRunRef,
+      cascadeGenRef,
+      codeDeviceRef,
+      conversations,
+      cwdRef,
+      detachStream,
+      executionModeRef,
+      folderDev,
+      loadConversation,
+      normalizeDeviceId,
+      pendingScrollToBottomRef,
+      persistCurrentConfig,
+      projectsRef,
+      scrollConversationToBottom,
+      selectedDeviceRef,
+      selectedProjectIdRef,
+      sessions,
+      setCodeDevice,
+      setCompactMode,
+      setCwd,
+      setEmptyConvId,
+      setHasMoreTurns,
+      setSelectedDevice,
+      setSelectedSessionId,
+      setSessionPreview,
+      setShowCwd,
+      setTotalTurns,
+      setTurns,
+      startNewChat,
+      takeOverCascade,
+      turnsRef,
+      upsertConversationSummary,
+    ],
+  );
+
+  // Lazy-fetch session preview messages when an empty conversation continues a session
+  const sessionPreviewRunRef = useRef(0);
+  useEffect(() => {
+    const run = ++sessionPreviewRunRef.current;
+    const convId = activeConversationId;
+    const sid = selectedSessionId;
+    if (!convId || !sid || streaming || turns.length > 0 || emptyConvId !== convId) return;
+    if (sessionPreview?.convId === convId && sessionPreview.sid === sid) return;
+    if (conversations.find((c) => c.id === convId)?.config?.session_id !== sid) return;
+    const documentId = sessions.find((s) => s.session_id === sid)?.conversation_id;
+    if (!documentId) return;
+    fetchLatestSessionMessages(api.getMessages, documentId)
+      .then((messages) => {
+        const preview = sessionMessagesToTurns(messages);
+        if (run !== sessionPreviewRunRef.current || turnsRef.current.length > 0 || preview.length === 0) return;
+        setSessionPreview({ convId, sid, turns: preview });
+      })
+      .catch(() => {});
+  }, [
+    activeConversationId,
+    selectedSessionId,
+    streaming,
+    turns.length,
+    conversations,
+    sessions,
+    sessionPreview,
+    emptyConvId,
+    setSessionPreview,
+    turnsRef,
+  ]);
+
+  // Initial project load on a blank conversation
+  useEffect(() => {
+    if (!activeConversationId && !isRestoringRef.current && (executionMode === "ai" || isCliAgentMode(executionMode))) {
+      if (projects.length === 0) {
+        if (executionMode === "ai") {
+          api
+            .listProjects()
+            .then((list) => {
+              if (Array.isArray(list) && list.length > 0) setProjects(list);
+            })
+            .catch(() => {});
+        } else {
+          void loadProjectsRef.current?.(executionMode);
+        }
+      }
+    }
+  }, [executionMode, activeConversationId, projects.length, isRestoringRef, loadProjectsRef, setProjects]);
+
+  const currentDev = devices.find(
+    (d) =>
+      d.device_id === selectedDevice ||
+      d.id === selectedDevice ||
+      d.name === selectedDevice ||
+      d.name?.toLowerCase() === selectedDevice?.toLowerCase(),
+  );
+  const selectedDeviceAcpAgents = currentDev
+    ? (currentDev.acp_agents ?? [])
+    : Array.from(new Set(devices.filter((d) => d.online).flatMap((d) => d.acp_agents ?? [])));
+  const isCurrentDevOnline = currentDev
+    ? (currentDev.online ??
+      (currentDev.last_heartbeat ? Date.now() - new Date(currentDev.last_heartbeat).getTime() < 180_000 : false))
+    : true;
+  const onlineDeviceCount = devices.filter((d) => isDeviceOnline(d)).length;
+  const prevCurrentDevOnlineRef = useRef<boolean>(isCurrentDevOnline);
+  const prevOnlineDeviceCountRef = useRef<number>(onlineDeviceCount);
+
+  useEffect(() => {
+    const wasOnline = prevCurrentDevOnlineRef.current;
+    const prevOnlineCount = prevOnlineDeviceCountRef.current;
+    prevCurrentDevOnlineRef.current = isCurrentDevOnline;
+    prevOnlineDeviceCountRef.current = onlineDeviceCount;
+    const flippedOnline = (!wasOnline && isCurrentDevOnline) || (prevOnlineCount === 0 && onlineDeviceCount > 0);
+    if (flippedOnline) {
+      refreshQuotasNowRef.current?.();
+      void reloadCapabilitiesRef.current?.(false);
+      if (!isRestoringRef.current && projectsRef.current.length === 0) {
+        const modeNow = executionModeRef.current;
+        if (modeNow === "ai") {
+          void api
+            .listProjects()
+            .then((list) => {
+              if (Array.isArray(list) && list.length > 0) setProjects(list);
+            })
+            .catch(() => {});
+        } else if (isCliAgentMode(modeNow)) {
+          void loadProjectsRef.current?.(modeNow, selectedDeviceRef.current);
+        }
+      }
+    }
+  }, [
+    executionModeRef,
+    isCurrentDevOnline,
+    isRestoringRef,
+    loadProjectsRef,
+    onlineDeviceCount,
+    projectsRef,
+    refreshQuotasNowRef,
+    selectedDeviceRef,
+    setProjects,
+  ]);
+
+  return {
+    isRefreshingCaps,
+    reloadCapabilities,
+    reloadCapabilitiesRef,
+    handleSelectProject,
+    performDeviceChange,
+    performCodeDeviceChange,
+    performSelectMode,
+    pinDeviceForCwd,
+    performSelectSession,
+    currentDev,
+    selectedDeviceAcpAgents,
+    isCurrentDevOnline,
+  };
+}

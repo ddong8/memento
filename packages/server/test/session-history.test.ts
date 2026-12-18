@@ -353,4 +353,13 @@ describe("misplaced historical assistant turns and generic tool-call replies (20
     expect(res.changed).toBe(false);
     expect(res.turns).toBe(skewed);
   });
+
+  it("withoutNul repairs lone UTF-16 surrogates from sliced emoji output while preserving valid emojis", async () => {
+    const { withoutNul } = await import("../src/db/client");
+    const slicedEmoji = "🎙ok".slice(1); // starts with lone low surrogate \uDF99
+    const clean = withoutNul({ output: `${slicedEmoji}\u0000`, intact: "🎙正常" });
+    expect(clean.intact).toBe("🎙正常");
+    expect(clean.output).toBe("\uFFFDok");
+    expect(JSON.stringify(clean)).not.toContain("\\udf99");
+  });
 });

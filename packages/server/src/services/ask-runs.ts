@@ -10,6 +10,7 @@ import { AUTH_USER_COLUMNS, hydrateAuthUser, type UserRow } from "../auth/curren
 import type { Deps } from "../context";
 import { deviceTasks, users } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
+import { formatErr, logWarnThrottled } from "../lib/throttled-log";
 import { peekFollowups, popFollowups } from "./ask-followups";
 import { recordStoppedOrphans } from "./ask-store";
 import { cluster, OWN_TTL, PREFIX } from "./cluster";
@@ -1214,8 +1215,8 @@ export class AskRunRegistry {
             await r.zrem(K_USER + userId, ...expired).catch(() => {});
           }
         }
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logWarnThrottled("ask-runs:remote-cancel", "Remote ask-run cancel via Redis failed", { err: formatErr(err) });
       }
     }
     // Keep newest per conversation, matching Python active_for_user
@@ -1314,8 +1315,8 @@ export class AskRunRegistry {
             }
           }
         }
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logWarnThrottled("ask-runs:remote-cancel", "Remote ask-run cancel via Redis failed", { err: formatErr(err) });
       }
     }
 
@@ -1362,7 +1363,9 @@ export class AskRunRegistry {
           kwargs: run.resumeSpec.kwargs,
           checkpoint: run.checkpoint,
         };
-        await r.set(K_HANDOVER + run.runId, JSON.stringify(payload), "EX", HANDOVER_TTL_S).catch(() => {});
+        await r.set(K_HANDOVER + run.runId, JSON.stringify(payload), "EX", HANDOVER_TTL_S).catch((err) => {
+          logWarnThrottled("ask-runs:drain-handover", "Failed to write handover payload to Redis", { run_id: run.runId, err: formatErr(err) });
+        });
         await r.sadd(K_HANDOVERS, run.runId).catch(() => {});
         // Keep mirror & lookup keys alive across handover so non-owning replicas never see 404 or missing list items.
         const pipe = r.pipeline();
@@ -1371,7 +1374,9 @@ export class AskRunRegistry {
         pipe.set(K_CUR + run.conversationId, run.runId, "EX", MIRROR_TTL_S);
         pipe.zadd(K_USER + run.userId, String(run.startedAt), run.runId);
         pipe.expire(K_USER + run.userId, MIRROR_TTL_S);
-        await pipe.exec().catch(() => {});
+        await pipe.exec().catch((err) => {
+          logWarnThrottled("ask-runs:drain-mirror", "Failed to refresh mirror TTLs during drain", { run_id: run.runId, err: formatErr(err) });
+        });
         cluster.publish(CH_HANDOVER, { run_id: run.runId });
       } else if (run.resumeSpec) {
         // No other replica to hand it to (one instance, standalone): still only let go. The device finishes the
@@ -1398,8 +1403,8 @@ export class AskRunRegistry {
         }
         await this.tryAdopt(id);
       }
-    } catch {
-      /* ignore */
+    } catch (err) {
+      logWarnThrottled("ask-runs:adopt-sweep", "Pending handover sweep failed", { err: formatErr(err) });
     }
   }
 
@@ -1489,7 +1494,8 @@ export class AskRunRegistry {
       if (run.requestId) this.byReq.set(run.requestId, run);
       run.start(factory, user);
       return true;
-    } catch {
+    } catch (err) {
+      logWarnThrottled("ask-runs:try-adopt", "Failed to adopt handed-over ask run", { run_id: runId, err: formatErr(err) });
       return false;
     } finally {
       await cluster.unlock(`adopt:${runId}`, lock);

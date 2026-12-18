@@ -5,12 +5,59 @@ import { randomUUID } from "node:crypto";
 
 import { Redis } from "ioredis";
 
+import { formatErr, logWarnThrottled } from "./lib/throttled-log";
+
 export const L1_BUST_CHANNEL = "memento:cl:cache-l1-bust";
 /** This process as an origin on cluster channels ("ts-" so the Python replicas can tell). */
 export const ORIGIN = `ts-${randomUUID().slice(0, 12)}`;
 const L1_MAX_ITEMS = 2048;
+const INDEX_SET_PREFIX = "memento:cache:idx:";
+const LOCAL_INDEX_MAX_PER_NS = 2048;
 const l1 = new Map<string, { value: unknown; exp: number }>();
+// Tracked per-namespace key index so cacheDeletePrefix never runs full-keyspace Redis SCAN.
+const localKeyIndex = new Map<string, Set<string>>();
 const now = () => performance.now() / 1000;
+
+function namespaceTag(keyOrPrefix: string): string {
+  const colon = keyOrPrefix.indexOf(":");
+  return (colon > 0 ? keyOrPrefix.slice(0, colon) : keyOrPrefix) || "_";
+}
+
+function indexSetKey(keyOrPrefix: string): string {
+  return `${INDEX_SET_PREFIX}${namespaceTag(keyOrPrefix)}`;
+}
+
+function trackLocalKey(key: string): void {
+  const tag = namespaceTag(key);
+  let bucket = localKeyIndex.get(tag);
+  if (!bucket) {
+    bucket = new Set();
+    localKeyIndex.set(tag, bucket);
+  }
+  if (bucket.size >= LOCAL_INDEX_MAX_PER_NS) {
+    let drop = 0;
+    for (const k of bucket) {
+      bucket.delete(k);
+      if (++drop >= 256) break;
+    }
+  }
+  bucket.add(key);
+}
+
+function takeLocalKeysByPrefix(prefix: string): string[] {
+  const tag = namespaceTag(prefix);
+  const bucket = localKeyIndex.get(tag);
+  if (!bucket || !bucket.size) return [];
+  const matched: string[] = [];
+  for (const k of bucket) {
+    if (k.startsWith(prefix)) {
+      matched.push(k);
+      bucket.delete(k);
+    }
+  }
+  if (!bucket.size) localKeyIndex.delete(tag);
+  return matched;
+}
 
 export function l1Get(key: string): unknown {
   const e = l1.get(key);
@@ -49,6 +96,7 @@ export function l1DeletePrefix(prefix: string): number {
 
 export function l1ClearForTests(): void {
   l1.clear();
+  localKeyIndex.clear();
 }
 
 export async function cacheGet(redis: Redis | null, key: string, l1TtlSeconds = 3): Promise<unknown> {
@@ -61,7 +109,8 @@ export async function cacheGet(redis: Redis | null, key: string, l1TtlSeconds = 
     const parsed = JSON.parse(v);
     if (l1TtlSeconds > 0) l1Set(key, parsed, l1TtlSeconds);
     return parsed;
-  } catch {
+  } catch (err) {
+    logWarnThrottled("cache:get", "Redis cacheGet failed", { err: formatErr(err) });
     return null;
   }
 }
@@ -75,33 +124,65 @@ export async function cacheSet(redis: Redis | null, key: string, value: unknown,
   }
   if (opts.l1 !== false) l1Set(key, value, Math.min(ttlSeconds, 15));
   else l1.delete(key);
+  trackLocalKey(key);
   try {
-    await redis.set(key, JSON.stringify(value), "EX", ttlSeconds);
-  } catch {
-    /* a cache */
+    const payload = JSON.stringify(value);
+    const idxKey = indexSetKey(key);
+    const idxTtl = Math.max(Math.ceil(ttlSeconds), 3600);
+    if (typeof redis.pipeline === "function") {
+      const pipe = redis.pipeline();
+      pipe.set(key, payload, "EX", ttlSeconds);
+      pipe.sadd(idxKey, key);
+      pipe.expire(idxKey, idxTtl);
+      await pipe.exec();
+    } else {
+      await redis.set(key, payload, "EX", ttlSeconds);
+      if (typeof redis.sadd === "function") {
+        await redis.sadd(idxKey, key);
+        if (typeof redis.expire === "function") await redis.expire(idxKey, idxTtl);
+      }
+    }
+  } catch (err) {
+    logWarnThrottled("cache:set", "Redis cacheSet failed", { err: formatErr(err) });
   }
 }
 
-/** Drop <prefix>* here, in every other replica's L1 (Python and TypeScript), and in Redis. */
+/** Drop <prefix>* here, in every other replica's L1 (Python and TypeScript), and in Redis without full-DB SCAN. */
 export async function cacheDeletePrefix(redis: Redis | null, prefix: string): Promise<number> {
   l1DeletePrefix(prefix);
+  const localMatches = takeLocalKeysByPrefix(prefix);
   if (!redis) return 0;
   let deleted = 0;
   try {
     // Out before the reply, so a read the client sends right after finds the other replicas busted
     await redis.publish(L1_BUST_CHANNEL, JSON.stringify({ prefix, origin: ORIGIN }));
-  } catch {
-    /* other replicas' L1 expires within 15 s */
+  } catch (err) {
+    logWarnThrottled("cache:bust-pub", "Redis L1 bust publish failed", { err: formatErr(err) });
   }
   try {
-    let cursor = "0";
-    do {
-      const [next, keys] = await redis.scan(cursor, "MATCH", `${prefix}*`, "COUNT", 200);
-      cursor = next;
-      if (keys.length) deleted += await redis.del(...keys);
-    } while (cursor !== "0");
-  } catch {
-    /* ignore */
+    const idxKey = indexSetKey(prefix);
+    const candidates = new Set<string>(localMatches);
+    if (typeof redis.smembers === "function") {
+      const members = await redis.smembers(idxKey);
+      for (const m of members) {
+        if (m.startsWith(prefix)) candidates.add(m);
+      }
+    }
+    // Also delete exact key in case caller passed a full key not tracked via cacheSet
+    if (!prefix.endsWith(":")) candidates.add(prefix);
+    const toDelete = [...candidates];
+    if (toDelete.length) {
+      // Chunk large DEL/SREM calls to keep individual Redis commands bounded
+      for (let i = 0; i < toDelete.length; i += 200) {
+        const chunk = toDelete.slice(i, i + 200);
+        deleted += Number((await redis.del(...chunk)) ?? 0);
+        if (typeof redis.srem === "function") {
+          await redis.srem(idxKey, ...chunk).catch(() => {});
+        }
+      }
+    }
+  } catch (err) {
+    logWarnThrottled("cache:delete-prefix", "Redis cacheDeletePrefix failed", { prefix, err: formatErr(err) });
   }
   return deleted;
 }

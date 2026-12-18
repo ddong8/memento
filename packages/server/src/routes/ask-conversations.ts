@@ -2,7 +2,7 @@
 // (server/server/api/ask_conversations.py).
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
@@ -36,7 +36,7 @@ import { isInvalidProjectName, isJunkOrUuidTitle } from "../services/ingest-serv
 import { buildAiContextStats, compactAiConversation, type CompactState, type HistoryTurn } from "../services/orchestrator-context";
 import { messagesToTurns, syncQuietly } from "../services/session-timeline";
 import { publishEvent } from "../services/sse";
-import { cleanupConversationMedia } from "../services/storage";
+import { cleanupConversationMedia, mediaUrlEpoch } from "../services/storage";
 import { findMachineByIdOrHash } from "../services/user-filter";
 import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
@@ -57,10 +57,6 @@ const HANDOFF_MODES: Record<string, string> = {
   kiro: "Kiro",
   copilot: "Copilot CLI",
 };
-
-function mediaUrlEpoch(): number {
-  return Math.floor(Date.now() / 1000 / (7 * 86400));
-}
 
 function convEtag(
   convId: string,
@@ -276,7 +272,7 @@ function buildHandoffPrompt(opts: {
 }
 
 async function findSessionConversation(db: Db, user: UserRow, sessionId: string): Promise<string | null> {
-  const owned = or(eq(askConversations.userId, user.id), isNull(askConversations.userId))!;
+  const owned = eq(askConversations.userId, user.id);
   const [bound] = await db
     .select({ id: askConversations.id })
     .from(askConversations)
@@ -306,7 +302,7 @@ askConversationRoutes.get("/conversations", async (c) => {
   const cached = await cacheGet(deps.redis(), cacheKey);
   if (cached !== null) return c.json(cached);
 
-  const conds = [or(eq(askConversations.userId, user.id), isNull(askConversations.userId))!];
+  const conds = [eq(askConversations.userId, user.id)];
   if (deviceId && !["auto", "ask_only", "all"].includes(deviceId)) {
     const target = await findMachineByIdOrHash(deps.db, deps.settings, deviceId, user);
     const matchVals = new Set<string>([deviceId]);
@@ -549,7 +545,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
   const rawRunSummary = runObj && runObj.userId === user.id ? runObj.summary() : null;
   const activeRun = rawRunSummary && !rawRunSummary.done && !rawRunSummary.cancelled ? rawRunSummary : null;
 
-  const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
   const [conv] = await deps.db
     .select({
       id: askConversations.id,
@@ -738,7 +734,7 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
   if (!cid) throw new HttpError(400, "Invalid conversation ID");
   const body = await parseJsonObject(c);
 
-  const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
   const [conv] = await deps.db
     .select({ id: askConversations.id, title: askConversations.title, deviceId: askConversations.deviceId, cwd: askConversations.cwd, config: askConversations.config })
     .from(askConversations)
@@ -872,7 +868,7 @@ askConversationRoutes.post("/conversations/:conv_id/compact", async (c) => {
     /* optional body */
   }
 
-  const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
   const [conv] = await deps.db.select(ASK_CONV_META_COLUMNS).from(askConversations).where(cond).limit(1);
   if (!conv) throw new HttpError(404, "Conversation not found");
 
@@ -907,7 +903,7 @@ askConversationRoutes.delete("/conversations/:conv_id/compact", async (c) => {
   const cid = normalizeUuid(c.req.param("conv_id"));
   if (!cid) throw new HttpError(400, "Invalid conversation ID");
 
-  const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
   const [conv] = await deps.db.select({ id: askConversations.id, config: askConversations.config }).from(askConversations).where(cond).limit(1);
   if (!conv) throw new HttpError(404, "Conversation not found");
 
@@ -931,7 +927,7 @@ askConversationRoutes.post("/conversations/:conv_id/handoff", async (c) => {
   const targetMode = String(body.target_execution_mode ?? "").trim().toLowerCase();
   if (!(targetMode in HANDOFF_MODES)) throw new HttpError(400, `不支持的移交目标模式：${targetMode}`);
 
-  const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
   const [src] = await deps.db.select(ASK_CONV_META_COLUMNS).from(askConversations).where(cond).limit(1);
   if (!src) throw new HttpError(404, "Conversation not found");
 
@@ -1034,7 +1030,7 @@ askConversationRoutes.post("/conversations/:conv_id/rewind", async (c) => {
   if (!cid) throw new HttpError(400, "Invalid conversation ID");
   const body = await parseJsonObject(c);
 
-  const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
   const [convMeta] = await deps.db
     .select({ id: askConversations.id, deviceId: askConversations.deviceId, cwd: askConversations.cwd, turnsStorage: askConversations.turnsStorage })
     .from(askConversations)
@@ -1115,7 +1111,7 @@ askConversationRoutes.delete("/conversations/:conv_id", async (c) => {
   const cid = normalizeUuid(c.req.param("conv_id"));
   if (!cid) throw new HttpError(400, "Invalid conversation ID");
 
-  const cond = and(eq(askConversations.id, cid), or(eq(askConversations.userId, user.id), isNull(askConversations.userId)));
+  const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
   const [existing] = await deps.db
     .select({ id: askConversations.id, turnsStorage: askConversations.turnsStorage })
     .from(askConversations)

@@ -693,7 +693,8 @@ export async function getProjectConversationsData(
   ];
   if (targetMid !== null) {
     const nm = (targetMachine?.name || "").toLowerCase();
-    if (["windows", "desktop-", "laptop-", "win-", "admin"].some((k) => nm.includes(k))) {
+    const isWin = ["windows", "desktop-", "laptop-", "win-", "admin"].some((k) => nm.includes(k));
+    if (isWin) {
       convConds.push(
         or(
           eq(documents.machineId, targetMid),
@@ -707,28 +708,25 @@ export async function getProjectConversationsData(
           ),
         )!,
       );
-    } else if (nm.includes("mac-mini")) {
-      convConds.push(
-        or(
-          eq(documents.machineId, targetMid),
-          and(
-            isNull(documents.machineId),
-            or(ilike(documents.relativePath, "%haixingdong%"), sql`${documents.metadata}->>'project_path' ILIKE '%haixingdong%'`),
-          ),
-        )!,
-      );
-    } else if (nm.includes("macbook")) {
-      convConds.push(
-        or(
-          eq(documents.machineId, targetMid),
-          and(
-            isNull(documents.machineId),
-            or(ilike(documents.relativePath, "%donghaixing%"), sql`${documents.metadata}->>'project_path' ILIKE '%donghaixing%'`),
-          ),
-        )!,
-      );
     } else {
-      convConds.push(eq(documents.machineId, targetMid));
+      // Derive optional home-folder handle from current user info instead of hardcoded personal usernames.
+      const emailLocal = (user.email || "").split("@", 1)[0]?.trim().toLowerCase() ?? "";
+      const safeHandle = /^[a-z0-9._-]{3,40}$/.test(emailLocal) ? emailLocal : "";
+      const isDarwin = nm.includes("darwin") || nm.includes("mac");
+      if (isDarwin && safeHandle) {
+        const homePat = `%/users/${safeHandle}/%`;
+        convConds.push(
+          or(
+            eq(documents.machineId, targetMid),
+            and(
+              isNull(documents.machineId),
+              or(ilike(documents.relativePath, homePat), sql`${documents.metadata}->>'project_path' ILIKE ${homePat}`),
+            ),
+          )!,
+        );
+      } else {
+        convConds.push(eq(documents.machineId, targetMid));
+      }
     }
   } else {
     const mf = machineFilter(mids, documents.machineId);

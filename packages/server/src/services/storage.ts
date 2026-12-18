@@ -5,6 +5,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, resolve } from "node:path";
+import { Readable } from "node:stream";
 
 import {
   AbortMultipartUploadCommand,
@@ -12,27 +13,33 @@ import {
   CreateBucketCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
+  GetBucketLifecycleConfigurationCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
   ListObjectsV2Command,
+  PutBucketLifecycleConfigurationCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
+  type LifecycleRule,
 } from "@aws-sdk/client-s3";
-import { and, eq, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import type Redis from "ioredis";
 
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
-import { askConversations } from "../db/pulled/schema";
+import { askConversations, storageObjectRefs } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
+import { formatErr, logWarnThrottled } from "../lib/throttled-log";
 import { safeEqual } from "../utils/common";
 
 export const MEDIA_IMAGE_PREFIX = "/api/media/image/";
 export const MEDIA_VIDEO_PREFIX = "/api/media/video/";
 export const MEDIA_FILE_PREFIX = "/api/media/file/";
-export const MEDIA_URL_PERIOD = 7 * 86400;
+// Dual-window epoch = 12h => signed media URLs are valid for 12h..24h (tightened from 7d..14d).
+export const MEDIA_URL_PERIOD = 12 * 3600;
 
 export function mediaUrlEpoch(now?: number): number {
   return Math.floor((now ?? Date.now() / 1000) / MEDIA_URL_PERIOD);
@@ -83,7 +90,7 @@ export function signShareFileParams(
   cleanPath: string,
   opts: { ttlSeconds?: number; now?: number } = {},
 ): [number, string] {
-  const exp = Math.floor((opts.now ?? Date.now() / 1000) + Math.max(60, opts.ttlSeconds ?? MEDIA_URL_PERIOD));
+  const exp = Math.floor((opts.now ?? Date.now() / 1000) + Math.max(60, opts.ttlSeconds ?? 2 * MEDIA_URL_PERIOD));
   return [exp, shareFileSig(secretKey, shareToken, deviceId, cleanPath, exp)];
 }
 
@@ -346,6 +353,83 @@ async function streamToBuffer(body: unknown): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+export const BUCKET_LIFECYCLE_RULES: LifecycleRule[] = [
+  {
+    ID: "memento-backups-expire-90d",
+    Status: "Enabled",
+    Filter: { Prefix: "backups/" },
+    Expiration: { Days: 90 },
+  },
+  {
+    ID: "memento-abort-incomplete-multipart-1d",
+    Status: "Enabled",
+    Filter: { Prefix: "" },
+    AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
+  },
+];
+
+const MANAGED_LIFECYCLE_IDS = new Set(BUCKET_LIFECYCLE_RULES.map((r) => r.ID!));
+
+/**
+ * Idempotently configures S3/MinIO bucket lifecycle rules:
+ * - `backups/` expires after 90 days (DB stats snapshots).
+ * - Incomplete multipart uploads abort after 1 day.
+ * IMPORTANT: Never attaches any automatic expiration rule to `filmkit-backups/` (user production assets).
+ * Preserves any existing unrelated rules and never fails startup if S3 lacks lifecycle support/permission.
+ */
+export async function ensureBucketLifecycle(
+  settings: Settings,
+  opts?: { client?: S3Client | null },
+): Promise<{ applied: boolean; skipped?: string; rulesCount?: number }> {
+  if (settings.storageDir && !opts?.client) return { applied: false, skipped: "local_storage" };
+  const client = opts?.client ?? getS3Client(settings);
+  if (!client) return { applied: false, skipped: "no_s3" };
+  try {
+    await ensureBucket(settings, client);
+    let existing: LifecycleRule[] = [];
+    try {
+      const resp = await client.send(new GetBucketLifecycleConfigurationCommand({ Bucket: settings.s3Bucket }));
+      existing = resp.Rules ?? [];
+    } catch (err) {
+      const code = String((err as { name?: string; Code?: string })?.name || (err as { Code?: string })?.Code || "");
+      if (!code.includes("NoSuchLifecycleConfiguration") && !code.includes("404")) {
+        throw err;
+      }
+    }
+    const existingById = new Map(existing.filter((r) => r.ID).map((r) => [r.ID!, r]));
+    const alreadyMatches = BUCKET_LIFECYCLE_RULES.every((want) => {
+      const cur = existingById.get(want.ID!);
+      if (!cur || cur.Status !== want.Status) return false;
+      const curPrefix = cur.Filter?.Prefix ?? "";
+      const wantPrefix = want.Filter?.Prefix ?? "";
+      if (curPrefix !== wantPrefix) return false;
+      if ((cur.Expiration?.Days ?? null) !== (want.Expiration?.Days ?? null)) return false;
+      if ((cur.AbortIncompleteMultipartUpload?.DaysAfterInitiation ?? null) !== (want.AbortIncompleteMultipartUpload?.DaysAfterInitiation ?? null)) {
+        return false;
+      }
+      return true;
+    });
+    if (alreadyMatches) {
+      return { applied: false, skipped: "already_configured", rulesCount: existing.length };
+    }
+    const preserved = existing.filter((r) => !r.ID || !MANAGED_LIFECYCLE_IDS.has(r.ID));
+    const merged = [...preserved, ...BUCKET_LIFECYCLE_RULES];
+    await client.send(
+      new PutBucketLifecycleConfigurationCommand({
+        Bucket: settings.s3Bucket,
+        LifecycleConfiguration: { Rules: merged },
+      }),
+    );
+    return { applied: true, rulesCount: merged.length };
+  } catch (err) {
+    logWarnThrottled("storage:lifecycle-init", "S3 bucket lifecycle init skipped", {
+      bucket: settings.s3Bucket,
+      err: formatErr(err),
+    }, 3600_000);
+    return { applied: false, skipped: "unsupported_or_denied" };
+  }
+}
+
 export async function uploadBytes(
   settings: Settings,
   key: string,
@@ -360,7 +444,8 @@ export async function uploadBytes(
       await writeFile(dest, data);
       await writeFile(`${dest}.ctype`, contentType, "utf8").catch(() => {});
       return key;
-    } catch {
+    } catch (err) {
+      logWarnThrottled("storage:local-upload", "local uploadBytes failed", { key, err: formatErr(err) });
       return null;
     }
   }
@@ -370,7 +455,8 @@ export async function uploadBytes(
   try {
     await client.send(new PutObjectCommand({ Bucket: settings.s3Bucket, Key: key, Body: data, ContentType: contentType }));
     return key;
-  } catch {
+  } catch (err) {
+    logWarnThrottled("storage:s3-upload", "S3 uploadBytes failed", { key, err: formatErr(err) });
     return null;
   }
 }
@@ -393,7 +479,11 @@ export async function getBytes(settings: Settings, key: string): Promise<[Buffer
     const resp = await client.send(new GetObjectCommand({ Bucket: settings.s3Bucket, Key: key }));
     const data = await streamToBuffer(resp.Body);
     return [data, resp.ContentType || "application/octet-stream"];
-  } catch {
+  } catch (err) {
+    const code = String((err as { name?: string })?.name || "");
+    if (code !== "NoSuchKey" && code !== "NotFound") {
+      logWarnThrottled("storage:s3-get", "S3 getBytes failed", { key, err: formatErr(err) });
+    }
     return [null, ""];
   }
 }
@@ -402,11 +492,15 @@ export async function getBytes(settings: Settings, key: string): Promise<[Buffer
  * Best-effort object deletion for S3/MinIO or local storageDir (including sidecar `.ctype` and local video fallback).
  * Never throws so callers deleting DB rows are never blocked by storage outages.
  */
-export async function deleteObject(settings: Settings, key: string): Promise<boolean> {
+export async function deleteObject(
+  settings: Settings,
+  key: string,
+  opts?: { client?: S3Client | null },
+): Promise<boolean> {
   const cleanKey = (key || "").replace(/^\/+/, "");
   if (!cleanKey || cleanKey.includes("..") || cleanKey.includes("\x00")) return false;
   let removed = false;
-  if (settings.storageDir) {
+  if (settings.storageDir && !opts?.client) {
     const dest = safeResolveUnder(settings.storageDir, cleanKey);
     if (!dest) return false;
     try {
@@ -419,7 +513,7 @@ export async function deleteObject(settings: Settings, key: string): Promise<boo
     }
     await unlink(`${dest}.ctype`).catch(() => {});
   } else {
-    const client = getS3Client(settings);
+    const client = opts?.client !== undefined ? opts.client : getS3Client(settings);
     if (client) {
       try {
         await client.send(new DeleteObjectCommand({ Bucket: settings.s3Bucket, Key: cleanKey }));
@@ -554,6 +648,92 @@ export function extractContentAddressedImageKeys(turns: unknown): string[] {
   return [...keys];
 }
 
+export interface StorageObjectRefInput {
+  objectKey: string;
+  ownerUserId?: string | null;
+  refType: string;
+  refId: string;
+}
+
+/**
+ * Best-effort upsert into `storage_object_refs` so orphan GC performs O(1) primary-key lookups
+ * instead of full-table `ask_conversation_turns.payload::text LIKE` scans.
+ */
+export async function recordStorageObjectRefs(
+  db: Db | null | undefined,
+  entries: StorageObjectRefInput[],
+): Promise<number> {
+  if (!db || !entries.length) return 0;
+  const dedup = new Map<string, { objectKey: string; ownerUserId: string | null; refType: string; refId: string }>();
+  for (const e of entries) {
+    const cleanKey = String(e.objectKey || "").replace(/^\/+/, "").trim();
+    if (!cleanKey || cleanKey.includes("..") || cleanKey.includes("\x00")) continue;
+    dedup.set(cleanKey, {
+      objectKey: cleanKey,
+      ownerUserId: normalizeUuid(e.ownerUserId ?? null),
+      refType: String(e.refType || "upload").slice(0, 32),
+      refId: String(e.refId || "").slice(0, 128),
+    });
+  }
+  if (!dedup.size) return 0;
+  const rows = [...dedup.values()];
+  try {
+    await db
+      .insert(storageObjectRefs)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: storageObjectRefs.objectKey,
+        set: {
+          ownerUserId: sql`COALESCE(excluded.owner_user_id, ${storageObjectRefs.ownerUserId})`,
+          refType: sql`excluded.ref_type`,
+          refId: sql`excluded.ref_id`,
+        },
+      });
+    return rows.length;
+  } catch (err) {
+    logWarnThrottled("storage:record-refs", "storage_object_refs upsert failed", { count: rows.length, err: formatErr(err) });
+    return 0;
+  }
+}
+
+export async function deleteStorageObjectRefs(
+  db: Db | null | undefined,
+  keys: string[],
+): Promise<number> {
+  if (!db || !keys.length) return 0;
+  const clean = [...new Set(keys.map((k) => String(k || "").replace(/^\/+/, "").trim()).filter(Boolean))];
+  if (!clean.length) return 0;
+  try {
+    await db.delete(storageObjectRefs).where(inArray(storageObjectRefs.objectKey, clean));
+    return clean.length;
+  } catch (err) {
+    logWarnThrottled("storage:delete-refs", "storage_object_refs delete failed", { count: clean.length, err: formatErr(err) });
+    return 0;
+  }
+}
+
+export async function syncConversationStorageRefs(
+  db: Db | null | undefined,
+  convId: string,
+  userId: string | null | undefined,
+  turns: unknown,
+): Promise<number> {
+  if (!db || !convId) return 0;
+  const scoped = extractConversationMediaKeys(turns, userId);
+  const contentImgs = extractContentAddressedImageKeys(turns);
+  const allKeys = [...new Set([...scoped, ...contentImgs])];
+  if (!allKeys.length) return 0;
+  return recordStorageObjectRefs(
+    db,
+    allKeys.map((objectKey) => ({
+      objectKey,
+      ownerUserId: userId ?? null,
+      refType: "conversation",
+      refId: convId,
+    })),
+  );
+}
+
 export async function cleanupConversationMedia(
   settings: Settings,
   turns: unknown,
@@ -568,6 +748,7 @@ export async function cleanupConversationMedia(
   if (keys.length) {
     const results = await Promise.allSettled(keys.map((k) => deleteObject(settings, k)));
     removed += results.filter((r) => r.status === "fulfilled" && r.value).length;
+    await deleteStorageObjectRefs(opts?.db, keys);
   }
 
   // Safely delete content-addressed pasted images only when no remaining conversation references them.
@@ -600,6 +781,7 @@ export async function cleanupConversationMedia(
           .limit(1);
         if (!stillUsed && (await deleteObject(settings, imgKey))) {
           removed += 1;
+          await deleteStorageObjectRefs(db, [imgKey]);
         }
       } catch {
         /* best effort: never delete if reference check failed */
@@ -661,6 +843,296 @@ export async function storeVideoBytes(
     }
   }
   return `${MEDIA_VIDEO_PREFIX}${key}`;
+}
+
+const STREAM_PART_BYTES = 8 * 1024 * 1024; // 8 MiB rolling buffer (>= S3 5 MiB minimum part size)
+
+/**
+ * Streams a video response body directly into S3 (multipart upload for >8 MiB) or local storage
+ * without buffering the entire MP4 in Node.js heap.
+ */
+export async function storeVideoStream(
+  settings: Settings,
+  userId: string,
+  filename: string,
+  body: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+  contentType = "video/mp4",
+  opts?: { minBytes?: number },
+): Promise<{ canonicalUrl: string; key: string; sizeBytes: number } | null> {
+  let ext = extname(filename || "video.mp4").toLowerCase().replace(/^\./, "");
+  if (!["mp4", "webm", "mov", "m4v"].includes(ext)) ext = "mp4";
+  const safeUid = String(userId || "anon").replace(/[^A-Za-z0-9_-]/g, "") || "anon";
+  const minBytes = opts?.minBytes ?? 0;
+
+  async function* iterateBody(src: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>): AsyncGenerator<Buffer> {
+    if (typeof (src as ReadableStream<Uint8Array>).getReader === "function") {
+      const reader = (src as ReadableStream<Uint8Array>).getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) yield Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      return;
+    }
+    for await (const chunk of src as AsyncIterable<Uint8Array>) {
+      if (chunk && chunk.byteLength) yield Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    }
+  }
+
+  const key = `videos/u/${safeUid}/${randomUUID().replaceAll("-", "").slice(0, 24)}.${ext}`;
+  const s3Client = getS3Client(settings);
+  let totalBytes = 0;
+  let pendingChunks: Buffer[] = [];
+  let pendingLen = 0;
+
+  // Lazy state initialized only if the video exceeds a single 8 MiB part
+  let mpUploadId: string | null = null;
+  const mpParts: Array<{ partNumber: number; etag: string }> = [];
+  let nextPartNumber = 1;
+  const localSink: {
+    tmpPath: string | null;
+    finalPath: string | null;
+    ws: ReturnType<typeof createWriteStream> | null;
+    finished: Promise<void> | null;
+  } = { tmpPath: null, finalPath: null, ws: null, finished: null };
+
+  const writeToLocalWs = async (buf: Buffer): Promise<void> => {
+    const ws = localSink.ws;
+    if (!ws) return;
+    if (!ws.write(buf)) {
+      await new Promise<void>((res, rej) => {
+        const onDrain = () => {
+          ws.off("error", onError);
+          res();
+        };
+        const onError = (err: Error) => {
+          ws.off("drain", onDrain);
+          rej(err);
+        };
+        ws.once("drain", onDrain);
+        ws.once("error", onError);
+      });
+    }
+  };
+
+  const initLocalStream = async (): Promise<void> => {
+    const root = await localVideoRoot(settings);
+    const dest = safeResolveUnder(root, key);
+    if (!dest) throw new Error("Invalid video destination path");
+    await mkdir(dirname(dest), { recursive: true });
+    localSink.finalPath = dest;
+    localSink.tmpPath = `${dest}.streaming.${randomUUID().slice(0, 8)}`;
+    const ws = createWriteStream(localSink.tmpPath);
+    localSink.ws = ws;
+    localSink.finished = new Promise<void>((res, rej) => {
+      ws.on("finish", res);
+      ws.on("error", rej);
+    });
+  };
+
+  const flushPart = async (): Promise<void> => {
+    if (!pendingLen) return;
+    const partBuf = pendingChunks.length === 1 ? pendingChunks[0]! : Buffer.concat(pendingChunks, pendingLen);
+    pendingChunks = [];
+    pendingLen = 0;
+
+    if (s3Client && !localSink.ws) {
+      if (!mpUploadId) {
+        const started = await startMultipartUpload(settings, key, contentType);
+        if (started && started.backend === "s3") {
+          mpUploadId = started.uploadId;
+        } else {
+          await initLocalStream();
+        }
+      }
+      if (mpUploadId) {
+        const partNum = nextPartNumber++;
+        const uploaded = await uploadMultipartPart(settings, "s3", key, mpUploadId, partNum, partBuf);
+        if (!uploaded) throw new Error(`S3 multipart part ${partNum} upload failed`);
+        mpParts.push({ partNumber: partNum, etag: uploaded.etag });
+        return;
+      }
+    }
+    if (!localSink.ws) await initLocalStream();
+    await writeToLocalWs(partBuf);
+  };
+
+  try {
+    for await (const chunk of iterateBody(body)) {
+      totalBytes += chunk.length;
+      pendingChunks.push(chunk);
+      pendingLen += chunk.length;
+      if (pendingLen >= STREAM_PART_BYTES) {
+        await flushPart();
+      }
+    }
+
+    if (totalBytes < minBytes) {
+      if (mpUploadId) await abortMultipartUpload(settings, "s3", key, mpUploadId);
+      if (localSink.ws) {
+        localSink.ws.destroy();
+        if (localSink.tmpPath) await rm(localSink.tmpPath, { force: true }).catch(() => {});
+      }
+      return null;
+    }
+
+    // Fast path for smaller videos (<= 8 MiB) that never initiated multipart/local streaming
+    if (!mpUploadId && !localSink.ws) {
+      const fullBuf = pendingChunks.length === 1 ? pendingChunks[0]! : Buffer.concat(pendingChunks, pendingLen);
+      const digest = createHash("sha256").update(fullBuf).digest("hex").slice(0, 24);
+      const hashedKey = `videos/u/${safeUid}/${digest}.${ext}`;
+      const uploaded = await uploadBytes(settings, hashedKey, fullBuf, contentType);
+      if (!uploaded) {
+        const root = await localVideoRoot(settings);
+        const dest = safeResolveUnder(root, hashedKey);
+        if (dest) {
+          await mkdir(dirname(dest), { recursive: true });
+          await writeFile(dest, fullBuf);
+        }
+      }
+      return { canonicalUrl: `${MEDIA_VIDEO_PREFIX}${hashedKey}`, key: hashedKey, sizeBytes: totalBytes };
+    }
+
+    // Flush remaining tail bytes
+    if (pendingLen > 0) await flushPart();
+
+    if (mpUploadId) {
+      const ok = await completeMultipartUpload(settings, "s3", key, mpUploadId, contentType, mpParts);
+      if (!ok) {
+        await abortMultipartUpload(settings, "s3", key, mpUploadId);
+        throw new Error("S3 CompleteMultipartUpload failed");
+      }
+      return { canonicalUrl: `${MEDIA_VIDEO_PREFIX}${key}`, key, sizeBytes: totalBytes };
+    }
+
+    if (localSink.ws && localSink.finished && localSink.tmpPath && localSink.finalPath) {
+      localSink.ws.end();
+      await localSink.finished;
+      await rename(localSink.tmpPath, localSink.finalPath);
+      await writeFile(`${localSink.finalPath}.ctype`, contentType, "utf8").catch(() => {});
+      return { canonicalUrl: `${MEDIA_VIDEO_PREFIX}${key}`, key, sizeBytes: totalBytes };
+    }
+    return null;
+  } catch (err) {
+    if (mpUploadId) await abortMultipartUpload(settings, "s3", key, mpUploadId).catch(() => {});
+    if (localSink.ws) localSink.ws.destroy();
+    if (localSink.tmpPath) await rm(localSink.tmpPath, { force: true }).catch(() => {});
+    logWarnThrottled("storage:video-stream-upload", "storeVideoStream failed", { key, err: formatErr(err) });
+    throw err;
+  }
+}
+
+function bodyToWebReadableStream(body: unknown): ReadableStream<Uint8Array> | null {
+  if (!body) return null;
+  if (typeof (body as ReadableStream<Uint8Array>).getReader === "function") {
+    return body as ReadableStream<Uint8Array>;
+  }
+  if (typeof (body as { transformToWebStream?: () => ReadableStream<Uint8Array> }).transformToWebStream === "function") {
+    return (body as { transformToWebStream: () => ReadableStream<Uint8Array> }).transformToWebStream();
+  }
+  if (body instanceof Readable || typeof (body as { pipe?: unknown }).pipe === "function") {
+    return Readable.toWeb(body as Readable) as unknown as ReadableStream<Uint8Array>;
+  }
+  if (Buffer.isBuffer(body) || body instanceof Uint8Array) {
+    const bytes = new Uint8Array(body);
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes);
+        controller.close();
+      },
+    });
+  }
+  return null;
+}
+
+function localFileRangeWebStream(localPath: string, start: number, end: number): ReadableStream<Uint8Array> {
+  let rs: ReturnType<typeof createReadStream> | null = null;
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      rs = createReadStream(localPath, { start, end, highWaterMark: 1024 * 1024 });
+      rs.pause();
+      rs.on("data", (chunk: string | Buffer) => {
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        controller.enqueue(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+        rs?.pause();
+      });
+      rs.on("end", () => {
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
+      });
+      rs.on("error", (err) => {
+        try {
+          controller.error(err);
+        } catch {
+          /* already closed */
+        }
+      });
+    },
+    pull() {
+      rs?.resume();
+    },
+    cancel() {
+      rs?.destroy();
+      rs = null;
+    },
+  });
+}
+
+/**
+ * Opens a single-request byte-range passthrough stream for S3/MinIO or local storage files/videos.
+ * Replaces serial 512 KiB / 1 MiB chunk-loop GETs with a single upstream Range stream.
+ */
+export async function openRangeStream(
+  settings: Settings,
+  key: string,
+  start: number,
+  end: number,
+  opts?: { kind?: "file" | "video"; client?: S3Client | null },
+): Promise<ReadableStream<Uint8Array> | null> {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) return null;
+  const kind = opts?.kind ?? (key.replace(/^\/+/, "").startsWith("videos/") ? "video" : "file");
+  const normalized = kind === "video" ? videoMediaKey(key) : fileMediaKey(key);
+
+  const client = opts?.client !== undefined ? opts.client : getS3Client(settings);
+  if (client && (!settings.storageDir || opts?.client)) {
+    try {
+      const resp = await client.send(
+        new GetObjectCommand({
+          Bucket: settings.s3Bucket,
+          Key: normalized,
+          Range: `bytes=${start}-${end}`,
+        }),
+      );
+      const stream = bodyToWebReadableStream(resp.Body);
+      if (stream) return stream;
+    } catch (err) {
+      if (kind === "file") {
+        logWarnThrottled("storage:s3-range-stream", "S3 openRangeStream failed", { key: normalized, err: formatErr(err) });
+        return null;
+      }
+      /* kind === "video": fall through to localVideoRoot fallback */
+    }
+  }
+
+  const root = kind === "video" ? await localVideoRoot(settings) : settings.storageDir;
+  if (!root) return null;
+  const localPath = safeResolveUnder(root, normalized);
+  if (!localPath) return null;
+  try {
+    const st = await stat(localPath);
+    if (!st.isFile() || start >= st.size) return null;
+    const clampedEnd = Math.min(end, st.size - 1);
+    return localFileRangeWebStream(localPath, start, clampedEnd);
+  } catch {
+    return null;
+  }
 }
 
 export async function headVideoObject(settings: Settings, key: string): Promise<[number | null, string]> {
@@ -1036,94 +1508,228 @@ export async function abortStaleS3MultipartUploads(settings: Settings, maxAgeMs 
   return aborted;
 }
 
+export const ORPHAN_GC_PREFIXES = [
+  "files/u/",
+  "images/",
+  "videos/u/",
+  "chat-images/",
+  "chat-attachments/",
+] as const;
+
+const GC_CURSOR_REDIS_PREFIX = "memento:gc:s3_cursor:";
+const GC_CURSOR_TTL_SECONDS = 7 * 86400;
+const LEGACY_LIKE_FALLBACK_BUDGET = 25;
+
 async function listStaleLocalUploadedFiles(rootDir: string, cutoffMs: number, maxScan: number): Promise<string[]> {
   const out: string[] = [];
-  const filesRoot = safeResolveUnder(rootDir, "files/u");
-  if (!filesRoot) return out;
-  const walk = async (dir: string, relPrefix: string): Promise<void> => {
-    if (out.length >= maxScan) return;
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const ent of entries) {
+  for (const prefix of ORPHAN_GC_PREFIXES) {
+    if (out.length >= maxScan) break;
+    const cleanPrefix = prefix.replace(/\/+$/, "");
+    const prefixRoot = safeResolveUnder(rootDir, cleanPrefix);
+    if (!prefixRoot) continue;
+    const walk = async (dir: string, relPrefix: string): Promise<void> => {
       if (out.length >= maxScan) return;
-      const full = safeResolveUnder(dir, ent.name);
-      if (!full) continue;
-      const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
-      if (ent.isDirectory()) {
-        await walk(full, rel);
-      } else if (ent.isFile() && !ent.name.endsWith(".ctype")) {
-        const st = await stat(full).catch(() => null);
-        if (st && st.mtimeMs < cutoffMs) {
-          out.push(`files/u/${rel}`);
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const ent of entries) {
+        if (out.length >= maxScan) return;
+        const full = safeResolveUnder(dir, ent.name);
+        if (!full) continue;
+        const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+        if (ent.isDirectory()) {
+          await walk(full, rel);
+        } else if (ent.isFile() && !ent.name.endsWith(".ctype")) {
+          const st = await stat(full).catch(() => null);
+          if (st && st.mtimeMs < cutoffMs) {
+            out.push(`${cleanPrefix}/${rel}`);
+          }
         }
       }
-    }
-  };
-  await walk(filesRoot, "");
-  return out;
-}
-
-async function listStaleS3UploadedFiles(settings: Settings, cutoffMs: number, maxScan: number): Promise<string[]> {
-  const client = getS3Client(settings);
-  if (!client) return [];
-  const out: string[] = [];
-  let token: string | undefined;
-  for (let page = 0; page < 5 && out.length < maxScan; page++) {
-    let resp;
-    try {
-      resp = await client.send(
-        new ListObjectsV2Command({
-          Bucket: settings.s3Bucket,
-          Prefix: "files/u/",
-          MaxKeys: Math.min(200, maxScan - out.length),
-          ContinuationToken: token,
-        }),
-      );
-    } catch {
-      break;
-    }
-    for (const obj of resp.Contents ?? []) {
-      if (!obj.Key || out.length >= maxScan) continue;
-      const modMs = obj.LastModified ? obj.LastModified.getTime() : 0;
-      if (modMs > 0 && modMs < cutoffMs) {
-        out.push(obj.Key);
-      }
-    }
-    if (!resp.IsTruncated || !resp.NextContinuationToken) break;
-    token = resp.NextContinuationToken;
+    };
+    await walk(prefixRoot, "");
   }
   return out;
 }
 
+async function listStaleS3UploadedFiles(
+  settings: Settings,
+  cutoffMs: number,
+  maxScan: number,
+  opts?: { redis?: Redis | null; client?: S3Client | null },
+): Promise<string[]> {
+  const client = opts?.client ?? getS3Client(settings);
+  if (!client) return [];
+  const redis = opts?.redis ?? null;
+  const out: string[] = [];
+  const perPrefixQuota = Math.max(10, Math.ceil(maxScan / ORPHAN_GC_PREFIXES.length));
+
+  for (const prefix of ORPHAN_GC_PREFIXES) {
+    if (out.length >= maxScan) break;
+    const prefixStartLen = out.length;
+    const prefixCap = Math.min(maxScan, prefixStartLen + perPrefixQuota);
+    const cursorKey = `${GC_CURSOR_REDIS_PREFIX}${prefix}`;
+    let token: string | undefined;
+    if (redis) {
+      const saved = await redis.get(cursorKey).catch(() => null);
+      if (saved) token = saved;
+    }
+
+    let exhaustedPrefix = false;
+    let lastNextToken: string | undefined;
+    for (let page = 0; page < 4 && out.length < prefixCap; page++) {
+      let resp;
+      try {
+        resp = await client.send(
+          new ListObjectsV2Command({
+            Bucket: settings.s3Bucket,
+            Prefix: prefix,
+            MaxKeys: Math.min(200, Math.max(20, prefixCap - out.length)),
+            ContinuationToken: token,
+          }),
+        );
+      } catch (err) {
+        if (token) {
+          // Stale or invalid ContinuationToken: clear cursor and restart prefix once.
+          token = undefined;
+          if (redis) await redis.del(cursorKey).catch(() => {});
+          continue;
+        }
+        logWarnThrottled("storage:s3-list-gc", "S3 ListObjectsV2 during orphan GC failed", { prefix, err: formatErr(err) });
+        break;
+      }
+      for (const obj of resp.Contents ?? []) {
+        if (!obj.Key || out.length >= prefixCap) continue;
+        const modMs = obj.LastModified ? obj.LastModified.getTime() : 0;
+        if (modMs > 0 && modMs < cutoffMs) {
+          out.push(obj.Key);
+        }
+      }
+      if (!resp.IsTruncated || !resp.NextContinuationToken) {
+        exhaustedPrefix = true;
+        lastNextToken = undefined;
+        break;
+      }
+      token = resp.NextContinuationToken;
+      lastNextToken = resp.NextContinuationToken;
+    }
+
+    if (redis) {
+      if (exhaustedPrefix) {
+        await redis.del(cursorKey).catch(() => {});
+      } else if (lastNextToken) {
+        await redis.set(cursorKey, lastNextToken, "EX", GC_CURSOR_TTL_SECONDS).catch(() => {});
+      }
+    }
+  }
+  return out;
+}
+
+function buildLegacyRefPatterns(key: string): { ownerUid: string | null; patterns: string[] } {
+  const parts = key.split("/");
+  if (key.startsWith("files/u/")) {
+    return {
+      ownerUid: parts.length >= 4 ? normalizeUuid(parts[2]) : null,
+      patterns: [`%${MEDIA_FILE_PREFIX}${key}%`],
+    };
+  }
+  if (key.startsWith("videos/u/")) {
+    return {
+      ownerUid: parts.length >= 4 ? normalizeUuid(parts[2]) : null,
+      patterns: [`%${MEDIA_VIDEO_PREFIX}${key}%`],
+    };
+  }
+  if (key.startsWith("images/")) {
+    const ownerUid = parts.length >= 4 && parts[1] === "u" ? normalizeUuid(parts[2]) : null;
+    const shortKey = key.slice("images/".length);
+    return {
+      ownerUid,
+      patterns: [`%${MEDIA_IMAGE_PREFIX}${key}%`, `%${MEDIA_IMAGE_PREFIX}${shortKey}%`],
+    };
+  }
+  if (key.startsWith("chat-images/")) {
+    const ownerUid = parts.length >= 4 ? normalizeUuid(parts[1]) : null;
+    const tail = parts.slice(2).join("/");
+    return { ownerUid, patterns: tail ? [`%${tail}%`] : [] };
+  }
+  if (key.startsWith("chat-attachments/")) {
+    const ownerUid = parts.length >= 4 ? normalizeUuid(parts[1]) : null;
+    const tail = parts.slice(2).join("/").replace(/\.ref$/i, "");
+    return { ownerUid, patterns: tail ? [`%${tail}%`] : [] };
+  }
+  return { ownerUid: null, patterns: [] };
+}
+
 /**
- * Bounded GC for abandoned uploaded chat attachments under `files/u/...` older than `maxAgeMs`.
- * Scans at most `maxScan` stale objects per run and deletes only those unreferenced in `ask_conversations.turns`.
+ * Bounded, cursor-resumable GC for orphan uploaded media across `files/u/`, `images/`, `videos/u/`,
+ * `chat-images/`, and `chat-attachments/` older than `maxAgeMs`.
+ * Checks `storage_object_refs` via O(1) primary-key lookup first, falling back to a rate-bounded
+ * legacy `ask_conversation_turns` + `ask_conversations.turns` scan (and auto-backfilling `storage_object_refs`).
  */
 export async function cleanupOrphanUploadedFiles(
   db: Db,
   settings: Settings,
   maxAgeMs = 24 * 3600_000,
   maxScan = 200,
-): Promise<{ scanned: number; deleted: number }> {
+  opts?: { redis?: Redis | null; client?: S3Client | null; legacyFallbackBudget?: number },
+): Promise<{ scanned: number; deleted: number; skippedByRefTable: number; legacyChecked: number }> {
   const cutoffMs = Date.now() - maxAgeMs;
-  const candidates = settings.storageDir
-    ? await listStaleLocalUploadedFiles(settings.storageDir, cutoffMs, maxScan)
-    : await listStaleS3UploadedFiles(settings, cutoffMs, maxScan);
+  const candidates =
+    settings.storageDir && !opts?.client
+      ? await listStaleLocalUploadedFiles(settings.storageDir, cutoffMs, maxScan)
+      : await listStaleS3UploadedFiles(settings, cutoffMs, maxScan, { redis: opts?.redis, client: opts?.client });
 
+  if (!candidates.length) {
+    return { scanned: 0, deleted: 0, skippedByRefTable: 0, legacyChecked: 0 };
+  }
+
+  // O(1) batch PK lookup against `storage_object_refs`
+  const knownRefs = new Set<string>();
+  try {
+    const rows = await db
+      .select({ objectKey: storageObjectRefs.objectKey })
+      .from(storageObjectRefs)
+      .where(inArray(storageObjectRefs.objectKey, candidates))
+      .limit(candidates.length);
+    for (const row of rows) {
+      if (typeof row?.objectKey === "string") knownRefs.add(row.objectKey);
+    }
+  } catch (err) {
+    logWarnThrottled("storage:gc-ref-lookup", "storage_object_refs lookup failed; using bounded legacy check", {
+      err: formatErr(err),
+    });
+  }
+
+  const fallbackBudget = opts?.legacyFallbackBudget ?? LEGACY_LIKE_FALLBACK_BUDGET;
   let deleted = 0;
+  let skippedByRefTable = 0;
+  let legacyChecked = 0;
+
   for (const key of candidates) {
+    if (knownRefs.has(key)) {
+      skippedByRefTable += 1;
+      continue;
+    }
+    if (legacyChecked >= fallbackBudget) break;
+    legacyChecked += 1;
+
     try {
-      const parts = key.split("/");
-      const rawUid = parts.length >= 4 && parts[0] === "files" && parts[1] === "u" ? parts[2] : null;
-      const ownerUid = normalizeUuid(rawUid);
-      const pattern = `%${MEDIA_FILE_PREFIX}${key}%`;
+      const { ownerUid, patterns } = buildLegacyRefPatterns(key);
+      if (!patterns.length) continue;
+      const turnLikeExpr =
+        patterns.length === 1
+          ? sql`t.payload::text LIKE ${patterns[0]}`
+          : sql`(t.payload::text LIKE ${patterns[0]} OR t.payload::text LIKE ${patterns[1]})`;
+      const legacyJsonLikeExpr =
+        patterns.length === 1
+          ? sql`${askConversations.turns}::text LIKE ${patterns[0]}`
+          : or(sql`${askConversations.turns}::text LIKE ${patterns[0]}`, sql`${askConversations.turns}::text LIKE ${patterns[1]}`)!;
       const conds: SQL[] = [
         or(
           sql`EXISTS (
             SELECT 1 FROM ask_conversation_turns t
             WHERE t.conversation_id = ${askConversations.id}
-              AND t.payload::text LIKE ${pattern}
+              AND ${turnLikeExpr}
           )`,
-          and(ne(askConversations.turnsStorage, "table"), sql`${askConversations.turns}::text LIKE ${pattern}`),
+          and(ne(askConversations.turnsStorage, "table"), legacyJsonLikeExpr),
         )!,
       ];
       if (ownerUid) conds.unshift(eq(askConversations.userId, ownerUid));
@@ -1132,12 +1738,18 @@ export async function cleanupOrphanUploadedFiles(
         .from(askConversations)
         .where(and(...conds))
         .limit(1);
-      if (!ref && (await deleteObject(settings, key))) {
+      if (ref) {
+        // Backfill storage_object_refs so future runs skip the expensive LIKE scan.
+        await recordStorageObjectRefs(db, [
+          { objectKey: key, ownerUserId: ownerUid, refType: "conversation", refId: String(ref.id) },
+        ]);
+      } else if (await deleteObject(settings, key, { client: opts?.client })) {
         deleted += 1;
       }
-    } catch {
+    } catch (err) {
+      logWarnThrottled("storage:gc-item", "orphan GC DB check failed; preserving object", { key, err: formatErr(err) });
       /* never delete when DB verification fails */
     }
   }
-  return { scanned: candidates.length, deleted };
+  return { scanned: candidates.length, deleted, skippedByRefTable, legacyChecked };
 }

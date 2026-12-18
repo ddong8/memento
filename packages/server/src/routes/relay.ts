@@ -5,6 +5,7 @@ import type { Server as HttpServer } from "node:http";
 import { Hono } from "hono";
 import type { WebSocketServer } from "ws";
 
+import type { Settings } from "../config";
 import type { AppEnv } from "../context";
 import { relayTunnels } from "../services/relay-tunnel";
 
@@ -40,6 +41,7 @@ relayRoutes.all("/t/:tunnelId/*", async (c) => {
   return relayTunnels.forwardHttp(tunnelId, c.req.raw, `${subPath}${u.search}`);
 });
 
-export function attachRelayWebSocket(server: HttpServer): WebSocketServer {
+export function attachRelayWebSocket(server: HttpServer, settings?: Settings): WebSocketServer {
+  if (settings) relayTunnels.configure(settings);
   return relayTunnels.attachWebSocket(server);
 }

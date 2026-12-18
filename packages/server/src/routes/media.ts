@@ -4,6 +4,7 @@ import { Hono, type Context } from "hono";
 import { currentUser } from "../auth/current-user";
 import type { AppEnv } from "../context";
 import { HttpError, parseJsonObject, queryOptionalInt } from "../http";
+import { parseByteRangeOrNull } from "../lib/byte-range";
 import * as rateLimit from "../rate-limit";
 import {
   abortChunkedAttachmentUpload,
@@ -24,10 +25,11 @@ import {
   getBytes,
   headFileObject,
   headVideoObject,
+  MEDIA_FILE_PREFIX,
   mediaKey,
   mediaSignatureOk,
-  readFileRange,
-  readVideoRange,
+  openRangeStream,
+  recordStorageObjectRefs,
   videoMediaKey,
   videoSignatureOk,
 } from "../services/storage";
@@ -86,35 +88,18 @@ const ACTIVE_SCRIPT_TYPES = new Set([
   "application/xml",
 ]);
 
-const VIDEO_CHUNK_SIZE = 1024 * 1024; // 1 MiB
-
 export function parseByteRange(rangeHeader: string | undefined, totalSize: number): [number, number] | null {
-  if (!rangeHeader || !rangeHeader.toLowerCase().startsWith("bytes=")) return null;
-  const spec = rangeHeader.slice(6).split(",", 1)[0]!.trim();
-  const dash = spec.indexOf("-");
-  if (dash < 0) return null;
-  const sRaw = spec.slice(0, dash);
-  const eRaw = spec.slice(dash + 1);
-  let start: number;
-  let end: number;
-  if (!sRaw && eRaw) {
-    if (!/^\d+$/.test(eRaw)) return null;
-    const suffix = Number(eRaw);
-    if (suffix <= 0) return null;
-    start = Math.max(0, totalSize - suffix);
-    end = totalSize - 1;
-  } else {
-    if (!/^\d+$/.test(sRaw)) return null;
-    start = Number(sRaw);
-    if (eRaw) {
-      if (!/^\d+$/.test(eRaw)) return null;
-      end = Number(eRaw);
-    } else {
-      end = totalSize - 1;
-    }
+  return parseByteRangeOrNull(rangeHeader, totalSize);
+}
+
+function attachmentObjectKey(url: string | null | undefined): string | null {
+  if (!url || !url.startsWith(MEDIA_FILE_PREFIX)) return null;
+  const path = url.split("?", 1)[0]!;
+  try {
+    return fileMediaKey(path.slice(MEDIA_FILE_PREFIX.length));
+  } catch {
+    return null;
   }
-  if (start < 0 || start >= totalSize || end < start) return null;
-  return [start, Math.min(end, totalSize - 1)];
 }
 
 function wildcardKey(path: string, prefix: string): string {
@@ -211,44 +196,13 @@ mediaRoutes.get("/video/*", async (c) => {
     });
   }
 
-  const streamRange = (start: number, end: number) => {
-    let pos = start;
-    let cancelled = false;
-    return new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        if (cancelled || pos > end) {
-          try {
-            controller.close();
-          } catch {
-            /* already closed */
-          }
-          return;
-        }
-        try {
-          const chunkEnd = Math.min(end, pos + VIDEO_CHUNK_SIZE - 1);
-          const chunk = await readVideoRange(settings, normalizedKey, pos, chunkEnd);
-          if (cancelled) return;
-          if (!chunk || !chunk.length) {
-            controller.close();
-            return;
-          }
-          pos += chunk.length;
-          controller.enqueue(new Uint8Array(chunk));
-          if (pos > end) controller.close();
-        } catch (err) {
-          if (!cancelled) controller.error(err);
-        }
-      },
-      cancel() {
-        cancelled = true;
-      },
-    });
-  };
+  const [start, end] = parsed ?? [0, totalSize - 1];
+  const stream = await openRangeStream(settings, normalizedKey, start, end, { kind: "video" });
+  if (!stream) throw new HttpError(404, "Video not found");
 
   if (parsed !== null) {
-    const [start, end] = parsed;
     const length = end - start + 1;
-    return new Response(streamRange(start, end), {
+    return new Response(stream, {
       status: 206,
       headers: {
         ...baseHeaders,
@@ -258,7 +212,7 @@ mediaRoutes.get("/video/*", async (c) => {
     });
   }
 
-  return new Response(streamRange(0, totalSize - 1), {
+  return new Response(stream, {
     status: 200,
     headers: {
       ...baseHeaders,
@@ -285,7 +239,7 @@ const MEDIA_UPLOAD_PART_LIMIT_MAX = 300;
 const MEDIA_UPLOAD_LIMIT_WINDOW = 60;
 
 mediaRoutes.post("/upload", async (c) => {
-  const { settings, redis } = c.var.deps;
+  const { db, settings, redis } = c.var.deps;
   const user = await currentUser(c);
   const r = redis();
   const rlKey = `media_upload:user:${user.id}`;
@@ -319,6 +273,10 @@ mediaRoutes.post("/upload", async (c) => {
     mime: file.type || null,
     data: buf,
   });
+  const objKey = attachmentObjectKey(attachment.url);
+  if (objKey) {
+    await recordStorageObjectRefs(db, [{ objectKey: objKey, ownerUserId: user.id, refType: "upload", refId: attachment.id }]);
+  }
   return c.json({ attachment }, 201);
 });
 
@@ -368,10 +326,14 @@ mediaRoutes.put("/upload/:uploadId/part/:partNumber", async (c) => {
 });
 
 mediaRoutes.post("/upload/:uploadId/complete", async (c) => {
-  const { settings, redis } = c.var.deps;
+  const { db, settings, redis } = c.var.deps;
   const user = await currentUser(c);
   const uploadId = c.req.param("uploadId");
   const attachment = await completeChunkedAttachmentUpload(settings, redis(), user.id, uploadId);
+  const objKey = attachmentObjectKey(attachment.url);
+  if (objKey) {
+    await recordStorageObjectRefs(db, [{ objectKey: objKey, ownerUserId: user.id, refType: "upload", refId: attachment.id }]);
+  }
   return c.json({ attachment }, 201);
 });
 
@@ -452,44 +414,13 @@ async function handleServeFile(c: Context<AppEnv>, headOnly: boolean): Promise<R
     });
   }
 
-  const streamRange = (start: number, end: number) => {
-    let pos = start;
-    let cancelled = false;
-    return new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        if (cancelled || pos > end) {
-          try {
-            controller.close();
-          } catch {
-            /* already closed */
-          }
-          return;
-        }
-        try {
-          const chunkEnd = Math.min(end, pos + VIDEO_CHUNK_SIZE - 1);
-          const chunk = await readFileRange(settings, normalizedKey, pos, chunkEnd);
-          if (cancelled) return;
-          if (!chunk || !chunk.length) {
-            controller.close();
-            return;
-          }
-          pos += chunk.length;
-          controller.enqueue(new Uint8Array(chunk));
-          if (pos > end) controller.close();
-        } catch (err) {
-          if (!cancelled) controller.error(err);
-        }
-      },
-      cancel() {
-        cancelled = true;
-      },
-    });
-  };
+  const [start, end] = parsed ?? [0, totalSize - 1];
+  const stream = await openRangeStream(settings, normalizedKey, start, end, { kind: "file" });
+  if (!stream) throw new HttpError(404, "File not found");
 
   if (parsed !== null) {
-    const [start, end] = parsed;
     const length = end - start + 1;
-    return new Response(streamRange(start, end), {
+    return new Response(stream, {
       status: 206,
       headers: {
         ...baseHeaders,
@@ -499,7 +430,7 @@ async function handleServeFile(c: Context<AppEnv>, headOnly: boolean): Promise<R
     });
   }
 
-  return new Response(streamRange(0, totalSize - 1), {
+  return new Response(stream, {
     status: 200,
     headers: {
       ...baseHeaders,
@@ -567,43 +498,12 @@ async function handleServePublicMedia(c: Context<AppEnv>, headOnly: boolean) {
     });
   }
 
-  const streamRange = (start: number, end: number) => {
-    let pos = start;
-    let cancelled = false;
-    return new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        if (cancelled || pos > end) {
-          try {
-            controller.close();
-          } catch {
-            /* already closed */
-          }
-          return;
-        }
-        try {
-          const chunkEnd = Math.min(end, pos + VIDEO_CHUNK_SIZE - 1);
-          const chunk = await readVideoRange(settings, asset.key, pos, chunkEnd);
-          if (cancelled) return;
-          if (!chunk || !chunk.length) {
-            controller.close();
-            return;
-          }
-          pos += chunk.length;
-          controller.enqueue(new Uint8Array(chunk));
-          if (pos > end) controller.close();
-        } catch (err) {
-          if (!cancelled) controller.error(err);
-        }
-      },
-      cancel() {
-        cancelled = true;
-      },
-    });
-  };
+  const [start, end] = parsed ?? [0, totalSize - 1];
+  const stream = await openRangeStream(settings, asset.key, start, end, { kind: "video" });
+  if (!stream) throw new HttpError(404, "Public media not found");
 
   if (parsed !== null) {
-    const [start, end] = parsed;
-    return new Response(streamRange(start, end), {
+    return new Response(stream, {
       status: 206,
       headers: {
         ...baseHeaders,
@@ -613,7 +513,7 @@ async function handleServePublicMedia(c: Context<AppEnv>, headOnly: boolean) {
     });
   }
 
-  return new Response(streamRange(0, totalSize - 1), {
+  return new Response(stream, {
     status: 200,
     headers: { ...baseHeaders, "content-length": String(totalSize) },
   });

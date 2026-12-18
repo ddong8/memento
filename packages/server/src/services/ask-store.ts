@@ -15,7 +15,13 @@ import { cleanSessionId, reportedSessionId } from "./agent-ids";
 import { resolveMerged, type MachineRow } from "./device-merge";
 import { isJunkOrUuidTitle } from "./ingest-service";
 import { dropCopiesOfRun, stepsToToolCalls, type TimelineTurn } from "./session-timeline";
-import { MEDIA_IMAGE_PREFIX, signMediaUrl, signVideoLinksInText, storeImageB64 } from "./storage";
+import {
+  MEDIA_IMAGE_PREFIX,
+  signMediaUrl,
+  signVideoLinksInText,
+  storeImageB64,
+  syncConversationStorageRefs,
+} from "./storage";
 import { signTurnAttachments, type ChatAttachment } from "./chat-attachments";
 import { findMachineByIdOrHash, normalizeDeviceName } from "./user-filter";
 import { userMachineIds } from "./visibility";
@@ -1137,7 +1143,8 @@ export async function appendConversationTurns(
   });
 
   // Row-level lock inside a transaction prevents concurrent turn appends to the same conversation from clobbering each other.
-  return db.transaction(async (tx) => {
+  let ownerUserId: string | null = opts.userId ?? null;
+  const result = await db.transaction(async (tx) => {
     // Lock the conversation row without touching legacy TOAST `turns` column upfront.
     const [conv] = await tx
       .select(ASK_CONV_META_COLUMNS)
@@ -1146,6 +1153,7 @@ export async function appendConversationTurns(
       .for("update")
       .limit(1);
     if (!conv) return { assistantCreatedAt: assistantAt, messageCount: 0 };
+    if (!ownerUserId && conv.userId) ownerUserId = conv.userId;
 
     // Lazily migrate legacy JSONB conversations into `ask_conversation_turns` inside this row-locked tx.
     if (conv.turnsStorage !== TURNS_STORAGE_TABLE) {
@@ -1322,6 +1330,10 @@ export async function appendConversationTurns(
       return { assistantCreatedAt: assistantAt, messageCount };
     }
   });
+  if (result.messageCount > 0) {
+    await syncConversationStorageRefs(db, convId, ownerUserId, [userTurn, buildAssistTurn([])]).catch(() => {});
+  }
+  return result;
 }
 
 const MODE_TOOL: Record<string, string> = {

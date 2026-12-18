@@ -538,6 +538,60 @@ export function computeSourceTime(
   return (!prev || when.getTime() > prev.getTime() ? when : prev).toISOString();
 }
 
+export interface IngestSideEffects {
+  cachePrefixes: Set<string>;
+  events: Array<{ type: string; payload: Record<string, unknown>; userId: string | null }>;
+  timelineSyncs: Map<string, string>; // docId -> sid
+  touchToolIds: Set<string>;
+}
+
+export function createIngestSideEffects(): IngestSideEffects {
+  return {
+    cachePrefixes: new Set(),
+    events: [],
+    timelineSyncs: new Map(),
+    touchToolIds: new Set(),
+  };
+}
+
+const TOOL_LAST_SYNC_TOUCH_MS = 60_000;
+const lastToolSyncTouch = new Map<string, number>();
+
+/**
+ * Flushes cache invalidations, SSE events, timeline syncs, and throttled `tools.last_sync_at` touches
+ * AFTER the ingest DB transaction commits (eliminating Redis I/O inside DB tx & hot `tools` row locks).
+ */
+export async function flushIngestSideEffects(
+  db: Db,
+  redis: Redis | null,
+  fx: IngestSideEffects,
+): Promise<void> {
+  const nowMs = Date.now();
+  const staleToolIds: string[] = [];
+  for (const tid of fx.touchToolIds) {
+    const prev = lastToolSyncTouch.get(tid) ?? 0;
+    if (nowMs - prev >= TOOL_LAST_SYNC_TOUCH_MS) {
+      lastToolSyncTouch.set(tid, nowMs);
+      staleToolIds.push(tid);
+    }
+  }
+  if (staleToolIds.length) {
+    const nowIso = new Date(nowMs).toISOString();
+    await Promise.allSettled(
+      staleToolIds.map((tid) => db.update(tools).set({ lastSyncAt: nowIso }).where(eq(tools.id, tid))),
+    );
+  }
+  if (fx.cachePrefixes.size) {
+    await Promise.allSettled([...fx.cachePrefixes].map((p) => cacheDeletePrefix(redis, p)));
+  }
+  for (const ev of fx.events) {
+    publishEventThrottled(ev.type, ev.payload, ev.userId);
+  }
+  for (const [docId, sid] of fx.timelineSyncs) {
+    scheduleForDocument(db, docId, sid, redis);
+  }
+}
+
 export interface IngestFileParams {
   db: Db;
   redis: Redis | null;
@@ -555,6 +609,7 @@ export interface IngestFileParams {
   machineId?: string | null;
   userId?: string | null;
   endOffset?: number | null;
+  sideEffects?: IngestSideEffects;
 }
 
 export async function ingestFile(params: IngestFileParams): Promise<{ id: string; title: string | null; toolId: string; category: string }> {
@@ -668,7 +723,8 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       if (Object.keys(docPatch).length) {
         await db.update(documents).set(docPatch).where(eq(documents.id, existingDoc.id));
         if (docPatch.title && category === "conversation" && sid) {
-          scheduleForDocument(db, existingDoc.id, sid, redis);
+          if (params.sideEffects) params.sideEffects.timelineSyncs.set(existingDoc.id, sid);
+          else scheduleForDocument(db, existingDoc.id, sid, redis);
         }
       }
       return { id: existingDoc.id, title: docPatch.title ?? existingDoc.title, toolId: existingDoc.toolId, category: existingDoc.category };
@@ -1122,14 +1178,26 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     await db.update(documents).set({ sourceModifiedAt: nextSourceMod }).where(eq(documents.id, docId));
   }
 
-  // Tool stats
-  const [cntRow] = await db.select({ c: sql<number>`count(*)::int` }).from(documents).where(eq(documents.toolId, toolId));
-  await db.update(tools).set({ lastSyncAt: nowIso, totalFiles: Number(cntRow?.c ?? 0) }).where(eq(tools.id, toolId));
+  // Tool stats: avoid full `SELECT COUNT(*)` + hot `UPDATE tools` row-lock contention on every delta ingest.
+  // Only increment `total_files` when a new document is created; defer `last_sync_at` touch post-commit.
+  if (created) {
+    await db
+      .update(tools)
+      .set({
+        lastSyncAt: nowIso,
+        totalFiles: sql`coalesce(${tools.totalFiles}, 0) + 1`,
+      })
+      .where(eq(tools.id, toolId));
+    lastToolSyncTouch.set(toolId, now.getTime());
+  }
 
   // Sync state
   await updateSyncState(db, toolId, relativePath, contentHash, offset, machineId, endOffset);
 
-  // Bust user caches (best-effort)
+  const fx = params.sideEffects ?? createIngestSideEffects();
+  if (!created) fx.touchToolIds.add(toolId);
+
+  // Collect user cache prefixes to invalidate post-commit
   if (userId) {
     const prefixes = [
       `daily:detail:${userId}:`,
@@ -1154,12 +1222,21 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     if (["CODE_BLUEPRINT.md", "PROJECT_BLUEPRINT.md", "BUSINESS_BLUEPRINT.md"].some((f) => relativePath.endsWith(f))) {
       prefixes.push(`project:blueprint:${userId}:`, `project:conv:v3:${userId}:`, `project:detail:${userId}:`, `user:blueprint:v4:${userId}`);
     }
-    for (const p of prefixes) await cacheDeletePrefix(redis, p);
+    for (const p of prefixes) fx.cachePrefixes.add(p);
   }
 
-  publishEventThrottled("file_synced", { document_id: docId, tool_id: toolId, category, relative_path: relativePath, title: finalTitle }, userId ?? null);
+  fx.events.push({
+    type: "file_synced",
+    payload: { document_id: docId, tool_id: toolId, category, relative_path: relativePath, title: finalTitle },
+    userId: userId ?? null,
+  });
   if (category === "conversation" && sid) {
-    scheduleForDocument(db, docId, sid, redis);
+    fx.timelineSyncs.set(docId, sid);
+  }
+
+  // If caller did not pass a post-commit collector (direct unit call), flush immediately.
+  if (!params.sideEffects) {
+    await flushIngestSideEffects(db, redis, fx);
   }
 
   return { id: docId, title: finalTitle, toolId, category };

@@ -417,7 +417,7 @@ function makeConv(id: string, overrides: Partial<FakeConvRow> = {}): FakeConvRow
 
 describe("Wave 2 ask_conversation_turns split-table schema & migration contracts", () => {
   it("bumps CURRENT_SCHEMA_VERSION and defines idempotent DDL without touching legacy ask_conversations.turns data", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261213_008_ask_conversation_turns");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261218_009_storage_refs_and_isolation");
 
     const tableDdl = IDEMPOTENT_TABLES.join("\n");
     expect(tableDdl).toContain("CREATE TABLE IF NOT EXISTS ask_conversation_turns");
@@ -447,7 +447,7 @@ describe("Wave 2 ask_conversation_turns split-table schema & migration contracts
     const job = SCHEDULED_JOBS.find((j) => j.name === "ask-turns-backfill");
     expect(job).toBeDefined();
     expect(job!.cron).toBe("*/5 * * * *");
-    expect(SCHEDULED_JOBS.length).toBe(24);
+    expect(SCHEDULED_JOBS.length).toBe(25);
   });
 });
 
@@ -772,10 +772,12 @@ describe("Wave 2 ask_conversation_turns storage helpers (in-memory behavioral DB
       const gcRes = await cleanupOrphanUploadedFiles(spyDb, settings, 24 * 3600_000, 10);
       expect(gcRes.scanned).toBe(1);
       expect(gcRes.deleted).toBe(0);
-      expect(capturedWheres).toHaveLength(1);
-      expect(capturedWheres[0]).toContain("ask_conversation_turns");
-      expect(capturedWheres[0]).toContain("turns_storage");
-      expect(capturedWheres[0]).toContain("turns");
+      // First checks storage_object_refs PK index, then falls back to ask_conversation_turns + legacy turns
+      expect(capturedWheres.length).toBeGreaterThanOrEqual(2);
+      const legacyWhere = capturedWheres.find((w) => w.includes("ask_conversation_turns")) ?? "";
+      expect(legacyWhere).toContain("ask_conversation_turns");
+      expect(legacyWhere).toContain("turns_storage");
+      expect(legacyWhere).toContain("turns");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

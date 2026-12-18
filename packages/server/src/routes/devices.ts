@@ -1,9 +1,8 @@
 // Registered collector devices API: list (ETag/304/lag/audit), discovery, archive/purge, commands, P2P, agent-login & Range file streaming (server/server/api/devices.py).
 import { createHash } from "node:crypto";
 import { loadDeviceLog } from "../services/device-logs";
-import { mkdir, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, extname, join, sep } from "node:path";
+import { stat } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 
 import { and, desc, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
@@ -33,10 +32,9 @@ import { HttpError, assertRemoteExec, parseJsonObject, pathUuid, queryOptionalIn
 import { pgToIso } from "../pytime";
 import { loadChatImage, storageKey as chatImageStorageKey } from "../services/chat-images";
 import { chatAttachmentRefKey, headChatAttachment } from "../services/chat-attachments";
-import { cluster, PREFIX } from "../services/cluster";
+import { cluster } from "../services/cluster";
 import { ackCommand as redisAckCmd, pendingCommands as redisPendingCmds, pushCommand as redisPushCmd, type DeviceCommand } from "../services/device-commands";
 import {
-  appendPartChunk,
   cleanDevicePath,
   diskCacheKey,
   fileMatchesSize,
@@ -45,11 +43,27 @@ import {
   SANDBOXED_INLINE_EXTS,
   userCacheScope,
 } from "../services/device-files";
+import {
+  activePrefetchTasks,
+  backgroundPrefetchMedia,
+  getCachedStat,
+  getInitialChunk,
+  getMediaCacheDir,
+  isNegativeStatCached,
+  lookupKnownCache,
+  makeRoomFor,
+  prefetchReserved,
+  recordNegativeStat,
+  rememberKnownCache,
+  serverFile,
+  setCachedStat,
+  setInitialChunk,
+} from "../services/device-media-cache";
 import type { MachineRow } from "../services/device-merge";
 import { deviceHasFeature, getCachedDeviceCapabilities } from "../services/device-reports";
 import { createRemoteDirectory, listRemoteDirectories } from "../services/device-dirs";
 import { isHeartbeatOnline, notifyDeviceStatusChange, shouldWriteHeartbeat } from "../services/device-service";
-import { readFileRange, shareFileSignatureOk } from "../services/storage";
+import { openRangeStream, shareFileSignatureOk } from "../services/storage";
 import { findMachineByIdOrHash, normalizeDeviceName } from "../services/user-filter";
 import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
@@ -269,61 +283,80 @@ async function verifyDeviceOwnership(db: Db, settings: Settings, deviceDbId: str
   return machine;
 }
 
-async function purgeDeviceData(db: Db, deviceDbId: string, includeSystem: boolean) {
-  const docConds = [eq(documents.machineId, deviceDbId)];
-  if (!includeSystem) docConds.push(ne(documents.toolId, "system"));
-  const docRows = await db
-    .select({ id: documents.id })
-    .from(documents)
-    .where(and(...docConds));
-  const docIds = docRows.map((r) => r.id);
+export async function purgeDeviceData(
+  db: Db,
+  machine: Pick<MachineRow, "id" | "userId">,
+  includeSystem: boolean,
+  opts: { deleteMachine?: boolean } = {},
+) {
+  return db.transaction(async (tx) => {
+    const docConds = [eq(documents.machineId, machine.id)];
+    if (!includeSystem) docConds.push(ne(documents.toolId, "system"));
+    const docRows = await tx
+      .select({ id: documents.id, projectId: documents.projectId })
+      .from(documents)
+      .where(and(...docConds));
+    const docIds = docRows.map((r) => r.id);
+    const touchedProjectIds = [...new Set(docRows.map((r) => r.projectId).filter((pid): pid is string => Boolean(pid)))];
 
-  for (let i = 0; i < docIds.length; i += 500) {
-    const batch = docIds.slice(i, i + 500);
-    await db.delete(accessLogs).where(inArray(accessLogs.documentId, batch));
-    await db.delete(conversationMessages).where(inArray(conversationMessages.documentId, batch));
-    await db.delete(documentVersions).where(inArray(documentVersions.documentId, batch));
-    await db.delete(documentEmbeddings).where(inArray(documentEmbeddings.documentId, batch));
-    await db.delete(knowledgeObservations).where(inArray(knowledgeObservations.sourceDocumentId, batch));
-    await db.delete(documents).where(inArray(documents.id, batch));
-  }
+    for (let i = 0; i < docIds.length; i += 500) {
+      const batch = docIds.slice(i, i + 500);
+      await tx.delete(accessLogs).where(inArray(accessLogs.documentId, batch));
+      await tx.delete(conversationMessages).where(inArray(conversationMessages.documentId, batch));
+      await tx.delete(documentVersions).where(inArray(documentVersions.documentId, batch));
+      await tx.delete(documentEmbeddings).where(inArray(documentEmbeddings.documentId, batch));
+      await tx.delete(knowledgeObservations).where(inArray(knowledgeObservations.sourceDocumentId, batch));
+      await tx.delete(documents).where(inArray(documents.id, batch));
+    }
 
-  const orphanEntities = await db
-    .select({ id: knowledgeEntities.id })
-    .from(knowledgeEntities)
-    .where(
-      notInArray(
-        knowledgeEntities.id,
-        db.select({ entityId: knowledgeObservations.entityId }).from(knowledgeObservations).where(sql`${knowledgeObservations.entityId} IS NOT NULL`),
-      ),
-    );
-  const orphanEntityIds = orphanEntities.map((e) => e.id);
-  if (orphanEntityIds.length) {
-    await db
-      .delete(knowledgeRelations)
-      .where(or(inArray(knowledgeRelations.sourceId, orphanEntityIds), inArray(knowledgeRelations.targetId, orphanEntityIds)));
-    await db.delete(knowledgeEntities).where(inArray(knowledgeEntities.id, orphanEntityIds));
-  }
+    // Strictly scope orphan entity cleanup to this machine's owning tenant so other users' entities are never touched.
+    let orphanEntityIds: string[] = [];
+    if (machine.userId) {
+      const orphanEntities = await tx
+        .select({ id: knowledgeEntities.id })
+        .from(knowledgeEntities)
+        .where(
+          and(
+            eq(knowledgeEntities.userId, machine.userId),
+            notInArray(
+              knowledgeEntities.id,
+              tx.select({ entityId: knowledgeObservations.entityId }).from(knowledgeObservations).where(sql`${knowledgeObservations.entityId} IS NOT NULL`),
+            ),
+          ),
+        );
+      orphanEntityIds = orphanEntities.map((e) => e.id);
+      if (orphanEntityIds.length) {
+        await tx
+          .delete(knowledgeRelations)
+          .where(or(inArray(knowledgeRelations.sourceId, orphanEntityIds), inArray(knowledgeRelations.targetId, orphanEntityIds)));
+        await tx.delete(knowledgeEntities).where(and(eq(knowledgeEntities.userId, machine.userId), inArray(knowledgeEntities.id, orphanEntityIds)));
+      }
+    }
 
-  const orphanProjects = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(
-      notInArray(
-        projects.id,
-        db.select({ projectId: documents.projectId }).from(documents).where(sql`${documents.projectId} IS NOT NULL`),
-      ),
-    );
-  const orphanProjectIds = orphanProjects.map((p) => p.id);
-  if (orphanProjectIds.length) {
-    await db.delete(projects).where(inArray(projects.id, orphanProjectIds));
-  }
-  await db.delete(syncState).where(eq(syncState.machineId, deviceDbId));
-  return {
-    documents_deleted: docIds.length,
-    orphaned_entities_deleted: orphanEntityIds.length,
-    orphaned_projects_deleted: orphanProjectIds.length,
-  };
+    // Only consider projects touched by this purge, and verify inside the same transaction that zero documents remain across the entire table.
+    let orphanProjectIds: string[] = [];
+    if (touchedProjectIds.length) {
+      const stillReferenced = await tx
+        .selectDistinct({ projectId: documents.projectId })
+        .from(documents)
+        .where(inArray(documents.projectId, touchedProjectIds));
+      const referencedSet = new Set(stillReferenced.map((r) => r.projectId).filter((pid): pid is string => Boolean(pid)));
+      orphanProjectIds = touchedProjectIds.filter((pid) => !referencedSet.has(pid));
+      if (orphanProjectIds.length) {
+        await tx.delete(projects).where(inArray(projects.id, orphanProjectIds));
+      }
+    }
+
+    await tx.delete(syncState).where(eq(syncState.machineId, machine.id));
+    if (opts.deleteMachine) {
+      await tx.delete(machines).where(eq(machines.id, machine.id));
+    }
+    return {
+      documents_deleted: docIds.length,
+      orphaned_entities_deleted: orphanEntityIds.length,
+      orphaned_projects_deleted: orphanProjectIds.length,
+    };
+  });
 }
 
 async function invalidateDeviceCaches(deps: Deps, userId: string): Promise<void> {
@@ -340,278 +373,6 @@ async function invalidateDeviceCaches(deps: Deps, userId: string): Promise<void>
     `project:conv:v2:${userId}:`,
   ];
   await Promise.all(prefixes.map((p) => cacheDeletePrefix(r, p)));
-}
-
-// ---------------------------------------------------------------------------
-// Media streaming cache & prefetch helpers
-// ---------------------------------------------------------------------------
-const activePrefetchTasks = new Set<string>();
-const knownCacheMap = new Map<string, [number, string]>();
-const MAX_KNOWN_CACHE_ENTRIES = 2000;
-const initialChunkCache = new Map<string, [Buffer, number]>();
-const negativeStatCache = new Map<string, number>();
-const fileStatCache = new Map<string, [number, string, number]>();
-const FILE_STAT_CACHE_TTL = 600;
-const MAX_INITIAL_CHUNKS = 50;
-const INITIAL_CHUNK_TTL = 300;
-const MAX_DISK_CACHE_BYTES = Number(process.env.MEMENTO_MEDIA_CACHE_MAX_BYTES || 5 * 1024 * 1024 * 1024);
-const MAX_CONCURRENT_PREFETCH = 2;
-const prefetchReserved = new Map<string, number>();
-
-const SERVER_FILE_ROOTS = [
-  "/data2/memento/images",
-  "/tmp/memento_images",
-  join(tmpdir(), "memento_images"),
-  "/data2/memento/attachments",
-  "/tmp/memento_attachments",
-  join(tmpdir(), "memento_attachments"),
-];
-
-function rememberKnownCache(userScope: string, devScope: string, cleanPath: string, totalSize: number, cachedPath: string): void {
-  const key = `${userScope}\0${devScope}\0${cleanPath}`;
-  knownCacheMap.delete(key);
-  knownCacheMap.set(key, [totalSize, cachedPath]);
-  while (knownCacheMap.size > MAX_KNOWN_CACHE_ENTRIES) {
-    const first = knownCacheMap.keys().next().value;
-    if (first !== undefined) knownCacheMap.delete(first);
-    else break;
-  }
-}
-
-function lookupKnownCache(userScope: string, devScope: string, cleanPath: string): [number, string] | null {
-  const direct = knownCacheMap.get(`${userScope}\0${devScope}\0${cleanPath}`);
-  if (direct) return direct;
-  if (devScope === "auto") {
-    const prefix = `${userScope}\0`;
-    const suffix = `\0${cleanPath}`;
-    for (const [k, v] of knownCacheMap.entries()) {
-      if (k.startsWith(prefix) && k.endsWith(suffix)) return v;
-    }
-  }
-  return null;
-}
-
-async function getCachedStat(path: string, userScope = "global"): Promise<[number, string] | null> {
-  const now = Date.now() / 1000;
-  const memKey = `${userScope}\0${path}`;
-  const mem = fileStatCache.get(memKey);
-  if (mem && now - mem[2] < FILE_STAT_CACHE_TTL) return [mem[0], mem[1]];
-  const r = cluster.redis;
-  if (r) {
-    try {
-      const digest = createHash("sha256").update(`${userScope}:${path}`, "utf8").digest("hex");
-      const val = await r.get(`${PREFIX}fstat:v2:${digest}`);
-      if (val) {
-        const d = JSON.parse(val) as { size?: number; token?: string };
-        const size = Number(d.size ?? 0);
-        const token = String(d.token ?? "");
-        if (size > 0 && token) {
-          fileStatCache.set(memKey, [size, token, now]);
-          return [size, token];
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }
-  return null;
-}
-
-async function setCachedStat(path: string, size: number, token: string, userScope = "global"): Promise<void> {
-  const now = Date.now() / 1000;
-  const key = `${userScope}\0${path}`;
-  fileStatCache.delete(key);
-  fileStatCache.set(key, [size, token, now]);
-  if (fileStatCache.size > 2000) {
-    for (const [k, [, , ts]] of [...fileStatCache.entries()]) {
-      if (now - ts > FILE_STAT_CACHE_TTL) fileStatCache.delete(k);
-    }
-    while (fileStatCache.size > 2000) {
-      const oldest = fileStatCache.keys().next().value;
-      if (oldest === undefined) break;
-      fileStatCache.delete(oldest);
-    }
-  }
-  const r = cluster.redis;
-  if (r && size > 0 && token) {
-    try {
-      const digest = createHash("sha256").update(`${userScope}:${path}`, "utf8").digest("hex");
-      await r.set(`${PREFIX}fstat:v2:${digest}`, JSON.stringify({ size, token }), "EX", FILE_STAT_CACHE_TTL);
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
-function setInitialChunk(key: string, data: Buffer): void {
-  const now = Date.now() / 1000;
-  for (const [k, [, ts]] of [...initialChunkCache.entries()]) {
-    if (now - ts > INITIAL_CHUNK_TTL) initialChunkCache.delete(k);
-  }
-  if (initialChunkCache.size >= MAX_INITIAL_CHUNKS) {
-    let oldestKey: string | null = null;
-    let oldestTs = Infinity;
-    for (const [k, [, ts]] of initialChunkCache.entries()) {
-      if (ts < oldestTs) {
-        oldestTs = ts;
-        oldestKey = k;
-      }
-    }
-    if (oldestKey) initialChunkCache.delete(oldestKey);
-  }
-  initialChunkCache.set(key, [data, now]);
-}
-
-function getInitialChunk(key: string): Buffer | null {
-  const entry = initialChunkCache.get(key);
-  if (!entry) return null;
-  if (Date.now() / 1000 - entry[1] > INITIAL_CHUNK_TTL) {
-    initialChunkCache.delete(key);
-    return null;
-  }
-  return entry[0];
-}
-
-async function makeRoomFor(cacheDir: string, size: number, maxBytes = MAX_DISK_CACHE_BYTES): Promise<boolean> {
-  if (size > Math.floor(maxBytes / 4) || prefetchReserved.size >= MAX_CONCURRENT_PREFETCH) return false;
-  let reservedTotal = 0;
-  for (const v of prefetchReserved.values()) reservedTotal += v;
-  const budget = maxBytes - reservedTotal - size;
-  if (budget < 0) return false;
-
-  const files: [string, number, number][] = [];
-  let used = 0;
-  try {
-    const entries = await readdir(cacheDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isFile() || entry.name.startsWith(".test_")) continue;
-      if (entry.name.endsWith(".part") && prefetchReserved.has(entry.name.split(".", 1)[0]!)) continue;
-      const full = join(cacheDir, entry.name);
-      try {
-        const st = await stat(full);
-        files.push([full, st.size, st.mtimeMs]);
-        used += st.size;
-      } catch {
-        /* ignore */
-      }
-    }
-  } catch {
-    return false;
-  }
-  if (used <= budget) return true;
-  files.sort((a, b) => a[2] - b[2]);
-  for (const [p, fsize] of files) {
-    try {
-      await unlink(p);
-    } catch {
-      continue;
-    }
-    used -= fsize;
-    for (const [k, v] of [...knownCacheMap.entries()]) {
-      if (v[1] === p) knownCacheMap.delete(k);
-    }
-    if (used <= budget) break;
-  }
-  return used <= budget;
-}
-
-async function getMediaCacheDir(): Promise<string> {
-  for (const candidate of ["/data2/media_cache", "data/media_cache", join(tmpdir(), "memento_media_cache")]) {
-    try {
-      await mkdir(candidate, { recursive: true });
-      const testFile = join(candidate, `.test_${process.pid}`);
-      await writeFile(testFile, "ok");
-      await unlink(testFile);
-      return candidate;
-    } catch {
-      continue;
-    }
-  }
-  return tmpdir();
-}
-
-async function serverFile(cleanPath: string): Promise<string | null> {
-  if (!cleanPath.startsWith("/")) return null;
-  let real: string;
-  try {
-    real = await realpath(cleanPath);
-  } catch {
-    return null;
-  }
-  for (const root of SERVER_FILE_ROOTS) {
-    let base: string;
-    try {
-      base = (await realpath(root)).replace(/[/\\]+$/, "") + sep;
-    } catch {
-      base = root.replace(/[/\\]+$/, "") + sep;
-    }
-    if (real.startsWith(base)) {
-      try {
-        const st = await stat(real);
-        if (st.isFile()) return real;
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return null;
-}
-
-async function backgroundPrefetchMedia(params: {
-  devToken: string;
-  deviceId: string;
-  targetMachineName: string | null;
-  cleanPath: string;
-  totalSize: number;
-  cachedPath: string;
-  cacheKey: string;
-  userScope: string;
-}): Promise<void> {
-  const partPath = `${params.cachedPath}.part`;
-  try {
-    await new Promise((r) => setTimeout(r, 3500));
-    if (await fileMatchesSize(params.cachedPath, params.totalSize)) {
-      rememberKnownCache(params.userScope, params.devToken, params.cleanPath, params.totalSize, params.cachedPath);
-      return;
-    }
-    const chunkSize = 2 * 1024 * 1024;
-    let curr = 0;
-    try {
-      const st = await stat(partPath);
-      curr = st.size;
-      if (curr > params.totalSize) {
-        curr = 0;
-        await unlink(partPath).catch(() => {});
-      }
-    } catch {
-      curr = 0;
-    }
-    let firstWrite = curr === 0;
-    while (curr < params.totalSize) {
-      const readLen = Math.min(chunkSize, params.totalSize - curr);
-      let chunk = await wsManager.requestFileChunk(params.devToken, params.cleanPath, curr, readLen);
-      if ((!chunk || !chunk.length) && params.deviceId !== params.devToken) {
-        chunk = await wsManager.requestFileChunk(params.deviceId, params.cleanPath, curr, readLen);
-      }
-      if ((!chunk || !chunk.length) && params.targetMachineName) {
-        chunk = await wsManager.requestFileChunk(params.targetMachineName, params.cleanPath, curr, readLen);
-      }
-      if (!chunk || !chunk.length) return;
-      await appendPartChunk(partPath, chunk, firstWrite);
-      firstWrite = false;
-      curr += chunk.length;
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    if (await fileMatchesSize(partPath, params.totalSize)) {
-      await rename(partPath, params.cachedPath);
-      rememberKnownCache(params.userScope, params.devToken, params.cleanPath, params.totalSize, params.cachedPath);
-    }
-  } catch {
-    /* ignore background prefetch failure */
-  } finally {
-    activePrefetchTasks.delete(params.cacheKey);
-    prefetchReserved.delete(params.cacheKey);
-  }
 }
 
 async function statOnDevices(
@@ -936,8 +697,7 @@ deviceRoutes.delete("/:device_db_id", async (c) => {
       orphaned_projects_deleted: 0,
     });
   }
-  const stats = await purgeDeviceData(c.var.deps.db, deviceDbId, true);
-  await c.var.deps.db.delete(machines).where(eq(machines.id, deviceDbId));
+  const stats = await purgeDeviceData(c.var.deps.db, machine, true, { deleteMachine: true });
   await invalidateDeviceCaches(c.var.deps, user.id);
   return c.json({ status: "deleted", device_id: deviceDbId, name: machine.name, keep_data: false, ...stats });
 });
@@ -967,7 +727,7 @@ deviceRoutes.delete("/:device_db_id/purge", async (c) => {
   const user = await currentUser(c);
   const deviceDbId = pathUuid(c, "device_db_id");
   const machine = await verifyDeviceOwnership(c.var.deps.db, c.var.deps.settings, deviceDbId, user);
-  const stats = await purgeDeviceData(c.var.deps.db, deviceDbId, false);
+  const stats = await purgeDeviceData(c.var.deps.db, machine, false);
   await invalidateDeviceCaches(c.var.deps, user.id);
   return c.json({ status: "purged", device_id: deviceDbId, name: machine.name, ...stats });
 });
@@ -1183,38 +943,8 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
     if (c.req.method === "HEAD") {
       return new Response(null, { status: statusCode, headers });
     }
-    const ATT_CHUNK_BYTES = 512 * 1024;
-    let pos = start;
-    let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        if (cancelled || pos > end) {
-          try {
-            controller.close();
-          } catch {
-            /* already closed */
-          }
-          return;
-        }
-        try {
-          const chunkEnd = Math.min(end, pos + ATT_CHUNK_BYTES - 1);
-          const chunk = await readFileRange(settings, keptAtt.key, pos, chunkEnd);
-          if (cancelled) return;
-          if (!chunk || !chunk.length) {
-            controller.close();
-            return;
-          }
-          pos += chunk.length;
-          controller.enqueue(new Uint8Array(chunk));
-          if (pos > end) controller.close();
-        } catch (err) {
-          if (!cancelled) controller.error(err);
-        }
-      },
-      cancel() {
-        cancelled = true;
-      },
-    });
+    const body = await openRangeStream(settings, keptAtt.key, start, end, { kind: "file" });
+    if (!body) throw new HttpError(404, "Attachment file not found");
     return new Response(body, { status: statusCode, headers });
   }
 
@@ -1248,25 +978,14 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
     }
     if (totalSize <= 0) {
       const negKey = `${userScope}:${devToken}:${rawCleanPath}`;
-      const negTs = negativeStatCache.get(negKey);
-      if (negTs !== undefined && Date.now() / 1000 - negTs < 60) {
+      if (isNegativeStatCached(negKey)) {
         throw new HttpError(404, `File not found on device (cached 404): ${rawCleanPath}`);
       }
       const [st, resolvedToken] = await statOnDevices(c.var.deps, user, mids, deviceId, targetMachine, devToken, cleanPath, allowSeesAll);
       devToken = resolvedToken;
       const errMsg = String(st.error ?? "");
       if (!st.exists && (errMsg.toLowerCase().includes("not found") || errMsg.toLowerCase().includes("enoent"))) {
-        negativeStatCache.delete(negKey);
-        negativeStatCache.set(negKey, Date.now() / 1000);
-        if (negativeStatCache.size > 2000) {
-          const now = Date.now() / 1000;
-          for (const [k, ts] of [...negativeStatCache.entries()]) if (now - ts > 60) negativeStatCache.delete(k);
-          while (negativeStatCache.size > 2000) {
-            const oldest = negativeStatCache.keys().next().value;
-            if (oldest === undefined) break;
-            negativeStatCache.delete(oldest);
-          }
-        }
+        recordNegativeStat(negKey);
       }
       if (!st.exists) {
         const msg = errMsg || "offline";
@@ -1311,7 +1030,7 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
     cacheKey = diskCacheKey(userScope, devToken, rawCleanPath, totalSize);
     const cachedFilePath = join(cacheDir, `${cacheKey}${ext}`);
     const isProbe = start === 0 && end <= 1;
-    if (!isProbe && !activePrefetchTasks.has(cacheKey) && (await makeRoomFor(cacheDir, totalSize))) {
+    if (!isProbe && !activePrefetchTasks.has(cacheKey) && (await makeRoomFor(cacheDir, totalSize, settings))) {
       prefetchReserved.set(cacheKey, totalSize);
       activePrefetchTasks.add(cacheKey);
       cluster.spawn(() =>

@@ -2,13 +2,15 @@
 // Reads optional MaxMind/DB-IP mmdb when configured and present; returns {} on miss so callers always record raw IP.
 import { existsSync } from "node:fs";
 
+import { loadSettings } from "../config";
+
 export interface GeoInfo {
   country?: string | null;
   region?: string | null;
   city?: string | null;
 }
 
-const DB_PATH = process.env.MEMENTO_GEOIP_DB || "/data/geoip/GeoLite2-City.mmdb";
+const DB_PATH = loadSettings().geoipDbPath;
 let checked = false;
 let available = false;
 

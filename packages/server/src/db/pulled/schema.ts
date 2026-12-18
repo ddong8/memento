@@ -261,12 +261,9 @@ export const userMemories = pgTable("user_memories", {
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 }, (table) => [
-	index("idx_user_memories_embedding_hnsw").using("hnsw", table.embedding.asc().nullsLast().op("vector_cosine_ops")),
 	index("idx_user_memory_parent").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.parentId.asc().nullsLast().op("uuid_ops")),
 	index("idx_user_memory_tree_path").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.treePath.asc().nullsLast().op("text_ops")),
 	index("idx_user_memory_user").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.updatedAt.desc().nullsFirst().op("timestamptz_ops")),
-	index("ix_user_memories_parent_id").using("btree", table.parentId.asc().nullsLast().op("uuid_ops")),
-	index("ix_user_memories_tree_path").using("btree", table.treePath.asc().nullsLast().op("text_ops")),
 	foreignKey({
 			columns: [table.userId],
 			foreignColumns: [users.id],
@@ -898,7 +895,6 @@ export const knowledgeObservations = pgTable("knowledge_observations", {
 	sourceDocumentId: uuid("source_document_id"),
 	observedAt: timestamp("observed_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 }, (table) => [
-	index("idx_observation_entity").using("btree", table.entityId.asc().nullsLast().op("uuid_ops")),
 	index("idx_observation_source_doc").using("btree", table.sourceDocumentId.asc().nullsLast().op("uuid_ops")),
 	foreignKey({
 			columns: [table.entityId],
@@ -1012,6 +1008,17 @@ export const evalCases = pgTable("eval_cases", {
 			foreignColumns: [documents.id],
 			name: "eval_cases_expected_doc_id_fkey"
 		}).onDelete("cascade"),
+]);
+
+export const storageObjectRefs = pgTable("storage_object_refs", {
+	objectKey: text("object_key").primaryKey().notNull(),
+	ownerUserId: uuid("owner_user_id"),
+	refType: text("ref_type").default('upload').notNull(),
+	refId: text("ref_id").default('').notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("idx_storage_object_refs_owner_ref").using("btree", table.ownerUserId.asc().nullsLast().op("uuid_ops"), table.refType.asc().nullsLast().op("text_ops"), table.refId.asc().nullsLast().op("text_ops")),
+	index("idx_storage_object_refs_ref").using("btree", table.refType.asc().nullsLast().op("text_ops"), table.refId.asc().nullsLast().op("text_ops")),
 ]);
 
 export const schemaMigrations = pgTable("schema_migrations", {

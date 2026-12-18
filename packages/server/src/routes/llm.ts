@@ -10,10 +10,11 @@ import { withoutNul } from "../db/client";
 import { documents, machines, users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject } from "../http";
 import { getSystemDefaultLlmInfo } from "../services/ai-provider";
-import { embedPendingDocuments, embedTexts, isEmbeddingConfigured } from "../services/embedding";
+import { embedPendingDocuments, embedTexts, isEmbeddingConfigured, markUserCustomEmbedding } from "../services/embedding";
 import { modelEndpointViolation } from "../services/enterprise-policy";
-import { verifyPublicUrl } from "../services/public-address";
-import { isRerankConfigured, rerankPassages, resolveRerankApiKey, resolveRerankEndpoint } from "../services/rerank";
+import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
+import { isRerankConfigured, markUserCustomRerank, rerankPassages, resolveRerankApiKey, resolveRerankEndpoint } from "../services/rerank";
+import { isStandaloneMode, safeFetch, SsrfBlockedError, summarizeUpstreamStatus } from "../services/safe-fetch";
 import { revealLlmSettings, sealLlmSettings } from "../services/secret-box";
 
 export const llmRoutes = new Hono<AppEnv>();
@@ -241,7 +242,7 @@ llmRoutes.get("/", async (c) => {
   const rawKey = String(saved.api_key ?? "");
   const rawFbKey = String(saved.fallback_api_key ?? "");
   const primary = String(saved.primary_model || saved.model || "");
-  const sysDef = getSystemDefaultLlmInfo();
+  const sysDef = getSystemDefaultLlmInfo(settings);
 
   const settingsData = {
     custom_enabled: Boolean(saved.custom_enabled ?? false),
@@ -329,6 +330,28 @@ llmRoutes.put("/", async (c) => {
   const policyErr = modelEndpointViolation(data, settings);
   if (policyErr) throw new HttpError(403, policyErr);
 
+  const standaloneMode = isStandaloneMode(settings);
+  const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
+  if (!standaloneMode && !hasAllowlist) {
+    const sysDef = getSystemDefaultLlmInfo(settings);
+    const baseUrlStr = String(data.base_url ?? "");
+    const existingBase = String(existing.base_url ?? "").trim().replace(/\/+$/, "");
+    if (baseUrlStr && !isSameOrigin(baseUrlStr, sysDef.base_url) && (Boolean(data.custom_enabled) || baseUrlStr !== existingBase)) {
+      const checked = await verifyPublicUrl(baseUrlStr);
+      if (!checked.ok) {
+        throw new HttpError(403, `模型接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
+      }
+    }
+    const fbUrlStr = String(data.fallback_base_url ?? "");
+    const existingFb = String(existing.fallback_base_url ?? "").trim().replace(/\/+$/, "");
+    if (fbUrlStr && !isSameOrigin(fbUrlStr, sysDef.base_url) && (Boolean(data.fallback_enabled) || fbUrlStr !== existingFb)) {
+      const checked = await verifyPublicUrl(fbUrlStr);
+      if (!checked.ok) {
+        throw new HttpError(403, `备用模型接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
+      }
+    }
+  }
+
   await db.update(users).set({ llmSettings: withoutNul(sealLlmSettings(data, settings)) }).where(eq(users.id, user.id));
   await record(db, user, "llm_settings.update", auditRequest(c), {
     detail: { base_url: data.base_url || "", fallback_base_url: data.fallback_base_url || "", custom_enabled: Boolean(data.custom_enabled) },
@@ -377,22 +400,12 @@ llmRoutes.put("/agent", async (c) => {
   return c.json({ claude_memento_client: mementoClientFlag(data) });
 });
 
-function summarizeUpstreamStatus(status: number): string {
-  if (status >= 300 && status < 400) return "目标服务返回重定向，已拒绝自动跟随";
-  if (status === 401 || status === 403) return "鉴权失败，请检查 API Key 或权限配置";
-  if (status === 404) return "接口路径或模型不存在";
-  if (status === 429) return "请求频率受限或账户额度不足";
-  if (status === 400 || status === 422) return "请求参数或模型名称不被目标服务接受";
-  if (status >= 500) return "上游模型服务暂时不可用";
-  return "上游模型服务返回异常状态";
-}
-
 llmRoutes.post("/test", async (c) => {
   const { settings } = c.var.deps;
   const user = await currentUser(c);
   const body = await parseJsonObject(c);
   const saved = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
-  const sysDef = getSystemDefaultLlmInfo();
+  const sysDef = getSystemDefaultLlmInfo(settings);
 
   const reqBaseUrl = String(body.base_url ?? "").trim().replace(/\/+$/, "");
   const savedBaseUrl = String(saved.base_url ?? "").trim().replace(/\/+$/, "");
@@ -404,16 +417,17 @@ llmRoutes.post("/test", async (c) => {
   if (!baseUrl) baseUrl = savedBaseUrl || sysDef.base_url;
   if (!model) model = String(saved.primary_model || saved.model || "").trim() || sysDef.model;
   if (!apiKey || apiKey.includes("****")) apiKey = String(saved.api_key ?? "").trim();
-  if (!apiKey && baseUrl === sysDef.base_url) apiKey = (process.env.MEMENTO_AI_API_KEY || "").trim();
+  if (!apiKey && baseUrl === sysDef.base_url) apiKey = settings.aiApiKey;
 
   const policyErr = modelEndpointViolation({ base_url: baseUrl }, settings);
   if (policyErr) return c.json({ ok: false, success: false, error: policyErr, latency_ms: 0 });
   if (!baseUrl) return c.json({ ok: false, success: false, error: "未指定 API Base URL，请填写端点地址或选择上方服务商预设", latency_ms: 0 });
   if (!model) return c.json({ ok: false, success: false, error: "未指定模型名称，请填写或选择测试的模型", latency_ms: 0 });
 
-  // When MEMENTO_ALLOWED_MODEL_HOSTS is not explicitly configured, block private/loopback/metadata SSRF targets.
+  // When MEMENTO_ALLOWED_MODEL_HOSTS is not explicitly configured (and not embedded standalone), block private/loopback/metadata SSRF targets.
   const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
-  if (!hasAllowlist && !usedSystemDefault) {
+  const allowPrivate = hasAllowlist || usedSystemDefault || isStandaloneMode(settings);
+  if (!allowPrivate) {
     const checked = await verifyPublicUrl(baseUrl);
     if (!checked.ok) {
       return c.json({
@@ -429,18 +443,21 @@ llmRoutes.post("/test", async (c) => {
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (apiKey && apiKey !== "no-key-required") headers.Authorization = `Bearer ${apiKey}`;
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers,
-      redirect: "manual",
-      body: JSON.stringify({
-        model,
-        messages: [{ role: "user", content: "请只回复五个汉字：'大模型连通'，不要输出任何多余内容。" }],
-        temperature: 0.1,
-        max_tokens: 50,
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
+    const resp = await safeFetch(
+      `${baseUrl}/chat/completions`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: "请只回复五个汉字：'大模型连通'，不要输出任何多余内容。" }],
+          temperature: 0.1,
+          max_tokens: 50,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      },
+      { allowPrivate },
+    );
     const latencyMs = Math.floor(performance.now() - start);
     if (resp.status !== 200) {
       await resp.body?.cancel().catch(() => {});
@@ -458,6 +475,14 @@ llmRoutes.post("/test", async (c) => {
     return c.json({ ok: true, success: true, latency_ms: latencyMs, model, reply: reply || "连通正常（模型握手成功）" });
   } catch (e) {
     const latencyMs = Math.floor(performance.now() - start);
+    if (e instanceof SsrfBlockedError) {
+      return c.json({
+        ok: false,
+        success: false,
+        error: `${e.message}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`,
+        latency_ms: latencyMs,
+      });
+    }
     if ((e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError") {
       return c.json({ ok: false, success: false, error: "请求超时（超过 15 秒）。请检查 Base URL 是否可访问或服务商网络状态。", latency_ms: latencyMs });
     }
@@ -474,7 +499,7 @@ function formatRetrievalResponse(saved: Record<string, unknown>, settings: AppEn
   const emb = objRec(saved.embedding);
   const rrKey = String(rr.api_key ?? "");
   const embKey = String(emb.api_key ?? "");
-  const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+  const standaloneMode = isStandaloneMode(settings);
   const sysEmbConfigured =
     isEmbeddingConfigured(settings) &&
     (settings.embeddingProvider === "local" ||
@@ -551,7 +576,7 @@ llmRoutes.put("/retrieval", async (c) => {
     }
     const policyErr = modelEndpointViolation({ rerank_api_url: apiUrl }, settings);
     if (policyErr) throw new HttpError(403, policyErr);
-    const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+    const standaloneMode = isStandaloneMode(settings);
     const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
     if (enabled && apiUrl && !hasAllowlist && !standaloneMode) {
       const checked = await verifyPublicUrl(resolveRerankEndpoint(apiUrl));
@@ -583,7 +608,7 @@ llmRoutes.put("/retrieval", async (c) => {
     }
     const policyErr = modelEndpointViolation({ embedding_api_url: apiUrl }, settings);
     if (policyErr) throw new HttpError(403, policyErr);
-    const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+    const standaloneMode = isStandaloneMode(settings);
     const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
     if (enabled && apiUrl && !hasAllowlist && !standaloneMode) {
       const checked = await verifyPublicUrl(apiUrl);
@@ -659,7 +684,7 @@ llmRoutes.post("/retrieval/test-rerank", async (c) => {
   if (policyErr) return c.json({ ok: false, success: false, error: policyErr, latency_ms: 0 });
 
   const endpoint = resolveRerankEndpoint(rawUrl);
-  const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+  const standaloneMode = isStandaloneMode(settings);
   const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
   if (!hasAllowlist && !standaloneMode) {
     const checked = await verifyPublicUrl(endpoint);
@@ -673,7 +698,7 @@ llmRoutes.post("/retrieval/test-rerank", async (c) => {
     }
   }
 
-  const testSettings = {
+  const testSettings = markUserCustomRerank({
     ...settings,
     rerankEnabled: true,
     rerankApiUrl: rawUrl,
@@ -681,7 +706,7 @@ llmRoutes.post("/retrieval/test-rerank", async (c) => {
     rerankModel: model,
     rerankTimeoutMs: Math.max(timeoutMs, 5000),
     rerankCandidates: 10,
-  };
+  });
   const resolvedKey = resolveRerankApiKey(testSettings);
   const sampleItems = [
     { id: "noise", text: "今天下午三点在楼下咖啡厅喝了杯美式咖啡，天气非常晴朗。" },
@@ -689,7 +714,7 @@ llmRoutes.post("/retrieval/test-rerank", async (c) => {
   ];
 
   const start = performance.now();
-  const res = await rerankPassages({ ...testSettings, rerankApiKey: resolvedKey }, "如何触发 Fleet 强制重新同步", sampleItems, {
+  const res = await rerankPassages(markUserCustomRerank({ ...testSettings, rerankApiKey: resolvedKey }), "如何触发 Fleet 强制重新同步", sampleItems, {
     respectCooldown: false,
   });
   const latencyMs = Math.floor(performance.now() - start);
@@ -738,7 +763,7 @@ llmRoutes.post("/retrieval/test-embedding", async (c) => {
   const policyErr = modelEndpointViolation({ embedding_api_url: rawUrl }, settings);
   if (policyErr) return c.json({ ok: false, success: false, error: policyErr, latency_ms: 0 });
 
-  const standaloneMode = !settings.redisUrl || Boolean(settings.storageDir || settings.webUpstream);
+  const standaloneMode = isStandaloneMode(settings);
   const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
   if (!hasAllowlist && !standaloneMode) {
     const checked = await verifyPublicUrl(rawUrl);
@@ -752,10 +777,11 @@ llmRoutes.post("/retrieval/test-embedding", async (c) => {
     }
   }
 
-  const testSettings =
+  const testSettings = markUserCustomEmbedding(
     apiMode === "local"
       ? { ...settings, embeddingProvider: "local", embeddingServerUrl: rawUrl, embeddingModel: model }
-      : { ...settings, embeddingProvider: "openai", embeddingApiUrl: rawUrl, embeddingApiKey: apiKey, embeddingModel: model };
+      : { ...settings, embeddingProvider: "openai", embeddingApiUrl: rawUrl, embeddingApiKey: apiKey, embeddingModel: model },
+  );
 
   const start = performance.now();
   try {

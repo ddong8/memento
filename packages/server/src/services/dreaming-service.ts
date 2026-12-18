@@ -25,7 +25,7 @@ import { buildProfileDraft } from "./profile-draft";
 export type DreamJournalRow = typeof dreamJournals.$inferSelect;
 
 const IGNORE_SLUGS = new Set([
-  "home", "haixingdong", "donghaixing", "admin", "users_admin", "users_haixingdong",
+  "home", "admin", "users_admin", "administrator", "root", "user", "users",
   "desktop", "workspace", "temp", "tmp", "var", "folders",
   "test", "tests", "test_项目", "analysis", "demo", "ban", "le", "foo", "scratch",
   "api", "server", "web", "frontend", "mobile", "ios", "data", "scripts", "docs",
@@ -33,6 +33,25 @@ const IGNORE_SLUGS = new Set([
   "codex", "antigravity", "claude_code", "cursor", "hermes", "hermes_hermes",
   "antigravity_history", "antigravity_con", "antigravity_online",
 ]);
+
+function buildUserIgnoreSlugs(user: Pick<UserRow, "id"> & Partial<Pick<UserRow, "name" | "email">>): Set<string> {
+  const ignore = new Set(IGNORE_SLUGS);
+  const candidates: string[] = [];
+  if (typeof user.email === "string" && user.email.includes("@")) {
+    candidates.push(user.email.split("@", 1)[0]!);
+  }
+  if (typeof user.name === "string" && user.name.trim()) {
+    candidates.push(user.name.trim());
+  }
+  for (const raw of candidates) {
+    const norm = resolveCanonicalSlug(raw);
+    if (norm && norm !== "other" && norm.length >= 2) {
+      ignore.add(norm);
+      ignore.add(`users_${norm}`);
+    }
+  }
+  return ignore;
+}
 
 function isSuspiciousNonProject(slug: string, rawName: string): boolean {
   const s = slug.toLowerCase().trim();
@@ -67,7 +86,11 @@ export interface CanonicalProject {
   is_curated: boolean;
 }
 
-export async function extractCanonicalProjects(db: Db, user: Pick<UserRow, "id">): Promise<CanonicalProject[]> {
+export async function extractCanonicalProjects(
+  db: Db,
+  user: Pick<UserRow, "id"> & Partial<Pick<UserRow, "name" | "email">>,
+): Promise<CanonicalProject[]> {
+  const ignoreSlugs = buildUserIgnoreSlugs(user);
   const docProjects = (await db.execute(sql`
     SELECT p.slug, p.title, count(d.id)::int AS cnt
     FROM projects p
@@ -93,7 +116,7 @@ export async function extractCanonicalProjects(db: Db, user: Pick<UserRow, "id">
     const prev = results.get(slug);
     if (prev) {
       prev.doc_count += cnt;
-    } else if (cnt >= 5 && !IGNORE_SLUGS.has(slug) && slug.length >= 3 && !isSuspiciousNonProject(slug, rawName)) {
+    } else if (cnt >= 5 && !ignoreSlugs.has(slug) && slug.length >= 3 && !isSuspiciousNonProject(slug, rawName)) {
       results.set(slug, {
         slug,
         title: row.title || slug,

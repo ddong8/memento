@@ -6,12 +6,12 @@ import { and, asc, eq, inArray, lt } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
-import type { Settings } from "../config";
+import { loadSettings, type Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { knowledgeEntities, knowledgeObservations, knowledgeRelations, users } from "../db/pulled/schema";
 import { callPlainChat, getAiProviders } from "./ai-provider";
 
-const COMPACTION_AGE_DAYS = Number(process.env.MEMENTO_COMPACTION_AGE_DAYS || "7") || 7;
+const COMPACTION_AGE_DAYS = loadSettings().compactionAgeDays;
 const MIN_OBSERVATIONS_TO_COMPACT = 5;
 
 async function callCompactionLlm(

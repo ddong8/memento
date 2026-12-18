@@ -5,6 +5,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Zip, ZipDeflate } from "fflate";
 
 import type { UserRow } from "../auth/current-user";
+import { loadSettings } from "../config";
 import type { Db } from "../db/client";
 import {
   accessLogs,
@@ -34,7 +35,7 @@ import { ASK_CONV_META_COLUMNS, loadTurnsMapForConversations } from "./ask-store
 import { withPending } from "./content-staging";
 
 export const FORMAT_VERSION = "1.0";
-const MAX_EXPORT_UNCOMPRESSED_BYTES = Number(process.env.MEMENTO_EXPORT_MAX_BYTES || 1024 * 1024 * 1024);
+const MAX_EXPORT_UNCOMPRESSED_BYTES = loadSettings().exportMaxBytes;
 
 export interface ExportResult {
   bytes: Uint8Array;

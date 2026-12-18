@@ -20,6 +20,8 @@ import type { Duplex } from "node:stream";
 
 import { WebSocket, WebSocketServer } from "ws";
 
+import { loadSettings, type Settings } from "../config";
+import { readBoundedBody } from "../gzip-request";
 import { cluster, OWN_TTL, PREFIX } from "./cluster";
 
 export const RELAY_PREFIX = "relay:";
@@ -29,6 +31,19 @@ export const RELAY_HEAD_TIMEOUT_MS = 30_000;
 export const RELAY_PING_INTERVAL_MS = 25_000;
 export const RELAY_IDLE_TIMEOUT_MS = 65_000;
 export const RELAY_AUTH_TIMEOUT_MS = 10_000;
+export const RELAY_DEFAULT_MAX_TUNNELS = 200;
+export const RELAY_DEFAULT_MAX_PENDING_PER_TUNNEL = 64;
+export const RELAY_REMOTE_PENDING_TTL_MS = 10 * 60_000;
+export const RELAY_CONNECT_RATE_LIMIT_WINDOW_MS = 60_000;
+export const RELAY_CONNECT_RATE_LIMIT_MAX = 30;
+const RELAY_CONNECT_IP_MAP_MAX = 4096;
+
+/** Active document MIME types that could execute same-origin script (stealing localStorage.dr_token) when served on the main origin. */
+const ACTIVE_SCRIPT_CONTENT_TYPES = new Set([
+  "text/html",
+  "image/svg+xml",
+  "application/xhtml+xml",
+]);
 
 const REQ_HOP_BY_HOP = new Set([
   "connection",
@@ -59,6 +74,7 @@ const RES_STRIP_HEADERS = new Set([
   "upgrade",
   "content-length",
   "content-encoding",
+  "set-cookie",
   "access-control-allow-origin",
   "access-control-allow-credentials",
   "access-control-allow-methods",
@@ -109,9 +125,40 @@ interface RemoteForwardRequest {
   kind: "remote";
   tunnelId: string;
   replyPod: string;
+  createdAt: number;
+  lastActivityAt: number;
 }
 
 type PendingEntry = LocalPendingResponse | RemoteForwardRequest;
+
+export interface RelayTunnelOptions {
+  /** Dedicated isolated origin for relay traffic (e.g. MEMENTO_RELAY_PUBLIC_ORIGIN). When unset, active HTML/SVG/XHTML is sandboxed. */
+  publicOrigin?: string;
+  maxTunnels?: number;
+  maxPendingPerTunnel?: number;
+  remotePendingTtlMs?: number;
+  connectRateLimitPerMin?: number;
+}
+
+export class RelayCapacityError extends Error {
+  constructor(message = "Relay tunnel capacity limit reached") {
+    super(message);
+    this.name = "RelayCapacityError";
+  }
+}
+
+function extractUpgradeIp(req: IncomingMessage): string {
+  const cf = req.headers["cf-connecting-ip"];
+  if (typeof cf === "string" && cf.trim()) return cf.trim();
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) {
+    const first = xff.split(",", 1)[0]?.trim();
+    if (first) return first;
+  }
+  const xri = req.headers["x-real-ip"];
+  if (typeof xri === "string" && xri.trim()) return xri.trim();
+  return req.socket?.remoteAddress || "unknown";
+}
 
 export interface RelayClusterLike {
   readonly podId: string;
@@ -138,21 +185,101 @@ function sendJson(ws: RelayWsLike, msg: Record<string, unknown>): boolean {
 export class RelayTunnelManager {
   private readonly tunnels = new Map<string, TunnelConn>();
   private readonly pending = new Map<string, PendingEntry>();
+  private readonly connectAttemptsByIp = new Map<string, number[]>();
   private readonly resChannel: string;
   private pingTimer: NodeJS.Timeout | null = null;
+  private publicOrigin: string;
+  private maxTunnels: number;
+  private maxPendingPerTunnel: number;
+  private remotePendingTtlMs: number;
+  private connectRateLimitPerMin: number;
 
-  constructor(private readonly cl: RelayClusterLike = cluster) {
+  constructor(
+    private readonly cl: RelayClusterLike = cluster,
+    opts: RelayTunnelOptions = {},
+  ) {
     this.resChannel = `${PREFIX}relay-res:${this.cl.podId}`;
+    this.publicOrigin = (opts.publicOrigin ?? loadSettings().relayPublicOrigin ?? "").trim().replace(/\/+$/, "");
+    this.maxTunnels = Math.max(1, opts.maxTunnels ?? RELAY_DEFAULT_MAX_TUNNELS);
+    this.maxPendingPerTunnel = Math.max(1, opts.maxPendingPerTunnel ?? RELAY_DEFAULT_MAX_PENDING_PER_TUNNEL);
+    this.remotePendingTtlMs = Math.max(1000, opts.remotePendingTtlMs ?? RELAY_REMOTE_PENDING_TTL_MS);
+    this.connectRateLimitPerMin = Math.max(1, opts.connectRateLimitPerMin ?? RELAY_CONNECT_RATE_LIMIT_MAX);
     this.bindCluster();
+  }
+
+  /** Apply runtime settings (e.g. from loadSettings at server boot). */
+  configure(
+    opts: RelayTunnelOptions | Pick<Settings, "relayPublicOrigin" | "relayMaxTunnels" | "relayMaxPendingPerTunnel" | "relayConnectRateLimitPerMin">,
+  ): void {
+    if ("relayPublicOrigin" in opts) {
+      this.publicOrigin = (opts.relayPublicOrigin || "").trim().replace(/\/+$/, "");
+      this.maxTunnels = Math.max(1, opts.relayMaxTunnels || RELAY_DEFAULT_MAX_TUNNELS);
+      this.maxPendingPerTunnel = Math.max(1, opts.relayMaxPendingPerTunnel || RELAY_DEFAULT_MAX_PENDING_PER_TUNNEL);
+      this.connectRateLimitPerMin = Math.max(1, opts.relayConnectRateLimitPerMin || RELAY_CONNECT_RATE_LIMIT_MAX);
+      return;
+    }
+    if (opts.publicOrigin !== undefined) this.publicOrigin = opts.publicOrigin.trim().replace(/\/+$/, "");
+    if (opts.maxTunnels !== undefined) this.maxTunnels = Math.max(1, opts.maxTunnels);
+    if (opts.maxPendingPerTunnel !== undefined) this.maxPendingPerTunnel = Math.max(1, opts.maxPendingPerTunnel);
+    if (opts.remotePendingTtlMs !== undefined) this.remotePendingTtlMs = Math.max(1000, opts.remotePendingTtlMs);
+    if (opts.connectRateLimitPerMin !== undefined) this.connectRateLimitPerMin = Math.max(1, opts.connectRateLimitPerMin);
   }
 
   get localCount(): number {
     return this.tunnels.size;
   }
 
+  get pendingCount(): number {
+    return this.pending.size;
+  }
+
   hasLocal(tunnelId: string): boolean {
     const conn = this.tunnels.get(tunnelId);
     return Boolean(conn && conn.ws.readyState === WebSocket.OPEN);
+  }
+
+  /** Sliding-window IP rate limit for WSS /api/relay/connect handshakes. */
+  allowConnectFromIp(ip: string, nowMs = Date.now()): boolean {
+    const key = (ip || "unknown").trim() || "unknown";
+    const cutoff = nowMs - RELAY_CONNECT_RATE_LIMIT_WINDOW_MS;
+    const prev = (this.connectAttemptsByIp.get(key) ?? []).filter((ts) => ts > cutoff);
+    if (prev.length >= this.connectRateLimitPerMin) {
+      this.connectAttemptsByIp.set(key, prev);
+      return false;
+    }
+    prev.push(nowMs);
+    if (!this.connectAttemptsByIp.has(key) && this.connectAttemptsByIp.size >= RELAY_CONNECT_IP_MAP_MAX) {
+      for (const [k, list] of this.connectAttemptsByIp) {
+        const fresh = list.filter((ts) => ts > cutoff);
+        if (!fresh.length) this.connectAttemptsByIp.delete(k);
+        else this.connectAttemptsByIp.set(k, fresh);
+      }
+      while (this.connectAttemptsByIp.size >= RELAY_CONNECT_IP_MAP_MAX) {
+        const oldest = this.connectAttemptsByIp.keys().next().value;
+        if (oldest === undefined) break;
+        this.connectAttemptsByIp.delete(oldest);
+      }
+    }
+    this.connectAttemptsByIp.delete(key);
+    this.connectAttemptsByIp.set(key, prev);
+    return true;
+  }
+
+  /** Sweep stale cross-replica remote pending entries whose replyPod crashed or vanished without sending relay.abort. */
+  pruneStaleRemotePending(nowMs = Date.now()): number {
+    let pruned = 0;
+    for (const [reqId, entry] of [...this.pending.entries()]) {
+      if (entry.kind !== "remote") continue;
+      if (nowMs - entry.lastActivityAt <= this.remotePendingTtlMs) continue;
+      this.pending.delete(reqId);
+      const conn = this.tunnels.get(entry.tunnelId);
+      if (conn) {
+        conn.activeReqIds.delete(reqId);
+        sendJson(conn.ws, { type: "req_abort", reqId });
+      }
+      pruned++;
+    }
+    return pruned;
   }
 
   private bindCluster(): void {
@@ -176,8 +303,12 @@ export class RelayTunnelManager {
       if (!conn || conn.ws.readyState !== WebSocket.OPEN) {
         return { ok: false, reason: "offline" };
       }
+      if (conn.activeReqIds.size >= this.maxPendingPerTunnel) {
+        return { ok: false, reason: "too_many_requests", status: 429 };
+      }
 
-      this.pending.set(reqId, { kind: "remote", tunnelId, replyPod });
+      const nowMs = Date.now();
+      this.pending.set(reqId, { kind: "remote", tunnelId, replyPod, createdAt: nowMs, lastActivityAt: nowMs });
       conn.activeReqIds.add(reqId);
 
       const sent = sendJson(conn.ws, {
@@ -230,6 +361,7 @@ export class RelayTunnelManager {
     if (this.pingTimer) return;
     this.pingTimer = setInterval(() => {
       const now = Date.now();
+      this.pruneStaleRemotePending(now);
       for (const [tunnelId, conn] of [...this.tunnels.entries()]) {
         if (conn.ws.readyState !== WebSocket.OPEN || now - conn.lastPongAt > RELAY_IDLE_TIMEOUT_MS) {
           try {
@@ -258,6 +390,9 @@ export class RelayTunnelManager {
   async registerTunnel(secret: string, ws: RelayWsLike): Promise<string> {
     const tunnelId = deriveTunnelId(secret);
     const existing = this.tunnels.get(tunnelId);
+    if (!existing && this.tunnels.size >= this.maxTunnels) {
+      throw new RelayCapacityError(`Maximum active relay tunnels (${this.maxTunnels}) reached`);
+    }
     if (existing && existing.ws !== ws) {
       this.failActiveRequests(existing, 502, "Desktop tunnel reconnected");
       try {
@@ -327,6 +462,7 @@ export class RelayTunnelManager {
     }
 
     if (entry.kind === "remote") {
+      entry.lastActivityAt = Date.now();
       if (isTerminal) this.pending.delete(reqId);
       this.cl.publish(`${PREFIX}relay-res:${entry.replyPod}`, {
         type,
@@ -389,6 +525,14 @@ export class RelayTunnelManager {
         }
       }
       const ct = (outHeaders.get("content-type") || "").toLowerCase();
+      const baseCt = ct.split(";", 1)[0]!.trim();
+      outHeaders.set("x-content-type-options", "nosniff");
+      // The blind relay carries standalone JSON/API/SSE/media traffic (the mobile app loads Web UI from uiOrigin, not /api/relay/t/*).
+      // When relay traffic shares the main Memento origin (no dedicated MEMENTO_RELAY_PUBLIC_ORIGIN), sandbox any active HTML/SVG/XHTML
+      // response so an anonymous tunnel cannot execute same-origin script and steal localStorage.dr_token.
+      if (!this.publicOrigin && ACTIVE_SCRIPT_CONTENT_TYPES.has(baseCt)) {
+        outHeaders.set("content-security-policy", "sandbox; default-src 'none'");
+      }
       if (ct.includes("text/event-stream")) {
         outHeaders.set("cache-control", "no-cache, no-transform");
         outHeaders.set("x-accel-buffering", "no");
@@ -518,21 +662,14 @@ export class RelayTunnelManager {
     const hasBody = req.method !== "GET" && req.method !== "HEAD";
     let bodyBuf = Buffer.alloc(0);
     if (hasBody) {
-      const clHeader = Number(req.headers.get("content-length") || "0");
-      if (Number.isFinite(clHeader) && clHeader > RELAY_MAX_REQ_BYTES) {
+      const bounded = await readBoundedBody(req, RELAY_MAX_REQ_BYTES);
+      if (!bounded) {
         return new Response(JSON.stringify({ detail: "Request payload exceeds relay limit (16MB)", code: "payload_too_large" }), {
           status: 413,
           headers: { "content-type": "application/json; charset=utf-8" },
         });
       }
-      const ab = await req.arrayBuffer();
-      if (ab.byteLength > RELAY_MAX_REQ_BYTES) {
-        return new Response(JSON.stringify({ detail: "Request payload exceeds relay limit (16MB)", code: "payload_too_large" }), {
-          status: 413,
-          headers: { "content-type": "application/json; charset=utf-8" },
-        });
-      }
-      bodyBuf = Buffer.from(ab);
+      bodyBuf = Buffer.from(bounded);
     }
 
     const fwdHeaders: Record<string, string> = {};
@@ -545,18 +682,26 @@ export class RelayTunnelManager {
     const targetOwner = ownerPod;
 
     return new Promise<Response>((resolve) => {
+      const releaseSlot = () => {
+        this.tunnels.get(tunnelId)?.activeReqIds.delete(reqId);
+      };
       const onClientAbort = () => {
         const cur = this.pending.get(reqId);
         if (!cur || cur.kind !== "local" || cur.closed) return;
         cur.closed = true;
         clearTimeout(cur.headTimer);
         this.pending.delete(reqId);
+        releaseSlot();
         try {
           cur.controller?.close();
         } catch {
           /* ignore */
         }
         this.sendAbort(tunnelId, targetOwner, reqId);
+        if (!cur.settledHead) {
+          cur.settledHead = true;
+          resolve(new Response(null, { status: 499 }));
+        }
       };
       req.signal?.addEventListener("abort", onClientAbort, { once: true });
 
@@ -570,6 +715,7 @@ export class RelayTunnelManager {
         cur.settledHead = true;
         cur.closed = true;
         this.pending.delete(reqId);
+        releaseSlot();
         onCleanup();
         this.sendAbort(tunnelId, targetOwner, reqId);
         resolve(
@@ -615,6 +761,10 @@ export class RelayTunnelManager {
           failEarly(502, "桌面端单机服务当前未在线", "tunnel_offline");
           return;
         }
+        if (conn.activeReqIds.size >= this.maxPendingPerTunnel) {
+          failEarly(429, "当前隧道并发请求数过多，请稍后重试", "too_many_requests");
+          return;
+        }
         conn.activeReqIds.add(reqId);
         if (!sendJson(conn.ws, { type: "req_head", reqId, method: req.method, path: forwardPath, headers: fwdHeaders })) {
           conn.activeReqIds.delete(reqId);
@@ -647,8 +797,12 @@ export class RelayTunnelManager {
               done: singleChunk,
             },
             10_000,
-          )) as { ok?: boolean } | null;
+          )) as { ok?: boolean; reason?: string; status?: number } | null;
           if (!openRes?.ok) {
+            if (openRes?.reason === "too_many_requests" || openRes?.status === 429) {
+              failEarly(429, "当前隧道并发请求数过多，请稍后重试", "too_many_requests");
+              return;
+            }
             failEarly(502, "桌面端单机服务当前未在线", "tunnel_offline");
             return;
           }
@@ -682,6 +836,16 @@ export class RelayTunnelManager {
       const rawUrl = req.url || "/";
       const pathname = new URL(rawUrl, "http://localhost").pathname;
       if (pathname !== "/api/relay/connect") return;
+      const clientIp = extractUpgradeIp(req);
+      if (!this.allowConnectFromIp(clientIp)) {
+        try {
+          socket.write("HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nToo many relay connect attempts");
+        } catch {
+          /* ignore */
+        }
+        socket.destroy();
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) => {
         this.handleWsConnection(ws);
       });
@@ -726,10 +890,20 @@ export class RelayTunnelManager {
         }
         const secret = frame.secret.trim();
         clearTimeout(authTimer);
-        void this.registerTunnel(secret, ws).then((tunnelId) => {
-          authedTunnelId = tunnelId;
-          sendJson(ws, { type: "ready", tunnelId });
-        });
+        void this.registerTunnel(secret, ws)
+          .then((tunnelId) => {
+            authedTunnelId = tunnelId;
+            sendJson(ws, { type: "ready", tunnelId });
+          })
+          .catch((err) => {
+            const msg = err instanceof RelayCapacityError ? "relay capacity reached" : "relay registration failed";
+            sendJson(ws, { type: "error", message: msg });
+            try {
+              ws.close(4008, msg);
+            } catch {
+              /* ignore */
+            }
+          });
         return;
       }
 
@@ -753,6 +927,7 @@ export class RelayTunnelManager {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
+    this.connectAttemptsByIp.clear();
     for (const [tunnelId, conn] of [...this.tunnels.entries()]) {
       this.failActiveRequests(conn, 503, "Relay server shutting down");
       try {

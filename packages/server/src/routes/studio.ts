@@ -11,7 +11,13 @@ import { HttpError, parseJsonObject } from "../http";
 import { appendConversationTurns, getOrCreateConversation } from "../services/ask-store";
 import { isPluginReady, resolveStudioConnection } from "../services/plugins";
 import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
-import { signVideoUrl, storeVideoBytes } from "../services/storage";
+import { safeFetch, SsrfBlockedError, summarizeUpstreamStatus } from "../services/safe-fetch";
+import {
+  recordStorageObjectRefs,
+  signVideoUrl,
+  storeVideoBytes,
+  storeVideoStream,
+} from "../services/storage";
 import { requestOrigin } from "../utils/common";
 
 export const studioRoutes = new Hono<AppEnv>();
@@ -39,21 +45,21 @@ async function assertStudioBaseAllowed(settings: Settings, base: string): Promis
   return false;
 }
 
-async function requireStudio(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string }> {
+async function requireStudio(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string; trustedDefault: boolean }> {
   const user = await currentUser(c);
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
-  await assertStudioBaseAllowed(c.var.deps.settings, base);
-  return { user, base, token };
+  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
+  return { user, base, token, trustedDefault };
 }
 
-async function requireAgentDevice(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string }> {
+async function requireAgentDevice(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string; trustedDefault: boolean }> {
   const user = await currentUserOrCollector(c);
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
-  await assertStudioBaseAllowed(c.var.deps.settings, base);
-  return { user, base, token };
+  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
+  return { user, base, token, trustedDefault };
 }
 
-async function requireMediaUser(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string }> {
+async function requireMediaUser(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string; trustedDefault: boolean }> {
   const auth = c.req.header("authorization");
   const qToken = c.req.query("token")?.trim();
   const collector = c.req.header("x-collector-token");
@@ -68,8 +74,8 @@ async function requireMediaUser(c: Context<AppEnv>): Promise<{ user: UserRow; ba
     throw new HttpError(401, "Missing authorization");
   }
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
-  await assertStudioBaseAllowed(c.var.deps.settings, base);
-  return { user, base, token };
+  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
+  return { user, base, token, trustedDefault };
 }
 
 async function proxyJson(
@@ -77,7 +83,7 @@ async function proxyJson(
   token: string,
   method: string,
   path: string,
-  opts: { payload?: unknown; params?: Record<string, string>; extraHeaders?: Record<string, string>; timeoutSec?: number } = {},
+  opts: { payload?: unknown; params?: Record<string, string>; extraHeaders?: Record<string, string>; timeoutSec?: number; trustedDefault?: boolean } = {},
 ): Promise<unknown> {
   let url = `${base}${path}`;
   if (opts.params && Object.keys(opts.params).length) {
@@ -88,14 +94,18 @@ async function proxyJson(
 
   let resp: Response;
   try {
-    resp = await fetch(url, {
-      method,
-      headers,
-      body: opts.payload !== undefined ? JSON.stringify(opts.payload) : undefined,
-      redirect: "manual",
-      signal: AbortSignal.timeout((opts.timeoutSec ?? 120) * 1000),
-    });
+    resp = await safeFetch(
+      url,
+      {
+        method,
+        headers,
+        body: opts.payload !== undefined ? JSON.stringify(opts.payload) : undefined,
+        signal: AbortSignal.timeout((opts.timeoutSec ?? 120) * 1000),
+      },
+      { allowPrivate: opts.trustedDefault !== false },
+    );
   } catch (e) {
+    if (e instanceof SsrfBlockedError) throw new HttpError(403, e.message);
     const err = e as Error & { name?: string; cause?: { code?: string } };
     if (err.name === "TimeoutError" || err.name === "AbortError") {
       throw new HttpError(504, "演播台引擎请求超时");
@@ -109,6 +119,10 @@ async function proxyJson(
   if (resp.status >= 300 && resp.status < 400) {
     await resp.body?.cancel().catch(() => {});
     throw new HttpError(502, `演播台引擎返回重定向 (HTTP ${resp.status})，已禁止自动跟随`);
+  }
+  if (resp.status >= 400 && opts.trustedDefault === false) {
+    await resp.body?.cancel().catch(() => {});
+    throw new HttpError(resp.status as ContentfulStatusCode, `HTTP ${resp.status}: ${summarizeUpstreamStatus(resp.status)}`);
   }
   const text = await resp.text();
   if (resp.status >= 400) {
@@ -150,9 +164,10 @@ studioRoutes.get("/health", async (c) => {
   const user = await currentUser(c);
   let base: string;
   let token: string;
+  let trustedDefault = false;
   try {
     [base, token] = resolveStudioConnection(c.var.deps.settings, user);
-    await assertStudioBaseAllowed(c.var.deps.settings, base);
+    trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
   } catch (e) {
     const detail = e instanceof HttpError ? String(e.detail) : String(e);
     return c.json({
@@ -165,14 +180,14 @@ studioRoutes.get("/health", async (c) => {
     });
   }
   try {
-    const r = await fetch(`${base}/health`, { headers: filmkitHeaders(token), redirect: "manual", signal: AbortSignal.timeout(5000) });
+    const r = await safeFetch(`${base}/health`, { headers: filmkitHeaders(token), signal: AbortSignal.timeout(5000) }, { allowPrivate: trustedDefault, rejectRedirects: true });
     if (r.status !== 200) {
       await r.body?.cancel().catch(() => {});
       return c.json({ online: false, installed: true, configured: true, filmkit_url: base, error: `HTTP ${r.status}` });
     }
     let compute: unknown = null;
     try {
-      const rc = await fetch(`${base}/api/studio/compute/status`, { headers: filmkitHeaders(token), redirect: "manual", signal: AbortSignal.timeout(5000) });
+      const rc = await safeFetch(`${base}/api/studio/compute/status`, { headers: filmkitHeaders(token), signal: AbortSignal.timeout(5000) }, { allowPrivate: trustedDefault, rejectRedirects: true });
       if (rc.status === 200) compute = ((await rc.json()) as { compute?: unknown })?.compute ?? null;
       else await rc.body?.cancel().catch(() => {});
     } catch {
@@ -180,7 +195,7 @@ studioRoutes.get("/health", async (c) => {
     }
     return c.json({ online: true, installed: true, configured: true, filmkit_url: base, compute, error: "" });
   } catch (e) {
-    return c.json({ online: false, installed: true, configured: true, filmkit_url: base, compute: null, error: String(e) });
+    return c.json({ online: false, installed: true, configured: true, filmkit_url: base, compute: null, error: e instanceof SsrfBlockedError ? e.message : String(e) });
   }
 });
 
@@ -395,21 +410,28 @@ studioRoutes.get("/tasks/:task_id", async (c) => {
 
 // ---- Asset & Video Streaming Proxies ----
 studioRoutes.get("/assets", async (c) => {
-  const { base, token } = await requireMediaUser(c);
+  const { base, token, trustedDefault } = await requireMediaUser(c);
   const path = c.req.query("path") || "";
   if (!path || path.length > 400) throw new HttpError(422, [{ type: "string_too_short", loc: ["query", "path"], msg: "1..400", input: path }]);
   const range = c.req.header("range");
   let resp: Response;
   try {
-    resp = await fetch(`${base}/api/assets?${new URLSearchParams({ path }).toString()}`, {
-      headers: filmkitHeaders(token, range ? { Range: range } : undefined),
-      redirect: "manual",
-      signal: AbortSignal.timeout(300_000),
-    });
+    resp = await safeFetch(
+      `${base}/api/assets?${new URLSearchParams({ path }).toString()}`,
+      {
+        headers: filmkitHeaders(token, range ? { Range: range } : undefined),
+        signal: AbortSignal.timeout(300_000),
+      },
+      { allowPrivate: trustedDefault, rejectRedirects: true },
+    );
   } catch (e) {
+    if (e instanceof SsrfBlockedError) throw new HttpError(403, e.message);
     throw new HttpError(502, `演播台素材拉取失败: ${(e as Error).message}`);
   }
-  if (resp.status >= 400) throw new HttpError(resp.status as ContentfulStatusCode, "素材不存在或不可访问");
+  if (resp.status >= 400) {
+    await resp.body?.cancel().catch(() => {});
+    throw new HttpError(resp.status as ContentfulStatusCode, "素材不存在或不可访问");
+  }
   const outHeaders = new Headers();
   for (const hk of ["content-type", "content-range", "accept-ranges", "content-length"]) {
     const v = resp.headers.get(hk);
@@ -421,20 +443,27 @@ studioRoutes.get("/assets", async (c) => {
 });
 
 studioRoutes.get("/tasks/:task_id/video", async (c) => {
-  const { base, token } = await requireMediaUser(c);
+  const { base, token, trustedDefault } = await requireMediaUser(c);
   const tid = checkId(c.req.param("task_id"), "task_id");
   const range = c.req.header("range");
   let resp: Response;
   try {
-    resp = await fetch(`${base}/api/tasks/${tid}/video`, {
-      headers: filmkitHeaders(token, range ? { Range: range } : undefined),
-      redirect: "manual",
-      signal: AbortSignal.timeout(120_000),
-    });
+    resp = await safeFetch(
+      `${base}/api/tasks/${tid}/video`,
+      {
+        headers: filmkitHeaders(token, range ? { Range: range } : undefined),
+        signal: AbortSignal.timeout(120_000),
+      },
+      { allowPrivate: trustedDefault, rejectRedirects: true },
+    );
   } catch (e) {
+    if (e instanceof SsrfBlockedError) throw new HttpError(403, e.message);
     throw new HttpError(502, `视频流拉取失败: ${(e as Error).message}`);
   }
-  if (resp.status >= 400) throw new HttpError(resp.status as ContentfulStatusCode, "成片视频尚未就绪");
+  if (resp.status >= 400) {
+    await resp.body?.cancel().catch(() => {});
+    throw new HttpError(resp.status as ContentfulStatusCode, "成片视频尚未就绪");
+  }
   const outHeaders = new Headers();
   for (const hk of ["content-range", "accept-ranges", "content-length", "etag", "last-modified", "content-type"]) {
     const v = resp.headers.get(hk);
@@ -457,12 +486,12 @@ studioRoutes.get("/episodes/:eid/stream-status", async (c) => {
 });
 
 studioRoutes.get("/episodes/:eid/latest-video", async (c) => {
-  const { base, token } = await requireMediaUser(c);
+  const { base, token, trustedDefault } = await requireMediaUser(c);
   const eid = checkId(c.req.param("eid"), "episode_id");
   const v = c.req.query("v");
   const quality = c.req.query("quality");
   const range = c.req.header("range");
-  const detail = (await proxyJson(base, token, "GET", `/api/studio/episodes/${eid}`)) as {
+  const detail = (await proxyJson(base, token, "GET", `/api/studio/episodes/${eid}`, { trustedDefault })) as {
     episode?: { last_task_id?: string; slug?: string };
     project?: { slug?: string };
   };
@@ -482,7 +511,7 @@ studioRoutes.get("/episodes/:eid/latest-video", async (c) => {
 
   for (const url of candidates) {
     try {
-      const resp = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(120_000) });
+      const resp = await safeFetch(url, { headers, signal: AbortSignal.timeout(120_000) }, { allowPrivate: trustedDefault, rejectRedirects: true });
       if (resp.status === 200 || resp.status === 206) {
         const outHeaders = new Headers();
         for (const hk of ["content-range", "accept-ranges", "content-length", "etag", "last-modified", "content-type"]) {
@@ -507,11 +536,11 @@ studioRoutes.get("/episodes/:eid/latest-video", async (c) => {
 studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
   const { db, settings } = c.var.deps;
   const redis = c.var.deps.redis();
-  const { user, base, token } = await requireStudio(c);
+  const { user, base, token, trustedDefault } = await requireStudio(c);
   const eid = checkId(c.req.param("eid"), "episode_id");
   const body = await readOptJson(c);
 
-  const detail = (await proxyJson(base, token, "GET", `/api/studio/episodes/${eid}`)) as {
+  const detail = (await proxyJson(base, token, "GET", `/api/studio/episodes/${eid}`, { trustedDefault })) as {
     episode?: { title?: string; slug?: string; last_task_id?: string };
     project?: { id?: string; name?: string; slug?: string };
     shots?: { duration?: number }[];
@@ -529,28 +558,45 @@ studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
   candidates.push(`${base}/api/studio/episodes/${eid}/video`);
   candidates.push(`${base}/api/assets?${new URLSearchParams({ path: `films/${slugName}/${slugName}_final.mp4` }).toString()}`);
 
-  let mp4Bytes: Buffer | null = null;
+  let storedVideo: { canonicalUrl: string; key: string; sizeBytes: number } | null = null;
   for (const url of candidates) {
     try {
-      const r = await fetch(url, { headers: filmkitHeaders(token), redirect: "manual", signal: AbortSignal.timeout(180_000) });
+      const r = await safeFetch(
+        url,
+        { headers: filmkitHeaders(token), signal: AbortSignal.timeout(180_000) },
+        { allowPrivate: trustedDefault, rejectRedirects: true },
+      );
       if (r.status === 200) {
-        const buf = Buffer.from(await r.arrayBuffer());
-        if (buf.length > 4096) {
-          mp4Bytes = buf;
-          break;
+        if (r.body) {
+          const streamed = await storeVideoStream(settings, user.id, `${slugName}_final.mp4`, r.body, "video/mp4", { minBytes: 4096 });
+          if (streamed) {
+            storedVideo = streamed;
+            break;
+          }
+        } else {
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length > 4096) {
+            const canonicalUrl = await storeVideoBytes(settings, user.id, `${slugName}_final.mp4`, buf, "video/mp4");
+            const key = canonicalUrl.replace(/^\/api\/media\/video\//, "");
+            storedVideo = { canonicalUrl, key, sizeBytes: buf.length };
+            break;
+          }
         }
+      } else {
+        await r.body?.cancel().catch(() => {});
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof SsrfBlockedError) throw new HttpError(403, err.message);
       continue;
     }
   }
-  if (!mp4Bytes) throw new HttpError(404, "未找到该剧集的已渲染 MP4 成片，请先点击合成母带");
+  if (!storedVideo) throw new HttpError(404, "未找到该剧集的已渲染 MP4 成片，请先点击合成母带");
 
-  const canonicalUrl = await storeVideoBytes(settings, user.id, `${slugName}_final.mp4`, mp4Bytes, "video/mp4");
+  const canonicalUrl = storedVideo.canonicalUrl;
   const signedUrl = signVideoUrl(canonicalUrl, settings.secretKey);
   const totalSec = shots.reduce((s, sh) => s + Number(sh.duration || 0), 0);
   const displayTitle = `《${projName}》${epTitle}`;
-  const sizeMb = mp4Bytes.length / (1024 * 1024);
+  const sizeMb = storedVideo.sizeBytes / (1024 * 1024);
   const userPrompt = String(body.note || "").trim() || `从演播台发布成片：${displayTitle}`;
   const assistantMd =
     `演播台成片已归档，可直接在对话内播放、全屏或缓存（${shots.length} 镜 · 约 ${totalSec.toFixed(1)}s · ${sizeMb.toFixed(1)} MB）：\n\n` +
@@ -562,6 +608,9 @@ studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
     title: `演播台成片 · ${displayTitle}`,
     config: { execution_mode: "ai" },
   });
+  await recordStorageObjectRefs(db, [
+    { objectKey: storedVideo.key, ownerUserId: user.id, refType: "conversation", refId: conv.id },
+  ]);
   await appendConversationTurns(db, conv.id, {
     settings,
     userId: user.id,
@@ -577,7 +626,7 @@ studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
     title: displayTitle,
     video_url: signedUrl,
     canonical_video_url: canonicalUrl,
-    size_bytes: mp4Bytes.length,
+    size_bytes: storedVideo.sizeBytes,
   });
 });
 
@@ -686,19 +735,26 @@ studioRoutes.post("/publish/jobs/:jid/confirm", async (c) => {
 });
 
 studioRoutes.get("/episodes/:eid/publish/bundle.zip", async (c) => {
-  const { base, token } = await requireMediaUser(c);
+  const { base, token, trustedDefault } = await requireMediaUser(c);
   const eid = checkId(c.req.param("eid"), "episode_id");
   let resp: Response;
   try {
-    resp = await fetch(`${base}/api/studio/episodes/${eid}/publish/bundle.zip`, {
-      headers: filmkitHeaders(token),
-      redirect: "manual",
-      signal: AbortSignal.timeout(180_000),
-    });
+    resp = await safeFetch(
+      `${base}/api/studio/episodes/${eid}/publish/bundle.zip`,
+      {
+        headers: filmkitHeaders(token),
+        signal: AbortSignal.timeout(180_000),
+      },
+      { allowPrivate: trustedDefault, rejectRedirects: true },
+    );
   } catch (e) {
+    if (e instanceof SsrfBlockedError) throw new HttpError(403, e.message);
     throw new HttpError(502, `拉取多平台分发包失败: ${(e as Error).message}`);
   }
-  if (resp.status >= 400) throw new HttpError(resp.status as ContentfulStatusCode, "尚未生成多平台发布包");
+  if (resp.status >= 400) {
+    await resp.body?.cancel().catch(() => {});
+    throw new HttpError(resp.status as ContentfulStatusCode, "尚未生成多平台发布包");
+  }
   const outHeaders = new Headers();
   outHeaders.set("content-type", "application/zip");
   const cd = resp.headers.get("content-disposition");

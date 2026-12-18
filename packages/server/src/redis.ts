@@ -2,6 +2,8 @@
 // Unreachable or not configured: callers fall back to process memory, as the Python side does.
 import { Redis } from "ioredis";
 
+import { formatErr, logWarnThrottled } from "./lib/throttled-log";
+
 let client: Redis | null | undefined;
 
 export function redisClient(url: string): Redis | null {
@@ -9,8 +11,15 @@ export function redisClient(url: string): Redis | null {
   if (!url) return (client = null);
   try {
     client = new Redis(url, { maxRetriesPerRequest: 1, connectTimeout: 3000, commandTimeout: 2000 });
-    client.on("error", () => {});
-  } catch {
+    client.on("error", (err) => {
+      logWarnThrottled("redis:client-error", "Redis client error; falling back to local memory where applicable", {
+        err: formatErr(err),
+      });
+    });
+  } catch (err) {
+    logWarnThrottled("redis:init-failed", "Redis client initialization failed; degraded to local memory", {
+      err: formatErr(err),
+    });
     client = null;
   }
   return client;

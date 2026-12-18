@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFile, open, stat, writeFile } from "node:fs/promises";
 
 import { HttpError } from "../http";
+import { parseByteRangeStrict } from "../lib/byte-range";
 
 export const SANDBOXED_INLINE_EXTS = new Set([".html", ".htm", ".svg", ".xhtml", ".xml", ".mhtml"]);
 
@@ -16,44 +17,7 @@ export function diskCacheKey(userScope: string, devToken: string, cleanPath: str
 
 /** Parse HTTP Range header per RFC 9110. Returns [start, end, statusCode]. */
 export function parseByteRange(rangeHeader: string | null | undefined, totalSize: number): [number, number, 200 | 206] {
-  if (!rangeHeader || !rangeHeader.startsWith("bytes=")) {
-    return [0, totalSize > 0 ? totalSize - 1 : 0, 200];
-  }
-  const spec = rangeHeader.slice(6).trim();
-  if (spec.includes(",") || !spec.includes("-")) {
-    throw new HttpError(400, "Unsupported Range header");
-  }
-  const dash = spec.indexOf("-");
-  const startS = spec.slice(0, dash).trim();
-  const endS = spec.slice(dash + 1).trim();
-  if (!startS && !endS) throw new HttpError(400, "Empty Range header");
-  if (totalSize <= 0) {
-    throw new HttpError(416, "Range not satisfiable", { "Content-Range": "bytes */0" });
-  }
-
-  let start: number;
-  let end: number;
-  if (!startS) {
-    if (!/^[+-]?\d+$/.test(endS)) throw new HttpError(400, "Invalid Range header");
-    const suffix = Number(endS);
-    if (suffix <= 0) {
-      throw new HttpError(416, "Range not satisfiable", { "Content-Range": `bytes */${totalSize}` });
-    }
-    start = Math.max(0, totalSize - suffix);
-    end = totalSize - 1;
-  } else {
-    if (!/^[+-]?\d+$/.test(startS) || (endS && !/^[+-]?\d+$/.test(endS))) {
-      throw new HttpError(400, "Invalid Range header");
-    }
-    start = Number(startS);
-    end = endS ? Number(endS) : totalSize - 1;
-  }
-
-  if (start < 0 || end < 0 || start >= totalSize || start > end) {
-    throw new HttpError(416, "Range not satisfiable", { "Content-Range": `bytes */${totalSize}` });
-  }
-  end = Math.min(end, totalSize - 1);
-  return [start, end, 206];
+  return parseByteRangeStrict(rangeHeader, totalSize);
 }
 
 export async function fileMatchesSize(filePath: string, expectedSize: number): Promise<boolean> {

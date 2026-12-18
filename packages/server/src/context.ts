@@ -13,7 +13,10 @@ export interface Deps {
   redis: () => Redis | null;
 }
 
-export type AppEnv = { Variables: { deps: Deps }; Bindings: { incoming?: { socket?: { remoteAddress?: string } } } };
+export type AppEnv = {
+  Variables: { deps: Deps; requestId?: string };
+  Bindings: { incoming?: { socket?: { remoteAddress?: string } } };
+};
 
 export function requestIp(c: Context<AppEnv>): string | null {
   return clientIp(c.req.raw.headers, c.env?.incoming?.socket?.remoteAddress ?? null);

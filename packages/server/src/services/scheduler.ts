@@ -10,8 +10,9 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, notLike, sql } from "driz
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix } from "../cache";
-import type { Settings } from "../config";
+import { loadSettings, type Settings } from "../config";
 import type { Db } from "../db/client";
+import { formatErr, logErrorThrottled, logWarnThrottled } from "../lib/throttled-log";
 import {
   accessLogs,
   conversationMessages,
@@ -202,7 +203,8 @@ export async function runKnowledgeRetry(deps: SchedulerDeps): Promise<Record<str
   return { scanned: docs.length, retried, recovered };
 }
 
-// 8) weekly-db-backup (30 3 * * 0) — lightweight pg_stat_user_tables snapshot (zero full-table count(*) scans)
+// 8) weekly-db-backup (30 3 * * 0) — weekly-db-stats-snapshot: lightweight pg_stat_user_tables JSON.gz
+// (table row/byte telemetry snapshot, NOT a full pg_dump; full offsite backups run separately via pg_dump cron).
 export async function runWeeklyBackup(deps: SchedulerDeps): Promise<Record<string, unknown>> {
   const today = new Date().toISOString().slice(0, 10);
   const key = `backups/weekly/${today}.json.gz`;
@@ -230,14 +232,15 @@ export async function runWeeklyBackup(deps: SchedulerDeps): Promise<Record<strin
     };
   }
   const snapshot = {
-    kind: "table_stats_snapshot",
+    kind: "weekly-db-stats-snapshot",
     generated_at: new Date().toISOString(),
     counts,
     table_stats: tableStats,
   };
   const manifest = gzipSync(Buffer.from(JSON.stringify(snapshot), "utf8"));
   await uploadBytes(deps.settings, key, manifest, "application/gzip");
-  return { ok: true, kind: "table_stats_snapshot", key, tables: Object.keys(counts).length, counts };
+  console.log(`[scheduler] weekly-db-stats-snapshot uploaded: ${key} (${Object.keys(counts).length} tables)`);
+  return { ok: true, kind: "weekly-db-stats-snapshot", key, tables: Object.keys(counts).length, counts };
 }
 
 // 9) title-backfill (7 * * * *) — bounded recency window + batch cap to avoid hourly full-table N+1 scans
@@ -362,24 +365,107 @@ export async function runTitleBackfill(deps: SchedulerDeps): Promise<{ scanned: 
   return { scanned, healed };
 }
 
-// 22) storage-orphan-gc (45 3 * * *) — abort stale multipart uploads & delete unreferenced >24h uploaded attachments
+// 22) storage-orphan-gc (45 3 * * *) — abort stale multipart uploads & delete unreferenced >24h uploaded media
 export async function runStorageOrphanGc(deps: SchedulerDeps): Promise<Record<string, unknown>> {
   const [localMultipartCleaned, s3MultipartAborted, orphanFiles] = await Promise.all([
     cleanupStaleLocalMultipartDirs(deps.settings, 2 * 3600_000),
     abortStaleS3MultipartUploads(deps.settings, 2 * 3600_000),
-    cleanupOrphanUploadedFiles(deps.db, deps.settings, 24 * 3600_000, 200),
+    cleanupOrphanUploadedFiles(deps.db, deps.settings, 24 * 3600_000, 200, { redis: deps.redis() }),
   ]);
   return {
     local_multipart_cleaned: localMultipartCleaned,
     s3_multipart_aborted: s3MultipartAborted,
     orphan_files_scanned: orphanFiles.scanned,
     orphan_files_deleted: orphanFiles.deleted,
+    orphan_files_skipped_by_ref_table: orphanFiles.skippedByRefTable,
+    orphan_files_legacy_checked: orphanFiles.legacyChecked,
   };
 }
 
 // 23) ask-turns-backfill (*/5 * * * *) — gradually migrates legacy JSONB turns into `ask_conversation_turns`
 export async function runAskTurnsBackfill(deps: SchedulerDeps): Promise<{ migrated: number; remaining: number }> {
   return backfillAskConversationTurns(deps.db, { batchSize: 25 });
+}
+
+// 24) daily-table-retention (35 4 * * *) — trims heavy blobs on >30d terminal device_tasks & prunes >50 and >90d document_versions
+export async function runDailyTableRetention(
+  deps: SchedulerDeps,
+  opts?: {
+    taskDays?: number;
+    versionKeepPerDoc?: number;
+    versionDays?: number;
+    taskBatchSize?: number;
+    versionBatchSize?: number;
+    maxBatches?: number;
+  },
+): Promise<{ tasks_trimmed: number; document_versions_deleted: number }> {
+  const taskDays = Math.max(7, opts?.taskDays ?? 30);
+  const versionKeepPerDoc = Math.max(10, opts?.versionKeepPerDoc ?? 50);
+  const versionDays = Math.max(30, opts?.versionDays ?? 90);
+  const taskBatchSize = Math.max(10, opts?.taskBatchSize ?? 200);
+  const versionBatchSize = Math.max(10, opts?.versionBatchSize ?? 500);
+  const maxBatches = Math.max(1, opts?.maxBatches ?? 10);
+
+  const nowMs = Date.now();
+  const taskCutoffIso = new Date(nowMs - taskDays * 86400_000).toISOString();
+  const verCutoffIso = new Date(nowMs - versionDays * 86400_000).toISOString();
+
+  let tasksTrimmed = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const trimmed = (await deps.db.execute(sql`
+      WITH doomed AS (
+        SELECT id FROM device_tasks
+        WHERE status IN ('succeeded', 'failed', 'timeout', 'cancelled')
+          AND coalesce(finished_at, created_at) < ${taskCutoffIso}::timestamptz
+          AND (
+            jsonb_array_length(coalesce(events, '[]'::jsonb)) > 0
+            OR length(coalesce(stdout, '')) > 500
+            OR length(coalesce(stderr, '')) > 500
+            OR (payload ? 'system_prompt_append')
+          )
+        LIMIT ${taskBatchSize}
+      )
+      UPDATE device_tasks t
+      SET
+        events = '[]'::jsonb,
+        stdout = CASE WHEN length(coalesce(t.stdout, '')) > 500 THEN left(t.stdout, 500) || '…[trimmed]' ELSE t.stdout END,
+        stderr = CASE WHEN length(coalesce(t.stderr, '')) > 500 THEN left(t.stderr, 500) || '…[trimmed]' ELSE t.stderr END,
+        payload = CASE WHEN t.payload ? 'system_prompt_append' THEN t.payload - 'system_prompt_append' ELSE t.payload END
+      FROM doomed
+      WHERE t.id = doomed.id
+      RETURNING t.id
+    `)) as unknown as { id: string }[];
+    const count = Array.isArray(trimmed) ? trimmed.length : 0;
+    tasksTrimmed += count;
+    if (count < taskBatchSize) break;
+  }
+
+  let docVersionsDeleted = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const deleted = (await deps.db.execute(sql`
+      WITH ranked AS (
+        SELECT id,
+               synced_at,
+               row_number() OVER (PARTITION BY document_id ORDER BY synced_at DESC, id DESC) AS rn
+        FROM document_versions
+      ),
+      doomed AS (
+        SELECT id FROM ranked
+        WHERE rn > ${versionKeepPerDoc}
+          AND synced_at < ${verCutoffIso}::timestamptz
+        LIMIT ${versionBatchSize}
+      )
+      DELETE FROM document_versions dv
+      USING doomed
+      WHERE dv.id = doomed.id
+      RETURNING dv.id
+    `)) as unknown as { id: string }[];
+    const count = Array.isArray(deleted) ? deleted.length : 0;
+    docVersionsDeleted += count;
+    if (count < versionBatchSize) break;
+  }
+
+  return { tasks_trimmed: tasksTrimmed, document_versions_deleted: docVersionsDeleted };
 }
 
 // 10) health-check (5,35 * * * *)
@@ -401,9 +487,10 @@ export async function runHealthCheck(deps: SchedulerDeps): Promise<{ alerted: nu
   }
 
   let balanceAlerted = 0;
-  const base = (process.env.MEMENTO_AI_BASE_URL || "").replace(/\/+$/, "");
-  const key = (process.env.MEMENTO_AI_API_KEY || "").trim();
-  const threshold = Number(process.env.MEMENTO_AI_BALANCE_ALERT || "10") || 10;
+  const runtimeCfg = !deps.settings.aiApiKey ? loadSettings() : deps.settings;
+  const base = (deps.settings.aiBaseUrl || runtimeCfg.aiBaseUrl || "").replace(/\/+$/, "");
+  const key = (deps.settings.aiApiKey || runtimeCfg.aiApiKey || "").trim();
+  const threshold = (deps.settings.aiApiKey ? deps.settings.aiBalanceAlert : runtimeCfg.aiBalanceAlert) || 10;
   if (key && base.includes("api.deepseek.com")) {
     try {
       const resp = await fetch(`${base}/user/balance`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });
@@ -420,8 +507,8 @@ export async function runHealthCheck(deps: SchedulerDeps): Promise<{ alerted: nu
           }
         }
       }
-    } catch {
-      /* non-fatal */
+    } catch (err) {
+      logWarnThrottled("scheduler:deepseek-balance", "DeepSeek balance check failed", { err: formatErr(err) });
     }
   }
   return { alerted, balance_alerted: balanceAlerted };
@@ -791,6 +878,7 @@ export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "evaluate-learning", cron: "50 4 * * 1", leaseSeconds: 1700, run: runEvaluateLearning },
   { name: "storage-orphan-gc", cron: "45 3 * * *", leaseSeconds: 900, run: runStorageOrphanGc },
   { name: "ask-turns-backfill", cron: "*/5 * * * *", leaseSeconds: 240, run: runAskTurnsBackfill },
+  { name: "daily-table-retention", cron: "35 4 * * *", leaseSeconds: 900, run: runDailyTableRetention },
 ];
 
 export class Scheduler {
@@ -806,18 +894,22 @@ export class Scheduler {
         this.running.add(job.name);
         void (async () => {
           const leaseKey = `sched:${job.name}`;
-          const got = await cluster.holdLease(leaseKey, job.leaseSeconds);
-          if (!got) return;
+          // Use auto-renewing mutex so long-running jobs cannot lose their lock mid-flight and run twice.
+          const lock = await cluster.mutex(leaseKey, job.leaseSeconds);
+          if (!lock) return;
           let failed = false;
           try {
             await job.run(deps);
           } catch (e) {
             failed = true;
-            console.warn(`[scheduler] job ${job.name} failed:`, (e as Error).message);
+            logErrorThrottled(`scheduler:job:${job.name}`, `scheduled job ${job.name} failed`, {
+              job: job.name,
+              err: formatErr(e),
+            });
           } finally {
             // Keep a minimum 5s dedup window after normal completion so clock-skewed replicas never double-run fast jobs;
             // release immediately on failure so recovery isn't blocked.
-            await cluster.releaseLease(leaseKey, failed ? 0 : 5);
+            await lock.release(failed ? 0 : 5);
           }
         })().finally(() => {
           this.running.delete(job.name);

@@ -2,7 +2,20 @@
 // Default OFF (MEMENTO_RERANK_ENABLED=false) because candidate passages are sent to the configured service.
 // Falls back cleanly to original hybrid ordering when unconfigured, timed out, rate-limited, or errored.
 import type { Settings } from "../config";
+import { modelEndpointViolation } from "./enterprise-policy";
+import { isStandaloneMode, safeFetch } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
+
+const userCustomRerankSettings = new WeakSet<object>();
+
+export function markUserCustomRerank<T extends object>(settings: T): T {
+  userCustomRerankSettings.add(settings);
+  return settings;
+}
+
+export function isUserCustomRerank(settings: object): boolean {
+  return userCustomRerankSettings.has(settings);
+}
 
 export const RERANK_MAX_DOC_CHARS = 2400;
 export const RERANK_COOLDOWN_SEC = 60;
@@ -40,10 +53,11 @@ export function resolveUserRerankSettings(
   if (rec.enabled !== true) return settings;
   const apiUrl = String(rec.api_url ?? "").trim().replace(/\/+$/, "");
   if (!apiUrl) return settings;
+  if (modelEndpointViolation({ rerank_api_url: apiUrl }, settings)) return settings;
 
   const rawTimeout = Number(rec.timeout_ms);
   const rawCandidates = Number(rec.candidates);
-  return {
+  return markUserCustomRerank({
     ...settings,
     rerankEnabled: true,
     rerankApiUrl: apiUrl,
@@ -51,7 +65,7 @@ export function resolveUserRerankSettings(
     rerankModel: String(rec.model ?? "").trim() || settings.rerankModel,
     rerankTimeoutMs: Number.isFinite(rawTimeout) ? Math.max(500, Math.min(30_000, Math.trunc(rawTimeout))) : settings.rerankTimeoutMs,
     rerankCandidates: Number.isFinite(rawCandidates) ? Math.max(5, Math.min(100, Math.trunc(rawCandidates))) : settings.rerankCandidates,
-  };
+  });
 }
 
 export function isRerankConfigured(settings: Pick<Settings, "rerankEnabled" | "rerankApiUrl">): boolean {
@@ -162,18 +176,27 @@ export async function rerankPassages<T extends RerankItem>(
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), settings.rerankTimeoutMs);
+  const userCustom = isUserCustomRerank(settings);
+  const maybeFull = settings as Partial<Settings>;
+  const allowPrivate = !userCustom || isStandaloneMode(maybeFull as Settings) || Boolean((maybeFull.allowedModelHosts || "").trim());
   try {
-    const resp = await fetchFn(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
+    const resp = await safeFetch(
+      endpoint,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      },
+      { allowPrivate, rejectRedirects: userCustom, fetchImpl: fetchFn },
+    );
     if (resp.status === 429) {
+      await resp.body?.cancel().catch(() => {});
       setEndpointCooldown(endpoint, Date.now() + parseRetryAfterSec(resp.headers.get("retry-after")) * 1000);
       return { items, scores: new Map(), used: false, degraded: true };
     }
     if (!resp.ok) {
+      await resp.body?.cancel().catch(() => {});
       if (resp.status >= 500) setEndpointCooldown(endpoint, Date.now() + RERANK_COOLDOWN_SEC * 1000);
       return { items, scores: new Map(), used: false, degraded: true };
     }

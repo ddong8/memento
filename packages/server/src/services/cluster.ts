@@ -6,6 +6,8 @@ import { hostname } from "node:os";
 
 import { Redis } from "ioredis";
 
+import { formatErr, logWarnThrottled } from "../lib/throttled-log";
+
 export const PREFIX = "memento:cl:";
 export const HEARTBEAT_SECONDS = 20;
 export const OWN_TTL = 60;
@@ -42,10 +44,14 @@ export class Mutex {
     this.timer.unref?.();
   }
 
-  async release(): Promise<void> {
+  async release(minWindowSeconds = 0): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+    if (minWindowSeconds > 0) {
+      await this.cl.shortenLock(this.name, this.token, minWindowSeconds);
+      return;
     }
     await this.cl.unlock(this.name, this.token);
   }
@@ -125,10 +131,14 @@ export class Cluster {
     if (!redisUrl) return;
     try {
       const cmd = new Redis(redisUrl, { maxRetriesPerRequest: 2, connectTimeout: 3000, enableOfflineQueue: true });
-      cmd.on("error", () => {});
+      cmd.on("error", (err) => {
+        logWarnThrottled("cluster:cmd-error", "Cluster Redis cmd connection error", { err: formatErr(err) });
+      });
       await cmd.ping();
       const sub = new Redis(redisUrl, { maxRetriesPerRequest: null, connectTimeout: 3000 });
-      sub.on("error", () => {});
+      sub.on("error", (err) => {
+        logWarnThrottled("cluster:sub-error", "Cluster Redis sub connection error", { err: formatErr(err) });
+      });
       this.cmd = cmd;
       this.sub = sub;
       this.available = true;
@@ -151,9 +161,12 @@ export class Cluster {
       this.hbTimer.unref?.();
 
       for (const fn of this.onStartHooks) {
-        await fn().catch(() => {});
+        await fn().catch((err) => {
+          logWarnThrottled("cluster:onstart", "Cluster onStart hook failed", { err: formatErr(err) });
+        });
       }
-    } catch {
+    } catch (err) {
+      logWarnThrottled("cluster:degraded", "Cluster Redis unavailable; degrading to single-process mode", { err: formatErr(err) });
       this.cmd?.disconnect();
       this.sub?.disconnect();
       this.cmd = null;
@@ -388,7 +401,8 @@ export class Cluster {
     try {
       const ok = await this.cmd.set(`${PREFIX}lock:${name}`, token, "PX", Math.round(ttlSeconds * 1000), "NX");
       return ok ? token : null;
-    } catch {
+    } catch (err) {
+      logWarnThrottled("cluster:lock-fallback", "Redis tryLock failed; falling back to local lock", { name, err: formatErr(err) });
       return this.tryLocalLock(name, token, ttlSeconds);
     }
   }
@@ -418,14 +432,33 @@ export class Cluster {
     if (this.available && this.cmd) await this.delIfMine(`lock:${name}`, token).catch(() => {});
   }
 
+  async shortenLock(name: string, token: string, windowSeconds: number): Promise<void> {
+    const held = this.localLocks.get(name);
+    if (held && held[0] === token) {
+      this.localLocks.set(name, [token, Math.min(held[1], performance.now() / 1000 + windowSeconds)]);
+    }
+    if (!this.available || !this.cmd) return;
+    try {
+      await this.cmd.eval(
+        LUA_SHORTEN_LEASE,
+        1,
+        `${PREFIX}lock:${name}`,
+        token,
+        String(Math.max(100, Math.round(windowSeconds * 1000))),
+      );
+    } catch (err) {
+      logWarnThrottled("cluster:shorten-lock", "Redis shortenLock failed", { name, err: formatErr(err) });
+    }
+  }
+
   async renewLock(name: string, token: string, ttlSeconds: number): Promise<void> {
     const held = this.localLocks.get(name);
     if (held && held[0] === token) this.localLocks.set(name, [token, performance.now() / 1000 + ttlSeconds]);
     if (!this.available || !this.cmd) return;
     try {
       await this.cmd.eval(LUA_RENEW_LOCK, 1, `${PREFIX}lock:${name}`, token, String(Math.max(100, Math.round(ttlSeconds * 1000))));
-    } catch {
-      /* ignore */
+    } catch (err) {
+      logWarnThrottled("cluster:renew-lock", "Redis renewLock failed", { name, err: formatErr(err) });
     }
   }
 

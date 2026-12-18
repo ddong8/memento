@@ -1,4 +1,6 @@
 // FastAPI's error shape, so clients can't tell which server answered: {"detail": "..."} with the status.
+import { randomUUID } from "node:crypto";
+
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -23,13 +25,27 @@ export function assertRemoteExec(settings: { remoteExec: boolean }): void {
 }
 
 export function errorResponse(c: Context, err: unknown) {
+  const existingReqId = (c.get("requestId" as never) as string | undefined) || c.req.header("x-request-id") || "";
+  const requestId = /^[A-Za-z0-9_.:-]{1,128}$/.test(existingReqId.trim()) ? existingReqId.trim() : randomUUID();
+  c.header("x-request-id", requestId);
   if (err instanceof HttpError) {
     for (const [k, v] of Object.entries(err.headers)) c.header(k, v);
     return c.json({ detail: err.detail }, err.status);
   }
   const e = err instanceof Error ? err : new Error(String(err));
-  console.error(JSON.stringify({ t: new Date().toISOString(), kind: "error", m: c.req.method, p: c.req.path, dev: c.req.header("x-device-id"), err: e.message, stack: e.stack?.split("\n").slice(0, 6).join(" | ") }));
-  return c.text("Internal Server Error", 500);
+  console.error(
+    JSON.stringify({
+      t: new Date().toISOString(),
+      kind: "error",
+      req_id: requestId,
+      m: c.req.method,
+      p: c.req.path,
+      dev: c.req.header("x-device-id"),
+      err: e.message,
+      stack: e.stack?.split("\n").slice(0, 6).join(" | "),
+    }),
+  );
+  return c.json({ detail: "Internal Server Error", request_id: requestId }, 500);
 }
 
 /** A missing or wrongly typed body field, as pydantic reports it (422). */

@@ -11,7 +11,7 @@ import { logLine } from "../access-log";
 import { record as recordAudit } from "../audit";
 import { currentUser, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix } from "../cache";
-import type { Settings } from "../config";
+import { loadSettings, type Settings } from "../config";
 import { auditRequest, type AppEnv, type Deps } from "../context";
 import { safeEqual } from "../utils/common";
 import { withoutNul, type Db } from "../db/client";
@@ -37,7 +37,7 @@ import { wsManager } from "../services/ws-manager";
 export const EXEC_ACTIONS = new Set(["shell", "agent"]);
 export const MAX_OUTPUT_CHARS = 200_000;
 export const MAX_TASK_EVENTS = 800;
-export const MAX_DELEGATION_DEPTH = Math.max(1, Number(process.env.MEMENTO_MAX_DELEGATION_DEPTH || "2") || 2);
+export const MAX_DELEGATION_DEPTH = loadSettings().maxDelegationDepth;
 export const LOST_TASK_MARGIN_SECONDS = 10;
 export const LOST_TASK_ERROR =
   "设备上的 Memento 在任务运行中重启了（升级或退出），这个任务的进程和它断开了，结果回不来。会话本身还在：重新发送，或说“继续”接着做。";

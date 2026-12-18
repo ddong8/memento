@@ -1,5 +1,6 @@
 // The Hono app: serves all Memento API routes, and in standalone mode (MEMENTO_WEB_UPSTREAM)
 // transparently proxies non-API page & static asset requests to the bundled Next.js server.
+import { randomUUID } from "node:crypto";
 import * as http from "node:http";
 import * as https from "node:https";
 
@@ -188,16 +189,28 @@ export function createApp(deps: Deps) {
   }
   const accessLog = accessLogEnabled();
   app.use("*", async (c, next) => {
+    const incomingReqId = (c.req.header("x-request-id") || "").trim();
+    const requestId = /^[A-Za-z0-9_.:-]{1,128}$/.test(incomingReqId) ? incomingReqId : randomUUID();
     c.set("deps", deps);
+    c.set("requestId", requestId);
     const started = performance.now();
     await next();
     if (accessLog) {
       const ms = Math.round(performance.now() - started);
       const path = c.req.path;
       if (shouldLogRequest(c.req.method, path, c.res.status, ms)) {
-        logLine("req", { m: c.req.method, p: path, s: c.res.status, ms, dev: c.req.header("x-device-id"), ver: c.req.header("x-collector-version") });
+        logLine("req", {
+          req_id: requestId,
+          m: c.req.method,
+          p: path,
+          s: c.res.status,
+          ms,
+          dev: c.req.header("x-device-id"),
+          ver: c.req.header("x-collector-version"),
+        });
       }
     }
+    c.header("x-request-id", requestId);
     // Which server answered: the deploy job checks the migrated paths are live on this build
     c.header("x-memento-server", `ts ${deps.settings.buildSha}`);
   });

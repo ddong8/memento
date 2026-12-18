@@ -19,6 +19,19 @@ function parseIntStrict(raw: string | undefined, fallback: number, name: string)
   return n;
 }
 
+function parseIntClamped(raw: string | undefined, fallback: number, min: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw.trim());
+  if (!Number.isFinite(n) || n < min) return fallback;
+  return Math.floor(n);
+}
+
+function parsePositiveNumber(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw.trim());
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
 /** SQLAlchemy's URL (postgresql+asyncpg://) as a plain postgres:// URL. */
 export function plainDatabaseUrl(url: string): string {
   return url.replace(/^postgres(?:ql)?\+[a-z0-9]+:\/\//i, "postgres://").replace(/^postgresql:\/\//i, "postgres://");
@@ -123,6 +136,39 @@ export function loadSettings(env: Env = process.env) {
     sessionHeavyTokens: parseIntStrict(s("session_heavy_tokens"), 150000, "SESSION_HEAVY_TOKENS"),
     messageAuditMode: s("message_audit_mode", "observe").trim().toLowerCase(),
     enableScheduler: parseBool(s("enable_scheduler"), false),
+    // Database, media cache, import/export, delegation & runner limits (converged from scattered process.env reads)
+    skipDdlMigrations: parseBool(s("skip_ddl_migrations"), false),
+    dbPoolSize: parseIntClamped(s("db_pool_size"), 20, 4),
+    mediaCacheMaxBytes: parseIntClamped(s("media_cache_max_bytes"), 5 * 1024 * 1024 * 1024, 64 * 1024 * 1024),
+    importMaxUploadBytes: parseIntClamped(s("import_max_upload_bytes"), 100 * 1024 * 1024, 1024 * 1024),
+    importMaxEntryBytes: parseIntClamped(s("import_max_entry_bytes"), 512 * 1024 * 1024, 1024 * 1024),
+    importMaxTotalBytes: parseIntClamped(s("import_max_total_bytes"), 2 * 1024 * 1024 * 1024, 1024 * 1024),
+    exportMaxBytes: parseIntClamped(s("export_max_bytes"), 1024 * 1024 * 1024, 1024 * 1024),
+    maxDelegationDepth: parseIntClamped(s("max_delegation_depth"), 2, 1),
+    compactionAgeDays: parseIntClamped(s("compaction_age_days"), 7, 1),
+    geoipDbPath: s("geoip_db", "/data/geoip/GeoLite2-City.mmdb"),
+    // Default AI providers & health balance alert
+    aiBaseUrl: s("ai_base_url", "https://coding.dashscope.aliyuncs.com/v1").trim().replace(/\/+$/, ""),
+    aiApiKey: s("ai_api_key").trim(),
+    aiModel: s("ai_model", "kimi-k2.5").trim(),
+    aiBackgroundModel: s("ai_background_model").trim(),
+    aiFallbackBaseUrl: s("ai_fallback_base_url", "https://oneapi.aiphacas.com/v1").trim().replace(/\/+$/, ""),
+    aiFallbackApiKey: s("ai_fallback_api_key").trim(),
+    aiFallbackModel: s("ai_fallback_model", "qwen3.8-27b").trim(),
+    aiProvidersJson: s("ai_providers").trim(),
+    aiBalanceAlert: parsePositiveNumber(s("ai_balance_alert"), 10),
+    // Collaborative plan runner settings
+    planMaxSteps: parseIntClamped(s("plan_max_steps"), 8, 1),
+    planMaxAttempts: parseIntClamped(s("plan_max_attempts"), 3, 1),
+    planParallel: parseIntClamped(s("plan_parallel"), 4, 1),
+    planStepTimeout: parseIntClamped(s("plan_step_timeout"), 1800, 60),
+    planMinQuota: parseIntClamped(s("plan_min_quota"), 10, 0),
+    planQuotaMaxAge: parseIntClamped(s("plan_quota_max_age"), 60, 5),
+    // Blind HTTPS reverse tunnel hardening (/api/relay)
+    relayPublicOrigin: s("relay_public_origin").trim().replace(/\/+$/, ""),
+    relayMaxTunnels: parseIntClamped(s("relay_max_tunnels"), 200, 1),
+    relayMaxPendingPerTunnel: parseIntClamped(s("relay_max_pending_per_tunnel"), 64, 1),
+    relayConnectRateLimitPerMin: parseIntClamped(s("relay_connect_rate_limit_per_min"), 30, 1),
     /** The commit this build is from; /health reports it (the deploy job waits for it). */
     buildSha: env.MEMENTO_BUILD_SHA ?? "dev",
   };

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c5062b29` · Updated: `2026-12-17`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5c2c3547` · Updated: `2026-12-17`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 420 个接口 · 39 个前端页面 · 43 个数据模型 · 98 个服务模块 · 322 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 421 个接口 · 39 个前端页面 · 44 个数据模型 · 100 个服务模块 · 329 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `c5062b29` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.6 (45d160b55979，含表演自然度质检与Cloudflare隧道瞬断重试)
+- 最近改动 (Latest): `5c2c3547` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.7 (084739f238aa) 并为 studio.yaml 全资源补齐 namespace: memento
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 章节 (Section) | 行号 (Lines) |
@@ -24,15 +24,15 @@
 | 1. Project Overview & Tech Stack | L37-L43 |
 | 2. High-Level Architecture Topology | L45-L76 |
 | 3. Subsystem Breakdown & Responsibilities | L78-L90 |
-| 4. Key Entry Points & API Endpoints | L92-L486 |
-| 5. Core Domain Services & Background Schedules | L488-L591 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L593-L630 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L632-L674 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L676-L721 |
-| 8. Development & Verification Commands | L723-L740 |
-| 9. Recent Architectural Evolutions | L742-L749 |
-| 10. Key Environment Variables & Configuration | L751-L763 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L765-L768 |
+| 4. Key Entry Points & API Endpoints | L92-L487 |
+| 5. Core Domain Services & Background Schedules | L489-L594 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L596-L633 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L635-L677 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L679-L724 |
+| 8. Development & Verification Commands | L726-L743 |
+| 9. Recent Architectural Evolutions | L745-L752 |
+| 10. Key Environment Variables & Configuration | L754-L766 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L771 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -240,6 +240,7 @@ flowchart TD
 
 - `GET /`
 - `GET /health`
+- `GET /health/ready`
 - `GET /health/deep`
 
 #### `/api/hierarchy` (hierarchy.ts)
@@ -483,7 +484,7 @@ flowchart TD
 
 ### Core Database Models
 
-`conversation_messages_removed`, `users`, `machines`, `tools`, `projects`, `daily_summaries`, `invite_codes`, `knowledge_entities`, `share_links`, `ask_conversations`, `ask_conversation_turns`, `user_memories`, `dream_journals`, `user_profiles`, `skills`, `eval_runs`, `learning_evals`, `agent_missions`, `agent_plans`, `user_life_rhythms`, `scheduled_tasks`, `machine_merges`, `documents`, `permissions`, `sync_state`, `knowledge_relations`, `share_views`, `device_tasks`, `correction_topics`, `guard_events`, `document_search`, `conversation_messages`, `document_versions`, `message_audit`, `document_pending_deltas`, `access_logs`, `document_embeddings`, `knowledge_observations`, `correction_events`, `session_reviews`, `todos`, `eval_cases`, `schema_migrations`
+`conversation_messages_removed`, `users`, `machines`, `tools`, `projects`, `daily_summaries`, `invite_codes`, `knowledge_entities`, `share_links`, `ask_conversations`, `ask_conversation_turns`, `user_memories`, `dream_journals`, `user_profiles`, `skills`, `eval_runs`, `learning_evals`, `agent_missions`, `agent_plans`, `user_life_rhythms`, `scheduled_tasks`, `machine_merges`, `documents`, `permissions`, `sync_state`, `knowledge_relations`, `share_views`, `device_tasks`, `correction_topics`, `guard_events`, `document_search`, `conversation_messages`, `document_versions`, `message_audit`, `document_pending_deltas`, `access_logs`, `document_embeddings`, `knowledge_observations`, `correction_events`, `session_reviews`, `todos`, `eval_cases`, `storage_object_refs`, `schema_migrations`
 
 ## 5. Core Domain Services & Background Schedules
 
@@ -517,6 +518,7 @@ flowchart TD
 | `device-dispatch` | [`packages/server/src/services/device-dispatch.ts`](packages/server/src/services/device-dispatch.ts) | Handing a device_tasks row to its device over WebSocket (server/server/services/device_dispatch.py). |
 | `device-files` | [`packages/server/src/services/device-files.ts`](packages/server/src/services/device-files.ts) | Device file path normalization, RFC 9110 byte-range parsing, and scoped cache helpers (server/server/services/ |
 | `device-logs` | [`packages/server/src/services/device-logs.ts`](packages/server/src/services/device-logs.ts) | A device's own log, uploaded when asked (devices/:id/command?action=upload_logs): the daemon's lines and the |
+| `device-media-cache` | [`packages/server/src/services/device-media-cache.ts`](packages/server/src/services/device-media-cache.ts) | Process-scoped device media disk cache, stat cache, initial-chunk cache & background prefetch helpers |
 | `device-merge` | [`packages/server/src/services/device-merge.ts`](packages/server/src/services/device-merge.ts) | One computer, one device record: merges duplicate machines left behind by a changed collector token, |
 | `device-reports` | [`packages/server/src/services/device-reports.ts`](packages/server/src/services/device-reports.ts) | Device capabilities and AI subscription quotas shared across replicas (server/server/services/device_reports.p |
 | `device-service` | [`packages/server/src/services/device-service.ts`](packages/server/src/services/device-service.ts) | Device registration, online presence transitions & heartbeat throttling (server/server/services/device_service |
@@ -571,6 +573,7 @@ flowchart TD
 | `rerank` | [`packages/server/src/services/rerank.ts`](packages/server/src/services/rerank.ts) | Optional cross-encoder reranker for memory search passages. |
 | `retrospective-service` | [`packages/server/src/services/retrospective-service.ts`](packages/server/src/services/retrospective-service.ts) | Session retrospective reviews, failed-task pitfalls & per-device recurring pitfalls (server/server/services/re |
 | `risk-policy` | [`packages/server/src/services/risk-policy.ts`](packages/server/src/services/risk-policy.ts) | Risk classification for agent tool calls and shell commands (server/server/services/risk_policy.py). |
+| `safe-fetch` | [`packages/server/src/services/safe-fetch.ts`](packages/server/src/services/safe-fetch.ts) | Hardened outbound fetch for user-configurable AI/rerank/embedding/studio endpoints: |
 | `scheduled-tasks` | [`packages/server/src/services/scheduled-tasks.ts`](packages/server/src/services/scheduled-tasks.ts) | Scheduled agent tasks: schedule parsing, dispatch, completion hook & leased tick loop (server/server/services/ |
 | `scheduler` | [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) | All 21 scheduled jobs (replacing Celery Beat + Celery Workers in server/server/tasks/celery_app.py). |
 | `secret-box` | [`packages/server/src/services/secret-box.ts`](packages/server/src/services/secret-box.ts) | Encrypt secrets users hand us before they go into the database (server/server/services/secret_box.py). |
@@ -598,12 +601,12 @@ flowchart TD
 | :--- | :--- |
 | `memory_search` | Search your personal AI memory using semantic + full-text hybrid search. Use this to find past conve |
 | `memory_recall` | Recall recent memories by category, project, and optional date. |
-| `memory_context` | Get project context — meta + the FULL CONTENT of curated docs (identity / memory / plan / learning / |
+| `memory_context` | Get project context — meta + curated docs (identity / memory / plan / learning / note, summarized wh |
 | `memory_blueprint` | One-shot project or user blueprint — pass a project name for project meta + living codebase architec |
 | `memory_store` | Store a new observation or fact in your personal memory. Use this to save important decisions, learn |
 | `daily_summary` | Get daily activity summary for a specific date. |
-| `memory_open` | Fetch the full content of a document by its ID. Pair this with memory_search / memory_recall — those |
-| `memory_conversation` | Read the message-by-message contents of a conversation document, to quote, summarize, or pick up whe |
+| `memory_open` | Fetch the content of a document by its ID with optional character-range pagination (offset_chars / m |
+| `memory_conversation` | Read the message-by-message contents of a conversation document, with character-budget truncation an |
 | `memory_graph` | Explore the knowledge graph around an entity by name: its summary, recent observations, and incoming |
 | `memory_core` | Get the user |
 | `memory_project_map` | Get a global map of all projects tracked in Memento: title, primary tool and document counts. Use fo |
@@ -698,9 +701,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 104 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 103 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 81 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 105 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 105 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 85 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 15 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 4 | `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts`, `tools-and-compat.test.ts` |
@@ -709,7 +712,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (10 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (11 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
@@ -741,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `5c2c3547` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.7 (084739f238aa) 并为 studio.yaml 全资源补齐 namespace: memento
 - `c5062b29` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.6 (45d160b55979，含表演自然度质检与Cloudflare隧道瞬断重试)
 - `d6ef61e5` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.5 (4119359deaeb，含多帧512维ArcFace选脸、绝对路径修复与TTS重试保留角色表演指导)
 - `17405e6d` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.4 (3ff2c3c6f00a，含原生达标智能跳过换脸防畸变、人像防油超分默认值与ComfyClient超分输出防错拉修复)
 - `56d80693` (2026-12-17): chore(studio): 升级 filmkit 线上镜像至 e4b236042408（v1.9.2 高通透人像锁脸 + FaceFusion 3.2+ ArcFace + 独立双脉冲保活）
 - `2b97232b` (2026-12-17): chore(studio): 升级 filmkit 线上镜像至 89f119f23ee8（v1.9.0 全链路终极封顶）
-- `f1ad094b` (2026-12-16): chore(studio): 升级 filmkit 线上镜像至 f00aecf70a94（v1.8.0 封顶优化）
 
 ## 10. Key Environment Variables & Configuration
 

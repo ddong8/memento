@@ -10,7 +10,8 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261213_008_ask_conversation_turns";
+export const CURRENT_SCHEMA_VERSION = "20261218_009_storage_refs_and_isolation";
+export const ALTER_LOCK_TIMEOUT = "5s";
 
 function locateSchemaSql(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -54,6 +55,14 @@ async function execSavepoint(tx: postgres.Sql, spName: string, stmt: string): Pr
   }
 }
 
+async function execAlterWithLockTimeout(tx: postgres.Sql, spName: string, stmt: string): Promise<boolean> {
+  return execSavepoint(
+    tx,
+    spName,
+    `SET LOCAL lock_timeout = '${ALTER_LOCK_TIMEOUT}'; ${stmt}; SET LOCAL lock_timeout TO DEFAULT`,
+  );
+}
+
 export const IDEMPOTENT_TABLES: string[] = [
   `CREATE TABLE IF NOT EXISTS ask_conversation_turns (
     conversation_id UUID NOT NULL REFERENCES ask_conversations(id) ON DELETE CASCADE,
@@ -62,6 +71,13 @@ export const IDEMPOTENT_TABLES: string[] = [
     payload JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (conversation_id, turn_index)
+  )`,
+  `CREATE TABLE IF NOT EXISTS storage_object_refs (
+    object_key TEXT PRIMARY KEY,
+    owner_user_id UUID,
+    ref_type TEXT NOT NULL DEFAULT 'upload',
+    ref_id TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
 ];
 
@@ -126,57 +142,72 @@ export const IDEMPOTENT_ALTERS: string[] = [
 ];
 
 export const IDEMPOTENT_INDEXES: string[] = [
-  "CREATE INDEX IF NOT EXISTS ix_users_wechat_openid ON users (wechat_openid)",
-  "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_oidc_subject ON users (oidc_subject) WHERE oidc_subject IS NOT NULL",
-  "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_github_id ON users (github_id) WHERE github_id IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS ix_documents_embedding_due ON documents (embedding_status, embedding_next_at) WHERE embedding_status IN ('pending', 'failed')",
-  "CREATE INDEX IF NOT EXISTS idx_documents_knowledge_status ON documents (knowledge_status) WHERE knowledge_status IN ('failed', 'pending')",
-  "CREATE INDEX IF NOT EXISTS idx_access_logs_created_at ON access_logs (created_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_documents_machine_synced ON documents (machine_id, synced_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_document_search_tsv ON document_search USING gin (content_tsv)",
-  "CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_summary_user_date_tool ON daily_summaries (user_id, summary_date, tool_id)",
-  "CREATE INDEX IF NOT EXISTS idx_share_target_user ON share_links (target_user_id)",
-  "CREATE INDEX IF NOT EXISTS idx_user_memory_user ON user_memories (user_id, updated_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_user_memory_parent ON user_memories (user_id, parent_id)",
-  "CREATE INDEX IF NOT EXISTS idx_user_memory_tree_path ON user_memories (user_id, tree_path)",
-  "CREATE INDEX IF NOT EXISTS idx_user_memory_status ON user_memories (user_id, status)",
-  "CREATE INDEX IF NOT EXISTS idx_conv_msg_timestamp ON conversation_messages (timestamp)",
-  "CREATE INDEX IF NOT EXISTS idx_conv_msg_doc_ts ON conversation_messages (document_id, timestamp)",
-  "CREATE INDEX IF NOT EXISTS idx_conv_msg_doc_dialogue ON conversation_messages (document_id, line_number) WHERE role IN ('user', 'assistant')",
-  "CREATE INDEX IF NOT EXISTS idx_conv_msg_chat_ts ON conversation_messages (\"timestamp\", document_id) WHERE role IN ('user', 'assistant') AND content NOT LIKE '[Result]%' AND content NOT LIKE '[Tool:%' AND \"timestamp\" IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_conv_msg_role_ts ON conversation_messages (role, timestamp DESC) WHERE role IN ('user', 'assistant')",
-  "CREATE INDEX IF NOT EXISTS idx_documents_tool_synced ON documents (tool_id, synced_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_documents_project_synced ON documents (project_id, synced_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_documents_project_category ON documents (project_id, category)",
-  "CREATE INDEX IF NOT EXISTS idx_documents_title_trgm ON documents USING gin (title gin_trgm_ops)",
-  "CREATE INDEX IF NOT EXISTS idx_documents_path_trgm ON documents USING gin (relative_path gin_trgm_ops)",
-  "CREATE INDEX IF NOT EXISTS idx_knowledge_entities_name_trgm ON knowledge_entities USING gin (name gin_trgm_ops)",
-  "CREATE INDEX IF NOT EXISTS idx_knowledge_entities_summary_trgm ON knowledge_entities USING gin (summary gin_trgm_ops)",
-  "CREATE INDEX IF NOT EXISTS idx_knowledge_entities_search_trgm ON knowledge_entities USING gin ((name || ' ' || coalesce(summary, '')) gin_trgm_ops)",
-  "CREATE INDEX IF NOT EXISTS idx_knowledge_entities_norm_name ON knowledge_entities (user_id, regexp_replace(lower(name), '[-_\\s]+', '', 'g'))",
-  "CREATE INDEX IF NOT EXISTS idx_device_tasks_user_active ON device_tasks (user_id, created_at DESC) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
-  "CREATE INDEX IF NOT EXISTS idx_doc_versions_doc_synced ON document_versions (document_id, synced_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_documents_metadata_session_id ON documents (((metadata->>'session_id'))) WHERE (metadata->>'session_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_documents_metadata_cascade_id ON documents (((metadata->>'cascade_id'))) WHERE (metadata->>'cascade_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_machines_collector_token_hash ON machines (collector_token_hash)",
-  "CREATE INDEX IF NOT EXISTS idx_machines_user_id ON machines (user_id)",
-  "CREATE INDEX IF NOT EXISTS idx_observation_source_doc ON knowledge_observations (source_document_id)",
-  "CREATE INDEX IF NOT EXISTS idx_observation_entity_observed ON knowledge_observations (entity_id, observed_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_observation_entity_source ON knowledge_observations (entity_id, source_document_id)",
-  "CREATE INDEX IF NOT EXISTS idx_ask_conv_session_id ON ask_conversations (((config->>'session_id'))) WHERE (config->>'session_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_ask_conv_origin_session ON ask_conversations (((config->>'origin_session_id'))) WHERE (config->>'origin_session_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_ask_conv_agent_session ON ask_conversations (((config->>'agent_session_id'))) WHERE (config->>'agent_session_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_ask_conv_doc_id ON ask_conversations (((config->>'document_id'))) WHERE (config->>'document_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_ask_conv_user_device ON ask_conversations (user_id, device_id, updated_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_ask_conv_turns_storage_legacy ON ask_conversations (updated_at DESC) WHERE turns_storage <> 'table'",
-  "CREATE INDEX IF NOT EXISTS idx_knowledge_obs_content_trgm ON knowledge_observations USING gin (content gin_trgm_ops)",
-  "CREATE INDEX IF NOT EXISTS idx_device_tasks_status_created ON device_tasks (status, created_at) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
-  "CREATE INDEX IF NOT EXISTS idx_device_tasks_conv_id ON device_tasks (((payload->>'conversation_id'))) WHERE (payload->>'conversation_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_device_tasks_parent_task ON device_tasks (((payload->>'parent_task_id'))) WHERE (payload->>'parent_task_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_device_tasks_root_task ON device_tasks (((payload->>'root_task_id'))) WHERE (payload->>'root_task_id') IS NOT NULL",
-  "CREATE INDEX IF NOT EXISTS idx_access_logs_action ON access_logs (action, created_at DESC)",
-  "CREATE INDEX IF NOT EXISTS idx_doc_embedding_hnsw_half ON document_embeddings USING hnsw (CAST(embedding AS HALFVEC(1024)) halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)",
-  "CREATE INDEX IF NOT EXISTS idx_user_memories_embedding_hnsw ON user_memories USING hnsw (embedding vector_cosine_ops)",
+  "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ix_users_oidc_subject ON users (oidc_subject) WHERE oidc_subject IS NOT NULL",
+  "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ix_users_github_id ON users (github_id) WHERE github_id IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_documents_embedding_due ON documents (embedding_status, embedding_next_at) WHERE embedding_status IN ('pending', 'failed')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_knowledge_status ON documents (knowledge_status) WHERE knowledge_status IN ('failed', 'pending')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_access_logs_created_at ON access_logs (created_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_machine_synced ON documents (machine_id, synced_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_document_search_tsv ON document_search USING gin (content_tsv)",
+  "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_daily_summary_user_date_tool ON daily_summaries (user_id, summary_date, tool_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_share_target_user ON share_links (target_user_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_user_memory_user ON user_memories (user_id, updated_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_user_memory_parent ON user_memories (user_id, parent_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_user_memory_tree_path ON user_memories (user_id, tree_path)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_user_memory_status ON user_memories (user_id, status)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_timestamp ON conversation_messages (timestamp)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_doc_ts ON conversation_messages (document_id, timestamp)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_doc_dialogue ON conversation_messages (document_id, line_number) WHERE role IN ('user', 'assistant')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_chat_ts ON conversation_messages (\"timestamp\", document_id) WHERE role IN ('user', 'assistant') AND content NOT LIKE '[Result]%' AND content NOT LIKE '[Tool:%' AND \"timestamp\" IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_role_ts ON conversation_messages (role, timestamp DESC) WHERE role IN ('user', 'assistant')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_tool_synced ON documents (tool_id, synced_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_project_synced ON documents (project_id, synced_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_project_category ON documents (project_id, category)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_title_trgm ON documents USING gin (title gin_trgm_ops)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_path_trgm ON documents USING gin (relative_path gin_trgm_ops)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_name_trgm ON knowledge_entities USING gin (name gin_trgm_ops)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_summary_trgm ON knowledge_entities USING gin (summary gin_trgm_ops)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_search_trgm ON knowledge_entities USING gin ((name || ' ' || coalesce(summary, '')) gin_trgm_ops)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_norm_name ON knowledge_entities (user_id, regexp_replace(lower(name), '[-_\\s]+', '', 'g'))",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_user_active ON device_tasks (user_id, created_at DESC) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
+  // Kept: sole index on document_versions.document_id (used by device/project purge, export, and daily retention pruning)
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_doc_versions_doc_synced ON document_versions (document_id, synced_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_metadata_session_id ON documents (((metadata->>'session_id'))) WHERE (metadata->>'session_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_metadata_cascade_id ON documents (((metadata->>'cascade_id'))) WHERE (metadata->>'cascade_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_machines_collector_token_hash ON machines (collector_token_hash)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_machines_user_id ON machines (user_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_observation_source_doc ON knowledge_observations (source_document_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_observation_entity_observed ON knowledge_observations (entity_id, observed_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_observation_entity_source ON knowledge_observations (entity_id, source_document_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_session_id ON ask_conversations (((config->>'session_id'))) WHERE (config->>'session_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_origin_session ON ask_conversations (((config->>'origin_session_id'))) WHERE (config->>'origin_session_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_agent_session ON ask_conversations (((config->>'agent_session_id'))) WHERE (config->>'agent_session_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_doc_id ON ask_conversations (((config->>'document_id'))) WHERE (config->>'document_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_user_device ON ask_conversations (user_id, device_id, updated_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_turns_storage_legacy ON ask_conversations (updated_at DESC) WHERE turns_storage <> 'table'",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_obs_content_trgm ON knowledge_observations USING gin (content gin_trgm_ops)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_status_created ON device_tasks (status, created_at) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_conv_id ON device_tasks (((payload->>'conversation_id'))) WHERE (payload->>'conversation_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_parent_task ON device_tasks (((payload->>'parent_task_id'))) WHERE (payload->>'parent_task_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_root_task ON device_tasks (((payload->>'root_task_id'))) WHERE (payload->>'root_task_id') IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_access_logs_action ON access_logs (action, created_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_doc_embedding_hnsw_half ON document_embeddings USING hnsw (CAST(embedding AS HALFVEC(1024)) halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_storage_object_refs_owner_ref ON storage_object_refs (owner_user_id, ref_type, ref_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_storage_object_refs_ref ON storage_object_refs (ref_type, ref_id)",
+];
+
+// Verified duplicate / unused indexes safe to drop concurrently on existing databases:
+// - ix_users_wechat_openid: duplicates users_wechat_openid_key UNIQUE constraint
+// - idx_observation_entity: prefix duplicate of idx_observation_entity_observed & idx_observation_entity_source
+// - ix_user_memories_parent_id: covered by idx_user_memory_parent (user_id, parent_id)
+// - ix_user_memories_tree_path: covered by idx_user_memory_tree_path (user_id, tree_path)
+// - idx_user_memories_embedding_hnsw: unused HNSW index on small user_memories table (queried per user via idx_user_memory_status)
+export const REDUNDANT_INDEX_DROPS: string[] = [
+  "DROP INDEX CONCURRENTLY IF EXISTS ix_users_wechat_openid",
+  "DROP INDEX CONCURRENTLY IF EXISTS idx_observation_entity",
+  "DROP INDEX CONCURRENTLY IF EXISTS ix_user_memories_parent_id",
+  "DROP INDEX CONCURRENTLY IF EXISTS ix_user_memories_tree_path",
+  "DROP INDEX CONCURRENTLY IF EXISTS idx_user_memories_embedding_hnsw",
 ];
 
 const LZ4_COLUMNS: [string, string][] = [
@@ -194,6 +225,10 @@ export async function runAllMigrations(
   opts?: { force?: boolean },
 ): Promise<string> {
   const force = Boolean(opts?.force || process.argv.includes("--force"));
+
+  // Phase 1: Transaction-scoped advisory lock (`pg_advisory_xact_lock`, never session-level on pooled conns)
+  // for schema bootstrap, table/column alters (guarded with SET LOCAL lock_timeout = '5s'), and owner backfill.
+  let alreadyApplied = false;
   await sqlClient.begin(async (tx) => {
     const q = tx as unknown as postgres.Sql;
     await q.unsafe(`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK_ID})`);
@@ -205,7 +240,10 @@ export async function runAllMigrations(
         const [applied] = await q<{ version: string }[]>`
           SELECT version FROM schema_migrations WHERE version = ${CURRENT_SCHEMA_VERSION} LIMIT 1
         `;
-        if (applied) return;
+        if (applied) {
+          alreadyApplied = true;
+          return;
+        }
       }
     }
 
@@ -226,9 +264,9 @@ export async function runAllMigrations(
       await execSavepoint(q, `sp_tbl_${i}`, IDEMPOTENT_TABLES[i]!);
     }
 
-    // Idempotent column upgrades on existing databases
+    // Idempotent column upgrades on existing databases, guarded with SET LOCAL lock_timeout = '5s'
     for (let i = 0; i < IDEMPOTENT_ALTERS.length; i++) {
-      await execSavepoint(q, `sp_alt_${i}`, IDEMPOTENT_ALTERS[i]!);
+      await execAlterWithLockTimeout(q, `sp_alt_${i}`, IDEMPOTENT_ALTERS[i]!);
     }
 
     // Half-precision vector upgrade if an older database still uses vector(1024)
@@ -241,13 +279,8 @@ export async function runAllMigrations(
       await execSavepoint(
         q,
         "sp_halfvec",
-        "SET LOCAL max_parallel_maintenance_workers = 0; ALTER TABLE document_embeddings ALTER COLUMN embedding TYPE halfvec(1024) USING embedding::halfvec",
+        `SET LOCAL lock_timeout = '${ALTER_LOCK_TIMEOUT}'; SET LOCAL max_parallel_maintenance_workers = 0; ALTER TABLE document_embeddings ALTER COLUMN embedding TYPE halfvec(1024) USING embedding::halfvec; SET LOCAL lock_timeout TO DEFAULT`,
       );
-    }
-
-    // Idempotent performance & vector HNSW indexes
-    for (let i = 0; i < IDEMPOTENT_INDEXES.length; i++) {
-      await execSavepoint(q, `sp_idx_${i}`, IDEMPOTENT_INDEXES[i]!);
     }
 
     // LZ4 toast compression on hot-rewritten columns (best-effort; skipped if Postgres lacks lz4)
@@ -258,15 +291,11 @@ export async function runAllMigrations(
         WHERE attrelid = ${table}::regclass AND attname = ${col}
       `;
       if (att && att.c !== "l") {
-        await execSavepoint(
-          q,
-          `sp_lz4_${i}`,
-          `SET LOCAL lock_timeout = '5s'; ALTER TABLE ${table} ALTER COLUMN ${col} SET COMPRESSION lz4; SET LOCAL lock_timeout TO DEFAULT`,
-        );
+        await execAlterWithLockTimeout(q, `sp_lz4_${i}`, `ALTER TABLE ${table} ALTER COLUMN ${col} SET COMPRESSION lz4`);
       }
     }
 
-    // Assign owner collector_token if missing and attach orphan machines to owner
+    // Assign owner collector_token if missing and attach orphan machines / legacy NULL-user ask_conversations to owner
     const [owner] = await q<{ id: string; collector_token: string | null }[]>`
       SELECT id::text AS id, collector_token FROM users WHERE role = 'owner' AND status = 'active' LIMIT 1
     `;
@@ -276,9 +305,34 @@ export async function runAllMigrations(
         await q`UPDATE users SET collector_token = ${tok} WHERE id = ${owner.id}::uuid AND collector_token IS NULL`;
       }
       await q`UPDATE machines SET user_id = ${owner.id}::uuid WHERE user_id IS NULL`;
+      await q`UPDATE ask_conversations SET user_id = ${owner.id}::uuid WHERE user_id IS NULL`;
     }
+  });
 
-    // Record schema version
+  if (alreadyApplied) return CURRENT_SCHEMA_VERSION;
+
+  // Phase 2: Non-transactional concurrent index builds & redundant index drops (avoids table write locks).
+  // PostgreSQL forbids CREATE/DROP INDEX CONCURRENTLY inside transactions, and IF NOT EXISTS / IF EXISTS
+  // guarantees idempotency across replicas without needing session-level advisory locks.
+  for (const stmt of IDEMPOTENT_INDEXES) {
+    try {
+      await sqlClient.unsafe(stmt);
+    } catch {
+      // Best-effort: e.g. optional extension unavailable or already exists under legacy signature.
+    }
+  }
+  for (const stmt of REDUNDANT_INDEX_DROPS) {
+    try {
+      await sqlClient.unsafe(stmt);
+    } catch {
+      // Best-effort cleanup of duplicate indexes.
+    }
+  }
+
+  // Phase 3: Record schema version atomically under pg_advisory_xact_lock
+  await sqlClient.begin(async (tx) => {
+    const q = tx as unknown as postgres.Sql;
+    await q.unsafe(`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK_ID})`);
     await q.unsafe(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version VARCHAR(64) PRIMARY KEY,
@@ -294,6 +348,7 @@ export async function checkSchemaReady(sqlClient: postgres.Sql): Promise<boolean
   await sqlClient`SELECT 1 FROM machines LIMIT 1`;
   await sqlClient`SELECT 1 FROM users LIMIT 1`;
   await sqlClient`SELECT 1 FROM ask_conversation_turns LIMIT 1`;
+  await sqlClient`SELECT 1 FROM storage_object_refs LIMIT 1`;
   await sqlClient`SELECT 1 FROM schema_migrations LIMIT 1`;
   return true;
 }

@@ -298,5 +298,9 @@
  "services.device_reports.visible_to": {
   "why": "依赖测试进程里的内存状态（缓存、在线连接、注册表），单独调用复现不了",
   "kind": "state"
+ },
+ "services.storage_service.media_url_epoch": {
+  "why": "TS 将媒体签名 URL 有效期从 7~14 天收紧至 12~24 小时（MEDIA_URL_PERIOD=12h）以降低链接泄露风险",
+  "kind": "intended"
  }
 }

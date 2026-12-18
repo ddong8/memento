@@ -5,7 +5,9 @@ import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
 import type { AppEnv, Deps } from "../context";
+import { readBoundedBody } from "../gzip-request";
 import { assertRemoteExec, HttpError, parseJsonObject, queryRequiredString } from "../http";
+import { ResilientKv } from "../lib/resilient-kv";
 import { cluster } from "../services/cluster";
 import { deviceHasFeature } from "../services/device-reports";
 import { wsManager } from "../services/ws-manager";
@@ -14,8 +16,13 @@ import { resolveDevice } from "./git-review";
 const TOKEN_KEY = "memento:preview:";
 const TOKEN_TTL = 2 * 3600;
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,64}$/;
-const MAX_LOCAL_TOKENS = 2000;
-const localTokens = new Map<string, { value: string; expiresAt: number }>();
+export const PREVIEW_MAX_REQ_BYTES = 16 * 1024 * 1024;
+const previewTokenKv = new ResilientKv({
+  name: "preview_tokens",
+  maxEntries: 2000,
+  defaultTtlSeconds: TOKEN_TTL,
+  getRedis: () => cluster.redis,
+});
 const PASS_REQ = new Set(["accept", "accept-language", "content-type", "cache-control", "if-none-match", "if-modified-since", "range", "x-requested-with"]);
 const DROP_RES = new Set(["content-security-policy", "x-frame-options", "set-cookie", "strict-transport-security", "access-control-allow-origin"]);
 
@@ -24,41 +31,12 @@ const JS_IMPORT_RE = /((?:\bfrom|\bimport)\s*\(?\s*["'])\/(?!\/)/g;
 const CSS_URL_RE = /(url\(\s*["']?)\/(?!\/)/g;
 const CSS_IMPORT_RE = /(@import\s+["'])\/(?!\/)/g;
 
-function pruneLocalTokens(nowMs = Date.now()): void {
-  for (const [k, v] of localTokens) {
-    if (v.expiresAt <= nowMs) localTokens.delete(k);
-  }
-  while (localTokens.size >= MAX_LOCAL_TOKENS) {
-    const oldest = localTokens.keys().next().value;
-    if (oldest === undefined) break;
-    localTokens.delete(oldest);
-  }
-}
-
 async function kvSet(key: string, value: string): Promise<void> {
-  const r = cluster.redis;
-  if (!r) {
-    const now = Date.now();
-    if (!localTokens.has(key) && localTokens.size >= MAX_LOCAL_TOKENS) pruneLocalTokens(now);
-    localTokens.delete(key);
-    localTokens.set(key, { value, expiresAt: now + TOKEN_TTL * 1000 });
-  } else {
-    await r.set(key, value, "EX", TOKEN_TTL);
-  }
+  await previewTokenKv.set(key, value, TOKEN_TTL);
 }
 
 async function kvGet(key: string): Promise<string | null> {
-  const r = cluster.redis;
-  if (!r) {
-    const hit = localTokens.get(key);
-    if (!hit) return null;
-    if (hit.expiresAt <= Date.now()) {
-      localTokens.delete(key);
-      return null;
-    }
-    return hit.value;
-  }
-  return r.get(key);
+  return previewTokenKv.get(key);
 }
 
 async function ask(candidates: string[], payload: Record<string, unknown>, timeoutSec: number): Promise<Record<string, unknown>> {
@@ -276,7 +254,17 @@ async function handleProxy(token: string, tailPath: string, req: Request): Promi
   req.headers.forEach((v, k) => {
     if (PASS_REQ.has(k.toLowerCase())) reqHeaders[k] = v;
   });
-  const bodyBuf = req.method === "GET" || req.method === "HEAD" ? Buffer.alloc(0) : Buffer.from(await req.arrayBuffer());
+  let bodyBuf = Buffer.alloc(0);
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    const bounded = await readBoundedBody(req, PREVIEW_MAX_REQ_BYTES);
+    if (!bounded) {
+      return new Response("Request body too large (max 16MB)", {
+        status: 413,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    }
+    bodyBuf = Buffer.from(bounded);
+  }
   const payload: Record<string, unknown> = {
     type: "preview_http_req",
     port,

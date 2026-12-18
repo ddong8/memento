@@ -5,10 +5,11 @@ import { serve } from "@hono/node-server";
 
 import { createApp } from "./app";
 import { listenForBusts } from "./cache";
-import { loadSettings, parseBool, validateProduction } from "./config";
+import { loadSettings, validateProduction } from "./config";
 import { createDb } from "./db/client";
 import { checkSchemaReady, runAllMigrations } from "./db/migrate";
 import { closeRedis, redisClient } from "./redis";
+import { setServerDraining } from "./routes/health";
 import { attachRelayWebSocket } from "./routes/relay";
 import { attachDeviceWebSocket, registerMindResonanceInjector, registerTaskFinishedHook } from "./routes/tasks";
 import { askRuns } from "./services/ask-runs";
@@ -23,6 +24,7 @@ import { relayTunnels } from "./services/relay-tunnel";
 import { startScheduledTaskRunner, stopScheduledTaskRunner } from "./services/scheduled-tasks";
 import { scheduler } from "./services/scheduler";
 import { sealExisting } from "./services/secret-box";
+import { ensureBucketLifecycle } from "./services/storage";
 
 const settings = loadSettings();
 validateProduction(settings);
@@ -50,9 +52,19 @@ process.on("uncaughtException", (err, origin) => {
       ts: new Date().toISOString(),
     }),
   );
+  // Trigger graceful drain & exit with non-zero code so orchestrator restarts a clean process.
+  const forceTimer = setTimeout(() => process.exit(1), 10_000);
+  forceTimer.unref?.();
+  if (typeof shutdownRef === "function") {
+    void shutdownRef("uncaughtException", 1);
+  } else {
+    process.exit(1);
+  }
 });
-const { sql, db } = createDb(settings.databaseUrl);
-if (parseBool(process.env.MEMENTO_SKIP_DDL_MIGRATIONS, false)) {
+
+let shutdownRef: ((signal: string, exitCode?: number) => Promise<void>) | null = null;
+const { sql, db } = createDb(settings.databaseUrl, settings.dbPoolSize);
+if (settings.skipDdlMigrations) {
   await checkSchemaReady(sql).catch((err) => {
     console.warn("[db] schema readiness check warning:", (err as Error).message);
   });
@@ -61,6 +73,8 @@ if (parseBool(process.env.MEMENTO_SKIP_DDL_MIGRATIONS, false)) {
   console.log(`[db] migrations ready (${ver})`);
 }
 await sealExisting(db, settings).catch(() => {});
+// Best-effort idempotent S3/MinIO bucket lifecycle init (backups/ 90d + incomplete multipart 1d ONLY).
+void ensureBucketLifecycle(settings).catch(() => {});
 const deps = { settings, db, redis: () => redisClient(settings.redisUrl) };
 askRuns.bindDeps(deps);
 registerTaskFinishedHook(async (d, taskId, watched) => {
@@ -103,25 +117,59 @@ httpServer.requestTimeout = 600_000;
 httpServer.keepAliveTimeout = 65_000;
 httpServer.headersTimeout = 66_000;
 const wss = attachDeviceWebSocket(httpServer, deps);
-const relayWss = attachRelayWebSocket(httpServer);
+const relayWss = attachRelayWebSocket(httpServer, settings);
+
+const HTTP_DRAIN_TIMEOUT_MS = 30_000;
+
+function closeHttpServerWithTimeout(srv: HttpServer, timeoutMs: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try {
+        srv.closeIdleConnections?.();
+      } catch {
+        /* ignore */
+      }
+      finish();
+    }, timeoutMs);
+    timer.unref?.();
+    srv.close(() => finish());
+    try {
+      srv.closeIdleConnections?.();
+    } catch {
+      /* ignore */
+    }
+  });
+}
 
 let stopping = false;
-async function shutdown(signal: string) {
+async function shutdown(signal: string, exitCode = 0) {
   if (stopping) return;
   stopping = true;
-  console.log(`${signal}: closing`);
+  // Mark draining immediately so K8s /health/ready removes this pod from service endpoints.
+  setServerDraining(true);
+  console.log(`${signal}: draining and closing`);
+  stopDynamicScenarioReloader();
+  scheduler.stop();
   relayTunnels.close();
   relayWss.close();
   wss.close();
-  server.close();
-  stopDynamicScenarioReloader();
-  stopProactivePulse();
-  scheduler.stop();
   // Runs are handed over (and announced) while Redis and the database are still there; only then is the rest closed.
   // Done side by side, the announcement could go out on a closing connection and no replica took the run (2026-12-04)
   await askRuns.drain().catch(() => {});
-  await Promise.allSettled([stopPlanRunner(), stopScheduledTaskRunner(), cluster.stop(), sql.end({ timeout: 10 }), closeRedis(), busts?.quit()]);
-  process.exit(0);
+  // Wait for in-flight HTTP requests to drain cleanly (capped at 30s) before closing DB/Redis.
+  await closeHttpServerWithTimeout(httpServer, HTTP_DRAIN_TIMEOUT_MS);
+  // Stop background runners & release their Redis leases while cluster Redis is still connected.
+  await Promise.allSettled([stopPlanRunner(), stopProactivePulse(), stopScheduledTaskRunner()]);
+  await Promise.allSettled([cluster.stop(), sql.end({ timeout: 10 }), closeRedis(), busts?.quit()]);
+  process.exit(exitCode);
 }
-process.on("SIGTERM", () => void shutdown("SIGTERM"));
-process.on("SIGINT", () => void shutdown("SIGINT"));
+shutdownRef = shutdown;
+process.on("SIGTERM", () => void shutdown("SIGTERM", 0));
+process.on("SIGINT", () => void shutdown("SIGINT", 0));

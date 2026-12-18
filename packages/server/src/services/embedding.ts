@@ -9,7 +9,20 @@ import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { conversationMessages, documentEmbeddings, documents, machines, users } from "../db/pulled/schema";
 import { cluster } from "./cluster";
+import { modelEndpointViolation } from "./enterprise-policy";
+import { isStandaloneMode, safeFetch } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
+
+const userCustomEmbeddingSettings = new WeakSet<object>();
+
+export function markUserCustomEmbedding<T extends object>(settings: T): T {
+  userCustomEmbeddingSettings.add(settings);
+  return settings;
+}
+
+export function isUserCustomEmbedding(settings: object): boolean {
+  return userCustomEmbeddingSettings.has(settings);
+}
 
 export const CHUNK_SIZE = 2000;
 export const CHUNK_OVERLAP = 200;
@@ -66,23 +79,24 @@ export function resolveUserEmbeddingSettings(
   if (rec.enabled !== true) return settings;
   const apiUrl = String(rec.api_url ?? "").trim().replace(/\/+$/, "");
   if (!apiUrl) return settings;
+  if (modelEndpointViolation({ embedding_api_url: apiUrl }, settings)) return settings;
 
   const mode = String(rec.api_mode ?? "openai").trim().toLowerCase() === "local" ? "local" : "openai";
   if (mode === "local") {
-    return {
+    return markUserCustomEmbedding({
       ...settings,
       embeddingProvider: "local",
       embeddingServerUrl: apiUrl,
       embeddingModel: String(rec.model ?? "").trim() || settings.embeddingModel,
-    };
+    });
   }
-  return {
+  return markUserCustomEmbedding({
     ...settings,
     embeddingProvider: "openai",
     embeddingApiUrl: apiUrl,
     embeddingApiKey: String(rec.api_key ?? "").trim(),
     embeddingModel: String(rec.model ?? "").trim() || "BAAI/bge-m3",
-  };
+  });
 }
 
 export class EmbeddingRateLimited extends Error {
@@ -197,6 +211,8 @@ async function storeQueryVector(redis: Redis | null, settings: Settings, q: stri
 async function embedBatch(settings: Settings, batch: string[], timeoutMs: number): Promise<number[][]> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const userCustom = isUserCustomEmbedding(settings);
+  const allowPrivate = !userCustom || isStandaloneMode(settings) || Boolean((settings.allowedModelHosts || "").trim());
   try {
     if (settings.embeddingProvider === "openai") {
       const headers: Record<string, string> = { "content-type": "application/json" };
@@ -206,14 +222,24 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       const endpoint = /\/embeddings$/i.test(settings.embeddingApiUrl)
         ? settings.embeddingApiUrl
         : `${settings.embeddingApiUrl}/embeddings`;
-      const resp = await fetch(endpoint, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: ctrl.signal,
-      });
-      if (resp.status === 429) throw new EmbeddingRateLimited(resp.headers.get("retry-after") ?? "");
-      if (!resp.ok) throw new Error(`Embedding API HTTP ${resp.status}`);
+      const resp = await safeFetch(
+        endpoint,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: ctrl.signal,
+        },
+        { allowPrivate, rejectRedirects: userCustom },
+      );
+      if (resp.status === 429) {
+        await resp.body?.cancel().catch(() => {});
+        throw new EmbeddingRateLimited(resp.headers.get("retry-after") ?? "");
+      }
+      if (!resp.ok) {
+        await resp.body?.cancel().catch(() => {});
+        throw new Error(`Embedding API HTTP ${resp.status}`);
+      }
       const json = (await resp.json()) as { data?: { index?: number; embedding: number[] }[] };
       const data = [...(json.data ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
       return data.map((d) => d.embedding);
@@ -221,13 +247,20 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
     const endpoint = /\/embed$/i.test(settings.embeddingServerUrl)
       ? settings.embeddingServerUrl
       : `${settings.embeddingServerUrl}/embed`;
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ texts: batch }),
-      signal: ctrl.signal,
-    });
-    if (!resp.ok) throw new Error(`Embedding server HTTP ${resp.status}`);
+    const resp = await safeFetch(
+      endpoint,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ texts: batch }),
+        signal: ctrl.signal,
+      },
+      { allowPrivate, rejectRedirects: userCustom },
+    );
+    if (!resp.ok) {
+      await resp.body?.cancel().catch(() => {});
+      throw new Error(`Embedding server HTTP ${resp.status}`);
+    }
     const json = (await resp.json()) as { embeddings?: number[][] };
     return json.embeddings ?? [];
   } finally {

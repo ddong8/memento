@@ -221,7 +221,8 @@ export async function pulseUser(deps: Deps, user: UserRow, nowMs: number): Promi
 }
 
 async function executePulseCycle(deps: Deps): Promise<void> {
-  const userRows = await deps.db.select().from(users).where(inArray(users.status, ["active", "pending"]));
+  // Only schedule proactive pulse for active users (skip pending/unapproved or disabled accounts).
+  const userRows = await deps.db.select().from(users).where(eq(users.status, "active"));
   const nowMs = Date.now();
   for (const user of userRows) {
     try {
@@ -253,10 +254,11 @@ export function startProactivePulse(deps: Deps): void {
   schedule(15_000);
 }
 
-export function stopProactivePulse(): void {
+export async function stopProactivePulse(): Promise<void> {
   running = false;
   if (timer) {
     clearTimeout(timer);
     timer = null;
   }
+  await cluster.releaseLease("pulse", 0).catch(() => {});
 }

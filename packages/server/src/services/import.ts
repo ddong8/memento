@@ -5,6 +5,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { unzipSync } from "fflate";
 
 import type { UserRow } from "../auth/current-user";
+import { loadSettings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import {
   accessLogs,
@@ -33,8 +34,9 @@ import {
 import { replaceConversationTurnsTx, TURNS_STORAGE_TABLE } from "./ask-store";
 import { tokenizeForIndex } from "./tokenize";
 
-const MAX_ENTRY_BYTES = Number(process.env.MEMENTO_IMPORT_MAX_ENTRY_BYTES || 512 * 1024 * 1024);
-const MAX_TOTAL_BYTES = Number(process.env.MEMENTO_IMPORT_MAX_TOTAL_BYTES || 2 * 1024 * 1024 * 1024);
+const _importLimits = loadSettings();
+const MAX_ENTRY_BYTES = _importLimits.importMaxEntryBytes;
+const MAX_TOTAL_BYTES = _importLimits.importMaxTotalBytes;
 const MAX_LINE_BYTES = 4 * 1024 * 1024;
 const MAX_RATIO = 200;
 

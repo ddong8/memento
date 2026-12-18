@@ -2,11 +2,12 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
+import { loadSettings } from "../config";
 import * as schema from "./pulled/schema";
 
 export type Db = ReturnType<typeof createDb>["db"];
 
-export function createDb(url: string, max = Number(process.env.MEMENTO_DB_POOL_SIZE || 20)) {
+export function createDb(url: string, max = loadSettings().dbPoolSize) {
   const sql = postgres(url, {
     max,
     // Long-running answers stream for minutes; never hold a transaction open while they do (Python's _signed_in)

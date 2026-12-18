@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { and, count, eq, gt, inArray, sql } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
+import { loadSettings } from "../config";
 import type { Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
 import { agentPlans, deviceTasks, users } from "../db/pulled/schema";
@@ -12,7 +13,7 @@ import { normalizeUuid } from "../http";
 import { pgToIso } from "../pytime";
 import { classifyAgentFailure, markUsageLimit } from "./agent-limits";
 import { callPlainChat } from "./ai-provider";
-import { cluster } from "./cluster";
+import { cluster, PREFIX as CLUSTER_PREFIX } from "./cluster";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas } from "./device-reports";
 import { notifyUser } from "./notify";
 import { DETACH_DEVICE_TASK } from "./detach";
@@ -24,15 +25,17 @@ import { wsManager } from "./ws-manager";
 
 export type AgentPlanRow = typeof agentPlans.$inferSelect;
 
+const _bootPlanCfg = loadSettings();
 const TICK_MS = 5000;
 const IDLE_TICK_MAX_MS = 60_000;
-const MAX_STEPS = Number(process.env.MEMENTO_PLAN_MAX_STEPS || "8") || 8;
-const MAX_ATTEMPTS = Number(process.env.MEMENTO_PLAN_MAX_ATTEMPTS || "3") || 3;
-const DEFAULT_PARALLEL = Number(process.env.MEMENTO_PLAN_PARALLEL || "4") || 4;
-const STEP_TIMEOUT = Number(process.env.MEMENTO_PLAN_STEP_TIMEOUT || "1800") || 1800;
-const MIN_QUOTA = Number(process.env.MEMENTO_PLAN_MIN_QUOTA || "10") || 10;
+const MAX_STEPS = _bootPlanCfg.planMaxSteps;
+const MAX_ATTEMPTS = _bootPlanCfg.planMaxAttempts;
+const DEFAULT_PARALLEL = _bootPlanCfg.planParallel;
+const STEP_TIMEOUT = _bootPlanCfg.planStepTimeout;
+const MIN_QUOTA = _bootPlanCfg.planMinQuota;
 const WAIT_FOR_DEVICE_MS = 30 * 60_000;
 const LOST_DISPATCH_MS = 3 * 60_000;
+export const PLAN_WAKE_CHANNEL = `${CLUSTER_PREFIX}plan-wake`;
 
 const OPEN = ["planning", "running", "integrating"] as const;
 const DONE = new Set(["succeeded", "failed", "cancelled"]);
@@ -88,7 +91,7 @@ function agentFromBinary(bin: string): string {
 }
 
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const QUOTA_MAX_AGE_SEC = Number(process.env.MEMENTO_PLAN_QUOTA_MAX_AGE || "60") || 60;
+const QUOTA_MAX_AGE_SEC = _bootPlanCfg.planQuotaMaxAge;
 const QUOTA_WAIT_MS = 8000;
 const quotaAsked = new Map<string, number>();
 
@@ -1368,9 +1371,9 @@ export async function advancePlan(deps: Deps, planId: string, given?: { snapshot
 
 let runnerDeps: Deps | null = null;
 let idleTicks = 0;
+let wakeListenerRegistered = false;
 
-/** Wake the plan runner immediately when a plan is created/started/retried so idle backoff adds zero latency. */
-export function wakePlanRunner(): void {
+function wakeLocalPlanRunner(): void {
   if (!runnerActive || !runnerDeps) return;
   idleTicks = 0;
   if (runnerTimer) {
@@ -1378,6 +1381,17 @@ export function wakePlanRunner(): void {
     runnerTimer = null;
   }
   scheduleNextPlanTick(runnerDeps, 0);
+}
+
+/**
+ * Wake the plan runner immediately when a plan is created/started/retried so idle backoff adds zero latency.
+ * Publishes across replicas via Redis Pub/Sub so whichever replica holds the `plans` lease wakes immediately.
+ */
+export function wakePlanRunner(opts?: { broadcast?: boolean }): void {
+  wakeLocalPlanRunner();
+  if (opts?.broadcast !== false && cluster.available) {
+    cluster.publish(PLAN_WAKE_CHANNEL, { kind: "wake", at: Date.now() });
+  }
 }
 
 function scheduleNextPlanTick(deps: Deps, delayMs: number): void {
@@ -1432,6 +1446,13 @@ export function startPlanRunner(deps: Deps): void {
   runnerActive = true;
   runnerDeps = deps;
   idleTicks = 0;
+  if (!wakeListenerRegistered) {
+    wakeListenerRegistered = true;
+    cluster.on(PLAN_WAKE_CHANNEL, (_ch, msg) => {
+      if (msg.origin === cluster.podId) return;
+      wakeLocalPlanRunner();
+    });
+  }
   scheduleNextPlanTick(deps, TICK_MS);
 }
 
@@ -1446,6 +1467,7 @@ export async function stopPlanRunner(): Promise<void> {
   // Stop following, not the work: the steps' device tasks keep running and the replica that takes over follows them
   for (const ac of activeLocal.values()) ac.abort(DETACH_DEVICE_TASK);
   activeLocal.clear();
+  await cluster.releaseLease("plans", 0).catch(() => {});
 }
 
 // ---- User actions ----

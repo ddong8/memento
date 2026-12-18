@@ -12,7 +12,6 @@ import { ImportPackageError, runImport } from "../services/import";
 
 export const dataIoRoutes = new Hono<AppEnv>();
 
-const MAX_UPLOAD_BYTES = Number(process.env.MEMENTO_IMPORT_MAX_UPLOAD_BYTES || 100 * 1024 * 1024);
 const DATA_IO_LIMIT_MAX = 10;
 const DATA_IO_LIMIT_WINDOW = 600;
 
@@ -81,15 +80,16 @@ dataIoRoutes.get("/export", async (c) => {
 });
 
 dataIoRoutes.post("/import", async (c) => {
-  const { db } = c.var.deps;
+  const { db, settings } = c.var.deps;
+  const maxUploadBytes = settings.importMaxUploadBytes;
   const user = await currentUser(c);
   const redis = c.var.deps.redis();
   const rlKey = `data_import:user:${user.id}`;
   await rateLimit.check(redis, rlKey, DATA_IO_LIMIT_MAX);
   await rateLimit.hit(redis, rlKey, DATA_IO_LIMIT_WINDOW);
   const clHeader = c.req.header("content-length");
-  if (clHeader && Number(clHeader) > MAX_UPLOAD_BYTES) {
-    throw new HttpError(413, `upload exceeds ${Math.floor(MAX_UPLOAD_BYTES / (1024 * 1024))} MiB cap`);
+  if (clHeader && Number(clHeader) > maxUploadBytes) {
+    throw new HttpError(413, `upload exceeds ${Math.floor(maxUploadBytes / (1024 * 1024))} MiB cap`);
   }
 
   const lock = await cluster.mutex(`import:${user.id}`);
@@ -101,12 +101,12 @@ dataIoRoutes.post("/import", async (c) => {
     if (!file || !(file instanceof File)) {
       throw new HttpError(422, [{ type: "missing", loc: ["body", "file"], msg: "Field required", input: null }]);
     }
-    if (file.size > MAX_UPLOAD_BYTES) {
-      throw new HttpError(413, `upload exceeds ${Math.floor(MAX_UPLOAD_BYTES / (1024 * 1024))} MiB cap`);
+    if (file.size > maxUploadBytes) {
+      throw new HttpError(413, `upload exceeds ${Math.floor(maxUploadBytes / (1024 * 1024))} MiB cap`);
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.byteLength > MAX_UPLOAD_BYTES) {
-      throw new HttpError(413, `upload exceeds ${Math.floor(MAX_UPLOAD_BYTES / (1024 * 1024))} MiB cap`);
+    if (bytes.byteLength > maxUploadBytes) {
+      throw new HttpError(413, `upload exceeds ${Math.floor(maxUploadBytes / (1024 * 1024))} MiB cap`);
     }
 
     try {

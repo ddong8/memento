@@ -15,11 +15,16 @@ const gunzipAsync = promisify(gunzip);
 /** Past what the public entry lets through uncompressed (50 MB) */
 export const MAX_INFLATED_BYTES = 64 << 20;
 
-async function readBoundedBody(req: Request, maxCompressedBytes: number): Promise<Uint8Array | null> {
+export async function readBoundedBody(req: Request, maxBytes: number): Promise<Uint8Array | null> {
+  const clRaw = req.headers.get("content-length");
+  if (clRaw !== null) {
+    const cl = Number(clRaw.trim());
+    if (Number.isFinite(cl) && cl > maxBytes) return null;
+  }
   const reader = req.body?.getReader();
   if (!reader) {
     const buf = new Uint8Array(await req.arrayBuffer());
-    return buf.byteLength > maxCompressedBytes ? null : buf;
+    return buf.byteLength > maxBytes ? null : buf;
   }
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -29,7 +34,7 @@ async function readBoundedBody(req: Request, maxCompressedBytes: number): Promis
       if (done) break;
       if (!value) continue;
       total += value.byteLength;
-      if (total > maxCompressedBytes) {
+      if (total > maxBytes) {
         await reader.cancel().catch(() => {});
         return null;
       }
@@ -38,6 +43,7 @@ async function readBoundedBody(req: Request, maxCompressedBytes: number): Promis
   } finally {
     reader.releaseLock();
   }
+  if (chunks.length === 0) return new Uint8Array(0);
   if (chunks.length === 1) return chunks[0]!;
   const out = new Uint8Array(total);
   let offset = 0;

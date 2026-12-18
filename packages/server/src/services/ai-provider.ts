@@ -1,9 +1,10 @@
 // Multi-provider OpenAI-compatible LLM client with automatic fallback (server/server/services/ai_provider.py).
 import type { Redis } from "ioredis";
 
-import type { Settings } from "../config";
+import { loadSettings, type Settings } from "../config";
 import { reasonForException, reasonForStatus, recordCall } from "./ai-health";
 import { modelEndpointViolation } from "./enterprise-policy";
+import { isStandaloneMode, safeFetch, safeUpstreamErrorSummary, SsrfBlockedError } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
 
 export interface AIProviderConfig {
@@ -12,26 +13,38 @@ export interface AIProviderConfig {
   apiKey: string;
   model: string;
   timeout: number;
+  userCustom?: boolean;
 }
 
 const thinkingSwitchRejected = new Set<string>();
 const REASONING_RETRY_EXTRA_TOKENS = 8000;
 const CUT_RETRY_MAX_TOKENS = 8192;
 
-export function getSystemDefaultLlmInfo(env: Record<string, string | undefined> = process.env) {
+export function getSystemDefaultLlmInfo(settingsOrEnv?: Partial<Settings> | Record<string, string | undefined>) {
+  if (settingsOrEnv && "aiBaseUrl" in settingsOrEnv && typeof settingsOrEnv.aiBaseUrl === "string") {
+    const s = settingsOrEnv as Settings;
+    return {
+      base_url: s.aiBaseUrl.replace(/\/+$/, ""),
+      model: s.aiModel,
+      background_model: s.aiBackgroundModel,
+      has_api_key: Boolean(s.aiApiKey),
+      fallback_model: s.aiFallbackModel,
+    };
+  }
+  const s = loadSettings((settingsOrEnv as Record<string, string | undefined>) ?? process.env);
   return {
-    base_url: (env.MEMENTO_AI_BASE_URL || "https://coding.dashscope.aliyuncs.com/v1").replace(/\/+$/, ""),
-    model: (env.MEMENTO_AI_MODEL || "kimi-k2.5").trim(),
-    background_model: (env.MEMENTO_AI_BACKGROUND_MODEL || "").trim(),
-    has_api_key: Boolean((env.MEMENTO_AI_API_KEY || "").trim()),
-    fallback_model: (env.MEMENTO_AI_FALLBACK_MODEL || "qwen3.8-27b").trim(),
+    base_url: s.aiBaseUrl.replace(/\/+$/, ""),
+    model: s.aiModel,
+    background_model: s.aiBackgroundModel,
+    has_api_key: Boolean(s.aiApiKey),
+    fallback_model: s.aiFallbackModel,
   };
 }
 
 export function getAiProviders(
   settings: Settings,
   opts: { background?: boolean; user?: { llmSettings?: unknown } | null; customSettings?: Record<string, unknown> | null } = {},
-  env: Record<string, string | undefined> = process.env,
+  env?: Record<string, string | undefined>,
 ): AIProviderConfig[] {
   const providers: AIProviderConfig[] = [];
   const background = Boolean(opts.background);
@@ -55,24 +68,25 @@ export function getAiProviders(
     if (uBase && uModel) {
       const effectiveKey = uKey || "no-key-required";
       if (background && uBgModel && uBgModel !== uModel) {
-        providers.push({ name: "user_custom_background", baseUrl: uBase, apiKey: effectiveKey, model: uBgModel, timeout: 120 });
+        providers.push({ name: "user_custom_background", baseUrl: uBase, apiKey: effectiveKey, model: uBgModel, timeout: 120, userCustom: true });
       }
-      providers.push({ name: "user_custom", baseUrl: uBase, apiKey: effectiveKey, model: uModel, timeout: 120 });
+      providers.push({ name: "user_custom", baseUrl: uBase, apiKey: effectiveKey, model: uModel, timeout: 120, userCustom: true });
     }
     if (userSettings.fallback_enabled) {
       const fbBase = String(userSettings.fallback_base_url ?? "").replace(/\/+$/, "");
       const fbKey = String(userSettings.fallback_api_key ?? "").trim();
       const fbModel = String(userSettings.fallback_model ?? "").trim();
       if (fbBase && fbModel) {
-        providers.push({ name: "user_custom_fallback", baseUrl: fbBase, apiKey: fbKey || "no-key-required", model: fbModel, timeout: 120 });
+        providers.push({ name: "user_custom_fallback", baseUrl: fbBase, apiKey: fbKey || "no-key-required", model: fbModel, timeout: 120, userCustom: true });
       }
     }
   }
 
-  const primaryUrl = (env.MEMENTO_AI_BASE_URL || "https://coding.dashscope.aliyuncs.com/v1").replace(/\/+$/, "");
-  const primaryKey = (env.MEMENTO_AI_API_KEY || "").trim();
-  const primaryModel = (env.MEMENTO_AI_MODEL || "kimi-k2.5").trim();
-  const bgModel = (env.MEMENTO_AI_BACKGROUND_MODEL || "").trim();
+  const effective = env ? loadSettings(env) : settings;
+  const primaryUrl = effective.aiBaseUrl.replace(/\/+$/, "");
+  const primaryKey = effective.aiApiKey;
+  const primaryModel = effective.aiModel;
+  const bgModel = effective.aiBackgroundModel;
   if (primaryKey && background && bgModel && bgModel !== primaryModel) {
     providers.push({ name: "primary_background", baseUrl: primaryUrl, apiKey: primaryKey, model: bgModel, timeout: 120 });
   }
@@ -80,15 +94,15 @@ export function getAiProviders(
     providers.push({ name: "primary", baseUrl: primaryUrl, apiKey: primaryKey, model: primaryModel, timeout: 120 });
   }
 
-  const fallbackUrl = (env.MEMENTO_AI_FALLBACK_BASE_URL || "https://oneapi.aiphacas.com/v1").replace(/\/+$/, "");
-  const fallbackKey = (env.MEMENTO_AI_FALLBACK_API_KEY || "").trim();
-  const fallbackModel = (env.MEMENTO_AI_FALLBACK_MODEL || "qwen3.8-27b").trim();
+  const fallbackUrl = effective.aiFallbackBaseUrl.replace(/\/+$/, "");
+  const fallbackKey = effective.aiFallbackApiKey;
+  const fallbackModel = effective.aiFallbackModel;
   const isDup = providers.some((p) => p.apiKey === fallbackKey && p.baseUrl === fallbackUrl);
   if (fallbackKey && !isDup) {
     providers.push({ name: "oneapi_fallback", baseUrl: fallbackUrl, apiKey: fallbackKey, model: fallbackModel, timeout: 120 });
   }
 
-  const rawJson = (env.MEMENTO_AI_PROVIDERS || "").trim();
+  const rawJson = effective.aiProvidersJson;
   if (rawJson) {
     try {
       const extra = JSON.parse(rawJson);
@@ -202,16 +216,21 @@ export async function callChatCompletion(
       if (switchOffThinking) reqBody.thinking = { type: "disabled" };
 
       const started = performance.now();
+      const allowPrivate = !p.userCustom || isStandaloneMode(settings) || Boolean((settings.allowedModelHosts || "").trim());
       let resp: Response;
       try {
-        resp = await fetch(`${p.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify(reqBody),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+        resp = await safeFetch(
+          `${p.baseUrl}/chat/completions`,
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify(reqBody),
+            signal: AbortSignal.timeout(timeoutMs),
+          },
+          { allowPrivate, rejectRedirects: Boolean(p.userCustom) },
+        );
       } catch (e) {
-        if (rateRetries < 2) {
+        if (!(e instanceof SsrfBlockedError) && rateRetries < 2) {
           rateRetries++;
           await sleep(1000 * rateRetries);
           continue;
@@ -223,6 +242,7 @@ export async function callChatCompletion(
       }
 
       if ((resp.status === 400 || resp.status === 422) && switchOffThinking && cut === null) {
+        await resp.body?.cancel().catch(() => {});
         switchOffThinking = false;
         retriedWithoutSwitch = true;
         continue;
@@ -232,14 +252,15 @@ export async function callChatCompletion(
         retriedWithoutSwitch = false;
       }
       if ((resp.status === 429 || resp.status === 503) && rateRetries < 2) {
+        await resp.body?.cancel().catch(() => {});
         rateRetries++;
         await sleep(1500 * rateRetries);
         continue;
       }
       if (resp.status !== 200) {
-        const text = (await resp.text().catch(() => "")).slice(0, 200);
-        errors.push(`Provider '${p.name}' (${p.baseUrl}, ${p.model}) returned HTTP ${resp.status}: ${text}`);
-        failures.push({ provider: p.name, model: p.model, reason: reasonForStatus(resp.status), detail: `HTTP ${resp.status}: ${text}` });
+        const errSummary = await safeUpstreamErrorSummary(resp, { stripBody: Boolean(p.userCustom) });
+        errors.push(`Provider '${p.name}' (${p.baseUrl}, ${p.model}) returned ${errSummary}`);
+        failures.push({ provider: p.name, model: p.model, reason: reasonForStatus(resp.status), detail: errSummary });
         break;
       }
 
@@ -316,26 +337,32 @@ export async function* streamChatCompletion(
     const began = performance.now();
     let streamRetries = 0;
 
+    const allowPrivate = !p.userCustom || isStandaloneMode(settings) || Boolean((settings.allowedModelHosts || "").trim());
     while (streamRetries <= 2) {
       try {
         const timeoutSig = AbortSignal.timeout(timeoutMs);
         const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSig]) : timeoutSig;
-        const resp = await fetch(`${p.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: p.model, messages, temperature, max_tokens: maxTokens, stream: true }),
-          signal,
-        });
+        const resp = await safeFetch(
+          `${p.baseUrl}/chat/completions`,
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ model: p.model, messages, temperature, max_tokens: maxTokens, stream: true }),
+            signal,
+          },
+          { allowPrivate, rejectRedirects: Boolean(p.userCustom) },
+        );
 
         if ((resp.status === 429 || resp.status === 503) && streamRetries < 2) {
+          await resp.body?.cancel().catch(() => {});
           streamRetries++;
           await sleep(1500 * streamRetries);
           continue;
         }
         if (resp.status !== 200 || !resp.body) {
-          const detail = (await resp.text().catch(() => "")).slice(0, 200);
-          errors.push(`Provider '${p.name}' HTTP ${resp.status}: ${detail}`);
-          failures.push({ provider: p.name, model: p.model, reason: reasonForStatus(resp.status), detail: `HTTP ${resp.status}: ${detail}` });
+          const errSummary = await safeUpstreamErrorSummary(resp, { stripBody: Boolean(p.userCustom) });
+          errors.push(`Provider '${p.name}' ${errSummary}`);
+          failures.push({ provider: p.name, model: p.model, reason: reasonForStatus(resp.status), detail: errSummary });
           break;
         }
 

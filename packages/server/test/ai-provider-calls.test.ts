@@ -54,7 +54,7 @@ beforeEach(() => {
   health.calls.length = 0;
 });
 
-const settings = loadSettings({ MEMENTO_SECRET_KEY: "k" });
+const settings = loadSettings({ MEMENTO_SECRET_KEY: "k", MEMENTO_ALLOWED_MODEL_HOSTS: "127.0.0.1" });
 /** The user's own endpoints: "a" first, "b" as the fallback when given */
 const providers = (withFallback = false) => ({
   custom_enabled: true, base_url: `${base}/a`, api_key: "k1", model: "m1",

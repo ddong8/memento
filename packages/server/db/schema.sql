@@ -154,6 +154,19 @@ CREATE TABLE public.ask_conversation_turns (
 
 
 --
+-- Name: storage_object_refs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.storage_object_refs (
+    object_key text NOT NULL,
+    owner_user_id uuid,
+    ref_type text DEFAULT 'upload'::text NOT NULL,
+    ref_id text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: conversation_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1137,6 +1150,14 @@ ALTER TABLE ONLY public.ask_conversation_turns
 
 
 --
+-- Name: storage_object_refs storage_object_refs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.storage_object_refs
+    ADD CONSTRAINT storage_object_refs_pkey PRIMARY KEY (object_key);
+
+
+--
 -- Name: conversation_messages conversation_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1825,13 +1846,6 @@ CREATE INDEX idx_message_audit_outcome ON public.message_audit USING btree (outc
 
 
 --
--- Name: idx_observation_entity; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_observation_entity ON public.knowledge_observations USING btree (entity_id);
-
-
---
 -- Name: idx_observation_source_doc; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1916,13 +1930,6 @@ CREATE INDEX idx_todo_user_status ON public.todos USING btree (user_id, status, 
 
 
 --
--- Name: idx_user_memories_embedding_hnsw; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_user_memories_embedding_hnsw ON public.user_memories USING hnsw (embedding public.vector_cosine_ops);
-
-
---
 -- Name: idx_user_memory_parent; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1965,17 +1972,17 @@ CREATE INDEX ix_scheduled_tasks_user_id ON public.scheduled_tasks USING btree (u
 
 
 --
--- Name: ix_user_memories_parent_id; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_storage_object_refs_owner_ref; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_user_memories_parent_id ON public.user_memories USING btree (parent_id);
+CREATE INDEX idx_storage_object_refs_owner_ref ON public.storage_object_refs USING btree (owner_user_id, ref_type, ref_id);
 
 
 --
--- Name: ix_user_memories_tree_path; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_storage_object_refs_ref; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_user_memories_tree_path ON public.user_memories USING btree (tree_path);
+CREATE INDEX idx_storage_object_refs_ref ON public.storage_object_refs USING btree (ref_type, ref_id);
 
 
 --

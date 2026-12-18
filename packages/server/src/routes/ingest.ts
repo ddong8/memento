@@ -8,6 +8,7 @@ import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix } from "../cache";
 import { verifyCollectorToken } from "../auth/current-user";
+import { loadSettings } from "../config";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { machines, syncState } from "../db/pulled/schema";
@@ -16,13 +17,16 @@ import { cleanLogLines, storeDeviceLog } from "../services/device-logs";
 import { ensureDevice, ensureDeviceWithState, notifyDeviceStatusChange } from "../services/device-service";
 import {
   claimSlice,
+  createIngestSideEffects,
   ensureProject,
   ensureTool,
+  flushIngestSideEffects,
   ingestFile,
   isInvalidProjectName,
   lockSlice,
   OffsetMismatch,
   prettifyProjectName,
+  type IngestSideEffects,
 } from "../services/ingest-service";
 import { droppedSlice, ProjectExcluded } from "../services/project-exclusion";
 import { syncNativeSessionTitle } from "../services/session-timeline";
@@ -31,7 +35,7 @@ import { publishEvent } from "../services/sse";
 export const ingestRoutes = new Hono<AppEnv>();
 
 // Keep concurrent ingest slots strictly below the DB pool size (default 20 -> 12) so sync storms never starve Web auth/UI queries
-const DB_POOL_SIZE = Math.max(4, Number(process.env.MEMENTO_DB_POOL_SIZE || 20) || 20);
+const DB_POOL_SIZE = Math.max(4, loadSettings().dbPoolSize);
 export const MAX_CONCURRENT_INGEST = Math.min(12, Math.max(4, Math.floor(DB_POOL_SIZE * 0.6)));
 let activeIngest = 0;
 const ingestWaiters: (() => void)[] = [];
@@ -120,7 +124,14 @@ function parseIngestFileReq(raw: unknown, prefix: (string | number)[] = ["body"]
   };
 }
 
-async function ingestOne(db: Db, redis: Redis | null, f: IngestFileReq, machineId: string, userId: string): Promise<[string, number | null]> {
+async function ingestOne(
+  db: Db,
+  redis: Redis | null,
+  f: IngestFileReq,
+  machineId: string,
+  userId: string,
+  sideEffects: IngestSideEffects,
+): Promise<[string, number | null]> {
   return db.transaction(async (tx) => {
     const tdb = tx as unknown as Db;
     if (await droppedSlice(tdb, userId, machineId, f.tool, f.relative_path, f.hash, f.offset, f.end_offset)) {
@@ -150,6 +161,7 @@ async function ingestOne(db: Db, redis: Redis | null, f: IngestFileReq, machineI
         machineId,
         userId,
         endOffset: f.end_offset,
+        sideEffects,
       });
       return [doc.id, f.end_offset];
     } catch (e) {
@@ -170,8 +182,11 @@ ingestRoutes.post("/file", async (c) => {
 
   return withIngestSlot(async () => {
     const machine = await ensureDevice(db, deviceId, deviceName, devicePlatform, user.id);
+    const fx = createIngestSideEffects();
+    const r = redis();
     try {
-      const [docId, nextOffset] = await ingestOne(db, redis(), req, machine.id, user.id);
+      const [docId, nextOffset] = await ingestOne(db, r, req, machine.id, user.id, fx);
+      await flushIngestSideEffects(db, r, fx);
       return c.json({ status: "ok", document_id: docId, message: "Ingested successfully", next_offset: nextOffset });
     } catch (e) {
       if (e instanceof OffsetMismatch) {
@@ -198,9 +213,10 @@ ingestRoutes.post("/files", async (c) => {
     const machine = await ensureDevice(db, deviceId, deviceName, devicePlatform, user.id);
     const results: Record<string, unknown>[] = [];
     const r = redis();
+    const fx = createIngestSideEffects();
     for (const f of files) {
       try {
-        const [docId, nextOffset] = await ingestOne(db, r, f, machine.id, user.id);
+        const [docId, nextOffset] = await ingestOne(db, r, f, machine.id, user.id, fx);
         results.push({ ok: true, document_id: docId, next_offset: nextOffset });
       } catch (e) {
         if (e instanceof OffsetMismatch) {
@@ -210,6 +226,8 @@ ingestRoutes.post("/files", async (c) => {
         }
       }
     }
+    // Single deduplicated post-commit flush for the entire batch
+    await flushIngestSideEffects(db, r, fx);
     return c.json({ status: "ok", results });
   });
 });

@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261218_009_storage_refs_and_isolation";
+export const CURRENT_SCHEMA_VERSION = "20261218_010_system_settings_and_trgm_dedupe";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 function locateSchemaSql(): string {
@@ -78,6 +78,12 @@ export const IDEMPOTENT_TABLES: string[] = [
     ref_type TEXT NOT NULL DEFAULT 'upload',
     ref_id TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE TABLE IF NOT EXISTS system_settings (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_by UUID,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
 ];
 
@@ -166,7 +172,6 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_title_trgm ON documents USING gin (title gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_path_trgm ON documents USING gin (relative_path gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_name_trgm ON knowledge_entities USING gin (name gin_trgm_ops)",
-  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_summary_trgm ON knowledge_entities USING gin (summary gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_search_trgm ON knowledge_entities USING gin ((name || ' ' || coalesce(summary, '')) gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_norm_name ON knowledge_entities (user_id, regexp_replace(lower(name), '[-_\\s]+', '', 'g'))",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_user_active ON device_tasks (user_id, created_at DESC) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
@@ -202,12 +207,14 @@ export const IDEMPOTENT_INDEXES: string[] = [
 // - ix_user_memories_parent_id: covered by idx_user_memory_parent (user_id, parent_id)
 // - ix_user_memories_tree_path: covered by idx_user_memory_tree_path (user_id, tree_path)
 // - idx_user_memories_embedding_hnsw: unused HNSW index on small user_memories table (queried per user via idx_user_memory_status)
+// - idx_knowledge_entities_summary_trgm: duplicate 18MB GIN index superseded by idx_knowledge_entities_search_trgm ((name || ' ' || coalesce(summary, '')))
 export const REDUNDANT_INDEX_DROPS: string[] = [
   "DROP INDEX CONCURRENTLY IF EXISTS ix_users_wechat_openid",
   "DROP INDEX CONCURRENTLY IF EXISTS idx_observation_entity",
   "DROP INDEX CONCURRENTLY IF EXISTS ix_user_memories_parent_id",
   "DROP INDEX CONCURRENTLY IF EXISTS ix_user_memories_tree_path",
   "DROP INDEX CONCURRENTLY IF EXISTS idx_user_memories_embedding_hnsw",
+  "DROP INDEX CONCURRENTLY IF EXISTS idx_knowledge_entities_summary_trgm",
 ];
 
 const LZ4_COLUMNS: [string, string][] = [
@@ -349,6 +356,7 @@ export async function checkSchemaReady(sqlClient: postgres.Sql): Promise<boolean
   await sqlClient`SELECT 1 FROM users LIMIT 1`;
   await sqlClient`SELECT 1 FROM ask_conversation_turns LIMIT 1`;
   await sqlClient`SELECT 1 FROM storage_object_refs LIMIT 1`;
+  await sqlClient`SELECT 1 FROM system_settings LIMIT 1`;
   await sqlClient`SELECT 1 FROM schema_migrations LIMIT 1`;
   return true;
 }

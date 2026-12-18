@@ -17,6 +17,7 @@ import { inviteCodes, users } from "../db/pulled/schema";
 import { HttpError, jsonBody } from "../http";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
+import { resolveEffectiveRegistrationMode } from "../services/system-settings";
 import { requestOrigin, safeEqual } from "../utils/common";
 import { oidcEnabled, sanitizeNext } from "./sso";
 
@@ -274,10 +275,11 @@ function xmlReply(toUser: string, fromUser: string, content: string): string {
 export const authRoutes = new Hono<AppEnv>();
 
 authRoutes.get("/registration-mode", async (c) => {
-  const { settings, db } = c.var.deps;
+  const { settings, db, redis } = c.var.deps;
   const [any] = await db.select({ id: users.id }).from(users).limit(1);
+  const mode = await resolveEffectiveRegistrationMode(db, settings, redis());
   return c.json({
-    mode: settings.registrationMode,
+    mode,
     has_any_user: !!any,
     github_enabled: !!(settings.githubClientId && settings.githubClientSecret),
     wechat_enabled: !!settings.wechatToken,
@@ -295,6 +297,7 @@ authRoutes.post("/register", async (c) => {
   await rateLimit.check(redis, ipKey, REGISTER_MAX_PER_IP);
   await rateLimit.hit(redis, ipKey, REGISTER_WINDOW);
 
+  const regMode = await resolveEffectiveRegistrationMode(db, settings, redis);
   const hashedPassword = await hashPassword(req.password);
 
   const created = await db.transaction(async (tx) => {
@@ -332,8 +335,8 @@ authRoutes.post("/register", async (c) => {
 
     if (!isFirst && !settings.passwordLogin) throw new HttpError(403, "请使用企业账号登录");
     if (!isFirst && !invite) {
-      if (settings.registrationMode === "closed") throw new HttpError(403, "Registration is closed");
-      if (settings.registrationMode === "invite_only") throw new HttpError(403, "invite_code is required");
+      if (regMode === "closed") throw new HttpError(403, "Registration is closed");
+      if (regMode === "invite_only") throw new HttpError(403, "invite_code is required");
     }
 
     let role = "viewer";
@@ -554,6 +557,7 @@ authRoutes.get("/github/callback", async (c) => {
     }
   }
   if (!user) {
+    const regMode = await resolveEffectiveRegistrationMode(db, settings, c.var.deps.redis());
     const ghOutcome = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_USER_LOCK_KEY})`);
       const [existingByGh] = await tx.select(ghCols).from(users).where(eq(users.githubId, ghId)).limit(1);
@@ -562,7 +566,7 @@ authRoutes.get("/github/callback", async (c) => {
       if (dup) return { ok: false as const, code: "github_oauth_failed" };
       const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
       const isFirst = !anyUser;
-      if (!isFirst && settings.registrationMode !== "open") return { ok: false as const, code: "registration_closed" };
+      if (!isFirst && regMode !== "open") return { ok: false as const, code: "registration_closed" };
       if (!isFirst && !settings.passwordLogin) return { ok: false as const, code: "sso_required" };
       const [created] = await tx
         .insert(users)
@@ -771,13 +775,14 @@ authRoutes.get("/wechat/poll", async (c) => {
   const wxCols = { id: users.id, role: users.role, status: users.status } as const;
   let [user] = await db.select(wxCols).from(users).where(eq(users.wechatOpenid, openid)).limit(1);
   if (!user) {
+    const regMode = await resolveEffectiveRegistrationMode(db, settings, c.var.deps.redis());
     const wxOutcome = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_USER_LOCK_KEY})`);
       const [existingByWx] = await tx.select(wxCols).from(users).where(eq(users.wechatOpenid, openid)).limit(1);
       if (existingByWx) return { ok: true as const, user: existingByWx };
       const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
       const isFirst = !anyUser;
-      if (!isFirst && settings.registrationMode !== "open") {
+      if (!isFirst && regMode !== "open") {
         return { ok: false as const, status: "registration_closed", detail: "系统注册已关闭" };
       }
       if (!isFirst && !settings.passwordLogin) {

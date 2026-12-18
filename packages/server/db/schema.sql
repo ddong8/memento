@@ -167,6 +167,18 @@ CREATE TABLE public.storage_object_refs (
 
 
 --
+-- Name: system_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.system_settings (
+    key text NOT NULL,
+    value jsonb NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: conversation_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1155,6 +1167,14 @@ ALTER TABLE ONLY public.ask_conversation_turns
 
 ALTER TABLE ONLY public.storage_object_refs
     ADD CONSTRAINT storage_object_refs_pkey PRIMARY KEY (object_key);
+
+
+--
+-- Name: system_settings system_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.system_settings
+    ADD CONSTRAINT system_settings_pkey PRIMARY KEY (key);
 
 
 --

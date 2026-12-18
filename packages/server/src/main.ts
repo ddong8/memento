@@ -24,7 +24,8 @@ import { relayTunnels } from "./services/relay-tunnel";
 import { startScheduledTaskRunner, stopScheduledTaskRunner } from "./services/scheduled-tasks";
 import { scheduler } from "./services/scheduler";
 import { sealExisting } from "./services/secret-box";
-import { ensureBucketLifecycle } from "./services/storage";
+import { backfillStorageObjectRefs, ensureBucketLifecycle } from "./services/storage";
+import { getRuntimeSystemSettings } from "./services/system-settings";
 
 const settings = loadSettings();
 validateProduction(settings);
@@ -118,6 +119,28 @@ httpServer.keepAliveTimeout = 65_000;
 httpServer.headersTimeout = 66_000;
 const wss = attachDeviceWebSocket(httpServer, deps);
 const relayWss = attachRelayWebSocket(httpServer, settings);
+// Hydrate runtime relay_max_tunnels override from system_settings (best-effort non-blocking).
+void getRuntimeSystemSettings(db, settings, deps.redis())
+  .then((rt) => relayTunnels.configure({ maxTunnels: rt.relay_max_tunnels }))
+  .catch(() => {});
+// One-shot idempotent backfill of historical ask_conversation_turns -> storage_object_refs (15s after boot, single replica).
+const storageRefsBackfillTimer = setTimeout(() => {
+  void (async () => {
+    const lock = await cluster.mutex("backfill-storage-object-refs", 600);
+    if (!lock) return;
+    try {
+      const res = await backfillStorageObjectRefs(db, { redis: deps.redis() });
+      if (!res.skipped && res.insertedRefs > 0) {
+        console.log(`[storage] backfilled ${res.insertedRefs} storage_object_refs from ${res.scannedTurns} turns`);
+      }
+    } catch (err) {
+      console.warn("[storage] storage_object_refs backfill skipped:", (err as Error).message);
+    } finally {
+      await lock.release(60).catch(() => {});
+    }
+  })();
+}, 15_000);
+storageRefsBackfillTimer.unref?.();
 
 const HTTP_DRAIN_TIMEOUT_MS = 30_000;
 
@@ -154,6 +177,7 @@ async function shutdown(signal: string, exitCode = 0) {
   stopping = true;
   // Mark draining immediately so K8s /health/ready removes this pod from service endpoints.
   setServerDraining(true);
+  clearTimeout(storageRefsBackfillTimer);
   console.log(`${signal}: draining and closing`);
   stopDynamicScenarioReloader();
   scheduler.stop();

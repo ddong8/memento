@@ -46,12 +46,15 @@ import {
 import {
   activePrefetchTasks,
   backgroundPrefetchMedia,
+  canUseSharedMediaCache,
   getCachedStat,
   getInitialChunk,
   getMediaCacheDir,
+  hasSharedMediaCache,
   isNegativeStatCached,
   lookupKnownCache,
   makeRoomFor,
+  openSharedMediaCacheStream,
   prefetchReserved,
   recordNegativeStat,
   rememberKnownCache,
@@ -64,6 +67,7 @@ import { deviceHasFeature, getCachedDeviceCapabilities } from "../services/devic
 import { createRemoteDirectory, listRemoteDirectories } from "../services/device-dirs";
 import { isHeartbeatOnline, notifyDeviceStatusChange, shouldWriteHeartbeat } from "../services/device-service";
 import { openRangeStream, shareFileSignatureOk } from "../services/storage";
+import { getRuntimeSystemSettings } from "../services/system-settings";
 import { findMachineByIdOrHash, normalizeDeviceName } from "../services/user-filter";
 import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
@@ -801,8 +805,14 @@ deviceRoutes.get("/:device_id/files/locate", async (c) => {
     return c.json({ local: true });
   }
   const cached = await getCachedStat(cleanPath, userScope);
-  if (cached && cached[0] > 0 && (deviceId === "auto" || !targetMachine)) {
-    return c.json({ device: cached[1], size: cached[0], ice_servers: iceServers(c.var.deps.settings) });
+  if (cached && cached[0] > 0) {
+    const sharedKey = diskCacheKey(userScope, cached[1], cleanPath, cached[0]);
+    if (await hasSharedMediaCache(c.var.deps.settings, sharedKey, cached[0])) {
+      return c.json({ local: true });
+    }
+    if (deviceId === "auto" || !targetMachine) {
+      return c.json({ device: cached[1], size: cached[0], ice_servers: iceServers(c.var.deps.settings) });
+    }
   }
   const initialToken = targetMachine ? targetMachine.collectorTokenHash : deviceId;
   const [st, devToken] = await statOnDevices(c.var.deps, user, mids, deviceId, targetMachine, initialToken, cleanPath);
@@ -956,6 +966,7 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   let srvCopy = await serverFile(cleanPath);
   if (!srvCopy && cleanPath.includes("_720p")) srvCopy = await serverFile(cleanPath.replace("_720p", ""));
   let isLocal = srvCopy !== null;
+  let isSharedCache = false;
   if (srvCopy) cleanPath = srvCopy;
 
   const cacheDir = await getMediaCacheDir();
@@ -1003,6 +1014,8 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
         cleanPath = cachedFilePath;
         isLocal = true;
         rememberKnownCache(userScope, devToken, rawCleanPath, totalSize, cachedFilePath);
+      } else if (canUseSharedMediaCache(settings, totalSize) && (await hasSharedMediaCache(settings, cacheKey, totalSize))) {
+        isSharedCache = true;
       }
     }
   }
@@ -1026,11 +1039,13 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   const [start, end, statusCode] = parseByteRange(rangeHeader, totalSize);
   const contentLength = totalSize > 0 ? end - start + 1 : 0;
 
-  if (!isLocal && totalSize > 0 && totalSize <= 250 * 1024 * 1024) {
+  if (!isLocal && !isSharedCache && totalSize > 0 && totalSize <= 250 * 1024 * 1024) {
     cacheKey = diskCacheKey(userScope, devToken, rawCleanPath, totalSize);
     const cachedFilePath = join(cacheDir, `${cacheKey}${ext}`);
     const isProbe = start === 0 && end <= 1;
-    if (!isProbe && !activePrefetchTasks.has(cacheKey) && (await makeRoomFor(cacheDir, totalSize, settings))) {
+    const runtimeCfg = await getRuntimeSystemSettings(db, settings, c.var.deps.redis());
+    const cacheBudget = { mediaCacheMaxBytes: runtimeCfg.media_cache_max_mb * 1024 * 1024 };
+    if (!isProbe && !activePrefetchTasks.has(cacheKey) && (await makeRoomFor(cacheDir, totalSize, cacheBudget))) {
       prefetchReserved.set(cacheKey, totalSize);
       activePrefetchTasks.add(cacheKey);
       cluster.spawn(() =>
@@ -1043,6 +1058,8 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
           cachedPath: cachedFilePath,
           cacheKey,
           userScope,
+          settings,
+          contentType: mimeType,
         }),
       );
     }
@@ -1067,6 +1084,13 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   if (statusCode === 206) headers["Content-Range"] = `bytes ${start}-${end}/${totalSize}`;
 
   if (c.req.method === "HEAD") return new Response(null, { status: statusCode, headers });
+
+  if (!isLocal && isSharedCache && cacheKey && totalSize > 0) {
+    const sharedStream = await openSharedMediaCacheStream(settings, cacheKey, start, end);
+    if (sharedStream) {
+      return new Response(sharedStream, { status: statusCode, headers });
+    }
+  }
 
   const localCopy = isLocal;
   const streamPath = cleanPath;

@@ -29,6 +29,7 @@ import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from ".
 import { pgToIso } from "../pytime";
 import { loadAllUserConversationTurns } from "../services/ask-store";
 import { cleanupConversationMedia } from "../services/storage";
+import { getSystemSettingsView, updateSystemSettings } from "../services/system-settings";
 import { seesAll } from "../services/visibility";
 
 const VALID_ROLES = new Set(["pending", "viewer", "admin", "owner"]);
@@ -426,5 +427,34 @@ adminRoutes.get("/audit-log", async (c) => {
     })),
     limit,
     offset,
+  });
+});
+
+// ---- Dynamic system settings ----
+adminRoutes.get("/system-settings", async (c) => {
+  const caller = await currentUser(c);
+  requireRole(caller, "admin", "owner");
+  const { db, settings, redis } = c.var.deps;
+  const view = await getSystemSettingsView(db, settings, redis());
+  return c.json(view);
+});
+
+adminRoutes.put("/system-settings", async (c) => {
+  const caller = await currentUser(c);
+  requireRole(caller, "admin", "owner");
+  const { db, settings, redis } = c.var.deps;
+  const body = await parseJsonObject(c);
+  const rawPatch =
+    "values" in body && body.values && typeof body.values === "object" && !Array.isArray(body.values)
+      ? (body.values as Record<string, unknown>)
+      : body;
+  const result = await updateSystemSettings(db, settings, redis(), rawPatch, caller.id);
+  await recordAudit(db, caller, "admin.system_settings.update", auditRequest(c), {
+    detail: { updated: result.updated, before: result.before, after: result.after },
+  });
+  return c.json({
+    items: result.items,
+    values: result.values,
+    updated: result.updated,
   });
 });

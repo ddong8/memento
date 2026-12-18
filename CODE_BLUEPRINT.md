@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `6f7e0da6` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fa945d89` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage, Celery Task Queue
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 421 个接口 · 39 个前端页面 · 44 个数据模型 · 100 个服务模块 · 329 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 423 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 333 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `3fac2fec` (2026-12-18): fix(server): 修复余额巡检回退读取运行时 DeepSeek 地址被默认值短路的问题
+- 最近改动 (Latest): `0ca71799` (2026-12-18): fix(server): 兼容 MinIO 生命周期 XML 自动降级仅应用过期规则
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -142,7 +142,7 @@ flowchart TD
 - `PUT /api/admin/users/:user_id`
 - `POST /api/admin/users/:user_id/rotate-collector-token`
 - `POST /api/admin/users/:user_id/transfer-ownership`
-- _... (9 more endpoints)_
+- _... (11 more endpoints)_
 
 #### `/ask-conversations` (ask-conversations.ts)
 
@@ -484,7 +484,7 @@ flowchart TD
 
 ### Core Database Models
 
-`conversation_messages_removed`, `users`, `machines`, `tools`, `projects`, `daily_summaries`, `invite_codes`, `knowledge_entities`, `share_links`, `ask_conversations`, `ask_conversation_turns`, `user_memories`, `dream_journals`, `user_profiles`, `skills`, `eval_runs`, `learning_evals`, `agent_missions`, `agent_plans`, `user_life_rhythms`, `scheduled_tasks`, `machine_merges`, `documents`, `permissions`, `sync_state`, `knowledge_relations`, `share_views`, `device_tasks`, `correction_topics`, `guard_events`, `document_search`, `conversation_messages`, `document_versions`, `message_audit`, `document_pending_deltas`, `access_logs`, `document_embeddings`, `knowledge_observations`, `correction_events`, `session_reviews`, `todos`, `eval_cases`, `storage_object_refs`, `schema_migrations`
+`conversation_messages_removed`, `users`, `machines`, `tools`, `projects`, `daily_summaries`, `invite_codes`, `knowledge_entities`, `share_links`, `ask_conversations`, `ask_conversation_turns`, `user_memories`, `dream_journals`, `user_profiles`, `skills`, `eval_runs`, `learning_evals`, `agent_missions`, `agent_plans`, `user_life_rhythms`, `scheduled_tasks`, `machine_merges`, `documents`, `permissions`, `sync_state`, `knowledge_relations`, `share_views`, `device_tasks`, `correction_topics`, `guard_events`, `document_search`, `conversation_messages`, `document_versions`, `message_audit`, `document_pending_deltas`, `access_logs`, `document_embeddings`, `knowledge_observations`, `correction_events`, `session_reviews`, `todos`, `eval_cases`, `storage_object_refs`, `system_settings`, `schema_migrations`
 
 ## 5. Core Domain Services & Background Schedules
 
@@ -563,7 +563,9 @@ flowchart TD
 | `profile-targets` | [`packages/server/src/services/profile-targets.ts`](packages/server/src/services/profile-targets.ts) | Which AI tools on a device carry the resident profile & skills (server/server/services/profile_targets.py). |
 | `project-exclusion` | [`packages/server/src/services/project-exclusion.ts`](packages/server/src/services/project-exclusion.ts) | Project collection exclusions: preview, add, background purge, restore & ingest drop |
 | `project-maintenance` | [`packages/server/src/services/project-maintenance.ts`](packages/server/src/services/project-maintenance.ts) | Background maintenance helpers for projects: deduplication, consolidation & document reconciliation |
+| `project-overview` | [`packages/server/src/services/project-overview.ts`](packages/server/src/services/project-overview.ts) | Project listing, detail, markdown context export & knowledge-graph blueprint aggregation |
 | `project-placement` | [`packages/server/src/services/project-placement.ts`](packages/server/src/services/project-placement.ts) | Where a project lives: which devices, and the folder on each (server/server/services/project_placement.py). |
+| `project-timeline` | [`packages/server/src/services/project-timeline.ts`](packages/server/src/services/project-timeline.ts) | Project timeline & multi-session conversation aggregation extracted from routes/projects.ts. |
 | `public-address` | [`packages/server/src/services/public-address.ts`](packages/server/src/services/public-address.ts) | Whether an address is on the public internet: the document proxy, pushes (notify.sendBark) and the agent's |
 | `pulse-runner` | [`packages/server/src/services/pulse-runner.ts`](packages/server/src/services/pulse-runner.ts) | 24/7 Proactive Pulse Service: advances missions, auto-generates business blueprints, |
 | `pulse` | [`packages/server/src/services/pulse.ts`](packages/server/src/services/pulse.ts) | Proactive agent settings, morning brief & evening reflection helpers (server/server/services/pulse_service.py) |
@@ -582,6 +584,7 @@ flowchart TD
 | `skills` | [`packages/server/src/services/skills.ts`](packages/server/src/services/skills.ts) | Skills business logic (server/server/services/skill_service.py). |
 | `sse` | [`packages/server/src/services/sse.ts`](packages/server/src/services/sse.ts) | SSE real-time event bus, cross-replica compatible with server/server/services/sse_service.py. |
 | `storage` | [`packages/server/src/services/storage.ts`](packages/server/src/services/storage.ts) | Object storage for media (images & videos): S3/MinIO or local folder (single-installer mode). |
+| `system-settings` | [`packages/server/src/services/system-settings.ts`](packages/server/src/services/system-settings.ts) | Runtime hot-configurable system settings backed by `system_settings` table, |
 | `task-alerts` | [`packages/server/src/services/task-alerts.ts`](packages/server/src/services/task-alerts.ts) | Record risky agent operations on their task and push phone notifications (server/server/services/task_alerts.p |
 | `todos` | [`packages/server/src/services/todos.ts`](packages/server/src/services/todos.ts) | Todos (services/todo_service.py): the helpers the API needs, matching Python's output byte for byte. |
 | `tokenize` | [`packages/server/src/services/tokenize.ts`](packages/server/src/services/tokenize.ts) | Chinese-aware tokenization for Postgres full-text search (server/server/services/tokenize.py). |
@@ -589,9 +592,6 @@ flowchart TD
 | `user-blueprint-service` | [`packages/server/src/services/user-blueprint-service.ts`](packages/server/src/services/user-blueprint-service.ts) | User Living Blueprint synthesizer (USER_BLUEPRINT.md) (server/server/services/user_blueprint_service.py). |
 | `user-filter` | [`packages/server/src/services/user-filter.ts`](packages/server/src/services/user-filter.ts) | Device lookup & name normalization (server/server/services/user_filter.py). |
 | `visibility` | [`packages/server/src/services/visibility.ts`](packages/server/src/services/visibility.ts) | Whose data a user sees (services/enterprise_policy.py sees_all, services/user_filter.py). |
-| `workspace-relay` | [`packages/server/src/services/workspace-relay.ts`](packages/server/src/services/workspace-relay.ts) | Cross-device workspace relay over device WebSockets (server/server/services/workspace_relay.py). |
-| `ws-manager` | [`packages/server/src/services/ws-manager.ts`](packages/server/src/services/ws-manager.ts) | Device WebSocket connections across api replicas, wire-compatible with server/server/services/ws_manager.py. |
-| `memento-embedding.service` | [`scripts/templates/memento-embedding.service.tmpl`](scripts/templates/memento-embedding.service.tmpl) | Core domain service module |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -701,7 +701,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 105 | `active-runs-chip.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx`, `ask-config-summary-bar.test.tsx` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 109 | `active-runs-chip.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts`, `ask-attachments.test.tsx` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 105 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 85 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 15 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `0ca71799` (2026-12-18): fix(server): 兼容 MinIO 生命周期 XML 自动降级仅应用过期规则
 - `3fac2fec` (2026-12-18): fix(server): 修复余额巡检回退读取运行时 DeepSeek 地址被默认值短路的问题
 - `06a6b27a` (2026-12-18): feat(desktop,mobile,ci): 收紧桌面协议安全、实现 macOS 原子升级、加速移动端启动并升级 CI
 - `2c28c202` (2026-12-18): feat(daemon,mcp): 加固本地 API 鉴权、WS 活性检测、Windows 单测稳定性与 MCP 预算截断
 - `9e479701` (2026-12-18): feat(web,core): 修复视频缓存鉴权与切号隔离，补全错误边界、首屏瘦身与长列表体验
 - `d0ce801c` (2026-12-18): feat(server,deploy): 加固中继与 SSRF 安全边界并优化存储 GC、入库缓存与多副本停机
-- `5c2c3547` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.7 (084739f238aa) 并为 studio.yaml 全资源补齐 namespace: memento
 
 ## 10. Key Environment Variables & Configuration
 

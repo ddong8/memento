@@ -28,27 +28,48 @@ import { ResilientKv } from "../src/lib/resilient-kv";
 import { isServerDraining, setServerDraining } from "../src/routes/health";
 import { callChatCompletion } from "../src/services/ai-provider";
 import { cluster } from "../src/services/cluster";
-import { getMediaCacheDir } from "../src/services/device-media-cache";
+import {
+  backgroundPrefetchMedia,
+  clearSharedMediaHeadCacheForTests,
+  DEFAULT_SHARED_CACHE_MAX_BYTES,
+  getMediaCacheDir,
+  hasSharedMediaCache,
+  openSharedMediaCacheStream,
+  sharedMediaCacheKey,
+  uploadSharedMediaCache,
+} from "../src/services/device-media-cache";
 import { callEmbeddingServer, markUserCustomEmbedding } from "../src/services/embedding";
 import { createIngestSideEffects, flushIngestSideEffects } from "../src/services/ingest-service";
 import { PLAN_WAKE_CHANNEL, wakePlanRunner } from "../src/services/plan-service";
 import { RelayTunnelManager, type RelayWsLike } from "../src/services/relay-tunnel";
 import { markUserCustomRerank, rerankPassages } from "../src/services/rerank";
 import { safeFetch, safeUpstreamErrorSummary, SsrfBlockedError } from "../src/services/safe-fetch";
-import { runDailyTableRetention, runWeeklyBackup, SCHEDULED_JOBS } from "../src/services/scheduler";
+import { runDailyTableRetention, runHealthCheck, runWeeklyBackup, SCHEDULED_JOBS } from "../src/services/scheduler";
 import {
+  backfillStorageObjectRefs,
   BUCKET_LIFECYCLE_RULES,
   cleanupOrphanUploadedFiles,
   ensureBucketLifecycle,
+  extractStorageKeysFromValue,
   MEDIA_URL_PERIOD,
   openRangeStream,
   ORPHAN_GC_PREFIXES,
   signFileUrl,
   signMediaUrl,
   signVideoUrl,
+  STORAGE_REFS_BACKFILLED_KEY,
   storeVideoStream,
   uploadBytes,
 } from "../src/services/storage";
+import {
+  getRuntimeSystemSettings,
+  handleSystemSettingsBustMessage,
+  invalidateSystemSettingsCache,
+  SYSTEM_SETTINGS_BUST_CHANNEL,
+  SYSTEM_SETTINGS_REDIS_KEY,
+  updateSystemSettings,
+} from "../src/services/system-settings";
+import { wsManager } from "../src/services/ws-manager";
 
 const SECRET = "test-hardening-secret-key-at-least-32-chars!!";
 const USER_A = "11111111-1111-4111-8111-111111111111";
@@ -200,6 +221,8 @@ class MemoryRedis {
 afterEach(() => {
   setServerDraining(false);
   l1ClearForTests();
+  invalidateSystemSettingsCache();
+  clearSharedMediaHeadCacheForTests();
   vi.restoreAllMocks();
 });
 
@@ -610,6 +633,8 @@ describe("Task 4: MinIO orphan GC cursor, storage_object_refs & safe bucket life
     expect(serialized).not.toContain("filmkit-backups");
     expect(JSON.stringify(BUCKET_LIFECYCLE_RULES)).not.toContain("filmkit-backups");
     expect(serialized).toContain("backups/");
+    expect(serialized).toContain("cache/");
+    expect(serialized).toContain("memento-cache-expire-7d");
     expect(serialized).toContain("custom/");
     expect(serialized).toContain("AbortIncompleteMultipartUpload");
 
@@ -643,8 +668,9 @@ describe("Task 4: MinIO orphan GC cursor, storage_object_refs & safe bucket life
     const settings = makeSettings({ MEMENTO_S3_ENDPOINT: "http://minio.local:9000", MEMENTO_S3_BUCKET: "memento" });
     const first = await ensureBucketLifecycle(settings, { client: fakeMinio });
     expect(first.applied).toBe(true);
-    expect(storedRules).toHaveLength(1);
+    expect(storedRules).toHaveLength(2);
     expect(JSON.stringify(storedRules)).toContain("backups/");
+    expect(JSON.stringify(storedRules)).toContain("cache/");
     expect(JSON.stringify(storedRules)).not.toContain("filmkit-backups");
 
     const second = await ensureBucketLifecycle(settings, { client: fakeMinio });
@@ -676,22 +702,25 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
     expect(SCHEDULED_JOBS.some((j) => j.name === "daily-table-retention")).toBe(true);
   });
 
-  it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 5 redundant indexes, and keeps idx_doc_versions_doc_synced", async () => {
+  it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 6 redundant indexes including summary_trgm, and keeps idx_doc_versions_doc_synced", async () => {
     expect(ALTER_LOCK_TIMEOUT).toBe("5s");
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261218_009_storage_refs_and_isolation");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261218_010_system_settings_and_trgm_dedupe");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("storage_object_refs");
+    expect(IDEMPOTENT_TABLES.join("\n")).toContain("system_settings");
 
     for (const stmt of IDEMPOTENT_INDEXES) {
       expect(stmt).toMatch(/^CREATE (?:UNIQUE )?INDEX CONCURRENTLY IF NOT EXISTS /);
     }
     const idxJoined = IDEMPOTENT_INDEXES.join("\n");
     expect(idxJoined).toContain("idx_doc_versions_doc_synced");
+    expect(idxJoined).toContain("idx_knowledge_entities_search_trgm");
     for (const dropped of [
       "ix_users_wechat_openid",
       "idx_observation_entity",
       "ix_user_memories_parent_id",
       "ix_user_memories_tree_path",
       "idx_user_memories_embedding_hnsw",
+      "idx_knowledge_entities_summary_trgm",
     ]) {
       expect(idxJoined).not.toContain(` ${dropped} `);
       expect(REDUNDANT_INDEX_DROPS.join("\n")).toContain(`DROP INDEX CONCURRENTLY IF EXISTS ${dropped}`);
@@ -950,6 +979,404 @@ describe("Task 9: Shared libs, no personal hardcodes, active-only pulse & JSON 5
       expect(res.deleted).toBe(1);
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// Closing gaps (Tasks 1–5): storage_object_refs backfill, trgm dedupe,
+// system_settings dynamic config, MinIO shared device media cache & projects split
+// ============================================================================
+describe("Closing gaps: storage_object_refs backfill, trgm dedupe, system_settings, shared media cache & projects split", () => {
+  it("extractStorageKeysFromValue & backfillStorageObjectRefs paginate by cursor, insert all 5 prefixes with ON CONFLICT DO NOTHING, and skip idempotently via Redis", async () => {
+    const conv1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const conv2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const sha = "a".repeat(64);
+    const extracted = extractStorageKeysFromValue(
+      {
+        content: [
+          `see /api/media/file/files/u/${USER_A}/aa/doc_1.pdf?exp=1&sig=x`,
+          `img /api/media/image/aa/${sha}.png?exp=1&sig=y`,
+          `vid /api/media/video/videos/u/${USER_A}/clip.mp4`,
+          `local /tmp/memento_images/c1/image_01.png`,
+        ].join("\n"),
+        attachments: [{ local_path: "/data2/memento/attachments/c1/att_01_report.pdf" }],
+      },
+      USER_A,
+    );
+    expect(extracted).toEqual(
+      expect.arrayContaining([
+        `files/u/${USER_A}/aa/doc_1.pdf`,
+        `images/aa/${sha}.png`,
+        `videos/u/${USER_A}/clip.mp4`,
+        `chat-images/${USER_A}/c1/image_01.png`,
+        `chat-attachments/${USER_A}/c1/att_01_report.pdf.ref`,
+      ]),
+    );
+
+    const pages = [
+      [
+        {
+          conversation_id: conv1,
+          turn_index: 0,
+          user_id: USER_A,
+          payload: { content: `/api/media/file/files/u/${USER_A}/aa/a1.pdf`, images: [`/api/media/image/aa/${sha}.png`] },
+        },
+        {
+          conversation_id: conv1,
+          turn_index: 1,
+          user_id: USER_A,
+          payload: { content: `/api/media/video/videos/u/${USER_A}/v1.mp4` },
+        },
+      ],
+      [
+        {
+          conversation_id: conv2,
+          turn_index: 0,
+          user_id: USER_A,
+          payload: { content: `/tmp/memento_images/c2/image_99.jpg and /tmp/memento_attachments/c2/att_99.txt` },
+        },
+      ],
+    ];
+    let execCalls = 0;
+    const insertedBatches: Array<Record<string, unknown>> = [];
+    const fakeDb = {
+      execute: async () => pages[execCalls++] ?? [],
+      insert: () => ({
+        values: (rows: Array<Record<string, unknown>>) => ({
+          onConflictDoNothing: async () => {
+            insertedBatches.push(...rows);
+            return [];
+          },
+        }),
+      }),
+    } as unknown as Db;
+
+    const redis = new MemoryRedis();
+    const r1 = await backfillStorageObjectRefs(fakeDb, { redis: redis as unknown as Redis, batchSize: 2 });
+    expect(r1.skipped).toBe(false);
+    expect(r1.batches).toBe(2);
+    expect(r1.scannedTurns).toBe(3);
+    expect(r1.insertedRefs).toBe(5);
+    expect(insertedBatches.map((r) => r.objectKey)).toEqual(
+      expect.arrayContaining([
+        `files/u/${USER_A}/aa/a1.pdf`,
+        `images/aa/${sha}.png`,
+        `videos/u/${USER_A}/v1.mp4`,
+        `chat-images/${USER_A}/c2/image_99.jpg`,
+        `chat-attachments/${USER_A}/c2/att_99.txt.ref`,
+      ]),
+    );
+    expect(redis.kv.get(STORAGE_REFS_BACKFILLED_KEY)).toBe("1");
+
+    // Second call skips immediately without hitting DB
+    const r2 = await backfillStorageObjectRefs(fakeDb, { redis: redis as unknown as Redis, batchSize: 2 });
+    expect(r2.skipped).toBe(true);
+    expect(r2.scannedTurns).toBe(0);
+    expect(execCalls).toBe(2);
+
+    // force: true bypasses the Redis marker
+    execCalls = 0;
+    const r3 = await backfillStorageObjectRefs(fakeDb, { redis: redis as unknown as Redis, batchSize: 2, force: true });
+    expect(r3.skipped).toBe(false);
+    expect(r3.scannedTurns).toBe(3);
+  });
+
+  it("memory.ts and orchestrator-tools.ts query the unified idx_knowledge_entities_search_trgm expression without separate summary ILIKE", async () => {
+    const memSrc = await readFile(new URL("../src/routes/memory.ts", import.meta.url), "utf8");
+    const orchSrc = await readFile(new URL("../src/services/orchestrator-tools.ts", import.meta.url), "utf8");
+    expect(memSrc).toContain("coalesce(${knowledgeEntities.summary}, '')) ILIKE ${pattern}");
+    expect(memSrc).not.toContain("ilike(knowledgeEntities.summary");
+    expect(orchSrc).toContain("coalesce(${knowledgeEntities.summary}, '')) ILIKE ${pattern}");
+    expect(orchSrc).not.toContain("ilike(knowledgeEntities.summary");
+  });
+
+  it("system_settings validates bounds, supports GET/PUT /api/admin/system-settings with audit log, L1/L2 caching, Pub/Sub invalidation & runtime wiring", async () => {
+    const store = new Map<string, { key: string; value: unknown; updatedBy: string | null; updatedAt: string }>();
+    const audited: Array<Record<string, unknown>> = [];
+    const owner = makeFakeUser(USER_A, "owner");
+    const viewer = makeFakeUser("22222222-2222-4222-8222-222222222222", "viewer");
+    let currentActor = owner;
+    let settingsSelects = 0;
+
+    const fakeDb = {
+      select: () => {
+        let targetTable: unknown = null;
+        const chain: Record<string, unknown> = {
+          from: (tbl: unknown) => {
+            targetTable = tbl;
+            return chain;
+          },
+          where: () => chain,
+          limit: async () => {
+            const name = String((targetTable as Record<symbol, unknown> | null)?.[Symbol.for("drizzle:Name")] ?? "");
+            if (name === "users") return [currentActor];
+            return [];
+          },
+          then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
+            const name = String((targetTable as Record<symbol, unknown> | null)?.[Symbol.for("drizzle:Name")] ?? "");
+            if (name === "system_settings") {
+              settingsSelects += 1;
+              return Promise.resolve([...store.values()]).then(res, rej);
+            }
+            return Promise.resolve([]).then(res, rej);
+          },
+        };
+        return chain;
+      },
+      insert: (tbl: unknown) => ({
+        values: (vals: Record<string, unknown>) => {
+          const name = String((tbl as Record<symbol, unknown> | null)?.[Symbol.for("drizzle:Name")] ?? "");
+          if (name === "access_logs") {
+            audited.push(vals);
+            return Promise.resolve([]);
+          }
+          return {
+            onConflictDoUpdate: async () => {
+              const k = String(vals.key);
+              store.set(k, {
+                key: k,
+                value: vals.value,
+                updatedBy: (vals.updatedBy as string | null) ?? null,
+                updatedAt: String(vals.updatedAt ?? new Date().toISOString()),
+              });
+              return [];
+            },
+          };
+        },
+      }),
+      delete: () => ({
+        where: async () => {
+          // Used when resetting a key to null
+          store.delete("max_attachment_mb");
+          return [];
+        },
+      }),
+    } as unknown as Db;
+
+    const redis = new MemoryRedis();
+    const settings = makeSettings({ MEMENTO_MAX_ATTACHMENT_MB: "500", MEMENTO_AI_BALANCE_ALERT: "10" });
+    const app = createApp({ settings, db: fakeDb, redis: () => redis as unknown as Redis });
+    const ownerTok = await createAccessToken(owner.id, "owner", SECRET, 60);
+    const viewerTok = await createAccessToken(viewer.id, "viewer", SECRET, 60);
+
+    // Non-admin rejected with 403
+    currentActor = viewer;
+    const denied = await app.request("/api/admin/system-settings", {
+      headers: { authorization: `Bearer ${viewerTok}` },
+    });
+    expect(denied.status).toBe(403);
+
+    // Owner reads defaults matching frontend contract
+    currentActor = owner;
+    const get1 = await app.request("/api/admin/system-settings", {
+      headers: { authorization: `Bearer ${ownerTok}` },
+    });
+    expect(get1.status).toBe(200);
+    const body1 = (await get1.json()) as {
+      items: Array<{ key: string; value: unknown; default_value: unknown; source: string; updated_at: string | null }>;
+      values: Record<string, unknown>;
+    };
+    expect(body1.items).toHaveLength(7);
+    expect(body1.values.max_attachment_mb).toBe(500);
+    expect(body1.values.ai_balance_alert).toBe(10);
+    expect(body1.items.find((i) => i.key === "max_attachment_mb")?.source).toBe("default");
+    expect(settingsSelects).toBe(1);
+
+    // Validation rejects out-of-range & unknown keys
+    const badRange = await app.request("/api/admin/system-settings", {
+      method: "PUT",
+      headers: { authorization: `Bearer ${ownerTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ values: { max_attachment_mb: 5 } }),
+    });
+    expect(badRange.status).toBe(400);
+
+    const badKey = await app.request("/api/admin/system-settings", {
+      method: "PUT",
+      headers: { authorization: `Bearer ${ownerTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ values: { unknown_knob: 123 } }),
+    });
+    expect(badKey.status).toBe(400);
+
+    // PUT updates overrides, writes Redis L2, publishes Pub/Sub bust, and records access_logs audit
+    const put1 = await app.request("/api/admin/system-settings", {
+      method: "PUT",
+      headers: { authorization: `Bearer ${ownerTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ values: { max_attachment_mb: 1024, ai_balance_alert: 25, allow_public_registration: false } }),
+    });
+    expect(put1.status).toBe(200);
+    const putBody = (await put1.json()) as {
+      items: Array<{ key: string; value: unknown; source: string; updated_at: string | null }>;
+      values: Record<string, unknown>;
+      updated: string[];
+    };
+    expect(putBody.updated).toEqual(["max_attachment_mb", "ai_balance_alert", "allow_public_registration"]);
+    expect(putBody.values.max_attachment_mb).toBe(1024);
+    expect(putBody.values.ai_balance_alert).toBe(25);
+    expect(putBody.values.allow_public_registration).toBe(false);
+    expect(putBody.items.find((i) => i.key === "max_attachment_mb")?.source).toBe("override");
+    expect(redis.kv.has(SYSTEM_SETTINGS_REDIS_KEY)).toBe(true);
+    expect(redis.published.some((p) => p.ch === SYSTEM_SETTINGS_BUST_CHANNEL)).toBe(true);
+    expect(audited.some((a) => a.action === "admin.system_settings.update")).toBe(true);
+
+    // Runtime wiring: /api/media/config immediately reflects hot-updated max_attachment_mb=1024
+    const mediaCfgRes = await app.request("/api/media/config", {
+      headers: { authorization: `Bearer ${ownerTok}` },
+    });
+    expect(mediaCfgRes.status).toBe(200);
+    expect(((await mediaCfgRes.json()) as { max_attachment_mb: number }).max_attachment_mb).toBe(1024);
+
+    // Cross-replica Pub/Sub invalidation busts L1 so another pod's Redis update is seen immediately
+    const selectsBeforeBust = settingsSelects;
+    const rtCached = await getRuntimeSystemSettings(fakeDb, settings, redis as unknown as Redis);
+    expect(rtCached.max_attachment_mb).toBe(1024);
+    expect(settingsSelects).toBe(selectsBeforeBust); // served from L1
+
+    // Simulate another pod updating Redis L2 & broadcasting bust
+    redis.kv.set(
+      SYSTEM_SETTINGS_REDIS_KEY,
+      JSON.stringify({ max_attachment_mb: { value: 256, updatedAt: new Date().toISOString() } }),
+    );
+    handleSystemSettingsBustMessage({ origin: "other-replica-pod", updated: ["max_attachment_mb"] });
+    const rtAfterBust = await getRuntimeSystemSettings(fakeDb, settings, redis as unknown as Redis);
+    expect(rtAfterBust.max_attachment_mb).toBe(256);
+
+    // Passing null restores default value (also accepts flat body shape)
+    const resetRes = await updateSystemSettings(fakeDb, settings, redis as unknown as Redis, { max_attachment_mb: null }, owner.id);
+    expect(resetRes.values.max_attachment_mb).toBe(500);
+    expect(resetRes.items.find((i) => i.key === "max_attachment_mb")?.source).toBe("default");
+
+    // Verify runHealthCheck imports & uses dynamic ai_balance_alert (sanity check with threshold=0 disables alert)
+    const zeroSettings = makeSettings({
+      MEMENTO_AI_BASE_URL: "https://api.deepseek.com/v1",
+      MEMENTO_AI_API_KEY: "sk-test",
+    });
+    await updateSystemSettings(fakeDb, zeroSettings, null, { ai_balance_alert: 0 }, owner.id);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const hc = await runHealthCheck({ db: fakeDb, settings: zeroSettings, redis: () => null });
+    expect(hc.balance_alerted).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Verify db/schema.sql defines system_settings & plan-service consumes dynamic plan settings
+    const [schemaSql, planSrc, mainSrc] = await Promise.all([
+      readFile(new URL("../db/schema.sql", import.meta.url), "utf8"),
+      readFile(new URL("../src/services/plan-service.ts", import.meta.url), "utf8"),
+      readFile(new URL("../src/main.ts", import.meta.url), "utf8"),
+    ]);
+    expect(schemaSql).toContain("CREATE TABLE public.system_settings");
+    expect(schemaSql).toContain("ADD CONSTRAINT system_settings_pkey PRIMARY KEY (key)");
+    expect(planSrc).toContain("runtimeCfg.plan_max_concurrent_steps");
+    expect(planSrc).toContain("runtimeCfg.plan_step_timeout_s");
+    expect(mainSrc).toContain("backfillStorageObjectRefs");
+    expect(mainSrc).toContain("backfill-storage-object-refs");
+  });
+
+  it("device-media-cache uses MinIO cache/device-media/<hash> as shared L2 cache, enforces <=100MB cap, streams ranges, and survives upload errors", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "memento-shared-cache-"));
+    const objects = new Map<string, { body: Buffer; contentType: string }>();
+    let failPuts = false;
+    const fakeS3 = {
+      send: async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        const name = cmd.constructor.name;
+        if (name === "HeadBucketCommand") return {};
+        if (name === "PutObjectCommand") {
+          if (failPuts) throw new Error("minio transient 503");
+          const key = String(cmd.input.Key);
+          const rawBody = cmd.input.Body;
+          const buf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody));
+          objects.set(key, { body: buf, contentType: String(cmd.input.ContentType || "application/octet-stream") });
+          return {};
+        }
+        if (name === "HeadObjectCommand") {
+          const obj = objects.get(String(cmd.input.Key));
+          if (!obj) {
+            const err = new Error("NotFound");
+            err.name = "NotFound";
+            throw err;
+          }
+          return { ContentLength: obj.body.length, ContentType: obj.contentType };
+        }
+        if (name === "GetObjectCommand") {
+          const obj = objects.get(String(cmd.input.Key));
+          if (!obj) throw new Error("NoSuchKey");
+          const m = /^bytes=(\d+)-(\d+)$/.exec(String(cmd.input.Range || ""));
+          const slice = m ? obj.body.subarray(Number(m[1]), Number(m[2]) + 1) : obj.body;
+          return { Body: Readable.from([slice]), ContentType: obj.contentType };
+        }
+        return {};
+      },
+    } as unknown as S3Client;
+
+    try {
+      const settings = makeSettings({ MEMENTO_S3_ENDPOINT: "http://minio.local:9000", MEMENTO_S3_BUCKET: "memento" });
+      const hash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
+      expect(sharedMediaCacheKey(hash)).toBe(`cache/device-media/${hash}`);
+
+      const sampleData = Buffer.from("0123456789abcdef-shared-media-payload");
+      const localFile = join(dir, `${hash}.mp4`);
+      await writeFile(localFile, sampleData);
+
+      // Oversized file (> 100 MB) is skipped by shared cache cap
+      expect(
+        await uploadSharedMediaCache(settings, hash, localFile, DEFAULT_SHARED_CACHE_MAX_BYTES + 1, "video/mp4", {
+          client: fakeS3,
+        }),
+      ).toBe(false);
+      expect(objects.size).toBe(0);
+
+      // Background prefetch downloads from device and mirrors to MinIO cache/device-media/<hash>
+      vi.spyOn(wsManager, "requestFileChunk").mockImplementation(async (_dev, _path, offset, len) =>
+        sampleData.subarray(offset, offset + len),
+      );
+      const prefetchedPath = join(dir, `prefetched_${hash}.mp4`);
+      await backgroundPrefetchMedia({
+        devToken: "dev-tok",
+        deviceId: "dev-1",
+        targetMachineName: null,
+        cleanPath: "/tmp/demo.mp4",
+        totalSize: sampleData.length,
+        cachedPath: prefetchedPath,
+        cacheKey: hash,
+        userScope: USER_A,
+        settings,
+        contentType: "video/mp4",
+        s3Client: fakeS3,
+        delayMs: 0,
+      });
+      expect(objects.has(`cache/device-media/${hash}`)).toBe(true);
+
+      // Another replica checks head & streams byte range directly from MinIO shared cache
+      clearSharedMediaHeadCacheForTests();
+      expect(await hasSharedMediaCache(settings, hash, sampleData.length, { client: fakeS3 })).toBe(true);
+      const stream = await openSharedMediaCacheStream(settings, hash, 10, 15, { client: fakeS3 });
+      expect(stream).not.toBeNull();
+      expect(await new Response(stream).text()).toBe("abcdef");
+
+      // Transient upload error is swallowed silently without throwing
+      failPuts = true;
+      expect(await uploadSharedMediaCache(settings, `${hash}2`, localFile, sampleData.length, "video/mp4", { client: fakeS3 })).toBe(
+        false,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("routes/projects.ts is slimmed under 950 lines, delegates to project-timeline & project-overview, and contains zero personal usernames", async () => {
+    const [routeSrc, timelineSrc, overviewSrc] = await Promise.all([
+      readFile(new URL("../src/routes/projects.ts", import.meta.url), "utf8"),
+      readFile(new URL("../src/services/project-timeline.ts", import.meta.url), "utf8"),
+      readFile(new URL("../src/services/project-overview.ts", import.meta.url), "utf8"),
+    ]);
+    const lineCount = routeSrc.split("\n").length;
+    expect(lineCount).toBeLessThan(950);
+    expect(routeSrc).toContain("project-timeline");
+    expect(routeSrc).toContain("project-overview");
+    expect(routeSrc).toContain("getProjectConversationsData");
+    expect(routeSrc).toContain("businessBlueprintFields");
+    for (const src of [routeSrc, timelineSrc, overviewSrc]) {
+      expect(src.toLowerCase()).not.toContain("haixingdong");
+      expect(src.toLowerCase()).not.toContain("donghaixing");
     }
   });
 });

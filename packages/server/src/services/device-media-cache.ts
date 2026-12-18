@@ -5,10 +5,14 @@ import { mkdir, readdir, realpath, rename, stat, unlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
+import type { S3Client } from "@aws-sdk/client-s3";
+
 import type { Settings } from "../config";
 import { ResilientKv } from "../lib/resilient-kv";
+import { formatErr, logWarnThrottled } from "../lib/throttled-log";
 import { cluster, PREFIX } from "./cluster";
 import { appendPartChunk, fileMatchesSize } from "./device-files";
+import { headRawObject, isS3Configured, openRawRangeStream, uploadFileToS3 } from "./storage";
 import { wsManager } from "./ws-manager";
 
 const FILE_STAT_CACHE_TTL = 600;
@@ -18,12 +22,19 @@ const INITIAL_CHUNK_TTL = 300;
 const MAX_CONCURRENT_PREFETCH = 2;
 const NEGATIVE_STAT_TTL = 60;
 const MAX_NEGATIVE_STAT_ENTRIES = 2000;
+const SHARED_HEAD_HIT_TTL_S = 300;
+const MAX_SHARED_HEAD_ENTRIES = 2000;
+
+export const DEVICE_MEDIA_SHARED_CACHE_PREFIX = "cache/device-media/";
+export const DEFAULT_SHARED_CACHE_MAX_BYTES = 100 * 1024 * 1024; // 100 MiB
 
 export const activePrefetchTasks = new Set<string>();
 export const prefetchReserved = new Map<string, number>();
 const knownCacheMap = new Map<string, [number, string]>();
 const initialChunkCache = new Map<string, [Buffer, number]>();
 const negativeStatCache = new Map<string, number>();
+const sharedHeadHitCache = new Map<string, [number, number]>();
+const inFlightSharedUploads = new Set<string>();
 
 const fstatKv = new ResilientKv({
   name: "device_fstat",
@@ -73,6 +84,148 @@ export async function getMediaCacheDir(): Promise<string> {
 export function resetMediaCacheDirForTests(): void {
   cachedMediaCacheDir = null;
   mediaCacheDirPromise = null;
+}
+
+export function clearSharedMediaHeadCacheForTests(): void {
+  sharedHeadHitCache.clear();
+  inFlightSharedUploads.clear();
+}
+
+export function sharedMediaCacheKey(cacheKey: string): string {
+  const cleanHash = String(cacheKey || "").replace(/[^A-Za-z0-9_-]/g, "");
+  if (!cleanHash) throw new Error("Invalid device media cache key");
+  return `${DEVICE_MEDIA_SHARED_CACHE_PREFIX}${cleanHash}`;
+}
+
+export function canUseSharedMediaCache(
+  settings: Pick<Settings, "storageDir" | "s3Endpoint" | "s3Bucket"> | null | undefined,
+  totalSize?: number,
+  maxBytes = DEFAULT_SHARED_CACHE_MAX_BYTES,
+  opts?: { client?: S3Client | null },
+): boolean {
+  if (!opts?.client && !isS3Configured(settings)) return false;
+  if (totalSize !== undefined && (!Number.isFinite(totalSize) || totalSize <= 0 || totalSize > maxBytes)) {
+    return false;
+  }
+  return true;
+}
+
+function sharedHeadMapKey(settings: Pick<Settings, "s3Endpoint" | "s3Bucket">, objectKey: string): string {
+  return `${settings.s3Endpoint || ""}|${settings.s3Bucket || ""}|${objectKey}`;
+}
+
+function rememberSharedHeadHit(mapKey: string, size: number): void {
+  sharedHeadHitCache.delete(mapKey);
+  sharedHeadHitCache.set(mapKey, [size, Date.now() / 1000]);
+  while (sharedHeadHitCache.size > MAX_SHARED_HEAD_ENTRIES) {
+    const oldest = sharedHeadHitCache.keys().next().value;
+    if (oldest === undefined) break;
+    sharedHeadHitCache.delete(oldest);
+  }
+}
+
+/**
+ * Checks whether the shared MinIO/S3 second-tier cache (`cache/device-media/<hash>`) holds
+ * a verified copy matching `expectedSize`.
+ */
+export async function hasSharedMediaCache(
+  settings: Settings,
+  cacheKey: string,
+  expectedSize: number,
+  opts?: { maxBytes?: number; client?: S3Client | null; bypassHeadCache?: boolean },
+): Promise<boolean> {
+  if (!canUseSharedMediaCache(settings, expectedSize, opts?.maxBytes ?? DEFAULT_SHARED_CACHE_MAX_BYTES, opts)) {
+    return false;
+  }
+  let objectKey: string;
+  try {
+    objectKey = sharedMediaCacheKey(cacheKey);
+  } catch {
+    return false;
+  }
+  const mapKey = sharedHeadMapKey(settings, objectKey);
+  if (!opts?.bypassHeadCache) {
+    const hit = sharedHeadHitCache.get(mapKey);
+    if (hit) {
+      if (Date.now() / 1000 - hit[1] < SHARED_HEAD_HIT_TTL_S && hit[0] === expectedSize) {
+        return true;
+      }
+      sharedHeadHitCache.delete(mapKey);
+    }
+  }
+  const meta = await headRawObject(settings, objectKey, { client: opts?.client });
+  if (meta && meta.size === expectedSize) {
+    rememberSharedHeadHit(mapKey, expectedSize);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Opens a direct Range passthrough stream from the shared MinIO/S3 L2 cache (`cache/device-media/<hash>`).
+ * Returns `null` on miss/error so callers seamlessly fall back to the remote device origin.
+ */
+export async function openSharedMediaCacheStream(
+  settings: Settings,
+  cacheKey: string,
+  start: number,
+  end: number,
+  opts?: { client?: S3Client | null },
+): Promise<ReadableStream<Uint8Array> | null> {
+  if (!canUseSharedMediaCache(settings, undefined, DEFAULT_SHARED_CACHE_MAX_BYTES, opts)) return null;
+  let objectKey: string;
+  try {
+    objectKey = sharedMediaCacheKey(cacheKey);
+  } catch {
+    return null;
+  }
+  const stream = await openRawRangeStream(settings, objectKey, start, end, { client: opts?.client });
+  if (!stream) {
+    sharedHeadHitCache.delete(sharedHeadMapKey(settings, objectKey));
+    return null;
+  }
+  return stream;
+}
+
+/**
+ * Best-effort async upload of a locally cached device media file into MinIO/S3 (`cache/device-media/<hash>`)
+ * for cross-replica reuse. Enforces the size cap (default 100 MiB) and logs throttled warnings on failure.
+ */
+export async function uploadSharedMediaCache(
+  settings: Settings,
+  cacheKey: string,
+  localFilePath: string,
+  totalSize: number,
+  contentType = "application/octet-stream",
+  opts?: { maxBytes?: number; client?: S3Client | null },
+): Promise<boolean> {
+  const maxBytes = opts?.maxBytes ?? DEFAULT_SHARED_CACHE_MAX_BYTES;
+  if (!canUseSharedMediaCache(settings, totalSize, maxBytes, opts)) return false;
+  let objectKey: string;
+  try {
+    objectKey = sharedMediaCacheKey(cacheKey);
+  } catch {
+    return false;
+  }
+  const mapKey = sharedHeadMapKey(settings, objectKey);
+  if (inFlightSharedUploads.has(mapKey)) return false;
+  inFlightSharedUploads.add(mapKey);
+  try {
+    const ok = await uploadFileToS3(settings, objectKey, localFilePath, contentType, { client: opts?.client });
+    if (ok) {
+      rememberSharedHeadHit(mapKey, totalSize);
+      return true;
+    }
+    return false;
+  } catch (err) {
+    logWarnThrottled("device-media-cache:s3-upload", "shared media cache upload failed", {
+      key: objectKey,
+      err: formatErr(err),
+    });
+    return false;
+  } finally {
+    inFlightSharedUploads.delete(mapKey);
+  }
 }
 
 export function rememberKnownCache(userScope: string, devScope: string, cleanPath: string, totalSize: number, cachedPath: string): void {
@@ -249,12 +402,45 @@ export async function backgroundPrefetchMedia(params: {
   cachedPath: string;
   cacheKey: string;
   userScope: string;
+  settings?: Settings;
+  contentType?: string;
+  sharedCacheMaxBytes?: number;
+  s3Client?: S3Client | null;
+  delayMs?: number;
 }): Promise<void> {
   const partPath = `${params.cachedPath}.part`;
+  const mirrorToSharedCache = async () => {
+    if (!params.settings) return;
+    const maxBytes = params.sharedCacheMaxBytes ?? DEFAULT_SHARED_CACHE_MAX_BYTES;
+    if (!canUseSharedMediaCache(params.settings, params.totalSize, maxBytes, { client: params.s3Client })) return;
+    try {
+      const alreadyThere = await hasSharedMediaCache(params.settings, params.cacheKey, params.totalSize, {
+        maxBytes,
+        client: params.s3Client,
+      });
+      if (!alreadyThere) {
+        await uploadSharedMediaCache(
+          params.settings,
+          params.cacheKey,
+          params.cachedPath,
+          params.totalSize,
+          params.contentType || "application/octet-stream",
+          { maxBytes, client: params.s3Client },
+        );
+      }
+    } catch (err) {
+      logWarnThrottled("device-media-cache:prefetch-mirror", "background prefetch shared cache upload failed", {
+        cacheKey: params.cacheKey,
+        err: formatErr(err),
+      });
+    }
+  };
   try {
-    await new Promise((r) => setTimeout(r, 3500));
+    const delayMs = params.delayMs ?? 3500;
+    if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
     if (await fileMatchesSize(params.cachedPath, params.totalSize)) {
       rememberKnownCache(params.userScope, params.devToken, params.cleanPath, params.totalSize, params.cachedPath);
+      await mirrorToSharedCache();
       return;
     }
     const chunkSize = 2 * 1024 * 1024;
@@ -288,6 +474,7 @@ export async function backgroundPrefetchMedia(params: {
     if (await fileMatchesSize(partPath, params.totalSize)) {
       await rename(partPath, params.cachedPath);
       rememberKnownCache(params.userScope, params.devToken, params.cleanPath, params.totalSize, params.cachedPath);
+      await mirrorToSharedCache();
     }
   } catch {
     /* ignore background prefetch failure */

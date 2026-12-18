@@ -60,6 +60,7 @@ import {
   cleanupStaleLocalMultipartDirs,
   uploadBytes,
 } from "./storage";
+import { getRuntimeSystemSettings } from "./system-settings";
 import { dueNow, learnTodos, reminderText } from "./todos";
 import { tokenizeForIndex } from "./tokenize";
 import { userMachineIds } from "./visibility";
@@ -490,8 +491,9 @@ export async function runHealthCheck(deps: SchedulerDeps): Promise<{ alerted: nu
   const aiCfg = !deps.settings.aiApiKey ? loadSettings() : deps.settings;
   const base = (aiCfg.aiBaseUrl || "").replace(/\/+$/, "");
   const key = (aiCfg.aiApiKey || "").trim();
-  const threshold = aiCfg.aiBalanceAlert || 10;
-  if (key && base.includes("api.deepseek.com")) {
+  const runtimeCfg = await getRuntimeSystemSettings(deps.db, aiCfg, r);
+  const threshold = runtimeCfg.ai_balance_alert;
+  if (key && threshold > 0 && base.includes("api.deepseek.com")) {
     try {
       const resp = await fetch(`${base}/user/balance`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });
       if (resp.ok) {

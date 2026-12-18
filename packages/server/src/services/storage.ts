@@ -202,6 +202,12 @@ export function signVideoLinksInText<T>(text: T, secretKey: string, now?: number
 const s3Clients = new Map<string, S3Client>();
 const ensuredBuckets = new Set<string>();
 
+export function isS3Configured(
+  settings: Pick<Settings, "storageDir" | "s3Endpoint" | "s3Bucket"> | null | undefined,
+): boolean {
+  return Boolean(settings && !settings.storageDir && settings.s3Endpoint && settings.s3Bucket);
+}
+
 function getS3Client(settings: Settings): S3Client | null {
   if (settings.storageDir) return null;
   if (!settings.s3Endpoint) return null;
@@ -361,6 +367,12 @@ export const BUCKET_LIFECYCLE_RULES: LifecycleRule[] = [
     Expiration: { Days: 90 },
   },
   {
+    ID: "memento-cache-expire-7d",
+    Status: "Enabled",
+    Filter: { Prefix: "cache/" },
+    Expiration: { Days: 7 },
+  },
+  {
     ID: "memento-abort-incomplete-multipart-1d",
     Status: "Enabled",
     Filter: { Prefix: "" },
@@ -373,6 +385,7 @@ const MANAGED_LIFECYCLE_IDS = new Set(BUCKET_LIFECYCLE_RULES.map((r) => r.ID!));
 /**
  * Idempotently configures S3/MinIO bucket lifecycle rules:
  * - `backups/` expires after 90 days (DB stats snapshots).
+ * - `cache/` expires after 7 days (shared multi-replica device media cache).
  * - Incomplete multipart uploads abort after 1 day.
  * IMPORTANT: Never attaches any automatic expiration rule to `filmkit-backups/` (user production assets).
  * Preserves any existing unrelated rules and never fails startup if S3 lacks lifecycle support/permission.
@@ -564,6 +577,98 @@ const IMAGE_LINK_RE = /\/api\/media\/image\/[A-Za-z0-9_.\-/]+(?:\?[^\s)"'>]*)?/g
 const FILE_LINK_RE = /\/api\/media\/file\/[A-Za-z0-9_.\-/]+(?:\?[^\s)"'>]*)?/g;
 const CHAT_IMG_PATH_RE = /(?:\/tmp\/memento_images|\/data2\/memento\/images)\/([A-Za-z0-9_-]{1,80})\/(image_[A-Za-z0-9_]{1,40}\.(?:png|jpe?g|webp|gif|bmp|avif))/gi;
 const CHAT_ATT_PATH_RE = /(?:\/tmp\/memento_attachments|\/data2\/memento\/attachments)\/([A-Za-z0-9_-]{1,80})\/(att_[A-Za-z0-9_.-]{1,96})/gi;
+const RAW_CHAT_IMG_KEY_RE = /\bchat-images\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_.-]{1,96}/g;
+const RAW_CHAT_ATT_KEY_RE = /\bchat-attachments\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_.-]{1,120}/g;
+
+/**
+ * Recursively extracts all referenced media/upload storage object keys
+ * (`files/u/...`, `images/...`, `videos/u/...`, `chat-images/...`, `chat-attachments/...`)
+ * from an arbitrary turn payload or nested JSON value.
+ */
+export function extractStorageKeysFromValue(value: unknown, userId?: string | null): string[] {
+  const keys = new Set<string>();
+  const visited = new WeakSet<object>();
+
+  const scanString = (text: string) => {
+    if (!text) return;
+    if (text.includes(MEDIA_VIDEO_PREFIX)) {
+      for (const m of text.matchAll(VIDEO_LINK_RE)) {
+        const path = m[0].split("?", 1)[0]!;
+        try {
+          const k = videoMediaKey(path.slice(MEDIA_VIDEO_PREFIX.length));
+          if (k.startsWith("videos/u/")) keys.add(k);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    if (text.includes(MEDIA_IMAGE_PREFIX)) {
+      for (const m of text.matchAll(IMAGE_LINK_RE)) {
+        const path = m[0].split("?", 1)[0]!;
+        try {
+          const k = mediaKey(path.slice(MEDIA_IMAGE_PREFIX.length));
+          if (k.startsWith("images/")) keys.add(k);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    if (text.includes(MEDIA_FILE_PREFIX)) {
+      for (const m of text.matchAll(FILE_LINK_RE)) {
+        const path = m[0].split("?", 1)[0]!;
+        try {
+          const k = fileMediaKey(path.slice(MEDIA_FILE_PREFIX.length));
+          if (k.startsWith("files/u/")) keys.add(k);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    if (userId && (text.includes("/tmp/memento_images/") || text.includes("/data2/memento/images/"))) {
+      for (const m of text.matchAll(CHAT_IMG_PATH_RE)) {
+        keys.add(`chat-images/${userId}/${m[1]}/${m[2]!.toLowerCase()}`);
+      }
+    }
+    if (userId && (text.includes("/tmp/memento_attachments/") || text.includes("/data2/memento/attachments/"))) {
+      for (const m of text.matchAll(CHAT_ATT_PATH_RE)) {
+        keys.add(`chat-attachments/${userId}/${m[1]}/${m[2]!.toLowerCase()}.ref`);
+      }
+    }
+    if (text.includes("chat-images/")) {
+      for (const m of text.matchAll(RAW_CHAT_IMG_KEY_RE)) {
+        const k = m[0];
+        if (!k.includes("..")) keys.add(k);
+      }
+    }
+    if (text.includes("chat-attachments/")) {
+      for (const m of text.matchAll(RAW_CHAT_ATT_KEY_RE)) {
+        const k = m[0];
+        if (!k.includes("..")) keys.add(k);
+      }
+    }
+  };
+
+  const walk = (v: unknown, depth: number) => {
+    if (v === null || v === undefined || depth > 12) return;
+    if (typeof v === "string") {
+      scanString(v);
+      return;
+    }
+    if (typeof v !== "object") return;
+    if (visited.has(v)) return;
+    visited.add(v);
+    if (Array.isArray(v)) {
+      for (const item of v) walk(item, depth + 1);
+      return;
+    }
+    for (const child of Object.values(v as Record<string, unknown>)) {
+      walk(child, depth + 1);
+    }
+  };
+
+  walk(value, 0);
+  return [...keys];
+}
 
 /** Extract storage keys owned by a conversation's turns (user-scoped videos, files, chat-images & attachment refs). */
 export function extractConversationMediaKeys(turns: unknown, userId?: string | null): string[] {
@@ -1157,6 +1262,87 @@ export async function openRangeStream(
   }
 }
 
+export async function headRawObject(
+  settings: Settings,
+  key: string,
+  opts?: { client?: S3Client | null },
+): Promise<{ size: number; contentType: string } | null> {
+  const cleanKey = String(key || "").replace(/^\/+/, "");
+  if (!cleanKey || cleanKey.includes("..") || cleanKey.includes("\x00")) return null;
+  if (settings.storageDir && !opts?.client) return null;
+  const client = opts?.client !== undefined ? opts.client : getS3Client(settings);
+  if (!client) return null;
+  try {
+    const resp = await client.send(new HeadObjectCommand({ Bucket: settings.s3Bucket, Key: cleanKey }));
+    const size = Number(resp.ContentLength ?? -1);
+    if (!Number.isFinite(size) || size < 0) return null;
+    return { size, contentType: resp.ContentType || guessMimeFromExt(cleanKey, "application/octet-stream") };
+  } catch {
+    return null;
+  }
+}
+
+export async function openRawRangeStream(
+  settings: Settings,
+  key: string,
+  start: number,
+  end: number,
+  opts?: { client?: S3Client | null },
+): Promise<ReadableStream<Uint8Array> | null> {
+  const cleanKey = String(key || "").replace(/^\/+/, "");
+  if (!cleanKey || cleanKey.includes("..") || cleanKey.includes("\x00")) return null;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) return null;
+  if (settings.storageDir && !opts?.client) return null;
+  const client = opts?.client !== undefined ? opts.client : getS3Client(settings);
+  if (!client) return null;
+  try {
+    const resp = await client.send(
+      new GetObjectCommand({
+        Bucket: settings.s3Bucket,
+        Key: cleanKey,
+        Range: `bytes=${start}-${end}`,
+      }),
+    );
+    return bodyToWebReadableStream(resp.Body);
+  } catch (err) {
+    logWarnThrottled("storage:s3-raw-range", "S3 openRawRangeStream failed", { key: cleanKey, err: formatErr(err) });
+    return null;
+  }
+}
+
+export async function uploadFileToS3(
+  settings: Settings,
+  key: string,
+  localFilePath: string,
+  contentType = "application/octet-stream",
+  opts?: { client?: S3Client | null },
+): Promise<boolean> {
+  const cleanKey = String(key || "").replace(/^\/+/, "");
+  if (!cleanKey || cleanKey.includes("..") || cleanKey.includes("\x00")) return false;
+  if (settings.storageDir && !opts?.client) return false;
+  const client = opts?.client !== undefined ? opts.client : getS3Client(settings);
+  if (!client) return false;
+  try {
+    await ensureBucket(settings, client);
+    const st = await stat(localFilePath);
+    if (!st.isFile() || st.size <= 0) return false;
+    const body = st.size <= STREAM_PART_BYTES ? await readFile(localFilePath) : createReadStream(localFilePath);
+    await client.send(
+      new PutObjectCommand({
+        Bucket: settings.s3Bucket,
+        Key: cleanKey,
+        Body: body,
+        ContentLength: st.size,
+        ContentType: contentType,
+      }),
+    );
+    return true;
+  } catch (err) {
+    logWarnThrottled("storage:s3-upload-file", "S3 uploadFileToS3 failed", { key: cleanKey, err: formatErr(err) });
+    return false;
+  }
+}
+
 export async function headVideoObject(settings: Settings, key: string): Promise<[number | null, string]> {
   const normalized = videoMediaKey(key);
   const client = getS3Client(settings);
@@ -1680,6 +1866,124 @@ function buildLegacyRefPatterns(key: string): { ownerUid: string | null; pattern
   return { ownerUid: null, patterns: [] };
 }
 
+export const STORAGE_REFS_BACKFILLED_KEY = "memento:gc:refs_backfilled_v1";
+
+export interface StorageRefsBackfillResult {
+  scannedTurns: number;
+  insertedRefs: number;
+  batches: number;
+  skipped: boolean;
+}
+
+/**
+ * Idempotently backfills historical `ask_conversation_turns` media references into `storage_object_refs`
+ * using `(conversation_id, turn_index)` keyset pagination so orphan GC never needs full-table LIKE scans.
+ */
+export async function backfillStorageObjectRefs(
+  db: Db | null | undefined,
+  opts?: { redis?: Redis | null; batchSize?: number; force?: boolean },
+): Promise<StorageRefsBackfillResult> {
+  if (!db || typeof (db as { execute?: unknown }).execute !== "function") {
+    return { scannedTurns: 0, insertedRefs: 0, batches: 0, skipped: true };
+  }
+  const redis = opts?.redis ?? null;
+  if (redis && !opts?.force) {
+    const done = await redis.get(STORAGE_REFS_BACKFILLED_KEY).catch(() => null);
+    if (done) {
+      return { scannedTurns: 0, insertedRefs: 0, batches: 0, skipped: true };
+    }
+  }
+  const batchSize = Math.max(1, Math.min(2000, Math.floor(opts?.batchSize ?? 500)));
+  let lastConvId: string | null = null;
+  let lastTurnIndex = -1;
+  let scannedTurns = 0;
+  let insertedRefs = 0;
+  let batches = 0;
+
+  try {
+    while (true) {
+      const rows = (await db.execute(
+        lastConvId === null
+          ? sql`
+              SELECT t.conversation_id::text AS conversation_id, t.turn_index, t.payload, c.user_id::text AS user_id
+              FROM ask_conversation_turns t
+              LEFT JOIN ask_conversations c ON c.id = t.conversation_id
+              ORDER BY t.conversation_id ASC, t.turn_index ASC
+              LIMIT ${batchSize}
+            `
+          : sql`
+              SELECT t.conversation_id::text AS conversation_id, t.turn_index, t.payload, c.user_id::text AS user_id
+              FROM ask_conversation_turns t
+              LEFT JOIN ask_conversations c ON c.id = t.conversation_id
+              WHERE (t.conversation_id, t.turn_index) > (${lastConvId}::uuid, ${lastTurnIndex})
+              ORDER BY t.conversation_id ASC, t.turn_index ASC
+              LIMIT ${batchSize}
+            `,
+      )) as unknown as Array<{
+        conversation_id?: string | null;
+        turn_index?: number | string | null;
+        payload?: unknown;
+        user_id?: string | null;
+      }>;
+
+      if (!Array.isArray(rows) || !rows.length) break;
+      batches += 1;
+      scannedTurns += rows.length;
+
+      const batchDedup = new Map<string, { objectKey: string; ownerUserId: string | null; refType: string; refId: string }>();
+      for (const r of rows) {
+        const convId = typeof r?.conversation_id === "string" ? r.conversation_id : "";
+        if (!convId) continue;
+        const uid = normalizeUuid(r?.user_id ?? null);
+        const keys = extractStorageKeysFromValue(r?.payload, uid);
+        for (const objectKey of keys) {
+          if (batchDedup.has(objectKey)) continue;
+          const inferredOwner = uid ?? buildLegacyRefPatterns(objectKey).ownerUid;
+          batchDedup.set(objectKey, {
+            objectKey,
+            ownerUserId: inferredOwner,
+            refType: "conversation",
+            refId: convId.slice(0, 128),
+          });
+        }
+      }
+
+      if (batchDedup.size) {
+        const toInsert = [...batchDedup.values()];
+        for (let i = 0; i < toInsert.length; i += 500) {
+          const chunk = toInsert.slice(i, i + 500);
+          await db
+            .insert(storageObjectRefs)
+            .values(chunk)
+            .onConflictDoNothing({ target: storageObjectRefs.objectKey });
+          insertedRefs += chunk.length;
+        }
+      }
+
+      const tail = rows[rows.length - 1];
+      const nextConvId = typeof tail?.conversation_id === "string" ? tail.conversation_id : null;
+      const nextTurnIndex = Number(tail?.turn_index ?? -1);
+      if (!nextConvId || !Number.isFinite(nextTurnIndex)) break;
+      if (nextConvId === lastConvId && nextTurnIndex === lastTurnIndex) break;
+      lastConvId = nextConvId;
+      lastTurnIndex = nextTurnIndex;
+      if (rows.length < batchSize) break;
+    }
+
+    if (redis) {
+      await redis.set(STORAGE_REFS_BACKFILLED_KEY, "1").catch(() => {});
+    }
+    return { scannedTurns, insertedRefs, batches, skipped: false };
+  } catch (err) {
+    logWarnThrottled("storage:backfill-refs", "storage_object_refs backfill failed", {
+      scannedTurns,
+      insertedRefs,
+      err: formatErr(err),
+    });
+    return { scannedTurns, insertedRefs, batches, skipped: false };
+  }
+}
+
 /**
  * Bounded, cursor-resumable GC for orphan uploaded media across `files/u/`, `images/`, `videos/u/`,
  * `chat-images/`, and `chat-attachments/` older than `maxAgeMs`.
@@ -1691,8 +1995,11 @@ export async function cleanupOrphanUploadedFiles(
   settings: Settings,
   maxAgeMs = 24 * 3600_000,
   maxScan = 200,
-  opts?: { redis?: Redis | null; client?: S3Client | null; legacyFallbackBudget?: number },
+  opts?: { redis?: Redis | null; client?: S3Client | null; legacyFallbackBudget?: number; skipBackfill?: boolean },
 ): Promise<{ scanned: number; deleted: number; skippedByRefTable: number; legacyChecked: number }> {
+  if (!opts?.skipBackfill) {
+    await backfillStorageObjectRefs(db, { redis: opts?.redis }).catch(() => {});
+  }
   const cutoffMs = Date.now() - maxAgeMs;
   const candidates =
     settings.storageDir && !opts?.client

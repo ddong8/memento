@@ -33,6 +33,7 @@ import {
   videoMediaKey,
   videoSignatureOk,
 } from "../services/storage";
+import { getRuntimeSystemSettings } from "../services/system-settings";
 import { seesAll } from "../services/visibility";
 
 export const mediaRoutes = new Hono<AppEnv>();
@@ -223,8 +224,9 @@ mediaRoutes.get("/video/*", async (c) => {
 
 mediaRoutes.get("/config", async (c) => {
   await currentUser(c);
-  const { settings } = c.var.deps;
-  const maxBytes = resolveMaxAttachmentBytes(settings);
+  const { db, settings, redis } = c.var.deps;
+  const runtime = await getRuntimeSystemSettings(db, settings, redis());
+  const maxBytes = resolveMaxAttachmentBytes({ maxAttachmentMb: runtime.max_attachment_mb });
   return c.json({
     max_attachment_bytes: maxBytes,
     max_attachment_mb: Math.round(maxBytes / (1024 * 1024)),
@@ -245,7 +247,9 @@ mediaRoutes.post("/upload", async (c) => {
   const rlKey = `media_upload:user:${user.id}`;
   await rateLimit.check(r, rlKey, MEDIA_UPLOAD_LIMIT_MAX);
   await rateLimit.hit(r, rlKey, MEDIA_UPLOAD_LIMIT_WINDOW);
-  const maxBytes = resolveMaxAttachmentBytes(settings);
+  const runtime = await getRuntimeSystemSettings(db, settings, r);
+  const effectiveSettings = { ...settings, maxAttachmentMb: runtime.max_attachment_mb };
+  const maxBytes = resolveMaxAttachmentBytes(effectiveSettings);
   const contentLen = Number(c.req.header("content-length") || 0);
   if (Number.isFinite(contentLen) && contentLen > maxBytes + 2 * 1024 * 1024) {
     throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(maxBytes / (1024 * 1024))} MB）`);
@@ -268,7 +272,7 @@ mediaRoutes.post("/upload", async (c) => {
     throw new HttpError(413, `附件大小超过上限（最大 ${Math.round(maxBytes / (1024 * 1024))} MB）`);
   }
   const buf = Buffer.from(await file.arrayBuffer());
-  const attachment = await storeUploadedAttachment(settings, user.id, {
+  const attachment = await storeUploadedAttachment(effectiveSettings, user.id, {
     name: file.name || "attachment.bin",
     mime: file.type || null,
     data: buf,
@@ -281,7 +285,7 @@ mediaRoutes.post("/upload", async (c) => {
 });
 
 mediaRoutes.post("/upload/init", async (c) => {
-  const { settings, redis } = c.var.deps;
+  const { db, settings, redis } = c.var.deps;
   const user = await currentUser(c);
   const r = redis();
   const rlKey = `media_upload_init:user:${user.id}`;
@@ -293,7 +297,9 @@ mediaRoutes.post("/upload/init", async (c) => {
   const size = typeof body.size === "number" ? body.size : Number(body.size);
   const headBase64 = typeof body.head_base64 === "string" ? body.head_base64 : null;
   const partSize = typeof body.part_size === "number" ? body.part_size : null;
-  const result = await initChunkedAttachmentUpload(settings, redis(), user.id, {
+  const runtime = await getRuntimeSystemSettings(db, settings, r);
+  const effectiveSettings = { ...settings, maxAttachmentMb: runtime.max_attachment_mb };
+  const result = await initChunkedAttachmentUpload(effectiveSettings, r, user.id, {
     name,
     mime,
     size,

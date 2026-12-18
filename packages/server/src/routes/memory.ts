@@ -242,7 +242,7 @@ memoryRoutes.get("/search", async (c) => {
   const pattern = `%${q}%`;
   const qLow = q.toLowerCase();
 
-  const entConds: SQL[] = [or(ilike(knowledgeEntities.name, pattern), ilike(knowledgeEntities.summary, pattern))!];
+  const entConds: SQL[] = [sql`(${knowledgeEntities.name} || ' ' || coalesce(${knowledgeEntities.summary}, '')) ILIKE ${pattern}`];
   if (!admin) entConds.push(eq(knowledgeEntities.userId, user.id));
   const rankExpr = sql`CASE WHEN lower(${knowledgeEntities.name}) = ${qLow} THEN 0 WHEN ${knowledgeEntities.name} ILIKE ${`${q}%`} THEN 1 WHEN ${knowledgeEntities.name} ILIKE ${pattern} THEN 2 ELSE 3 END`;
 

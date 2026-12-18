@@ -601,10 +601,16 @@ export async function executeKnowledgeTool(
       const q = String(args.query ?? "").trim();
       if (!q) return { output: "缺少 query" };
       const limit = Math.min(20, Math.max(1, Number(args.limit ?? 8)));
+      const pattern = `%${q}%`;
       const ents = await db
         .select()
         .from(knowledgeEntities)
-        .where(and(eq(knowledgeEntities.userId, user.id), or(ilike(knowledgeEntities.name, `%${q}%`), ilike(knowledgeEntities.summary, `%${q}%`))))
+        .where(
+          and(
+            eq(knowledgeEntities.userId, user.id),
+            sql`(${knowledgeEntities.name} || ' ' || coalesce(${knowledgeEntities.summary}, '')) ILIKE ${pattern}`,
+          ),
+        )
         .orderBy(desc(knowledgeEntities.updatedAt))
         .limit(limit);
       if (!ents.length) return { output: `知识图谱中未找到「${q}」相关实体。` };

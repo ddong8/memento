@@ -19,6 +19,7 @@ import { notifyUser } from "./notify";
 import { DETACH_DEVICE_TASK } from "./detach";
 import { listUserDevices, runOnDevice } from "./orchestrator";
 import { displayDeviceName } from "./task-alerts";
+import { getRuntimeSystemSettings } from "./system-settings";
 import { modelFamily } from "./model-family";
 import { findMachineByIdOrHash } from "./user-filter";
 import { wsManager } from "./ws-manager";
@@ -1071,6 +1072,10 @@ export async function runStep(deps: Deps, planId: string, sid: string, attempt: 
   if (!plan || !user || !step || step.status !== "running" || step.attempts !== attempt) return;
 
   const opts = (plan.options && typeof plan.options === "object" ? plan.options : {}) as Record<string, unknown>;
+  const runtimeCfg = await getRuntimeSystemSettings(deps.db, deps.settings, deps.redis());
+  const timeoutCeiling = runtimeCfg.plan_step_timeout_s || STEP_TIMEOUT;
+  const requestedTimeout = Number(opts.step_timeout || timeoutCeiling);
+  const effectiveTimeout = Math.max(60, Math.min(timeoutCeiling, Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : timeoutCeiling));
   let result: Record<string, unknown> | null = null;
   let recorded: Promise<unknown> | null = null;
   try {
@@ -1081,7 +1086,7 @@ export async function runStep(deps: Deps, planId: string, sid: string, attempt: 
       prompt: buildStepPrompt(plan, step, steps),
       cwd: plan.cwd,
       model: step.model || null,
-      timeoutSeconds: Number(opts.step_timeout || STEP_TIMEOUT),
+      timeoutSeconds: effectiveTimeout,
       signal,
       onEvent: (ev) => {
         // runOnDevice reports the task as task_progress once the device has it (the port waited for a
@@ -1261,7 +1266,10 @@ export async function advancePlan(deps: Deps, planId: string, given?: { snapshot
   if (!prog.ready.length) return;
 
   const opts = (plan.options && typeof plan.options === "object" ? plan.options : {}) as Record<string, unknown>;
-  const parallel = Number(opts.max_parallel || DEFAULT_PARALLEL);
+  const runtimeCfg = await getRuntimeSystemSettings(deps.db, deps.settings, deps.redis());
+  const maxConcurrent = runtimeCfg.plan_max_concurrent_steps || DEFAULT_PARALLEL;
+  const requestedParallel = Number(opts.max_parallel || maxConcurrent);
+  const parallel = Math.max(1, Math.min(maxConcurrent, Number.isFinite(requestedParallel) && requestedParallel > 0 ? requestedParallel : maxConcurrent));
   const curRunning = steps.filter((s) => s.status === "running").length;
   if (curRunning >= parallel) return;
 

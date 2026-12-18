@@ -1021,6 +1021,13 @@ export const storageObjectRefs = pgTable("storage_object_refs", {
 	index("idx_storage_object_refs_ref").using("btree", table.refType.asc().nullsLast().op("text_ops"), table.refId.asc().nullsLast().op("text_ops")),
 ]);
 
+export const systemSettings = pgTable("system_settings", {
+	key: text().primaryKey().notNull(),
+	value: jsonb().notNull(),
+	updatedBy: uuid("updated_by"),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+});
+
 export const schemaMigrations = pgTable("schema_migrations", {
 	version: varchar({ length: 64 }).primaryKey().notNull(),
 	appliedAt: timestamp("applied_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`).notNull(),

@@ -190,6 +190,13 @@ export function parseEventId(value: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+export function closeAllSseStreams(): void {
+  for (const sub of [...subscribers]) {
+    subscribers.delete(sub);
+    sub.push(null);
+  }
+}
+
 export function subscribeStream(userId: string, since: number | null, signal?: AbortSignal): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const queue: (SseEvent | null)[] = [];

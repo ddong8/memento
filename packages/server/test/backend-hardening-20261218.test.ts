@@ -1388,6 +1388,40 @@ describe("Closing gaps: storage_object_refs backfill, trgm dedupe, system_settin
       expect(src.toLowerCase()).not.toContain("donghaixing");
     }
   });
+
+  it("draining AskRunRegistry refuses handover adoption even with 0 local runs, and closeAllSseStreams closes active SSE cleanly", async () => {
+    const { AskRunRegistry } = await import("../src/services/ask-runs");
+    const { setServerDraining } = await import("../src/routes/health");
+    const { closeAllSseStreams, subscribeStream } = await import("../src/services/sse");
+
+    // 1) Idle replica calling drain() marks itself draining and refuses tryAdopt()
+    const idleReg = new AskRunRegistry();
+    expect(idleReg.isDraining()).toBe(false);
+    await idleReg.drain();
+    expect(idleReg.isDraining()).toBe(true);
+    expect(await idleReg.tryAdopt("run-stolen-check")).toBe(false);
+
+    // 2) Global serverDraining flag also blocks adoption on any fresh registry instance
+    const otherReg = new AskRunRegistry();
+    expect(otherReg.isDraining()).toBe(false);
+    setServerDraining(true);
+    try {
+      expect(otherReg.isDraining()).toBe(true);
+      expect(await otherReg.tryAdopt("run-stolen-check-2")).toBe(false);
+    } finally {
+      setServerDraining(false);
+    }
+    expect(otherReg.isDraining()).toBe(false);
+
+    // 3) closeAllSseStreams terminates open /api/events/stream readers immediately on shutdown
+    const stream = subscribeStream("user-shutdown-test", null);
+    const reader = stream.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false); // initial keepalive
+    closeAllSseStreams();
+    const second = await reader.read();
+    expect(second.done).toBe(true);
+  });
 });
 
 // Keep writeFile import used only if needed by future test cases

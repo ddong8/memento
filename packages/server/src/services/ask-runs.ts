@@ -11,6 +11,7 @@ import type { Deps } from "../context";
 import { deviceTasks, users } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { formatErr, logWarnThrottled } from "../lib/throttled-log";
+import { isServerDraining } from "../routes/health";
 import { peekFollowups, popFollowups } from "./ask-followups";
 import { recordStoppedOrphans } from "./ask-store";
 import { cluster, OWN_TTL, PREFIX } from "./cluster";
@@ -881,7 +882,17 @@ export class AskRunRegistry {
   readonly resumers: Record<string, RunResumer> = {};
   private depsRef: Deps | null = null;
   private clusterWired = false;
+  private draining = false;
+  private adoptSweepTimer: ReturnType<typeof setInterval> | null = null;
   private followupRunner: ((deps: Deps, convId: string, userId: string, text: string) => Promise<void>) | null = null;
+
+  isDraining(): boolean {
+    return this.draining || isServerDraining();
+  }
+
+  resetDrainingForTests(): void {
+    this.draining = false;
+  }
 
   bindDeps(deps: Deps): void {
     this.depsRef = deps;
@@ -899,7 +910,7 @@ export class AskRunRegistry {
       return { cancelled: false };
     });
     cluster.on(CH_HANDOVER, async (_ch, msg) => {
-      if (msg.origin === cluster.podId) return;
+      if (this.isDraining() || msg.origin === cluster.podId) return;
       const runId = String(msg.run_id ?? "");
       if (runId) await this.tryAdopt(runId);
     });
@@ -909,8 +920,8 @@ export class AskRunRegistry {
     // A rolling deploy starts the new replicas first: at their start nothing is handed over yet, and the old one's
     // announcement could go out as its Redis connection closed. Runs left that way showed as ended while their agent
     // went on ("按钮和灵动岛与真实回复状态不同步", 2026-12-04): every replica sweeps for them.
-    const sweep = setInterval(() => void this.adoptPendingHandovers(), ADOPT_SWEEP_MS);
-    sweep.unref?.();
+    this.adoptSweepTimer = setInterval(() => void this.adoptPendingHandovers(), ADOPT_SWEEP_MS);
+    this.adoptSweepTimer.unref?.();
   }
 
   registerFollowupRunner(fn: (deps: Deps, convId: string, userId: string, text: string) => Promise<void>): void {
@@ -949,6 +960,19 @@ export class AskRunRegistry {
     }
     const holder = await cluster.owner(`${CLAIM_PREFIX}${remote.conversationId}`).catch(() => null);
     if (holder === `${remote.podId}/${remote.runId}`) return true;
+    // Handover race: another live replica may already hold the claim `<newPod>/<runId>` before K_META.pod refreshes.
+    const suffix = `/${remote.runId}`;
+    if (holder && holder.endsWith(suffix)) {
+      const holderPod = holder.slice(0, -suffix.length);
+      if (holderPod === cluster.podId) {
+        const local = this.byId.get(remote.runId);
+        return Boolean(local && !local.done);
+      }
+      if (holderPod) {
+        remote.podId = holderPod;
+        return true;
+      }
+    }
     if (!remote.podId) return false;
     return cluster.alive(remote.podId, 800).catch(() => false);
   }
@@ -1333,6 +1357,13 @@ export class AskRunRegistry {
 
   /** Rolling deployment graceful drain: hand over resumable runs to surviving replicas. */
   async drain(): Promise<void> {
+    // Mark draining FIRST (even with 0 active runs) so this dying pod can never steal another draining pod's handover
+    // during closeHttpServerWithTimeout() and then exit with the run lost (2026-12-18).
+    this.draining = true;
+    if (this.adoptSweepTimer) {
+      clearInterval(this.adoptSweepTimer);
+      this.adoptSweepTimer = null;
+    }
     const running = [...this.byId.values()].filter((r) => !r.done);
     if (!running.length) return;
     const r = cluster.redis;
@@ -1387,15 +1418,18 @@ export class AskRunRegistry {
         await run.cancel("服务重启，任务已中断").catch(() => {});
       }
     }
+    await cluster.flush().catch(() => {});
     await Promise.allSettled(running.map((r) => r.waitDone(4000)));
   }
 
   async adoptPendingHandovers(): Promise<void> {
+    if (this.isDraining()) return;
     const r = cluster.redis;
     if (!r || !this.depsRef) return;
     try {
       const ids = await r.smembers(K_HANDOVERS);
       for (const id of ids) {
+        if (this.isDraining()) return;
         // Expired before anyone took it: its device task's result is still saved by the recovery when it ends
         if (!(await r.exists(K_HANDOVER + id))) {
           await r.srem(K_HANDOVERS, id);
@@ -1409,11 +1443,13 @@ export class AskRunRegistry {
   }
 
   async tryAdopt(runId: string): Promise<boolean> {
+    if (this.isDraining()) return false;
     const r = cluster.redis;
     if (!r || !this.depsRef) return false;
     const lock = await cluster.tryLock(`adopt:${runId}`, 30);
     if (!lock) return false;
     try {
+      if (this.isDraining()) return false;
       const raw = await r.get(K_HANDOVER + runId);
       if (!raw) return false;
       const h = JSON.parse(raw) as {
@@ -1443,6 +1479,7 @@ export class AskRunRegistry {
       const [userRow] = await this.depsRef.db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, h.user_id)).limit(1);
       if (!userRow) return false;
       const user = hydrateAuthUser(userRow);
+      if (this.isDraining()) return false;
 
       // Determine the current Redis stream top sequence & fallback summary so post-handover XADD IDs strictly follow
       // pre-handover frames and preserve elapsed time/progress even when adopting from an older replica build.
@@ -1461,9 +1498,7 @@ export class AskRunRegistry {
         /* ignore */
       }
       const frameOffset = Math.max(Math.floor(h.frame_offset ?? 0), redisLastSeq);
-
-      await r.del(K_HANDOVER + runId);
-      await r.srem(K_HANDOVERS, runId);
+      if (this.isDraining()) return false;
 
       const factory = resumer(h.kwargs, h.checkpoint ?? {});
       const run = new AskRun(this.depsRef, this, {
@@ -1486,13 +1521,30 @@ export class AskRunRegistry {
         frameOffset,
         resume: { kind: h.kind, kwargs: h.kwargs, checkpoint: h.checkpoint },
       });
-      // The claim moves with the run: the old replica's is replaced (its heartbeat then lets go of it)
+      // Establish the new pod's ownership claim & K_META.pod BEFORE clearing K_HANDOVER so peer replicas never
+      // observe a gap where both K_HANDOVER and the new claim are absent (which would falsely mark the run "lost").
       run.claimValue = `${cluster.podId}/${run.runId}`;
       await cluster.own(`${CLAIM_PREFIX}${run.conversationId}`, OWN_TTL, run.claimValue).catch(() => {});
+      const adoptPipe = r.pipeline();
+      adoptPipe.hset(K_META + run.runId, {
+        conv: run.conversationId,
+        user_id: run.userId,
+        pod: cluster.podId,
+        request_id: run.requestId || "",
+        active_at: String(run.lastActiveAt),
+        summary: JSON.stringify(run.summary()),
+      });
+      adoptPipe.expire(K_META + run.runId, MIRROR_TTL_S);
+      adoptPipe.set(K_CUR + run.conversationId, run.runId, "EX", MIRROR_TTL_S);
+      await adoptPipe.exec().catch(() => {});
+
       this.byId.set(run.runId, run);
       this.byConv.set(run.conversationId, run);
       if (run.requestId) this.byReq.set(run.requestId, run);
       run.start(factory, user);
+
+      await r.del(K_HANDOVER + runId);
+      await r.srem(K_HANDOVERS, runId);
       return true;
     } catch (err) {
       logWarnThrottled("ask-runs:try-adopt", "Failed to adopt handed-over ask run", { run_id: runId, err: formatErr(err) });

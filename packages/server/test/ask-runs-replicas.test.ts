@@ -122,6 +122,13 @@ describe.skipIf(!TEST_DB || !REDIS)("ask runs across two replicas (real Redis an
     expect(local.summary().done).toBe(false);
     expect(local.summary().current_step).toContain("交给新的服务副本");
     expect((await reg.getForConversation(convA))?.summary().done).toBe(false);
+    // A draining replica MUST refuse to adopt any handover (prevents zombie-pod handover theft during rolling deploys)
+    expect(reg.isDraining()).toBe(true);
+    expect(await reg.tryAdopt(local.runId)).toBe(false);
+    expect(await r.exists(`${PREFIX}askrun-handover:${local.runId}`)).toBe(1);
+    await reg.adoptPendingHandovers();
+    expect(await r.exists(`${PREFIX}askrun-handover:${local.runId}`)).toBe(1);
+    reg.resetDrainingForTests();
     await r.del(`${PREFIX}askrun-handover:${local.runId}`); // nobody adopts it in this test
     await r.srem(`${PREFIX}askrun-handovers`, local.runId);
 
@@ -207,6 +214,11 @@ describe.skipIf(!TEST_DB || !REDIS)("ask runs across two replicas (real Redis an
     const seen = await reg.getForConversation(convId);
     expect(seen?.summary()).toMatchObject({ done: false, failed: false });
     expect(Date.now() - started).toBeLessThan(500);
+    // Even if K_META.pod still points to the old pod while another live pod already claimed `<newPod>/<runId>`,
+    // isRemoteAlive must treat it as alive (not lost) and follow the new owner seamlessly.
+    await r.set(`${PREFIX}askrun:${convId}`, `pod-adopted-next/${runId}`, "EX", 60);
+    const duringSwitch = await reg.getForConversation(convId);
+    expect(duringSwitch?.summary()).toMatchObject({ done: false, failed: false });
     await r.del(`${PREFIX}askrun:${convId}`);
     expect((await reg.getForConversation(convId))?.summary()).toMatchObject({ done: true, failed: true });
   });

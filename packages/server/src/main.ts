@@ -24,6 +24,7 @@ import { relayTunnels } from "./services/relay-tunnel";
 import { startScheduledTaskRunner, stopScheduledTaskRunner } from "./services/scheduled-tasks";
 import { scheduler } from "./services/scheduler";
 import { sealExisting } from "./services/secret-box";
+import { closeAllSseStreams } from "./services/sse";
 import { backfillStorageObjectRefs, ensureBucketLifecycle } from "./services/storage";
 import { getRuntimeSystemSettings } from "./services/system-settings";
 
@@ -187,6 +188,8 @@ async function shutdown(signal: string, exitCode = 0) {
   // Runs are handed over (and announced) while Redis and the database are still there; only then is the rest closed.
   // Done side by side, the announcement could go out on a closing connection and no replica took the run (2026-12-04)
   await askRuns.drain().catch(() => {});
+  // End long-lived /api/events/stream SSE sockets cleanly so httpServer drains short requests immediately instead of hanging 30s.
+  closeAllSseStreams();
   // Wait for in-flight HTTP requests to drain cleanly (capped at 30s) before closing DB/Redis.
   await closeHttpServerWithTimeout(httpServer, HTTP_DRAIN_TIMEOUT_MS);
   // Stop background runners & release their Redis leases while cluster Redis is still connected.

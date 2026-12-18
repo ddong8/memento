@@ -51,14 +51,17 @@ jobs:
           choco install postgresql16 --no-progress -y --params "/Password:ci-only /NoPath" | Out-Null
           "PGROOT=C:\Program Files\PostgreSQL\16" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: MSVC (Windows)
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: packages/server/embedded/build-pgvector.ps1
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio with VC Tools not found via vswhere.exe" }
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vsPath -HostArch amd64 -Arch amd64 -SkipAutomaticLocation
+          packages/server/embedded/build-pgvector.ps1
 
       - name: Load into embedded Postgres and check
         shell: bash

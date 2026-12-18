@@ -81,6 +81,20 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(sessionSrc).toContain("preserveStandaloneProfile");
     expect(sessionSrc).toContain("shouldRefreshTokenOnResume(");
     expect(sessionSrc).toContain("expireAuthSession");
+    // Instant cold-start: setReady(true) happens BEFORE non-blocking background route probe + token refresh
+    expect(sessionSrc).toContain("pickOptimisticStandaloneRoute(");
+    expect(sessionSrc).toContain("runColdStartBackgroundTasks(");
+    expect(sessionSrc.indexOf("setReady(true)")).toBeLessThan(sessionSrc.indexOf("runColdStartBackgroundTasks("));
+    // Native JWT stored in Keychain (AFTER_FIRST_UNLOCK) rather than plaintext UserDefaults; snapshots moved to expo-file-system
+    expect(sessionSrc).toContain("SecureStore.AFTER_FIRST_UNLOCK");
+    expect(sessionSrc).toContain("NATIVE_CREDENTIAL_KEYCHAIN_SERVICE");
+    expect(sessionSrc).toContain('memento_token: ""');
+    expect(sessionSrc).not.toContain("memento_token: token ||");
+    expect(sessionSrc).toContain('import("expo-file-system")');
+    expect(sessionSrc).toContain("fsMod.Paths.document");
+    expect(sessionSrc).not.toContain("SecureStore.setItemAsync(key, serialized)");
+
+    expect(shellSrc).toContain("memento_web_sse_healthy");
 
     const loginSrc = readFileSync(join(__dirname, "../src/app/login.tsx"), "utf8");
     expect(loginSrc).not.toContain("AbortSignal.timeout");
@@ -213,6 +227,16 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     const appDelegatePath = join(__dirname, "../ios/Memento/AppDelegate.swift");
     if (existsSync(appDelegatePath)) {
       const appDelegate = readFileSync(appDelegatePath, "utf8");
+      expect(appDelegate).toContain("import Security");
+      expect(appDelegate).toContain("kSecAttrAccessibleAfterFirstUnlock");
+      expect(appDelegate).toContain("readAuthToken()");
+      expect(appDelegate).toContain("writeTokenToKeychain(");
+      expect(appDelegate).toContain("CachedContentSignature");
+      expect(appDelegate).toContain("shouldSkipContentUpdate(");
+      expect(appDelegate).toContain("pollIntervalSseHealthySec: TimeInterval = 30.0");
+      expect(appDelegate).toContain("memento_web_sse_healthy");
+      expect(appDelegate).toContain("memento_cred_sync_ts");
+      expect(appDelegate).not.toContain("func applicationDidBecomeActive(");
       expect(appDelegate).toContain("cachedPushToStartToken");
       expect(appDelegate).toContain("flushCachedPushToStartTokenIfReady");
       expect(appDelegate).toContain("memento_live_activity_queue");
@@ -227,6 +251,20 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(pluginSrc).not.toContain("const WIDGET_SWIFT");
     expect(pluginSrc).not.toContain("const WIDGET_PLIST");
     expect(pluginSrc).toContain("targets/MementoLiveActivity/MementoTaskAttributes.swift");
+    expect(pluginSrc).toContain("import Security");
+    expect(pluginSrc).toContain("kSecAttrAccessibleAfterFirstUnlock");
+    expect(pluginSrc).toContain("readAuthToken()");
+    expect(pluginSrc).toContain("writeTokenToKeychain(");
+    expect(pluginSrc).toContain('defaults.removeObject(forKey: "memento_token")');
+    expect(pluginSrc).toContain("CachedContentSignature");
+    expect(pluginSrc).toContain("lastContentByActivityId");
+    expect(pluginSrc).toContain("shouldSkipContentUpdate(");
+    expect(pluginSrc).toContain("pollIntervalSseHealthySec: TimeInterval = 30.0");
+    expect(pluginSrc).toContain("pollIntervalFallbackSec: TimeInterval = 8.0");
+    expect(pluginSrc).toContain("memento_web_sse_healthy");
+    expect(pluginSrc).toContain("reschedulePollTimerIfNeeded()");
+    expect(pluginSrc).toContain("memento_cred_sync_ts");
+    expect(pluginSrc).not.toContain("func applicationDidBecomeActive(");
     expect(pluginSrc).toContain("cachedPushToStartToken");
     expect(pluginSrc).toContain("flushCachedPushToStartTokenIfReady");
     expect(pluginSrc).toContain("memento_live_activity_queue");

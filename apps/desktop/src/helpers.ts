@@ -3,7 +3,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, posix, relative, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deviceFilePath } from "@memento/daemon";
 
@@ -534,4 +534,197 @@ export function validateSwitchServerUrl(
     return { ok: false, error: "服务器地址必须以 http:// 或 https:// 开头" };
   }
   return { ok: true, url: cleanUrl };
+}
+
+/** Directories whose entire contents are treated as local credentials / secrets and never exposed to renderer reads. */
+const SENSITIVE_PATH_DIRS = new Set([".ssh", ".aws", ".gnupg", ".kube", "keychains", ".password-store"]);
+
+/** Standalone credential filenames blocked regardless of parent directory. */
+const SENSITIVE_FILENAMES = new Set([
+  ".npmrc",
+  ".netrc",
+  "_netrc",
+  ".git-credentials",
+  ".pypirc",
+  ".pgpass",
+  "pgpass.conf",
+  ".dockercfg",
+  "id_rsa",
+  "id_ed25519",
+  "id_ecdsa",
+  "id_dsa",
+]);
+
+/** Sensitive files directly inside ~/.memento/ (normal logs and USER_BLUEPRINT.md remain accessible). */
+const SENSITIVE_MEMENTO_FILES = new Set([
+  "collector.json",
+  "config.json",
+  "config.toml",
+  "daemon.json",
+  "daemon.curl",
+  "remote_exec_key",
+  "server-profiles.json",
+]);
+
+/**
+ * Returns true when `filePath` points at sensitive local credentials / key material that must NEVER
+ * be read through `memento-media://`, `fs:read-file`, or OS drag-out IPCs.
+ * Normalizes `..`, mixed slashes, and case across macOS, Windows, and Linux before matching.
+ */
+export function isSensitiveLocalPath(filePath: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (typeof filePath !== "string") return true;
+  const trimmed = filePath.trim();
+  if (!trimmed || trimmed.includes("\0")) return true;
+
+  const isWinStyle = platform === "win32" || /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith("\\\\");
+  const normalized = (isWinStyle ? win32.normalize(trimmed) : posix.normalize(trimmed.replace(/\\/g, "/"))).replace(/\\/g, "/");
+  const lower = normalized.toLowerCase();
+  const segments = lower.split("/").filter(Boolean);
+  if (segments.length === 0) return true;
+
+  for (const seg of segments) {
+    if (SENSITIVE_PATH_DIRS.has(seg)) return true;
+  }
+
+  const base = segments[segments.length - 1]!;
+  if (SENSITIVE_FILENAMES.has(base)) return true;
+
+  // Unix system shadow/password stores
+  if (segments.length >= 2 && segments[0] === "etc" && (segments[1] === "shadow" || segments[1] === "gshadow" || segments[1] === "master.passwd")) {
+    return true;
+  }
+
+  // ~/.docker/config.json and ~/.memento sensitive credential stores
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    const next = segments[i + 1];
+    if (seg === ".docker" && next === "config.json") return true;
+    if (seg === ".memento" && next) {
+      if (SENSITIVE_MEMENTO_FILES.has(next) || next.startsWith("remote_exec_key.")) {
+        return true;
+      }
+      const next2 = segments[i + 2];
+      if (next === "server-data" && (next2 === ".env" || next2 === ".pgpass.tmp")) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/** True when `candidateOrigin` matches one of `allowedOrigins` (treating localhost / 127.0.0.1 / [::1] on the same port as equivalent). */
+export function isAllowedAppOrigin(candidateOrigin: string | null | undefined, allowedOrigins: readonly string[]): boolean {
+  if (!candidateOrigin || !allowedOrigins.length) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidateOrigin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  const target = parsed.origin.toLowerCase();
+  return allowedOrigins.some((allowed) => {
+    try {
+      const a = new URL(allowed);
+      return a.origin.toLowerCase() === target || isSameLocalOrigin(a.origin, parsed.origin);
+    } catch {
+      return false;
+    }
+  });
+}
+
+export interface MediaRequestAuthResult {
+  allowed: boolean;
+  /** Exact allowed Origin header to echo back in Access-Control-Allow-Origin, or null when no Origin was sent. */
+  corsOrigin: string | null;
+}
+
+/**
+ * Authorize a `memento-media://` request by validating `Origin` / `Referer` against Memento's allowed origins
+ * (and verifying the active window URL when Chromium omits both headers for non-CORS renderer tags).
+ */
+export function authorizeMementoMediaRequest(opts: {
+  originHeader?: string | null;
+  refererHeader?: string | null;
+  allowedOrigins: readonly string[];
+  currentWindowUrl?: string | null;
+}): MediaRequestAuthResult {
+  const rawOrigin = (opts.originHeader ?? "").trim();
+  const rawReferer = (opts.refererHeader ?? "").trim();
+  let corsOrigin: string | null = null;
+
+  if (rawOrigin) {
+    if (rawOrigin.toLowerCase() === "null") {
+      return { allowed: false, corsOrigin: null };
+    }
+    if (!isAllowedAppOrigin(rawOrigin, opts.allowedOrigins)) {
+      return { allowed: false, corsOrigin: null };
+    }
+    try {
+      corsOrigin = new URL(rawOrigin).origin;
+    } catch {
+      return { allowed: false, corsOrigin: null };
+    }
+  }
+
+  if (rawReferer) {
+    try {
+      const refOrigin = new URL(rawReferer).origin;
+      if (!isAllowedAppOrigin(refOrigin, opts.allowedOrigins)) {
+        return { allowed: false, corsOrigin: null };
+      }
+    } catch {
+      return { allowed: false, corsOrigin: null };
+    }
+  }
+
+  if (!rawOrigin && !rawReferer) {
+    // Non-CORS <video>/<img> tags under strict referrer policies omit both headers:
+    // allow ONLY when the active desktop window itself is currently on an allowed Memento origin.
+    if (!opts.currentWindowUrl || !isAllowedAppOrigin(opts.currentWindowUrl, opts.allowedOrigins)) {
+      return { allowed: false, corsOrigin: null };
+    }
+  }
+
+  return { allowed: true, corsOrigin };
+}
+
+/** Build response headers for `memento-media://` without wildcard CORS: echoes exact origin + Vary only when matched. */
+export function buildMediaCorsHeaders(
+  corsOrigin: string | null,
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  if (corsOrigin) {
+    headers["Access-Control-Allow-Origin"] = corsOrigin;
+    headers["Vary"] = "Origin";
+  }
+  return headers;
+}
+
+/**
+ * Notify the local daemon after OS sleep/resume so its WebSocket reconnects promptly after network transitions.
+ * Carries the Bearer token from ~/.memento/daemon.json and silently ignores 404 (older daemons) or offline errors.
+ */
+export async function probeDaemonAfterResume(
+  readInfo: () => Promise<{ port: number; token: string } | undefined>,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 5_000,
+): Promise<"ok" | "unsupported" | "skipped"> {
+  try {
+    const info = await readInfo();
+    if (!info || !Number.isInteger(info.port) || info.port <= 0 || !info.token) {
+      return "skipped";
+    }
+    const res = await fetchImpl(`http://127.0.0.1:${info.port}/ws/probe`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${info.token}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status === 404) return "unsupported";
+    return res.ok ? "ok" : "skipped";
+  } catch {
+    return "skipped";
+  }
 }

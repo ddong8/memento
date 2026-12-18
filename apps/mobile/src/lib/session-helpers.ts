@@ -1,10 +1,18 @@
 import { fetchWithTimeout, type FetchLike } from "./api";
+import { DEFAULT_UI_ORIGIN, type ResolvedRoute, type StandaloneProfile } from "./standalone-route";
 import type { OfflineSnapshotItem } from "./webview-bridge";
 
-/** Stay safely below expo-secure-store's 2048-byte per-entry limit on iOS/Android. */
+/** Stay safely below expo-secure-store's 2048-byte per-entry limit on iOS/Android (legacy helper). */
 export const MAX_SECURE_SNAPSHOT_BYTES = 1800;
+/** Upper bound for local file-backed offline snapshots in the app document directory (256 KB). */
+export const MAX_FILE_SNAPSHOT_BYTES = 256 * 1024;
 export const COLD_START_REFRESH_TIMEOUT_MS = 8_000;
 export const FOREGROUND_TOKEN_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
+
+/** Dedicated Keychain service shared between Expo SecureStore (JS) and iOS Live Activity native code. */
+export const NATIVE_CREDENTIAL_KEYCHAIN_SERVICE = "com.ihasy.memento.native";
+export const NATIVE_TOKEN_KEYCHAIN_KEY = "memento_token";
+export const SNAPSHOT_DIR_NAME = "memento_snapshots";
 
 /**
  * Decide whether returning to the foreground should proactively refresh the 24h JWT.
@@ -27,6 +35,18 @@ function utf8ByteLength(str: string): number {
 function truncateStringToBytes(str: string, maxChars: number): string {
   const trimmed = str.trim();
   return trimmed.length > maxChars ? `${trimmed.slice(0, Math.max(0, maxChars - 1))}…` : trimmed;
+}
+
+/** Map a logical snapshot key to a safe filename under the app document snapshot directory. */
+export function snapshotFileName(key: string): string {
+  const cleaned = (key || "snapshot")
+    .trim()
+    .replace(/\.{2,}/g, "_")
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[._]+|[._]+$/g, "")
+    .slice(0, 80);
+  return `${cleaned || "snapshot"}.json`;
 }
 
 /**
@@ -57,6 +77,78 @@ export function serializeBoundedSnapshot(data: unknown, maxBytes = MAX_SECURE_SN
   } catch {
     return null;
   }
+}
+
+/**
+ * Serialize non-sensitive offline snapshots for local document-directory file storage
+ * (no longer constrained by SecureStore's 2KB limit).
+ */
+export function serializeSnapshotPayload(data: unknown, maxBytes = MAX_FILE_SNAPSHOT_BYTES): string | null {
+  if (Array.isArray(data)) {
+    const items: OfflineSnapshotItem[] = [];
+    for (const raw of data.slice(0, 50)) {
+      if (!raw || typeof raw !== "object") continue;
+      const rec = raw as Record<string, unknown>;
+      const id = typeof rec.id === "string" ? rec.id.slice(0, 128) : "";
+      const title = typeof rec.title === "string" ? truncateStringToBytes(rec.title, 160) : "未命名会话";
+      const time = typeof rec.time === "string" ? rec.time.slice(0, 64) : undefined;
+      items.push(time ? { id, title, time } : { id, title });
+    }
+    while (items.length > 0) {
+      const json = JSON.stringify(items);
+      if (utf8ByteLength(json) <= maxBytes) return json;
+      items.pop();
+    }
+    return null;
+  }
+  try {
+    const json = JSON.stringify(data);
+    return utf8ByteLength(json) <= maxBytes ? json : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pick an immediate zero-network optimistic route for standalone cold start so the WebView mounts
+ * right away while `resolveBestStandaloneRoute` probes LAN / Tailscale / Relay concurrently in the background.
+ */
+export function pickOptimisticStandaloneRoute(
+  profile: StandaloneProfile,
+  savedServerUrl?: string | null,
+): ResolvedRoute {
+  const saved = (savedServerUrl || "").trim().replace(/\/+$/, "");
+  const relayOrigin = (profile.uiOrigin || DEFAULT_UI_ORIGIN).replace(/\/+$/, "");
+
+  if (saved) {
+    if (profile.lanUrl && saved === profile.lanUrl.replace(/\/+$/, "")) {
+      return { mode: "lan", webOrigin: profile.lanUrl, apiBase: profile.lanUrl, customApiBase: null };
+    }
+    if (profile.tsUrl && saved === profile.tsUrl.replace(/\/+$/, "")) {
+      return { mode: "tailscale", webOrigin: profile.tsUrl, apiBase: profile.tsUrl, customApiBase: null };
+    }
+    if (profile.relayApiUrl && saved === relayOrigin) {
+      return {
+        mode: "relay",
+        webOrigin: relayOrigin,
+        apiBase: profile.relayApiUrl,
+        customApiBase: profile.relayApiUrl,
+      };
+    }
+  }
+
+  if (profile.relayApiUrl) {
+    return {
+      mode: "relay",
+      webOrigin: relayOrigin,
+      apiBase: profile.relayApiUrl,
+      customApiBase: profile.relayApiUrl,
+    };
+  }
+  if (profile.tsUrl) {
+    return { mode: "tailscale", webOrigin: profile.tsUrl, apiBase: profile.tsUrl, customApiBase: null };
+  }
+  return { mode: "lan", webOrigin: profile.lanUrl!, apiBase: profile.lanUrl!, customApiBase: null };
 }
 
 export type TokenRefreshOutcome =
@@ -100,4 +192,81 @@ export async function refreshStoredToken(
   } catch {
     return { kind: "keep-existing", token: storedToken };
   }
+}
+
+export interface ColdStartBackgroundOptions {
+  initialApiBase: string;
+  storedToken: string | null;
+  standaloneProfile: StandaloneProfile | null;
+  isCancelled: () => boolean;
+  isTokenStillCurrent: (token: string) => boolean;
+  resolveRoute: (profile: StandaloneProfile) => Promise<ResolvedRoute>;
+  refreshToken: (apiBase: string, token: string) => Promise<TokenRefreshOutcome>;
+  onRouteResolved: (route: ResolvedRoute) => Promise<void> | void;
+  onTokenRefreshed: (apiBase: string, newToken: string) => Promise<void> | void;
+  onTokenKept: (apiBase: string, token: string) => Promise<void> | void;
+  onUnauthorized: () => Promise<void> | void;
+}
+
+/**
+ * Run standalone route probing and JWT refresh concurrently in the background AFTER `setReady(true)`
+ * so poor networks never block initial WebView mount (eliminating up to 11.5s blank screen).
+ */
+export async function runColdStartBackgroundTasks(opts: ColdStartBackgroundOptions): Promise<void> {
+  let latestApiBase = opts.initialApiBase;
+
+  const hasStandalone = Boolean(
+    opts.standaloneProfile &&
+      (opts.standaloneProfile.lanUrl || opts.standaloneProfile.tsUrl || opts.standaloneProfile.relayApiUrl),
+  );
+
+  const routePromise: Promise<ResolvedRoute | null> = hasStandalone
+    ? opts
+        .resolveRoute(opts.standaloneProfile!)
+        .then(async (resolved) => {
+          if (opts.isCancelled()) return null;
+          latestApiBase = resolved.apiBase;
+          await opts.onRouteResolved(resolved);
+          return resolved;
+        })
+        .catch(() => null)
+    : Promise.resolve(null);
+
+  const refreshPromise: Promise<void> = opts.storedToken
+    ? (async () => {
+        const stored = opts.storedToken!;
+        const initialOutcome = await opts.refreshToken(opts.initialApiBase, stored);
+        if (opts.isCancelled() || !opts.isTokenStillCurrent(stored)) return;
+
+        if (initialOutcome.kind === "refreshed") {
+          await opts.onTokenRefreshed(latestApiBase, initialOutcome.token);
+          return;
+        }
+        if (initialOutcome.kind === "unauthorized") {
+          await opts.onUnauthorized();
+          return;
+        }
+
+        // If the optimistic endpoint timed out / failed while route probing switched to a reachable channel, retry once there.
+        const resolved = await routePromise;
+        if (opts.isCancelled() || !opts.isTokenStillCurrent(stored)) return;
+
+        if (resolved && resolved.apiBase !== opts.initialApiBase) {
+          const retryOutcome = await opts.refreshToken(resolved.apiBase, stored);
+          if (opts.isCancelled() || !opts.isTokenStillCurrent(stored)) return;
+          if (retryOutcome.kind === "refreshed") {
+            await opts.onTokenRefreshed(resolved.apiBase, retryOutcome.token);
+            return;
+          }
+          if (retryOutcome.kind === "unauthorized") {
+            await opts.onUnauthorized();
+            return;
+          }
+        }
+
+        await opts.onTokenKept(latestApiBase, stored);
+      })()
+    : Promise.resolve();
+
+  await Promise.allSettled([routePromise, refreshPromise]);
 }

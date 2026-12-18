@@ -1,6 +1,6 @@
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -70,13 +70,126 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     expect(resolveFallbackDownloadUrl("https://memento.corp.example.com/")).toBe("https://memento.corp.example.com/download");
   });
 
-  it("builds macOS updater script with argv + quoted form of (no shell/AppleScript injection)", () => {
+  it("builds atomic macOS updater script with argv + quoted form of, rollback protection, and 120s elevation timeout", () => {
     const script = buildMacUpdaterScript("Authority=Developer ID Application");
     expect(script).toContain('osascript - "$SRC_APP" "$TARGET_APP" <<\'APPLESCRIPT\'');
     expect(script).toContain("quoted form of targetApp");
     expect(script).toContain("quoted form of srcApp");
+    expect(script).toContain("quoted form of newApp");
+    expect(script).toContain("quoted form of bakApp");
     expect(script).toContain("Authority=Developer ID Application");
+    expect(script).toContain('NEW_APP="${TARGET_APP}.new"');
+    expect(script).toContain('BAK_APP="${TARGET_APP}.bak"');
+    expect(script).toContain('ditto "$SRC_APP" "$NEW_APP"');
+    expect(script).toContain('mv "$TARGET_APP" "$BAK_APP"');
+    expect(script).toContain('mv "$NEW_APP" "$TARGET_APP"');
+    expect(script).toContain('mv "$BAK_APP" "$TARGET_APP"');
+    expect(script).toContain('if [ "$WAIT_COUNT" -ge 120 ]; then');
+    expect(script).not.toContain('if [ "$WAIT_COUNT" -ge 45 ]; then');
     expect(script).not.toContain('osascript -e "do shell script');
+  });
+
+  it.skipIf(process.platform === "win32")("macOS atomic swap script replaces valid bundles cleanly and preserves original bundle when candidate is corrupt", () => {
+    const work = mkdtempSync(join(tmpdir(), "memento-atomic-"));
+    tempDirs.push(work);
+
+    // Stub `open` and `codesign` via PATH so the real shell script runs cleanly without launching GUI apps
+    const fakeBin = join(work, "bin");
+    mkdirSync(fakeBin, { recursive: true });
+    writeFileSync(join(fakeBin, "open"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(fakeBin, "codesign"), "#!/bin/sh\necho 'Authority=Developer ID Application'\nexit 0\n", { mode: 0o755 });
+    const env = { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}` };
+
+    const targetApp = join(work, "Memento.app");
+    mkdirSync(join(targetApp, "Contents", "MacOS"), { recursive: true });
+    writeFileSync(join(targetApp, "Contents", "Info.plist"), "v1");
+    writeFileSync(join(targetApp, "Contents", "MacOS", "Memento"), "bin-v1");
+
+    // 1) Corrupt candidate missing Info.plist must NOT delete or corrupt the existing app
+    const corruptSrc = join(work, "corrupt.app");
+    mkdirSync(join(corruptSrc, "Contents", "MacOS"), { recursive: true });
+    const shCorrupt = join(work, "upd-corrupt.sh");
+    writeFileSync(shCorrupt, buildMacUpdaterScript("Authority=Developer ID Application"), { mode: 0o755 });
+    execFileSync("/bin/sh", [shCorrupt, "99999999", corruptSrc, targetApp, ""], { env });
+    expect(readFileSync(join(targetApp, "Contents", "Info.plist"), "utf8")).toBe("v1");
+    expect(existsSync(`${targetApp}.new`)).toBe(false);
+    expect(existsSync(`${targetApp}.bak`)).toBe(false);
+
+    // 2) Valid candidate atomically replaces target and cleans up .new/.bak
+    const validSrc = join(work, "valid.app");
+    mkdirSync(join(validSrc, "Contents", "MacOS"), { recursive: true });
+    writeFileSync(join(validSrc, "Contents", "Info.plist"), "v2");
+    writeFileSync(join(validSrc, "Contents", "MacOS", "Memento"), "bin-v2");
+    const shValid = join(work, "upd-valid.sh");
+    writeFileSync(shValid, buildMacUpdaterScript("Authority=Developer ID Application"), { mode: 0o755 });
+    execFileSync("/bin/sh", [shValid, "99999999", validSrc, targetApp, ""], { env });
+    expect(readFileSync(join(targetApp, "Contents", "Info.plist"), "utf8")).toBe("v2");
+    expect(readFileSync(join(targetApp, "Contents", "MacOS", "Memento"), "utf8")).toBe("bin-v2");
+    expect(existsSync(`${targetApp}.new`)).toBe(false);
+    expect(existsSync(`${targetApp}.bak`)).toBe(false);
+  });
+
+  it("win32 and linux handleBeforeQuit intercepts quit, runs prepareForExit cleanup, and calls quitAndInstall(true, false)", async () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const fakeUpdater = new FakeAutoUpdater();
+      fakeUpdater.checkMock.mockResolvedValue({ isUpdateAvailable: true });
+      fakeUpdater.downloadMock.mockResolvedValue(undefined);
+
+      const order: string[] = [];
+      fakeUpdater.quitAndInstallMock.mockImplementation((isSilent, isForceRunAfter) => {
+        order.push(`quitAndInstall:${String(isSilent)}:${String(isForceRunAfter)}`);
+      });
+
+      const controller = new DesktopUpdateController({
+        platform,
+        isPackaged: () => true,
+        getVersion: () => "1.0.213",
+        getServerUrl: () => "https://mem.ihasy.com",
+        getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+        autoUpdater: fakeUpdater,
+        showMessageBox: vi.fn().mockResolvedValue({ response: 1 }),
+        showNotification: vi.fn(),
+        openExternal: vi.fn(),
+        setProgressBar: vi.fn(),
+        setTrayTooltip: vi.fn(),
+        refreshTray: vi.fn(),
+        runningAgentTasks: async () => 0,
+        getSystemIdleTime: () => 0,
+        isWindowFocused: () => true,
+        idleInstallSeconds: 300,
+        isQuitting: () => false,
+        markQuitting: () => order.push("markQuitting"),
+        prepareForExit: async () => {
+          order.push("prepareForExit:start");
+          await new Promise((r) => setTimeout(r, 10));
+          order.push("prepareForExit:done");
+        },
+        installMac: vi.fn(async () => {}),
+        onPendingUpdateChange: vi.fn(),
+      });
+
+      controller.init(0);
+      fakeUpdater.emit("update-downloaded", { version: "1.0.214" });
+      await new Promise((r) => setTimeout(r, 10));
+
+      const preventDefault = vi.fn();
+      expect(controller.handleBeforeQuit(preventDefault)).toBe(true);
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+
+      // Re-entrant before-quit emitted by quitAndInstall must pass through
+      const secondPrevent = vi.fn();
+      expect(controller.handleBeforeQuit(secondPrevent)).toBe(false);
+      expect(secondPrevent).not.toHaveBeenCalled();
+
+      await new Promise((r) => setTimeout(r, 30));
+      expect(order).toEqual([
+        "markQuitting",
+        "prepareForExit:start",
+        "prepareForExit:done",
+        "quitAndInstall:true:false",
+      ]);
+      controller.dispose();
+    }
   });
 
   it("performMacUpdateInstall unzips asynchronously and runs graceful shutdown before spawning updater & exiting", async () => {

@@ -1,13 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { fetchWithTimeout } from "../src/lib/api";
 import {
   FOREGROUND_TOKEN_REFRESH_INTERVAL_MS,
+  MAX_FILE_SNAPSHOT_BYTES,
   MAX_SECURE_SNAPSHOT_BYTES,
+  pickOptimisticStandaloneRoute,
   refreshStoredToken,
+  runColdStartBackgroundTasks,
   serializeBoundedSnapshot,
+  serializeSnapshotPayload,
   shouldRefreshTokenOnResume,
+  snapshotFileName,
 } from "../src/lib/session-helpers";
+import type { StandaloneProfile } from "../src/lib/standalone-route";
 
 describe("mobile session helpers (timeout, refresh, bounded SecureStore snapshots)", () => {
   it("fetchWithTimeout aborts hanging requests using AbortController", async () => {
@@ -90,5 +96,147 @@ describe("mobile session helpers (timeout, refresh, bounded SecureStore snapshot
     expect(shouldRefreshTokenOnResume(base, base + FOREGROUND_TOKEN_REFRESH_INTERVAL_MS - 1)).toBe(false);
     expect(shouldRefreshTokenOnResume(base, base + FOREGROUND_TOKEN_REFRESH_INTERVAL_MS)).toBe(true);
     expect(shouldRefreshTokenOnResume(base, base + 24 * 60 * 60_000)).toBe(true);
+  });
+
+  it("pickOptimisticStandaloneRoute picks zero-network initial route honoring saved server URL", () => {
+    const profile: StandaloneProfile = {
+      deviceName: "Mac Studio",
+      lanUrl: "http://192.168.1.50:8770",
+      tsUrl: "https://mac.tail.ts.net",
+      relayApiUrl: "https://mem.ihasy.com/api/relay/t/abc",
+      uiOrigin: "https://mem.ihasy.com",
+    };
+
+    expect(pickOptimisticStandaloneRoute(profile, "http://192.168.1.50:8770/").mode).toBe("lan");
+    expect(pickOptimisticStandaloneRoute(profile, "https://mac.tail.ts.net").mode).toBe("tailscale");
+    expect(pickOptimisticStandaloneRoute(profile, "https://mem.ihasy.com")).toEqual({
+      mode: "relay",
+      webOrigin: "https://mem.ihasy.com",
+      apiBase: "https://mem.ihasy.com/api/relay/t/abc",
+      customApiBase: "https://mem.ihasy.com/api/relay/t/abc",
+    });
+    expect(pickOptimisticStandaloneRoute(profile, null).mode).toBe("relay");
+    expect(
+      pickOptimisticStandaloneRoute({ deviceName: "PC", lanUrl: "http://10.0.0.2:8770", uiOrigin: "https://mem.ihasy.com" }, null).mode,
+    ).toBe("lan");
+  });
+
+  it("runColdStartBackgroundTasks runs route probing and token refresh concurrently and retries refresh on newly resolved route", async () => {
+    const profile: StandaloneProfile = {
+      deviceName: "Mac",
+      lanUrl: "http://192.168.1.50:8770",
+      relayApiUrl: "https://mem.ihasy.com/api/relay/t/abc",
+      uiOrigin: "https://mem.ihasy.com",
+    };
+
+    // 1) Concurrent execution: two 40ms tasks overlap instead of running sequentially (80ms+)
+    const events: string[] = [];
+    const t0 = Date.now();
+    await runColdStartBackgroundTasks({
+      initialApiBase: "https://mem.ihasy.com/api/relay/t/abc",
+      storedToken: "old-jwt",
+      standaloneProfile: profile,
+      isCancelled: () => false,
+      isTokenStillCurrent: (tok) => tok === "old-jwt",
+      resolveRoute: async () => {
+        events.push("route:start");
+        await new Promise((r) => setTimeout(r, 40));
+        events.push("route:end");
+        return { mode: "lan", webOrigin: "http://192.168.1.50:8770", apiBase: "http://192.168.1.50:8770", customApiBase: null };
+      },
+      refreshToken: async () => {
+        events.push("refresh:start");
+        await new Promise((r) => setTimeout(r, 40));
+        events.push("refresh:end");
+        return { kind: "refreshed", token: "fresh-jwt" };
+      },
+      onRouteResolved: (r) => {
+        events.push(`route:applied:${r.mode}`);
+      },
+      onTokenRefreshed: (_api, tok) => {
+        events.push(`token:refreshed:${tok}`);
+      },
+      onTokenKept: () => {
+        events.push("token:kept");
+      },
+      onUnauthorized: () => {
+        events.push("token:401");
+      },
+    });
+    expect(events.slice(0, 2)).toEqual(["route:start", "refresh:start"]);
+    expect(events).toContain("route:applied:lan");
+    expect(events).toContain("token:refreshed:fresh-jwt");
+    expect(Date.now() - t0).toBeLessThan(120);
+
+    // 2) Initial optimistic LAN endpoint unreachable -> keep-existing -> retries on resolved relay and succeeds
+    const onRefreshed = vi.fn();
+    const onUnauthorized = vi.fn();
+    const refreshMock = vi
+      .fn<
+        (
+          apiBase: string,
+          token: string,
+        ) => Promise<{ kind: "refreshed"; token: string } | { kind: "unauthorized" } | { kind: "keep-existing"; token: string }>
+      >()
+      .mockResolvedValueOnce({ kind: "keep-existing", token: "old-jwt" })
+      .mockResolvedValueOnce({ kind: "refreshed", token: "relay-fresh-jwt" });
+
+    await runColdStartBackgroundTasks({
+      initialApiBase: "http://192.168.1.50:8770",
+      storedToken: "old-jwt",
+      standaloneProfile: profile,
+      isCancelled: () => false,
+      isTokenStillCurrent: (tok) => tok === "old-jwt",
+      resolveRoute: async () => ({
+        mode: "relay",
+        webOrigin: "https://mem.ihasy.com",
+        apiBase: "https://mem.ihasy.com/api/relay/t/abc",
+        customApiBase: "https://mem.ihasy.com/api/relay/t/abc",
+      }),
+      refreshToken: refreshMock,
+      onRouteResolved: () => {},
+      onTokenRefreshed: onRefreshed,
+      onTokenKept: () => {},
+      onUnauthorized,
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+    expect(refreshMock).toHaveBeenNthCalledWith(2, "https://mem.ihasy.com/api/relay/t/abc", "old-jwt");
+    expect(onRefreshed).toHaveBeenCalledWith("https://mem.ihasy.com/api/relay/t/abc", "relay-fresh-jwt");
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    // 3) 401 unauthorized triggers onUnauthorized
+    const onUnauth2 = vi.fn();
+    await runColdStartBackgroundTasks({
+      initialApiBase: "https://mem.ihasy.com",
+      storedToken: "expired-jwt",
+      standaloneProfile: null,
+      isCancelled: () => false,
+      isTokenStillCurrent: () => true,
+      resolveRoute: async () => ({ mode: "relay", webOrigin: "", apiBase: "", customApiBase: null }),
+      refreshToken: async () => ({ kind: "unauthorized" }),
+      onRouteResolved: () => {},
+      onTokenRefreshed: () => {},
+      onTokenKept: () => {},
+      onUnauthorized: onUnauth2,
+    });
+    expect(onUnauth2).toHaveBeenCalledTimes(1);
+  });
+
+  it("snapshotFileName sanitizes paths and serializeSnapshotPayload stores >2KB offline snapshots for local files", () => {
+    expect(snapshotFileName("memento.snapshot.conversations")).toBe("memento.snapshot.conversations.json");
+    expect(snapshotFileName("../../../etc/passwd")).toBe("etc_passwd.json");
+    expect(snapshotFileName("")).toBe("snapshot.json");
+
+    const mediumList = Array.from({ length: 25 }, (_, i) => ({
+      id: `conv-${i}`,
+      title: `项目进度与架构重构详细会话记录第 ${i + 1} 轮讨论`,
+      time: "2026-12-18 09:00",
+    }));
+    const payload = serializeSnapshotPayload(mediumList);
+    expect(payload).not.toBeNull();
+    const bytes = new TextEncoder().encode(payload!).length;
+    expect(bytes).toBeGreaterThan(MAX_SECURE_SNAPSHOT_BYTES);
+    expect(bytes).toBeLessThanOrEqual(MAX_FILE_SNAPSHOT_BYTES);
+    expect((JSON.parse(payload!) as unknown[]).length).toBe(25);
   });
 });

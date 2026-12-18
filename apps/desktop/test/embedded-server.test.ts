@@ -453,4 +453,117 @@ describe("embedded single-installer server helpers", () => {
       }
     }
   });
+
+  it("self-heals crashed embedded PostgreSQL before restarting api and passes -t 6 to pg_ctl stop (never pkill -f)", async () => {
+    const srcText = readFileSync(join(__dirname, "../src/embedded-server.ts"), "utf8");
+    expect(srcText).not.toContain("pkill -f");
+    expect(srcText).toContain('"-t", "6", "stop"');
+    expect(srcText).toContain("--encoding=UTF8");
+
+    const bundle = mkTmp();
+    const dataDir = mkTmp();
+    mkdirSync(join(bundle, "server"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "bin"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension"), { recursive: true });
+    writeFileSync(join(bundle, "server", "main.mjs"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "bin", process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension", "vector.control"), "");
+
+    let pgRunning = false;
+    const pgCmdLog: Array<{ bin: string; args: string[]; lcMessages?: string }> = [];
+    const apiHandles: Array<{ exitCb?: (code: number | null) => void; server: Server }> = [];
+
+    const runFileFn = async (bin: string, args: string[], env?: NodeJS.ProcessEnv) => {
+      pgCmdLog.push({ bin, args, lcMessages: env?.LC_MESSAGES });
+      if (bin.includes("initdb")) {
+        expect(args).toContain("--encoding=UTF8");
+        writeFileSync(join(dataDir, "pg", "PG_VERSION"), "16\n");
+        return { code: 0, out: "ok" };
+      }
+      if (args.includes("status")) {
+        return pgRunning ? { code: 0, out: "running" } : { code: 3, out: "not running" };
+      }
+      if (args.includes("start")) {
+        pgRunning = true;
+        return { code: 0, out: "started" };
+      }
+      if (args.includes("stop")) {
+        pgRunning = false;
+        return { code: 0, out: "stopped" };
+      }
+      return { code: 0, out: "ok" };
+    };
+
+    const spawnServer = (_entry: string, env: NodeJS.ProcessEnv): EmbeddedProcessHandle => {
+      const port = Number(env.MEMENTO_PORT);
+      const srv = createServer((req, res) => {
+        if (req.url === "/health") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ status: "ok" }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      srv.listen(port, "127.0.0.1");
+      const rec: { exitCb?: (code: number | null) => void; server: Server } = { server: srv };
+      apiHandles.push(rec);
+      return {
+        kill: () => {
+          srv.close();
+          srv.closeAllConnections?.();
+        },
+        onExit: (cb) => {
+          rec.exitCb = cb;
+        },
+      };
+    };
+
+    const emb = new EmbeddedServer({
+      bundleDir: bundle,
+      dataDir,
+      port: 0,
+      requireWeb: false,
+      spawnServer,
+      runFileFn,
+      restartBaseDelayMs: 30,
+      maxRestartAttempts: 3,
+    });
+
+    try {
+      const res = await emb.start();
+      expect(res.ok).toBe(true);
+      expect(apiHandles).toHaveLength(1);
+      expect(pgRunning).toBe(true);
+
+      // Simulate unexpected PG crash leaving a stale postmaster.pid, followed by api exiting
+      pgRunning = false;
+      const stalePidFile = join(dataDir, "pg", "postmaster.pid");
+      writeFileSync(stalePidFile, "99999999\n/tmp/pg\n1700000000\n54329\n");
+      apiHandles[0]!.server.close();
+      apiHandles[0]!.exitCb?.(1);
+
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Supervisor must have probed pg_ctl status, removed stale postmaster.pid, restarted PG with UTF8, then respawned api
+      expect(existsSync(stalePidFile)).toBe(false);
+      expect(pgRunning).toBe(true);
+      expect(apiHandles).toHaveLength(2);
+      const startCalls = pgCmdLog.filter((c) => c.args.includes("start"));
+      expect(startCalls.length).toBe(2);
+      expect(startCalls[1]!.lcMessages).toBe("C");
+      expect(startCalls[1]!.args.join(" ")).toContain("client_encoding=UTF8");
+
+      await emb.stop();
+      const stopCall = pgCmdLog.find((c) => c.args.includes("stop"));
+      expect(stopCall).toBeTruthy();
+      expect(stopCall!.args).toEqual(expect.arrayContaining(["-m", "fast", "-w", "-t", "6", "stop"]));
+    } finally {
+      await emb.stop().catch(() => {});
+      for (const h of apiHandles) {
+        h.server.close();
+        h.server.closeAllConnections?.();
+      }
+    }
+  });
 });

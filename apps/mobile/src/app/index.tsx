@@ -353,9 +353,21 @@ export default function WebShell() {
   const loadHadErrorRef = useRef(false);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const webSseHealthyRef = useRef(true);
+  const lastNativeSseHealthyRef = useRef<boolean | null>(null);
   const pendingProcessRecoveryRef = useRef(false);
   const recoveringWebViewRef = useRef(false);
   const rescheduleFeedPollRef = useRef<(() => void) | null>(null);
+
+  const syncWebSseHealthToNative = useCallback((healthy: boolean) => {
+    if (Platform.OS !== "ios") return;
+    if (lastNativeSseHealthyRef.current === healthy) return;
+    lastNativeSseHealthyRef.current = healthy;
+    try {
+      Settings.set({ memento_web_sse_healthy: healthy });
+    } catch {
+      // ignore native defaults errors
+    }
+  }, []);
   const [page, setPage] = useState<{
     bg: string;
     pageBg?: string;
@@ -387,8 +399,9 @@ export default function WebShell() {
   useEffect(() => {
     return () => {
       clearReconnectTimer();
+      syncWebSseHealthToNative(false);
     };
-  }, [clearReconnectTimer]);
+  }, [clearReconnectTimer, syncWebSseHealthToNative]);
 
   useEffect(() => {
     void (async () => {
@@ -449,13 +462,14 @@ export default function WebShell() {
     webViewErroredRef.current = false;
     loadHadErrorRef.current = false;
     webSseHealthyRef.current = true;
+    syncWebSseHealthToNative(false);
     clearReconnectTimer();
     setInitialLoaded(false);
     setWebViewErrored(false);
     setReconnecting(false);
     setPage(null);
     setOverlayState(null);
-  }, [origin, clearReconnectTimer]);
+  }, [origin, clearReconnectTimer, syncWebSseHealthToNative]);
 
   // Smoothly propagate customApiBase changes into an already-mounted WebView without tearing down active streams
   useEffect(() => {
@@ -476,6 +490,7 @@ export default function WebShell() {
   const recoverWebViewProcess = useCallback(() => {
     initialLoadedRef.current = false;
     webViewErroredRef.current = true;
+    syncWebSseHealthToNative(false);
     setInitialLoaded(false);
     setWebViewErrored(true);
     setOverlayState(null);
@@ -503,7 +518,7 @@ export default function WebShell() {
         recoveringWebViewRef.current = false;
       }
     })();
-  }, [standaloneProfile, reprobeRoute]);
+  }, [standaloneProfile, reprobeRoute, syncWebSseHealthToNative]);
   const recoverWebViewProcessRef = useRef(recoverWebViewProcess);
   recoverWebViewProcessRef.current = recoverWebViewProcess;
 
@@ -875,6 +890,7 @@ export default function WebShell() {
             webSseHealthyRef.current = msg.connected;
             rescheduleFeedPollRef.current?.();
           }
+          syncWebSseHealthToNative(initialLoadedRef.current && !webViewErroredRef.current && msg.connected);
         } else if (msg.type === "server:switch" && typeof msg.server === "string" && msg.server.trim()) {
           const target = msg.server.trim().replace(/\/+$/, "");
           const reset = msg.resetAuth !== false;
@@ -902,7 +918,7 @@ export default function WebShell() {
         // not ours
       }
     },
-    [activeApiBase, origin, switchServer],
+    [activeApiBase, origin, switchServer, syncWebSseHealthToNative],
   );
 
   const handleReconnect = useCallback(() => {
@@ -1034,6 +1050,7 @@ export default function WebShell() {
           onError={() => {
             loadHadErrorRef.current = true;
             webViewErroredRef.current = true;
+            syncWebSseHealthToNative(false);
             setWebViewErrored(true);
             clearReconnectTimer();
             setReconnecting(false);
@@ -1043,6 +1060,7 @@ export default function WebShell() {
           onHttpError={(e) => {
             if ((e.nativeEvent?.statusCode ?? 0) >= 500) {
               webViewErroredRef.current = true;
+              syncWebSseHealthToNative(false);
               rescheduleFeedPollRef.current?.();
             }
           }}
@@ -1074,6 +1092,7 @@ export default function WebShell() {
             if (loadedUrl.includes("/auth/handoff")) return;
             initialLoadedRef.current = true;
             webViewErroredRef.current = false;
+            syncWebSseHealthToNative(webSseHealthyRef.current);
             setWebViewErrored(false);
             clearReconnectTimer();
             setReconnecting(false);

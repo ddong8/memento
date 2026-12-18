@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, MenuItem, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, ShareMenu, shell, Tray, utilityProcess } from "electron";
 import { autoUpdater } from "electron-updater";
-import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { createReadStream, existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir, release as osRelease } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ app.setName("Memento");
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");
 
-import { DEFAULT_SERVER_URL, deviceFilePath, loadConfig, managedPolicy, saveConfig, type CollectorConfig } from "@memento/daemon";
+import { DEFAULT_SERVER_URL, deviceFilePath, loadConfig, managedPolicy, pathAllowed, readLocalApiInfo, saveConfig, type CollectorConfig } from "@memento/daemon";
 
 /** The server this computer uses by default: the one the company's IT fixed (managed policy), else memento's. */
 const defaultServerUrl = (): string => managedPolicy().serverUrl || DEFAULT_SERVER_URL;
@@ -31,7 +31,9 @@ import { DesktopNotificationController } from "./notification-controller";
 import { normalizeServerProfileKey, ServerProfileStore } from "./server-profiles";
 import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type DownloadedUpdateInfo } from "./updater";
 import {
+  authorizeMementoMediaRequest,
   buildContextMenuItems,
+  buildMediaCorsHeaders,
   classifyWillNavigate,
   createNotificationDeduper,
   describeServerConfigSource,
@@ -39,12 +41,14 @@ import {
   hasConfiguredServer,
   isBundledStaticPage,
   isSameLocalOrigin,
+  isSensitiveLocalPath,
   loadDesktopPrefs,
   mediaRemoteUrl,
   normalizeDesktopTheme,
   normalizeMenuItems,
   parseByteRange,
   parseMementoMediaFilePath,
+  probeDaemonAfterResume,
   resolveDefaultDesktopRoute,
   resolveEffectiveDarkTheme,
   resolveSameOriginAppPath,
@@ -303,7 +307,7 @@ const serverOrigin = () => new URL(config.webUrl || config.serverUrl).origin;
 /** memento's own origins: the API's and, on self-hosted setups, the web app's. */
 const serverOrigins = () => [...new Set([config.serverUrl, config.webUrl].filter((u): u is string => !!u).map((u) => new URL(u).origin))];
 /** Whether an IPC call comes from memento's own page rather than another site shown in the window. */
-const fromApp = (e: Electron.IpcMainInvokeEvent) => {
+const fromApp = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => {
   try {
     const senderOrigin = new URL(e.senderFrame?.url ?? "").origin;
     const appOrigin = serverOrigin();
@@ -330,6 +334,8 @@ function modeLabel(mode: DaemonMode): string {
   }
 }
 
+const HANDOFF_TIMEOUT_MS = 3_500;
+
 /**
  * Signs the window in with the device's collector token when it has one and
  * the web session is missing (token-exchange -> /auth/handoff).
@@ -340,7 +346,7 @@ async function handoffUrl(next: string): Promise<string | undefined> {
     const res = await fetch(`${config.serverUrl}/api/auth/token-exchange`, {
       method: "POST",
       headers: { "X-Collector-Token": config.token },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(HANDOFF_TIMEOUT_MS),
     });
     if (!res.ok) return undefined;
     const { access_token } = (await res.json()) as { access_token?: string };
@@ -1943,15 +1949,29 @@ function setupIpc(): void {
       } catch {}
     }
     clean = deviceFilePath(clean);
+    if (!clean || isSensitiveLocalPath(clean, process.platform)) {
+      return { error: "禁止访问敏感本地凭证文件" };
+    }
+    const policy = managedPolicy();
+    if (policy.allowedRoots.length > 0 && !pathAllowed(clean, policy)) {
+      return { error: "这台电脑的管理员策略不允许访问该路径" };
+    }
     try {
-      const st = await stat(clean);
+      const resolvedReal = await realpath(clean);
+      if (isSensitiveLocalPath(resolvedReal, process.platform)) {
+        return { error: "禁止访问敏感本地凭证文件" };
+      }
+      if (policy.allowedRoots.length > 0 && !pathAllowed(resolvedReal, policy)) {
+        return { error: "这台电脑的管理员策略不允许访问该路径" };
+      }
+      const st = await stat(resolvedReal);
       if (st.isDirectory()) {
         return { error: "Path is a directory" };
       }
       if (st.size > 10 * 1024 * 1024) {
         return { error: "文件过大，工作台暂不支持直接预览超过 10MB 的文本文件" };
       }
-      const content = await readFile(clean, "utf-8");
+      const content = await readFile(resolvedReal, "utf-8");
       return { content };
     } catch (err: unknown) {
       return { error: err instanceof Error ? err.message : String(err) };
@@ -2107,14 +2127,21 @@ function setupIpc(): void {
   // Native OS file drag-out so users can drag attachments straight into WeChat Desktop chat windows
   ipcMain.removeAllListeners("share:start-drag");
   ipcMain.on("share:start-drag", (event, rawPath: unknown) => {
+    if (!fromApp(event)) return;
     if (typeof rawPath !== "string" || !rawPath.trim()) return;
     const resolvedPath = deviceFilePath(rawPath.trim());
+    if (!resolvedPath || isSensitiveLocalPath(resolvedPath, process.platform)) return;
+    const policy = managedPolicy();
+    if (policy.allowedRoots.length > 0 && !pathAllowed(resolvedPath, policy)) return;
     try {
       if (!existsSync(resolvedPath) || !statSync(resolvedPath).isFile()) return;
+      const realPath = realpathSync(resolvedPath);
+      if (isSensitiveLocalPath(realPath, process.platform)) return;
+      if (policy.allowedRoots.length > 0 && !pathAllowed(realPath, policy)) return;
       const iconPath = join(__dirname, "static", "icon.png");
       const rawIcon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
       const dragIcon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 44, height: 44, quality: "best" });
-      event.sender.startDrag({ file: resolvedPath, icon: dragIcon });
+      event.sender.startDrag({ file: realPath, icon: dragIcon });
     } catch {
       // ignore drag errors
     }
@@ -2134,7 +2161,7 @@ function setupIpc(): void {
 // Privileged scheme for streaming local media (video, audio) in Desktop window
 /** A memento-media:// request answered from the server relay: ranges and revalidation pass through, and
  * so do the relay's status (206, 304, 404…) and headers. */
-async function proxyMedia(request: Request, remote: string): Promise<Response> {
+async function proxyMedia(request: Request, remote: string, corsOrigin: string | null): Promise<Response> {
   const headers: Record<string, string> = {};
   for (const h of ["range", "if-range", "if-none-match"]) {
     const v = request.headers.get(h);
@@ -2143,7 +2170,11 @@ async function proxyMedia(request: Request, remote: string): Promise<Response> {
   try {
     const res = await net.fetch(remote, { method: request.method === "HEAD" ? "HEAD" : "GET", headers });
     const out = new Headers(res.headers);
-    out.set("Access-Control-Allow-Origin", "*");
+    out.delete("access-control-allow-origin");
+    if (corsOrigin) {
+      out.set("Access-Control-Allow-Origin", corsOrigin);
+      out.set("Vary", "Origin");
+    }
     if (out.has("content-encoding")) {
       // net.fetch has already decoded the body, so its encoding and length no longer apply
       out.delete("content-encoding");
@@ -2152,7 +2183,10 @@ async function proxyMedia(request: Request, remote: string): Promise<Response> {
     const bodyless = request.method === "HEAD" || res.status === 204 || res.status === 304;
     return new Response(bodyless ? null : res.body, { status: res.status, statusText: res.statusText, headers: out });
   } catch (err) {
-    return new Response(`Media relay failed: ${String(err)}`, { status: 502, headers: { "Access-Control-Allow-Origin": "*" } });
+    return new Response(`Media relay failed: ${String(err)}`, {
+      status: 502,
+      headers: buildMediaCorsHeaders(corsOrigin),
+    });
   }
 }
 
@@ -2205,47 +2239,69 @@ if (!app.requestSingleInstanceLock()) {
   app.on("activate", () => showWindow());
 
   void app.whenReady().then(async () => {
-    // Enable local media stream handler with full HTTP 206 Range & CORS support
+    // Enable local media stream handler with strict origin/path security, HTTP 206 Range & origin-scoped CORS
     protocol.handle("memento-media", async (request) => {
+      const allowedOrigins = config ? serverOrigins() : [];
+      const currentWindowUrl = win && !win.isDestroyed() ? win.webContents.getURL() : undefined;
+      const auth = authorizeMementoMediaRequest({
+        originHeader: request.headers.get("origin"),
+        refererHeader: request.headers.get("referer"),
+        allowedOrigins,
+        currentWindowUrl,
+      });
+      if (!auth.allowed) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const corsHeaders = (extra: Record<string, string> = {}) => buildMediaCorsHeaders(auth.corsOrigin, extra);
+
       if (request.method === "OPTIONS") {
         return new Response(null, {
           status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": "*",
+          headers: corsHeaders({
             "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-            "Access-Control-Allow-Headers": "*",
-          },
+            "Access-Control-Allow-Headers": "Range, If-Range, If-None-Match, Content-Type, Authorization",
+          }),
         });
       }
       // Not on this computer: from the device that has it, through the server relay the page named
       const missing = (why: string) => {
-        const remote = mediaRemoteUrl(request.url, serverOrigins());
-        if (remote) return proxyMedia(request, remote);
+        const remote = mediaRemoteUrl(request.url, allowedOrigins);
+        if (remote) return proxyMedia(request, remote, auth.corsOrigin);
         return new Response(why, {
           status: 404,
-          headers: { "Access-Control-Allow-Origin": "*" },
+          headers: corsHeaders(),
         });
       };
       try {
         const filePath = parseMementoMediaFilePath(request.url, process.platform);
+        if (!filePath || isSensitiveLocalPath(filePath, process.platform)) {
+          return new Response("Forbidden", { status: 403, headers: corsHeaders() });
+        }
+        const policy = managedPolicy();
+        if (policy.allowedRoots.length > 0 && !pathAllowed(filePath, policy)) {
+          return new Response("Forbidden", { status: 403, headers: corsHeaders() });
+        }
         const st = statSync(filePath, { throwIfNoEntry: false });
         if (!st?.isFile()) {
           return missing(st ? "Not a file" : `Media not found: ${filePath}`);
         }
+        const realPath = realpathSync(filePath);
+        if (isSensitiveLocalPath(realPath, process.platform) || (policy.allowedRoots.length > 0 && !pathAllowed(realPath, policy))) {
+          return new Response("Forbidden", { status: 403, headers: corsHeaders() });
+        }
         const fileSize = st.size;
-        const mimeType = getMediaMimeType(filePath);
+        const mimeType = getMediaMimeType(realPath);
 
         if (request.method === "HEAD") {
           return new Response(null, {
             status: 200,
-            headers: {
+            headers: corsHeaders({
               "Accept-Ranges": "bytes",
               "Content-Length": fileSize.toString(),
               "Content-Type": mimeType,
-              "Access-Control-Allow-Origin": "*",
               "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-              "Access-Control-Allow-Headers": "*",
-            },
+              "Access-Control-Allow-Headers": "Range, If-Range, If-None-Match, Content-Type, Authorization",
+            }),
           });
         }
 
@@ -2255,47 +2311,44 @@ if (!app.requestSingleInstanceLock()) {
             return new Response(null, {
               status: 416,
               statusText: "Range Not Satisfiable",
-              headers: {
+              headers: corsHeaders({
                 "Content-Range": `bytes */${fileSize}`,
-                "Access-Control-Allow-Origin": "*",
-              },
+              }),
             });
           }
 
           const { start, end } = range;
           const chunkSize = end - start + 1;
-          const stream = createReadStream(filePath, { start, end });
+          const stream = createReadStream(realPath, { start, end });
           const webStream = nodeReadableToWebStream(stream);
 
           return new Response(webStream, {
             status: 206,
             statusText: "Partial Content",
-            headers: {
+            headers: corsHeaders({
               "Content-Range": `bytes ${start}-${end}/${fileSize}`,
               "Accept-Ranges": "bytes",
               "Content-Length": chunkSize.toString(),
               "Content-Type": mimeType,
-              "Access-Control-Allow-Origin": "*",
               "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-              "Access-Control-Allow-Headers": "*",
-            },
+              "Access-Control-Allow-Headers": "Range, If-Range, If-None-Match, Content-Type, Authorization",
+            }),
           });
         }
 
         // Full file streaming
-        const stream = createReadStream(filePath);
+        const stream = createReadStream(realPath);
         const webStream = nodeReadableToWebStream(stream);
 
         return new Response(webStream, {
           status: 200,
-          headers: {
+          headers: corsHeaders({
             "Accept-Ranges": "bytes",
             "Content-Length": fileSize.toString(),
             "Content-Type": mimeType,
-            "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-            "Access-Control-Allow-Headers": "*",
-          },
+            "Access-Control-Allow-Headers": "Range, If-Range, If-None-Match, Content-Type, Authorization",
+          }),
         });
       } catch (err) {
         return missing("Media not found: " + String(err));
@@ -2372,6 +2425,12 @@ if (!app.requestSingleInstanceLock()) {
     setupUpdater();
     notificationController.start();
     void startActiveAppTracker();
+    try {
+      powerMonitor.on("resume", () => {
+        if (quitting) return;
+        void probeDaemonAfterResume(readLocalApiInfo);
+      });
+    } catch {}
     // Signed in means a daemon runs against this server. A switch between 单机模式 and the server could leave
     // none (killed old daemon's pid file, a start that saw it still alive) or one still on the old server.
     daemonWatchdogTimer = setInterval(() => {

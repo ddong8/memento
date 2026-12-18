@@ -1,21 +1,25 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
+  authorizeMementoMediaRequest,
   buildContextMenuItems,
+  buildMediaCorsHeaders,
   classifyWillNavigate,
   normalizeMenuItems,
   createNotificationDeduper,
   getMediaMimeType,
   getTodayKey,
+  isSensitiveLocalPath,
   loadDesktopPrefs,
   normalizeDesktopAppName,
   normalizeDesktopTheme,
   parseByteRange,
   mediaRemoteUrl,
   parseMementoMediaFilePath,
+  probeDaemonAfterResume,
   resolveEffectiveDarkTheme,
   resolveSameOriginAppPath,
   resolveWindowBackgroundColor,
@@ -360,5 +364,162 @@ describe("desktop theme persistence, context menu dedup, and server switch helpe
       ok: false,
       error: "这台电脑的管理员已指定服务器 https://corp.example，不能切换",
     });
+  });
+});
+
+describe("desktop IPC, memento-media security boundaries, and resume daemon probe", () => {
+  it("isSensitiveLocalPath blocks credential directories, files, traversal, and Windows variants while allowing normal files", () => {
+    const blockedPosix = [
+      "/Users/alice/.ssh/id_rsa",
+      "/Users/alice/.ssh/config",
+      "/Users/alice/projects/../.ssh/authorized_keys",
+      "/home/bob/.aws/credentials",
+      "/home/bob/.gnupg/private-keys-v1.d/key.key",
+      "/home/bob/.kube/config",
+      "/Users/alice/.npmrc",
+      "/Users/alice/work/.npmrc",
+      "/Users/alice/.netrc",
+      "/Users/alice/.git-credentials",
+      "/Users/alice/.memento/collector.json",
+      "/Users/alice/.memento/daemon.json",
+      "/Users/alice/.memento/remote_exec_key",
+      "/Users/alice/.memento/remote_exec_key.pub",
+      "/Users/alice/.memento/server-data/.env",
+      "/Users/alice/Library/Keychains/login.keychain-db",
+      "/Library/KEYCHAINS/System.keychain",
+      "/etc/shadow",
+      "",
+      "/tmp/safe.txt\0.ssh",
+    ];
+    for (const p of blockedPosix) {
+      expect(isSensitiveLocalPath(p, "darwin"), `should block ${p}`).toBe(true);
+    }
+
+    const blockedWin = [
+      "C:\\Users\\Alice\\.ssh\\id_ed25519",
+      "C:\\Users\\Alice\\work\\..\\.aws\\credentials",
+      "C:\\Users\\Alice\\.Memento\\Collector.json",
+      "C:\\Users\\Alice\\.memento\\daemon.json",
+      "C:\\Users\\Alice\\.memento\\server-data\\.env",
+      "C:\\Users\\Alice\\_netrc",
+    ];
+    for (const p of blockedWin) {
+      expect(isSensitiveLocalPath(p, "win32"), `should block ${p}`).toBe(true);
+    }
+
+    const allowed = [
+      "/Users/alice/dev/memento/README.md",
+      "/Users/alice/Desktop/demo.mp4",
+      "/Users/alice/.memento/logs/desktop-daemon.log",
+      "/Users/alice/.memento/USER_BLUEPRINT.md",
+      "/Users/alice/dev/app/.env.example",
+      "C:\\Users\\Alice\\Documents\\report.pdf",
+    ];
+    for (const p of allowed) {
+      expect(isSensitiveLocalPath(p, p.startsWith("C:") ? "win32" : "darwin"), `should allow ${p}`).toBe(false);
+    }
+  });
+
+  it("authorizeMementoMediaRequest & buildMediaCorsHeaders enforce strict origin matching with zero wildcard CORS", () => {
+    const origins = ["https://mem.ihasy.com", "http://127.0.0.1:8770"];
+
+    // Matching Origin echoes exact Origin + Vary
+    const okCloud = authorizeMementoMediaRequest({
+      originHeader: "https://mem.ihasy.com",
+      refererHeader: "https://mem.ihasy.com/ask",
+      allowedOrigins: origins,
+    });
+    expect(okCloud).toEqual({ allowed: true, corsOrigin: "https://mem.ihasy.com" });
+    expect(buildMediaCorsHeaders(okCloud.corsOrigin, { "Content-Type": "video/mp4" })).toEqual({
+      "Content-Type": "video/mp4",
+      "Access-Control-Allow-Origin": "https://mem.ihasy.com",
+      Vary: "Origin",
+    });
+
+    // Loopback equivalent localhost <-> 127.0.0.1 echoes the exact requester origin
+    const okLocal = authorizeMementoMediaRequest({
+      originHeader: "http://localhost:8770",
+      allowedOrigins: origins,
+    });
+    expect(okLocal).toEqual({ allowed: true, corsOrigin: "http://localhost:8770" });
+
+    // Non-CORS internal renderer media tag without Origin/Referer allowed ONLY when window is on Memento origin
+    expect(
+      authorizeMementoMediaRequest({
+        allowedOrigins: origins,
+        currentWindowUrl: "https://mem.ihasy.com/ask?id=1",
+      }),
+    ).toEqual({ allowed: true, corsOrigin: null });
+    expect(buildMediaCorsHeaders(null, { "Content-Type": "image/png" })).toEqual({ "Content-Type": "image/png" });
+
+    // Third-party Origin / Referer / null Origin / window on GitHub OAuth are all rejected
+    expect(
+      authorizeMementoMediaRequest({
+        originHeader: "https://evil.example.com",
+        allowedOrigins: origins,
+      }),
+    ).toEqual({ allowed: false, corsOrigin: null });
+    expect(
+      authorizeMementoMediaRequest({
+        originHeader: "null",
+        allowedOrigins: origins,
+      }),
+    ).toEqual({ allowed: false, corsOrigin: null });
+    expect(
+      authorizeMementoMediaRequest({
+        refererHeader: "https://github.com/login/oauth/authorize",
+        allowedOrigins: origins,
+      }),
+    ).toEqual({ allowed: false, corsOrigin: null });
+    expect(
+      authorizeMementoMediaRequest({
+        allowedOrigins: origins,
+        currentWindowUrl: "https://github.com/login/oauth/authorize",
+      }),
+    ).toEqual({ allowed: false, corsOrigin: null });
+  });
+
+  it("probeDaemonAfterResume posts /ws/probe with Bearer token and silently tolerates 404 or offline daemon", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "not found" }), { status: 404 }))
+      .mockRejectedValueOnce(new Error("ECONNREFUSED"));
+
+    const readInfo = async () => ({ port: 49123, token: "secret-daemon-tok" });
+    expect(await probeDaemonAfterResume(readInfo, fetchMock)).toBe("ok");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://127.0.0.1:49123/ws/probe",
+      expect.objectContaining({
+        method: "POST",
+        headers: { Authorization: "Bearer secret-daemon-tok" },
+      }),
+    );
+
+    expect(await probeDaemonAfterResume(readInfo, fetchMock)).toBe("unsupported");
+    expect(await probeDaemonAfterResume(readInfo, fetchMock)).toBe("skipped");
+    expect(await probeDaemonAfterResume(async () => undefined, fetchMock)).toBe("skipped");
+  });
+
+  it("main.ts enforces fromApp on share:start-drag, removes wildcard CORS on memento-media, tightens handoffUrl to 3.5s, and wires powerMonitor resume", () => {
+    const mainTs = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
+    expect(mainTs).toContain("HANDOFF_TIMEOUT_MS = 3_500");
+    expect(mainTs).not.toContain('"Access-Control-Allow-Origin": "*"');
+    expect(mainTs).not.toContain('out.set("Access-Control-Allow-Origin", "*")');
+
+    const dragStart = mainTs.indexOf('ipcMain.on("share:start-drag"');
+    const dragBody = mainTs.slice(dragStart, dragStart + 900);
+    expect(dragBody).toContain("if (!fromApp(event)) return;");
+    expect(dragBody).toContain("isSensitiveLocalPath(");
+
+    const readFileStart = mainTs.indexOf('handle("fs:read-file"');
+    const readFileBody = mainTs.slice(readFileStart, readFileStart + 1600);
+    expect(readFileBody).toContain("isSensitiveLocalPath(");
+    expect(readFileBody).toContain("pathAllowed(");
+    expect(readFileBody).toContain("realpath(");
+
+    expect(mainTs).toContain('powerMonitor.on("resume"');
+    expect(mainTs).toContain("probeDaemonAfterResume(readLocalApiInfo)");
   });
 });

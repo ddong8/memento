@@ -25,12 +25,26 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   @objc public static let shared = MementoLiveActivityManager()
   private static let staleCommandAgeMs: Double = 90_000.0
   private static let startupGraceWindowSec: Double = 15.0
+  private static let pollIntervalFallbackSec: TimeInterval = 8.0
+  private static let pollIntervalSseHealthySec: TimeInterval = 30.0
+  private static let keychainServicePrimary = "com.ihasy.memento.native:no-auth"
+  private static let keychainServiceLegacy = "com.ihasy.memento.native"
+  private static let keychainTokenAccount = "memento_token"
+
+  private struct CachedContentSignature: Equatable {
+    let status: String
+    let currentStep: String
+    let stepCount: Int
+    let toolName: String?
+  }
+
   private let logger = Logger(subsystem: "com.ihasy.memento", category: "LiveActivity")
   private let stateLock = NSLock()
   private var lastHandledCmdSeq: Int64 = 0
   private var lastHandledCmdTs: Double = 0
   private var observedActivityIds = Set<String>()
   private var replacingActivityIds = Set<String>()
+  private var lastContentByActivityId: [String: CachedContentSignature] = [:]
   private var pushToStartObserved = false
   private var cachedPushToStartToken: String?
   private var lastUploadedPushToStartKey: String?
@@ -39,6 +53,8 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   private var isSyncingRuns = false
   private var commandQueue: [[String: Any]] = []
   private var isDrainingCommands = false
+  private var pollTimer: Timer?
+  private var currentPollIntervalSec: TimeInterval = 0
 
   public override init() {
     super.init()
@@ -62,22 +78,131 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
       object: nil
     )
     setupTokenObservers()
-    DispatchQueue.main.async {
-      Timer.scheduledTimer(withTimeInterval: 8.0, repeats: true) { [weak self] _ in
+    reschedulePollTimerIfNeeded()
+  }
+
+  private func desiredPollIntervalSec() -> TimeInterval {
+    let isActive = UIApplication.shared.applicationState == .active
+    let sseHealthy = UserDefaults.standard.bool(forKey: "memento_web_sse_healthy")
+    return (isActive && sseHealthy) ? Self.pollIntervalSseHealthySec : Self.pollIntervalFallbackSec
+  }
+
+  private func reschedulePollTimerIfNeeded() {
+    let apply = { [weak self] in
+      guard let self = self else { return }
+      let desired = self.desiredPollIntervalSec()
+      if self.pollTimer != nil && self.currentPollIntervalSec == desired {
+        return
+      }
+      self.pollTimer?.invalidate()
+      self.currentPollIntervalSec = desired
+      self.pollTimer = Timer.scheduledTimer(withTimeInterval: desired, repeats: true) { [weak self] _ in
         if !Activity<MementoTaskAttributes>.activities.isEmpty {
           self?.syncWithActiveServerRuns()
         }
       }
-      self.syncWithActiveServerRuns()
+    }
+    if Thread.isMainThread {
+      apply()
+    } else {
+      DispatchQueue.main.async(execute: apply)
     }
   }
 
+  private func queryKeychainToken(service: String, account: Any) -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+      kSecReturnData as String: kCFBooleanTrue as Any
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    guard status == errSecSuccess,
+          let data = item as? Data,
+          let value = String(data: data, encoding: .utf8),
+          !value.isEmpty else {
+      return nil
+    }
+    return value
+  }
+
+  private func writeTokenToKeychain(_ token: String) {
+    let encodedAccount = Data(Self.keychainTokenAccount.utf8)
+    guard let valueData = token.data(using: .utf8) else { return }
+    let deleteQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.keychainServicePrimary,
+      kSecAttrAccount as String: encodedAccount
+    ]
+    SecItemDelete(deleteQuery as CFDictionary)
+    let addQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.keychainServicePrimary,
+      kSecAttrGeneric as String: encodedAccount,
+      kSecAttrAccount as String: encodedAccount,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+      kSecValueData as String: valueData
+    ]
+    SecItemAdd(addQuery as CFDictionary, nil)
+  }
+
+  private func readAuthToken() -> String? {
+    let encodedAccount = Data(Self.keychainTokenAccount.utf8)
+    let defaults = UserDefaults.standard
+    if let kc = queryKeychainToken(service: Self.keychainServicePrimary, account: encodedAccount)
+      ?? queryKeychainToken(service: Self.keychainServiceLegacy, account: encodedAccount)
+      ?? queryKeychainToken(service: Self.keychainServiceLegacy, account: Self.keychainTokenAccount) {
+      if let legacy = defaults.string(forKey: "memento_token"), !legacy.isEmpty {
+        defaults.removeObject(forKey: "memento_token")
+      }
+      return kc
+    }
+    if let legacy = defaults.string(forKey: "memento_token"), !legacy.isEmpty {
+      writeTokenToKeychain(legacy)
+      defaults.removeObject(forKey: "memento_token")
+      return legacy
+    }
+    return nil
+  }
+
+  private func contentSignature(for state: MementoTaskAttributes.ContentState) -> CachedContentSignature {
+    CachedContentSignature(
+      status: state.status,
+      currentStep: state.currentStep,
+      stepCount: state.stepCount,
+      toolName: state.toolName
+    )
+  }
+
+  private func setCachedContentSignature(for actId: String, state: MementoTaskAttributes.ContentState) {
+    let sig = contentSignature(for: state)
+    stateLock.lock()
+    lastContentByActivityId[actId] = sig
+    stateLock.unlock()
+  }
+
+  private func shouldSkipContentUpdate(for act: Activity<MementoTaskAttributes>, nextState: MementoTaskAttributes.ContentState) -> Bool {
+    let nextSig = contentSignature(for: nextState)
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    if let cached = lastContentByActivityId[act.id] {
+      return cached == nextSig
+    }
+    let currentSig = contentSignature(for: act.content.state)
+    lastContentByActivityId[act.id] = currentSig
+    return currentSig == nextSig
+  }
+
   @objc private func onAppDidBecomeActive() {
-    flushCachedPushToStartTokenIfReady()
-    syncWithActiveServerRuns()
+    reschedulePollTimerIfNeeded()
+    // Avoid racing JS refreshSessionToken with an expired JWT on foreground resume;
+    // JS refreshes/validates the token, persists to Keychain, and signals sync via memento_cred_sync_ts.
   }
 
   @objc private func onAppWillResignActive() {
+    reschedulePollTimerIfNeeded()
     // Give any in-flight command queue drain or token upload a brief background execution window
     // so swiping out of the app right after starting a task never truncates Activity.request / token upload.
     var bgTaskId: UIBackgroundTaskIdentifier = .invalid
@@ -188,7 +313,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   private func flushCachedPushToStartTokenIfReady() {
     let defaults = UserDefaults.standard
     guard let server = defaults.string(forKey: "memento_server"),
-          let token = defaults.string(forKey: "memento_token"),
+          let token = readAuthToken(),
           !server.isEmpty, !token.isEmpty else {
       return
     }
@@ -223,6 +348,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   private func removeObservedActivity(_ actId: String) {
     stateLock.lock()
     observedActivityIds.remove(actId)
+    lastContentByActivityId.removeValue(forKey: actId)
     stateLock.unlock()
   }
 
@@ -264,7 +390,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   ) {
     let defaults = UserDefaults.standard
     guard let server = defaults.string(forKey: "memento_server"),
-          let token = defaults.string(forKey: "memento_token"),
+          let token = readAuthToken(),
           !server.isEmpty, !token.isEmpty else {
       completion?(false)
       return
@@ -329,12 +455,14 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   }
 
   private func purgeStalePersistedCommands() {
-    // Purge persisted Live Activity commands from prior launches (or older than 90s)
+    // Purge persisted Live Activity commands and sync signals from prior launches (or older than 90s)
     // BEFORE registering UserDefaults.didChangeNotification so startup credential writes
-    // (memento_server / memento_token) never replay stale states or poison lastHandledCmdSeq.
+    // never replay stale states, poison lastHandledCmdSeq, or race JS token refresh.
     let defaults = UserDefaults.standard
     defaults.removeObject(forKey: "memento_live_activity_queue")
     defaults.removeObject(forKey: "memento_live_activity_cmd")
+    defaults.removeObject(forKey: "memento_cred_sync_ts")
+    defaults.removeObject(forKey: "memento_web_sse_healthy")
   }
 
   private func acceptAndRecordCommand(_ json: [String: Any]) -> Bool {
@@ -361,13 +489,16 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   }
 
   @objc private func onDefaultsChanged() {
-    flushCachedPushToStartTokenIfReady()
+    reschedulePollTimerIfNeeded()
 
     let defaults = UserDefaults.standard
     if let server = defaults.string(forKey: "memento_server"),
-       let token = defaults.string(forKey: "memento_token"),
-       !server.isEmpty, !token.isEmpty {
-      let credKey = "\\(server)|\\(token)"
+       !server.isEmpty,
+       let syncTs = defaults.string(forKey: "memento_cred_sync_ts"),
+       !syncTs.isEmpty,
+       let token = readAuthToken(),
+       !token.isEmpty {
+      let credKey = "\\(server)|\\(token)|\\(syncTs)"
       var shouldSync = false
       stateLock.lock()
       if lastSyncedCredKey != credKey {
@@ -376,6 +507,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
       }
       stateLock.unlock()
       if shouldSync {
+        flushCachedPushToStartTokenIfReady()
         syncWithActiveServerRuns()
       }
     }
@@ -508,6 +640,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
             content: content,
             pushType: .token
           )
+          self.setCachedContentSignature(for: newAct.id, state: state)
           self.observeActivityPushToken(newAct)
           let endContent = ActivityContent(state: state, staleDate: nil)
           await act.end(endContent, dismissalPolicy: .immediate)
@@ -518,8 +651,11 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
         }
       }
 
-      let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(900))
-      await act.update(content)
+      if !shouldSkipContentUpdate(for: act, nextState: state) {
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(900))
+        await act.update(content)
+        self.setCachedContentSignature(for: act.id, state: state)
+      }
       self.observeActivityPushToken(act)
     } else if action == "start" || action == "update" {
       for other in Activity<MementoTaskAttributes>.activities where other.attributes.conversationId != convId {
@@ -543,6 +679,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
           content: content,
           pushType: .token
         )
+        self.setCachedContentSignature(for: newAct.id, state: state)
         self.observeActivityPushToken(newAct)
       } catch {
         logger.warning("Activity.request failed (active=\\(isAppActive, privacy: .public)): \\(error.localizedDescription, privacy: .public)")
@@ -560,7 +697,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
     let defaults = UserDefaults.standard
     guard let server = defaults.string(forKey: "memento_server"),
-          let token = defaults.string(forKey: "memento_token"),
+          let token = readAuthToken(),
           !server.isEmpty, !token.isEmpty else {
       return
     }
@@ -668,9 +805,17 @@ function modifyAppDelegate(contents) {
 
   let newContents = contents;
   if (!newContents.includes("import ActivityKit")) {
-    newContents = newContents.replace("import React", "import React\nimport ActivityKit\nimport UIKit\nimport os");
-  } else if (!newContents.includes("import os")) {
-    newContents = newContents.replace("import ActivityKit", "import ActivityKit\nimport UIKit\nimport os");
+    newContents = newContents.replace(
+      "import React",
+      "import React\nimport ActivityKit\nimport Security\nimport UIKit\nimport os"
+    );
+  } else {
+    if (!newContents.includes("import Security")) {
+      newContents = newContents.replace("import ActivityKit", "import ActivityKit\nimport Security");
+    }
+    if (!newContents.includes("import os")) {
+      newContents = newContents.replace("import ActivityKit", "import ActivityKit\nimport UIKit\nimport os");
+    }
   }
 
   const managerCode = buildManagerCode();
@@ -683,7 +828,7 @@ function modifyAppDelegate(contents) {
   if (!newContents.includes("MementoLiveActivityManager.shared")) {
     newContents = newContents.replace(
       "return super.application(application, didFinishLaunchingWithOptions: launchOptions)",
-      `if #available(iOS 16.2, *) {\n      _ = MementoLiveActivityManager.shared\n    }\n    return super.application(application, didFinishLaunchingWithOptions: launchOptions)\n  }\n\n  public override func applicationDidBecomeActive(_ application: UIApplication) {\n    super.applicationDidBecomeActive(application)\n    if #available(iOS 16.2, *) {\n      MementoLiveActivityManager.shared.syncWithActiveServerRuns()\n    }`
+      `if #available(iOS 16.2, *) {\n      _ = MementoLiveActivityManager.shared\n    }\n    return super.application(application, didFinishLaunchingWithOptions: launchOptions)`
     );
   }
 

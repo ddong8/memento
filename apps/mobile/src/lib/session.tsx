@@ -6,9 +6,15 @@ import { ApiError, fetchWithTimeout } from "./api";
 import { isPairingDeepLink, subscribePairingDeepLink } from "./deeplink";
 import { registerForPushNotificationsAsync, syncPushTokenToServer, unregisterPushTokenFromServer } from "./notifications";
 import {
+  NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
+  NATIVE_TOKEN_KEYCHAIN_KEY,
+  pickOptimisticStandaloneRoute,
   refreshStoredToken,
-  serializeBoundedSnapshot,
+  runColdStartBackgroundTasks,
+  serializeSnapshotPayload,
   shouldRefreshTokenOnResume,
+  SNAPSHOT_DIR_NAME,
+  snapshotFileName,
 } from "./session-helpers";
 import {
   claimPairingCode,
@@ -28,36 +34,86 @@ const STANDALONE_PROFILE_KEY = "memento.standalone_profile";
 export const SNAPSHOT_CONVOS_KEY = "memento.snapshot.conversations";
 export const SNAPSHOT_TODOS_KEY = "memento.snapshot.todos";
 
+const NATIVE_KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainService: NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+};
+
+/** Persist non-sensitive offline snapshots in the app document directory (bypassing SecureStore's 2KB cap). */
 export async function saveLocalSnapshot(key: string, data: unknown): Promise<void> {
   try {
-    const serialized = serializeBoundedSnapshot(data);
+    const serialized = serializeSnapshotPayload(data);
     if (!serialized) return;
-    await SecureStore.setItemAsync(key, serialized);
-  } catch (e) {
-    console.warn("Failed to save local snapshot:", e);
+    const fsMod = await import("expo-file-system");
+    const dir = new fsMod.Directory(fsMod.Paths.document, SNAPSHOT_DIR_NAME);
+    try {
+      dir.create({ intermediates: true, idempotent: true });
+    } catch {
+      // directory already exists
+    }
+    const file = new fsMod.File(dir, snapshotFileName(key));
+    file.write(serialized);
+  } catch {
+    // silent fallback on storage failure
   }
 }
 
+/** Load offline snapshots from the app document directory, transparently migrating any legacy SecureStore entry. */
 export async function loadLocalSnapshot<T>(key: string): Promise<T | null> {
   try {
-    const raw = await SecureStore.getItemAsync(key);
-    return raw ? (JSON.parse(raw) as T) : null;
-  } catch (e) {
-    console.warn("Failed to load local snapshot:", e);
-    return null;
+    const fsMod = await import("expo-file-system");
+    const file = new fsMod.File(fsMod.Paths.document, SNAPSHOT_DIR_NAME, snapshotFileName(key));
+    if (file.exists) {
+      const raw = await file.text();
+      if (raw) return JSON.parse(raw) as T;
+    }
+  } catch {
+    // silent fallback on file read failure
   }
+  try {
+    const legacy = await SecureStore.getItemAsync(key);
+    if (legacy) {
+      const parsed = JSON.parse(legacy) as T;
+      void saveLocalSnapshot(key, parsed);
+      void SecureStore.deleteItemAsync(key).catch(() => {});
+      return parsed;
+    }
+  } catch {
+    // silent fallback
+  }
+  return null;
 }
 
-function syncCredentialsToNative(apiBase: string, token: string | null) {
-  if (Platform.OS === "ios") {
-    try {
-      Settings.set({
-        memento_server: (apiBase.trim() || DEFAULT_SERVER).replace(/\/+$/, ""),
-        memento_token: token || "",
-      });
-    } catch (e) {
-      console.warn("Failed to sync credentials to iOS UserDefaults:", e);
+/**
+ * Sync server origin & JWT to iOS native Live Activity layer:
+ * - JWT is stored securely in iOS Keychain (`kSecAttrAccessibleAfterFirstUnlock`), never plaintext UserDefaults.
+ * - Any legacy plaintext `memento_token` in UserDefaults is actively wiped.
+ * - Passing `triggerSync: true` bumps `memento_cred_sync_ts` after Keychain write completes so Swift syncs with a fresh token.
+ */
+async function syncCredentialsToNative(
+  apiBase: string,
+  token: string | null,
+  opts: { triggerSync?: boolean } = {},
+): Promise<void> {
+  if (Platform.OS !== "ios") return;
+  const cleanServer = (apiBase.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
+  try {
+    if (token) {
+      await SecureStore.setItemAsync(NATIVE_TOKEN_KEYCHAIN_KEY, token, NATIVE_KEYCHAIN_OPTIONS);
+    } else {
+      await SecureStore.deleteItemAsync(NATIVE_TOKEN_KEYCHAIN_KEY, NATIVE_KEYCHAIN_OPTIONS);
     }
+  } catch (e) {
+    console.warn("Failed to sync JWT to iOS Keychain:", e);
+  }
+  try {
+    Settings.set({
+      memento_server: cleanServer,
+      memento_token: "",
+      ...(opts.triggerSync ? { memento_cred_sync_ts: String(Date.now()) } : {}),
+    });
+  } catch (e) {
+    console.warn("Failed to sync native server metadata:", e);
   }
 }
 
@@ -112,14 +168,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   profileRef.current = standaloneProfile;
   const lastTokenRefreshAtRef = useRef<number>(0);
   const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
+  const expireAuthSessionRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
       const [s, t, rawProfile] = await Promise.all([
         SecureStore.getItemAsync(SERVER_KEY),
         SecureStore.getItemAsync(TOKEN_KEY),
         SecureStore.getItemAsync(STANDALONE_PROFILE_KEY),
       ]);
+      if (cancelled) return;
 
       let activeWeb = s || DEFAULT_SERVER;
       let activeApi = activeWeb;
@@ -137,11 +196,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
       if (parsedProfile && (parsedProfile.lanUrl || parsedProfile.tsUrl || parsedProfile.relayApiUrl)) {
         setStandaloneProfile(parsedProfile);
-        const resolved = await resolveBestStandaloneRoute(parsedProfile);
-        activeWeb = resolved.webOrigin;
-        activeApi = resolved.apiBase;
-        activeCustom = resolved.customApiBase;
-        activeMode = resolved.mode;
+        profileRef.current = parsedProfile;
+        // Optimistic zero-network route so WebView mounts immediately; real probe runs concurrently below.
+        const optimistic = pickOptimisticStandaloneRoute(parsedProfile, s);
+        activeWeb = optimistic.webOrigin;
+        activeApi = optimistic.apiBase;
+        activeCustom = optimistic.customApiBase;
+        activeMode = optimistic.mode;
       }
 
       setServer(activeWeb);
@@ -149,23 +210,49 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       apiBaseRef.current = activeApi;
       setCustomApiBase(activeCustom);
       setRouteMode(activeMode);
-
-      // Tokens last a day: trade the stored one for a fresh one on each start (with 8s timeout so poor networks never hang on blank screen).
       if (t) {
-        const outcome = await refreshStoredToken(activeApi, t);
-        if (outcome.kind === "refreshed") {
-          lastTokenRefreshAtRef.current = Date.now();
-          await SecureStore.setItemAsync(TOKEN_KEY, outcome.token);
-          setToken(outcome.token);
-        } else if (outcome.kind === "unauthorized") {
-          // Only clear the expired token; preserve STANDALONE_PROFILE_KEY so pairing survives 401.
-          await SecureStore.deleteItemAsync(TOKEN_KEY);
-        } else {
-          setToken(outcome.token);
-        }
+        tokenRef.current = t;
+        setToken(t);
       }
+      // Mount WebView immediately without waiting on 3.5s route probe or 8s token refresh.
       setReady(true);
+
+      // Run standalone route probing and 24h JWT refresh concurrently in the background.
+      void runColdStartBackgroundTasks({
+        initialApiBase: activeApi,
+        storedToken: t,
+        standaloneProfile: parsedProfile,
+        isCancelled: () => cancelled,
+        isTokenStillCurrent: (stored) => tokenRef.current === stored,
+        resolveRoute: (profile) => resolveBestStandaloneRoute(profile),
+        refreshToken: (targetApi, stored) => refreshStoredToken(targetApi, stored),
+        onRouteResolved: async (resolved) => {
+          apiBaseRef.current = resolved.apiBase;
+          setServer((prev) => (prev === resolved.webOrigin ? prev : resolved.webOrigin));
+          setApiBase((prev) => (prev === resolved.apiBase ? prev : resolved.apiBase));
+          setCustomApiBase((prev) => (prev === resolved.customApiBase ? prev : resolved.customApiBase));
+          setRouteMode((prev) => (prev === resolved.mode ? prev : resolved.mode));
+          await SecureStore.setItemAsync(SERVER_KEY, resolved.webOrigin).catch(() => {});
+        },
+        onTokenRefreshed: async (targetApi, freshToken) => {
+          lastTokenRefreshAtRef.current = Date.now();
+          await SecureStore.setItemAsync(TOKEN_KEY, freshToken);
+          await syncCredentialsToNative(targetApi, freshToken, { triggerSync: true });
+          tokenRef.current = freshToken;
+          setToken(freshToken);
+        },
+        onTokenKept: async (targetApi, keptToken) => {
+          await syncCredentialsToNative(targetApi, keptToken, { triggerSync: true });
+        },
+        onUnauthorized: async () => {
+          // Only clear the expired token; preserve STANDALONE_PROFILE_KEY so pairing survives 401.
+          await expireAuthSessionRef.current();
+        },
+      });
     })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const reprobeRoute = useCallback(async (): Promise<ResolvedRoute | null> => {
@@ -204,9 +291,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await Promise.all(deletions);
       lastTokenRefreshAtRef.current = 0;
       if (preserveStandalone) {
-        syncCredentialsToNative(apiBaseRef.current, null);
+        await syncCredentialsToNative(apiBaseRef.current, null);
       } else {
-        syncCredentialsToNative(DEFAULT_SERVER, null);
+        await syncCredentialsToNative(DEFAULT_SERVER, null);
         setStandaloneProfile(null);
         setCustomApiBase(null);
         setRouteMode("cloud");
@@ -218,6 +305,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const expireAuthSession = useCallback(() => signOut({ preserveStandaloneProfile: true }), [signOut]);
+  expireAuthSessionRef.current = expireAuthSession;
 
   const refreshSessionToken = useCallback(
     async (opts: { force?: boolean; apiBaseOverride?: string; timeoutMs?: number } = {}): Promise<string | null> => {
@@ -240,7 +328,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (outcome.kind === "refreshed") {
           lastTokenRefreshAtRef.current = Date.now();
           await SecureStore.setItemAsync(TOKEN_KEY, outcome.token);
-          syncCredentialsToNative(activeApi, outcome.token);
+          await syncCredentialsToNative(activeApi, outcome.token, { triggerSync: true });
           setToken(outcome.token);
           return outcome.token;
         }
@@ -262,8 +350,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const hasToken = Boolean(token);
 
-  // On returning to foreground, re-probe standalone route (if paired) and proactively refresh the 24h JWT
-  // (throttled to 30m) BEFORE WebView requests hit 401.
+  // On returning to foreground, re-probe standalone route (if paired), proactively refresh the 24h JWT
+  // (throttled to 30m), write back to native Keychain, and then trigger native Live Activity sync (eliminating 401 race).
   useEffect(() => {
     if (!ready || !hasToken) return;
     let lastState = AppState.currentState;
@@ -271,7 +359,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (lastState !== "active" && nextState === "active") {
         void (async () => {
           const resolved = profileRef.current ? await reprobeRoute() : null;
-          await refreshSessionToken({ apiBaseOverride: resolved?.apiBase });
+          const targetApi = resolved?.apiBase ?? apiBaseRef.current;
+          const freshToken = await refreshSessionToken({ apiBaseOverride: targetApi });
+          if (freshToken) {
+            await syncCredentialsToNative(targetApi, freshToken, { triggerSync: true });
+          }
         })();
       }
       lastState = nextState;
@@ -317,10 +409,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     })();
   }, [ready, apiBase, token]);
 
-  // Whenever apiBase or token changes, keep iOS UserDefaults in sync for native background health/sleep tasks
+  // Keep iOS native Keychain + server URL mirror updated without racing an unverified cold-start sync
   useEffect(() => {
     if (!ready) return;
-    syncCredentialsToNative(apiBase, token);
+    void syncCredentialsToNative(apiBase, token, { triggerSync: false });
   }, [ready, apiBase, token]);
 
   const pairFromUrl = useCallback(async (rawUrl: string) => {
@@ -337,7 +429,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         SecureStore.setItemAsync(TOKEN_KEY, accessToken),
         SecureStore.setItemAsync(STANDALONE_PROFILE_KEY, JSON.stringify(profile)),
       ]);
-      syncCredentialsToNative(route.apiBase, accessToken);
+      await syncCredentialsToNative(route.apiBase, accessToken, { triggerSync: true });
       lastTokenRefreshAtRef.current = Date.now();
       apiBaseRef.current = route.apiBase;
       setStandaloneProfile(profile);
@@ -420,7 +512,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       SecureStore.setItemAsync(TOKEN_KEY, access_token),
       SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
     ]);
-    syncCredentialsToNative(base, access_token);
+    await syncCredentialsToNative(base, access_token, { triggerSync: true });
     lastTokenRefreshAtRef.current = Date.now();
     apiBaseRef.current = base;
     setStandaloneProfile(null);
@@ -438,7 +530,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       SecureStore.setItemAsync(TOKEN_KEY, accessToken),
       SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
     ]);
-    syncCredentialsToNative(base, accessToken);
+    await syncCredentialsToNative(base, accessToken, { triggerSync: true });
     lastTokenRefreshAtRef.current = Date.now();
     apiBaseRef.current = base;
     setStandaloneProfile(null);
@@ -461,13 +553,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         SecureStore.deleteItemAsync(TOKEN_KEY),
         SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
       ]);
-      syncCredentialsToNative(base, null);
+      await syncCredentialsToNative(base, null);
       setServer(base);
       setApiBase(base);
       setToken(null);
     } else {
       await SecureStore.setItemAsync(SERVER_KEY, base);
-      syncCredentialsToNative(base, token);
+      await syncCredentialsToNative(base, token, { triggerSync: true });
       setServer(base);
       setApiBase(base);
     }

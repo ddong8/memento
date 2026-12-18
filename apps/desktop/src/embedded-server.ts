@@ -428,6 +428,7 @@ export class EmbeddedServer {
   private proc: EmbeddedProcessHandle | null = null;
   private webProc: EmbeddedProcessHandle | null = null;
   private pgNative: string | null = null;
+  private pgPort = 54329;
   private pgDataDir: string;
   private starting: Promise<{ ok: boolean; url?: string; error?: string }> | null = null;
   private stopping = false;
@@ -591,6 +592,15 @@ export class EmbeddedServer {
         if (spec.role === "web") this.webRestartTimer = null;
         else this.apiRestartTimer = null;
         if (this.stopping || !this.ready) return;
+        if (spec.role === "api") {
+          void this.ensureEmbeddedPgRunning(spec.onLog)
+            .catch(() => false)
+            .then(() => {
+              if (this.stopping || !this.ready) return;
+              this.spawnManaged(spec);
+            });
+          return;
+        }
         this.spawnManaged(spec);
       }, delay);
       timer.unref?.();
@@ -599,6 +609,63 @@ export class EmbeddedServer {
     });
 
     return handle;
+  }
+
+  private async startEmbeddedPg(
+    pgNative: string,
+    pgPort: number,
+    pgLog: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const pgCtl = join(pgNative, "bin", PG_CTL_BIN);
+    const pgEnv = buildPgExecEnv(pgNative);
+    cleanupStalePostmasterPid(this.pgDataDir);
+    rotateLogIfNeeded(pgLog, PG_LOG_MAX_BYTES);
+    const up = await this.runCmd(
+      pgCtl,
+      [
+        "-D",
+        this.pgDataDir,
+        "-o",
+        `-p ${pgPort} -h 127.0.0.1 -c client_encoding=UTF8 -c shared_buffers=128MB -c work_mem=8MB -c wal_buffers=8MB -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=50`,
+        "-w",
+        "-l",
+        pgLog,
+        "start",
+      ],
+      pgEnv,
+    );
+    if (up.code !== 0) {
+      return { ok: false, error: `内置数据库启动失败：\n${up.out.slice(-400)}` };
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Verify embedded PostgreSQL is still alive before restarting a crashed `api` child;
+   * if PostgreSQL stopped unexpectedly, clean any stale `postmaster.pid` and restart it cleanly
+   * with explicit UTF8 and cleared Windows AutoRun before bringing `api` back up.
+   */
+  private async ensureEmbeddedPgRunning(onLog: (line: string) => void): Promise<boolean> {
+    if (this.stopping) return false;
+    const pgNative = this.pgNative ?? locateEmbeddedPgNative(this.opts.bundleDir);
+    if (!pgNative || !existsSync(join(this.pgDataDir, "PG_VERSION"))) {
+      return false;
+    }
+    const pgCtl = join(pgNative, "bin", PG_CTL_BIN);
+    const pgEnv = buildPgExecEnv(pgNative);
+    const st = await this.runCmd(pgCtl, ["-D", this.pgDataDir, "status"], pgEnv);
+    if (st.code === 0) return true;
+    if (this.stopping) return false;
+
+    onLog("[supervisor] 检测到内置 PostgreSQL 已异常停止，正在清理残留锁文件并自动重启…");
+    const pgLog = join(this.dataDir, "pg.log");
+    const started = await this.startEmbeddedPg(pgNative, this.pgPort, pgLog);
+    if (!started.ok) {
+      onLog(`[supervisor] ${started.error || "内置 PostgreSQL 重启失败"}`);
+      return false;
+    }
+    onLog("[supervisor] 内置 PostgreSQL 已恢复运行");
+    return true;
   }
 
   private async doStart(progress: (line: string) => void): Promise<{ ok: boolean; url?: string; error?: string }> {
@@ -655,6 +722,7 @@ export class EmbeddedServer {
     } else {
       pgPort = await pickFreePort(54329);
     }
+    this.pgPort = pgPort;
 
     // Always prefer reclaiming the stable preferred port (default 8770) first so a transient
     // collision on an earlier run never causes permanent port drift for LAN/mobile pairing.
@@ -727,24 +795,9 @@ export class EmbeddedServer {
     // 2) Start embedded PostgreSQL via pg_ctl (works on Windows admin accounts too)
     progress("启动内置数据库…");
     if (!pgAlreadyRunning) {
-      cleanupStalePostmasterPid(this.pgDataDir);
-      rotateLogIfNeeded(pgLog, PG_LOG_MAX_BYTES);
-      const up = await this.runCmd(
-        pgCtl,
-        [
-          "-D",
-          this.pgDataDir,
-          "-o",
-          `-p ${pgPort} -h 127.0.0.1 -c shared_buffers=128MB -c work_mem=8MB -c wal_buffers=8MB -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=50`,
-          "-w",
-          "-l",
-          pgLog,
-          "start",
-        ],
-        pgEnv,
-      );
-      if (up.code !== 0) {
-        return { ok: false, error: `内置数据库启动失败：\n${up.out.slice(-400)}` };
+      const started = await this.startEmbeddedPg(pgNative, pgPort, pgLog);
+      if (!started.ok) {
+        return { ok: false, error: started.error || "内置数据库启动失败" };
       }
     }
 
@@ -839,7 +892,7 @@ export class EmbeddedServer {
     const pgNative = this.pgNative ?? locateEmbeddedPgNative(this.opts.bundleDir);
     if (pgNative && existsSync(join(this.pgDataDir, "PG_VERSION"))) {
       const pgCtl = join(pgNative, "bin", PG_CTL_BIN);
-      await this.runCmd(pgCtl, ["-D", this.pgDataDir, "-m", "fast", "-w", "stop"], buildPgExecEnv(pgNative)).catch(() => {});
+      await this.runCmd(pgCtl, ["-D", this.pgDataDir, "-m", "fast", "-w", "-t", "6", "stop"], buildPgExecEnv(pgNative), 8_000).catch(() => {});
     }
     return { ok: true };
   }

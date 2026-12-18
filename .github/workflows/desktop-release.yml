@@ -18,6 +18,10 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  EMBEDDED_PG: 16.16.0-beta.19
+  PGVECTOR_VERSION: 0.8.1
+
 jobs:
   # Electron desktop app (apps/desktop) for macOS, Windows and Linux.
   build-electron:
@@ -65,21 +69,32 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: PostgreSQL 16 headers (Windows)
+      - name: Cache prebuilt pgvector (Windows)
+        id: pgvector-cache
         if: runner.os == 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: packages/server/embedded/out/win32-x64
+          key: win32-x64-pgvector-${{ env.EMBEDDED_PG }}-${{ env.PGVECTOR_VERSION }}-${{ hashFiles('packages/server/embedded/build-pgvector.ps1', 'packages/server/embedded/cmd-noautorun.c') }}
+
+      - name: PostgreSQL 16 headers (Windows)
+        if: runner.os == 'Windows' && steps.pgvector-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           choco install postgresql16 --no-progress -y --params "/Password:ci-only /NoPath" | Out-Null
           "PGROOT=C:\Program Files\PostgreSQL\16" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: MSVC (Windows)
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-
       - name: Build pgvector (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.pgvector-cache.outputs.cache-hit != 'true'
         shell: pwsh
-        run: packages/server/embedded/build-pgvector.ps1
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio with VC Tools not found via vswhere.exe" }
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vsPath -HostArch amd64 -Arch amd64 -SkipAutomaticLocation
+          packages/server/embedded/build-pgvector.ps1
 
       - name: Stage embedded PostgreSQL 16 + pgvector
         run: node packages/server/embedded/stage-embedded.mjs
@@ -336,7 +351,7 @@ jobs:
         run: node scripts/release-metadata.mts notes
 
       - name: Upload Assets & Publish Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

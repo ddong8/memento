@@ -241,8 +241,9 @@ export function resolveFallbackDownloadUrl(
 
 /**
  * Generate the detached macOS swap-and-relaunch shell script.
- * Passes paths via AppleScript `on run argv` + `quoted form of` so quotes, spaces,
- * or shell metacharacters in app bundle paths can never break or inject commands.
+ * Uses atomic bundle staging (`${TARGET_APP}.new` -> verify -> `${TARGET_APP}.bak` -> swap -> rollback on error)
+ * in both unprivileged and `osascript` elevated branches, passing paths via AppleScript `on run argv` + `quoted form of`
+ * so quotes, spaces, or shell metacharacters in app bundle paths can never break or inject commands.
  */
 export function buildMacUpdaterScript(developerIdAuthority: string): string {
   return `#!/bin/sh
@@ -262,36 +263,74 @@ while kill -0 "$TARGET_PID" 2>/dev/null; do
 done
 sleep 1
 
+SWAP_OK=0
 if [ -n "$SRC_APP" ] && [ -d "$SRC_APP" ] && [ -n "$TARGET_APP" ]; then
     PARENT_DIR=$(dirname "$TARGET_APP")
+    NEW_APP="\${TARGET_APP}.new"
+    BAK_APP="\${TARGET_APP}.bak"
     if [ ! -w "$PARENT_DIR" ] || ( [ -e "$TARGET_APP" ] && [ ! -w "$TARGET_APP" ] ); then
         # Use osascript argv + quoted form of to avoid shell/AppleScript escaping vulnerabilities.
         osascript - "$SRC_APP" "$TARGET_APP" <<'APPLESCRIPT' 2>/dev/null &
 on run argv
   set srcApp to item 1 of argv
   set targetApp to item 2 of argv
-  set cmd to "rm -rf " & quoted form of targetApp & " && cp -R " & quoted form of srcApp & " " & quoted form of targetApp & " && xattr -cr " & quoted form of targetApp
+  set newApp to targetApp & ".new"
+  set bakApp to targetApp & ".bak"
+  set qSrc to quoted form of srcApp
+  set qTarget to quoted form of targetApp
+  set qNew to quoted form of newApp
+  set qBak to quoted form of bakApp
+  set cmd to "rm -rf " & qNew & " && (ditto " & qSrc & " " & qNew & " || cp -a " & qSrc & " " & qNew & ") && test -d " & qNew & "/Contents/MacOS && test -f " & qNew & "/Contents/Info.plist && (if [ -e " & qTarget & " ]; then rm -rf " & qBak & " && mv " & qTarget & " " & qBak & "; fi) && (mv " & qNew & " " & qTarget & " || { if [ -e " & qBak & " ]; then mv " & qBak & " " & qTarget & " 2>/dev/null || true; fi; rm -rf " & qNew & "; exit 1; }) && (xattr -cr " & qTarget & " 2>/dev/null || true) && rm -rf " & qBak
   do shell script cmd with administrator privileges
 end run
 APPLESCRIPT
         OSA_PID=$!
         WAIT_COUNT=0
+        TIMED_OUT=0
         while kill -0 "$OSA_PID" 2>/dev/null; do
             sleep 1
             WAIT_COUNT=$((WAIT_COUNT + 1))
-            if [ "$WAIT_COUNT" -ge 45 ]; then
+            if [ "$WAIT_COUNT" -ge 120 ]; then
+                TIMED_OUT=1
                 kill -9 "$OSA_PID" 2>/dev/null
                 break
             fi
         done
+        if [ "$TIMED_OUT" -eq 0 ] && wait "$OSA_PID" 2>/dev/null; then
+            SWAP_OK=1
+        fi
     else
-        rm -rf "$TARGET_APP"
-        cp -R "$SRC_APP" "$TARGET_APP"
-        xattr -cr "$TARGET_APP" 2>/dev/null || true
+        (
+            rm -rf "$NEW_APP"
+            (ditto "$SRC_APP" "$NEW_APP" || cp -a "$SRC_APP" "$NEW_APP") || { rm -rf "$NEW_APP"; exit 1; }
+            if [ ! -d "$NEW_APP/Contents/MacOS" ] || [ ! -f "$NEW_APP/Contents/Info.plist" ]; then
+                rm -rf "$NEW_APP"
+                exit 1
+            fi
+            HAD_ORIG=0
+            if [ -e "$TARGET_APP" ]; then
+                rm -rf "$BAK_APP"
+                mv "$TARGET_APP" "$BAK_APP" || { rm -rf "$NEW_APP"; exit 1; }
+                HAD_ORIG=1
+            fi
+            if ! mv "$NEW_APP" "$TARGET_APP"; then
+                if [ "$HAD_ORIG" -eq 1 ] && [ -e "$BAK_APP" ]; then
+                    mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
+                fi
+                rm -rf "$NEW_APP"
+                exit 1
+            fi
+            xattr -cr "$TARGET_APP" 2>/dev/null || true
+            if [ "$HAD_ORIG" -eq 1 ]; then
+                rm -rf "$BAK_APP"
+            fi
+        ) && SWAP_OK=1
     fi
     # An ad-hoc build gets its stable designated requirement back; one signed with a Developer ID keeps that signature
-    if ! codesign -dv "$TARGET_APP" 2>&1 | grep -q "${developerIdAuthority}"; then
-        codesign --force --deep -s - -r='designated => identifier "com.ihasy.memento.desktop"' "$TARGET_APP" 2>/dev/null || true
+    if [ "$SWAP_OK" -eq 1 ] && [ -d "$TARGET_APP" ]; then
+        if ! codesign -dv "$TARGET_APP" 2>&1 | grep -q "${developerIdAuthority}"; then
+            codesign --force --deep -s - -r='designated => identifier "com.ihasy.memento.desktop"' "$TARGET_APP" 2>/dev/null || true
+        fi
     fi
 fi
 
@@ -604,32 +643,42 @@ export class DesktopUpdateController {
     }
   }
 
-  async installDownloadedUpdate(): Promise<void> {
+  async installDownloadedUpdate(opts: { relaunch?: boolean } = {}): Promise<void> {
     if (!this.downloadedInfo || this.installInProgress) return;
     this.installInProgress = true;
     this.clearIdleTimer();
     this.deps.markQuitting();
     const info = this.downloadedInfo;
+    const relaunch = opts.relaunch !== false;
     this.emitProgress({ status: "installing", version: String(info.version) });
     if (this.deps.platform === "darwin") {
       await this.deps.installMac(info);
     } else {
       await runWithTimeout(this.deps.prepareForExit, INSTALL_SHUTDOWN_TIMEOUT_MS);
-      this.deps.autoUpdater.quitAndInstall(true, true);
+      this.deps.autoUpdater.quitAndInstall(true, relaunch);
     }
   }
 
   /**
    * Called from app's before-quit handler BEFORE quitting flag blocks quit-time installation.
-   * Returns true if this controller intercepted quit to install a pending macOS update.
+   * Returns true if this controller intercepted quit to install a pending downloaded update
+   * (macOS in-place swap; Windows/Linux silent install on exit without relaunching).
    */
   handleBeforeQuit(preventDefault: () => void): boolean {
-    if (!this.downloadedInfo || this.deps.platform !== "darwin" || this.installInProgress) {
+    if (!this.downloadedInfo || this.installInProgress) {
       return false;
     }
-    preventDefault();
-    void this.installDownloadedUpdate();
-    return true;
+    if (this.deps.platform === "darwin") {
+      preventDefault();
+      void this.installDownloadedUpdate({ relaunch: true });
+      return true;
+    }
+    if (this.deps.platform === "win32" || this.deps.platform === "linux") {
+      preventDefault();
+      void this.installDownloadedUpdate({ relaunch: false });
+      return true;
+    }
+    return false;
   }
 
   private clearIdleTimer(): void {

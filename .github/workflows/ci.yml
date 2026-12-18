@@ -39,15 +39,10 @@ jobs:
 
       - run: npm ci --workspace @memento/server --include-workspace-root
 
-      - name: typecheck, tests & bundle
-        env:
-          MEMENTO_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/memento_ts_test
-          MEMENTO_TEST_REDIS_URL: redis://localhost:6379
+      - name: typecheck, lint & bundle
         run: |
-          docker run --rm --network host -e PGPASSWORD=test pgvector/pgvector:pg16 psql -h localhost -U postgres -c "CREATE DATABASE memento_ts_test"
           npm run typecheck -w @memento/server
           npm run lint -w @memento/server
-          npm run test -w @memento/server
           npm run build -w @memento/server
 
       - name: standalone migrate CLI on empty database
@@ -57,6 +52,13 @@ jobs:
         run: |
           node packages/server/dist/migrate.mjs
           node packages/server/dist/migrate.mjs --check
+
+      - name: tests
+        env:
+          # Reuse the postgres service's default `memento` DB (setupApp resets public schema from schema.sql before each suite)
+          MEMENTO_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/memento
+          MEMENTO_TEST_REDIS_URL: redis://localhost:6379
+        run: npm run test -w @memento/server
 
   ts-client:
     name: ts · core + daemon + mcp + desktop
@@ -71,8 +73,8 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      # npm workspace at the repo root: packages/*, apps/*, web
-      - run: npm ci
+      # Install only the workspaces used by this job (skips heavy web Next.js and mobile Expo trees).
+      - run: npm ci --workspace @memento/core --workspace @memento/daemon --workspace @memento/mcp --workspace @memento/server --workspace @memento/desktop --include-workspace-root
         env:
           # Typechecking the desktop app doesn't need the Electron binary.
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
@@ -133,7 +135,8 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - run: npm ci
+      # Include `web` alongside mobile/core so eslint + eslint-plugin-react-hooks + typescript-eslint + @types/node are installed, while skipping desktop/server/daemon/mcp.
+      - run: npm ci --workspace @memento/mobile --workspace @memento/core --workspace web --include-workspace-root
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
@@ -162,7 +165,8 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - run: npm ci
+      # Install only @memento/core (provides vitest & shared client) + web workspace.
+      - run: npm ci --workspace @memento/core --workspace web --include-workspace-root
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 

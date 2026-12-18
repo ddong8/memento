@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d298ed60` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e603d19f` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 398 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 336 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `13bf2ccd` (2026-12-18): fix(server): 入库清洗截断 emoji 残留的孤立 UTF-16 代理字符避免 PG 拒写
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-RUN-NOT-COPIED-MIDWAY`, `R-ENT-DEPLOY`
+- 最近改动 (Latest): `e603d19f` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.2 (9f5cfd88d059)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-RUN-NOT-COPIED-MIDWAY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L726-L743 |
 | 9. Recent Architectural Evolutions | L745-L752 |
 | 10. Key Environment Variables & Configuration | L754-L766 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L776 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L775 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -712,7 +712,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (15 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (16 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `e603d19f` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.2 (9f5cfd88d059)
 - `13bf2ccd` (2026-12-18): fix(server): 入库清洗截断 emoji 残留的孤立 UTF-16 代理字符避免 PG 拒写
 - `048042fc` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.1 (fe8cf557f275)
 - `6e3ec4e7` (2026-12-18): fix(server): 修复会话时间线合并把历史工具调用卡片错位追加至末尾的问题
 - `2aacfe0c` (2026-12-18): chore(deploy): 升级 filmkit 线上镜像至 v2.0.0 (2058784d675d)
 - `9428e3bc` (2026-12-18): ci(workflows): 发版后自动联动部署并升级全部 artifact Action 至 Node 24 原生版本
-- `901d1e0e` (2026-12-18): feat(web): 新增后台运行观测面板并模块化拆分 ask 页面
 
 ## 10. Key Environment Variables & Configuration
 
@@ -773,7 +773,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `6e3ec4e7` fix(server): 修复会话时间线合并把历史工具调用卡片错位追加至末尾的问题 → `R-SESSION-TIMELINE`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-RUN-NOT-COPIED-MIDWAY`
-- `9428e3bc` ci(workflows): 发版后自动联动部署并升级全部 artifact Action 至 Node 24 原生版本 → `R-ENT-DEPLOY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

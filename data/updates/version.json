@@ -1,26 +1,25 @@
 {
-  "version": "1.0.216",
-  "title": "Memento v1.0.216",
+  "version": "1.0.217",
+  "title": "Memento v1.0.217",
   "release_notes": "1) 新会话增加四个快捷任务入口，按窗口宽度自动切换单列或双列。\n2) 调整默认深浅配色、侧栏导航、登录页和对话输入区，修复手机打开会话时工具栏重复渲染。\n3) 改进桌面启动和连接恢复界面，优化手机登录、底部导航和读屏操作。\n4) 单机内嵌服务同步更新包匹配和断网回退修复。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.216-win-x64.zip",
-      "size": 228642971,
-      "sha256": "577702b2450c50b92ad85fb06a1714cabd12df1da8e8099bc0a995814f0a313e",
-      "sha512": "VSFcAM+hmdqoZjqjHHrrddEwmGeBmtt/xFnKNpjO8nZagj4FzeI2biIrN3zxtYNeOHYqb6bSZTz+txvRE6TjFw=="
+      "asset_name": "Memento-1.0.217-win-x64.zip",
+      "size": 228646521,
+      "sha256": "718de8252650678138eebd513d28f313b58051e057ac5fcb123e77815af3fbe5",
+      "sha512": "nj8TzYNBGe1Qt0OR0z4VEh4btpw6cnoR7Sz7IIcCGkf4ER5EsfGnKN1t2nws9R/Cmz93pjVawjOYwGtZKteBlg=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.216-mac-arm64.zip",
-      "size": 225690481,
-      "sha256": "a10e44a753e726cbeaac46dfdfc49eb0855eccfca1910a042de16eccafddf027",
-      "sha512": "LNlbnfXj60u+yRYcxLgxqOQaSNo4HGmxlnqL7Ta6j5OTEts9NmPEYCUKSqOh1NHmfv+buJwCKcP1XMf49frwYQ=="
+      "asset_name": "Memento-1.0.217-mac-arm64.zip",
+      "size": 225694609,
+      "sha256": "83158f98cc686a8ed0f6027d4afc03818481180e07f0b7b7a11c2afbac84cead",
+      "sha512": "G9dAnhWCbT1Tg9v8Dnm2QvKxnnP/2FRqS9WgTF4wGYH+lTt/db9wqXE1dYVn+YBiXRe3YIiXM3wm8ntR6PPU0g=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.216-linux-x64.tar.gz",
-      "size": 198294709,
-      "sha256": "9030a29066be5b1f1b4e5dbe7f35775cd4ac98a568cf9b3748218c6b1524d6db",
-      "sha512": "ArMMC7BYJMHxmayDA48ux0PmtgRM2+aysa0NC/R/vZIKLR0O0S3sForrhWQ49D/lzVBy7/mhRO/o/2/QZEBI3Q=="
+      "asset_name": "Memento-1.0.217-linux-x64.tar.gz",
+      "size": 198296696,
+      "sha256": "0d7f828dd6a83e6f06055f6ba6a27e2de8f9b5f704d683bb584bb1d27c7fae50",
+      "sha512": "7yvIfod1h2ovSkKeli/TFUnkNpz1S9AS0YGdlkENO5E6KeSf/ijJrrh0It/jcHzKn2+ppxjQq3ViubdfRo9uyA=="
     }
-  },
-  "release_notes_version": "1.0.217"
+  }
 }

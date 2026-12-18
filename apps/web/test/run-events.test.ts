@@ -102,4 +102,99 @@ describe("events applied to the reply", () => {
     expect(t.thinking).toBe("step 1\nstep 2");
     expect(t.toolCalls?.[0]?.result?.events?.length).toBeGreaterThan(0);
   });
+
+  it("self-heals missing initial tool_call during truncated mid-stream replay so process and stdout are never dropped", () => {
+    // Reproduces the 4000-frame eviction bug: turn starts with empty toolCalls, then receives task_event & task_chunk.
+    let t = reply([]);
+    t = withTaskEvent(t, {
+      type: "task_event",
+      task_id: "task-g4",
+      tool_call_id: "direct_abc123",
+      device_name: "haixing Mac mini",
+      execution_mode: "antigravity",
+      event: { kind: "tool", id: "tool-1", name: "run_command", detail: "render.py", status: "done" },
+    });
+    t = withTaskChunk(t, {
+      type: "task_chunk",
+      task_id: "task-g4",
+      tool_call_id: "direct_abc123",
+      device_name: "haixing Mac mini",
+      execution_mode: "antigravity",
+      stream: "stdout",
+      text: "已正式开拍全 9 镜",
+    });
+    expect(t.toolCalls).toHaveLength(1);
+    expect(t.toolCalls?.[0]).toMatchObject({
+      id: "direct_abc123",
+      name: "run_on_device",
+      binary: "antigravity",
+      device_name: "haixing Mac mini",
+      result: {
+        task_id: "task-g4",
+        action: "agent",
+        binary: "antigravity",
+        status: "running",
+        stdout: "已正式开拍全 9 镜",
+      },
+    });
+    expect(t.toolCalls?.[0]?.result?.events).toHaveLength(1);
+    expect(t.toolCalls?.[0]?.result?.events?.[0]).toMatchObject({ kind: "tool", id: "tool-1", name: "run_command" });
+  });
+
+  it("upgrades a chunk-first synthetic card to agent action when task_event arrives, and merges a later full tool_call", () => {
+    // Older server sends task_chunk without action/binary before any task_event.
+    let t = reply([]);
+    t = withTaskChunk(t, {
+      type: "task_chunk",
+      task_id: "task-old",
+      tool_call_id: "direct_old",
+      device_name: "Mac",
+      stream: "stdout",
+      text: "第一段输出",
+    });
+    expect(t.toolCalls).toHaveLength(1);
+    t = withTaskEvent(t, {
+      type: "task_event",
+      task_id: "task-old",
+      tool_call_id: "direct_old",
+      event: { kind: "background", tasks: [{ id: "bg-1", description: "rendering" }] },
+    });
+    expect(t.toolCalls?.[0]?.result?.action).toBe("agent");
+    expect(t.toolCalls?.[0]?.result?.stdout).toBe("第一段输出");
+
+    // If a full tool_call arrives later for the same id, enrich metadata without duplicating or losing stdout/events.
+    t = withToolCall(t, {
+      type: "tool_call",
+      id: "direct_old",
+      name: "run_on_device",
+      args: { action: "agent", binary: "antigravity", prompt: "做微电影" },
+      device_name: "Mac",
+    });
+    expect(t.toolCalls).toHaveLength(1);
+    expect(t.toolCalls?.[0]?.args).toMatchObject({ action: "agent", binary: "antigravity", prompt: "做微电影" });
+    expect(t.toolCalls?.[0]?.result?.stdout).toBe("第一段输出");
+    expect(t.toolCalls?.[0]?.result?.events).toHaveLength(1);
+  });
+
+  it("synthesizes a host card on orphan task_progress and tool_result when toolCalls is empty", () => {
+    const t = withTaskProgress(reply([]), {
+      type: "task_progress",
+      task_id: "t-prog",
+      tool_call_id: "direct_p",
+      device_name: "Mac",
+      action: "agent",
+      binary: "antigravity",
+      status: "running",
+    });
+    expect(t.toolCalls).toHaveLength(1);
+    expect(t.toolCalls?.[0]?.result).toMatchObject({ task_id: "t-prog", action: "agent", binary: "antigravity", status: "running" });
+
+    const r = withToolResult(reply([]), {
+      type: "tool_result",
+      tool_call_id: "direct_r",
+      result: { task_id: "t-res", status: "succeeded", stdout: "完成", action: "agent", binary: "antigravity" },
+    });
+    expect(r.toolCalls).toHaveLength(1);
+    expect(r.toolCalls?.[0]?.result).toMatchObject({ task_id: "t-res", status: "succeeded", stdout: "完成" });
+  });
 });

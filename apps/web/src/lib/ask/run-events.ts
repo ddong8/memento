@@ -21,6 +21,7 @@ export interface RunStreamEvent {
   device_id?: string;
   device_name?: string;
   action?: string;
+  binary?: string;
   status?: string;
   stream?: "stdout" | "stderr";
   result?: ToolCallItem["result"];
@@ -94,18 +95,92 @@ function lastOpenDeviceCall(calls: ToolCallItem[], deviceCallsOnly: boolean): nu
 /** Live output kept to its last 250k characters: a chatty build log must not grow the page without bound. */
 export const MAX_STREAM_CHARS = 250_000;
 
-/** A new tool call (once per id). */
+function inferAction(
+  evt: Pick<RunStreamEvent, "action" | "binary" | "execution_mode">,
+  fallbackAction?: "agent" | "shell",
+): string | undefined {
+  if (evt.action) return evt.action;
+  if (fallbackAction) return fallbackAction;
+  if (evt.binary) return "agent";
+  const mode = (evt.execution_mode || "").trim().toLowerCase();
+  if (!mode || mode === "ai" || mode === "rag") return undefined;
+  return mode === "shell" ? "shell" : "agent";
+}
+
+/**
+ * Reconstructs a host `run_on_device` call when SSE replay starts mid-stream (e.g. initial `tool_call` frame
+ * was evicted after `MAX_FRAMES` or a rolling handover), so subsequent progress, tool events, and stdout chunks
+ * are never silently dropped.
+ */
+function buildSyntheticDeviceCall(
+  evt: Pick<RunStreamEvent, "task_id" | "tool_call_id" | "device_id" | "device_name" | "action" | "binary" | "status" | "execution_mode">,
+  fallbackAction?: "agent" | "shell",
+): ToolCallItem | null {
+  const callId = evt.tool_call_id || (evt.task_id ? `call_${evt.task_id}` : "");
+  if (!callId) return null;
+  const action = inferAction(evt, fallbackAction);
+  const mode = (evt.execution_mode || "").trim().toLowerCase();
+  const binary = evt.binary || (action === "agent" && mode && !["agent", "ai", "rag", "shell"].includes(mode) ? mode : undefined);
+  const args: Record<string, unknown> = {
+    ...(action ? { action } : {}),
+    ...(binary ? { binary } : {}),
+    ...(evt.device_id ? { device_id: evt.device_id } : {}),
+  };
+  return {
+    id: callId,
+    name: "run_on_device",
+    args,
+    ...(binary ? { binary } : {}),
+    ...(evt.device_name ? { device_name: evt.device_name } : {}),
+    result: {
+      ...(evt.task_id ? { task_id: evt.task_id } : {}),
+      ...(evt.device_id ? { device_id: evt.device_id } : {}),
+      ...(evt.device_name ? { device_name: evt.device_name } : {}),
+      ...(action ? { action } : {}),
+      ...(binary ? { binary } : {}),
+      status: evt.status || "running",
+    },
+  };
+}
+
+/** A new tool call (once per id; enriches an earlier synthetic placeholder if the full call arrives later). */
 export function withToolCall(turn: Turn, evt: RunStreamEvent, now = Date.now()): Turn {
   const callObj: Partial<ToolCallItem> = evt.call || {};
   const calls = [...(turn.toolCalls || [])];
   const callId = evt.id || evt.tool_call_id || callObj.id || `call_${now}`;
-  if (!calls.some((c) => c.id === callId)) {
+  const existingIdx = calls.findIndex((c) => c.id === callId);
+  if (existingIdx === -1) {
     calls.push({
       id: callId,
       name: evt.name || callObj.name || "",
       args: evt.args || callObj.args || {},
       device_name: evt.device_name || callObj.device_name,
+      ...(callObj.binary || evt.binary ? { binary: callObj.binary || evt.binary } : {}),
     });
+  } else {
+    const existing = calls[existingIdx]!;
+    const incomingArgs = evt.args || callObj.args;
+    const mergedArgs =
+      incomingArgs && Object.keys(incomingArgs).length > 0
+        ? { ...incomingArgs, ...(existing.args || {}) }
+        : existing.args;
+    const nextName = existing.name || evt.name || callObj.name || "";
+    const nextDev = existing.device_name || evt.device_name || callObj.device_name;
+    const nextBin = existing.binary || callObj.binary || evt.binary;
+    const changed =
+      nextName !== existing.name ||
+      nextDev !== existing.device_name ||
+      nextBin !== existing.binary ||
+      mergedArgs !== existing.args;
+    if (changed) {
+      calls[existingIdx] = {
+        ...existing,
+        name: nextName,
+        args: mergedArgs,
+        device_name: nextDev,
+        ...(nextBin ? { binary: nextBin } : {}),
+      };
+    }
   }
   return { ...turn, toolCalls: calls };
 }
@@ -124,16 +199,29 @@ export function withTaskProgress(turn: Turn, evt: RunStreamEvent): Turn {
     );
   }
   if (idx === -1) idx = lastOpenDeviceCall(calls, true);
+  if (idx === -1) {
+    const synthetic = buildSyntheticDeviceCall(evt);
+    if (synthetic) {
+      calls.push(synthetic);
+      return { ...turn, toolCalls: calls };
+    }
+  }
   if (idx >= 0) {
+    const prev = calls[idx]!;
+    const prevRes = prev.result || {};
+    const action = evt.action || prevRes.action || (prev.args?.action as string) || inferAction(evt);
+    const binary = evt.binary || prevRes.binary || prev.binary;
     calls[idx] = {
-      ...calls[idx]!,
-      device_name: evt.device_name || calls[idx]!.device_name,
+      ...prev,
+      device_name: evt.device_name || prev.device_name,
+      ...(binary ? { binary } : {}),
       result: {
-        ...(calls[idx]!.result || {}),
-        task_id: evt.task_id,
-        device_id: evt.device_id,
-        device_name: evt.device_name || calls[idx]!.device_name,
-        action: evt.action || (calls[idx]!.args?.action as string),
+        ...prevRes,
+        task_id: evt.task_id || prevRes.task_id,
+        device_id: evt.device_id || prevRes.device_id,
+        device_name: evt.device_name || prev.device_name || prevRes.device_name,
+        ...(action ? { action } : {}),
+        ...(binary ? { binary } : {}),
         status: evt.status,
       },
     };
@@ -153,17 +241,29 @@ export function withTaskChunk(turn: Turn, evt: RunStreamEvent): Turn {
     );
   }
   if (idx === -1) idx = lastOpenDeviceCall(calls, true);
+  if (idx === -1) {
+    const synthetic = buildSyntheticDeviceCall(evt);
+    if (synthetic) {
+      calls.push(synthetic);
+      idx = calls.length - 1;
+    }
+  }
   if (idx >= 0) {
     const target = calls[idx]!;
     const prevRes = target.result || {};
     const chunkText = evt.text || "";
     const field = evt.stream === "stderr" ? "stderr" : "stdout";
     const combined = (prevRes[field] || "") + chunkText;
+    const action = prevRes.action || (target.args?.action as string) || inferAction(evt);
+    const binary = prevRes.binary || target.binary || evt.binary;
     calls[idx] = {
       ...target,
+      ...(binary ? { binary } : {}),
       result: {
         ...prevRes,
         task_id: evt.task_id || prevRes.task_id,
+        ...(action ? { action } : {}),
+        ...(binary ? { binary } : {}),
         status: "running",
         [field]: combined.length > MAX_STREAM_CHARS ? combined.slice(-MAX_STREAM_CHARS) : combined,
       },
@@ -222,6 +322,20 @@ export function withToolResult(turn: Turn, evt: RunStreamEvent): Turn {
         ...(finalStdout !== undefined ? { stdout: finalStdout } : {}),
       },
     };
+  } else if (res || evt.tool_call_id) {
+    const synthetic = buildSyntheticDeviceCall({
+      task_id: res?.task_id || evt.task_id,
+      tool_call_id: evt.tool_call_id,
+      device_id: res?.device_id || evt.device_id,
+      device_name: res?.device_name || evt.device_name,
+      action: res?.action || evt.action,
+      binary: res?.binary || evt.binary,
+      status: res?.status || evt.status,
+      execution_mode: evt.execution_mode,
+    });
+    if (synthetic) {
+      calls.push({ ...synthetic, result: res ?? synthetic.result });
+    }
   }
   return { ...turn, toolCalls: calls };
 }
@@ -232,11 +346,28 @@ export function withTaskEvent(turn: Turn, evt: RunStreamEvent & { event: TaskEve
   const calls = [...(turn.toolCalls || [])];
   let idx = evt.task_id ? calls.findIndex((c) => c.result?.task_id === evt.task_id) : -1;
   if (idx === -1 && evt.tool_call_id) idx = calls.findIndex((c) => c.id === evt.tool_call_id);
+  if (idx === -1) {
+    const synthetic = buildSyntheticDeviceCall(evt, "agent");
+    if (synthetic) {
+      calls.push(synthetic);
+      idx = calls.length - 1;
+    }
+  }
   if (idx >= 0) {
-    const prev = calls[idx]!.result || {};
+    const target = calls[idx]!;
+    const prev = target.result || {};
+    const action = prev.action || (target.args?.action as string) || inferAction(evt, "agent");
+    const binary = prev.binary || target.binary || evt.binary;
     calls[idx] = {
-      ...calls[idx]!,
-      result: { ...prev, task_id: prev.task_id || evt.task_id, events: mergeTaskEvent(prev.events ?? [], event) },
+      ...target,
+      ...(binary ? { binary } : {}),
+      result: {
+        ...prev,
+        task_id: prev.task_id || evt.task_id,
+        ...(action ? { action } : {}),
+        ...(binary ? { binary } : {}),
+        events: mergeTaskEvent(prev.events ?? [], event),
+      },
     };
   }
   let nextThinking = turn.thinking;

@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L974 |
-| 4. 状态归属 | L976-L1026 |
-| 自动核对 (Auto Check) | L1029-L1199 |
+| 3. 业务规则 | L130-L981 |
+| 4. 状态归属 | L983-L1033 |
+| 自动核对 (Auto Check) | L1036-L1207 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -966,6 +966,13 @@
 - 测试: `apps/web/test/ask-page-pieces.test.ts#stops a running reply only with explicit Cmd/Ctrl+. and never bare Escape`, `apps/web/test/ask-page-pieces.test.ts#ignores IME composition and already-handled key events`, `apps/web/test/ask-page-pieces.test.ts#Escape closes history only when no higher overlay is open; Cmd+K focuses its search while open`, `apps/web/test/shortcuts.test.ts#lists every shortcut the page handles, with the platform's modifier`
 - 要求: `hasBlockingAskOverlay(` @ `apps/web/src/app/ask/page.tsx`; `hasBlockingAskOverlay(` @ `apps/web/src/components/ask/HistoryDrawer.tsx`; `e.defaultPrevented || e.isComposing || e.keyCode === 229` @ `apps/web/src/lib/ask/shortcuts.ts`
 
+### R-STREAM-REPLAY-ANCHOR 长任务流式回放即使超出帧缓冲上限或跨发版交接，也绝不丢失执行过程卡片与阶段正文输出
+- 来源: 用户 2026-12-18「这个对话只有思考，没有过程和结果输出是正常的吗」（线上实查：长任务流式 `thinking` 碎片未合并且双帧发送导致突破 `MAX_FRAMES = 4000` 顶掉第 2 帧 `tool_call`，加上滚动发布交接重放，前端 `toolCalls` 为空进而把后续工具事件与阶段中文正文全部静默丢弃，页面卡在「思考中...」）
+- 说明: 1) 服务端 `directAgentStream` 对 `thinking` 做 20ms 合并且仅发单条 `type: "thinking"` 帧（不再重复发冗余的 `task_event(thinking)`，同时在 `mergeLiveEvent` / `reconstructHandoverState` 中合并连续 `thinking` 防止挤掉真实工具事件），并在 `task_chunk` / `task_progress` / `task_event` 上携带 `action` / `binary`。2) `AskRun` 与 `RemoteRun` 持久记录初始 `tool_call` 锚点帧（同步写入 Redis `K_META.anchor_tool_call` 并在交接时从 `checkpoint.call` 继承）；客户端从 `fromIndex = 0` 回放时若首帧已被淘汰或交接跳过，自动在依赖事件前补发无 `id:` 前缀的锚点 `tool_call` 帧，不扰动游标序号。3) Web 前端 `run-events.ts` 在 `withTaskProgress` / `withTaskChunk` / `withTaskEvent` / `withToolResult` 找不到宿主卡片时自动按 `tool_call_id` / `task_id` 补建 `run_on_device` 卡片（`task_event` 自动升级为 `action: "agent"`），后续完整 `tool_call` 到达时原地合并元信息不重复建卡。4) `ThinkingDurationMeta` 按 `turn.started_at` 计算真实耗时并支持分/时格式，切回页面时不从 0 秒重算。
+- 代码: `packages/server/src/services/ask-stream.ts#directAgentStream`, `packages/server/src/services/ask-run-remote.ts#buildAnchorToolCallFrame`, `packages/server/src/services/ask-run-remote.ts#createReplayAnchorTracker`, `packages/server/src/services/ask-runs.ts`, `apps/web/src/lib/ask/run-events.ts#withTaskEvent`, `apps/web/src/lib/ask/run-events.ts#withTaskChunk`, `apps/web/src/components/ask/bubbles.tsx#formatThinkingElapsed`
+- 测试: `packages/server/test/handover-and-metrics.test.ts#buildAnchorToolCallFrame and createReplayAnchorTracker re-emit tool_call only when evicted or skipped on fromIndex=0 replay`, `packages/server/test/handover-and-metrics.test.ts#AskRun.stream(0) emits anchor tool_call before truncated local frames after frame eviction/handover`, `packages/server/test/handover-and-metrics.test.ts#coalesces rapid thinking tokens into single-frame SSE updates without redundant task_event duplicates and tags task_chunk with action/binary`, `apps/web/test/run-events.test.ts#self-heals missing initial tool_call during truncated mid-stream replay so process and stdout are never dropped`, `apps/web/test/ask-reading-and-persona-rules.test.tsx#formats live thinking elapsed time concisely across seconds, minutes, and hours`
+- 要求: `createReplayAnchorTracker(` @ `packages/server/src/services/ask-runs.ts`; `createReplayAnchorTracker(` @ `packages/server/src/services/ask-run-remote.ts`; `buildSyntheticDeviceCall(` @ `apps/web/src/lib/ask/run-events.ts`; `flushThinking(` @ `packages/server/src/services/ask-stream.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1030,7 +1037,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1182,6 +1189,7 @@
 | `R-LONG-AGENT-ACTIVITY-TIMEOUT` | 活跃多小时智能体任务按活动续期超时，不在 2 小时/3 小时被服务端误掐断 | 5/5 | 4/4 | 3/3 | ✅ |
 | `R-WIN-NO-CONSOLE-FLASH` | Windows 后台探测与智能体调用严禁触发孙进程或外壳黑窗闪烁 | 6/6 | 3/3 | 5/5 | ✅ |
 | `R-ASK-ESC-NO-STOP` | 问答页按单键 Esc 严禁停止运行中的智能体任务，且上层弹窗打开时不穿透底层抽屉 | 4/4 | 4/4 | 3/3 | ✅ |
+| `R-STREAM-REPLAY-ANCHOR` | 长任务流式回放即使超出帧缓冲上限或跨发版交接，也绝不丢失执行过程卡片与阶段正文输出 | 7/7 | 5/5 | 4/4 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

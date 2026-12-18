@@ -196,11 +196,11 @@ export type AskStreamEvent =
       device_name?: string;
       call?: Record<string, unknown>;
     }
-  | { type: "task_progress"; task_id?: string; tool_call_id?: string; device_id?: string; device_name?: string; action?: string; status?: string }
-  | { type: "task_chunk"; task_id?: string | null; tool_call_id?: string; device_name?: string; stream: "stdout" | "stderr"; text: string }
-  | { type: "tool_stream"; task_id?: string | null; tool_call_id?: string; device_name?: string; stream?: "stdout" | "stderr"; text: string }
+  | { type: "task_progress"; task_id?: string; tool_call_id?: string; device_id?: string; device_name?: string; action?: string; binary?: string; status?: string }
+  | { type: "task_chunk"; task_id?: string | null; tool_call_id?: string; device_name?: string; action?: string; binary?: string; stream: "stdout" | "stderr"; text: string }
+  | { type: "tool_stream"; task_id?: string | null; tool_call_id?: string; device_name?: string; action?: string; binary?: string; stream?: "stdout" | "stderr"; text: string }
   | { type: "task_alert"; task_id?: string; tool_call_id?: string; device_name?: string; alert: TaskAlert }
-  | { type: "task_event"; task_id?: string; tool_call_id?: string; event: TaskEvent }
+  | { type: "task_event"; task_id?: string; tool_call_id?: string; device_name?: string; action?: string; binary?: string; event: TaskEvent }
   | { type: "checkpoint"; data?: { task_id?: string; session_id?: string; [key: string]: unknown } }
   | { type: "tool_result"; task_id?: string; tool_call_id?: string; result: TaskResult }
   | { type: "thinking"; text: string }

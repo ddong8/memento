@@ -8,7 +8,12 @@ import { loadSettings } from "../src/config";
 import type { Db } from "../src/db/client";
 import { resetThrottledLogForTests } from "../src/lib/throttled-log";
 import * as askRunsMod from "../src/services/ask-runs";
-import { reconstructHandoverState, shouldDeferSiblingAdopt } from "../src/services/ask-run-remote";
+import {
+  buildAnchorToolCallFrame,
+  createReplayAnchorTracker,
+  reconstructHandoverState,
+  shouldDeferSiblingAdopt,
+} from "../src/services/ask-run-remote";
 import * as askStore from "../src/services/ask-store";
 import { directAgentStream } from "../src/services/ask-stream";
 import { metrics } from "../src/services/metrics";
@@ -135,6 +140,113 @@ describe("Zero-drop single-hop rolling handover helpers", () => {
     expect(Buffer.byteLength(capped.streamedText, "utf8")).toBeLessThanOrEqual(14);
     expect(capped.streamedText).toBe("你好世界");
     expect(capped.streamedText).not.toContain("\uFFFD");
+  });
+
+  it("reconstructHandoverState merges consecutive legacy thinking task_events so they never evict tool events", () => {
+    const entries: [string, string[]][] = [
+      streamEntry(1, { type: "task_event", task_id: "t1", event: { kind: "tool", id: "tool-1", name: "Bash", status: "done" } }),
+      streamEntry(2, { type: "task_event", task_id: "t1", event: { kind: "thinking", text: "A" } }),
+      streamEntry(3, { type: "task_event", task_id: "t1", event: { kind: "thinking", text: "B" } }),
+      streamEntry(4, { type: "task_event", task_id: "t1", event: { kind: "thinking", text: "C" } }),
+      streamEntry(5, { type: "task_event", task_id: "t1", event: { kind: "tool", id: "tool-2", name: "Read", status: "done" } }),
+    ];
+    const state = reconstructHandoverState(entries, "t1", 3);
+    expect(state.liveEvents).toHaveLength(3);
+    expect(state.liveEvents[0]).toMatchObject({ kind: "tool", id: "tool-1" });
+    expect(state.liveEvents[1]).toMatchObject({ kind: "thinking", text: "ABC" });
+    expect(state.liveEvents[2]).toMatchObject({ kind: "tool", id: "tool-2" });
+  });
+
+  it("buildAnchorToolCallFrame and createReplayAnchorTracker re-emit tool_call only when evicted or skipped on fromIndex=0 replay", () => {
+    const anchor = buildAnchorToolCallFrame({
+      call_id: "direct_anchor1",
+      call: {
+        id: "direct_anchor1",
+        name: "run_on_device",
+        device_name: "Mac mini",
+        args: { action: "agent", binary: "antigravity" },
+      },
+    });
+    expect(anchor).toBeTruthy();
+    expect(anchor!.startsWith("data: ")).toBe(true);
+    expect(anchor).not.toContain("id: ");
+
+    // 1) Normal un-evicted direct stream: tool_call arrives at seq=2 -> zero extra anchors
+    const normal = createReplayAnchorTracker(0, anchor);
+    expect(normal(1, `data: ${JSON.stringify({ type: "sources", sources: [] })}\n\n`)).toBeNull();
+    expect(normal(2, anchor!)).toBeNull();
+    expect(normal(3, `data: ${JSON.stringify({ type: "task_event", event: { kind: "tool" } })}\n\n`)).toBeNull();
+
+    // 2) Normal un-evicted orchestrator stream: thinking frames before seq=4 tool_call -> zero premature anchors
+    const orch = createReplayAnchorTracker(0, anchor);
+    expect(orch(1, `data: ${JSON.stringify({ type: "sources", sources: [] })}\n\n`)).toBeNull();
+    expect(orch(2, `data: ${JSON.stringify({ type: "thinking", text: "a" })}\n\n`)).toBeNull();
+    expect(orch(3, `data: ${JSON.stringify({ type: "thinking", text: "b" })}\n\n`)).toBeNull();
+    expect(orch(4, anchor!)).toBeNull();
+
+    // 3) Evicted stream starting at seq=501 (MAX_FRAMES dropped frames 1..500): emits anchor ONCE before seq=501
+    const evicted = createReplayAnchorTracker(0, anchor);
+    expect(evicted(501, `data: ${JSON.stringify({ type: "thinking", text: "tail" })}\n\n`)).toBe(anchor);
+    expect(evicted(502, `data: ${JSON.stringify({ type: "task_chunk", text: "中文汇报" })}\n\n`)).toBeNull();
+
+    // 4) Handover stream with task_progress first (seq=1): emits anchor ONCE right before task_progress
+    const resumed = createReplayAnchorTracker(0, anchor);
+    expect(resumed(1, `data: ${JSON.stringify({ type: "task_progress", status: "running" })}\n\n`)).toBe(anchor);
+    expect(resumed(2, `data: ${JSON.stringify({ type: "task_chunk", text: "hi" })}\n\n`)).toBeNull();
+
+    // 5) Incremental resume (fromIndex > 0): never re-emits anchor
+    const incremental = createReplayAnchorTracker(10, anchor);
+    expect(incremental(501, `data: ${JSON.stringify({ type: "task_chunk", text: "more" })}\n\n`)).toBeNull();
+  });
+
+  it("AskRun.stream(0) emits anchor tool_call before truncated local frames after frame eviction/handover", async () => {
+    const user = makeUser({ role: "owner" });
+    const settings = makeSettings();
+    const deps = { settings, db: makeQueueDb([]), redis: () => null } as never;
+    const reg = new askRunsMod.AskRunRegistry();
+    const run = new askRunsMod.AskRun(deps, reg, {
+      runId: "run-anchor-test",
+      conversationId: "88888888-8888-4888-8888-888888888888",
+      userId: user.id,
+      question: "做微电影",
+      frameOffset: 500,
+      resume: {
+        kind: "direct_agent",
+        kwargs: {},
+        checkpoint: {
+          call_id: "direct_evicted",
+          call: {
+            id: "direct_evicted",
+            name: "run_on_device",
+            device_name: "haixing Mac mini",
+            args: { action: "agent", binary: "antigravity" },
+          },
+        },
+      },
+    });
+    run.start(async function* () {
+      yield `data: ${JSON.stringify({ type: "thinking", text: "尾段思考" })}\n\n`;
+      yield `data: ${JSON.stringify({ type: "task_event", task_id: "t-1", tool_call_id: "direct_evicted", event: { kind: "tool", id: "s1", name: "run_command", status: "done" } })}\n\n`;
+      yield `data: ${JSON.stringify({ type: "task_chunk", task_id: "t-1", tool_call_id: "direct_evicted", action: "agent", binary: "antigravity", stream: "stdout", text: "阶段汇报" })}\n\n`;
+      yield `data: ${JSON.stringify({ type: "done" })}\n\n`;
+    }, user);
+    await run.waitDone(2000);
+
+    const frames: string[] = [];
+    for await (const f of run.stream(0)) {
+      if (!f.startsWith(":")) frames.push(f);
+    }
+    expect(frames).toHaveLength(5);
+    // Frame 0 is the pure synthetic anchor (no id: cursor line)
+    expect(frames[0]!.startsWith("data: ")).toBe(true);
+    expect(JSON.parse(frames[0]!.slice(6))).toMatchObject({
+      type: "tool_call",
+      id: "direct_evicted",
+      tool_call_id: "direct_evicted",
+      name: "run_on_device",
+    });
+    // Subsequent frames keep exact monotonic SSE cursor IDs 501..504
+    expect(frames.slice(1).map((f) => f.split("\n")[0])).toEqual(["id: 501", "id: 502", "id: 503", "id: 504"]);
   });
 
   it("shouldDeferSiblingAdopt distinguishes same-build old sibling vs new-build pod vs newer config-rollout pod", () => {
@@ -371,6 +483,95 @@ describe("directAgentStream resume with hydrated pre-handover checkpoint", () =>
       .filter((e) => e.kind === "tool")
       .map((e) => e.id);
     expect(toolIds).toEqual(["pre-1", "post-1"]);
+  });
+
+  it("coalesces rapid thinking tokens into single-frame SSE updates without redundant task_event duplicates and tags task_chunk with action/binary", async () => {
+    const user = makeUser({ role: "owner" });
+    const settings = makeSettings();
+    const taskId = "66666666-6666-4666-8666-666666666666";
+    const convId = "77777777-7777-4777-8777-777777777777";
+
+    const db = makeQueueDb([
+      [],
+      [
+        {
+          id: taskId,
+          deviceId: "dev-mac",
+          userId: user.id,
+          action: "agent",
+          status: "running",
+          exitCode: null,
+          stdout: null,
+          stderr: null,
+          error: null,
+          sessionId: null,
+          alerts: [],
+          events: [],
+          finishedAt: null,
+        },
+      ],
+    ]);
+
+    let capturedPersist: Record<string, unknown> | null = null;
+    vi.spyOn(askStore, "appendConversationTurns").mockImplementation(async (_db, _cid, opts) => {
+      capturedPersist = opts as unknown as Record<string, unknown>;
+      return { assistantCreatedAt: new Date().toISOString(), messageCount: 2 };
+    });
+
+    const deps = { settings, db, redis: () => null } as never;
+    const gen = directAgentStream(deps, user, {
+      convId,
+      question: "做爆款微电影",
+      device: "dev-mac",
+      executionMode: "antigravity",
+      resume: true,
+      checkpoint: {
+        task_id: taskId,
+        call_id: "direct_coalesce",
+        user_created_at: "2026-12-18T00:00:00.000Z",
+        started_at: Math.floor(Date.now() / 1000) - 5,
+      },
+    });
+
+    const tokens = Array.from({ length: 30 }, (_, i) => `t${i} `);
+    const pushTimer = setTimeout(() => {
+      for (const tok of tokens) {
+        wsManager.pushEvent(taskId, { kind: "thinking", text: tok });
+      }
+      wsManager.pushEvent(taskId, { kind: "tool", id: "run-1", name: "run_command", detail: "render.py", status: "done" });
+      wsManager.pushChunk(taskId, "stdout", "阶段汇报正文");
+      wsManager.pushFinished(taskId, { status: "succeeded", exit_code: 0, stdout: "阶段汇报正文", stderr: "", events: [] });
+    }, 30);
+
+    const frames: Record<string, unknown>[] = [];
+    try {
+      for await (const raw of gen) {
+        if (raw.startsWith("data: ")) frames.push(JSON.parse(raw.slice(6)) as Record<string, unknown>);
+      }
+    } finally {
+      clearTimeout(pushTimer);
+    }
+
+    const thinkingFrames = frames.filter((f) => f.type === "thinking");
+    // 30 synchronous thinking chunks must coalesce into far fewer SSE frames (typically 1)
+    expect(thinkingFrames.length).toBeGreaterThan(0);
+    expect(thinkingFrames.length).toBeLessThan(5);
+    expect(thinkingFrames.map((f) => String(f.text ?? "")).join("")).toBe(tokens.join(""));
+
+    // No redundant task_event frames for kind="thinking"
+    const thinkingTaskEvents = frames.filter(
+      (f) => f.type === "task_event" && (f.event as { kind?: string } | undefined)?.kind === "thinking",
+    );
+    expect(thinkingTaskEvents).toHaveLength(0);
+
+    // Real tool event still flows through and task_chunk carries action + binary for self-healing
+    const toolTaskEvents = frames.filter(
+      (f) => f.type === "task_event" && (f.event as { kind?: string } | undefined)?.kind === "tool",
+    );
+    expect(toolTaskEvents).toHaveLength(1);
+    const chunkFrame = frames.find((f) => f.type === "task_chunk");
+    expect(chunkFrame).toMatchObject({ action: "agent", binary: "antigravity", text: "阶段汇报正文" });
+    expect(capturedPersist!.thinking).toBe(tokens.join("").trim());
   });
 });
 

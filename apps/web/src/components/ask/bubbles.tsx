@@ -35,29 +35,52 @@ import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 import { shareMediaFile } from "@/lib/media-share";
 import { SiWechat } from "react-icons/si";
 
+/** Formats thinking elapsed seconds concisely (`11.8s`, `12m 05s`, `1h 02m 05s`). */
+export function formatThinkingElapsed(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const totalSec = Math.floor(seconds);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
+  return `${mins}m ${secs}s`;
+}
+
 /** Isolated live elapsed timer so ticking while thinking never re-renders the Markdown body. */
-function ThinkingDurationMeta({ isLive, charCount }: { isLive?: boolean; charCount: number }) {
+function ThinkingDurationMeta({ isLive, charCount, startedAt }: { isLive?: boolean; charCount: number; startedAt?: string }) {
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [finalDuration, setFinalDuration] = useState<number | null>(null);
   const startTimeRef = useRef<number | null>(null);
+  const startedMs = useMemo(() => {
+    if (!startedAt) return null;
+    const ms = new Date(startedAt).getTime();
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }, [startedAt]);
 
   useEffect(() => {
     if (isLive) {
-      if (!startTimeRef.current) startTimeRef.current = Date.now();
+      const now = Date.now();
+      if (!startTimeRef.current) {
+        startTimeRef.current = startedMs !== null && startedMs <= now ? startedMs : now;
+      } else if (startedMs !== null && startedMs <= now && startedMs < startTimeRef.current) {
+        startTimeRef.current = startedMs;
+      }
+      setElapsedSec(Math.max(0, (Date.now() - startTimeRef.current) / 1000));
       const interval = setInterval(() => {
         if (startTimeRef.current) {
-          setElapsedSec((Date.now() - startTimeRef.current) / 1000);
+          setElapsedSec(Math.max(0, (Date.now() - startTimeRef.current) / 1000));
         }
       }, 250);
       return () => clearInterval(interval);
     } else if (startTimeRef.current && finalDuration === null) {
       setFinalDuration(Math.max(0.1, (Date.now() - startTimeRef.current) / 1000));
     }
-  }, [isLive, finalDuration]);
+  }, [isLive, finalDuration, startedMs]);
 
   const countLabel = charCount > 0 ? `${charCount.toLocaleString()} 字` : "";
   const duration = isLive ? elapsedSec : (finalDuration ?? elapsedSec);
-  const durLabel = duration > 0 ? `${duration.toFixed(1)}s` : "";
+  const durLabel = formatThinkingElapsed(duration);
   const speedLabel = !isLive && duration > 0.5 && charCount > 10 ? `约 ${Math.round(charCount / duration)} 字/秒` : "";
 
   if (isLive) {
@@ -78,7 +101,7 @@ function ThinkingDurationMeta({ isLive, charCount }: { isLive?: boolean; charCou
 /** Fast check for simple user prompts that need no full micromark/remark AST pass. */
 const PLAIN_USER_TEXT_UNSAFE_RE = /[`*_~$[\]#<>|\\]|https?:\/\/|^\s*[-+•·]\s|^\s*\d+[.)]\s|(?:^|[\s"'(])(?:\/|[a-zA-Z]:[/\\])\S+\.\w{2,5}/m;
 
-export function ThinkingBlock({ thinking, isLive }: { thinking: string; isLive?: boolean }) {
+export function ThinkingBlock({ thinking, isLive, startedAt }: { thinking: string; isLive?: boolean; startedAt?: string }) {
   const { t } = useI18n();
   const [userToggled, setUserToggled] = useState<boolean>(false);
   const [manualExpanded, setManualExpanded] = useState<boolean>(false);
@@ -143,7 +166,7 @@ export function ThinkingBlock({ thinking, isLive }: { thinking: string; isLive?:
             <span style={{ fontWeight: 600, color: isLive ? "var(--aurora-accent)" : "var(--aurora-fg2)", whiteSpace: "nowrap" }}>
               {isLive ? t.ask.thinking : t.ask.thinkingDone}
             </span>
-            <ThinkingDurationMeta isLive={isLive} charCount={charCount} />
+            <ThinkingDurationMeta isLive={isLive} charCount={charCount} startedAt={startedAt} />
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 11.5, color: "var(--aurora-fg4)", flexShrink: 0 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
@@ -1031,7 +1054,7 @@ export const AssistantBubble = memo(function AssistantBubble({
         </div>
       )}
       {(thinking || isThinkingActive) && (
-        <ThinkingBlock thinking={thinking} isLive={isThinkingActive} />
+        <ThinkingBlock thinking={thinking} isLive={isThinkingActive} startedAt={turn.started_at || prevUserCreatedAt} />
       )}
       {turn.compaction && (
         <div

@@ -82,6 +82,8 @@ export class AskRun {
   private lastStepEventMs = 0;
   private lastIndexRefreshMs = 0;
   private frameBase = 0;
+  anchorToolCallFrame: string | null = null;
+  private anchorMirrored = false;
   private stallTimer: ReturnType<typeof setInterval> | null = null;
   private islandStartTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly startedPerfMs = performance.now();
@@ -113,6 +115,7 @@ export class AskRun {
     this.firstChunkRecorded = this.frameBase > 0;
     this.resumeSpec = opts.resume ?? null;
     if (opts.resume?.checkpoint) this.checkpoint = { ...opts.resume.checkpoint };
+    this.anchorToolCallFrame = opts.anchorToolCallFrame ? rm.stripFrameIdPrefix(opts.anchorToolCallFrame) : rm.buildAnchorToolCallFrame(this.checkpoint);
     this.donePromise = new Promise((res) => {
       this.doneResolve = res;
     });
@@ -223,6 +226,12 @@ export class AskRun {
     this.currentStep = state.currentStep;
     this.stepCount = state.stepCount;
     this.lastToolName = state.lastToolName;
+    if (!this.anchorToolCallFrame) {
+      if (rm.isToolCallFrame(frame)) this.anchorToolCallFrame = rm.stripFrameIdPrefix(frame);
+      else this.anchorToolCallFrame = rm.buildAnchorToolCallFrame(this.checkpoint);
+    }
+    const anchorToMirror = this.anchorToolCallFrame && !this.anchorMirrored ? this.anchorToolCallFrame : null;
+    if (anchorToMirror) this.anchorMirrored = true;
 
     if (!this.firstChunkRecorded && inspected.isContentChunk) {
       this.firstChunkRecorded = true;
@@ -251,6 +260,7 @@ export class AskRun {
       summaryJson: JSON.stringify(this.summary()),
       shouldRefreshIndex,
       isCurrentLocal: shouldRefreshIndex && this.registry.getLocalForConv(this.conversationId) === this,
+      anchorToolCall: anchorToMirror,
     });
     this.notifyWaiters();
   }
@@ -269,6 +279,7 @@ export class AskRun {
       summaryJson: JSON.stringify(this.summary()),
       isCurrentLocal: this.registry.getLocalForConv(this.conversationId) === this,
       refreshFramesTtl,
+      anchorToolCall: this.anchorToolCallFrame,
     });
   }
 
@@ -404,8 +415,11 @@ export class AskRun {
     metrics.addActiveRunStream(1);
     try {
       let seq = Math.max(0, Math.floor(fromIndex));
+      const anchorFor = rm.createReplayAnchorTracker(fromIndex, this.anchorToolCallFrame);
       if (seq < this.frameBase) {
         for await (const item of rm.replayFramesFromRedis(this.runId, seq, this.frameBase, signal)) {
+          const anchor = anchorFor(item.seq, item.frame);
+          if (anchor) yield anchor;
           seq = Math.max(seq, item.seq);
           yield item.frame;
         }
@@ -421,6 +435,8 @@ export class AskRun {
           }
           const raw = this.frames[localIdx]!;
           seq++;
+          const anchor = anchorFor(seq, raw);
+          if (anchor) yield anchor;
           yield raw.startsWith("id: ") ? raw : `id: ${seq}\n${raw}`;
         }
         if (this.done) return;
@@ -864,11 +880,11 @@ export class AskRunRegistry {
       const user = hydrateAuthUser(userRow);
       if (this.isDraining()) return false;
 
-      const { frameOffset, prevSummary, mergedCheckpoint } = await rm.loadAdoptContext(r, runId, h);
+      const { frameOffset, prevSummary, mergedCheckpoint, anchorToolCallFrame } = await rm.loadAdoptContext(r, runId, h);
       if (this.isDraining()) return false;
 
       const factory = resumer(h.kwargs, mergedCheckpoint);
-      const run = new AskRun(this.depsRef, this, rm.buildAdoptedRunInit(h, prevSummary, frameOffset, mergedCheckpoint));
+      const run = new AskRun(this.depsRef, this, rm.buildAdoptedRunInit(h, prevSummary, frameOffset, mergedCheckpoint, anchorToolCallFrame));
       run.claimValue = `${cluster.podId}/${run.runId}`;
       await cluster.own(`${rm.CLAIM_PREFIX}${run.conversationId}`, OWN_TTL, run.claimValue).catch(() => {});
       await rm.commitAdoptedMeta(r, {
@@ -878,6 +894,7 @@ export class AskRunRegistry {
         requestId: run.requestId,
         lastActiveAt: run.lastActiveAt,
         summary: run.summary(),
+        anchorToolCall: run.anchorToolCallFrame,
       });
 
       this.byId.set(run.runId, run);

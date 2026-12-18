@@ -142,6 +142,13 @@ function mergeLiveEvent(list: Record<string, unknown>[], ev: Record<string, unkn
       }
     }
   }
+  if (ev.kind === "thinking" && ev.id == null && typeof ev.text === "string" && ev.text) {
+    const prev = list[list.length - 1];
+    if (prev && prev.kind === "thinking" && prev.id == null && prev.subagent_id === ev.subagent_id && typeof prev.text === "string") {
+      list[list.length - 1] = { ...prev, text: prev.text + ev.text };
+      return;
+    }
+  }
   list.push(ev);
   if (list.length > MAX_TASK_EVENTS) list.splice(0, list.length - MAX_TASK_EVENTS);
 }
@@ -814,6 +821,7 @@ export async function* directAgentStream(
         device_name: deviceName,
         device_id: deviceId,
         action,
+        ...(action === "agent" ? { binary } : {}),
         status: "running",
       })}\n\n`;
       yield `data: ${JSON.stringify({
@@ -835,6 +843,8 @@ export async function* directAgentStream(
       const deadline = createTaskDeadline({ action, timeoutMs, startedAtMs: deadlineStartedAt });
       let pendingChunk: { stream: string; text: string } | null = null;
       let lastChunkFlush = Date.now();
+      let pendingThinking = "";
+      let lastThinkingFlush = Date.now();
       let lastPingAt = Date.now();
 
       const flushChunk = (): string | null => {
@@ -844,11 +854,21 @@ export async function* directAgentStream(
           task_id: taskId,
           tool_call_id: callId,
           device_name: deviceName,
+          action,
+          ...(action === "agent" ? { binary } : {}),
           stream: pendingChunk.stream,
           text: pendingChunk.text,
         })}\n\n`;
         pendingChunk = null;
         lastChunkFlush = Date.now();
+        return out;
+      };
+
+      const flushThinking = (): string | null => {
+        if (!pendingThinking) return null;
+        const out = `data: ${JSON.stringify({ type: "thinking", text: pendingThinking })}\n\n`;
+        pendingThinking = "";
+        lastThinkingFlush = Date.now();
         return out;
       };
 
@@ -865,7 +885,7 @@ export async function* directAgentStream(
           }
           const remainingMs = deadline.remainingMs();
           if (remainingMs <= 0) break;
-          const pollWaitMs = Math.max(20, Math.min(pendingChunk ? CHUNK_COALESCE_MS : 3000, remainingMs));
+          const pollWaitMs = Math.max(20, Math.min(pendingChunk || pendingThinking ? CHUNK_COALESCE_MS : 3000, remainingMs));
           const ev = await streamQ.get(pollWaitMs);
           // Stopped while waiting: the stop marks the task cancelled in its row too, which the idle poll below would
           // read as the task's own end and save as "任务执行完成（Cancelled by user）"; the stop wins
@@ -879,6 +899,8 @@ export async function* directAgentStream(
             return;
           }
           if (!ev) {
+            const flushedThink = flushThinking();
+            if (flushedThink) yield flushedThink;
             const flushed = flushChunk();
             if (flushed) yield flushed;
             const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
@@ -917,6 +939,8 @@ export async function* directAgentStream(
             const chunkText = typeof ev.text === "string" ? ev.text : "";
             if (!chunkText) continue;
             deadline.touch();
+            const flushedThink = flushThinking();
+            if (flushedThink) yield flushedThink;
             if (streamName !== "stderr") streamedText += chunkText;
             if (pendingChunk && pendingChunk.stream === streamName && pendingChunk.text.length + chunkText.length < MAX_COALESCE_CHARS) {
               pendingChunk.text += chunkText;
@@ -933,6 +957,51 @@ export async function* directAgentStream(
             continue;
           }
 
+          if (t === "thinking" && typeof ev.text === "string" && ev.text) {
+            deadline.touch();
+            const flushed = flushChunk();
+            if (flushed) yield flushed;
+            thinkingBuf.push(ev.text);
+            if (pendingThinking && pendingThinking.length + ev.text.length >= MAX_COALESCE_CHARS) {
+              const flushedThink = flushThinking();
+              if (flushedThink) yield flushedThink;
+            }
+            if (!pendingThinking) lastThinkingFlush = Date.now();
+            pendingThinking += ev.text;
+            if (Date.now() - lastThinkingFlush >= CHUNK_COALESCE_MS) {
+              const flushedThink = flushThinking();
+              if (flushedThink) yield flushedThink;
+            }
+            continue;
+          }
+
+          if (t === "task_event" && ev.event && typeof ev.event === "object") {
+            const inner = ev.event as Record<string, unknown>;
+            if (inner.kind === "thinking") {
+              const thinkText = typeof inner.text === "string" ? inner.text : "";
+              if (thinkText) {
+                deadline.touch();
+                mergeLiveEvent(liveEvents, inner);
+                thinkingBuf.push(thinkText);
+                const flushed = flushChunk();
+                if (flushed) yield flushed;
+                if (pendingThinking && pendingThinking.length + thinkText.length >= MAX_COALESCE_CHARS) {
+                  const flushedThink = flushThinking();
+                  if (flushedThink) yield flushedThink;
+                }
+                if (!pendingThinking) lastThinkingFlush = Date.now();
+                pendingThinking += thinkText;
+                if (Date.now() - lastThinkingFlush >= CHUNK_COALESCE_MS) {
+                  const flushedThink = flushThinking();
+                  if (flushedThink) yield flushedThink;
+                }
+              }
+              continue;
+            }
+          }
+
+          const flushedThink = flushThinking();
+          if (flushedThink) yield flushedThink;
           const flushed = flushChunk();
           if (flushed) yield flushed;
 
@@ -952,6 +1021,7 @@ export async function* directAgentStream(
               device_name: deviceName,
               device_id: deviceId,
               action,
+              ...(action === "agent" ? { binary } : {}),
               status: ev.status ?? "running",
             })}\n\n`;
             continue;
@@ -984,21 +1054,20 @@ export async function* directAgentStream(
               sessionId = cleanSessionId(inner.session_id, binary);
               yield `data: ${JSON.stringify({ type: "checkpoint", data: { task_id: taskId, session_id: sessionId } })}\n\n`;
             }
-            if (inner.kind === "thinking" && typeof inner.text === "string" && inner.text) {
-              thinkingBuf.push(inner.text);
-              yield `data: ${JSON.stringify({ type: "thinking", text: inner.text })}\n\n`;
-            }
-            yield `data: ${JSON.stringify({ type: "task_event", task_id: taskId, tool_call_id: callId, event: inner })}\n\n`;
-            continue;
-          }
-
-          if (t === "thinking" && typeof ev.text === "string" && ev.text) {
-            deadline.touch();
-            thinkingBuf.push(ev.text);
-            yield `data: ${JSON.stringify({ type: "thinking", text: ev.text })}\n\n`;
+            yield `data: ${JSON.stringify({
+              type: "task_event",
+              task_id: taskId,
+              tool_call_id: callId,
+              device_name: deviceName,
+              action,
+              ...(action === "agent" ? { binary } : {}),
+              event: inner,
+            })}\n\n`;
             continue;
           }
         }
+        const tailThink = flushThinking();
+        if (tailThink) yield tailThink;
         const tailFlushed = flushChunk();
         if (tailFlushed) yield tailFlushed;
       } finally {

@@ -457,11 +457,14 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
               setSelectedDevice(normProgDev);
             }
           }
-          patchLast((x) => withTaskProgress(x, evt));
+          const modeHint = evt.execution_mode ?? runExecutionMode ?? executionMode;
+          patchLast((x) => withTaskProgress(x, modeHint ? { ...evt, execution_mode: modeHint } : evt));
         } else if (evt.type === "task_chunk" || evt.type === "tool_stream") {
-          patchLast((x) => withTaskChunk(x, evt));
+          const modeHint = evt.execution_mode ?? runExecutionMode ?? executionMode;
+          patchLast((x) => withTaskChunk(x, modeHint ? { ...evt, execution_mode: modeHint } : evt));
         } else if (evt.type === "tool_result") {
-          patchLast((x) => withToolResult(x, evt));
+          const modeHint = evt.execution_mode ?? runExecutionMode ?? executionMode;
+          patchLast((x) => withToolResult(x, modeHint ? { ...evt, execution_mode: modeHint } : evt));
           const evtResult = evt.result as { session_id?: string; device_id?: string; device_name?: string; session_reset?: boolean } | undefined;
           const newSid = evtResult?.session_id;
           const resDevRaw = evtResult?.device_id || evtResult?.device_name;
@@ -513,7 +516,8 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
               });
             }
           }
-          const taskEvt = { ...evt, event };
+          const modeHint = evt.execution_mode ?? runExecutionMode ?? executionMode;
+          const taskEvt = { ...evt, ...(modeHint ? { execution_mode: modeHint } : {}), event };
           patchLast((x) => withTaskEvent(x, taskEvt), event.kind === "question");
         } else if (evt.type === "thinking" && evt.text) {
           if (laLastStatus !== "thinking") {
@@ -692,6 +696,7 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
       activeConversationIdRef,
       activeRunCursorRef,
       errorFallbackText,
+      executionMode,
       getAskCache,
       kickStreamRef,
       lastSentQuestionRef,
@@ -805,7 +810,11 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
         startedAtEpoch: Math.floor(resolvedStartedAtMs / 1000),
       });
       try {
-        await runWithCoreStream({ kind: "attach", convId, after: resumeFromId }, { lastId: resumeFromId, convId }, ctrl);
+        await runWithCoreStream(
+          { kind: "attach", convId, after: resumeFromId },
+          { lastId: resumeFromId, convId, executionMode },
+          ctrl,
+        );
       } finally {
         finishStream(ctrl);
       }
@@ -814,6 +823,7 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
       abortRef,
       activeRunCursorRef,
       attachSyncStepLabel,
+      executionMode,
       finishStream,
       getAskCache,
       lastSentQuestionRef,

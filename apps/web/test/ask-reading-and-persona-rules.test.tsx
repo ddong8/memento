@@ -4,7 +4,7 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ThinkingBlock } from "../src/components/ask/bubbles";
+import { ThinkingBlock, formatThinkingElapsed } from "../src/components/ask/bubbles";
 import MarkdownViewer from "../src/components/viewers/MarkdownViewer";
 import { getPresetById, getPresetsByGender } from "../src/components/persona/avatarPresets";
 import { PERSONA_STAGE_DEFAULTS, shouldBackfillDefaultAvatar, shouldOfferAvatarOnboarding } from "../src/lib/persona/onboarding";
@@ -31,6 +31,18 @@ describe("R-THINKING-FULL thinking stays spread out", () => {
   it("uses the answer's body size for the thinking text", () => {
     const html = renderToString(createElement(ThinkingBlock, { thinking: THOUGHT, isLive: false }));
     expect(html).toMatch(/class="thinking-scroll-content"[^>]*font-size:14px/);
+  });
+
+  it("formats live thinking elapsed time concisely across seconds, minutes, and hours", () => {
+    expect(formatThinkingElapsed(0)).toBe("");
+    expect(formatThinkingElapsed(Number.NaN)).toBe("");
+    expect(formatThinkingElapsed(11.84)).toBe("11.8s");
+    expect(formatThinkingElapsed(125)).toBe("2m 5s");
+    expect(formatThinkingElapsed(3665)).toBe("1h 1m 5s");
+    const html = renderToString(
+      createElement(ThinkingBlock, { thinking: THOUGHT, isLive: true, startedAt: "2026-12-18T08:20:05.000Z" }),
+    );
+    expect(html).toContain(THOUGHT);
   });
 });
 

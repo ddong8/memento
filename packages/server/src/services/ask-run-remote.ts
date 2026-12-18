@@ -96,6 +96,7 @@ export interface AskRunInit {
   stepType?: string;
   lastToolName?: string | null;
   frameOffset?: number;
+  anchorToolCallFrame?: string | null;
   resume?: AskRunResumeSpec | null;
 }
 
@@ -169,6 +170,74 @@ export function isPingFrame(frame: string): boolean {
   if (!frame.includes('"ping"')) return false;
   const ev = parseSseData(frame);
   return Boolean(ev && ev.type === "ping");
+}
+
+/** Strips any leading `id: N\n` SSE cursor line so synthetic anchor frames never perturb resume cursors. */
+export function stripFrameIdPrefix(frame: string): string {
+  return frame.replace(/^id:\s*\d+\r?\n/, "");
+}
+
+export function isToolCallFrame(frame: string): boolean {
+  if (!frame.includes('"tool_call"')) return false;
+  return parseSseData(frame)?.type === "tool_call";
+}
+
+const ANCHOR_REQUIRED_TYPES = new Set(["task_progress", "task_chunk", "task_event", "tool_result", "task_alert"]);
+
+export function needsAnchorBeforeFrame(frame: string): boolean {
+  const ev = parseSseData(frame);
+  return Boolean(ev && typeof ev.type === "string" && ANCHOR_REQUIRED_TYPES.has(ev.type));
+}
+
+/**
+ * Tracks whether a `fromIndex === 0` stream replay missed the initial `tool_call` frame (due to `MAX_FRAMES`
+ * eviction or handover resume) and returns the pure anchor `tool_call` frame once, right before dependent events.
+ */
+export function createReplayAnchorTracker(
+  fromIndex: number,
+  anchorFrame: string | null | undefined,
+): (frameSeq: number, rawFrame: string) => string | null {
+  let pending = fromIndex === 0 && anchorFrame ? stripFrameIdPrefix(anchorFrame) : null;
+  let checkedFirst = false;
+  return (frameSeq: number, rawFrame: string): string | null => {
+    if (!pending) return null;
+    if (isToolCallFrame(rawFrame)) {
+      pending = null;
+      return null;
+    }
+    const truncatedAtStart = !checkedFirst && Number.isFinite(frameSeq) && frameSeq > 1;
+    checkedFirst = true;
+    if (truncatedAtStart || needsAnchorBeforeFrame(rawFrame)) {
+      const out = pending;
+      pending = null;
+      return out;
+    }
+    return null;
+  };
+}
+
+/** Rebuilds a pure `tool_call` SSE frame from run checkpoint metadata when frame #2 was evicted or handed over. */
+export function buildAnchorToolCallFrame(checkpoint: Record<string, unknown> | null | undefined): string | null {
+  if (!checkpoint || typeof checkpoint !== "object") return null;
+  const call = checkpoint.call;
+  if (!call || typeof call !== "object" || Array.isArray(call)) return null;
+  const c = call as Record<string, unknown>;
+  const callId =
+    (typeof c.id === "string" && c.id) ||
+    (typeof c.tool_call_id === "string" && c.tool_call_id) ||
+    (typeof checkpoint.call_id === "string" && checkpoint.call_id) ||
+    "";
+  const name = typeof c.name === "string" && c.name ? c.name : "";
+  if (!callId || !name) return null;
+  return `data: ${JSON.stringify({
+    type: "tool_call",
+    id: callId,
+    tool_call_id: callId,
+    name,
+    args: c.args && typeof c.args === "object" && !Array.isArray(c.args) ? c.args : {},
+    ...(typeof c.device_name === "string" && c.device_name ? { device_name: c.device_name } : {}),
+    call: c,
+  })}\n\n`;
 }
 
 /**
@@ -279,6 +348,13 @@ export function reconstructHandoverState(
             }
           }
           if (!merged) liveEvents.push(inner);
+        } else if (inner.kind === "thinking" && inner.id == null && typeof inner.text === "string" && inner.text) {
+          const prev = liveEvents[liveEvents.length - 1];
+          if (prev && prev.kind === "thinking" && prev.id == null && prev.subagent_id === inner.subagent_id && typeof prev.text === "string") {
+            liveEvents[liveEvents.length - 1] = { ...prev, text: prev.text + inner.text };
+          } else {
+            liveEvents.push(inner);
+          }
         } else {
           liveEvents.push(inner);
         }
@@ -448,6 +524,7 @@ export function mirrorRunMeta(args: {
   summaryJson: string;
   isCurrentLocal: boolean;
   refreshFramesTtl?: boolean;
+  anchorToolCall?: string | null;
 }): void {
   const ttl = args.done ? RETAIN_AFTER_DONE_S : MIRROR_TTL_S;
   cluster.write(async (r) => {
@@ -459,6 +536,7 @@ export function mirrorRunMeta(args: {
       request_id: args.requestId || "",
       active_at: String(args.lastActiveAt),
       summary: args.summaryJson,
+      ...(args.anchorToolCall ? { anchor_tool_call: args.anchorToolCall } : {}),
     });
     pipe.expire(K_META + args.runId, ttl);
     if (args.refreshFramesTtl) pipe.expire(K_FRAMES + args.runId, MIRROR_TTL_S);
@@ -486,11 +564,17 @@ export function mirrorRunFrame(args: {
   summaryJson: string;
   shouldRefreshIndex: boolean;
   isCurrentLocal: boolean;
+  anchorToolCall?: string | null;
 }): void {
   cluster.write(async (r) => {
     const pipe = r.pipeline();
     pipe.xadd(K_FRAMES + args.runId, "MAXLEN", "~", String(MAX_FRAMES), `0-${args.seq}`, "f", args.frame);
-    pipe.hset(K_META + args.runId, { pod: cluster.podId, summary: args.summaryJson, active_at: String(args.lastActiveAt) });
+    pipe.hset(K_META + args.runId, {
+      pod: cluster.podId,
+      summary: args.summaryJson,
+      active_at: String(args.lastActiveAt),
+      ...(args.anchorToolCall ? { anchor_tool_call: args.anchorToolCall } : {}),
+    });
     pipe.expire(K_META + args.runId, MIRROR_TTL_S);
     pipe.expire(K_FRAMES + args.runId, MIRROR_TTL_S);
     if (args.shouldRefreshIndex) {
@@ -701,6 +785,7 @@ export function buildAdoptedRunInit(
   prevSummary: Partial<RunSummary> | null,
   frameOffset: number,
   mergedCheckpoint: Record<string, unknown>,
+  anchorToolCallFrame?: string | null,
 ): AskRunInit {
   return {
     runId: h.run_id,
@@ -720,6 +805,7 @@ export function buildAdoptedRunInit(
     stepType: h.step_type ?? prevSummary?.step_type,
     lastToolName: h.last_tool_name !== undefined ? h.last_tool_name : prevSummary?.tool_name,
     frameOffset,
+    anchorToolCallFrame: anchorToolCallFrame ?? buildAnchorToolCallFrame(mergedCheckpoint),
     resume: { kind: h.kind, kwargs: h.kwargs, checkpoint: mergedCheckpoint },
   };
 }
@@ -750,14 +836,20 @@ export async function loadAdoptContext(
   r: Redis,
   runId: string,
   h: HandoverPayload,
-): Promise<{ frameOffset: number; prevSummary: Partial<RunSummary> | null; mergedCheckpoint: Record<string, unknown> }> {
+): Promise<{
+  frameOffset: number;
+  prevSummary: Partial<RunSummary> | null;
+  mergedCheckpoint: Record<string, unknown>;
+  anchorToolCallFrame: string | null;
+}> {
   let redisLastSeq = 0;
   let prevSummary: Partial<RunSummary> | null = null;
+  let anchorToolCallFrame: string | null = null;
   let frameEntries: [string, string[]][] | null = null;
   try {
-    const [entries, prevSummaryRaw] = await Promise.all([
+    const [entries, metaVals] = await Promise.all([
       r.xrange(K_FRAMES + runId, "-", "+") as Promise<[string, string[]][] | null>,
-      r.hget(K_META + runId, "summary"),
+      r.hmget(K_META + runId, "summary", "anchor_tool_call"),
     ]);
     frameEntries = entries;
     if (entries && entries.length) {
@@ -769,7 +861,10 @@ export async function loadAdoptContext(
         }
       }
     }
+    const prevSummaryRaw = metaVals?.[0] ?? null;
+    const anchorRaw = metaVals?.[1] ?? null;
     if (prevSummaryRaw) prevSummary = JSON.parse(prevSummaryRaw) as Partial<RunSummary>;
+    if (anchorRaw) anchorToolCallFrame = stripFrameIdPrefix(anchorRaw);
   } catch {
     /* ignore */
   }
@@ -788,12 +883,21 @@ export async function loadAdoptContext(
       mergedCheckpoint.live_events = reconstructed.liveEvents;
     }
   }
-  return { frameOffset, prevSummary, mergedCheckpoint };
+  if (!anchorToolCallFrame) anchorToolCallFrame = buildAnchorToolCallFrame(mergedCheckpoint);
+  return { frameOffset, prevSummary, mergedCheckpoint, anchorToolCallFrame };
 }
 
 export async function commitAdoptedMeta(
   r: Redis,
-  meta: { runId: string; conversationId: string; userId: string; requestId: string | null; lastActiveAt: number; summary: RunSummary },
+  meta: {
+    runId: string;
+    conversationId: string;
+    userId: string;
+    requestId: string | null;
+    lastActiveAt: number;
+    summary: RunSummary;
+    anchorToolCall?: string | null;
+  },
 ): Promise<void> {
   const adoptPipe = r.pipeline();
   adoptPipe.hset(K_META + meta.runId, {
@@ -803,6 +907,7 @@ export async function commitAdoptedMeta(
     request_id: meta.requestId || "",
     active_at: String(meta.lastActiveAt),
     summary: JSON.stringify(meta.summary),
+    ...(meta.anchorToolCall ? { anchor_tool_call: meta.anchorToolCall } : {}),
   });
   adoptPipe.expire(K_META + meta.runId, MIRROR_TTL_S);
   adoptPipe.set(K_CUR + meta.conversationId, meta.runId, "EX", MIRROR_TTL_S);
@@ -858,6 +963,7 @@ export class RemoteRun {
   readonly activeAt: number;
   lost = false;
   private readonly summaryData: RunSummary;
+  private readonly anchorToolCallFrame: string | null;
   private readonly checkState?: (remote: RemoteRun) => Promise<RemoteRunState>;
   private readonly openBlocking: () => Redis | null;
 
@@ -869,6 +975,7 @@ export class RemoteRun {
   ) {
     this.runId = runId;
     this.summaryData = JSON.parse(meta.summary || "{}") as RunSummary;
+    this.anchorToolCallFrame = meta.anchor_tool_call ? stripFrameIdPrefix(meta.anchor_tool_call) : null;
     this.conversationId = meta.conv || this.summaryData.conversation_id || "";
     this.userId = meta.user_id || "";
     this.requestId = meta.request_id || null;
@@ -946,6 +1053,7 @@ export class RemoteRun {
   private async *readFrames(r: Redis, blocking: Redis, fromIndex: number, signal?: AbortSignal): AsyncGenerator<string, void, void> {
     let lastId = fromIndex > 0 ? `0-${fromIndex}` : "0-0";
     let idleLoops = 0;
+    const anchorFor = createReplayAnchorTracker(fromIndex, this.anchorToolCallFrame);
     while (!signal?.aborted) {
       try {
         const res = (await blocking.xread("COUNT", 100, "BLOCK", 5000, "STREAMS", K_FRAMES + this.runId, lastId)) as
@@ -982,11 +1090,16 @@ export class RemoteRun {
           for (const [id, kv] of entries) {
             lastId = id;
             const seq = id.includes("-") ? id.split("-")[1] : id;
+            const seqNum = Number(seq);
             for (let i = 0; i < kv.length; i += 2) {
               const field = kv[i];
               const val = kv[i + 1];
               if (field === "end") return;
-              if (field === "f" && val) yield `id: ${seq}\n${val}`;
+              if (field === "f" && val) {
+                const anchor = anchorFor(seqNum, val);
+                if (anchor) yield anchor;
+                yield `id: ${seq}\n${val}`;
+              }
             }
           }
         }

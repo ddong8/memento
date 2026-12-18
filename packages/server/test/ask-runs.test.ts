@@ -47,6 +47,19 @@ describe.skipIf(!TEST_DB)("ask runs (against Postgres for the user row)", () => 
     return out;
   };
 
+  it("retains ordered replay cursors across multiple wraps", async () => {
+    const run = await reg.start(deps, conv(), user, "stream", async function* () {
+      for (let i = 0; i < 8020; i++) yield frame({ type: "delta", text: String(i) });
+    });
+    await run.waitDone(10000);
+    if (!("frames" in run)) throw new Error("expected local run");
+    const count = run.nextFrameSeq;
+    expect(count).toBeGreaterThan(8000);
+    expect(run.frames).toHaveLength(4000);
+    const tail = await collect(run.stream(count - 3));
+    expect(tail.map(line => line.split("\n")[0])).toEqual([count - 2, count - 1, count].map(id => "id: " + id));
+  }, 15000);
+
   it("keeps going after its reader goes away (a phone sent to the background)", async () => {
     const g = gate();
     let saved = false;

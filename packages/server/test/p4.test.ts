@@ -157,6 +157,15 @@ describe.skipIf(!TEST_DB)("P4 end-to-end Ask routes", () => {
     expect(patch.status).toBe(200);
     expect(((await patch.json()) as { ok: boolean; config: { pinned: boolean } }).config.pinned).toBe(true);
 
+    const compact = await ctx.app.request(`/api/ask/conversations/${c1.id}/compact`, {
+      method: "POST", headers: { ...ownerAuth, "content-type": "application/json" },
+      body: JSON.stringify({ keep_recent: 12 }),
+    });
+    expect(compact.status).toBe(200);
+    const compacted = await compact.json() as { stats: unknown; ai_context: unknown; compacted: boolean };
+    expect(compacted.stats).toEqual(compacted.ai_context);
+    expect(compacted.compacted).toBe(false);
+
     // followups queue/peek/take
     const fq = await ctx.app.request(`/api/ask/conversations/${c1.id}/followups`, {
       method: "POST",

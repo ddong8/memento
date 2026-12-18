@@ -66,7 +66,12 @@ export class AskRun {
   error: string | null = null;
   currentStep = "正在启动任务...";
   stepType = "init";
-  readonly frames: string[] = [];
+  private readonly replay: string[] = [];
+  private oldest = 0;
+
+  get frames(): string[] {
+    return this.replay.slice(this.oldest).concat(this.replay.slice(0, this.oldest));
+  }
   readonly abortController = new AbortController();
   checkpoint: Record<string, unknown> = {};
   resumeSpec: AskRunResumeSpec | null = null;
@@ -127,7 +132,7 @@ export class AskRun {
 
   /** Monotonic 1-based sequence number of the last emitted frame (or frameBase before any local frame). */
   get nextFrameSeq(): number {
-    return this.frameBase + this.frames.length;
+    return this.frameBase + this.replay.length;
   }
 
   get currentStepCount(): number {
@@ -204,12 +209,12 @@ export class AskRun {
 
   private pushFrame(frame: string): void {
     this.lastActiveAt = nowSec();
-    if (this.frames.length >= rm.MAX_FRAMES) {
-      this.frames.shift();
+    if (this.replay.length >= rm.MAX_FRAMES) {
+      this.replay[this.oldest] = frame;
+      this.oldest = (this.oldest + 1) % rm.MAX_FRAMES;
       this.frameBase++;
-    }
-    this.frames.push(frame);
-    const seq = this.frameBase + this.frames.length;
+    } else this.replay.push(frame);
+    const seq = this.frameBase + this.replay.length;
     const before = `${this.stepType}|${this.currentStep}`;
     const state = {
       title: this.title,
@@ -427,23 +432,23 @@ export class AskRun {
       }
       while (true) {
         if (signal?.aborted) return;
-        while (seq < this.frameBase + this.frames.length) {
+        while (seq < this.frameBase + this.replay.length) {
           const localIdx = seq - this.frameBase;
           if (localIdx < 0) {
             seq = this.frameBase;
             continue;
           }
-          const raw = this.frames[localIdx]!;
+          const raw = this.replay[(this.oldest + localIdx) % rm.MAX_FRAMES]!;
           seq++;
           const anchor = anchorFor(seq, raw);
           if (anchor) yield anchor;
           yield raw.startsWith("id: ") ? raw : `id: ${seq}\n${raw}`;
         }
         if (this.done) return;
-        const before = this.frameBase + this.frames.length;
+        const before = this.frameBase + this.replay.length;
         await this.waitForUpdate(rm.IDLE_HEARTBEAT_MS);
         if (signal?.aborted) return;
-        if (this.frameBase + this.frames.length === before && !this.done) {
+        if (this.frameBase + this.replay.length === before && !this.done) {
           yield ": heartbeat\n\n";
         }
       }
@@ -698,8 +703,7 @@ export class AskRunRegistry {
     } else if (await cluster.alive(pod, 800).catch(() => false)) {
       return false;
     }
-    await cluster.own(key, OWN_TTL, value);
-    return true;
+    return cluster.transfer(key, holder, value, OWN_TTL);
   }
 
   getLocal(runId: string): AskRun | null {
@@ -886,7 +890,11 @@ export class AskRunRegistry {
       const factory = resumer(h.kwargs, mergedCheckpoint);
       const run = new AskRun(this.depsRef, this, rm.buildAdoptedRunInit(h, prevSummary, frameOffset, mergedCheckpoint, anchorToolCallFrame));
       run.claimValue = `${cluster.podId}/${run.runId}`;
-      await cluster.own(`${rm.CLAIM_PREFIX}${run.conversationId}`, OWN_TTL, run.claimValue).catch(() => {});
+      const claimKey = rm.CLAIM_PREFIX + run.conversationId;
+      const holder = await cluster.owner(claimKey);
+      if (holder && !holder.endsWith("/" + run.runId)) return false;
+      if (holder ? !(await cluster.transfer(claimKey, holder, run.claimValue))
+        : !(await cluster.claim(claimKey, OWN_TTL, run.claimValue))) return false;
       await rm.commitAdoptedMeta(r, {
         runId: run.runId,
         conversationId: run.conversationId,

@@ -277,8 +277,8 @@ describe("workbench inspector portaled menu & non-overlapping cross-platform sha
   });
 
   it("keeps MarkdownDocViewer toolbar free of stacking-context dot bleed traps and supports narrow wrap", () => {
-    const mdDocSrc = readFileSync(join(__dirname, "../src/components/viewers/MarkdownDocViewer.tsx"), "utf8");
-    const inspectorCss = readFileSync(join(__dirname, "../src/app/globals.css"), "utf8");
+    const mdDocSrc = readFileSync(join(__dirname, "../src/components/viewers/MarkdownDocViewer.tsx"), "utf8").replace(/\r\n/g, "\n");
+    const inspectorCss = readFileSync(join(__dirname, "../src/app/globals.css"), "utf8").replace(/\r\n/g, "\n");
 
     expect(mdDocSrc).not.toContain("ring-2 ring-offset-1 ring-offset-[var(--aurora-surface-solid)] ring-[var(--aurora-accent)] scale-110");
     expect(mdDocSrc).not.toContain("opacity-60 hover:opacity-100 hover:scale-105");
@@ -287,9 +287,9 @@ describe("workbench inspector portaled menu & non-overlapping cross-platform sha
     // Uniform 32px top-bar button height across AskTopBar, ThemeToggle, and MediaInspectorPanel
     expect(inspectorCss).toContain("height: 32px;");
     expect(inspectorCss).toContain(".askbar-icon-1020");
-    const primitivesSrc = readFileSync(join(__dirname, "../src/components/aurora/primitives.tsx"), "utf8");
+    const primitivesSrc = readFileSync(join(__dirname, "../src/components/aurora/primitives.tsx"), "utf8").replace(/\r\n/g, "\n");
     expect(primitivesSrc).toContain("width: 32,\n        height: 32,");
-    const inspectorSrc = readFileSync(join(__dirname, "../src/components/viewers/MediaInspectorPanel.tsx"), "utf8");
+    const inspectorSrc = readFileSync(join(__dirname, "../src/components/viewers/MediaInspectorPanel.tsx"), "utf8").replace(/\r\n/g, "\n");
     expect(inspectorSrc).toContain("resolved.relayUrl || resolved.downloadUrl || activeMedia.url");
     expect(inspectorSrc).toContain("h-8 w-8 inline-flex items-center justify-center");
     // No unused immersive fullscreen toggle and no oversized h-9/min-h-9 pager buttons in the right workbench header

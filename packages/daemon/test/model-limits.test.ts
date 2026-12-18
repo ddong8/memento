@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -90,7 +89,7 @@ it("limits are kept on disk, reported with their reset, and dropped once over", 
 
 it("Codex models come from its cache in its own order, hidden ones left out", async () => {
   const home = mkdtempSync(join(tmpdir(), "codexhome_"));
-  execFileSync("mkdir", ["-p", join(home, ".codex")]);
+  mkdirSync(join(home, ".codex"), { recursive: true });
   writeFileSync(
     join(home, ".codex", "models_cache.json"),
     JSON.stringify({
@@ -117,7 +116,7 @@ it.skipIf(process.platform === "win32")(
     const tmp = mkdtempSync(join(tmpdir(), "opus_limit_"));
     const bin = join(tmp, "bin");
     const home = join(tmp, "home");
-    execFileSync("mkdir", ["-p", bin, home]);
+    for (const path of [bin, home]) mkdirSync(path, { recursive: true });
     process.env.PATH = `${bin}:${process.env.PATH}`;
     const sid = "6f3d1184-787b-4878-a8f5-2f5ade4fb741";
     const limit = "You've hit your Opus limit · resets Nov 14, 9am (Asia/Shanghai)";

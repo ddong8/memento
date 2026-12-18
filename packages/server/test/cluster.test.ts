@@ -53,6 +53,15 @@ describe.skipIf(!REDIS)("two replicas on one Redis", () => {
     expect(seen).toContainEqual([`${PREFIX}test-${tag}`, { hello: 1, origin: a.podId }]);
   });
 
+  it("only one contender can replace the probed owner, even after a delayed heartbeat", async () => {
+    const key = "askrun:" + crypto.randomUUID();
+    await a.own(key, 60, "old/run");
+    const results = await Promise.all([a.transfer(key, "old/run", "a/run"), b.transfer(key, "old/run", "b/run")]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    await a["heartbeat"]();
+    expect(await b.redis!.get(PREFIX + key)).toBe(results[0] ? "a/run" : "b/run");
+  });
+
   it("ownership: only the owner disowns; claims tell holders on one replica apart", async () => {
     const key = `device-${tag}:mini`;
     await a.own(key);

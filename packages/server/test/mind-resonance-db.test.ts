@@ -143,6 +143,8 @@ describe.skipIf(!REDIS)("live correction rules (Redis)", () => {
     await saveSessionLiveRules(redis, u, "c1", ["回答时统一用中文"]);
     expect(await getSessionLiveRules(redis, u, "c1")).toContain("回答时统一用中文");
     expect(await getUserDurableCorrections(redis, u)).not.toContain("回答时统一用中文");
+    await saveSessionLiveRules(redis, u, "c1", ["回答时统一用中文"]);
+    expect(await getUserDurableCorrections(redis, u)).not.toContain("回答时统一用中文");
     await saveSessionLiveRules(redis, u, "c2", ["回答时统一用中文"]);
     expect(await getUserDurableCorrections(redis, u)).toContain("回答时统一用中文");
   });
@@ -160,4 +162,15 @@ describe.skipIf(!REDIS)("live correction rules (Redis)", () => {
     expect(await getSessionLiveRules(down, u, "conv")).toEqual(["交付前必须先自测"]);
     down.disconnect();
   });
+});
+
+it("keeps independent standalone corrections and requires distinct conversations", async () => {
+  const user = crypto.randomUUID();
+  const rule = "回答时统一用中文";
+  await Promise.all([saveSessionLiveRules(null, user, "one", [rule, rule]), saveSessionLiveRules(null, user, "one", ["切记保留原件"])]);
+  expect(await getUserDurableCorrections(null, user)).toEqual(["切记保留原件"]);
+  expect(await getSessionLiveRules(null, user, "one")).toHaveLength(2);
+  await saveSessionLiveRules(null, user, "two", [rule]);
+  expect(await getUserDurableCorrections(null, user)).toContain(rule);
+  expect(await getUserDurableCorrections(null, user + "-other")).toEqual([]);
 });

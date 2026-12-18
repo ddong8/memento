@@ -490,7 +490,7 @@ askConversationRoutes.post("/conversations/ensure-by-session", async (c) => {
   if (resolved.deviceId && !["auto", "ask_only", "all"].includes(resolved.deviceId)) {
     cfg.device_id = resolved.deviceId;
     if (conv.deviceId !== resolved.deviceId) {
-      await deps.db.update(askConversations).set({ deviceId: resolved.deviceId, config: withoutNul(cfg) }).where(eq(askConversations.id, conv.id));
+      await deps.db.update(askConversations).set({ deviceId: resolved.deviceId, config: sql`${askConversations.config} || ${JSON.stringify({ device_id: resolved.deviceId })}::jsonb` }).where(eq(askConversations.id, conv.id));
     }
   }
   const projIdFinal = String(cfg.project_id ?? (typeof body.project_id === "string" ? body.project_id : ""));
@@ -744,31 +744,35 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
 
   const prevCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
   const prevPinned = Boolean(prevCfg.pinned);
-  const cfg = { ...prevCfg };
-  if (body.config && typeof body.config === "object" && !Array.isArray(body.config)) Object.assign(cfg, body.config);
+  const delta: Record<string, unknown> = {};
+  if (body.config && typeof body.config === "object" && !Array.isArray(body.config)) Object.assign(delta, body.config);
+  delete delta[CHECKPOINT_CONFIG_KEY];
   for (const k of ["execution_mode", "model", "effort", "project_id", "session_id", "worktree", "source_device_id", "compact_mode", "pinned"] as const) {
-    if (body[k] !== undefined && body[k] !== null) cfg[k] = body[k];
+    if (body[k] !== undefined && body[k] !== null) delta[k] = body[k];
   }
-  if (typeof body.permission_mode === "string") cfg.permission_mode = normalizePermissionMode(body.permission_mode);
+  if (typeof body.permission_mode === "string") delta.permission_mode = normalizePermissionMode(body.permission_mode);
 
   const nonNullKeys = Object.keys(body).filter((k) => body[k] !== undefined && body[k] !== null);
   const isPinOnlyPatch = nonNullKeys.length === 1 && nonNullKeys[0] === "pinned";
   const patch: Partial<typeof askConversations.$inferInsert> = {
-    config: withoutNul(cfg),
     ...(isPinOnlyPatch ? {} : { updatedAt: new Date().toISOString() }),
   };
   const newTitle = typeof body.title === "string" ? body.title.trim().slice(0, 500) : null;
   if (newTitle !== null) {
     patch.title = newTitle;
     if (newTitle) {
-      cfg._synced_doc_title = newTitle.slice(0, 200);
-      patch.config = withoutNul(cfg);
+      delta._synced_doc_title = newTitle.slice(0, 200);
     }
   }
   if (typeof body.device_id === "string") patch.deviceId = body.device_id.trim() || null;
   if (typeof body.cwd === "string") patch.cwd = body.cwd.trim() || null;
 
-  await deps.db.update(askConversations).set(patch).where(eq(askConversations.id, cid));
+  const [updated] = await deps.db.update(askConversations).set({
+    ...patch,
+    config: sql`${askConversations.config} || ${JSON.stringify(withoutNul(delta))}::jsonb`,
+  }).where(cond).returning({ config: askConversations.config });
+  if (!updated) throw new HttpError(404, "Conversation not found");
+  const cfg = updated.config as Record<string, unknown>;
   await bustConvList(deps, user.id);
 
   const nextPinned = Boolean(cfg.pinned);
@@ -879,11 +883,20 @@ askConversationRoutes.post("/conversations/:conv_id/compact", async (c) => {
     existingState: (cfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined) ?? null,
     keepRecent,
   });
-  cfg[CHECKPOINT_CONFIG_KEY] = result.state;
-  await deps.db
-    .update(askConversations)
-    .set({ config: withoutNul(cfg), updatedAt: new Date().toISOString() })
-    .where(eq(askConversations.id, cid));
+  const stats = buildAiContextStats(cid, turns, result.covered_turns ? result.state : (cfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined));
+  if (!result.covered_turns) {
+    return c.json({ ok: true, compacted: false, compacted_turns: 0, saved_tokens: 0,
+      before_tokens: result.before_tokens, after_tokens: result.after_tokens, summary: result.summary,
+      kept_turns: result.kept_turns, covered_turns: 0, stats, ai_context: stats });
+  }
+  // Summary generation can take minutes. Preserve other devices' edits and reject obsolete summaries.
+  const [saved] = await deps.db.update(askConversations).set({
+    config: sql`${askConversations.config} || ${JSON.stringify(withoutNul({ [CHECKPOINT_CONFIG_KEY]: result.state }))}::jsonb`,
+    updatedAt: new Date().toISOString(),
+  }).where(and(cond, eq(askConversations.messageCount, conv.messageCount),
+    sql`coalesce(${askConversations.config}->'_ai_compact', 'null'::jsonb) = ${JSON.stringify(cfg[CHECKPOINT_CONFIG_KEY] ?? null)}::jsonb`,
+  )).returning({ id: askConversations.id });
+  if (!saved) throw new HttpError(409, "对话已更新，请重新压缩");
   await bustConvList(deps, user.id);
   return c.json({
     ok: true,
@@ -893,7 +906,11 @@ askConversationRoutes.post("/conversations/:conv_id/compact", async (c) => {
     kept_turns: result.kept_turns,
     before_tokens: result.before_tokens,
     after_tokens: result.after_tokens,
-    ai_context: buildAiContextStats(cid, turns, result.state),
+    compacted: true,
+    compacted_turns: result.covered_turns,
+    saved_tokens: Math.max(0, result.before_tokens - result.after_tokens),
+    stats,
+    ai_context: stats,
   });
 });
 
@@ -904,15 +921,11 @@ askConversationRoutes.delete("/conversations/:conv_id/compact", async (c) => {
   if (!cid) throw new HttpError(400, "Invalid conversation ID");
 
   const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
-  const [conv] = await deps.db.select({ id: askConversations.id, config: askConversations.config }).from(askConversations).where(cond).limit(1);
-  if (!conv) throw new HttpError(404, "Conversation not found");
-
-  const cfg = { ...((conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>) };
-  delete cfg[CHECKPOINT_CONFIG_KEY];
-  await deps.db
-    .update(askConversations)
-    .set({ config: withoutNul(cfg), updatedAt: new Date().toISOString() })
-    .where(eq(askConversations.id, cid));
+  const [updated] = await deps.db.update(askConversations).set({
+    config: sql`${askConversations.config} - '_ai_compact'`,
+    updatedAt: new Date().toISOString(),
+  }).where(cond).returning({ id: askConversations.id });
+  if (!updated) throw new HttpError(404, "Conversation not found");
   await bustConvList(deps, user.id);
   return c.json({ ok: true });
 });

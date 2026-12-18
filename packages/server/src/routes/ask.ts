@@ -1,6 +1,6 @@
 // Ask API: RAG, AI Orchestrator, direct device agent SSE streaming, background run lifecycle & capabilities
 // (server/server/api/ask.py).
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
@@ -789,7 +789,8 @@ askRoutes.post("/", async (c) => {
               .set({
                 config: sql`coalesce(${askConversations.config}, '{}'::jsonb) || ${patchJson}::jsonb` as unknown as typeof askConversations.$inferInsert.config,
               })
-              .where(eq(askConversations.id, convId));
+              .where(and(eq(askConversations.id, convId),
+                sql`coalesce(${askConversations.config}->'_ai_compact', 'null'::jsonb) = ${JSON.stringify(rawCompactState)}::jsonb`));
           },
         });
         while (true) {

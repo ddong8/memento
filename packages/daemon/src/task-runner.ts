@@ -256,10 +256,7 @@ export class TaskRunner {
       buf = [];
       this.taskLogBuffer.set(taskId, buf);
     }
-    buf.push(msg);
-    if (buf.length > this.MAX_TASK_LOG_BUFFER) {
-      buf.shift();
-    }
+    buf[(nextSeq - 1) % this.MAX_TASK_LOG_BUFFER] = msg;
     this.send(msg as unknown as Record<string, unknown>);
     return msg;
   }
@@ -267,7 +264,11 @@ export class TaskRunner {
   getBufferedChunks(taskId: string, fromSeq = 1): TaskChunkMessage[] {
     const buf = this.taskLogBuffer.get(taskId);
     if (!buf) return [];
-    return buf.filter((c) => (c.seq ?? 0) >= fromSeq);
+    const end = this.taskSeq.get(taskId) ?? 0;
+    const start = Math.max(end - buf.length + 1, Math.ceil(fromSeq));
+    const chunks: TaskChunkMessage[] = [];
+    for (let seq = start; seq <= end; seq++) chunks.push(buf[(seq - 1) % this.MAX_TASK_LOG_BUFFER]!);
+    return chunks;
   }
 
   resendBufferedChunks(taskId: string, fromSeq = 1): number {
@@ -371,7 +372,7 @@ export class TaskRunner {
     }
     // 立即向服务端发送 task_finished (status: cancelled)，防止服务端、灵动岛挂死等待。带上到停止为止的回复和步骤：
     // 服务端那边接着流的运行可能已经换过副本，没有这些，对话里就只剩一句「已停止」(2026-12-03)
-    const soFar = (this.taskLogBuffer.get(taskId) ?? []).filter((m) => m.stream === "stdout").map((m) => m.text).join("").trim();
+    const soFar = this.getBufferedChunks(taskId).filter((m) => m.stream === "stdout").map((m) => m.text).join("").trim();
     const events = this.eventLogs.get(taskId)?.events;
     this.send(
       taskFinishedMessage({

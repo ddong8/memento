@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { getApiBase, authFetch, api, type ProfileState } from "@/lib/api-client";
@@ -8,6 +8,7 @@ import { type EntityDetail, fetchEntityDetail, findEntityDetail, type MemoryGet,
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, Skeleton } from "@/components/aurora/primitives";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+import MemorySearch from "@/components/memory/MemorySearch";
 import DreamingPanel from "@/components/memory/DreamingPanel";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
 import type { GalaxyNode, GalaxyEdge } from "@/components/memory/MemoryGalaxy3D";
@@ -78,14 +79,6 @@ const CATEGORY_COLORS: Record<string, string> = {
   general: "#64748b",
 };
 
-interface SearchResult {
-  name: string;
-  entity_type?: string;
-  type?: string;
-  summary?: string | null;
-  content?: string;
-}
-
 export default function MemoryPage() {
   const pathname = usePathname();
   const isRouteActive = pathname === "/memory";
@@ -127,24 +120,22 @@ export default function MemoryPage() {
   const [isMarkdownLoading, setIsMarkdownLoading] = useState(false);
 
   // Search State
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
   const [entitySearchQuery, setEntitySearchQuery] = useState("");
   const [entityVisibleCount, setEntityVisibleCount] = useState(60);
 
+  const normalizedQuery = useDeferredValue(entitySearchQuery.trim().toLowerCase());
   const filteredEntityNodes = useMemo(() => {
     return nodes.filter((n) => {
       if (filterType && n.type !== filterType) return false;
-      if (!entitySearchQuery.trim()) return true;
-      const q = entitySearchQuery.toLowerCase().trim();
+      if (!normalizedQuery) return true;
+      const q = normalizedQuery;
       return (
         n.name.toLowerCase().includes(q) ||
         n.type.toLowerCase().includes(q) ||
         (n.summary && n.summary.toLowerCase().includes(q))
       );
     });
-  }, [nodes, filterType, entitySearchQuery]);
+  }, [nodes, filterType, normalizedQuery]);
   const visibleEntityNodes = useMemo(
     () => filteredEntityNodes.slice(0, entityVisibleCount),
     [filteredEntityNodes, entityVisibleCount],
@@ -422,21 +413,6 @@ export default function MemoryPage() {
   // countLeaves is a pure helper (only walks node.children)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const totalLeaves = useMemo(() => effectiveTree.reduce((acc, n) => acc + countLeaves(n), 0), [effectiveTree]);
-
-  // 7. Search Handler
-  const handleSearch = async () => {
-    if (!searchQuery.trim()) return;
-    setIsSearching(true);
-    try {
-      const resp = await authFetch(`${getApiBase()}/api/memory/search?q=${encodeURIComponent(searchQuery)}`);
-      setSearchResults(await resp.json());
-      setActiveTab("search");
-    } catch {
-      // ignore
-    } finally {
-      setIsSearching(false);
-    }
-  };
 
   return (
     <div className="memento-stage-shell h-[calc(100dvh-4.5rem)] sm:h-[calc(100dvh-6rem)] max-h-[calc(100dvh-4.5rem)] sm:max-h-[calc(100dvh-6rem)] flex flex-col gap-2 overflow-hidden">
@@ -1376,66 +1352,9 @@ export default function MemoryPage() {
             )}
 
             {/* ── TAB 4: 向量检索 (Search View) ── */}
-            {activeTab === "search" && (
-              <div className="space-y-3 animate-in fade-in">
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-                      placeholder="输入关键词或自然语言语义检索记忆准则与实体..."
-                      className="w-full pl-8 pr-3 py-2 text-[16px] sm:text-xs rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-hidden focus:border-[var(--aurora-accent)]"
-                    />
-                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)]">
-                      <Icon name="search" size={13} />
-                    </span>
-                  </div>
-                  <Btn size="sm" onClick={handleSearch} disabled={isSearching || !searchQuery.trim()}>
-                    {isSearching ? "检索中..." : "检索"}
-                  </Btn>
-                </div>
-
-                {searchResults.length > 0 ? (
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-mono text-[var(--aurora-fg4)]">
-                      检索到 {searchResults.length} 条相关记忆实体：
-                    </div>
-                    {searchResults.map((r, i) => (
-                      <div
-                        key={i}
-                        onClick={() => handleJumpToEntity(r.name)}
-                        className="p-3 rounded-xl bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-all space-y-1 group"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-[var(--aurora-fg1)] group-hover:text-[var(--aurora-accent)]">
-                            {r.name}
-                          </span>
-                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]">
-                            {r.entity_type || r.type || "entity"}
-                          </span>
-                        </div>
-                        {r.summary && (
-                          <div className="text-[11.5px] text-[var(--aurora-fg2)] leading-relaxed">
-                            <MarkdownViewer content={r.summary} compactText />
-                          </div>
-                        )}
-                        {r.content && (
-                          <div className="text-[11.5px] text-[var(--aurora-fg3)] leading-relaxed bg-[var(--aurora-surface)] p-2 rounded-lg">
-                            <MarkdownViewer content={r.content} compactText />
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="p-8 text-center text-xs text-[var(--aurora-fg4)] bg-[var(--aurora-surface-solid)] rounded-2xl border border-[var(--aurora-border)]">
-                    输入关键字后回车即可在数万条向量化记忆中精准检索
-                  </div>
-                )}
-              </div>
-            )}
+            <div hidden={activeTab !== "search"} className="min-w-0">
+              <MemorySearch onEntity={handleJumpToEntity} />
+            </div>
 
             {/* ── TAB 5: MEMORY.md 全文原件 (Markdown View) ── */}
             {activeTab === "markdown" && (

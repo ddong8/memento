@@ -462,6 +462,8 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
     setAiCompactSavedText(null);
     try {
       const res = await api.compactAskConversation(cid, 4);
+      conversationTurnsCache.delete(cid);
+      if (activeConversationIdRef.current !== cid) return;
       if (res.stats) {
         setAiContext(res.stats);
       }
@@ -491,6 +493,8 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
     if (!cid || isCompactingAi || streamingRef.current) return;
     try {
       await api.resetAskConversationCompact(cid);
+      conversationTurnsCache.delete(cid);
+      if (activeConversationIdRef.current !== cid) return;
       setAiContext((prev) =>
         prev
           ? {

@@ -82,7 +82,9 @@ export function sqliteRows(path: string, sql: string, params: SqliteValue[] = []
     }
   }
   try {
-    const out = cli(path, inline(sql, params), timeout);
+    const raw = cli(path, inline(sql, params), timeout);
+    // The Windows CLI writes stdout in text mode, including embedded field newlines.
+    const out = process.platform === "win32" ? raw.replace(/\r\n/g, "\n") : raw;
     return out
       .split(ROW)
       .filter((r) => r !== "" && r !== "\n")

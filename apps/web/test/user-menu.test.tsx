@@ -71,10 +71,10 @@ describe("account menu", () => {
       "components/ShareModal.tsx",
       "components/ask/AskTopBar.tsx",
     ]) {
-      const src = readFileSync(join(srcDir, rel), "utf8");
+      const src = readFileSync(join(srcDir, rel), "utf8").replace(/\r\n/g, "\n");
       expect(src, `${rel} should use memento-popover-solid`).toContain("memento-popover-solid");
     }
-    const css = readFileSync(join(srcDir, "app/globals.css"), "utf8");
+    const css = readFileSync(join(srcDir, "app/globals.css"), "utf8").replace(/\r\n/g, "\n");
     expect(css).toContain(".memento-popover-solid {\n  background: var(--aurora-surface-solid) !important;");
   });
 });

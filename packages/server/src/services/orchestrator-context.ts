@@ -111,11 +111,18 @@ export function estimateMessagesTokens(messages: Record<string, unknown>[]): num
   return total;
 }
 
+function clipForSummary(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const head = Math.floor(limit * 0.6);
+  return text.slice(0, head).replace(/[\uD800-\uDBFF]$/, "") + "…" +
+    text.slice(-(limit - head - 1)).replace(/^[\uDC00-\uDFFF]/, "");
+}
+
 function summarizeTurnForCompaction(t: HistoryTurn): string {
   const role = t.role === "assistant" ? "助手" : "用户";
   const text = cleanText(String(t.content || "")).trim();
   const limit = role === "用户" ? 1200 : 1800;
-  const clipped = text.length > limit ? `${text.slice(0, limit)}…` : text;
+  const clipped = clipForSummary(text, limit);
   const tcCount = Array.isArray(t.toolCalls) ? t.toolCalls.length : 0;
   const stCount = Array.isArray(t.steps) ? t.steps.length : 0;
   const nTools = tcCount || stCount;
@@ -126,9 +133,10 @@ function summarizeTurnForCompaction(t: HistoryTurn): string {
 function heuristicSummary(turns: HistoryTurn[], prevSummary?: string): string {
   const lines: string[] = [];
   if (prevSummary?.trim()) lines.push(prevSummary.trim().slice(0, 3000));
-  for (const t of turns.slice(-24)) {
+  const limit = Math.min(400, Math.floor((6000 - (lines[0]?.length ?? 0)) / Math.max(1, turns.length)) - 3);
+  for (const t of turns) {
     const line = summarizeTurnForCompaction(t);
-    if (line.length > 6) lines.push(`- ${line.slice(0, 400)}`);
+    if (line.length > 3) lines.push(`- ${clipForSummary(line, limit)}`);
   }
   return lines.join("\n").slice(0, 6000);
 }
@@ -159,14 +167,16 @@ export async function compactAiConversation(
     return { summary, covered_turns: 0, kept_turns: turns.length, before_tokens: beforeTokens, after_tokens: beforeTokens, state };
   }
 
-  const cutoff = turns.length - keepRecent;
+  // Bound each request while preserving the tail of every turn. Never mark unsent turns covered.
+  const cutoff = Math.min(turns.length - keepRecent, Math.max(0, opts.existingState?.covered_turns ?? 0) + 280);
   const prevCovered = Math.min(Math.max(0, Number(opts.existingState?.covered_turns ?? 0)), cutoff);
   const prevSummary = (opts.existingState?.summary || "").trim();
   const deltaTurns = turns.slice(prevCovered, cutoff);
 
   let summary = prevSummary;
   if (deltaTurns.length) {
-    const transcript = deltaTurns.map(summarizeTurnForCompaction).join("\n").slice(0, 28_000);
+    const perTurn = Math.floor(28_000 / deltaTurns.length) - 1;
+    const transcript = deltaTurns.map(turn => clipForSummary(summarizeTurnForCompaction(turn), perTurn)).join("\n");
     const prompt = [
       "请将以下多轮对话历史压缩为高密度、可无缝续接的结构化记忆摘要（中文 Markdown，不超过 2200 字）。",
       "必须保留：1) 核心目标与已定方案；2) 关键文件路径、命令、配置、实体名与精确结论；3) 已完成事项与未完成待办；4) 用户明确提出的要求或纠偏。",

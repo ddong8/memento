@@ -1418,13 +1418,9 @@ export async function reconcileSessionDevice(
 export async function reconcileSession(db: Db, convId: string, sessionId: string | null | undefined, binary?: string | null): Promise<void> {
   const clean = cleanSessionId(sessionId, binary);
   if (!clean) return;
-  const [conv] = await db.select({ config: askConversations.config }).from(askConversations).where(eq(askConversations.id, convId)).limit(1);
-  if (!conv) return;
-  const cfg = { ...((conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>) };
-  if (cfg.session_id === clean && cfg.agent_session_id === clean) return;
-  cfg.session_id = clean;
-  cfg.agent_session_id = clean;
-  await db.update(askConversations).set({ config: withoutNul(cfg) }).where(eq(askConversations.id, convId));
+  const delta = JSON.stringify(withoutNul({ session_id: clean, agent_session_id: clean }));
+  await db.update(askConversations).set({ config: sql`${askConversations.config} || ${delta}::jsonb` })
+    .where(and(eq(askConversations.id, convId), sql`NOT (${askConversations.config} @> ${delta}::jsonb)`));
 }
 
 async function findRecordedTaskIdsTx(tx: DbOrTx, convId: string, candidateIds: string[]): Promise<Set<string>> {

@@ -620,6 +620,9 @@ export function scanSubsystems(root: string): Subsystem[] {
       ["embedding", "Embedding Microservice", "Vector embedding & semantic indexing service"],
       ["deploy", "Infrastructure & Deployment", "Kubernetes kustomization manifests, Fleet GitOps configs, systemd services"],
     ] as const) {
+      // An ignored virtualenv or test cache can outlive the entire backend.
+      if (fixedName === "server" && isDir(pjoin(root, "server")) &&
+          !iterdir(pjoin(root, "server")).some(path => !pname(path).startsWith(".") && !IGNORED_DIRS.has(pname(path)))) continue;
       if (isDir(pjoin(root, fixedName)) && !seenPaths.has(fixedName)) {
         seenPaths.add(fixedName);
         subsystems.push({ name: fixedName, path: fixedName, type: fixedType, description: fixedDesc });
@@ -1866,7 +1869,8 @@ export function scanExternalInfra(root: string): string[] {
     const p = pjoin(root, fname);
     if (exists(p)) {
       try {
-        manifestTexts.push(readTextIgnore(p).toLowerCase());
+        const raw = readTextIgnore(p).toLowerCase();
+        manifestTexts.push(fname.endsWith(".json") ? raw : raw.replace(/(^|[ \t])#.*$/gm, "$1"));
       } catch {
         // unreadable
       }

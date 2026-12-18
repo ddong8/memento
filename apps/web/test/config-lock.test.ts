@@ -5,8 +5,8 @@ import { conversationConfigLocked } from "../src/lib/ask/config-lock";
 
 // The device/folder/model row moved to its own component (2026-12-04); the rules hold across both
 const page =
-  readFileSync(join(__dirname, "../src/app/ask/page.tsx"), "utf8") +
-  readFileSync(join(__dirname, "../src/components/ask/AskEnvironmentToolbelt.tsx"), "utf8");
+  readFileSync(join(__dirname, "../src/app/ask/page.tsx"), "utf8").replace(/\r\n/g, "\n") +
+  readFileSync(join(__dirname, "../src/components/ask/AskEnvironmentToolbelt.tsx"), "utf8").replace(/\r\n/g, "\n");
 
 describe("a started conversation keeps its agent, device, project and session", () => {
   it("is locked once it has a turn, open to any choice before", () => {

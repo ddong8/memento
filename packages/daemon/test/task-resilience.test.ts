@@ -170,3 +170,14 @@ describe("Task resilience: exponential backoff with jitter & idempotent log buff
     runner.dispose();
   });
 });
+
+it("replays the tail in sequence after multiple chunk buffer wraps", () => {
+  const runner = new TaskRunner(() => {});
+  for (let i = 1; i <= 4010; i++) runner.sendChunk("run", "stdout", String(i));
+  const tail = runner.getBufferedChunks("run");
+  expect(tail).toHaveLength(2000);
+  expect(tail[0]?.seq).toBe(2011);
+  expect(runner.getBufferedChunks("run", 4009).map((msg) => msg.text)).toEqual(["4009", "4010"]);
+  runner.clearTaskLogBuffer("run");
+  expect(runner.sendChunk("run", "stdout", "new").seq).toBe(1);
+});

@@ -62,6 +62,16 @@ describe("the orchestrator's context", () => {
     expect(again.messages.length).toBe(oc.AI_RECENT_VERBATIM_TURNS + 1); // the summary + the turns after it
   });
 
+  it("advances the checkpoint only over the bounded batch that was summarized", async () => {
+    const turns = turnsOf(160, 120);
+    const first = await oc.compactAiConversation(settings, null, turns, { keepRecent: 4 });
+    expect(first.covered_turns).toBe(280);
+    expect(first.kept_turns).toBe(40);
+    const second = await oc.compactAiConversation(settings, null, turns, { keepRecent: 4, existingState: first.state });
+    expect(second.covered_turns).toBe(316);
+    expect(second.kept_turns).toBe(4);
+  });
+
   it("a manual compaction keeps the latest turns verbatim and covers the rest", async () => {
     const out = await oc.compactAiConversation(settings, null, turnsOf(5, 2), { keepRecent: 4 });
     expect([out.covered_turns, out.kept_turns]).toEqual([6, 4]);

@@ -224,3 +224,11 @@ describe("deploy.yml bump race protection", { skip: SKIP }, () => {
     assert.equal(tagsOnMain()["memento-server"], c1.slice(0, 12));
   });
 });
+
+it("requires CI on both push and manual dispatch before pinning images", () => {
+  const workflow = readFileSync(WORKFLOW, "utf8");
+  assert.match(workflow, /uses: \.\/\.github\/workflows\/ci\.yml/);
+  assert.ok(workflow.includes("needs.manual-ci.result == 'success'"));
+  assert.ok(workflow.includes("needs.wait-ci.result == 'success'"));
+  assert.ok(!workflow.includes("needs.wait-ci.result == 'skipped'"));
+});

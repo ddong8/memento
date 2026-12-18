@@ -105,7 +105,7 @@ const VERIFY_CMD_RE =
 const MUTATING_TOOL_RE = /(?:edit_file|write_file|replace_file|multi_replace|apply_patch|patch|create_file|delete_file|notebook_edit|str_replace)/i;
 const SHELL_TOOL_RE = /(?:run_command|bash|shell|exec|terminal|powershell|cmd)/i;
 const MUTATING_SHELL_CMD_RE =
-  /(?:git\s+(?:commit|push|tag|merge|rebase)|kubectl\s+(?:-[a-zA-Z0-9_-]+\s+\S+\s+)*(?:apply|patch|delete|rollout|set|scale)|sed\s+-i|perl\s+-pi|rm\s+-|mv\s+|cp\s+|docker\s+(?:build|push)|gh\s+workflow\s+run|npm\s+publish|(?:wrangler|vercel|helm|cf|railway|fly|npm\s+run)\s+deploy|\bdeploy\.sh\b|migrate|\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|DROP\s+TABLE|ALTER\s+TABLE)\b)/i;
+  /(?:git\s+(?:commit|push|tag|merge|rebase)|kubectl\s+(?:-[a-zA-Z0-9_-]+\s+\S+\s+)*(?:apply|patch|delete|rollout\s+(?:restart|undo|pause|resume)|set|scale)|sed\s+-i|perl\s+-pi|rm\s+-|mv\s+|cp\s+|docker\s+(?:build|push)|gh\s+workflow\s+run|npm\s+publish|(?:wrangler|vercel|helm|cf|railway|fly|npm\s+run)\s+deploy|\bdeploy\.sh\b|migrate|\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|DROP\s+TABLE|ALTER\s+TABLE)\b)/i;
 
 export interface AskGuardEvaluation {
   outcome: (typeof OUTCOMES)[number];
@@ -123,7 +123,7 @@ export interface AskGuardEvaluation {
 export function evaluateDirectAgentCompletionGuard(
   answer: string,
   events: readonly Record<string, unknown>[],
-  opts: { taskFailed?: boolean } = {},
+  opts: { taskFailed?: boolean; requireEvidence?: boolean } = {},
 ): AskGuardEvaluation | null {
   const text = (answer || "").trim();
   const claimMatch = CLAIM_DONE_RE.exec(text);
@@ -145,7 +145,7 @@ export function evaluateDirectAgentCompletionGuard(
 
   let lastMutatingIdx = -1;
   let lastPassingVerifyIdx = -1;
-  let lastFailedVerifyIdx = -1;
+  const failures = new Map<string, string>();
   let lastCheckDetail: string | null = null;
 
   for (let i = 0; i < toolEvents.length; i++) {
@@ -154,35 +154,29 @@ export function evaluateDirectAgentCompletionGuard(
     const detail = String(ev.detail ?? ev.command ?? ev.input ?? "").trim();
     const status = String(ev.status ?? "").toLowerCase();
     const exitCode = typeof ev.exit_code === "number" ? ev.exit_code : 0;
-    const isFailed = status === "failed" || status === "error" || exitCode !== 0;
-
+    const isFailed = /^(failed|error|timeout|cancelled|canceled)$/.test(status) || exitCode !== 0;
     const isDirectMutate = MUTATING_TOOL_RE.test(toolName);
     const isShell = SHELL_TOOL_RE.test(toolName);
-    const isShellMutate = isShell && MUTATING_SHELL_CMD_RE.test(detail);
-    if (isDirectMutate || isShellMutate) {
-      lastMutatingIdx = i;
-    }
+    const isMutation = toolName === "agent_boundary" || isDirectMutate || (isShell && MUTATING_SHELL_CMD_RE.test(detail));
+    if (isMutation) lastMutatingIdx = i;
 
-    const isVerify = !isDirectMutate && (VERIFY_CMD_RE.test(detail) || VERIFY_CMD_RE.test(toolName));
-    if (isVerify) {
-      lastCheckDetail = (detail || toolName).slice(0, 200) || lastCheckDetail;
-      if (isFailed) {
-        lastFailedVerifyIdx = i;
-      } else {
+    // A successful unrelated command must never hide a failed check.
+    const key = detail || toolName;
+    const isVerify = !isMutation && (VERIFY_CMD_RE.test(detail) || VERIFY_CMD_RE.test(toolName));
+    if (isFailed && (isVerify || isShell || isMutation)) {
+      failures.set(key, key.slice(0, 200));
+    } else if (!isFailed && !/^(pending|running|started|queued|in_progress)$/.test(status)) {
+      if (isVerify || isMutation || isShell) failures.delete(key);
+      if (isVerify) {
         lastPassingVerifyIdx = i;
+        lastCheckDetail = key.slice(0, 200);
       }
-    } else if (isFailed && (isShell || isDirectMutate)) {
-      lastFailedVerifyIdx = i;
-      lastCheckDetail = (detail || toolName).slice(0, 200) || lastCheckDetail;
     }
   }
 
-  // Read-only research/Q&A turn with no edits/mutations and no failures -> do not trigger false alarms
-  if (lastMutatingIdx === -1 && lastFailedVerifyIdx === -1 && !opts.taskFailed) {
-    return null;
-  }
-
-  const hasUnresolvedFailure = Boolean(opts.taskFailed) || (lastFailedVerifyIdx >= 0 && lastFailedVerifyIdx > lastPassingVerifyIdx);
+  if (!opts.requireEvidence && lastMutatingIdx === -1 && !failures.size && !opts.taskFailed) return null;
+  const hasUnresolvedFailure = Boolean(opts.taskFailed) || failures.size > 0;
+  if (failures.size) lastCheckDetail = Array.from(failures.values()).at(-1) ?? null;
   const hasPassingVerifyAfterEdit =
     lastPassingVerifyIdx >= 0 && (lastMutatingIdx === -1 || lastPassingVerifyIdx > lastMutatingIdx);
 
@@ -217,59 +211,30 @@ export function evaluateAskCompletionGuard(
   answer: string,
   toolCalls: readonly { name?: unknown; args?: unknown; status?: unknown; result?: unknown }[],
 ): AskGuardEvaluation | null {
-  const text = (answer || "").trim();
-  const claimMatch = CLAIM_DONE_RE.exec(text);
-  if (!claimMatch) return null;
-
-  const execCalls = toolCalls.filter((c) => c.name === "run_on_device");
-  if (!execCalls.length) return null;
-
-  const deploy = CLAIM_DEPLOY_RE.test(text);
-  const claim = text.slice(Math.max(0, claimMatch.index - 20), claimMatch.index + 80).replace(/\s+/g, " ").trim();
-  const disclosed = DISCLOSED_RE.test(text);
-
-  const failedCalls = execCalls.filter((c) => {
-    const res = c.result && typeof c.result === "object" ? (c.result as Record<string, unknown>) : {};
-    const exitCode = typeof res.exit_code === "number" ? res.exit_code : 0;
-    return c.status === "failed" || res.status === "failed" || res.status === "timeout" || exitCode !== 0;
-  });
-
-  const lastExec = execCalls[execCalls.length - 1]!;
-  const lastArgs = lastExec.args && typeof lastExec.args === "object" ? (lastExec.args as Record<string, unknown>) : {};
-  const lastCmd = String(lastArgs.command ?? lastArgs.prompt ?? "");
-  const hasVerifyCall = execCalls.some((c) => {
-    const a = c.args && typeof c.args === "object" ? (c.args as Record<string, unknown>) : {};
-    const cmd = String(a.command ?? a.prompt ?? "");
-    const res = c.result && typeof c.result === "object" ? (c.result as Record<string, unknown>) : {};
-    const ok = c.status !== "failed" && res.status !== "failed" && (typeof res.exit_code !== "number" || res.exit_code === 0);
-    return ok && (VERIFY_CMD_RE.test(cmd) || a.action === "agent");
-  });
-
-  if (failedCalls.length && !hasVerifyCall) {
-    return {
-      outcome: disclosed ? "disclosed" : "failed_check",
-      blocked: !disclosed,
-      deploy,
-      claim,
-      check: lastCmd.slice(0, 200) || null,
-    };
+  const events: Record<string, unknown>[] = [];
+  for (const call of toolCalls) {
+    if (call.name !== "run_on_device") continue;
+    const args = (call.args ?? {}) as Record<string, unknown>;
+    const result = (call.result ?? {}) as Record<string, unknown>;
+    const agent = args.action === "agent";
+    const failed = call.status === "failed" || Boolean(result.error);
+    const status = failed ? "failed" : String(result.status ?? call.status ?? "pending");
+    // An agent prompt (even one mentioning tests) isn't verification evidence.
+    if (agent) events.push({ kind: "tool", name: "agent_boundary" });
+    if (agent && Array.isArray(result.events)) {
+      for (const event of result.events) {
+        if (event && typeof event === "object") events.push(event);
+      }
+    }
+    events.push({
+      kind: "tool",
+      name: "run_command",
+      detail: agent ? "agent" : String(args.command ?? ""),
+      status,
+      exit_code: result.exit_code,
+    });
   }
-  if (!hasVerifyCall) {
-    return {
-      outcome: disclosed ? "disclosed" : "no_evidence",
-      blocked: !disclosed,
-      deploy,
-      claim,
-      check: lastCmd.slice(0, 200) || null,
-    };
-  }
-  return {
-    outcome: "verified",
-    blocked: false,
-    deploy,
-    claim,
-    check: lastCmd.slice(0, 200) || null,
-  };
+  return evaluateDirectAgentCompletionGuard(answer, events, { requireEvidence: true });
 }
 
 export async function recordServerGuardEvent(

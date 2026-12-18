@@ -18,6 +18,9 @@ export type ChannelHandler = (channel: string, msg: Record<string, unknown>) => 
 const MAX_LOCAL_LOCKS = 5000;
 const MAX_SHARED_DICT_ENTRIES = 10_000;
 
+const LUA_TRANSFER = `if redis.call("get", KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call("set", KEYS[1], ARGV[2], "EX", ARGV[3])
+return 1`;
 const LUA_DEL_IF_MINE = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
 const LUA_RENEW_LOCK = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`;
 const LUA_HOLD_LEASE = `local cur = redis.call("get", KEYS[1]); if (not cur) or (cur == ARGV[1]) then redis.call("set", KEYS[1], ARGV[1], "PX", ARGV[2]); return 1 else return 0 end`;
@@ -322,10 +325,20 @@ export class Cluster {
         const ok = await this.cmd.set(PREFIX + key, val, "EX", ttl, "NX");
         if (!ok && (await this.cmd.get(PREFIX + key)) !== val) return false;
       } catch {
-        /* local fallback */
+        return false;
       }
     }
     this.owned.set(key, [ttl, val]);
+    return true;
+  }
+
+  /** Take over only the exact owner we probed. Another replica may have won during the ping. */
+  async transfer(key: string, expected: string, next: string, ttl = OWN_TTL): Promise<boolean> {
+    if (this.available && this.cmd) {
+      const changed = await this.cmd.eval(LUA_TRANSFER, 1, PREFIX + key, expected, next, String(ttl)).catch(() => 0);
+      if (changed !== 1) return false;
+    } else if (this.owned.get(key)?.[1] !== expected) return false;
+    this.owned.set(key, [ttl, next]);
     return true;
   }
 
@@ -381,15 +394,16 @@ export class Cluster {
     if (!this.available || !this.cmd || !this.owned.size) return;
     try {
       const entries = [...this.owned.entries()];
-      const holders = await this.cmd.mget(...entries.map(([k]) => PREFIX + k));
       const pipe = this.cmd.pipeline();
-      for (let i = 0; i < entries.length; i++) {
-        const [key, [ttl, value]] = entries[i]!;
-        const holder = holders[i];
-        if (holder === null || holder === value) pipe.set(PREFIX + key, value, "EX", ttl);
-        else this.owned.delete(key);
+      for (const [key, [ttl, value]] of entries) {
+        // Compare and renew atomically. A stale heartbeat must not recreate a released claim.
+        pipe.eval(key.startsWith("askrun:") ? LUA_RENEW_LOCK : LUA_HOLD_LEASE, 1, PREFIX + key, value, String(ttl * 1000));
       }
-      await pipe.exec();
+      const results = await pipe.exec();
+      results?.forEach(([error, renewed], i) => {
+        const [key, snapshot] = entries[i]!;
+        if (!error && renewed === 0 && this.owned.get(key) === snapshot) this.owned.delete(key);
+      });
     } catch {
       /* ignore */
     }

@@ -42,7 +42,7 @@ describe("UI polish guard", () => {
   it("visible text doesn't use emoji as icons", () => {
     const hits: string[] = [];
     for (const f of files(SRC)) {
-      const rel = f.slice(SRC.length + 1);
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       if (ALLOW_EMOJI.has(rel) || rel.startsWith("lib/i18n/en-US")) continue;
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();
@@ -70,7 +70,7 @@ describe("UI polish guard", () => {
     const definedVars = new Set([...css.matchAll(/(--aurora-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
     const hits: string[] = [];
     for (const f of files(SRC, /\.(tsx|ts|css)$/)) {
-      const rel = f.slice(SRC.length + 1);
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         for (const m of line.matchAll(/var\((--aurora-[a-z0-9-]+)/g)) {
           if (!definedVars.has(m[1])) hits.push(`${rel}:${i + 1}: ${m[1]}`);
@@ -85,7 +85,7 @@ describe("UI polish guard", () => {
     const badSpace = /(?:^|[\s"'`])(?:p[xytrbl]?|m[xytrbl]?|gap)-(?:0\.[12346789]|1\.[12346789])(?=[\s"'`]|$)/;
     const deadProse = /\bprose-(?:sm|slate|gray|zinc|neutral|invert)\b/;
     for (const f of files(SRC)) {
-      const rel = f.slice(SRC.length + 1);
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();
         if (t.startsWith("//") || t.startsWith("*")) return;
@@ -100,7 +100,7 @@ describe("UI polish guard", () => {
     const hits: string[] = [];
     const callRe = /(?:^|[^.\w"'`])(?:window\.)?(?:confirm|alert|prompt)\s*\(/;
     for (const f of files(SRC)) {
-      const rel = f.slice(SRC.length + 1);
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       if (rel.startsWith("lib/i18n/") || rel === "components/ui/ConfirmDialog.tsx") continue;
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();
@@ -115,7 +115,7 @@ describe("UI polish guard", () => {
     const hits: string[] = [];
     const gradRe = /(?:bg-gradient-to-|linear-gradient\(|radial-gradient\(|conic-gradient\()/;
     for (const f of files(SRC, /\.(tsx|ts|css)$/)) {
-      const rel = f.slice(SRC.length + 1);
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       if (ALLOW_GRADIENT_FILES.has(rel)) continue;
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();
@@ -129,7 +129,7 @@ describe("UI polish guard", () => {
   it("uses the single internal Icon system instead of react-icons/fi", () => {
     const hits: string[] = [];
     for (const f of files(SRC)) {
-      const rel = f.slice(SRC.length + 1);
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         if (/react-icons\/fi/.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim()}`);
       });
@@ -140,7 +140,7 @@ describe("UI polish guard", () => {
   it("uses CustomSelect instead of native <select> elements", () => {
     const hits: string[] = [];
     for (const f of files(SRC)) {
-      const rel = f.slice(SRC.length + 1);
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();
         if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
@@ -154,7 +154,7 @@ describe("UI polish guard", () => {
     const hits: string[] = [];
     const allowFiles = new Set(["lib/rehype-katex-local.ts"]);
     for (const f of files(SRC)) {
-      const rel = f.slice(SRC.length + 1);
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       if (allowFiles.has(rel)) continue;
       const lines = readFileSync(f, "utf8").split("\n");
       lines.forEach((line, i) => {

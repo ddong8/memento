@@ -674,3 +674,28 @@ describe("self-evolution upgrades", () => {
     expect(replaced).not.toContain("并必须抓取中文名称");
   });
 });
+
+describe("completion evidence across tool calls", () => {
+  const shell = (command: string, code = 0) => ({
+    name: "run_on_device", args: { action: "shell", command }, status: "executed", result: { exit_code: code },
+  });
+  const pass = shell("npm test");
+  const fail = shell("npm test", 1);
+  const edit = shell("sed -i s/a/b/ app.ts");
+  it("only trusts evidence after the final edit and the last outcome of each check", () => {
+    for (const [calls, expected] of [
+      [[edit, pass], "verified"], [[pass, edit], "no_evidence"], [[pass, fail], "failed_check"],
+      [[fail, shell("npm run build")], "failed_check"], [[fail, pass], "verified"],
+    ] as const) {
+      expect(evaluateAskCompletionGuard("已完成修复", calls)?.outcome).toBe(expected);
+    }
+  });
+  it("does not count prompts or pending commands as evidence", () => {
+    const agent = { name: "run_on_device", args: { action: "agent", prompt: "npm test" }, status: "executed" };
+    expect(evaluateAskCompletionGuard("已完成修复", [pass, agent])?.blocked).toBe(true);
+    expect(evaluateAskCompletionGuard("已完成修复", [{ ...pass, result: { status: "running" } }])?.blocked).toBe(true);
+    expect(evaluateAskCompletionGuard("已完成修复", [{ ...agent, result: { events: [
+      { kind: "tool", name: "run_command", detail: "npm test", status: "done" },
+    ] } }])?.outcome).toBe("verified");
+  });
+});

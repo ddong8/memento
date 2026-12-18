@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L981 |
-| 4. 状态归属 | L983-L1033 |
-| 自动核对 (Auto Check) | L1036-L1207 |
+| 3. 业务规则 | L130-L982 |
+| 4. 状态归属 | L984-L1034 |
+| 自动核对 (Auto Check) | L1037-L1208 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -691,7 +691,8 @@
 ### R-DEPLOY-AFTER-CI 部署流水线必须等 CI 通过
 - 来源: CLAUDE.md（memento）「部署流水线必须等 CI 通过」
 - 类型: 协作约定
-- 说明: 镜像和 CI 同时构建，但回写镜像 tag（真正上线）的 bump 任务等 wait-ci 通过才跑。
+- 说明: 推送等目标提交的 CI 成功，手动部署和发布元数据回写触发的部署复用同一套 CI。两条路径都要等 wait-ci 成功才能回写镜像。
+- 测试: `scripts/test/deploy-bump.test.mts#requires CI on both push and manual dispatch before pinning images`
 - 代码: `.github/workflows/deploy.yml`
 - 要求: `needs: [changes, wait-ci, build]` @ `.github/workflows/deploy.yml`
 
@@ -1148,7 +1149,7 @@
 | `R-NO-CONFIGMAP-HOTFIX` | 不用 ConfigMap 挂载覆盖镜像里的代码 | 1/1 | — | 1/1 | ✅ |
 | `R-CI-KUSTOMIZE-PINNED` | CI 装 kustomize 用固定版直链，不用 install_kustomize.sh | 1/1 | — | 1/1 | ✅ |
 | `R-COMMIT-CONVENTION` | 提交用中文 Conventional Commits，不加 Claude 共同作者尾注，历史保持线性 | — | — | — | ✅ 约定 |
-| `R-DEPLOY-AFTER-CI` | 部署流水线必须等 CI 通过 | 1/1 | — | 1/1 | ✅ 约定 |
+| `R-DEPLOY-AFTER-CI` | 部署流水线必须等 CI 通过 | 1/1 | 1/1 | 1/1 | ✅ 约定 |
 | `R-DEPLOY-BUMP-RACE` | 回写镜像 tag 撞车时在最新 main 上重来，不把线上退回旧提交 | 1/1 | 3/3 | 1/1 | ✅ |
 | `R-ALL-TYPESCRIPT` | 客户端全 TypeScript，Electron + React，不混入 Flutter、Tauri 等框架 | 2/2 | — | 2/2 | ✅ |
 | `R-SELF-EVOLVE` | 越用越了解用户、能自进化 | 14/14 | 8/8 | 6/6 | ✅ |

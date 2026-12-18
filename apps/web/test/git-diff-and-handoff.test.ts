@@ -78,9 +78,9 @@ describe("git-review & cross-agent handoff helpers", () => {
   });
 
   it("GitDiffDrawer and HandoffModal portal above Sidebar (escaping .memento-main-pane z-0) and clear mobile TabBar/safe areas/Windows controls", () => {
-    const diffSrc = readFileSync(resolve(process.cwd(), "src/components/ask/GitDiffDrawer.tsx"), "utf8");
-    const handoffSrc = readFileSync(resolve(process.cwd(), "src/components/ask/HandoffModal.tsx"), "utf8");
-    const shortcutsSrc = readFileSync(resolve(process.cwd(), "src/components/ask/ShortcutsDialog.tsx"), "utf8");
+    const diffSrc = readFileSync(resolve(process.cwd(), "src/components/ask/GitDiffDrawer.tsx"), "utf8").replace(/\r\n/g, "\n");
+    const handoffSrc = readFileSync(resolve(process.cwd(), "src/components/ask/HandoffModal.tsx"), "utf8").replace(/\r\n/g, "\n");
+    const shortcutsSrc = readFileSync(resolve(process.cwd(), "src/components/ask/ShortcutsDialog.tsx"), "utf8").replace(/\r\n/g, "\n");
     expect(diffSrc).toContain("data-window-controls");
     expect(diffSrc).toContain("--memento-tabbar-inset");
     expect(diffSrc).toContain("safe-area-inset-top");
@@ -101,8 +101,8 @@ describe("AI-written commit message", () => {
   it("the commit tab asks the user's model for the message and PR text of the ticked files", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
-    const drawer = fs.readFileSync(path.join(__dirname, "../src/components/ask/GitDiffDrawer.tsx"), "utf8");
-    const client = fs.readFileSync(path.join(__dirname, "../src/lib/api-client.ts"), "utf8");
+    const drawer = fs.readFileSync(path.join(__dirname, "../src/components/ask/GitDiffDrawer.tsx"), "utf8").replace(/\r\n/g, "\n");
+    const client = fs.readFileSync(path.join(__dirname, "../src/lib/api-client.ts"), "utf8").replace(/\r\n/g, "\n");
     expect(drawer).toContain('data-testid="git-suggest-message"');
     expect(drawer).toContain("files: Array.from(selectedDeliverFiles)");
     expect(drawer).toContain("setPrBody(res.pr_body)");
@@ -114,7 +114,7 @@ describe("projects with several repositories", () => {
   it("the code drawer offers a repository picker and works on the one picked", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
-    const drawer = fs.readFileSync(path.join(__dirname, "../src/components/ask/GitDiffDrawer.tsx"), "utf8");
+    const drawer = fs.readFileSync(path.join(__dirname, "../src/components/ask/GitDiffDrawer.tsx"), "utf8").replace(/\r\n/g, "\n");
     expect(drawer).toContain('data-testid="git-repo-picker"');
     expect(drawer).toContain('const effectiveCwd = (repoPick || initialScope?.repoRoot || cwd || "").trim();');
     expect(drawer).toContain("api\n      .listGitRepos({ device_id: deviceId, cwd })".replace("\\n", "\n"));

@@ -66,7 +66,8 @@ function sqliteRows(path, sql, params = [], timeout = 3e3) {
     }
   }
   try {
-    const out = cli(path, inline(sql, params), timeout);
+    const raw = cli(path, inline(sql, params), timeout);
+    const out = process.platform === "win32" ? raw.replace(/\r\n/g, "\n") : raw;
     return out.split(ROW).filter((r) => r !== "" && r !== "\n").map((r) => r.split(FIELD));
   } catch {
     return void 0;

@@ -1142,11 +1142,18 @@ function summarizeUserBlueprintMarkdown(raw: string, maxChars = 650): string {
 
 // ---- Live & durable correction rules ----
 const RULES_FALLBACK_MAX = 500;
-const rulesFallback = new Map<string, string[]>();
+const rulesFallback = new Map<string, { rules: string[]; expires: number }>();
 
-function rememberFallback(key: string, rules: string[]): void {
+function localRules(key: string): string[] {
+  const hit = rulesFallback.get(key);
+  if (hit && hit.expires > Date.now()) return [...hit.rules];
   rulesFallback.delete(key);
-  rulesFallback.set(key, rules);
+  return [];
+}
+
+function rememberFallback(key: string, rules: string[], ttl: number): void {
+  rulesFallback.delete(key);
+  rulesFallback.set(key, { rules: [...rules], expires: Date.now() + ttl * 1000 });
   while (rulesFallback.size > RULES_FALLBACK_MAX) {
     const first = rulesFallback.keys().next().value;
     if (first !== undefined) rulesFallback.delete(first);
@@ -1165,20 +1172,36 @@ async function loadRules(redis: Redis | null, key: string): Promise<string[]> {
       /* fallback */
     }
   }
-  return [...(rulesFallback.get(key) ?? [])];
+  return localRules(key);
 }
 
-async function storeRules(redis: Redis | null, key: string, rules: string[], ttlSec: number): Promise<void> {
+// One atomic merge per scope. Concurrent turns may arrive on different API replicas.
+const MERGE_RULES = `
+local incoming = cjson.decode(ARGV[1])
+local old = cjson.decode(redis.call("GET", KEYS[1]) or "[]")
+local fresh, result = {}, {}
+for _, rule in ipairs(incoming) do fresh[rule] = true end
+for _, rule in ipairs(old) do if not fresh[rule] then table.insert(result, rule) end end
+for _, rule in ipairs(incoming) do table.insert(result, rule) end
+while #result > tonumber(ARGV[2]) do table.remove(result, 1) end
+local encoded = cjson.encode(result)
+redis.call("SET", KEYS[1], encoded, "EX", ARGV[3])
+return encoded`;
+
+async function mergeRules(redis: Redis | null, key: string, incoming: string[], cap: number, ttl: number): Promise<string[]> {
+  if (!incoming.length) return loadRules(redis, key);
   if (redis) {
     try {
-      await redis.set(key, JSON.stringify(rules), "EX", ttlSec);
+      const raw = await redis.eval(MERGE_RULES, 1, key, JSON.stringify(incoming), String(cap), String(ttl));
       rulesFallback.delete(key);
-      return;
+      return JSON.parse(String(raw)) as string[];
     } catch {
-      /* fallback */
+      // Keep standalone and temporarily disconnected instances bounded by the same age and count.
     }
   }
-  rememberFallback(key, rules);
+  const merged = [...localRules(key).filter((rule) => !incoming.includes(rule)), ...incoming].slice(-cap);
+  rememberFallback(key, merged, ttl);
+  return merged;
 }
 
 const QUESTION_PARTICLES = ["?", "？", "为什么", "怎么", "如何", "是不是", "能不能", "要不要", "有没有", "行不行", "好不好", "能否", "可否", "请问", "吗", "呢", "吧", "为何"];
@@ -1207,19 +1230,13 @@ export function extractLiveCorrectionRules(text: string): string[] {
   return rules.slice(0, 4);
 }
 
-async function incrementRuleFrequency(redis: Redis | null, userId: string, rule: string): Promise<number> {
-  if (!redis) return 1;
-  const hash = createHash("md5").update(rule.trim()).digest("hex").slice(0, 12);
-  const key = `rule_freq:${userId}:${hash}`;
-  try {
-    const pipe = redis.pipeline();
-    pipe.incr(key);
-    pipe.expire(key, 86400 * 7);
-    const res = await pipe.exec();
-    return Number(res?.[0]?.[1] ?? 1);
-  } catch {
-    return 1;
-  }
+const RULE_WEEK = 7 * 86400;
+
+async function repeatedAcrossSessions(redis: Redis | null, userId: string, conversationId: string, rule: string): Promise<boolean> {
+  const hash = createHash("sha256").update(rule).digest("hex");
+  // Two different session ids are sufficient. Replays within one conversation never promote a rule.
+  const sessions = await mergeRules(redis, `rule_sessions:${userId}:${hash}`, [conversationId], 2, RULE_WEEK);
+  return sessions.length === 2;
 }
 
 export async function getUserDurableCorrections(redis: Redis | null, userId: string): Promise<string[]> {
@@ -1230,11 +1247,7 @@ export async function saveUserDurableCorrection(redis: Redis | null, userId: str
   const cleanR = rule.replace(/^[-*# \t\n]+|[-*# \t\n]+$/g, "");
   if (cleanR.length < 3) return [];
   const key = `user_durable_corrections:${userId}`;
-  const combined = await getUserDurableCorrections(redis, userId);
-  if (!combined.includes(cleanR)) combined.push(cleanR);
-  const trimmed = combined.slice(-20);
-  await storeRules(redis, key, trimmed, 86400 * 7);
-  return trimmed;
+  return mergeRules(redis, key, [cleanR], 20, RULE_WEEK);
 }
 
 export async function getSessionLiveRules(redis: Redis | null, userId: string, conversationId: string): Promise<string[]> {
@@ -1250,17 +1263,19 @@ export async function saveSessionLiveRules(
 ): Promise<string[]> {
   if (!conversationId || !newRules.length) return [];
   const key = `session_live_rules:${userId}:${conversationId}`;
-  const combined = await getSessionLiveRules(redis, userId, conversationId);
-  for (const r of newRules) {
-    if (!combined.includes(r)) combined.push(r);
-    const explicit = ["以后", "今后", "记住", "切记", "所有对话", "永久"].some((k) => r.includes(k));
-    if (explicit || (await incrementRuleFrequency(redis, userId, r)) >= 2) {
-      await saveUserDurableCorrection(redis, userId, r);
-    }
-  }
-  const trimmed = combined.slice(-10);
-  await storeRules(redis, key, trimmed, 7200);
-  return trimmed;
+  const rules = [...new Set(newRules.map((rule) => rule.trim()).filter(Boolean))].slice(-10);
+  const [live] = await Promise.all([
+    mergeRules(redis, key, rules, 10, 7200),
+    Promise.all(rules.map(async (rule) => {
+      const explicit = ["以后", "今后", "记住", "切记", "所有对话", "永久"].some((k) => rule.includes(k));
+      return explicit || await repeatedAcrossSessions(redis, userId, conversationId, rule) ? rule : null;
+    })).then((approved) => {
+      const durable = approved.filter((rule): rule is string => rule !== null && rule.length >= 3);
+      if (durable.length) return mergeRules(redis, `user_durable_corrections:${userId}`, durable, 20, RULE_WEEK);
+      return [];
+    }),
+  ]);
+  return live;
 }
 
 export interface ResonancePayload {

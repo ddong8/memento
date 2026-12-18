@@ -621,7 +621,7 @@ export function scanSubsystems(root: string): Subsystem[] {
       ["deploy", "Infrastructure & Deployment", "Kubernetes kustomization manifests, Fleet GitOps configs, systemd services"],
     ] as const) {
       // An ignored virtualenv or test cache can outlive the entire backend.
-      if (fixedName === "server" && isDir(pjoin(root, "server")) &&
+      if (fixedName === "server" && seenPaths.has("packages/server") && isDir(pjoin(root, "server")) &&
           !iterdir(pjoin(root, "server")).some(path => !pname(path).startsWith(".") && !IGNORED_DIRS.has(pname(path)))) continue;
       if (isDir(pjoin(root, fixedName)) && !seenPaths.has(fixedName)) {
         seenPaths.add(fixedName);

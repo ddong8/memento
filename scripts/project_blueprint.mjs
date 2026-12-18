@@ -5073,7 +5073,7 @@ function scanSubsystems(root) {
       ["embedding", "Embedding Microservice", "Vector embedding & semantic indexing service"],
       ["deploy", "Infrastructure & Deployment", "Kubernetes kustomization manifests, Fleet GitOps configs, systemd services"]
     ]) {
-      if (fixedName === "server" && isDir(pjoin(root, "server")) && !iterdir(pjoin(root, "server")).some((path) => !pname(path).startsWith(".") && !IGNORED_DIRS.has(pname(path)))) continue;
+      if (fixedName === "server" && seenPaths.has("packages/server") && isDir(pjoin(root, "server")) && !iterdir(pjoin(root, "server")).some((path) => !pname(path).startsWith(".") && !IGNORED_DIRS.has(pname(path)))) continue;
       if (isDir(pjoin(root, fixedName)) && !seenPaths.has(fixedName)) {
         seenPaths.add(fixedName);
         subsystems.push({ name: fixedName, path: fixedName, type: fixedType, description: fixedDesc });

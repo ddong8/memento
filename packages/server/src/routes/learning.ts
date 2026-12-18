@@ -15,10 +15,10 @@ import { acceptTopic, correctionStats, ProfileFull, topicOut } from "../services
 import {
   applyRetrievalTuning,
   buildSet,
+  describeRetrievalTuning,
   evalSummary,
   needsRollingRefresh,
   recentRuns,
-  resolveUserRetrievalTuning,
   runEval,
   runOut,
 } from "../services/eval-service";
@@ -312,7 +312,7 @@ learningRoutes.get("/evals", async (c) => {
   const user = await currentUser(c);
   return c.json({
     ...(await evalSummary(deps.db, user)),
-    retrieval_tuning: resolveUserRetrievalTuning(user),
+    retrieval_tuning: describeRetrievalTuning(user),
     job: await jobs.status(deps.redis(), "eval", user.id),
   });
 });

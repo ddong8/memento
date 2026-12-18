@@ -587,6 +587,92 @@ export function ProactiveAgentView() {
           </div>
 
           <div
+            className="p-3.5 rounded-xl space-y-3"
+            style={{
+              background: "var(--aurora-surface, rgba(255, 255, 255, 0.55))",
+              border: "1px solid var(--aurora-border)",
+            }}
+          >
+            <div>
+              <div className="text-xs font-semibold text-[var(--aurora-fg1)]">自进化自治策略</div>
+              <div className="text-[11px] text-[var(--aurora-fg3)] mt-0.5 leading-relaxed">
+                控制纠错、高频技能、常驻画像草稿与检索权重的自动转正与回归回滚，所有自动发布均可随时回滚
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--aurora-border)]">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[var(--aurora-fg1)]">高置信纠错自动采纳</div>
+                <div className="text-[11px] text-[var(--aurora-fg3)]">重复纠正 ≥ 2 次且跨度 ≥ 6 小时自动写入长期记忆与画像草稿</div>
+              </div>
+              <SmoothToggle
+                checked={settings.auto_accept_corrections !== false}
+                onChange={() => handleChange("auto_accept_corrections", settings.auto_accept_corrections === false)}
+                size="sm"
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-[var(--aurora-border)]">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[var(--aurora-fg1)]">高频跨会话技能自动发布</div>
+                <div className="text-[11px] text-[var(--aurora-fg3)]">跨会话验证达标后自动发布至技能库，单次噪音草稿不误转正</div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                {settings.auto_publish_skills !== false && (
+                  <div className="inline-flex items-center rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-chip)] p-0.5 text-[11px] font-mono">
+                    {[2, 3, 4, 5].map((n) => {
+                      const active = (settings.auto_publish_skills_min_seen ?? 3) === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => handleChange("auto_publish_skills_min_seen", n)}
+                          className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                            active
+                              ? "bg-[var(--aurora-accent)] text-white font-semibold"
+                              : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
+                          }`}
+                        >
+                          {n}次
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <SmoothToggle
+                  checked={settings.auto_publish_skills !== false}
+                  onChange={() => handleChange("auto_publish_skills", settings.auto_publish_skills === false)}
+                  size="sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--aurora-border)]">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[var(--aurora-fg1)]">常驻画像草稿冷静期自动发布</div>
+                <div className="text-[11px] text-[var(--aurora-fg3)]">未人工编辑且稳定满 24 小时自动发布并保留历史版本供一键回滚</div>
+              </div>
+              <SmoothToggle
+                checked={settings.auto_publish_profile !== false}
+                onChange={() => handleChange("auto_publish_profile", settings.auto_publish_profile === false)}
+                size="sm"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--aurora-border)]">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[var(--aurora-fg1)]">检索权重自动调优与回归回滚</div>
+                <div className="text-[11px] text-[var(--aurora-fg3)]">按评测集 MRR 自动微调关键词/语义权重，指标下滑时自动回退</div>
+              </div>
+              <SmoothToggle
+                checked={settings.auto_tune_retrieval !== false}
+                onChange={() => handleChange("auto_tune_retrieval", settings.auto_tune_retrieval === false)}
+                size="sm"
+              />
+            </div>
+          </div>
+
+          <div
             className="flex items-center justify-between p-3.5 rounded-xl transition-all duration-200"
             style={{
               background: "var(--aurora-surface, rgba(255, 255, 255, 0.55))",

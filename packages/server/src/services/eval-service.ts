@@ -626,6 +626,36 @@ export function resolveUserRetrievalTuning(user?: Pick<UserRow, "proactiveSettin
   };
 }
 
+export function describeRetrievalTuning(user?: Pick<UserRow, "proactiveSettings"> | null): {
+  enabled: boolean;
+  kwWeight: number;
+  semWeight: number;
+  setVersion: number | null;
+  baselineMrr: number | null;
+  updatedAt: string | null;
+  rolledBack: boolean;
+} {
+  const s =
+    user?.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  const enabled = s.auto_tune_retrieval !== false;
+  const rt =
+    s.retrieval_tuning && typeof s.retrieval_tuning === "object" && !Array.isArray(s.retrieval_tuning)
+      ? (s.retrieval_tuning as Record<string, unknown>)
+      : null;
+  const effective = resolveUserRetrievalTuning(user);
+  return {
+    enabled,
+    kwWeight: effective.kwWeight,
+    semWeight: effective.semWeight,
+    setVersion: typeof rt?.setVersion === "number" ? rt.setVersion : null,
+    baselineMrr: typeof rt?.baselineMrr === "number" ? rt.baselineMrr : null,
+    updatedAt: typeof rt?.updatedAt === "string" ? rt.updatedAt : null,
+    rolledBack: Boolean(rt?.rolledBack),
+  };
+}
+
 /**
  * Compute bounded, regression-safe RRF weight updates from an eval run:
  * - If regression is detected and a previous tuning snapshot exists, automatically roll back.

@@ -13,7 +13,9 @@ import {
   batchPublishSkills,
   injectionFor,
   pendingUpdateFields,
+  readSkillOutcomes,
   skillCounts,
+  skillEffectivenessMultiplier,
   skillOut,
   buildSkillEditPatch,
   type SkillEdits,
@@ -86,9 +88,27 @@ skillRoutes.get("/", async (c) => {
     skillCounts(db, user),
   ]);
 
+  const outcomes = readSkillOutcomes(user.proactiveSettings);
+  const withOutcome = (s: SkillRow) => {
+    const base = skillOut(s);
+    const stat = outcomes[s.slug];
+    const hits = stat ? stat.pos + stat.neg : 0;
+    if (!stat || hits <= 0) return base;
+    return {
+      ...base,
+      outcome: {
+        hits,
+        done: stat.pos,
+        failed: stat.neg,
+        multiplier: Math.round(skillEffectivenessMultiplier(stat) * 100) / 100,
+        last_at: stat.last_at ?? null,
+      },
+    };
+  };
+
   const payload = {
     drafts: rows.filter((s) => s.status === "draft").map((s) => skillOut(s)),
-    published: rows.filter((s) => s.status === "published").map((s) => skillOut(s)),
+    published: rows.filter((s) => s.status === "published").map(withOutcome),
     archived: rows.filter((s) => s.status === "dismissed" || s.status === "retired").map((s) => skillOut(s, false)),
     counts,
     devices: machineRows.map((m) => ({

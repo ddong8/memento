@@ -31,6 +31,11 @@ export const DEFAULT_PROACTIVE_SETTINGS = {
   quiet_hours_end: "07:30",
   timezone_offset_hours: 8,
   auto_approve_safe: true,
+  auto_accept_corrections: true,
+  auto_publish_skills: true,
+  auto_publish_skills_min_seen: 3,
+  auto_publish_profile: true,
+  auto_tune_retrieval: true,
 };
 
 export function getProactiveSettings(user: Pick<UserRow, "proactiveSettings">): Record<string, unknown> {

@@ -56,11 +56,11 @@ const CLAIM_DONE_RE = /(?:已经?(?:全部)?(?:完成|修好|修复|改完|改�
 const CLAIM_DEPLOY_RE = /(?:部署|上线|发布|发版|滚动更新|pod|k8s|\bdeploy(?:ed|ment)?\b|\breleased\b)/i;
 const DISCLOSED_RE = /(?:尚未验证|未(?:经过?|能|做)(?:验证|测试|确认)|未能(?:运行|连接|执行)|失败|报错|受限|无法验证|unverified|not tested|failed to)/i;
 const VERIFY_CMD_RE =
-  /(?:test|pytest|vitest|tsc|typecheck|lint|build|curl|wget|kubectl\s+(?:get|rollout|logs|describe)|gh\s+run\s+(?:watch|view|list)|git\s+status|health|verify|check|playwright|headless|screenshot)/i;
+  /(?:test|pytest|vitest|tsc|typecheck|lint|build|curl|wget|kubectl\s+(?:-[a-zA-Z0-9_-]+\s+\S+\s+)*(?:get|rollout|logs|describe)|gh\s+run\s+(?:watch|view|list)|git\s+status|health|verify|check|playwright|headless|screenshot)/i;
 const MUTATING_TOOL_RE = /(?:edit_file|write_file|replace_file|multi_replace|apply_patch|patch|create_file|delete_file|notebook_edit|str_replace)/i;
 const SHELL_TOOL_RE = /(?:run_command|bash|shell|exec|terminal|powershell|cmd)/i;
 const MUTATING_SHELL_CMD_RE =
-  /(?:git\s+(?:commit|push|tag|merge|rebase)|kubectl\s+(?:apply|patch|delete|rollout|set|scale)|sed\s+-i|perl\s+-pi|rm\s+-|mv\s+|cp\s+|docker\s+(?:build|push)|gh\s+workflow\s+run|npm\s+publish|deploy|migrate|\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|DROP\s+TABLE|ALTER\s+TABLE)\b)/i;
+  /(?:git\s+(?:commit|push|tag|merge|rebase)|kubectl\s+(?:-[a-zA-Z0-9_-]+\s+\S+\s+)*(?:apply|patch|delete|rollout|set|scale)|sed\s+-i|perl\s+-pi|rm\s+-|mv\s+|cp\s+|docker\s+(?:build|push)|gh\s+workflow\s+run|npm\s+publish|(?:wrangler|vercel|helm|cf|railway|fly|npm\s+run)\s+deploy|\bdeploy\.sh\b|migrate|\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|DROP\s+TABLE|ALTER\s+TABLE)\b)/i;
 
 export interface AskGuardEvaluation {
   outcome: (typeof OUTCOMES)[number];
@@ -416,7 +416,8 @@ export async function guardOverview(db: Db, user: UserRow, days = 30) {
 
   return {
     enabled: guardEnabled(user),
-    tools: [...GUARD_TOOLS],
+    tools: [...CLI_GUARD_TOOLS],
+    server_tools: [...GUARD_TOOLS],
     days,
     devices,
     stats: { ...(await guardStats(db, user.id, sinceIso)), per_tool: perTool },

@@ -9,6 +9,7 @@ import { BrandMark } from "@/components/aurora/BrandMark";
 import { Btn, Chip, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { SmoothToggle } from "@/components/aurora/SmoothToggle";
+import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import LearnedCorrections from "@/components/persona/LearnedCorrections";
 import CompletionGuard from "@/components/persona/CompletionGuard";
@@ -63,9 +64,10 @@ export default function PersonaPage() {
   const [pending, setPending] = useState<Record<string, unknown>[]>(() => cachedPersonaData?.pending ?? []);
   const [dailyHistory, setDailyHistory] = useState<DailyDate[]>(() => cachedPersonaData?.dailyHistory ?? []);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"regenerate" | "publish" | "save" | "discard" | null>(null);
+  const [busy, setBusy] = useState<"regenerate" | "publish" | "save" | "discard" | "rollback" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<"draft" | "published" | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
 
   // Tab & Interactive Resonance state
   const [activeTab, setActiveTab] = useState<ChapterTab>("all");
@@ -233,6 +235,21 @@ export default function PersonaPage() {
       await api.saveProfileDraft(content);
       setEditing(null);
     });
+
+  const rollbackTo = async (version: number) => {
+    const ok = await confirmDialog({
+      title: `回滚至 v${version}`,
+      message: `将把 v${version} 的规则内容发布为新版本并同步到各设备，当前版本仍会保留在历史记录中。确认继续？`,
+      confirmLabel: "确认回滚",
+      cancelLabel: "取消",
+    });
+    if (!ok) return;
+    await run("rollback", async () => {
+      const res = await api.rollbackProfile(version);
+      setShowHistory(false);
+      setNotice(`已从 v${version} 恢复并发布为 v${res.published.version}`);
+    });
+  };
 
   const toggleTarget = async (device: ProfileDevice, tool: string) => {
     const next = device.targets.includes(tool)
@@ -2134,13 +2151,48 @@ export default function PersonaPage() {
                       <span className="text-xs text-[var(--aurora-fg4)] font-mono">
                         v{published?.version} · {formatTime(published?.published_at)}
                       </span>
+                      {Boolean(published?.stats && (published.stats as Record<string, unknown>).auto_published) && (
+                        <Chip tone="neutral">自动发布</Chip>
+                      )}
                     </div>
-                    {!draft && editing === null && (
-                      <Btn variant="ghost" size="sm" icon="edit" onClick={() => setEditing("published")}>
-                        手动修改
-                      </Btn>
-                    )}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {(state?.history?.length ?? 0) > 1 && editing === null && (
+                        <Btn variant="ghost" size="sm" onClick={() => setShowHistory((v) => !v)} disabled={busy !== null}>
+                          {showHistory ? "收起历史" : `历史回滚 (${state!.history.length})`}
+                        </Btn>
+                      )}
+                      {!draft && editing === null && (
+                        <Btn variant="ghost" size="sm" icon="edit" onClick={() => setEditing("published")}>
+                          手动修改
+                        </Btn>
+                      )}
+                    </div>
                   </div>
+
+                  {showHistory && state?.history && state.history.length > 1 && (
+                    <div className="mb-3 p-2.5 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] space-y-1.5">
+                      <div className="text-[11px] font-semibold text-[var(--aurora-fg3)]">最近已发布版本（支持一键回滚）</div>
+                      {state.history.map((h) => {
+                        const isCur = h.version === published?.version;
+                        return (
+                          <div key={h.version} className="flex items-center justify-between gap-2 text-xs py-1 border-t border-[var(--aurora-border)] first:border-t-0">
+                            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                              <span className="font-mono font-semibold text-[var(--aurora-fg1)]">v{h.version}</span>
+                              <span className="text-[11px] text-[var(--aurora-fg4)] font-mono">{formatTime(h.published_at)}</span>
+                              {h.auto_published && <Chip tone="neutral">自动发布</Chip>}
+                              {typeof h.rolled_back_from === "number" && <Chip tone="neutral">回滚自 v{h.rolled_back_from}</Chip>}
+                              {isCur && <Chip tone="success">当前</Chip>}
+                            </div>
+                            {!isCur && (
+                              <Btn variant="glass" size="sm" disabled={busy !== null} onClick={() => void rollbackTo(h.version)}>
+                                {busy === "rollback" ? "回滚中..." : "恢复此版"}
+                              </Btn>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {editing === "published" ? (
                     <ProfileEditor

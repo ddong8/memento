@@ -442,7 +442,7 @@ export interface UserBlueprintData {
 export interface ProfileState {
   published: ProfileVersion | null;
   draft: ProfileVersion | null;
-  history: { version: number; published_at: string | null }[];
+  history: { version: number; published_at: string | null; auto_published?: boolean; rolled_back_from?: number | null }[];
   targets: string[];
   devices: ProfileDevice[];
   user_blueprint?: UserBlueprintData | null;
@@ -486,6 +486,7 @@ export type Json = Record<string, unknown>;
 export interface GuardOverview {
   enabled: boolean;
   tools: string[];
+  server_tools?: string[];
   days: number;
   devices: { id: string; name: string; tools: string[]; results: Record<string, string>; reported_at: string | null }[];
   stats: {
@@ -823,6 +824,11 @@ export interface ProactiveSettings {
   quiet_hours_end: string;
   timezone_offset_hours: number;
   auto_approve_safe: boolean;
+  auto_accept_corrections?: boolean;
+  auto_publish_skills?: boolean;
+  auto_publish_skills_min_seen?: number;
+  auto_publish_profile?: boolean;
+  auto_tune_retrieval?: boolean;
 }
 
 export interface AgentMissionItem {

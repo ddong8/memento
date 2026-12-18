@@ -319,7 +319,7 @@ profileRoutes.get("", async (c) => {
     getPublishedProfile(db, user),
     getDraftProfile(db, user),
     db
-      .select({ version: userProfiles.version, publishedAt: userProfiles.publishedAt })
+      .select({ version: userProfiles.version, publishedAt: userProfiles.publishedAt, stats: userProfiles.stats })
       .from(userProfiles)
       .where(and(eq(userProfiles.userId, user.id), eq(userProfiles.status, "published")))
       .orderBy(desc(userProfiles.version))
@@ -343,7 +343,15 @@ profileRoutes.get("", async (c) => {
   const payload = {
     published: profileOut(published),
     draft: profileOut(draft),
-    history: historyRows.map((h) => ({ version: h.version, published_at: pgToIso(h.publishedAt) })),
+    history: historyRows.map((h) => {
+      const st = h.stats && typeof h.stats === "object" && !Array.isArray(h.stats) ? (h.stats as Record<string, unknown>) : {};
+      return {
+        version: h.version,
+        published_at: pgToIso(h.publishedAt),
+        auto_published: Boolean(st.auto_published),
+        rolled_back_from: typeof st.rolled_back_from === "number" ? st.rolled_back_from : null,
+      };
+    }),
     targets: [...INJECTION_TARGETS],
     blueprint_auto: blueprintAutoEnabled(user),
     pitfalls_auto: profilePitfallsEnabled(user),
@@ -437,6 +445,25 @@ profileRoutes.post("/publish", async (c) => {
   } catch (e) {
     throw new HttpError(400, (e as Error).message);
   }
+});
+
+profileRoutes.post("/rollback", async (c) => {
+  const deps = c.var.deps;
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c).catch(() => ({} as Record<string, unknown>));
+  const version = Number(body.version);
+  if (!Number.isInteger(version) || version < 1) {
+    throw new HttpError(400, "invalid profile version");
+  }
+  const [target] = await deps.db
+    .select()
+    .from(userProfiles)
+    .where(and(eq(userProfiles.userId, user.id), eq(userProfiles.status, "published"), eq(userProfiles.version, version)))
+    .limit(1);
+  if (!target) throw new HttpError(404, "profile version not found");
+  const profile = await publishProfile(deps.db, deps.redis(), user, target.content, { rolled_back_from: version });
+  await bustUserProfileCache(deps, user.id);
+  return c.json({ published: profileOut(profile), rolled_back_from: version });
 });
 
 profileRoutes.put("/devices/:device_id/targets", async (c) => {

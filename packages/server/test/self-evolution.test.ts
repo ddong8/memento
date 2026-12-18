@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { fuseRanks } from "../src/services/ask-retrieval";
 import { compactToolCallForStorage } from "../src/services/ask-store";
 import { autoAcceptCorrectionsEnabled } from "../src/services/correction-service";
-import { computeRetrievalTuning, type EvalRunRow } from "../src/services/eval-service";
+import { computeRetrievalTuning, describeRetrievalTuning, type EvalRunRow } from "../src/services/eval-service";
 import {
   CLI_GUARD_TOOLS,
   evaluateAskCompletionGuard,
@@ -300,6 +300,17 @@ describe("self-evolution upgrades", () => {
     ]);
     expect(disclosed?.outcome).toBe("disclosed");
     expect(disclosed?.blocked).toBe(false);
+
+    // Real production trace: kubectl -n memento exec deploy/postgres SELECT is NOT a mutating deploy,
+    // and kubectl -n memento logs counts as passing verification after git push
+    const kubectlVerified = evaluateDirectAgentCompletionGuard("已经全部修复完成并上线生效。", [
+      { kind: "tool", name: "edit_file", detail: "packages/server/src/services/guard-service.ts", status: "done" },
+      { kind: "tool", name: "run_command", detail: "git push origin main", status: "done", exit_code: 0 },
+      { kind: "tool", name: "run_command", detail: "kubectl -n memento exec deploy/postgres -- psql -c 'SELECT 1'", status: "done", exit_code: 0 },
+      { kind: "tool", name: "run_command", detail: "kubectl -n memento logs -l app=api-ts --since=5m", status: "done", exit_code: 0 },
+    ]);
+    expect(kubectlVerified?.outcome).toBe("verified");
+    expect(kubectlVerified?.blocked).toBe(false);
   });
 
   it("enforces safe thresholds for auto-promoting skills, corrections, and profile drafts", () => {
@@ -382,6 +393,18 @@ describe("self-evolution upgrades", () => {
     ];
     const semFavored = fuseRanks(docs, ["kw-only"], ["sem-only"], "部署架构怎么做的", { kwWeight: 0.8, semWeight: 1.3 });
     expect(semFavored[0]!.id).toBe("sem-only");
+
+    expect(describeRetrievalTuning({ proactiveSettings: { retrieval_tuning: rolled.tuning } })).toMatchObject({
+      enabled: true,
+      kwWeight: 1,
+      semWeight: 1,
+      rolledBack: true,
+    });
+    expect(describeRetrievalTuning({ proactiveSettings: { auto_tune_retrieval: false, retrieval_tuning: tuned.tuning } })).toMatchObject({
+      enabled: false,
+      kwWeight: 1,
+      semWeight: 1,
+    });
   });
 
   it("tracks per-session injected memories and skills with 48h TTL and deduplicates/budgets Mind Resonance", async () => {

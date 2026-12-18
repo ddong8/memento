@@ -363,6 +363,10 @@ export default function SkillsPage() {
     const status = str(skill.status) || "draft";
     const disabled = busy !== null;
     const update = skill.pending_update ? obj(skill.pending_update) : null;
+    const outcome = skill.outcome ? obj(skill.outcome) : null;
+    const outcomeHits = num(outcome?.hits);
+    const outcomeDone = num(outcome?.done);
+    const outcomeMult = typeof outcome?.multiplier === "number" ? outcome.multiplier : 1;
     const evidence = list(skill.evidence);
     const isExpanded = expanded.has(id);
     const isSelectedIn3D = selectedSkillSlug === slug;
@@ -409,6 +413,21 @@ export default function SkillsPage() {
           <p className="text-xs text-[var(--aurora-fg2)] leading-relaxed mb-3 break-words">
             {str(skill.description)}
           </p>
+
+          {status === "published" && outcomeHits > 0 && (
+            <div className="mb-3 flex items-center gap-1.5 flex-wrap text-[11px]">
+              <span
+                className="px-2 py-0.5 rounded-full font-mono border"
+                style={{
+                  background: outcomeMult >= 1 ? "rgba(16, 185, 129, 0.08)" : "rgba(217, 119, 6, 0.08)",
+                  borderColor: outcomeMult >= 1 ? "rgba(16, 185, 129, 0.25)" : "rgba(217, 119, 6, 0.25)",
+                  color: outcomeMult >= 1 ? "#059669" : "#B45309",
+                }}
+              >
+                复用 {outcomeHits} 次 · 胜率 {Math.round((outcomeDone / outcomeHits) * 100)}% · 权重 ×{outcomeMult.toFixed(2)}
+              </span>
+            </div>
+          )}
 
           {/* Update Notice */}
           {update && (

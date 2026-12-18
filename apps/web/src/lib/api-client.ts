@@ -922,6 +922,10 @@ export const api = {
     apiFetch<{ published: ProfileVersion }>("/api/profile/publish", {
       method: "POST", body: JSON.stringify(content === undefined ? {} : { content }),
     }).finally(_invalidateProfile),
+  rollbackProfile: (version: number) =>
+    apiFetch<{ published: ProfileVersion; rolled_back_from: number }>("/api/profile/rollback", {
+      method: "POST", body: JSON.stringify({ version }),
+    }).finally(_invalidateProfile),
   setProfileTargets: (deviceId: string, targets: string[]) =>
     apiFetch<{ device_id: string; targets: string[] }>(
       `/api/profile/devices/${encodeURIComponent(deviceId)}/targets`,

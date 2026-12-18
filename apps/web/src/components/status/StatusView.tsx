@@ -822,6 +822,12 @@ function Eval({
   const metrics = obj(latest?.metrics);
   const hybrid = obj(metrics.hybrid);
   const misses = list(metrics.misses);
+  const tuning = evalData.retrieval_tuning ? obj(evalData.retrieval_tuning) : null;
+  const kwWeight = typeof tuning?.kwWeight === "number" ? tuning.kwWeight : 1;
+  const semWeight = typeof tuning?.semWeight === "number" ? tuning.semWeight : 1;
+  const tuningEnabled = tuning?.enabled !== false;
+  const tuningRolledBack = Boolean(tuning?.rolledBack);
+  const tuningAdjusted = Math.abs(kwWeight - 1) >= 0.01 || Math.abs(semWeight - 1) >= 0.01;
   // Which metric fell below its best on this set ("hit5" / "mrr"), if any.
   const regressed = evalData.regression != null ? String(obj(evalData.regression).metric ?? "hit5") : null;
   const jobError = job?.status === "error" ? String(job.error ?? "") : null;
@@ -842,6 +848,39 @@ function Eval({
               { label: h.keywordSemantic, value: `${percent(obj(metrics.keyword).hit5)} / ${percent(obj(metrics.semantic).hit5)}` },
             ]}
           />
+          {tuning && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+                marginTop: 8,
+                padding: "7px 10px",
+                borderRadius: 10,
+                background: "var(--aurora-chip)",
+                fontSize: 12,
+                color: "var(--aurora-fg2)",
+              }}
+            >
+              <span style={{ fontWeight: 600, color: "var(--aurora-fg1)" }}>混合检索权重</span>
+              <span style={{ fontFamily: "var(--font-mono)" }}>
+                关键词 ×{kwWeight.toFixed(2)} · 语义 ×{semWeight.toFixed(2)}
+              </span>
+              <span
+                style={{
+                  fontSize: 11,
+                  padding: "1px 7px",
+                  borderRadius: 999,
+                  background: "var(--aurora-surface-solid)",
+                  border: "1px solid var(--aurora-border)",
+                  color: tuningRolledBack ? WARN : tuningAdjusted ? SUCCESS : "var(--aurora-fg3)",
+                }}
+              >
+                {!tuningEnabled ? "自动调优已关闭" : tuningRolledBack ? "已自动回滚至基线" : tuningAdjusted ? "自动调优生效中" : "默认均衡"}
+              </span>
+            </div>
+          )}
           <Hint>
             {fmt(h.lastEval, { at: time(latest.created_at) })}
             {num(metrics.doc_hit_passage_miss) > 0 && ` · ${fmt(h.evalPassageMiss, { n: num(metrics.doc_hit_passage_miss) })}`}

@@ -11,7 +11,7 @@ import * as aiHealth from "./ai-health";
 import { getAiProviders } from "./ai-provider";
 import { correctionStats } from "./correction-service";
 import { isEmbeddingConfigured, resolveUserEmbeddingSettings } from "./embedding";
-import { evalSummary } from "./eval-service";
+import { describeRetrievalTuning, evalSummary } from "./eval-service";
 import { outcomeSummary, regressionText } from "./learning-eval-service";
 import { lifecycleCounts } from "./memory-lifecycle";
 import { profileSaturation } from "./profile-read";
@@ -378,7 +378,7 @@ export async function buildOverview(db: Db, redis: Redis | null, user: UserRow, 
     reviews: reviewsC,
     todos: todosC,
     memory: memC,
-    eval: evalC,
+    eval: { ...evalC, retrieval_tuning: describeRetrievalTuning(user) },
     outcomes: outcomesC,
     review_run: revRun,
     lifecycle_run: lifeRun,

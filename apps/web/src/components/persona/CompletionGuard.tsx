@@ -5,7 +5,17 @@ import { api, type GuardOverview } from "@/lib/api-client";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { Chip } from "@/components/aurora/primitives";
 
-const TOOL_LABEL: Record<string, string> = { claude_code: "Claude Code", codex: "Codex" };
+const TOOL_LABEL: Record<string, string> = {
+  claude_code: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  workbuddy: "WorkBuddy",
+  opencode: "OpenCode",
+  kiro: "Kiro",
+  gemini: "Gemini CLI",
+  cursor: "Cursor",
+  memento_ask: "AI 执事",
+};
 
 /** What the collector reported for one tool's Stop hook. */
 function installText(result: string | undefined): { text: string; tone: "success" | "warn" | "danger" | "neutral" } {
@@ -88,8 +98,8 @@ export default function CompletionGuard() {
             <Chip tone={data.enabled ? "success" : "neutral"}>{data.enabled ? "已开启" : "已关闭"}</Chip>
           </div>
           <p className="text-[10px] text-[var(--aurora-fg3)] mt-0.5 leading-relaxed">
-            AI 说“完成、已修复、已上线”时，如果最后一次改动之后没跑过测试、没查线上版本，就退回去让它先验证再交付；
-            说明了哪些没验证的照常放行。装在上面开启了画像注入的 Claude Code 和 Codex 里。
+            AI 说“完成、已修复、已上线”时，如果最后一次改动之后没跑过测试或核查，就退回或追加警示；说明了未验证部分的照常放行。
+            同时覆盖本机 Stop Hook（Claude Code、Codex）与云端直连智能体（Antigravity、WorkBuddy、Codex、OpenCode、AI 执事等）。
           </p>
         </div>
         <button
@@ -145,12 +155,28 @@ export default function CompletionGuard() {
         <Stat label="退回后补了验证" value={`${s.checked_after}/${s.followups}`} sub={s.disclosed_after ? `${s.disclosed_after} 次改为说明` : undefined} />
       </div>
 
+      {Object.keys(s.per_tool || {}).length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+          <span className="text-[10px] text-[var(--aurora-fg4)] shrink-0">近 {data.days} 天各工具核查：</span>
+          {Object.entries(s.per_tool)
+            .sort((a, b) => b[1] - a[1])
+            .map(([tool, count]) => (
+              <Chip key={tool} tone="neutral">
+                {TOOL_LABEL[tool] ?? tool} · {count}
+              </Chip>
+            ))}
+        </div>
+      )}
+
       {data.recent.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-[10px] font-semibold text-[var(--aurora-fg3)]">最近退回与之后的结果</div>
           {data.recent.slice(0, 8).map((e, i) => (
-            <div key={`${e.at}-${i}`} className="text-[11px] leading-snug flex gap-2 min-w-0">
+            <div key={`${e.at}-${i}`} className="text-[11px] leading-snug flex gap-2 min-w-0 items-baseline">
               <span className="text-[var(--aurora-fg4)] font-mono shrink-0">{time(e.at)}</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] shrink-0">
+                {TOOL_LABEL[e.tool] ?? e.tool}
+              </span>
               <span className="shrink-0" style={{ color: e.followup ? (e.outcome === "verified" ? "#10B981" : "var(--aurora-fg3)") : "#B45309" }}>
                 {e.followup ? OUTCOME_TEXT[e.outcome] ?? e.outcome : "退回"}
               </span>

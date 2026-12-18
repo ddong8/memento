@@ -1,5 +1,6 @@
 "use client";
 
+import { useIsClient } from "@/hooks/useClientEnv";
 import {
   useCallback,
   useEffect,
@@ -591,6 +592,7 @@ export function useAskMediaSync(
 }
 
 export function useAskConfigCollapsed() {
+  const isClient = useIsClient();
   const [isConfigCollapsed, setIsConfigCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     try {
@@ -610,7 +612,8 @@ export function useAskConfigCollapsed() {
     });
   }, []);
 
-  return { isConfigCollapsed, setIsConfigCollapsed, toggleConfigCollapsed };
+  // Use the server layout during hydration, then reveal the saved or narrow-screen layout.
+  return { isConfigCollapsed: isClient && isConfigCollapsed, setIsConfigCollapsed, toggleConfigCollapsed };
 }
 
 export function useAskMemoryCacheSync(

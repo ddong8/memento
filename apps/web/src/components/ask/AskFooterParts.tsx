@@ -159,16 +159,18 @@ export function AskModeSelectorBar({
               key={m.id}
               type="button"
               onClick={() => onSelectMode(m.id)}
+              aria-pressed={isSelected}
               disabled={configLocked}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 5.5,
-                background: isSelected ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
+                background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
                 border: "1px solid",
                 borderColor: isSelected ? `color-mix(in srgb, ${m.color} 45%, transparent)` : "transparent",
                 borderRadius: 8,
-                padding: "3.5px 9px",
+                padding: "5px 9px",
+                minHeight: 30,
                 fontSize: 11.5,
                 fontWeight: isSelected ? 600 : 500,
                 color: isSelected ? m.color : "var(--aurora-fg2)",

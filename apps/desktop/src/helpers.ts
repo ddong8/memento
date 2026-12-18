@@ -451,8 +451,8 @@ export function resolveEffectiveDarkTheme(themeSource: DesktopThemePreference, s
   return systemDark;
 }
 
-export function resolveWindowBackgroundColor(isDark: boolean): "#0B0A12" | "#F6F5FA" {
-  return isDark ? "#0B0A12" : "#F6F5FA";
+export function resolveWindowBackgroundColor(isDark: boolean): "#10121B" | "#F7F9FC" {
+  return isDark ? "#10121B" : "#F7F9FC";
 }
 
 export function loadDesktopPrefs(filePath: string): DesktopPrefs {

@@ -326,8 +326,8 @@ describe("desktop theme persistence, context menu dedup, and server switch helpe
       expect(resolveEffectiveDarkTheme("system", true)).toBe(true);
       expect(resolveEffectiveDarkTheme("system", false)).toBe(false);
 
-      expect(resolveWindowBackgroundColor(true)).toBe("#0B0A12");
-      expect(resolveWindowBackgroundColor(false)).toBe("#F6F5FA");
+      expect(resolveWindowBackgroundColor(true)).toBe("#10121B");
+      expect(resolveWindowBackgroundColor(false)).toBe("#F7F9FC");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

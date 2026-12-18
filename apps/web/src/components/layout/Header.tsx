@@ -113,10 +113,10 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
         <div className="flex items-center gap-2 min-w-0">
           <div
             style={{
-              width: 24,
-              height: 24,
+              width: 28,
+              height: 28,
               borderRadius: 7,
-              background: "var(--aurora-chip)",
+              background: "var(--aurora-accent-soft)",
               border: "1px solid var(--aurora-border)",
               display: "flex",
               alignItems: "center",
@@ -124,10 +124,10 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
               flexShrink: 0,
             }}
           >
-            <Icon name={pageMeta.icon} size={13} style={{ color: "var(--aurora-fg2)" }} strokeWidth={1.9} />
+            <Icon name={pageMeta.icon} size={16} style={{ color: "var(--aurora-accent)" }} strokeWidth={1.9} />
           </div>
           <span
-            className="truncate text-[13.5px] sm:text-[14px]"
+            className="truncate text-[14px] sm:text-[15px]"
             style={{
               fontWeight: 600,
               color: "var(--aurora-fg1)",

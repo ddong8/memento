@@ -115,6 +115,15 @@ export function AskConfigSummaryBar({
             // The agent chip opens its quota (as it did before 3b1f1013): only the rest of the bar
             // expands the settings. Phones have no hover, so the quotas are fetched on the tap too.
             onClick={(e) => { if (isAgentMode) { e.stopPropagation(); void api.getAgentQuotas(selectedDevice); setQuotaOpen(true); } }}
+            role={isAgentMode ? "button" : undefined}
+            tabIndex={isAgentMode ? 0 : undefined}
+            onKeyDown={(event) => {
+              if (isAgentMode && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault();
+                event.currentTarget.click();
+              }
+            }}
+            className="ask-mode-chip"
             data-testid="ask-mode-chip"
             style={{
               display: "inline-flex",
@@ -384,7 +393,8 @@ export function AskConfigSummaryBar({
         toggleConfigCollapsed();
       }}
       aria-label={isZh ? "展开完整配置面板" : "Expand configuration panel"}
-      className="min-h-[32px] min-w-[32px] justify-center"
+      aria-expanded={false}
+      className="min-h-[38px] min-w-[38px] sm:min-h-[32px] sm:min-w-[32px] justify-center"
       style={{
         display: "inline-flex",
         alignItems: "center",

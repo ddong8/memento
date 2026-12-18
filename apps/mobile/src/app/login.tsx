@@ -202,7 +202,7 @@ export default function LoginScreen() {
     }
   };
 
-  const field = { fontSize: 15, color: t.fg1, backgroundColor: t.surface, borderRadius: radius.control, borderWidth: 1, borderColor: t.borderStrong, paddingHorizontal: 14, paddingVertical: 13 } as const;
+  const field = { fontSize: 16, minHeight: 48, color: t.fg1, backgroundColor: t.surface, borderRadius: radius.control, borderWidth: 1, borderColor: t.borderStrong, paddingHorizontal: 14, paddingVertical: 13 } as const;
 
   const minutes = Math.floor(countdown / 60);
   const seconds = countdown % 60;
@@ -214,12 +214,12 @@ export default function LoginScreen() {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 24 }}
+          contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingVertical: 28, paddingHorizontal: 18 }}
         >
           <View style={{ alignItems: "center", marginBottom: 24, gap: 8 }}>
-            <MementoMark size={60} />
+            <MementoMark size={52} />
             <Text style={{ fontSize: 24, fontWeight: "700", color: t.fg1, letterSpacing: -0.5 }}>Memento</Text>
-            <Text style={{ fontSize: 14, color: t.fg3 }}>你的 AI 外脑，随身带着</Text>
+            <Text style={{ fontSize: 14, color: t.fg3 }}>连接设备，继续上次的对话</Text>
           </View>
 
           <View style={{ width: "100%", maxWidth: 400, alignSelf: "center" }}>
@@ -233,6 +233,8 @@ export default function LoginScreen() {
             {/* Tab Switcher */}
             <View style={{ flexDirection: "row", backgroundColor: t.surfaceMute, borderRadius: radius.control, padding: 3, borderWidth: 1, borderColor: t.border }}>
               <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: authTab === "wechat" }}
                 onPress={() => setAuthTab("wechat")}
                 style={{
                   flex: 1,
@@ -240,43 +242,50 @@ export default function LoginScreen() {
                   alignItems: "center",
                   justifyContent: "center",
                   gap: 5,
-                  paddingVertical: 9,
+                  paddingVertical: 10,
+                  minHeight: 44,
                   borderRadius: radius.control - 2,
                   backgroundColor: authTab === "wechat" ? t.surface : "transparent",
                 }}
               >
                 <WechatMark size={15} color={authTab === "wechat" ? t.wechat : t.fg3} />
-                <Text style={{ fontSize: 13, fontWeight: authTab === "wechat" ? "600" : "500", color: authTab === "wechat" ? t.fg1 : t.fg3 }}>
+                <Text style={{ flexShrink: 1, textAlign: "center", fontSize: 13, fontWeight: authTab === "wechat" ? "600" : "500", color: authTab === "wechat" ? t.fg1 : t.fg3 }}>
                   微信登录
                 </Text>
               </Pressable>
               <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: authTab === "desktop" }}
                 onPress={() => setAuthTab("desktop")}
                 style={{
                   flex: 1,
                   alignItems: "center",
                   justifyContent: "center",
-                  paddingVertical: 9,
+                  paddingVertical: 10,
+                  minHeight: 44,
                   borderRadius: radius.control - 2,
                   backgroundColor: authTab === "desktop" ? t.surface : "transparent",
                 }}
               >
-                <Text style={{ fontSize: 13, fontWeight: authTab === "desktop" ? "600" : "500", color: authTab === "desktop" ? t.fg1 : t.fg3 }}>
-                  连单机桌面
+                <Text style={{ flexShrink: 1, textAlign: "center", fontSize: 13, fontWeight: authTab === "desktop" ? "600" : "500", color: authTab === "desktop" ? t.fg1 : t.fg3 }}>
+                  桌面配对
                 </Text>
               </Pressable>
               <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: authTab === "password" }}
                 onPress={() => setAuthTab("password")}
                 style={{
                   flex: 1,
                   alignItems: "center",
                   justifyContent: "center",
-                  paddingVertical: 9,
+                  paddingVertical: 10,
+                  minHeight: 44,
                   borderRadius: radius.control - 2,
                   backgroundColor: authTab === "password" ? t.surface : "transparent",
                 }}
               >
-                <Text style={{ fontSize: 13, fontWeight: authTab === "password" ? "600" : "500", color: authTab === "password" ? t.fg1 : t.fg3 }}>
+                <Text style={{ flexShrink: 1, textAlign: "center", fontSize: 13, fontWeight: authTab === "password" ? "600" : "500", color: authTab === "password" ? t.fg1 : t.fg3 }}>
                   密码登录
                 </Text>
               </Pressable>
@@ -319,12 +328,12 @@ export default function LoginScreen() {
                   <Text
                     selectable
                     style={{
-                      fontSize: 34,
+                      fontSize: 32,
                       fontWeight: "700",
                       fontFamily: PASSCODE_FONT_FAMILY,
                       fontVariant: ["tabular-nums"],
                       color: ticketStatus === "expired" ? t.fg4 : copied ? t.wechatFg : t.accent,
-                      letterSpacing: 5,
+                      letterSpacing: 4,
                       paddingVertical: 4,
                     }}
                   >
@@ -385,7 +394,7 @@ export default function LoginScreen() {
                     2) 点击上方按钮前往微信，<Text style={{ fontWeight: "700", color: t.wechatFg }}>口令已自动写入剪贴板</Text>，在公众号中直接<Text style={{ fontWeight: "600", color: t.fg1 }}>长按粘贴发送</Text>
                   </Text>
                   <Text style={{ fontSize: 12, color: t.fg2, lineHeight: 18 }}>
-                    3) 发送后切回本应用，系统将<Text style={{ fontWeight: "700", color: t.accent }}>自动秒级完成登录</Text>
+                    3) 返回 Memento，<Text style={{ fontWeight: "700", color: t.accent }}>等待登录完成</Text>
                   </Text>
                 </View>
               </View>
@@ -397,7 +406,7 @@ export default function LoginScreen() {
                   <Text style={{ fontSize: 12.5, color: t.fg2, lineHeight: 19 }}>
                     1) 电脑端 Memento 点头像打开用户菜单，选「连接手机 App」，屏幕上会出现二维码{"\n"}
                     2) 点下面「扫码连接电脑」对准二维码，自动完成配对和登录{"\n"}
-                    3) 同 Wi-Fi 自动局域网直连，出门 4G/5G 自动走无状态盲隧道
+                    3) 在同一网络下优先直连，外出时自动切换到远程连接
                   </Text>
                 </View>
 
@@ -410,7 +419,7 @@ export default function LoginScreen() {
                 </Button>
 
                 <TextInput
-                  value={pairInput}
+                  accessibilityLabel="桌面配对链接" value={pairInput}
                   onChangeText={setPairInput}
                   placeholder="或手动粘贴 memento://pair?v=1&..."
                   placeholderTextColor={t.fg4}
@@ -427,8 +436,8 @@ export default function LoginScreen() {
             ) : (
               /* Password Login Tab Content */
               <View style={{ gap: 10 }}>
-                <TextInput value={email} onChangeText={setEmail} placeholder="邮箱" placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="email-address" autoComplete="email" style={field} />
-                <TextInput value={password} onChangeText={setPassword} placeholder="密码" placeholderTextColor={t.fg4} secureTextEntry autoComplete="password" onSubmitEditing={submit} style={field} />
+                <TextInput accessibilityLabel="邮箱" value={email} onChangeText={setEmail} placeholder="邮箱" placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="email-address" autoComplete="email" style={field} />
+                <TextInput accessibilityLabel="密码" value={password} onChangeText={setPassword} placeholder="密码" placeholderTextColor={t.fg4} secureTextEntry autoComplete="password" onSubmitEditing={submit} style={field} />
                 <Button onPress={submit} busy={busy} disabled={!email.trim() || !password}>
                   登录
                 </Button>
@@ -436,14 +445,14 @@ export default function LoginScreen() {
             )}
 
             {showServer && (
-              <TextInput value={server} onChangeText={setServer} placeholder={DEFAULT_SERVER} placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="url" style={field} />
+              <TextInput accessibilityLabel="服务器地址" value={server} onChangeText={setServer} placeholder={DEFAULT_SERVER} placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="url" style={field} />
             )}
 
-            <View style={{ flexDirection: "row", justifyContent: "center", gap: 20, marginTop: 4 }}>
-              <Text onPress={() => void Linking.openURL(`${baseServer}/auth/register`)} style={{ fontSize: 13, color: t.accent }}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 16 }}>
+              <Text accessibilityRole="link" onPress={() => void Linking.openURL(`${baseServer}/auth/register`)} style={{ paddingVertical: 12, fontSize: 14, color: t.accent }}>
                 注册账号
               </Text>
-              <Text onPress={() => setShowServer((v) => !v)} style={{ fontSize: 13, color: t.fg3 }}>
+              <Text accessibilityRole="button" accessibilityState={{ expanded: showServer }} onPress={() => setShowServer((v) => !v)} style={{ paddingVertical: 12, fontSize: 14, color: t.fg3 }}>
                 {showServer ? "收起服务器地址" : "自建服务器？"}
               </Text>
             </View>

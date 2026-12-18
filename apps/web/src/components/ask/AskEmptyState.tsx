@@ -1,44 +1,32 @@
 "use client";
 
 import { Icon } from "@/components/aurora/Icon";
-import { MementoMark } from "@/components/aurora/MementoMark";
-import { Glass } from "@/components/aurora/primitives";
+import { WorkspaceMark } from "@/components/aurora/WorkspaceMark";
 import { useI18n } from "@/lib/i18n";
 
-/** A conversation with nothing in it yet: what this page does and a few questions to start with. */
 export function AskEmptyState({ onPick }: { onPick: (question: string) => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const zh = locale === "zh-CN";
+  const actions = [
+    { icon: "code", title: zh ? "检查代码" : "Review changes", prompt: t.ask.sugGitStatus },
+    { icon: "activity", title: zh ? "排查端口" : "Inspect ports", prompt: t.ask.sugPorts },
+    { icon: "devices", title: zh ? "查看设备" : "Check devices", prompt: t.ask.sugDevices },
+    { icon: "file_text", title: zh ? "整理日报" : "Daily recap", prompt: t.ask.sugRecentSummary },
+  ] as const;
   return (
-    <Glass padding="clamp(24px, 4vw, 38px)" radius={18} style={{ textAlign: "center", marginBottom: 20, maxWidth: "100%", minWidth: 0 }}>
-      <div className="flex justify-center mb-3.5">
-        <MementoMark size={44} radius={12} />
-      </div>
-      <h3 className="text-[16.5px] font-semibold text-[var(--aurora-fg1)] m-0 mb-1.5 tracking-[-0.02em]">
-        {t.ask.title}
-      </h3>
-      <p className="text-[var(--aurora-fg3)] text-[13.5px] mx-auto mb-5 leading-relaxed max-w-[460px]">
-        {t.ask.empty}
-      </p>
-
-      {/* Quick command actions */}
-      <div className="flex gap-2 justify-center flex-wrap">
-        {[
-          { label: t.ask.sugGitStatus, icon: "code" as const },
-          { label: t.ask.sugPorts, icon: "activity" as const },
-          { label: t.ask.sugDevices, icon: "devices" as const },
-          { label: t.ask.sugRecentSummary, icon: "sparkles" as const },
-        ].map((s, idx) => (
-          <button
-            key={idx}
-            type="button"
-            onClick={() => onPick(s.label)}
-            className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 py-1.5 rounded-[10px] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[var(--aurora-fg2)] text-[12.5px] font-medium cursor-pointer transition-colors hover:border-[var(--aurora-accent)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-accent-soft)] active:scale-[0.99]"
-          >
-            <Icon name={s.icon} size={13.5} style={{ color: "var(--aurora-accent)" }} />
-            <span>{s.label}</span>
+    <section className="ask-start" aria-label={t.ask.quickSuggestions}>
+      <WorkspaceMark />
+      <h2>{zh ? "今天想完成什么？" : "What would you like to do?"}</h2>
+      <p>{zh ? "输入任务，或选择下方的快捷指令" : "Type a task or choose a shortcut below"}</p>
+      <div className="ask-shortcuts">
+        {actions.map(({ icon, title, prompt }) => (
+          <button key={icon} type="button" onClick={() => onPick(prompt)}>
+            <span className="ask-shortcut-icon"><Icon name={icon} size={18} /></span>
+            <span className="min-w-0"><strong>{title}</strong><span>{prompt}</span></span>
+            <Icon name="arrow_right" size={15} className="ask-shortcut-arrow" />
           </button>
         ))}
       </div>
-    </Glass>
+    </section>
   );
 }

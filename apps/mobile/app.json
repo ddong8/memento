@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.216",
+    "version": "1.0.217",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "primaryColor": "#7C3AED",
@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.ihasy.memento",
-      "buildNumber": "36",
+      "buildNumber": "37",
       "appleTeamId": "WHNZV34GK4",
       "icon": {
         "light": "./assets/icon.png",
@@ -81,10 +81,10 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 120,
-          "backgroundColor": "#F6F5FA",
+          "backgroundColor": "#F7F9FC",
           "dark": {
             "image": "./assets/splash-icon.png",
-            "backgroundColor": "#0B0A12"
+            "backgroundColor": "#10121B"
           }
         }
       ],

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f2b36032` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f39aeeaa` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 338 个测试文件
+- 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 399 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 339 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `3d826183` (2026-12-18): fix(blueprint): 仅在新服务已接管时忽略旧后端缓存目录
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-ENT-DEVICE-POLICY`
+- 最近改动 (Latest): `c76caf36` (2026-12-18): fix(release): 绑定版本说明并核对三平台安装包摘要和离线回退
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`, `S-CLIENT-VERSION`, `T-RUN`, `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L726-L743 |
 | 9. Recent Architectural Evolutions | L745-L752 |
 | 10. Key Environment Variables & Configuration | L754-L766 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L775 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L768-L776 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -701,7 +701,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 111 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 112 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 106 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 87 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 15 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `c76caf36` (2026-12-18): fix(release): 绑定版本说明并核对三平台安装包摘要和离线回退
 - `3d826183` (2026-12-18): fix(blueprint): 仅在新服务已接管时忽略旧后端缓存目录
 - `4906f959` (2026-12-18): fix(memento): 统一完成核验与跨副本接管，优化长会话、记忆检索和发布校验
 - `06e4f1dd` (2026-12-18): chore(release): 同步 Web 与移动端版本号至 v1.0.215（build 35）
 - `85e5c8a2` (2026-12-18): fix(learning): 保持守门员更新接口响应向后兼容并升级客户端版本至 1.0.215
 - `9e10ef12` (2026-12-18): feat(evolution): 全链路升级自进化纯净化、混合语义指引、细粒度归因、交付前补验与自动反哺
-- `ed8650f4` (2026-12-18): fix(ask): 修复长任务流式回放丢过程与正文及思考耗时重置问题
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,6 +772,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `c76caf36` fix(release): 绑定版本说明并核对三平台安装包摘要和离线回退 → `R-ENT-DEPLOY`, `S-CLIENT-VERSION`
 - `4906f959` fix(memento): 统一完成核验与跨副本接管，优化长会话、记忆检索和发布校验 → `T-RUN`, `F-ASK`, `F-STOP`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-ENT-DEVICE-POLICY`, `R-RUN-OUTLIVES-PAGE`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `R-STREAM-REPLAY-ANCHOR`, `S-RUN-STATE`, `S-DEVICE-CONNECTION`
 
 ---

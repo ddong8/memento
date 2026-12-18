@@ -64,6 +64,8 @@ export function Button({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled || !!busy, busy: !!busy }}
       disabled={disabled || busy}
       style={({ pressed }) => ({
         flexDirection: "row",
@@ -73,7 +75,8 @@ export function Button({
         backgroundColor: bg,
         borderRadius: radius.control,
         paddingHorizontal: small ? 12 : 16,
-        paddingVertical: small ? 7 : 12,
+        paddingVertical: small ? 8 : 12,
+        minHeight: small ? 42 : 48,
         opacity: disabled ? 0.45 : pressed ? 0.84 : 1,
         transform: [{ scale: pressed && !disabled ? 0.985 : 1 }],
         borderWidth: variant === "ghost" ? 1 : 0,
@@ -81,7 +84,7 @@ export function Button({
       })}
     >
       {busy ? <ActivityIndicator size="small" color={fg} /> : icon ? <Icon name={icon} size={small ? 14 : 16} color={fg} /> : null}
-      {children != null && <Text style={{ color: fg, fontSize: small ? 13 : 14.5, fontWeight: "600" }}>{children}</Text>}
+      {children != null && <Text style={{ color: fg, flexShrink: 1, textAlign: "center", fontSize: small ? 13 : 15, fontWeight: "600" }}>{children}</Text>}
     </Pressable>
   );
 }

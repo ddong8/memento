@@ -94,6 +94,7 @@ vi.mock("@/lib/sidebar-context", () => ({
 vi.mock("@/hooks/useClientEnv", () => ({
   useIsDesktopApp: () => false,
   useIsMacDesktop: () => false,
+  useIsClient: () => true,
 }));
 
 vi.mock("@/lib/desktop", () => ({

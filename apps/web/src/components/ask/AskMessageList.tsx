@@ -297,6 +297,7 @@ export function AskMessageList({
       >
         <div
           className="ask-content-column space-y-2 sm:space-y-4 select-text"
+          data-empty={(turns.length === 0 && previewTurns.length === 0 && !handoffOrigin && !streaming) || undefined}
           style={{ userSelect: "text", WebkitUserSelect: "text" }}
         >
           {handoffOrigin && (

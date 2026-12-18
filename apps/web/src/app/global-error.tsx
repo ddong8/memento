@@ -28,7 +28,7 @@ export default function GlobalError({
           padding: "24px",
           fontFamily:
             '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif',
-          backgroundColor: "var(--aurora-bg, #F6F5FA)",
+          backgroundColor: "var(--aurora-bg, #F7F9FC)",
           color: "var(--aurora-fg1, #18122A)",
         }}
       >

@@ -97,7 +97,7 @@ function computeSuggestedDevice(
 }
 
 /**
- * Isolated composer holding `input` & `isInputFocused` state so typing never triggers
+ * Isolated composer holding input state so typing never triggers
  * full AskPage re-renders, and using CSS `field-sizing: content` (with a single-read rAF
  * fallback) to eliminate per-keystroke synchronous layout thrashing.
  */
@@ -136,7 +136,7 @@ export const AskComposer = memo(
   ) {
     const [input, setInputState] = useState<string>(initialValue);
     const inputRef = useRef<string>(initialValue);
-    const [isInputFocused, setIsInputFocused] = useState<boolean>(false);
+
     const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const promptHistoryIdxRef = useRef<number>(-1);
@@ -350,7 +350,7 @@ export const AskComposer = memo(
           </div>
         )}
 
-        <div className="flex items-end gap-1.5 sm:gap-2 w-full min-w-0 box-border">
+        <div className="ask-compose-row flex items-end gap-1.5 sm:gap-2 w-full min-w-0 box-border">
           <button
             type="button"
             onClick={onOpenFilePicker}
@@ -402,9 +402,9 @@ export const AskComposer = memo(
             style={{
               flex: 1,
               minWidth: 0,
-              background: isInputFocused ? "var(--aurora-surface-solid)" : "var(--aurora-chip)",
-              border: isInputFocused ? "1px solid var(--aurora-accent)" : "1px solid var(--aurora-border)",
-              boxShadow: isInputFocused ? "0 0 0 2px var(--aurora-accent-soft)" : "none",
+              background: "transparent",
+              border: "none",
+              boxShadow: "none",
               boxSizing: "border-box",
               alignItems: "center",
               borderRadius: 11,
@@ -428,11 +428,11 @@ export const AskComposer = memo(
               ref={textareaRef}
               rows={1}
               className="ask-composer-textarea"
+              aria-label={isZh ? "任务或问题" : "Task or question"}
               value={input}
               onChange={handleChange}
               onPaste={onPaste}
               onFocus={() => {
-                setIsInputFocused(true);
                 if (typeof window !== "undefined" && window.innerWidth < 768) {
                   onFocusMobileCollapse();
                 }
@@ -440,9 +440,6 @@ export const AskComposer = memo(
                 setTimeout(() => {
                   bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
                 }, 120);
-              }}
-              onBlur={() => {
-                setTimeout(() => setIsInputFocused(false), 200);
               }}
               onKeyDown={handleKeyDown}
               placeholder={
@@ -525,12 +522,13 @@ export const AskComposer = memo(
           ) : (
             <Btn
               onClick={handleSend}
+              aria-label={sendLabel}
               disabled={!canSend}
               icon={isUploadingAttachments ? "refresh" : executionMode === "shell" ? "terminal" : executionMode !== "ai" ? "rocket" : selectedDevice === "ask_only" ? "search" : "rocket"}
               className="!h-9 sm:!h-[42px] !px-2.5 sm:!px-4 !gap-1 sm:!gap-1.5 !rounded-xl"
               style={{ flexShrink: 0 }}
             >
-              <span className="font-semibold text-xs sm:text-sm">
+              <span className="ask-send-caption font-semibold text-xs sm:text-sm">
                 {isUploadingAttachments ? (isZh ? "上传中…" : "Uploading…") : sendLabel}
               </span>
             </Btn>

@@ -86,12 +86,12 @@ const INJECTED_CLIENT_HELPERS = `(() => {
     const isDark = root.getAttribute("data-theme") === "dark" || (root.getAttribute("data-theme") !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     const cs = window.getComputedStyle ? window.getComputedStyle(root) : null;
     const pick = (k, fb) => (cs && cs.getPropertyValue(k) ? cs.getPropertyValue(k).trim() : "") || fb;
-    const surface = pick("--aurora-surface-solid", isDark ? "#15131F" : "#FFFFFF");
-    const pageBg = pick("--aurora-bg", isDark ? "#0B0A12" : "#F6F5FA");
+    const surface = pick("--aurora-surface-solid", isDark ? "#191D2A" : "#FFFFFF");
+    const pageBg = pick("--aurora-bg", isDark ? "#10121B" : "#F7F9FC");
     const border = pick("--aurora-border-strong", isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 18, 42, 0.14)");
     const accent = pick("--aurora-accent", isDark ? "#A78BFA" : "#7C3AED");
     const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(167, 139, 250, 0.15)" : "rgba(124, 58, 237, 0.10)");
-    const fg = pick("--aurora-fg2", isDark ? "#CBC7DB" : "#3A354B");
+    const fg = pick("--aurora-fg2", isDark ? "#CDD4E3" : "#343D52");
     let glass = root.getAttribute("data-glass") !== "off";
     try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) {}
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
@@ -1238,6 +1238,9 @@ export default function WebShell() {
                   return (
                     <Pressable
                       key={tab.id}
+                      accessibilityRole="tab"
+                      accessibilityLabel={tab.label}
+                      accessibilityState={{ selected: isActive }}
                       onPress={() => {
                         void Haptics.selectionAsync();
                         setActiveTab(tab.id);
@@ -1267,10 +1270,10 @@ export default function WebShell() {
                           : null,
                         { opacity: pressed ? 0.72 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] },
                       ]}
-                      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                      hitSlop={{ top: 5, bottom: 5 }}
                     >
                       <Icon name={tab.icon} size={21} color={color} strokeWidth={isActive ? 2.2 : 1.85} />
-                      <Text style={[styles.tabLabel, { color, fontWeight: isActive ? "600" : "500" }]} numberOfLines={1}>
+                      <Text adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.tabLabel, { color, fontWeight: isActive ? "600" : "500" }]} numberOfLines={1}>
                         {tab.label}
                       </Text>
                     </Pressable>
@@ -1332,11 +1335,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 3,
-    paddingHorizontal: 3,
+    paddingHorizontal: 2,
+    minWidth: 0,
   },
   tabLabel: {
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 11.5,
+    lineHeight: 15,
     letterSpacing: -0.2,
   },
 });

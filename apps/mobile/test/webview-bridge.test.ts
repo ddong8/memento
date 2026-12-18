@@ -354,8 +354,8 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(glassSrc).not.toContain("0.96");
 
     const appJsonSrc = readFileSync(join(__dirname, "../app.json"), "utf8");
-    expect(appJsonSrc).toContain('"#F6F5FA"');
-    expect(appJsonSrc).toContain('"#0B0A12"');
+    expect(appJsonSrc).toContain('"#F7F9FC"');
+    expect(appJsonSrc).toContain('"#10121B"');
     expect(appJsonSrc).toContain('"primaryColor": "#7C3AED"');
     expect(appJsonSrc).toContain("用于通过面容 ID 快速解锁 Memento");
     expect(appJsonSrc).not.toContain("#F6F5FB");
@@ -364,13 +364,13 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     const androidColorsPath = join(__dirname, "../android/app/src/main/res/values/colors.xml");
     if (existsSync(androidColorsPath)) {
       const colorsXml = readFileSync(androidColorsPath, "utf8");
-      expect(colorsXml).toContain("#F6F5FA");
+      expect(colorsXml).toContain("#F7F9FC");
       expect(colorsXml).toContain('<color name="colorPrimary">#7C3AED</color>');
     }
     const androidNightColorsPath = join(__dirname, "../android/app/src/main/res/values-night/colors.xml");
     if (existsSync(androidNightColorsPath)) {
       const nightColorsXml = readFileSync(androidNightColorsPath, "utf8");
-      expect(nightColorsXml).toContain("#0B0A12");
+      expect(nightColorsXml).toContain("#10121B");
     }
 
     const infoPlistPath = join(__dirname, "../ios/Memento/Info.plist");

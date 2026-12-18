@@ -15,7 +15,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { UserMenu } from "@/components/UserMenu";
 import { desktop, type DesktopUpdateProgress } from "@/lib/desktop";
-import { useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
+import { useIsClient, useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { useSidebar } from "@/lib/sidebar-context";
 import pkg from "../../../package.json";
 
@@ -49,6 +49,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   const [totalDevices, setTotalDevices] = useState<number>(0);
   const [todoCount, setTodoCount] = useState<number>(0);
   const isMacDesktop = useIsMacDesktop();
+  const macKeys = useIsClient() && /Mac|iPhone|iPad/.test(navigator.platform);
   const isDesktopApp = useIsDesktopApp();
   const [appVersion, setAppVersion] = useState(WEB_VERSION);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
@@ -371,7 +372,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             className={`flex items-center gap-2.5 min-w-0 app-region-no-drag ${
               collapsed ? "w-full justify-center" : "flex-1"
             }`}
-            aria-label={collapsed ? "Memento · 展开侧边栏 (⌘B)" : undefined}
+            aria-label={collapsed ? t.nav.ask : undefined}
           >
             <MementoMark size={28} radius={8} />
             {!collapsed && (
@@ -402,7 +403,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             <button
               type="button"
               onClick={toggleCollapsed}
-              aria-label="折叠侧边栏 (⌘B)"
+              aria-label={macKeys ? "折叠侧边栏 (⌘B)" : "折叠侧边栏 (Ctrl+B)"}
               className="hidden lg:flex items-center justify-center w-7 h-7 rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
               style={{ border: "none", background: "transparent", cursor: "pointer" }}
             >
@@ -467,14 +468,14 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                   boxShadow: "0 1px 1px rgba(0,0,0,0.03)",
                 }}
               >
-                ⌘K
+                {macKeys ? "⌘K" : "Ctrl K"}
               </kbd>
             )}
           </button>
         </div>
 
         {/* Navigation Sections */}
-        <nav className="flex-1 overflow-y-auto py-1.5 scrollbar-none">
+        <nav className="workspace-nav flex-1 overflow-y-auto py-1.5 scrollbar-none">
           {/* Section 1: 主控制台 */}
           <SectionHeader label={t.nav.sectionExecutive || "主控制台"} collapsed={collapsed} />
           <NavRow
@@ -500,7 +501,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           <SectionHeader
             label={t.nav.sectionBrain || "认知大脑"}
             collapsed={collapsed}
-            style={{ marginTop: collapsed ? 0 : 12 }}
+            style={{ marginTop: collapsed ? 0 : 8 }}
           />
           <NavRow
             href="/memory"
@@ -534,7 +535,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           <SectionHeader
             label={t.nav.sectionWorkspace || "任务与资产"}
             collapsed={collapsed}
-            style={{ marginTop: collapsed ? 0 : 12 }}
+            style={{ marginTop: collapsed ? 0 : 8 }}
           />
           <NavRow
             href="/inbox"
@@ -650,7 +651,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             <button
               type="button"
               onClick={toggleCollapsed}
-              aria-label="展开侧边栏 (⌘B)"
+              aria-label={macKeys ? "展开侧边栏 (⌘B)" : "展开侧边栏 (Ctrl+B)"}
               className="w-full flex items-center justify-center pt-2 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] transition-colors"
               style={{ background: "transparent", border: "none", cursor: "pointer" }}
             >
@@ -796,7 +797,7 @@ const SectionHeader = memo(function SectionHeader({
   return (
     <div
       style={{
-        padding: "8px 14px 4px 14px",
+        padding: "8px 18px 4px",
         fontSize: 11.5,
         fontWeight: 600,
         color: "var(--aurora-fg4)",
@@ -862,6 +863,7 @@ const NavRow = memo(function NavRow({
       onMouseEnter={handleMouseEnter}
       onTouchStart={handleMouseEnter}
       aria-label={collapsed ? label + (badge ? ` (${badge})` : "") : undefined}
+      aria-current={active ? "page" : undefined}
       className={`group flex items-center relative select-none transition-colors duration-150 ${
         collapsed ? "justify-center py-2 px-0 mx-2 my-0.5" : "justify-start py-1.5 px-3 mx-2 my-0.5"
       } rounded-lg ${
@@ -879,17 +881,17 @@ const NavRow = memo(function NavRow({
         <span
           style={{
             position: "absolute",
-            left: 0,
-            top: 6,
-            bottom: 6,
+            left: 3,
+            top: 11,
+            bottom: 11,
             width: 3,
-            borderRadius: "0 3px 3px 0",
+            borderRadius: 3,
             background: "var(--aurora-accent)",
           }}
         />
       )}
       <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <Icon name={icon} size={15.5} color={active ? "var(--aurora-accent)" : undefined} />
+        <Icon name={icon} size={17} color={active ? "var(--aurora-accent)" : undefined} />
         {collapsed && badge && (
           <span
             style={{

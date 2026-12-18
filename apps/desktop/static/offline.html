@@ -7,13 +7,13 @@
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f6f5fa;
+    --bg: #f7f9fc;
     --card: #ffffff;
-    --surface-mute: #f4f1fb;
+    --surface-mute: #eff3f9;
     --surface-mute-hover: #ebe6f7;
-    --fg: #14121e;
-    --fg2: #3a354b;
-    --muted: #625c75;
+    --fg: #151a29;
+    --fg2: #343d52;
+    --muted: #59657b;
     --border: rgba(24, 18, 42, 0.09);
     --border-strong: rgba(24, 18, 42, 0.15);
     --accent: #7c3aed;
@@ -28,13 +28,13 @@
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0b0a12;
-      --card: #15131f;
-      --surface-mute: #1f1b2e;
+      --bg: #10121b;
+      --card: #191d2a;
+      --surface-mute: #212636;
       --surface-mute-hover: #28233a;
       --fg: #f5f4fa;
-      --fg2: #cbc7db;
-      --muted: #9993ad;
+      --fg2: #cdd4e3;
+      --muted: #a6b1c6;
       --border: rgba(255, 255, 255, 0.10);
       --border-strong: rgba(255, 255, 255, 0.16);
       --accent: #a78bfa;
@@ -78,7 +78,7 @@
     z-index: 1;
     margin: auto;
     width: min(460px, 100%);
-    padding: 34px 28px 30px;
+    padding: clamp(20px, 5vw, 36px);
     border-radius: 20px;
     background: var(--card);
     border: 1px solid var(--border);
@@ -88,11 +88,11 @@
   .brand {
     width: 52px;
     height: 52px;
-    margin: 0 auto 18px;
+    margin: 0;
     display: block;
   }
   h1 {
-    font-size: 18px;
+    font-size: 21px;
     font-weight: 600;
     letter-spacing: -0.02em;
     margin: 0 0 8px;
@@ -141,7 +141,10 @@
     border: 1px solid var(--border-strong);
     border-radius: 10px;
     padding: 9px 16px;
-    font: 500 13.5px/1.2 inherit;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    min-height: 42px;
     background: var(--surface-mute);
     color: var(--fg);
     box-shadow: var(--btn-shadow);
@@ -240,11 +243,32 @@
   @media (prefers-reduced-motion: reduce) {
     button { transition: none; }
   }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 26px;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -.03em;
+  }
+  .brand-row .brand { width: 34px; height: 34px; }
+  .actions { padding-top: 18px; border-top: 1px solid var(--border); }
+  .actions button { flex: 1 1 auto; }
+  .actions #retry { flex-basis: 100%; order: -1; }
+  .switch-label { flex-wrap: wrap; }
+  @media (max-width: 430px) {
+    .actions, .switch-row { flex-direction: column; }
+    .switch-row input { width: 100%; }
+    .actions #retry { flex-basis: auto; }
+  }
 </style>
 </head>
 <body>
 <div class="titlebar-drag" aria-hidden="true"></div>
 <main>
+  <div class="brand-row">
   <svg class="brand" viewBox="0 0 64 64" aria-hidden="true">
     <defs>
       <linearGradient id="memento-off-g" x1="0" y1="0" x2="1" y2="1">
@@ -259,18 +283,20 @@
       <path d="M19 14l.7 2.3L22 17l-2.3.7L19 20l-.7-2.3L16 17l2.3-.7z"/>
     </g>
   </svg>
-  <h1>连不上 Memento 服务</h1>
+  <span>Memento</span>
+  </div>
+  <h1>暂时无法连接服务器</h1>
   <p id="desc">请检查网络后重试。本机采集照常在后台运行，恢复连接后会自动补传。</p>
   <div class="server-pill" id="server"></div>
   <div class="source-hint" id="source-hint"></div>
   <div class="actions">
-    <button id="standalone" type="button" class="primary" style="display:none;">改用单机模式（本机运行）</button>
+    <button id="standalone" type="button" style="display:none;">改用单机模式（本机运行）</button>
     <button id="retry" type="button" class="primary">重新连接</button>
     <button id="toggle-switch" type="button" style="display:none;">切换服务器</button>
   </div>
   <div id="switch-box" class="switch-box">
     <div class="switch-label">
-      <span>输入新的服务器地址</span>
+      <label for="server-input">服务器地址</label>
       <button type="button" id="fill-default" class="link-btn"></button>
     </div>
     <div class="switch-row">
@@ -327,9 +353,8 @@
   }
 
   if (embeddedAvailable && !locked && !isLocal) {
-    descEl.textContent = "当前配置的远程地址暂时无法访问。你可以重新连接，或直接切换为本机单机模式运行。";
+    descEl.textContent = "请检查网络后重新连接，或切换到单机模式。";
     standaloneBtn.style.display = "inline-block";
-    retryBtn.classList.remove("primary");
   } else if (isLocal) {
     descEl.textContent = "本机单机服务尚未就绪或已停止，点击下方按钮可重新启动本机服务。";
   }

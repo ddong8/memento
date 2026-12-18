@@ -47,7 +47,7 @@ configMapGenerator:
 images:
 - name: ghcr.io/ddong8/memento-server
   newName: ghcr.io/ddong8/memento-server
-  newTag: c76caf364a81
+  newTag: aa665e91dadf
 - name: ghcr.io/ddong8/memento-web
   newName: ghcr.io/ddong8/memento-web
-  newTag: 423fdeeec19a
+  newTag: aa665e91dadf

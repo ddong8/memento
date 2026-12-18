@@ -708,12 +708,14 @@ taskRoutes.post("/dispatch/:device_id", async (c) => {
 
   if (action === "agent" && mindResonanceInjector) {
     try {
-      const subProj = String(taskPayload.project_id ?? taskPayload.cwd ?? "");
-      const subQuery = String(taskPayload.user_question ?? taskPayload.prompt ?? "");
-      const mindMd = (await mindResonanceInjector(db, user, subQuery, subProj || null)).trim();
-      if (mindMd) {
-        const curAppend = String(taskPayload.system_prompt_append ?? "").trim();
-        taskPayload.system_prompt_append = curAppend ? `${curAppend}\n\n${mindMd}` : mindMd;
+      const curAppend = String(taskPayload.system_prompt_append ?? "").trim();
+      if (!curAppend.includes("【心领神会·")) {
+        const subProj = String(taskPayload.project_id ?? taskPayload.cwd ?? "");
+        const subQuery = String(taskPayload.user_question ?? taskPayload.prompt ?? "");
+        const mindMd = (await mindResonanceInjector(db, user, subQuery, subProj || null)).trim();
+        if (mindMd) {
+          taskPayload.system_prompt_append = curAppend ? `${curAppend}\n\n${mindMd}` : mindMd;
+        }
       }
     } catch {
       /* optional enrichment */

@@ -163,6 +163,14 @@ export const AUTO_ACCEPT_MIN_SPAN_MS = 6 * 3600_000;
  * judgment alone used to be enough with a strong word in it. Now it needs repeating across sessions; until then it
  * waits in 纠正学习 for the user to accept.
  */
+export function autoAcceptCorrectionsEnabled(user: Pick<UserRow, "proactiveSettings">): boolean {
+  const s =
+    user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  return s.auto_accept_corrections !== false;
+}
+
 export function shouldAutoAccept(topic: Pick<CorrectionTopicRow, "statement" | "times" | "firstAt" | "lastAt">): boolean {
   const stmt = (topic.statement || "").trim();
   if (!stmt || stmt.length < 4) return false;
@@ -223,9 +231,10 @@ export async function acceptTopic(
   const published = await getPublishedProfile(db, user);
   const base = (published?.content ?? "").trim();
   const updated = addProfileLine(base, heading, line);
-  if (overLimit(updated)) throw new ProfileFull();
+  const profileSaturated = overLimit(updated);
+  if (profileSaturated && !opts.auto) throw new ProfileFull();
   const nowIso = new Date().toISOString();
-  if (updated !== base) {
+  if (!profileSaturated && updated !== base) {
     const [maxRow] = await db
       .select({ v: sql<number>`coalesce(max(${userProfiles.version}), 0)` })
       .from(userProfiles)
@@ -236,16 +245,19 @@ export async function acceptTopic(
       status: "published",
       version: Number(maxRow?.v ?? 0) + 1,
       content: sanitizeProfileContent(updated),
-      stats: { source: "correction" },
+      stats: { source: opts.auto ? "auto_correction" : "correction" },
       publishedAt: nowIso,
     });
   }
   const draft = await getDraftProfile(db, user);
   if (draft) {
-    await db
-      .update(userProfiles)
-      .set({ content: addProfileLine(draft.content, heading, line), updatedAt: nowIso })
-      .where(eq(userProfiles.id, draft.id));
+    const nextDraft = addProfileLine(draft.content, heading, line);
+    if (nextDraft !== draft.content) {
+      await db
+        .update(userProfiles)
+        .set({ content: nextDraft, updatedAt: nowIso })
+        .where(eq(userProfiles.id, draft.id));
+    }
   }
 
   let memoryId = topic.memoryId;
@@ -288,6 +300,29 @@ export async function acceptTopic(
     .where(eq(correctionTopics.id, topic.id))
     .returning();
   return saved ?? topic;
+}
+
+/** Promote any already-pending high-confidence correction topics (repeated across sessions) into active rules. */
+export async function sweepAutoAcceptablePendingTopics(
+  db: Db,
+  user: Pick<UserRow, "id" | "proactiveSettings">,
+): Promise<CorrectionTopicRow[]> {
+  if (!autoAcceptCorrectionsEnabled(user)) return [];
+  const pending = await db
+    .select()
+    .from(correctionTopics)
+    .where(and(eq(correctionTopics.userId, user.id), eq(correctionTopics.status, "pending")));
+  const promoted: CorrectionTopicRow[] = [];
+  for (const topic of pending) {
+    if (!shouldAutoAccept(topic)) continue;
+    try {
+      const accepted = await acceptTopic(db, user, topic, null, false, { auto: true });
+      promoted.push(accepted);
+    } catch {
+      /* keep pending if unexpected error */
+    }
+  }
+  return promoted;
 }
 
 export async function acceptCoveredTopics(db: Db, user: Pick<UserRow, "id">): Promise<string[]> {
@@ -599,13 +634,13 @@ export async function learnFromCorrections(
         .set({ times: topic.times, firstAt: topic.firstAt, lastAt: topic.lastAt, updatedAt: new Date().toISOString() })
         .where(eq(correctionTopics.id, topic.id));
 
-      if (topic.status === "pending" && shouldAutoAccept(topic)) {
+      if (topic.status === "pending" && autoAcceptCorrectionsEnabled(user) && shouldAutoAccept(topic)) {
         try {
           const accepted = await acceptTopic(db, user, topic, null, false, { auto: true });
           Object.assign(topic, accepted);
           autoAccepted.push(topic);
         } catch {
-          /* profile full or error -> stay pending */
+          /* unexpected error -> stay pending */
         }
       }
 
@@ -624,6 +659,16 @@ export async function learnFromCorrections(
         void recordMemoryFeedback(db, [topic.memoryId], "neg");
       }
       events++;
+    }
+  }
+
+  // Also sweep any previously pending high-confidence topics that were blocked earlier (e.g. profile saturation)
+  const swept = await sweepAutoAcceptablePendingTopics(db, user);
+  const autoIds = new Set(autoAccepted.map((t) => t.id));
+  for (const t of swept) {
+    if (!autoIds.has(t.id)) {
+      autoAccepted.push(t);
+      autoIds.add(t.id);
     }
   }
 

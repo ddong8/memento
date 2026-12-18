@@ -15,9 +15,9 @@ import * as aiHealth from "./ai-health";
 import { callPlainChat } from "./ai-provider";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
-import { getRecentlyInjectedMemoryIds, recordMemoryFeedback } from "./guidance-service";
+import { getRecentlyInjectedMemoryIds, getSessionInjection, recordMemoryFeedback } from "./guidance-service";
 import { recordOnlineGraphObservation } from "./mind-resonance-service";
-import { slugify, uniqueSlug, upsertMinedSkill, type SkillRow } from "./skills";
+import { recordSkillOutcome, slugify, uniqueSlug, upsertMinedSkill, type SkillRow } from "./skills";
 import { addTodo, cleanTitle, closeTodo, openTodos, parseDue, type TodoRow } from "./todos";
 
 const SETTLE_MS = 20 * 60_000;
@@ -222,6 +222,7 @@ interface Candidate {
   toolId: string;
   project: string | null;
   projectSlug: string | null;
+  sessionId?: string | null;
   machineId?: string | null;
   messages: number;
   toolCalls: number;
@@ -234,6 +235,7 @@ async function pickSessions(db: Db, userId: string, sinceMs: number, nowMs: numb
   const settleIso = new Date(nowMs - SETTLE_MS).toISOString();
   const rows = (await db.execute(sql`
     SELECT d.id, d.title, d.tool_id, d.machine_id, p.title AS project, p.slug AS project_slug,
+           coalesce(d.metadata->>'session_id', d.metadata->>'cascade_id') AS session_id,
            count(cm.id)::int AS n_msgs,
            sum(CASE WHEN cm.message_type = 'tool_call'
                       OR (cm.role = 'assistant' AND cm.metadata ? 'tool_name')
@@ -258,6 +260,7 @@ async function pickSessions(db: Db, userId: string, sinceMs: number, nowMs: numb
     machine_id: string | null;
     project: string | null;
     project_slug: string | null;
+    session_id: string | null;
     n_msgs: number;
     n_tools: number | null;
     last_at: string;
@@ -297,6 +300,7 @@ async function pickSessions(db: Db, userId: string, sinceMs: number, nowMs: numb
       toolId: r.tool_id,
       project: r.project,
       projectSlug: r.project_slug,
+      sessionId: r.session_id ? String(r.session_id) : null,
       machineId: r.machine_id ? String(r.machine_id) : null,
       messages: Number(r.n_msgs),
       toolCalls: tools,
@@ -547,13 +551,28 @@ todo 的格式：{"title": "...", "detail": null, "due": null}；done 的格式�
   const rawOut = String(data.outcome ?? "unknown");
   const outcome = ["done", "partial", "failed", "chat"].includes(rawOut) ? rawOut : "unknown";
   const pitfallsSeen = Array.isArray(result.pitfalls_seen) ? (result.pitfalls_seen as string[]) : [];
+  const injected = await getSessionInjection(redis, user.id, {
+    sessionId: cand.sessionId ?? null,
+    project: cand.project ?? null,
+  }).catch(() => ({ memoryIds: [] as string[], skillSlugs: [] as string[], updatedAt: 0 }));
+  const targetMemIds = injected.memoryIds.length
+    ? injected.memoryIds
+    : await getRecentlyInjectedMemoryIds(redis, user.id).catch(() => []);
+  const targetSkillSlugs = [...new Set([...injected.skillSlugs, ...(typeof result.skill === "string" ? [result.skill] : [])])];
+
   if (pitfallsSeen.length) {
     // Known pitfall was hit again in this session -> record negative attribution so ranking/review surfaces it
     void recordMemoryFeedback(db, pitfallsSeen, "neg");
+    if (outcome === "failed" && targetSkillSlugs.length) {
+      void recordSkillOutcome(db, user.id, targetSkillSlugs, "neg");
+    }
   } else if (outcome === "done") {
-    // Session completed cleanly without repeating any known pitfalls -> reinforce recently recalled memories
-    const recentIds = await getRecentlyInjectedMemoryIds(redis, user.id).catch(() => []);
-    if (recentIds.length) void recordMemoryFeedback(db, recentIds.slice(-6), "pos");
+    // Session completed cleanly without repeating any known pitfalls -> reinforce session-injected memories & skills
+    if (targetMemIds.length) void recordMemoryFeedback(db, targetMemIds.slice(-8), "pos");
+    if (targetSkillSlugs.length) void recordSkillOutcome(db, user.id, targetSkillSlugs, "pos");
+  } else if (outcome === "failed") {
+    if (targetMemIds.length) void recordMemoryFeedback(db, targetMemIds.slice(-4), "neg");
+    if (targetSkillSlugs.length) void recordSkillOutcome(db, user.id, targetSkillSlugs, "neg");
   }
   await recordReview(db, user.id, cand, outcome, String(data.summary ?? "").slice(0, 500), result);
   return result;

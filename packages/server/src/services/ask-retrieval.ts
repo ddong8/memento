@@ -91,11 +91,14 @@ export function fuseRanks<T extends { id: string; title: string | null; relative
   kwIds: string[],
   semIds: string[],
   q: string,
+  weights?: { kwWeight?: number; semWeight?: number } | null,
 ): T[] {
   const kwRank = new Map<string, number>(kwIds.map((id, i) => [id, i]));
   const semRank = new Map<string, number>(semIds.map((id, i) => [id, i]));
   const exact = EXACT_TOKEN_RES.some((r) => r.test(q));
-  const [kwW, semW] = exact ? [1.6, 0.7] : [1.0, 1.0];
+  const baseKw = typeof weights?.kwWeight === "number" && Number.isFinite(weights.kwWeight) ? weights.kwWeight : 1.0;
+  const baseSem = typeof weights?.semWeight === "number" && Number.isFinite(weights.semWeight) ? weights.semWeight : 1.0;
+  const [kwW, semW] = exact ? [1.6, 0.7] : [baseKw, baseSem];
   const qLower = q.toLowerCase().trim();
 
   const score = (d: T): number => {
@@ -130,9 +133,19 @@ export async function hybridRank(
   semSimilarities: Record<string, number>;
 }> {
   const embSettings = resolveUserEmbeddingSettings(settings, user);
+  const ps = user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+    ? (user.proactiveSettings as Record<string, unknown>)
+    : null;
+  const rtRaw = ps && ps.auto_tune_retrieval !== false && ps.retrieval_tuning && typeof ps.retrieval_tuning === "object" && !Array.isArray(ps.retrieval_tuning)
+    ? (ps.retrieval_tuning as Record<string, unknown>)
+    : null;
+  const tuningWeights = {
+    kwWeight: rtRaw && Number.isFinite(Number(rtRaw.kwWeight)) ? Math.max(0.65, Math.min(1.45, Number(rtRaw.kwWeight))) : 1.0,
+    semWeight: rtRaw && Number.isFinite(Number(rtRaw.semWeight)) ? Math.max(0.65, Math.min(1.45, Number(rtRaw.semWeight))) : 1.0,
+  };
   const cleanQ = q.trim();
   const qHash = createHash("sha256").update(cleanQ.toLowerCase(), "utf8").digest("hex").slice(0, 16);
-  const embTag = `${embSettings.embeddingProvider}:${embSettings.embeddingModel}`;
+  const embTag = `${embSettings.embeddingProvider}:${embSettings.embeddingModel}:${tuningWeights.kwWeight.toFixed(2)}_${tuningWeights.semWeight.toFixed(2)}`;
   const cacheKey = `hybrid_rank:v3:${user.id}:${tool || "all"}:${days || "all"}:${k}:${embTag}:${qHash}`;
   const cached = (await cacheGet(redis, cacheKey)) as Record<string, unknown> | null;
   if (cached && typeof cached === "object") {
@@ -243,7 +256,7 @@ export async function hybridRank(
     docs = [...docs, ...extra];
   }
 
-  docs = fuseRanks(docs, kwIds, semRes.order, q);
+  docs = fuseRanks(docs, kwIds, semRes.order, q, tuningWeights);
   if (semRes.order.length) {
     await cacheSet(
       redis,

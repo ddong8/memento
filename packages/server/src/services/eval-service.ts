@@ -6,8 +6,8 @@ import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
-import type { Db } from "../db/client";
-import { documents, evalCases, evalRuns } from "../db/pulled/schema";
+import { withoutNul, type Db } from "../db/client";
+import { documents, evalCases, evalRuns, users } from "../db/pulled/schema";
 import { pgToIso, pgMs } from "../pytime";
 import { callPlainChat } from "./ai-provider";
 import { DEFAULT_SEARCH_MAX_TOKENS, retrieveMemoryPassages, RRF_K, TOP_K } from "./ask-retrieval";
@@ -29,6 +29,11 @@ const MIN_CHARS = 800;
 const EXCERPT_CHARS = 3000;
 const MIN_EVIDENCE = 8;
 const STALE_REBUILD = 0.2;
+export const SET_MAX_AGE_DAYS = 14;
+export const NEW_DOCS_REFRESH_MIN = 25;
+export const RETRIEVAL_WEIGHT_MIN = 0.65;
+export const RETRIEVAL_WEIGHT_MAX = 1.45;
+export const RETRIEVAL_WEIGHT_STEP = 0.12;
 const GENERATED_CATEGORIES = ["discovery", "history", "config", "extension"];
 const SPEAKER_RE = /^\s*(?:用户|AI)[：:]\s*/;
 
@@ -146,13 +151,15 @@ interface SampleDoc {
 }
 
 async function sampleDocuments(db: Db, userId: string, size: number): Promise<SampleDoc[]> {
+  // Stratified 50/50 blend: up to half from recent 14-day docs so new projects always enter the benchmark,
+  // and the rest from the full archive so long-term recall stays measured.
+  const recentQuota = Math.max(1, Math.floor(size / 2));
+  const recentCutoffIso = new Date(Date.now() - SET_MAX_AGE_DAYS * 86400_000).toISOString();
   const rows = (await db.execute(sql`
-    WITH ranked AS (
+    WITH base AS (
       SELECT id,
-             row_number() OVER (
-               PARTITION BY coalesce(project_id::text, tool_id)
-               ORDER BY random()
-             ) AS rn
+             coalesce(project_id::text, tool_id) AS grp,
+             coalesce(source_modified_at, synced_at) >= ${recentCutoffIso}::timestamptz AS is_recent
       FROM documents
       WHERE machine_id IN (SELECT id FROM machines WHERE user_id = ${userId}::uuid)
         AND embedding_status = 'ok'
@@ -161,8 +168,28 @@ async function sampleDocuments(db: Db, userId: string, size: number): Promise<Sa
         AND relative_path !~ ${SUBAGENT_PATH_REGEX}
         AND NOT coalesce(metadata ? 'parent_session_id', false)
     ),
+    recent_ranked AS (
+      SELECT id, row_number() OVER (PARTITION BY grp ORDER BY random()) AS rn
+      FROM base WHERE is_recent
+    ),
+    recent_picked AS (
+      SELECT id FROM recent_ranked WHERE rn <= ${PER_PROJECT} ORDER BY random() LIMIT ${recentQuota}
+    ),
+    archive_ranked AS (
+      SELECT id, row_number() OVER (PARTITION BY grp ORDER BY random()) AS rn
+      FROM base WHERE id NOT IN (SELECT id FROM recent_picked)
+    ),
+    archive_picked AS (
+      SELECT id FROM archive_ranked WHERE rn <= ${PER_PROJECT} ORDER BY random() LIMIT ${size}
+    ),
     picked AS (
-      SELECT id FROM ranked WHERE rn <= ${PER_PROJECT} ORDER BY random() LIMIT ${size}
+      SELECT id FROM (
+        SELECT id, 0 AS pri FROM recent_picked
+        UNION ALL
+        SELECT id, 1 AS pri FROM archive_picked
+      ) u
+      ORDER BY pri ASC, random()
+      LIMIT ${size}
     )
     SELECT d.id, d.title, d.category, d.ai_summary
     FROM documents d JOIN picked p ON p.id = d.id
@@ -527,6 +554,204 @@ export function needsNewSet(run: EvalRunRow): boolean {
   const stale = Number(m.stale ?? 0);
   const total = run.cases + stale;
   return total > 0 && stale / total >= STALE_REBUILD;
+}
+
+/**
+ * Rolling freshness check: rebuilds the eval set when the current set is older than `SET_MAX_AGE_DAYS`
+ * AND enough newly embedded documents have arrived since it was built.
+ */
+export async function needsRollingRefresh(
+  db: Db,
+  user: Pick<UserRow, "id">,
+  run: Pick<EvalRunRow, "setVersion">,
+  opts: { maxAgeDays?: number; minNewDocs?: number; nowMs?: number } = {},
+): Promise<boolean> {
+  const maxAgeDays = opts.maxAgeDays ?? SET_MAX_AGE_DAYS;
+  const minNewDocs = opts.minNewDocs ?? NEW_DOCS_REFRESH_MIN;
+  const nowMs = opts.nowMs ?? Date.now();
+  const [setInfo] = await db
+    .select({ latestAt: sql<string | null>`max(${evalCases.createdAt})` })
+    .from(evalCases)
+    .where(and(eq(evalCases.userId, user.id), eq(evalCases.setVersion, run.setVersion)));
+  const setMs = pgMs(setInfo?.latestAt);
+  if (setMs === null || nowMs - setMs < maxAgeDays * 86400_000) return false;
+  const sinceIso = new Date(setMs).toISOString();
+  const rows = (await db.execute(sql`
+    SELECT count(*)::int AS n
+    FROM documents
+    WHERE machine_id IN (SELECT id FROM machines WHERE user_id = ${user.id}::uuid)
+      AND embedding_status = 'ok'
+      AND length(content) >= ${MIN_CHARS}
+      AND synced_at > ${sinceIso}::timestamptz
+  `)) as unknown as { n: number }[];
+  return Number(rows[0]?.n ?? 0) >= minNewDocs;
+}
+
+export interface RetrievalTuning {
+  kwWeight: number;
+  semWeight: number;
+  setVersion: number | null;
+  baselineMrr: number | null;
+  updatedAt: string;
+  previous?: { kwWeight: number; semWeight: number; baselineMrr: number | null } | null;
+  rolledBack?: boolean;
+}
+
+function clampWeight(v: number): number {
+  if (!Number.isFinite(v)) return 1;
+  return Math.round(Math.max(RETRIEVAL_WEIGHT_MIN, Math.min(RETRIEVAL_WEIGHT_MAX, v)) * 100) / 100;
+}
+
+export function autoTuneRetrievalEnabled(user: Pick<UserRow, "proactiveSettings">): boolean {
+  const s =
+    user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  return s.auto_tune_retrieval !== false;
+}
+
+export function resolveUserRetrievalTuning(user?: Pick<UserRow, "proactiveSettings"> | null): { kwWeight: number; semWeight: number } {
+  const s =
+    user?.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  if (s.auto_tune_retrieval === false) return { kwWeight: 1, semWeight: 1 };
+  const rt = s.retrieval_tuning && typeof s.retrieval_tuning === "object" && !Array.isArray(s.retrieval_tuning)
+    ? (s.retrieval_tuning as Record<string, unknown>)
+    : null;
+  if (!rt) return { kwWeight: 1, semWeight: 1 };
+  return {
+    kwWeight: clampWeight(Number(rt.kwWeight ?? 1)),
+    semWeight: clampWeight(Number(rt.semWeight ?? 1)),
+  };
+}
+
+/**
+ * Compute bounded, regression-safe RRF weight updates from an eval run:
+ * - If regression is detected and a previous tuning snapshot exists, automatically roll back.
+ * - Otherwise gently tilt kwWeight / semWeight (<= ±0.12 per run, clamped to [0.65, 1.45]) toward the
+ *   stronger retrieval channel whenever keyword vs semantic MRR differs by >= 0.04 on >= 10 cases.
+ */
+export function computeRetrievalTuning(
+  latestRun: EvalRunRow,
+  prevTuning: RetrievalTuning | null,
+  runs: EvalRunRow[],
+  nowIso = new Date().toISOString(),
+): { tuning: RetrievalTuning; changed: boolean; action: "rollback" | "tuned" | "unchanged" } {
+  const curKw = clampWeight(prevTuning?.kwWeight ?? 1);
+  const curSem = clampWeight(prevTuning?.semWeight ?? 1);
+  const m = (latestRun.metrics && typeof latestRun.metrics === "object" ? latestRun.metrics : {}) as Record<string, unknown>;
+  const hybridMrr = typeof (m.hybrid as Record<string, unknown> | undefined)?.mrr === "number" ? Number((m.hybrid as Record<string, unknown>).mrr) : null;
+  const kwMrr = typeof (m.keyword as Record<string, unknown> | undefined)?.mrr === "number" ? Number((m.keyword as Record<string, unknown>).mrr) : null;
+  const semMrr = typeof (m.semantic as Record<string, unknown> | undefined)?.mrr === "number" ? Number((m.semantic as Record<string, unknown>).mrr) : null;
+
+  const reg = regression(runs);
+  if (reg && prevTuning?.previous && !prevTuning.rolledBack) {
+    return {
+      tuning: {
+        kwWeight: clampWeight(prevTuning.previous.kwWeight),
+        semWeight: clampWeight(prevTuning.previous.semWeight),
+        setVersion: latestRun.setVersion,
+        baselineMrr: hybridMrr,
+        updatedAt: nowIso,
+        previous: null,
+        rolledBack: true,
+      },
+      changed: true,
+      action: "rollback",
+    };
+  }
+
+  if (latestRun.cases < 10 || kwMrr === null || semMrr === null || Number(m.semantic_unavailable ?? 0) > latestRun.cases / 3) {
+    return {
+      tuning: prevTuning ?? {
+        kwWeight: curKw,
+        semWeight: curSem,
+        setVersion: latestRun.setVersion,
+        baselineMrr: hybridMrr,
+        updatedAt: nowIso,
+        previous: null,
+      },
+      changed: false,
+      action: "unchanged",
+    };
+  }
+
+  const diff = kwMrr - semMrr;
+  if (Math.abs(diff) < 0.04) {
+    return {
+      tuning: prevTuning ?? {
+        kwWeight: curKw,
+        semWeight: curSem,
+        setVersion: latestRun.setVersion,
+        baselineMrr: hybridMrr,
+        updatedAt: nowIso,
+        previous: null,
+      },
+      changed: false,
+      action: "unchanged",
+    };
+  }
+
+  const delta = Math.min(RETRIEVAL_WEIGHT_STEP, Math.max(0.04, Math.abs(diff) * 0.4));
+  const nextKw = clampWeight(diff > 0 ? curKw + delta : curKw - delta * 0.5);
+  const nextSem = clampWeight(diff < 0 ? curSem + delta : curSem - delta * 0.5);
+  if (nextKw === curKw && nextSem === curSem) {
+    return {
+      tuning: prevTuning ?? {
+        kwWeight: curKw,
+        semWeight: curSem,
+        setVersion: latestRun.setVersion,
+        baselineMrr: hybridMrr,
+        updatedAt: nowIso,
+        previous: null,
+      },
+      changed: false,
+      action: "unchanged",
+    };
+  }
+  return {
+    tuning: {
+      kwWeight: nextKw,
+      semWeight: nextSem,
+      setVersion: latestRun.setVersion,
+      baselineMrr: hybridMrr,
+      updatedAt: nowIso,
+      previous: { kwWeight: curKw, semWeight: curSem, baselineMrr: prevTuning?.baselineMrr ?? hybridMrr },
+      rolledBack: false,
+    },
+    changed: true,
+    action: "tuned",
+  };
+}
+
+export async function applyRetrievalTuning(
+  db: Db,
+  user: Pick<UserRow, "id" | "proactiveSettings">,
+  latestRun: EvalRunRow,
+  runs: EvalRunRow[],
+): Promise<{ action: "disabled" | "rollback" | "tuned" | "unchanged"; kwWeight: number; semWeight: number }> {
+  if (!autoTuneRetrievalEnabled(user)) {
+    return { action: "disabled", kwWeight: 1, semWeight: 1 };
+  }
+  const [uRow] = await db.select({ proactiveSettings: users.proactiveSettings }).from(users).where(eq(users.id, user.id)).limit(1);
+  const curSettings =
+    uRow?.proactiveSettings && typeof uRow.proactiveSettings === "object" && !Array.isArray(uRow.proactiveSettings)
+      ? { ...(uRow.proactiveSettings as Record<string, unknown>) }
+      : {};
+  const prevRaw =
+    curSettings.retrieval_tuning && typeof curSettings.retrieval_tuning === "object" && !Array.isArray(curSettings.retrieval_tuning)
+      ? (curSettings.retrieval_tuning as RetrievalTuning)
+      : null;
+  const res = computeRetrievalTuning(latestRun, prevRaw, runs);
+  if (res.changed) {
+    curSettings.retrieval_tuning = res.tuning;
+    await db
+      .update(users)
+      .set({ proactiveSettings: withoutNul(curSettings), updatedAt: new Date().toISOString() })
+      .where(eq(users.id, user.id));
+  }
+  return { action: res.action, kwWeight: res.tuning.kwWeight, semWeight: res.tuning.semWeight };
 }
 
 export function runOut(run: EvalRunRow) {

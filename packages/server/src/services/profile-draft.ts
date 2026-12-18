@@ -80,7 +80,13 @@ export async function userScopes(db: Db, user: Pick<UserRow, "id">, days = PROJE
   return [[...names.values()].map(([t]) => t), devices];
 }
 
-export async function publishProfile(db: Db, redis: Redis | null, user: Pick<UserRow, "id">, rawContent: string): Promise<UserProfileRow> {
+export async function publishProfile(
+  db: Db,
+  redis: Redis | null,
+  user: Pick<UserRow, "id">,
+  rawContent: string,
+  extraStats?: Record<string, unknown>,
+): Promise<UserProfileRow> {
   const content = sanitizeProfileContent(rawContent);
   if (!content) throw new Error("profile content is empty");
   const [maxRow] = await db
@@ -93,9 +99,11 @@ export async function publishProfile(db: Db, redis: Redis | null, user: Pick<Use
 
   let profile: UserProfileRow;
   if (draft) {
+    const prevStats = draft.stats && typeof draft.stats === "object" ? (draft.stats as Record<string, unknown>) : {};
+    const mergedStats = extraStats ? { ...prevStats, ...extraStats } : prevStats;
     const [updated] = await db
       .update(userProfiles)
-      .set({ status: "published", version: nextVer, content, publishedAt: nowIso, updatedAt: nowIso })
+      .set({ status: "published", version: nextVer, content, stats: mergedStats, publishedAt: nowIso, updatedAt: nowIso })
       .where(eq(userProfiles.id, draft.id))
       .returning();
     profile = updated!;
@@ -108,7 +116,7 @@ export async function publishProfile(db: Db, redis: Redis | null, user: Pick<Use
         status: "published",
         version: nextVer,
         content,
-        stats: { source: "manual" },
+        stats: { source: "manual", ...(extraStats || {}) },
         publishedAt: nowIso,
       })
       .returning();
@@ -230,4 +238,86 @@ export async function buildProfileDraft(
     .values({ id: randomUUID(), userId: user.id, status: "draft", content, stats, createdAt: nowIso, updatedAt: nowIso })
     .returning();
   return [inserted ?? null, "updated"];
+}
+
+export const AUTO_PUBLISH_PROFILE_WAIT_MS = 24 * 3600_000;
+
+export function autoPublishProfileEnabled(user: Pick<UserRow, "proactiveSettings">): boolean {
+  const s =
+    user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  return s.auto_publish_profile !== false;
+}
+
+export function canAutoPublishDraft(
+  draftContent: string,
+  publishedContent: string | null,
+  opts: { editedByUser?: boolean; draftUpdatedMs?: number; nowMs?: number; minWaitMs?: number } = {},
+): { ok: boolean; reason: string } {
+  if (opts.editedByUser) return { ok: false, reason: "user_editing" };
+  const cleanDraft = sanitizeProfileContent(draftContent);
+  if (!cleanDraft || cleanDraft.length < 40) return { ok: false, reason: "empty" };
+  const rawPub = (publishedContent ?? "").trim();
+  const cleanPub = rawPub ? sanitizeProfileContent(rawPub) : "";
+  const rawPubGenLen = rawPub ? splitProfileScopes(rawPub).general.length : 0;
+  const draftGenLen = splitProfileScopes(cleanDraft).general.length;
+  const pubWasOver = rawPubGenLen > PROFILE_MAX_CHARS;
+  if (rawPub && (cleanDraft === rawPub || (!pubWasOver && cleanDraft === cleanPub))) {
+    return { ok: false, reason: "same_as_published" };
+  }
+  const compacted = pubWasOver && draftGenLen < rawPubGenLen;
+  if (draftGenLen > PROFILE_MAX_CHARS && !compacted) {
+    return { ok: false, reason: "over_limit" };
+  }
+  if (cleanPub && cleanDraft.length < Math.floor(cleanPub.length * 0.65)) {
+    return { ok: false, reason: "excessive_shrink" };
+  }
+  const minWait = compacted ? 0 : (opts.minWaitMs ?? AUTO_PUBLISH_PROFILE_WAIT_MS);
+  const nowMs = opts.nowMs ?? Date.now();
+  if (minWait > 0 && typeof opts.draftUpdatedMs === "number" && Number.isFinite(opts.draftUpdatedMs)) {
+    if (nowMs - opts.draftUpdatedMs < minWait) {
+      return { ok: false, reason: "cooling_down" };
+    }
+  }
+  return { ok: true, reason: compacted ? "compacted_over_limit" : "ready" };
+}
+
+/**
+ * Safely auto-publish an unedited, settled profile draft (or a draft that compacted a saturated general section),
+ * preserving previous published versions in `user_profiles` for 1-click rollback.
+ */
+export async function autoPublishProfileDraft(
+  db: Db,
+  redis: Redis | null,
+  user: Pick<UserRow, "id" | "proactiveSettings">,
+  opts: { minWaitMs?: number; nowMs?: number } = {},
+): Promise<{ published: boolean; version?: number; previous_version?: number | null; reason: string }> {
+  if (!autoPublishProfileEnabled(user)) return { published: false, reason: "disabled" };
+  const draft = await getDraftProfile(db, user);
+  if (!draft) return { published: false, reason: "no_draft" };
+  const draftStats = draft.stats && typeof draft.stats === "object" ? (draft.stats as Record<string, unknown>) : {};
+  const published = await getPublishedProfile(db, user);
+  const updRaw = draft.updatedAt || draft.createdAt;
+  const updMs = updRaw ? Date.parse(updRaw.includes("T") ? updRaw : updRaw.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")) : Number.NaN;
+
+  const check = canAutoPublishDraft(draft.content, published?.content ?? null, {
+    editedByUser: Boolean(draftStats.edited_by_user),
+    draftUpdatedMs: Number.isFinite(updMs) ? updMs : undefined,
+    nowMs: opts.nowMs,
+    minWaitMs: opts.minWaitMs,
+  });
+  if (!check.ok) return { published: false, reason: check.reason };
+
+  const prof = await publishProfile(db, redis, user, draft.content, {
+    source: "auto_publish",
+    auto_reason: check.reason,
+    previous_version: published?.version ?? null,
+  });
+  return {
+    published: true,
+    version: prof.version ?? undefined,
+    previous_version: published?.version ?? null,
+    reason: check.reason,
+  };
 }

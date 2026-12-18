@@ -29,10 +29,10 @@ import * as aiHealth from "./ai-health";
 import { backfillAskConversationTurns } from "./ask-store";
 import { cluster } from "./cluster";
 import { mergeDue } from "./content-staging";
-import { decayStalePendingTopics, learnFromCorrections, summarizeNewTopics } from "./correction-service";
+import { decayStalePendingTopics, learnFromCorrections, summarizeNewTopics, sweepAutoAcceptablePendingTopics } from "./correction-service";
 import { runAllUsersNightlyDreaming } from "./dreaming-service";
 import { embedPendingDocuments } from "./embedding";
-import { buildSet, needsNewSet, NoMaterial, recentRuns, regression as evalRegression, runEval } from "./eval-service";
+import { applyRetrievalTuning, buildSet, needsNewSet, needsRollingRefresh, NoMaterial, recentRuns, regression as evalRegression, runEval } from "./eval-service";
 import { deduplicateAndPruneGraph, extractKnowledgeFromDocument } from "./graph-service";
 import { aiFailing, topReasons } from "./health-service";
 import {
@@ -50,7 +50,7 @@ import { backfillMemoryVectors } from "./memory-vectors";
 import { auditDue } from "./message-audit";
 import { metrics, type MetricAnomaly } from "./metrics";
 import { notifyUser } from "./notify";
-import { buildProfileDraft } from "./profile-draft";
+import { autoPublishProfileDraft, buildProfileDraft } from "./profile-draft";
 import { getDraftProfile, getPublishedProfile, profileSaturation } from "./profile-read";
 import { CHAT_MESSAGE_SQL } from "./pulse";
 import { learnFromTasks, reviewSessions } from "./retrospective-service";
@@ -710,6 +710,13 @@ export async function runMemoryLifecycle(deps: SchedulerDeps) {
     } catch (e) {
       decayedTopics = { error: ((e as Error).message || String(e)).slice(0, 200) };
     }
+    let sweptCorrections: unknown;
+    try {
+      const promoted = await sweepAutoAcceptablePendingTopics(deps.db, user);
+      sweptCorrections = { auto_accepted: promoted.map((t) => t.statement) };
+    } catch (e) {
+      sweptCorrections = { error: ((e as Error).message || String(e)).slice(0, 200) };
+    }
     let graphHygiene: unknown;
     try {
       graphHygiene = await deduplicateAndPruneGraph(deps.db, user.id);
@@ -726,6 +733,20 @@ export async function runMemoryLifecycle(deps: SchedulerDeps) {
           profileCompact = { triggered: true, status };
         }
       }
+      const autoPub = await autoPublishProfileDraft(deps.db, deps.redis(), user);
+      if (autoPub.published) {
+        profileCompact = { ...(profileCompact && typeof profileCompact === "object" ? (profileCompact as Record<string, unknown>) : {}), auto_published: autoPub };
+        const base = (deps.settings.publicUrl || "").replace(/\/+$/, "");
+        const url = base ? `${base}/memory` : "/memory";
+        await notifyUser(
+          deps,
+          user.id,
+          "learning",
+          `Memento 已自动更新画像至 v${autoPub.version}`,
+          `新草稿已通过完整性校验并自动发布（可在「认知大脑 → 个人画像」一键回退至 v${autoPub.previous_version ?? "上一版"}）。`,
+          { url },
+        );
+      }
     } catch (e) {
       profileCompact = { error: ((e as Error).message || String(e)).slice(0, 200) };
     }
@@ -734,6 +755,7 @@ export async function runMemoryLifecycle(deps: SchedulerDeps) {
       reconcile: reconciled,
       dormant,
       decayed_topics: decayedTopics,
+      swept_corrections: sweptCorrections,
       graph_hygiene: graphHygiene,
       profile_compact: profileCompact,
     };
@@ -808,12 +830,20 @@ export async function runEvaluateRetrieval(deps: SchedulerDeps) {
     }
     try {
       let run = await runEval(deps.db, deps.settings, deps.redis(), user, "scheduled");
-      if (needsNewSet(run)) {
+      const rollingNeeded = !needsNewSet(run) && (await needsRollingRefresh(deps.db, user, run, { nowMs }).catch(() => false));
+      if (needsNewSet(run) || rollingNeeded) {
         const ver = (await buildSet(deps.db, deps.settings, deps.redis(), user)).set_version;
         run = await runEval(deps.db, deps.settings, deps.redis(), user, "scheduled", ver);
       }
-      out[user.id] = { set_version: run.setVersion, hybrid: (run.metrics as Record<string, unknown>)?.hybrid };
-      const drop = evalRegression(await recentRuns(deps.db, user, 6));
+      const recent = await recentRuns(deps.db, user, 6);
+      const tuning = await applyRetrievalTuning(deps.db, user, run, recent).catch(() => null);
+      out[user.id] = {
+        set_version: run.setVersion,
+        rolling_refreshed: rollingNeeded,
+        hybrid: (run.metrics as Record<string, unknown>)?.hybrid,
+        tuning,
+      };
+      const drop = evalRegression(recent);
       if (drop) {
         const was = Number(drop.was);
         const nowV = Number(drop.now);

@@ -12,7 +12,16 @@ import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { cluster } from "../services/cluster";
 import { acceptTopic, correctionStats, ProfileFull, topicOut } from "../services/correction-service";
-import { buildSet, evalSummary, runEval, runOut } from "../services/eval-service";
+import {
+  applyRetrievalTuning,
+  buildSet,
+  evalSummary,
+  needsRollingRefresh,
+  recentRuns,
+  resolveUserRetrievalTuning,
+  runEval,
+  runOut,
+} from "../services/eval-service";
 import { buildEventRows, guardOverview, mergeGuardStatus, SETTING as GUARD_SETTING } from "../services/guard-service";
 import { guidanceFor, renderGuidance } from "../services/guidance-service";
 import * as jobs from "../services/jobs";
@@ -303,6 +312,7 @@ learningRoutes.get("/evals", async (c) => {
   const user = await currentUser(c);
   return c.json({
     ...(await evalSummary(deps.db, user)),
+    retrieval_tuning: resolveUserRetrievalTuning(user),
     job: await jobs.status(deps.redis(), "eval", user.id),
   });
 });
@@ -317,8 +327,14 @@ learningRoutes.post("/evals/run", async (c) => {
       const [u] = await deps.db.select().from(users).where(eq(users.id, uid)).limit(1);
       if (!u) throw new Error("user not found");
       const version = rebuild ? (await buildSet(deps.db, deps.settings, deps.redis(), u)).set_version : null;
-      const run = await runEval(deps.db, deps.settings, deps.redis(), u, "manual", version);
-      return runOut(run);
+      let run = await runEval(deps.db, deps.settings, deps.redis(), u, "manual", version);
+      if (!rebuild && (await needsRollingRefresh(deps.db, u, run).catch(() => false))) {
+        const freshVer = (await buildSet(deps.db, deps.settings, deps.redis(), u)).set_version;
+        run = await runEval(deps.db, deps.settings, deps.redis(), u, "manual", freshVer);
+      }
+      const recent = await recentRuns(deps.db, u, 6);
+      const tuning = await applyRetrievalTuning(deps.db, u, run, recent).catch(() => null);
+      return { ...runOut(run), tuning };
     }),
   );
 });

@@ -4,7 +4,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { Db } from "../db/client";
-import { skills, userMemories } from "../db/pulled/schema";
+import { skills, userMemories, users } from "../db/pulled/schema";
+import { readSkillOutcomes, skillEffectivenessMultiplier, type SkillOutcomeStat } from "./skills";
 import { segment } from "./tokenize";
 
 export const ALWAYS_ON = ["rule", "rules", "preference"] as const;
@@ -12,9 +13,18 @@ export const ACTIVE = "active";
 export const DORMANT = "dormant";
 export const SUPERSEDED = "superseded";
 
+export interface SessionInjectionRecord {
+  memoryIds: string[];
+  skillSlugs: string[];
+  updatedAt: number;
+}
+
 const INJECTED_FALLBACK = new Map<string, { ids: string[]; expiresAt: number }>();
-const INJECTED_TTL_SEC = 7200;
-const INJECTED_MAX = 30;
+const SESSION_INJECTED_FALLBACK = new Map<string, { rec: SessionInjectionRecord; expiresAt: number }>();
+const SESSION_FALLBACK_MAX = 400;
+/** 48h TTL so nightly 02:20 session reviews always attribute daytime injected memories & skills. */
+export const INJECTED_TTL_SEC = 48 * 3600;
+const INJECTED_MAX = 40;
 
 export function feedbackMultiplier(pos: number | null | undefined, neg: number | null | undefined): number {
   const p = Math.max(0, Number(pos ?? 0));
@@ -99,6 +109,111 @@ export async function getRecentlyInjectedMemoryIds(redis: Redis | null, userId: 
     return [];
   }
   return [...hit.ids];
+}
+
+function sessionInjectionKeys(userId: string, scope: { sessionId?: string | null; convId?: string | null; project?: string | null }): string[] {
+  const keys: string[] = [];
+  const sid = (scope.sessionId || "").trim();
+  const cid = (scope.convId || "").trim();
+  const proj = (scope.project || "").trim().toLowerCase().replace(/[^a-z0-9_\u4e00-\u9fff-]+/g, "").slice(0, 64);
+  if (sid) keys.push(`session_injected:${userId}:s:${sid.slice(0, 128)}`);
+  if (cid) keys.push(`session_injected:${userId}:c:${cid.slice(0, 128)}`);
+  if (proj) keys.push(`session_injected:${userId}:p:${proj}`);
+  return keys;
+}
+
+async function readSessionKey(redis: Redis | null, key: string): Promise<SessionInjectionRecord | null> {
+  if (redis) {
+    try {
+      const raw = await redis.get(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<SessionInjectionRecord>;
+        return {
+          memoryIds: Array.isArray(parsed.memoryIds) ? parsed.memoryIds.map(String).filter(Boolean) : [],
+          skillSlugs: Array.isArray(parsed.skillSlugs) ? parsed.skillSlugs.map(String).filter(Boolean) : [],
+          updatedAt: Number(parsed.updatedAt ?? Date.now()),
+        };
+      }
+      return null;
+    } catch {
+      /* fallback */
+    }
+  }
+  const hit = SESSION_INJECTED_FALLBACK.get(key);
+  if (!hit || hit.expiresAt < Date.now()) {
+    SESSION_INJECTED_FALLBACK.delete(key);
+    return null;
+  }
+  return hit.rec;
+}
+
+/**
+ * Record which memories & skills were injected for a specific session/conversation/project (48h TTL)
+ * so nightly session reviews attribute outcomes back to the exact session rather than a short global cache.
+ */
+export async function trackSessionInjection(
+  redis: Redis | null,
+  userId: string,
+  opts: {
+    sessionId?: string | null;
+    convId?: string | null;
+    project?: string | null;
+    memoryIds?: Iterable<string>;
+    skillSlugs?: Iterable<string>;
+  },
+): Promise<void> {
+  if (!userId) return;
+  const mems = opts.memoryIds ? [...new Set([...opts.memoryIds].filter(Boolean))] : [];
+  const slugs = opts.skillSlugs ? [...new Set([...opts.skillSlugs].filter(Boolean))] : [];
+  if (!mems.length && !slugs.length) return;
+  if (mems.length) await trackInjectedMemories(redis, userId, mems);
+
+  const keys = sessionInjectionKeys(userId, opts);
+  const now = Date.now();
+  for (const key of keys) {
+    const prev = await readSessionKey(redis, key);
+    const rec: SessionInjectionRecord = {
+      memoryIds: [...new Set([...(prev?.memoryIds ?? []), ...mems])].slice(-INJECTED_MAX),
+      skillSlugs: [...new Set([...(prev?.skillSlugs ?? []), ...slugs])].slice(-12),
+      updatedAt: now,
+    };
+    if (redis) {
+      try {
+        await redis.set(key, JSON.stringify(rec), "EX", INJECTED_TTL_SEC);
+        SESSION_INJECTED_FALLBACK.delete(key);
+        continue;
+      } catch {
+        /* fallback */
+      }
+    }
+    SESSION_INJECTED_FALLBACK.delete(key);
+    SESSION_INJECTED_FALLBACK.set(key, { rec, expiresAt: now + INJECTED_TTL_SEC * 1000 });
+    while (SESSION_INJECTED_FALLBACK.size > SESSION_FALLBACK_MAX) {
+      const oldest = SESSION_INJECTED_FALLBACK.keys().next().value;
+      if (oldest !== undefined) SESSION_INJECTED_FALLBACK.delete(oldest);
+    }
+  }
+}
+
+export async function getSessionInjection(
+  redis: Redis | null,
+  userId: string,
+  scope: { sessionId?: string | null; convId?: string | null; project?: string | null },
+): Promise<SessionInjectionRecord> {
+  const keys = sessionInjectionKeys(userId, scope);
+  const memIds = new Set<string>();
+  const skillSlugs = new Set<string>();
+  let updatedAt = 0;
+  for (const key of keys) {
+    const rec = await readSessionKey(redis, key);
+    if (!rec) continue;
+    for (const id of rec.memoryIds) memIds.add(id);
+    for (const slug of rec.skillSlugs) skillSlugs.add(slug);
+    if (rec.updatedAt > updatedAt) updatedAt = rec.updatedAt;
+    // Prefer exact session/conv match when populated
+    if ((key.includes(":s:") || key.includes(":c:")) && (memIds.size > 0 || skillSlugs.size > 0)) break;
+  }
+  return { memoryIds: [...memIds], skillSlugs: [...skillSlugs], updatedAt };
 }
 
 const ACTION_SYNONYMS: Record<string, readonly string[]> = {
@@ -193,9 +308,48 @@ export function memoryOut(mem: UserMemoryRow) {
   };
 }
 
+async function loadSkillOutcomes(db: Db, user: { id: string; proactiveSettings?: unknown }): Promise<Record<string, SkillOutcomeStat>> {
+  if (user.proactiveSettings && typeof user.proactiveSettings === "object") {
+    return readSkillOutcomes(user.proactiveSettings);
+  }
+  try {
+    const [u] = await db.select({ proactiveSettings: users.proactiveSettings }).from(users).where(eq(users.id, user.id)).limit(1);
+    return readSkillOutcomes(u?.proactiveSettings);
+  } catch {
+    return {};
+  }
+}
+
+export async function matchPublishedSkills(
+  db: Db,
+  user: { id: string; proactiveSettings?: unknown },
+  terms: string[],
+  project?: string | null,
+  limit = SKILL_LIMIT,
+): Promise<{ slug: string; title: string; description: string; score: number }[]> {
+  if (!terms.length && !project) return [];
+  const proj = (project || "").trim().toLowerCase() || null;
+  const [pubSkills, outcomes] = await Promise.all([
+    db.select().from(skills).where(and(eq(skills.userId, user.id), eq(skills.status, "published"))),
+    loadSkillOutcomes(db, user),
+  ]);
+  return pubSkills
+    .map((s) => {
+      const base =
+        score(`${s.slug} ${s.title} ${s.description} ${s.project || ""}`, terms) +
+        (proj && (s.project || "").toLowerCase() === proj ? 3 : 0);
+      const mult = skillEffectivenessMultiplier(outcomes[s.slug]);
+      return { slug: s.slug, title: s.title, description: s.description, score: Math.round(base * mult * 100) / 100, base };
+    })
+    .filter((x) => x.base > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ slug, title, description, score: sc }) => ({ slug, title, description, score: sc }));
+}
+
 export async function guidanceFor(
   db: Db,
-  user: { id: string },
+  user: { id: string; proactiveSettings?: unknown },
   action: string | null | undefined,
   project?: string | null,
   query?: string | null,
@@ -250,22 +404,7 @@ export async function guidanceFor(
   const chosenRules = best(rules, RULES_LIMIT);
   const chosenPitfalls = best(pitfalls, PITFALL_LIMIT);
 
-  const pubSkills = await db
-    .select()
-    .from(skills)
-    .where(and(eq(skills.userId, user.id), eq(skills.status, "published")));
-
-  const chosenSkills = pubSkills
-    .map((s) => ({
-      sc:
-        score(`${s.slug} ${s.title} ${s.description} ${s.project || ""}`, terms) +
-        (proj && (s.project || "").toLowerCase() === proj ? 3 : 0),
-      s,
-    }))
-    .filter((x) => x.sc > 0)
-    .sort((a, b) => b.sc - a.sc)
-    .slice(0, SKILL_LIMIT)
-    .map((x) => x.s);
+  const chosenSkills = await matchPublishedSkills(db, user, terms, proj, SKILL_LIMIT);
 
   await touchRecalled(db, [...chosenRules, ...chosenPitfalls].map((m) => m.id));
 

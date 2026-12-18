@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import { and, count, eq, gte, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
-import type { Db } from "../db/client";
-import { machines, skills } from "../db/pulled/schema";
+import { withoutNul, type Db } from "../db/client";
+import { machines, skills, users } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
 import { profileTargets } from "./profile-targets";
 
@@ -285,9 +285,92 @@ export function pendingUpdateFields(sk: Pick<SkillRow, "title" | "description" |
   };
 }
 
-export const AUTO_PUBLISH_MIN_SEEN = 5;
+export const AUTO_PUBLISH_MIN_SEEN = 3;
+export const AUTO_PUBLISH_MIN_DISTINCT_DOCS = 2;
 export const AUTO_PUBLISH_MIN_BODY = 80;
-export const STALE_DRAFT_DAYS = 45;
+export const STALE_DRAFT_DAYS = 30;
+const SKILL_OUTCOMES_MAX = 100;
+
+export interface SkillOutcomeStat {
+  pos: number;
+  neg: number;
+  last_at?: string;
+}
+
+export function readSkillOutcomes(proactiveSettings: unknown): Record<string, SkillOutcomeStat> {
+  if (!proactiveSettings || typeof proactiveSettings !== "object" || Array.isArray(proactiveSettings)) return {};
+  const raw = (proactiveSettings as Record<string, unknown>).skill_outcomes;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, SkillOutcomeStat> = {};
+  for (const [slug, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+    out[slug] = {
+      pos: Math.max(0, Number(rec.pos ?? 0) || 0),
+      neg: Math.max(0, Number(rec.neg ?? 0) || 0),
+      ...(typeof rec.last_at === "string" ? { last_at: rec.last_at } : {}),
+    };
+  }
+  return out;
+}
+
+/** Bounded effectiveness multiplier for skills based on session review outcomes (mirrors feedbackMultiplier). */
+export function skillEffectivenessMultiplier(stat?: SkillOutcomeStat | null): number {
+  if (!stat) return 1;
+  const p = Math.max(0, Number(stat.pos ?? 0));
+  const n = Math.max(0, Number(stat.neg ?? 0));
+  return Math.max(0.55, Math.min(1.45, Math.round((1 + 0.09 * p - 0.15 * n) * 1000) / 1000));
+}
+
+export async function recordSkillOutcome(
+  db: Db,
+  userId: string,
+  slugs: Iterable<string>,
+  kind: "pos" | "neg",
+): Promise<number> {
+  const cleanSlugs = [...new Set([...slugs].map((s) => String(s || "").trim()).filter(Boolean))];
+  if (!userId || !cleanSlugs.length) return 0;
+  try {
+    const [u] = await db.select({ proactiveSettings: users.proactiveSettings }).from(users).where(eq(users.id, userId)).limit(1);
+    const curSettings =
+      u?.proactiveSettings && typeof u.proactiveSettings === "object" && !Array.isArray(u.proactiveSettings)
+        ? { ...(u.proactiveSettings as Record<string, unknown>) }
+        : {};
+    const map = readSkillOutcomes(curSettings);
+    const nowIso = new Date().toISOString();
+    for (const slug of cleanSlugs) {
+      const prev = map[slug] ?? { pos: 0, neg: 0 };
+      map[slug] = {
+        pos: prev.pos + (kind === "pos" ? 1 : 0),
+        neg: prev.neg + (kind === "neg" ? 1 : 0),
+        last_at: nowIso,
+      };
+    }
+    const entries = Object.entries(map)
+      .sort((a, b) => (b[1].last_at ?? "").localeCompare(a[1].last_at ?? ""))
+      .slice(0, SKILL_OUTCOMES_MAX);
+    curSettings.skill_outcomes = Object.fromEntries(entries);
+    await db
+      .update(users)
+      .set({ proactiveSettings: withoutNul(curSettings), updatedAt: nowIso })
+      .where(eq(users.id, userId));
+    return cleanSlugs.length;
+  } catch {
+    return 0;
+  }
+}
+
+export function distinctEvidenceCount(evidence: unknown): number {
+  if (!Array.isArray(evidence)) return 0;
+  const ids = new Set<string>();
+  for (const item of evidence) {
+    if (item && typeof item === "object") {
+      const docId = String((item as Record<string, unknown>).doc_id ?? "").trim();
+      if (docId) ids.add(docId);
+    }
+  }
+  return ids.size;
+}
 
 export function autoPublishEnabled(user: Pick<UserRow, "proactiveSettings">): boolean {
   const s =
@@ -297,19 +380,33 @@ export function autoPublishEnabled(user: Pick<UserRow, "proactiveSettings">): bo
   return s.auto_publish_skills !== false;
 }
 
+export function resolveSkillAutoPromoteThresholds(user: Pick<UserRow, "proactiveSettings">): { minSeen: number; staleDays: number } {
+  const s =
+    user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  const rawMin = Number(s.auto_publish_skills_min_seen);
+  const rawStale = Number(s.stale_skill_draft_days);
+  return {
+    minSeen: Number.isFinite(rawMin) ? Math.max(2, Math.min(10, Math.trunc(rawMin))) : AUTO_PUBLISH_MIN_SEEN,
+    staleDays: Number.isFinite(rawStale) ? Math.max(7, Math.min(180, Math.trunc(rawStale))) : STALE_DRAFT_DAYS,
+  };
+}
+
 /**
  * Close the draft backlog gap automatically during nightly reviews:
- *   1) Auto-publish high-frequency unedited drafts (times_seen >= 5, valid description & body).
+ *   1) Auto-publish high-frequency unedited drafts (times_seen >= 3 across >= 2 distinct docs, valid description & body).
  *   2) Auto-apply pending improvements on published skills that were never hand-edited.
- *   3) Soft-retire untouched single-sighting draft skills older than 45 days (reversible).
+ *   3) Soft-retire untouched single-sighting draft skills older than 30 days (reversible).
  */
 export async function autoPromoteSkills(
   db: Db,
   user: Pick<UserRow, "id" | "proactiveSettings">,
   opts: { minSeen?: number; staleDays?: number; nowMs?: number } = {},
 ): Promise<{ auto_published: string[]; auto_merged: string[]; retired_stale: number }> {
-  const minSeen = opts.minSeen ?? AUTO_PUBLISH_MIN_SEEN;
-  const staleDays = opts.staleDays ?? STALE_DRAFT_DAYS;
+  const defaults = resolveSkillAutoPromoteThresholds(user);
+  const minSeen = opts.minSeen ?? defaults.minSeen;
+  const staleDays = opts.staleDays ?? defaults.staleDays;
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const autoPublished: string[] = [];
@@ -322,6 +419,9 @@ export async function autoPromoteSkills(
       .where(and(eq(skills.userId, user.id), eq(skills.status, "draft"), eq(skills.editedByUser, false), gte(skills.timesSeen, minSeen)));
     for (const sk of draftCandidates) {
       if ((sk.description || "").trim().length < 10 || (sk.body || "").trim().length < AUTO_PUBLISH_MIN_BODY) continue;
+      // Require repeated evidence across >= 2 distinct sessions unless legacy sighting count is high (>= 5)
+      const distDocs = distinctEvidenceCount(sk.evidence);
+      if (distDocs < AUTO_PUBLISH_MIN_DISTINCT_DOCS && (sk.timesSeen || 0) < 5) continue;
       await db
         .update(skills)
         .set({

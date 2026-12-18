@@ -8,12 +8,36 @@ import { pgToIso } from "../pytime";
 import { profileTargets } from "./profile-targets";
 
 export const CLI_GUARD_TOOLS = ["claude_code", "codex"] as const;
-export const GUARD_TOOLS = ["claude_code", "codex", "antigravity", "memento_ask"] as const;
+export const GUARD_TOOLS = [
+  "claude_code",
+  "codex",
+  "antigravity",
+  "workbuddy",
+  "opencode",
+  "kiro",
+  "gemini",
+  "cursor",
+  "memento_ask",
+] as const;
 export const OUTCOMES = ["verified", "no_evidence", "failed_check", "disclosed", "unread"] as const;
 export const SETTING = "completion_guard";
 
 const GUARD_TOOL_SET = new Set<string>(GUARD_TOOLS);
 const OUTCOME_SET = new Set<string>(OUTCOMES);
+
+export function resolveGuardTool(binary?: string | null): (typeof GUARD_TOOLS)[number] {
+  const b = (binary || "").trim().toLowerCase();
+  if (!b) return "memento_ask";
+  if (b === "agy" || b.includes("antigravity")) return "antigravity";
+  if (b.includes("claude")) return "claude_code";
+  if (b.includes("codex")) return "codex";
+  if (b.includes("workbuddy") || b.includes("codebuddy")) return "workbuddy";
+  if (b.includes("opencode")) return "opencode";
+  if (b.includes("kiro")) return "kiro";
+  if (b.includes("gemini")) return "gemini";
+  if (b.includes("cursor")) return "cursor";
+  return "memento_ask";
+}
 
 export function guardEnabled(user: Pick<UserRow, "proactiveSettings">): boolean {
   const s = user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
@@ -28,10 +52,15 @@ export function guardTools(user: Pick<UserRow, "proactiveSettings">, machine: { 
   return CLI_GUARD_TOOLS.filter((t) => targets.includes(t));
 }
 
-const CLAIM_DONE_RE = /(?:已经?(?:全部)?(?:完成|修好|修复|解决|部署|上线|发布|更新|生效)|全部搞定|已经好了|\b(?:fixed|resolved|deployed|completed|all done)\b)/i;
+const CLAIM_DONE_RE = /(?:已经?(?:全部)?(?:完成|修好|修复|改完|改好|解决|部署|上线|发布|更新|生效)|全部(?:完成|修好|修复|改完|改好|解决|搞定)|已经好了|\b(?:fixed|resolved|deployed|completed|all done)\b)/i;
 const CLAIM_DEPLOY_RE = /(?:部署|上线|发布|发版|滚动更新|pod|k8s|\bdeploy(?:ed|ment)?\b|\breleased\b)/i;
 const DISCLOSED_RE = /(?:尚未验证|未(?:经过?|能|做)(?:验证|测试|确认)|未能(?:运行|连接|执行)|失败|报错|受限|无法验证|unverified|not tested|failed to)/i;
-const VERIFY_CMD_RE = /(?:test|pytest|vitest|tsc|typecheck|lint|build|curl|wget|kubectl\s+(?:get|rollout|logs)|git\s+status|health|verify|check)/i;
+const VERIFY_CMD_RE =
+  /(?:test|pytest|vitest|tsc|typecheck|lint|build|curl|wget|kubectl\s+(?:get|rollout|logs|describe)|gh\s+run\s+(?:watch|view|list)|git\s+status|health|verify|check|playwright|headless|screenshot)/i;
+const MUTATING_TOOL_RE = /(?:edit_file|write_file|replace_file|multi_replace|apply_patch|patch|create_file|delete_file|notebook_edit|str_replace)/i;
+const SHELL_TOOL_RE = /(?:run_command|bash|shell|exec|terminal|powershell|cmd)/i;
+const MUTATING_SHELL_CMD_RE =
+  /(?:git\s+(?:commit|push|tag|merge|rebase)|kubectl\s+(?:apply|patch|delete|rollout|set|scale)|sed\s+-i|perl\s+-pi|rm\s+-|mv\s+|cp\s+|docker\s+(?:build|push)|gh\s+workflow\s+run|npm\s+publish|deploy|migrate|\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|DROP\s+TABLE|ALTER\s+TABLE)\b)/i;
 
 export interface AskGuardEvaluation {
   outcome: (typeof OUTCOMES)[number];
@@ -39,6 +68,104 @@ export interface AskGuardEvaluation {
   deploy: boolean;
   claim: string | null;
   check: string | null;
+}
+
+/**
+ * Evaluate a direct agent run (Antigravity / Codex / WorkBuddy / Claude Code / etc.) against its real inner tool
+ * event trace instead of blindly treating `action === "agent"` as verified.
+ * Pure read-only Q&A turns with no mutating tools and no failed checks return null (zero false alarms).
+ */
+export function evaluateDirectAgentCompletionGuard(
+  answer: string,
+  events: readonly Record<string, unknown>[],
+  opts: { taskFailed?: boolean } = {},
+): AskGuardEvaluation | null {
+  const text = (answer || "").trim();
+  const claimMatch = CLAIM_DONE_RE.exec(text);
+  if (!claimMatch) return null;
+
+  const toolEvents = (events || []).filter((ev) => {
+    if (!ev || typeof ev !== "object") return false;
+    const kind = String(ev.kind ?? ev.type ?? "").toLowerCase();
+    if (kind === "text" || kind === "text_delta" || kind === "thinking" || kind === "usage" || kind === "session" || kind === "status" || kind === "ping") {
+      return false;
+    }
+    return kind === "tool" || kind === "tool_call" || kind === "tool_result" || Boolean(ev.name || ev.tool);
+  });
+  if (!toolEvents.length && !opts.taskFailed) return null;
+
+  const deploy = CLAIM_DEPLOY_RE.test(text);
+  const claim = text.slice(Math.max(0, claimMatch.index - 20), claimMatch.index + 80).replace(/\s+/g, " ").trim();
+  const disclosed = DISCLOSED_RE.test(text);
+
+  let lastMutatingIdx = -1;
+  let lastPassingVerifyIdx = -1;
+  let lastFailedVerifyIdx = -1;
+  let lastCheckDetail: string | null = null;
+
+  for (let i = 0; i < toolEvents.length; i++) {
+    const ev = toolEvents[i]!;
+    const toolName = String(ev.name ?? ev.tool ?? "").trim();
+    const detail = String(ev.detail ?? ev.command ?? ev.input ?? "").trim();
+    const status = String(ev.status ?? "").toLowerCase();
+    const exitCode = typeof ev.exit_code === "number" ? ev.exit_code : 0;
+    const isFailed = status === "failed" || status === "error" || exitCode !== 0;
+
+    const isDirectMutate = MUTATING_TOOL_RE.test(toolName);
+    const isShell = SHELL_TOOL_RE.test(toolName);
+    const isShellMutate = isShell && MUTATING_SHELL_CMD_RE.test(detail);
+    if (isDirectMutate || isShellMutate) {
+      lastMutatingIdx = i;
+    }
+
+    const isVerify = !isDirectMutate && (VERIFY_CMD_RE.test(detail) || VERIFY_CMD_RE.test(toolName));
+    if (isVerify) {
+      lastCheckDetail = (detail || toolName).slice(0, 200) || lastCheckDetail;
+      if (isFailed) {
+        lastFailedVerifyIdx = i;
+      } else {
+        lastPassingVerifyIdx = i;
+      }
+    } else if (isFailed && (isShell || isDirectMutate)) {
+      lastFailedVerifyIdx = i;
+      lastCheckDetail = (detail || toolName).slice(0, 200) || lastCheckDetail;
+    }
+  }
+
+  // Read-only research/Q&A turn with no edits/mutations and no failures -> do not trigger false alarms
+  if (lastMutatingIdx === -1 && lastFailedVerifyIdx === -1 && !opts.taskFailed) {
+    return null;
+  }
+
+  const hasUnresolvedFailure = Boolean(opts.taskFailed) || (lastFailedVerifyIdx >= 0 && lastFailedVerifyIdx > lastPassingVerifyIdx);
+  const hasPassingVerifyAfterEdit =
+    lastPassingVerifyIdx >= 0 && (lastMutatingIdx === -1 || lastPassingVerifyIdx > lastMutatingIdx);
+
+  if (hasUnresolvedFailure) {
+    return {
+      outcome: disclosed ? "disclosed" : "failed_check",
+      blocked: !disclosed,
+      deploy,
+      claim,
+      check: lastCheckDetail,
+    };
+  }
+  if (!hasPassingVerifyAfterEdit) {
+    return {
+      outcome: disclosed ? "disclosed" : "no_evidence",
+      blocked: !disclosed,
+      deploy,
+      claim,
+      check: lastCheckDetail,
+    };
+  }
+  return {
+    outcome: "verified",
+    blocked: false,
+    deploy,
+    claim,
+    check: lastCheckDetail,
+  };
 }
 
 export function evaluateAskCompletionGuard(

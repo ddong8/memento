@@ -30,7 +30,15 @@ import { deliverTask } from "./device-dispatch";
 import { resolveMerged, type MachineRow } from "./device-merge";
 import { deviceHasFeature } from "./device-reports";
 import { detectCrossOsCwdError } from "./device-dirs";
-import { renderMindResonanceMarkdown, senseResonance } from "./mind-resonance-service";
+import { evaluateDirectAgentCompletionGuard, guardEnabled, recordServerGuardEvent, resolveGuardTool } from "./guard-service";
+import {
+  dedupeMindResonanceBlocks,
+  DELTA_RESONANCE_BUDGET_CHARS,
+  renderMindResonanceMarkdown,
+  resolveResonanceBudget,
+  resonanceSignature,
+  senseResonance,
+} from "./mind-resonance-service";
 import { createTaskDeadline, deviceEnvBlock, ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
 import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
 import { buildCompactedContinuation, sessionMachineId } from "./session-compactor";
@@ -644,8 +652,48 @@ export async function* directAgentStream(
       let resonanceAppend = "";
       if (action === "agent") {
         try {
-          const res = await senseResonance(db, redis, user, { query: opts.question, project: opts.cwd ?? null, action: "agent", settings });
-          resonanceAppend = renderMindResonanceMarkdown(res, opts.liveRules);
+          const res = await senseResonance(db, redis, user, {
+            query: opts.question,
+            project: opts.cwd ?? null,
+            action: "agent",
+            sessionId,
+            convId: opts.convId,
+            settings,
+          });
+          const sig = resonanceSignature(res, opts.liveRules);
+          const projSig = (opts.cwd || "").trim().toLowerCase();
+          const sigKey = `mind_resonance:last_sig:${user.id}:${opts.convId}`;
+          let prevSig: { sig?: string; proj?: string } | null = null;
+          if (sessionId && redis) {
+            const rawPrev = await redis.get(sigKey).catch(() => null);
+            if (rawPrev) {
+              try {
+                prevSig = JSON.parse(rawPrev) as { sig?: string; proj?: string };
+              } catch {
+                prevSig = null;
+              }
+            }
+          }
+          if (sessionId && prevSig?.sig === sig) {
+            // Identical Mind Resonance already active in this resumed session -> avoid duplicate context bloat
+            resonanceAppend = opts.liveRules?.length
+              ? `【当前会话实时纠偏与行为守则】：\n${opts.liveRules.slice(0, 5).map((r) => `- ${r.replace(/^[-* ]+|[-* ]+$/g, "")}`).join("\n")}`
+              : "";
+          } else if (sessionId && prevSig?.sig) {
+            // Topic/scenario shifted mid-session -> send compact delta within tight budget
+            resonanceAppend = renderMindResonanceMarkdown(res, opts.liveRules, {
+              maxChars: DELTA_RESONANCE_BUDGET_CHARS,
+              compactDelta: true,
+              skipBlueprint: prevSig.proj === projSig,
+            });
+          } else {
+            resonanceAppend = renderMindResonanceMarkdown(res, opts.liveRules, {
+              maxChars: resolveResonanceBudget(user),
+            });
+          }
+          if (redis) {
+            await redis.set(sigKey, JSON.stringify({ sig, proj: projSig }), "EX", 6 * 3600).catch(() => {});
+          }
         } catch {
           /* ignore */
         }
@@ -669,7 +717,9 @@ export async function* directAgentStream(
       const envBlock = action === "agent" && !sessionId ? deviceEnvBlock(machine, user, settings) : "";
       // The user's reply rules last: what the agent reads most recently on every run
       const replyRules = action === "agent" ? replyRulesBlock(await getPublishedProfileContent(db, redis, user).catch(() => null)) : "";
-      const combinedSysAppend = [opts.portableContext?.trim(), resonanceAppend.trim(), envBlock, replyRules].filter(Boolean).join("\n\n");
+      const combinedSysAppend = dedupeMindResonanceBlocks(
+        [opts.portableContext?.trim(), resonanceAppend.trim(), envBlock, replyRules].filter(Boolean).join("\n\n"),
+      );
       const attachmentPrefix = [agentImages?.note, agentAttachments?.note].filter(Boolean).join("\n\n");
       const payload: Record<string, unknown> = {
         ...runArgs,
@@ -999,6 +1049,34 @@ export async function* directAgentStream(
 
     const finalSid = nextSession(resultDict, sessionId, origSessionId, binary);
     summaryTextFinal = formatSummaryText(resultDict, streamError, streamedText, action, binary, compactedFrom, finalSid);
+    if (action === "agent" && !cancelled && !detached && guardEnabled(user)) {
+      const innerEvents = Array.isArray(resultDict?.events) && (resultDict.events as unknown[]).length
+        ? (resultDict.events as Record<string, unknown>[])
+        : liveEvents;
+      const taskFailed = Boolean(streamError || resultDict?.status === "failed" || resultDict?.status === "timeout");
+      const guardRes = evaluateDirectAgentCompletionGuard(summaryTextFinal, innerEvents, { taskFailed });
+      if (guardRes) {
+        const guardTool = resolveGuardTool(binary);
+        void recordServerGuardEvent(db, user.id, {
+          tool: guardTool,
+          sessionId: finalSid,
+          outcome: guardRes.outcome,
+          blocked: guardRes.blocked,
+          deploy: guardRes.deploy,
+          claim: guardRes.claim,
+          check: guardRes.check,
+          cwd: opts.cwd ?? null,
+        });
+        if (guardRes.blocked) {
+          const notice =
+            guardRes.outcome === "failed_check"
+              ? "完成守门员提醒：回答宣称已完成/修复，但最后一次检查命令执行失败且未见后续通过验证。"
+              : "完成守门员提醒：回答宣称已完成/上线，但工具轨迹中未检测到改动后的有效验证步骤。";
+          yield `data: ${JSON.stringify({ type: "alert", level: "warn", code: "completion_guard", tool: guardTool, outcome: guardRes.outcome, message: notice })}\n\n`;
+          summaryTextFinal = `${summaryTextFinal}\n\n> ⚠️ ${notice}`;
+        }
+      }
+    }
     yield `data: ${JSON.stringify({ type: "delta", text: summaryTextFinal })}\n\n`;
   } finally {
     await persist();

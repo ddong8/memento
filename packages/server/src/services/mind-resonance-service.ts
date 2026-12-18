@@ -24,7 +24,7 @@ import { normalizeUuid } from "../http";
 import { CODE_BLUEPRINT_TITLES, codeBlueprintPath, pickFreshest } from "./blueprint-pick";
 import { callEmbeddingServer, resolveUserEmbeddingSettings } from "./embedding";
 import { findEntity } from "./entity-canon";
-import { feedbackMultiplier, score, termsFor, touchRecalled, trackInjectedMemories } from "./guidance-service";
+import { feedbackMultiplier, matchPublishedSkills, score, termsFor, touchRecalled, trackInjectedMemories, trackSessionInjection } from "./guidance-service";
 import { getPublishedProfile } from "./profile-read";
 import { splitProfileScopes } from "./profile-scopes";
 import { cleanText } from "./session-compactor";
@@ -518,6 +518,53 @@ async function fetchScopedAndGeneralRules(
         .filter(Boolean);
       generalRules = genLines.sort((a, b) => score(b, terms) - score(a, terms)).slice(0, 4);
     }
+
+    // Also include active auto-accepted / high-utility rule memories (including those stored when published
+    // profile was saturated), ranked by relevance * feedbackMultiplier so newly learned rules take effect immediately.
+    const ruleMems = await db
+      .select({
+        id: userMemories.id,
+        content: userMemories.content,
+        source: userMemories.source,
+        feedbackPos: userMemories.feedbackPos,
+        feedbackNeg: userMemories.feedbackNeg,
+        treePath: userMemories.treePath,
+      })
+      .from(userMemories)
+      .where(
+        and(
+          eq(userMemories.userId, user.id),
+          eq(userMemories.status, "active"),
+          eq(userMemories.isFolder, false),
+          inArray(userMemories.category, ["rule", "rules", "preference"]),
+        ),
+      )
+      .orderBy(desc(userMemories.updatedAt))
+      .limit(80);
+    if (ruleMems.length) {
+      const existingNorm = new Set(
+        [...scopedRules, ...generalRules].map((s) => s.replace(/[\s，,。.；;：:！!？?、\-*]+/g, "").toLowerCase()),
+      );
+      const scoredAuto = ruleMems
+        .filter((m) => m.source === "correction" || (m.feedbackPos ?? 0) > 0)
+        .map((m) => {
+          const clean = (m.content || "").trim();
+          const norm = clean.replace(/[\s，,。.；;：:！!？?、\-*]+/g, "").toLowerCase();
+          const base = Math.max(0.5, score(clean, terms));
+          const mult = feedbackMultiplier(m.feedbackPos, m.feedbackNeg);
+          return { clean, norm, sc: base * mult };
+        })
+        .filter((x) => x.clean.length >= 4 && !existingNorm.has(x.norm))
+        .sort((a, b) => b.sc - a.sc)
+        .slice(0, 3);
+      for (const x of scoredAuto) {
+        if (!existingNorm.has(x.norm)) {
+          existingNorm.add(x.norm);
+          generalRules.unshift(x.clean);
+        }
+      }
+      generalRules = generalRules.slice(0, 5);
+    }
   } catch {
     /* ignore */
   }
@@ -648,7 +695,7 @@ async function fetchPitfalls(
   limitPitfalls: number,
   targetProject?: string | null,
 ) {
-  const out: { key: string; category: string; content: string }[] = [];
+  const out: { id?: string; key: string; category: string; content: string }[] = [];
   if (!terms.length) return out;
   try {
     const allMems = await db
@@ -692,7 +739,7 @@ async function fetchPitfalls(
     const handed: string[] = [];
     for (const { sc, m } of scored.slice(0, limitPitfalls)) {
       if (sc < PITFALL_KEEP_SHARE * best) break;
-      out.push({ key: m.key, category: m.category, content: m.content });
+      out.push({ id: m.id, key: m.key, category: m.category, content: m.content });
       handed.push(m.id);
     }
     if (handed.length) {
@@ -1042,7 +1089,9 @@ export interface ResonancePayload {
   scoped_rules: string[];
   general_rules: string[];
   entities: { name: string; type: string; summary: string; observations: string[]; relations: string[] }[];
-  pitfalls: { key: string; category: string; content: string }[];
+  pitfalls: { id?: string; key: string; category: string; content: string }[];
+  skills?: { slug: string; title: string; description: string }[];
+  memory_ids?: string[];
   durable_corrections: string[];
   stubborn_rules?: { statement: string; times: number }[];
   blueprint_summary: string;
@@ -1050,14 +1099,29 @@ export interface ResonancePayload {
   live_rules?: string[];
 }
 
+export const DEFAULT_RESONANCE_BUDGET_CHARS = 2800;
+export const DELTA_RESONANCE_BUDGET_CHARS = 1100;
+
+export function resolveResonanceBudget(user?: { proactiveSettings?: unknown } | null): number {
+  const s =
+    user?.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  const raw = Number(s.resonance_budget_chars);
+  if (Number.isFinite(raw) && raw >= 600) return Math.min(8000, Math.trunc(raw));
+  return DEFAULT_RESONANCE_BUDGET_CHARS;
+}
+
 export async function senseResonance(
   db: Db,
   redis: Redis | null,
-  user: { id: string },
+  user: { id: string; proactiveSettings?: unknown },
   opts: {
     query?: string | null;
     project?: string | null;
     action?: string | null;
+    sessionId?: string | null;
+    convId?: string | null;
     limitEntities?: number;
     limitPitfalls?: number;
     settings?: Settings;
@@ -1084,16 +1148,32 @@ export async function senseResonance(
   }
   const effectiveProject = project || scenario.target_project;
 
-  const [durableCorrections, stubbornRules, [scopedRules, generalRules], entitiesData, pitfallsData, blueprintSummary, cachedUserBp] =
+  const [durableCorrections, stubbornRules, [scopedRules, generalRules], entitiesData, pitfallsData, matchedSkills, blueprintSummary, cachedUserBp] =
     await Promise.all([
       getUserDurableCorrections(redis, user.id),
       fetchStubbornRules(db, redis, user.id),
       fetchScopedAndGeneralRules(db, user, matchTerms, scenario, project),
       fetchGraphEntities(db, user, matchTerms, opts.limitEntities ?? 4, project, rankTerms),
       fetchPitfalls(db, redis, user, pitfallTerms(qText, topicAction), opts.limitPitfalls ?? 4, project),
+      matchPublishedSkills(db, user, rankTerms, effectiveProject, 2).catch(() => []),
       fetchProjectBlueprintSummary(db, user, effectiveProject, rawProjectArg),
       cacheGet(redis, `user:blueprint:v4:${user.id}`).catch(() => null),
     ]);
+
+  const recalledMemIds = [
+    ...(matched.memoryId ? [matched.memoryId] : []),
+    ...pitfallsData.map((p) => p.id).filter((id): id is string => Boolean(id)),
+  ];
+  const matchedSkillSlugs = matchedSkills.map((s) => s.slug);
+  if (recalledMemIds.length || matchedSkillSlugs.length) {
+    void trackSessionInjection(redis, user.id, {
+      sessionId: opts.sessionId ?? null,
+      convId: opts.convId ?? null,
+      project: effectiveProject,
+      memoryIds: recalledMemIds,
+      skillSlugs: matchedSkillSlugs,
+    });
+  }
 
   const ubpMd =
     cachedUserBp && typeof cachedUserBp === "object" && typeof (cachedUserBp as { markdown?: unknown }).markdown === "string"
@@ -1109,6 +1189,8 @@ export async function senseResonance(
     general_rules: generalRules,
     entities: entitiesData,
     pitfalls: pitfallsData,
+    skills: matchedSkills.map(({ slug, title, description }) => ({ slug, title, description })),
+    memory_ids: recalledMemIds,
     durable_corrections: durableCorrections,
     stubborn_rules: stubbornRules,
     blueprint_summary: blueprintSummary,
@@ -1116,53 +1198,151 @@ export async function senseResonance(
   };
 }
 
-export function renderMindResonanceMarkdown(res: ResonancePayload, liveRules?: string[] | null): string {
+/** Stable fingerprint of a Mind Resonance payload so resumed sessions skip identical re-injections. */
+export function resonanceSignature(res: ResonancePayload, liveRules?: string[] | null): string {
+  const activeLive = liveRules?.length ? liveRules : (res.live_rules ?? []);
+  const sigInput = JSON.stringify({
+    sc: res.scenario?.id ?? "",
+    live: activeLive.slice(0, 5),
+    stub: (res.stubborn_rules ?? []).slice(0, 4).map((s) => `${s.times}:${s.statement.slice(0, 40)}`),
+    dur: (res.durable_corrections ?? []).slice(-5),
+    ent: (res.entities ?? []).map((e) => e.name),
+    pit: (res.pitfalls ?? []).map((p) => p.key),
+    sk: (res.skills ?? []).map((s) => s.slug),
+    bp: (res.blueprint_summary || "").slice(0, 160),
+  });
+  return createHash("sha1").update(sigInput, "utf8").digest("hex").slice(0, 16);
+}
+
+/** Deduplicate accidental stacked Mind Resonance blocks in a combined system prompt (keeping the latest one). */
+export function dedupeMindResonanceBlocks(text: string): string {
+  const marker = "【心领神会·默契前置激活层 (Mind Resonance)】";
+  if (!text || text.indexOf(marker) === text.lastIndexOf(marker)) return text;
+  const segments = text.split(marker);
+  const prefix = segments[0]!.trimEnd();
+  const latest = segments[segments.length - 1]!;
+  // Preserve any trailing non-resonance blocks (e.g. device fingerprint / reply rules) only from the latest block
+  const combined = prefix ? `${prefix}\n\n${marker}${latest}` : `${marker}${latest}`;
+  return combined.trim();
+}
+
+export interface RenderResonanceOptions {
+  maxChars?: number;
+  compactDelta?: boolean;
+  skipBlueprint?: boolean;
+}
+
+export function renderMindResonanceMarkdown(
+  res: ResonancePayload,
+  liveRules?: string[] | null,
+  opts?: RenderResonanceOptions,
+): string {
   const scen = res.scenario;
-  const lines = [
+  const maxChars = typeof opts?.maxChars === "number" && opts.maxChars >= 400 ? opts.maxChars : Infinity;
+  const footer = "\n\n心领神会行动要求：严格基于上述心智模型与图谱关联展开工作，不反问用户，直达终局。";
+  const headerBlock = [
     "【心领神会·默契前置激活层 (Mind Resonance)】",
     `识别场景：${scen?.name || "通用工程"} ｜ 核心心智模型：${res.mindset || ""}`,
-  ];
+  ].join("\n");
+
+  const blocks: { priority: number; text: string; required?: boolean }[] = [];
   const activeLive = liveRules?.length ? liveRules : (res.live_rules ?? []);
   if (activeLive.length) {
-    lines.push("\n【当前会话实时纠偏与行为守则（用户在本会话中特别强调，必须绝对遵守）】：");
-    for (const lr of activeLive.slice(0, 5)) lines.push(`- ${lr.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+    const items = activeLive.slice(0, 5).map((lr) => `- ${lr.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+    blocks.push({
+      priority: 1,
+      required: true,
+      text: `【当前会话实时纠偏与行为守则（用户在本会话中特别强调，必须绝对遵守）】：\n${items.join("\n")}`,
+    });
   }
   if (res.stubborn_rules?.length) {
-    lines.push("\n【高频顽固红线 · 输出前强制自检（近期被用户多次重申，交付前务必逐条核对）】：");
-    for (const sr of res.stubborn_rules.slice(0, 4)) {
-      lines.push(`- （近期重申 ${sr.times} 次）${sr.statement.replace(/^[-* ]+|[-* ]+$/g, "")}`);
-    }
+    const items = res.stubborn_rules
+      .slice(0, 4)
+      .map((sr) => `- （近期重申 ${sr.times} 次）${sr.statement.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+    blocks.push({
+      priority: 2,
+      required: true,
+      text: `【高频顽固红线 · 输出前强制自检（近期被用户多次重申，交付前务必逐条核对）】：\n${items.join("\n")}`,
+    });
   }
   if (res.durable_corrections?.length) {
-    lines.push("\n【用户历史多轮强化纠偏铁律（已通过自进化沉淀，必须严格遵守）】：");
-    for (const dr of res.durable_corrections.slice(-5)) lines.push(`- ${dr.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+    const items = res.durable_corrections.slice(-5).map((dr) => `- ${dr.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+    blocks.push({
+      priority: 3,
+      required: true,
+      text: `【用户历史多轮强化纠偏铁律（已通过自进化沉淀，必须严格遵守）】：\n${items.join("\n")}`,
+    });
   }
   if (res.scoped_rules?.length) {
-    lines.push("\n当前场景专项铁律与深层偏好：");
-    for (const r of res.scoped_rules.slice(0, 5)) lines.push(`- ${r.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+    const cap = opts?.compactDelta ? 3 : 5;
+    const items = res.scoped_rules.slice(0, cap).map((r) => `- ${r.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+    blocks.push({ priority: 4, text: `当前场景专项铁律与深层偏好：\n${items.join("\n")}` });
   } else if (res.general_rules?.length) {
-    lines.push("\n高优先级通用协作准则：");
-    for (const g of res.general_rules.slice(0, 3)) lines.push(`- ${g.replace(/^[-* ]+|[-* ]+$/g, "")}`);
-  }
-  if (res.entities?.length) {
-    lines.push("\n知识图谱前置热激活实体网络（背景事实与已定决策）：");
-    for (const e of res.entities) {
-      lines.push(`- 实体「${e.name}」(${e.type})${e.summary ? `：${e.summary}` : ""}`);
-      for (const obs of e.observations || []) lines.push(`  · 沉淀经验: ${obs}`);
-      for (const rel of e.relations || []) lines.push(`  · 关联关系: ${rel}`);
-    }
+    const items = res.general_rules.slice(0, 3).map((g) => `- ${g.replace(/^[-* ]+|[-* ]+$/g, "")}`);
+    blocks.push({ priority: 4, text: `高优先级通用协作准则：\n${items.join("\n")}` });
   }
   if (res.pitfalls?.length) {
-    lines.push("\n历史避坑与防御性预警（历史上类似场景踩过的深坑，绝不能重复出现）：");
-    for (const p of res.pitfalls) lines.push(`- 避坑提醒 [${p.key}]：${p.content}`);
+    const cap = opts?.compactDelta ? 2 : res.pitfalls.length;
+    const items = res.pitfalls.slice(0, cap).map((p) => `- 避坑提醒 [${p.key}]：${p.content}`);
+    blocks.push({ priority: 5, text: `历史避坑与防御性预警（历史上类似场景踩过的深坑，绝不能重复出现）：\n${items.join("\n")}` });
   }
-  if (res.blueprint_summary?.trim()) {
-    lines.push("\n【目标项目代码蓝图快照 (CODE_BLUEPRINT.md)】：", res.blueprint_summary.trim());
-  } else if (res.user_blueprint_summary?.trim()) {
-    lines.push("\n【用户个人全域认知与项目矩阵蓝图 (USER_BLUEPRINT.md)】：", res.user_blueprint_summary.trim());
+  if (res.skills?.length) {
+    const items = res.skills.slice(0, 2).map((s) => `- 技能 \`${s.slug}\`（${s.title}）：${s.description.slice(0, 140)}`);
+    blocks.push({ priority: 6, text: `本场景高胜率已沉淀技能（按需直接复用）：\n${items.join("\n")}` });
   }
-  lines.push("\n心领神会行动要求：严格基于上述心智模型与图谱关联展开工作，不反问用户，直达终局。");
-  return lines.join("\n");
+  if (res.entities?.length) {
+    const cap = opts?.compactDelta ? 2 : res.entities.length;
+    const entLines = ["知识图谱前置热激活实体网络（背景事实与已定决策）："];
+    for (const e of res.entities.slice(0, cap)) {
+      const summaryCap = Number.isFinite(maxChars) ? 260 : 1200;
+      const sum = e.summary ? (e.summary.length > summaryCap ? `${e.summary.slice(0, summaryCap)}…` : e.summary) : "";
+      entLines.push(`- 实体「${e.name}」(${e.type})${sum ? `：${sum}` : ""}`);
+      if (!opts?.compactDelta) {
+        for (const obs of (e.observations || []).slice(0, 2)) entLines.push(`  · 沉淀经验: ${obs}`);
+        for (const rel of (e.relations || []).slice(0, 2)) entLines.push(`  · 关联关系: ${rel}`);
+      }
+    }
+    blocks.push({ priority: 7, text: entLines.join("\n") });
+  }
+  if (!opts?.skipBlueprint) {
+    if (res.blueprint_summary?.trim()) {
+      blocks.push({
+        priority: 8,
+        text: `【目标项目代码蓝图快照 (CODE_BLUEPRINT.md)】：\n${res.blueprint_summary.trim()}`,
+      });
+    } else if (res.user_blueprint_summary?.trim()) {
+      blocks.push({
+        priority: 8,
+        text: `【用户个人全域认知与项目矩阵蓝图 (USER_BLUEPRINT.md)】：\n${res.user_blueprint_summary.trim()}`,
+      });
+    }
+  }
+
+  const out: string[] = [headerBlock];
+  let used = headerBlock.length + footer.length;
+  for (const b of blocks) {
+    if (b.required || !Number.isFinite(maxChars) || used + b.text.length + 2 <= maxChars) {
+      out.push(b.text);
+      used += b.text.length + 2;
+      continue;
+    }
+    const remaining = maxChars - used - 2;
+    if (remaining >= 140) {
+      // Trim cleanly at line boundary so no sentence/markdown breaks mid-token
+      const keptLines: string[] = [];
+      let len = 0;
+      for (const ln of b.text.split("\n")) {
+        if (len + ln.length + 1 > remaining) break;
+        keptLines.push(ln);
+        len += ln.length + 1;
+      }
+      if (keptLines.length >= 2) {
+        out.push(keptLines.join("\n"));
+        used += len + 2;
+      }
+    }
+  }
+  return `${out.join("\n\n")}${footer}`;
 }
 
 export function cleanGuardrailOutput(text: string): string {

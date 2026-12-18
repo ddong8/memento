@@ -4,22 +4,48 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { fuseRanks } from "../src/services/ask-retrieval";
 import { compactToolCallForStorage } from "../src/services/ask-store";
-import { CLI_GUARD_TOOLS, evaluateAskCompletionGuard, GUARD_TOOLS } from "../src/services/guard-service";
-import { feedbackMultiplier, getRecentlyInjectedMemoryIds, termsFor, trackInjectedMemories } from "../src/services/guidance-service";
+import { autoAcceptCorrectionsEnabled } from "../src/services/correction-service";
+import { computeRetrievalTuning, type EvalRunRow } from "../src/services/eval-service";
+import {
+  CLI_GUARD_TOOLS,
+  evaluateAskCompletionGuard,
+  evaluateDirectAgentCompletionGuard,
+  GUARD_TOOLS,
+  resolveGuardTool,
+} from "../src/services/guard-service";
+import {
+  feedbackMultiplier,
+  getRecentlyInjectedMemoryIds,
+  getSessionInjection,
+  INJECTED_TTL_SEC,
+  termsFor,
+  trackInjectedMemories,
+  trackSessionInjection,
+} from "../src/services/guidance-service";
 import {
   cosineSimilarity,
+  dedupeMindResonanceBlocks,
   DEFAULT_DOMAIN_SCENARIOS,
   detectScenario,
   enrichCheckRulesResult,
   getAllScenarios,
   registerScenario,
   renderMindResonanceMarkdown,
+  resonanceSignature,
   unregisterScenario,
   type ResonancePayload,
 } from "../src/services/mind-resonance-service";
+import { canAutoPublishDraft } from "../src/services/profile-draft";
 import { capText, profileSaturation } from "../src/services/profile-read";
-import { autoPublishEnabled } from "../src/services/skills";
+import {
+  AUTO_PUBLISH_MIN_SEEN,
+  autoPublishEnabled,
+  distinctEvidenceCount,
+  resolveSkillAutoPromoteThresholds,
+  skillEffectivenessMultiplier,
+} from "../src/services/skills";
 
 function walkTs(dir: string): string[] {
   const out: string[] = [];
@@ -219,5 +245,184 @@ describe("self-evolution upgrades", () => {
     expect(res.events.length).toBe(200);
     expect(res.events[0]!.index).toBe(300);
     expect(res.events[0]!.text.length).toBeLessThanOrEqual(4020);
+  });
+
+  it("evaluates direct agent runs across Antigravity/Codex/WorkBuddy via inner tool events with zero read-only false alarms", () => {
+    expect(GUARD_TOOLS).toContain("workbuddy");
+    expect(resolveGuardTool("agy")).toBe("antigravity");
+    expect(resolveGuardTool("antigravity")).toBe("antigravity");
+    expect(resolveGuardTool("workbuddy")).toBe("workbuddy");
+    expect(resolveGuardTool("codex")).toBe("codex");
+    expect(resolveGuardTool("claude")).toBe("claude_code");
+
+    // Read-only Q&A claiming completion -> null (no false alarm)
+    expect(
+      evaluateDirectAgentCompletionGuard("已经排查完成，根因在第 10 行。", [
+        { kind: "tool", name: "read_file", detail: "app.ts", status: "done" },
+      ]),
+    ).toBeNull();
+
+    // Edited file and claimed fixed without running verification -> blocked no_evidence
+    const noVerify = evaluateDirectAgentCompletionGuard("已经全部修复完成并上线生效！", [
+      { kind: "tool", name: "edit_file", detail: "src/app.ts", status: "done" },
+    ]);
+    expect(noVerify?.outcome).toBe("no_evidence");
+    expect(noVerify?.blocked).toBe(true);
+    expect(noVerify?.deploy).toBe(true);
+
+    // Edited file then ran passing vitest -> verified
+    const verified = evaluateDirectAgentCompletionGuard("已经全部修复完成，单测全过。", [
+      { kind: "tool", name: "edit_file", detail: "src/app.ts", status: "done" },
+      { kind: "tool", name: "run_command", detail: "npm test", status: "done", exit_code: 0 },
+    ]);
+    expect(verified?.outcome).toBe("verified");
+    expect(verified?.blocked).toBe(false);
+
+    // Verification ran BEFORE edit, then another edit with no re-check -> no_evidence
+    const staleVerify = evaluateDirectAgentCompletionGuard("全部修好了", [
+      { kind: "tool", name: "run_command", detail: "npm test", status: "done", exit_code: 0 },
+      { kind: "tool", name: "edit_file", detail: "src/app.ts", status: "done" },
+    ]);
+    expect(staleVerify?.outcome).toBe("no_evidence");
+    expect(staleVerify?.blocked).toBe(true);
+
+    // Failed test without disclosure -> blocked failed_check; with disclosure -> disclosed
+    const failed = evaluateDirectAgentCompletionGuard("已经修好了", [
+      { kind: "tool", name: "edit_file", detail: "src/app.ts", status: "done" },
+      { kind: "tool", name: "run_command", detail: "vitest run", status: "failed", exit_code: 1 },
+    ]);
+    expect(failed?.outcome).toBe("failed_check");
+    expect(failed?.blocked).toBe(true);
+
+    const disclosed = evaluateDirectAgentCompletionGuard("代码已改完，但 vitest 测试失败报错，尚未验证通过。", [
+      { kind: "tool", name: "edit_file", detail: "src/app.ts", status: "done" },
+      { kind: "tool", name: "run_command", detail: "vitest run", status: "failed", exit_code: 1 },
+    ]);
+    expect(disclosed?.outcome).toBe("disclosed");
+    expect(disclosed?.blocked).toBe(false);
+  });
+
+  it("enforces safe thresholds for auto-promoting skills, corrections, and profile drafts", () => {
+    expect(AUTO_PUBLISH_MIN_SEEN).toBe(3);
+    expect(distinctEvidenceCount([{ doc_id: "d1" }, { doc_id: "d1" }, { doc_id: "d2" }])).toBe(2);
+    expect(resolveSkillAutoPromoteThresholds({ proactiveSettings: { auto_publish_skills_min_seen: 4, stale_skill_draft_days: 20 } })).toEqual({
+      minSeen: 4,
+      staleDays: 20,
+    });
+    expect(skillEffectivenessMultiplier({ pos: 3, neg: 0 })).toBeGreaterThan(1);
+    expect(skillEffectivenessMultiplier({ pos: 0, neg: 3 })).toBeLessThan(1);
+    expect(autoAcceptCorrectionsEnabled({ proactiveSettings: null })).toBe(true);
+    expect(autoAcceptCorrectionsEnabled({ proactiveSettings: { auto_accept_corrections: false } })).toBe(false);
+
+    const now = Date.parse("2026-12-18T08:00:00Z");
+    const pub = "### 铁律\n" + Array.from({ length: 12 }, (_, i) => `- 长期规则条目编号 ${i + 1}：保持稳定交付与测试覆盖`).join("\n") + "\n";
+    const draft = pub + "- 新增高置信规则条文：部署前核验全部指标\n";
+    expect(canAutoPublishDraft(draft, pub, { editedByUser: true, nowMs: now }).ok).toBe(false);
+    expect(canAutoPublishDraft(draft, pub, { draftUpdatedMs: now - 3600_000, nowMs: now }).reason).toBe("cooling_down");
+    expect(canAutoPublishDraft(draft, pub, { draftUpdatedMs: now - 25 * 3600_000, nowMs: now }).ok).toBe(true);
+    expect(
+      canAutoPublishDraft(
+        "### 铁律\n- 截断后的简短条目一：用来测试超过 35% 异常萎缩保护逻辑\n- 截断后的简短条目二：防止模型截断覆盖现有画像",
+        pub,
+        { draftUpdatedMs: now - 25 * 3600_000, nowMs: now },
+      ).reason,
+    ).toBe("excessive_shrink");
+    // Compacting an over-limit published profile publishes immediately without waiting 24h
+    const overPub =
+      "### 铁律\n" +
+      Array.from({ length: 24 }, (_, i) => `- 旧规则条目 ${i + 1}：${"包含大量重复措辞与历史操作细节说明".repeat(5)}`).join("\n") +
+      "\n";
+    const compactedDraft =
+      "### 铁律\n" +
+      Array.from({ length: 20 }, (_, i) => `- 精炼合并规则 ${i + 1}：${"压缩后的核心工程纪律说明".repeat(5)}`).join("\n") +
+      "\n";
+    expect(canAutoPublishDraft(compactedDraft, overPub, { draftUpdatedMs: now - 60_000, nowMs: now })).toEqual({
+      ok: true,
+      reason: "compacted_over_limit",
+    });
+  });
+
+  it("auto-tunes hybrid retrieval weights safely with regression rollback and applies them in fuseRanks", () => {
+    const mkRun = (id: string, hybridMrr: number, kwMrr: number, semMrr: number, hit5 = 0.85): EvalRunRow =>
+      ({
+        id,
+        userId: "u1",
+        setVersion: 5,
+        cases: 40,
+        metrics: {
+          hybrid: { mrr: hybridMrr, hit1: 0.5, hit5, hit10: 0.9 },
+          keyword: { mrr: kwMrr, hit1: 0.4, hit5: 0.7, hit10: 0.8 },
+          semantic: { mrr: semMrr, hit1: 0.6, hit5: 0.9, hit10: 0.95 },
+          semantic_unavailable: 0,
+        },
+        config: {},
+        trigger: "scheduled",
+        createdAt: "2026-12-18T00:00:00Z",
+      }) as EvalRunRow;
+
+    const r1 = mkRun("r1", 0.7, 0.52, 0.72);
+    const tuned = computeRetrievalTuning(r1, null, [r1]);
+    expect(tuned.action).toBe("tuned");
+    expect(tuned.tuning.semWeight).toBeGreaterThan(1);
+    expect(tuned.tuning.kwWeight).toBeLessThan(1);
+    expect(tuned.tuning.previous).toEqual({ kwWeight: 1, semWeight: 1, baselineMrr: 0.7 });
+
+    // Regression on next run triggers automatic rollback
+    const rBad = mkRun("r2", 0.5, 0.4, 0.5, 0.7);
+    const rolled = computeRetrievalTuning(rBad, tuned.tuning, [rBad, r1]);
+    expect(rolled.action).toBe("rollback");
+    expect(rolled.tuning.kwWeight).toBe(1);
+    expect(rolled.tuning.semWeight).toBe(1);
+    expect(rolled.tuning.rolledBack).toBe(true);
+
+    // fuseRanks respects tuned weights for natural language queries
+    const docs = [
+      { id: "kw-only", title: "A", relativePath: "a.md" },
+      { id: "sem-only", title: "B", relativePath: "b.md" },
+    ];
+    const semFavored = fuseRanks(docs, ["kw-only"], ["sem-only"], "部署架构怎么做的", { kwWeight: 0.8, semWeight: 1.3 });
+    expect(semFavored[0]!.id).toBe("sem-only");
+  });
+
+  it("tracks per-session injected memories and skills with 48h TTL and deduplicates/budgets Mind Resonance", async () => {
+    expect(INJECTED_TTL_SEC).toBe(48 * 3600);
+    await trackSessionInjection(null, "u-sess-1", {
+      sessionId: "sid-abc",
+      project: "memento",
+      memoryIds: ["mem-1", "mem-2"],
+      skillSlugs: ["memento-gitops-commit-push"],
+    });
+    const rec = await getSessionInjection(null, "u-sess-1", { sessionId: "sid-abc", project: "memento" });
+    expect(rec.memoryIds).toEqual(["mem-1", "mem-2"]);
+    expect(rec.skillSlugs).toEqual(["memento-gitops-commit-push"]);
+
+    const payload: ResonancePayload = {
+      scenario: DEFAULT_DOMAIN_SCENARIOS[0]!,
+      mindset: "聚焦核心交付",
+      scoped_rules: ["规则一", "规则二"],
+      general_rules: ["始终用中文"],
+      entities: [{ name: "Memento", type: "project", summary: "很长的实体摘要".repeat(60), observations: ["经验 1"], relations: ["关联 1"] }],
+      pitfalls: [{ key: "pit-1", category: "pitfall", content: "不要用 pkill -f" }],
+      skills: [{ slug: "memento-gitops-commit-push", title: "GitOps 发布", description: "走 CI 流水线发布" }],
+      durable_corrections: ["不加粗"],
+      stubborn_rules: [{ statement: "必须验证生效再汇报", times: 4 }],
+      live_rules: ["本轮只改服务端"],
+      blueprint_summary: "# Code Blueprint: memento\n" + "- 章节行\n".repeat(40),
+      user_blueprint_summary: "",
+    };
+    const sig1 = resonanceSignature(payload);
+    const sig2 = resonanceSignature(payload);
+    expect(sig1).toBe(sig2);
+
+    const budgeted = renderMindResonanceMarkdown(payload, null, { maxChars: 950, compactDelta: true, skipBlueprint: true });
+    expect(budgeted).toContain("本轮只改服务端");
+    expect(budgeted).toContain("必须验证生效再汇报");
+    expect(budgeted).toContain("memento-gitops-commit-push");
+    expect(budgeted).not.toContain("CODE_BLUEPRINT.md");
+    expect(budgeted.length).toBeLessThanOrEqual(1150);
+
+    const stacked = `${budgeted}\n\n${budgeted}`;
+    const deduped = dedupeMindResonanceBlocks(stacked);
+    expect(deduped.split("【心领神会·默契前置激活层 (Mind Resonance)】").length - 1).toBe(1);
   });
 });

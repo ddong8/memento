@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.213",
+    "version": "1.0.214",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "primaryColor": "#7C3AED",
@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.ihasy.memento",
-      "buildNumber": "33",
+      "buildNumber": "34",
       "appleTeamId": "WHNZV34GK4",
       "icon": {
         "light": "./assets/icon.png",

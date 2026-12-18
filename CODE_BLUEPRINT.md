@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e0a966c3` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `276b2417` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 423 个接口 · 39 个前端页面 · 45 个数据模型 · 100 个服务模块 · 333 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `e2b1f429` (2026-12-18): feat(web,core): 根除首页水合告警、接入核心 AskStream、清零硬编码中文并上线系统参数面板
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-REPLY-VISIBLE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-PLUGIN-MARKETPLACE`, `R-ASK-ESC-NO-STOP`, `S-MODEL-CHOICE`
+- 最近改动 (Latest): `276b2417` (2026-12-18): feat(relay): 启用独立中继子域 relay.ihasy.com 并加固主机级隔离
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PUBLIC-REPO-CLEAN`, `R-REPLY-VISIBLE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-PLUGIN-MARKETPLACE`, `R-ASK-ESC-NO-STOP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `276b2417` (2026-12-18): feat(relay): 启用独立中继子域 relay.ihasy.com 并加固主机级隔离
 - `e2b1f429` (2026-12-18): feat(web,core): 根除首页水合告警、接入核心 AskStream、清零硬编码中文并上线系统参数面板
 - `5c783791` (2026-12-18): feat(server): 补齐存量引用回填、系统热配置、MinIO 共享缓存与项目路由拆分
 - `0ca71799` (2026-12-18): fix(server): 兼容 MinIO 生命周期 XML 自动降级仅应用过期规则
 - `3fac2fec` (2026-12-18): fix(server): 修复余额巡检回退读取运行时 DeepSeek 地址被默认值短路的问题
 - `06a6b27a` (2026-12-18): feat(desktop,mobile,ci): 收紧桌面协议安全、实现 macOS 原子升级、加速移动端启动并升级 CI
-- `2c28c202` (2026-12-18): feat(daemon,mcp): 加固本地 API 鉴权、WS 活性检测、Windows 单测稳定性与 MCP 预算截断
 
 ## 10. Key Environment Variables & Configuration
 
@@ -772,9 +772,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `276b2417` feat(relay): 启用独立中继子域 relay.ihasy.com 并加固主机级隔离 → `R-PUBLIC-REPO-CLEAN`
 - `e2b1f429` feat(web,core): 根除首页水合告警、接入核心 AskStream、清零硬编码中文并上线系统参数面板 → `R-REPLY-VISIBLE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-PLUGIN-MARKETPLACE`, `R-ASK-ESC-NO-STOP`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
 - `5c783791` feat(server): 补齐存量引用回填、系统热配置、MinIO 共享缓存与项目路由拆分 → `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-AUDIT`, `R-INJECTED-NOT-USER`, `R-HANDOVER-ADOPTED`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-PUSH-PUBLIC-ONLY`, `R-DOCS-WRITE-LIGHT`, `R-ASK-ANY-ATTACHMENT`, `R-SESSION-PREVIEW-WHOLE`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `R-BUSINESS-CHECKED`
-- `06a6b27a` feat(desktop,mobile,ci): 收紧桌面协议安全、实现 macOS 原子升级、加速移动端启动并升级 CI → `F-BLUEPRINT`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-CLIENT-HARDENING-20261209`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `06a6b27a` · Updated: `2026-12-18`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `6f7e0da6` · Updated: `2026-12-18`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 46 组 API 路由 / 421 个接口 · 39 个前端页面 · 44 个数据模型 · 100 个服务模块 · 329 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `06a6b27a` (2026-12-18): feat(desktop,mobile,ci): 收紧桌面协议安全、实现 macOS 原子升级、加速移动端启动并升级 CI
+- 最近改动 (Latest): `3fac2fec` (2026-12-18): fix(server): 修复余额巡检回退读取运行时 DeepSeek 地址被默认值短路的问题
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 128（✅ 128 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -744,12 +744,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `3fac2fec` (2026-12-18): fix(server): 修复余额巡检回退读取运行时 DeepSeek 地址被默认值短路的问题
 - `06a6b27a` (2026-12-18): feat(desktop,mobile,ci): 收紧桌面协议安全、实现 macOS 原子升级、加速移动端启动并升级 CI
 - `2c28c202` (2026-12-18): feat(daemon,mcp): 加固本地 API 鉴权、WS 活性检测、Windows 单测稳定性与 MCP 预算截断
 - `9e479701` (2026-12-18): feat(web,core): 修复视频缓存鉴权与切号隔离，补全错误边界、首屏瘦身与长列表体验
 - `d0ce801c` (2026-12-18): feat(server,deploy): 加固中继与 SSRF 安全边界并优化存储 GC、入库缓存与多副本停机
 - `5c2c3547` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.7 (084739f238aa) 并为 studio.yaml 全资源补齐 namespace: memento
-- `c5062b29` (2026-12-17): chore(studio): 升级 filmkit 镜像至 v1.9.6 (45d160b55979，含表演自然度质检与Cloudflare隧道瞬断重试)
 
 ## 10. Key Environment Variables & Configuration
 

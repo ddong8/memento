@@ -619,6 +619,38 @@ describe("Task 4: MinIO orphan GC cursor, storage_object_refs & safe bucket life
     expect(second.skipped).toBe("already_configured");
     expect(putCount).toBe(1);
   });
+
+  it("ensureBucketLifecycle gracefully falls back to expiration-only rules when MinIO rejects AbortIncompleteMultipartUpload XML", async () => {
+    let storedRules: Array<Record<string, unknown>> = [];
+    const fakeMinio = {
+      send: async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        if (cmd.constructor.name === "HeadBucketCommand") return {};
+        if (cmd.constructor.name === "GetBucketLifecycleConfigurationCommand") {
+          return { Rules: storedRules };
+        }
+        if (cmd.constructor.name === "PutBucketLifecycleConfigurationCommand") {
+          const cfg = cmd.input.LifecycleConfiguration as { Rules: Array<Record<string, unknown>> };
+          if (cfg.Rules.some((r) => r.AbortIncompleteMultipartUpload)) {
+            throw new Error("The XML you provided was not well-formed or did not validate against our published schema");
+          }
+          storedRules = cfg.Rules;
+          return {};
+        }
+        return {};
+      },
+    } as unknown as S3Client;
+
+    const settings = makeSettings({ MEMENTO_S3_ENDPOINT: "http://minio.local:9000", MEMENTO_S3_BUCKET: "memento" });
+    const first = await ensureBucketLifecycle(settings, { client: fakeMinio });
+    expect(first.applied).toBe(true);
+    expect(storedRules).toHaveLength(1);
+    expect(JSON.stringify(storedRules)).toContain("backups/");
+    expect(JSON.stringify(storedRules)).not.toContain("filmkit-backups");
+
+    const second = await ensureBucketLifecycle(settings, { client: fakeMinio });
+    expect(second.applied).toBe(false);
+    expect(second.skipped).toBe("already_configured");
+  });
 });
 
 // ============================================================================

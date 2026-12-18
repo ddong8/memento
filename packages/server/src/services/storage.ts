@@ -397,30 +397,52 @@ export async function ensureBucketLifecycle(
       }
     }
     const existingById = new Map(existing.filter((r) => r.ID).map((r) => [r.ID!, r]));
-    const alreadyMatches = BUCKET_LIFECYCLE_RULES.every((want) => {
-      const cur = existingById.get(want.ID!);
-      if (!cur || cur.Status !== want.Status) return false;
-      const curPrefix = cur.Filter?.Prefix ?? "";
-      const wantPrefix = want.Filter?.Prefix ?? "";
-      if (curPrefix !== wantPrefix) return false;
-      if ((cur.Expiration?.Days ?? null) !== (want.Expiration?.Days ?? null)) return false;
-      if ((cur.AbortIncompleteMultipartUpload?.DaysAfterInitiation ?? null) !== (want.AbortIncompleteMultipartUpload?.DaysAfterInitiation ?? null)) {
-        return false;
-      }
-      return true;
-    });
-    if (alreadyMatches) {
+    const rulesMatch = (targets: LifecycleRule[]) =>
+      targets.every((want) => {
+        const cur = existingById.get(want.ID!);
+        if (!cur || cur.Status !== want.Status) return false;
+        const curPrefix = cur.Filter?.Prefix ?? "";
+        const wantPrefix = want.Filter?.Prefix ?? "";
+        if (curPrefix !== wantPrefix) return false;
+        if ((cur.Expiration?.Days ?? null) !== (want.Expiration?.Days ?? null)) return false;
+        if ((cur.AbortIncompleteMultipartUpload?.DaysAfterInitiation ?? null) !== (want.AbortIncompleteMultipartUpload?.DaysAfterInitiation ?? null)) {
+          return false;
+        }
+        return true;
+      });
+    if (rulesMatch(BUCKET_LIFECYCLE_RULES)) {
       return { applied: false, skipped: "already_configured", rulesCount: existing.length };
     }
     const preserved = existing.filter((r) => !r.ID || !MANAGED_LIFECYCLE_IDS.has(r.ID));
     const merged = [...preserved, ...BUCKET_LIFECYCLE_RULES];
-    await client.send(
-      new PutBucketLifecycleConfigurationCommand({
-        Bucket: settings.s3Bucket,
-        LifecycleConfiguration: { Rules: merged },
-      }),
-    );
-    return { applied: true, rulesCount: merged.length };
+    try {
+      await client.send(
+        new PutBucketLifecycleConfigurationCommand({
+          Bucket: settings.s3Bucket,
+          LifecycleConfiguration: { Rules: merged },
+        }),
+      );
+      return { applied: true, rulesCount: merged.length };
+    } catch (fullErr) {
+      // MinIO rejects S3 XML <AbortIncompleteMultipartUpload> (it purges stale multipart
+      // uploads globally via MINIO_API_STALE_UPLOADS_EXPIRY). Fall back to expiration-only rules.
+      const msg = formatErr(fullErr);
+      if (!/MalformedXML|InvalidArgument|well-formed|schema/i.test(msg)) {
+        throw fullErr;
+      }
+      const basicRules = BUCKET_LIFECYCLE_RULES.filter((r) => !r.AbortIncompleteMultipartUpload);
+      if (rulesMatch(basicRules)) {
+        return { applied: false, skipped: "already_configured", rulesCount: existing.length };
+      }
+      const fallbackMerged = [...preserved, ...basicRules];
+      await client.send(
+        new PutBucketLifecycleConfigurationCommand({
+          Bucket: settings.s3Bucket,
+          LifecycleConfiguration: { Rules: fallbackMerged },
+        }),
+      );
+      return { applied: true, rulesCount: fallbackMerged.length };
+    }
   } catch (err) {
     logWarnThrottled("storage:lifecycle-init", "S3 bucket lifecycle init skipped", {
       bucket: settings.s3Bucket,

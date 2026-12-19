@@ -476,6 +476,12 @@ export function inspectRunFrame(target: FrameInspectTarget, frame: string): Fram
       target.stepType = "tool";
       const toolName = String(inner.name || target.lastToolName || "tool");
       target.lastToolName = toolName;
+      if (inner.subagent_id) {
+        const worker = String(inner.subagent_name || "子任务").slice(0, 24);
+        target.stepType = "background";
+        target.currentStep = sanitizeLiveActivityStep(`后台运行中 · ${worker} · ${toolName}`, "background", "update");
+        return { liveActivityStatus: "background", liveActivityForce: false, isContentChunk: false };
+      }
       const detail = typeof inner.detail === "string" ? inner.detail.replace(/\s+/g, " ").trim().slice(0, 40) : "";
       target.currentStep = detail ? `${toolName}: ${detail}` : `调用工具: ${toolName}`;
       return { liveActivityStatus: "running", liveActivityForce: false, isContentChunk: false };

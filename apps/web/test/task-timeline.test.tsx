@@ -106,6 +106,7 @@ describe("TaskTimeline", () => {
       {
         kind: "tool",
         id: "child_read",
+        at: "2026-12-19T07:56:03Z",
         name: "Read",
         detail: "/Users/me/dev/app/src/api.ts",
         status: "done",
@@ -131,6 +132,8 @@ describe("TaskTimeline", () => {
     expect(text).toContain("子智能体");
     expect(text).toContain("CodeReviewer");
     expect(text).toContain("1 步");
+    expect(text).toContain("子任务执行中");
+    expect(text).toContain("最近更新");
     // Running subagent is auto-expanded, showing its nested tool step
     expect(text).toContain("api.ts");
     // Completed swarm card is collapsed by default, hiding its output until clicked

@@ -330,12 +330,12 @@ if (sub === "new-conversation") {
     { source: "MODEL", type: "PLANNER_RESPONSE", content: "  最终答案：完成  " },
   );
   if (scenario === "ask") write({ source: "MODEL", type: "PLANNER_RESPONSE", content: "", tool_calls: [{ name: "ask_question", id: "tc1", args: { questions: [{ question: "选哪个？", options: ["A", "B"] }] } }] });
-  if (scenario === "timer") {
+  if (scenario === "timer" || scenario === "quiet-build") {
     // Antigravity's schedule tool: a timer task, a reply meanwhile, then (once it fires) a system message
     // from the task and the work it woke up for, in a process of its own as the app does it later
     write(
-      { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", content: "", tool_calls: [{ name: "schedule", args: { DurationSeconds: 3, Prompt: "复查流水线" } }] },
-      { step_index: 2, source: "MODEL", type: "GENERIC", status: "RUNNING", created_at: new Date().toISOString(), content: "Created At: 2026-11-14T14:29:51+08:00\\nTool is running as a background task with task id: acb4c02e-913a-4f95-bac8-4f7d586f4584/task-2\\nTask Description: Timer: 3s, Prompt: 复查流水线" },
+      { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", content: "", tool_calls: [{ name: scenario === "timer" ? "schedule" : "run_command", args: scenario === "timer" ? { DurationSeconds: 3, Prompt: "复查流水线" } : { CommandLine: "build" } }] },
+      { step_index: 2, source: "MODEL", type: "GENERIC", status: "RUNNING", created_at: new Date().toISOString(), content: "Created At: 2026-11-14T14:29:51+08:00\\nTool is running as a background task with task id: acb4c02e-913a-4f95-bac8-4f7d586f4584/task-2\\nTask Description: " + (scenario === "timer" ? "Timer: 3s, Prompt: 复查流水线" : "Build") },
       { step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", content: "已设置 3 秒后的后台复查。" },
     );
     const later = [
@@ -492,6 +492,14 @@ if (sub === "new-conversation") {
     const sent = { conversation: null, electron: null, project: "proj-easy" };
     expect(envs).toEqual([sent, sent]);
   });
+
+  it("keeps following a quiet background build through multiple inactivity checks", async () => {
+    const run = start(["--timeout", "2", "-p", "等待构建"], { FAKE_AGY: "quiet-build", MEMENTO_AGY_BACKGROUND_QUIET_MS: "500" });
+    expect(await run.done).toBe(0);
+    expect(run.out.stderr).not.toContain("STATUS_STILL_RUNNING");
+    expect(events(run.out.stdout).filter(e => e.kind === "background").length).toBeGreaterThan(2);
+    expect(reply(run.out.stdout)).toContain("部署已完成，服务正常。");
+  }, 20_000);
 
   it("waits for a timer Antigravity set and ends on the work it wakes up for, not at the quiet limit", async () => {
     // Background commands may be quiet for 1 s here; the timer is due in 3 s (2026-11-14: a 240 s timer

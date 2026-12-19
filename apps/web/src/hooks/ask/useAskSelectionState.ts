@@ -1,4 +1,5 @@
 "use client";
+import { compatibleEffort } from "@/lib/ask/reasoning-effort";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAskOverlaysState } from "@/hooks/ask/useAskOverlaysState";
@@ -257,7 +258,7 @@ export function useAskSelectionState(params: {
     setWorktreeMode,
     codeDevice,
     setCodeDevice,
-    selectedEffort,
+    selectedEffort: compatibleEffort(executionMode, capabilities, selectedModel, selectedEffort),
     setSelectedEffort,
     permissionMode,
     setPermissionMode,

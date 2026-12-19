@@ -1,3 +1,4 @@
+import { codexEfforts } from "./codex-efforts.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -17,6 +18,7 @@ import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 export type LimitAgent = "antigravity" | "claude" | "codex";
 
 export interface ModelChoice {
+  reasoning_efforts?: string[];
   id: string;
   label: string;
 }
@@ -154,6 +156,7 @@ export function nextModel(agent: LimitAgent, models: ModelChoice[], failed: stri
   for (const m of models) {
     const f = modelFamily(agent, m.id);
     if (f === skip || isModelLimited(agent, m.id, now)) continue;
+    if (agent === "codex" && effort && m.reasoning_efforts && !m.reasoning_efforts.includes(effort)) continue;
     families.set(f, [...(families.get(f) ?? []), m]);
   }
   for (const variants of families.values()) {
@@ -234,7 +237,7 @@ export async function codexModels(home = homeDir()): Promise<ModelChoice[]> {
     return (cache.models ?? [])
       .filter((m) => m && typeof m.slug === "string" && m.visibility !== "hide")
       .sort((a, b) => Number(a.priority ?? 999) - Number(b.priority ?? 999))
-      .map((m) => ({ id: String(m.slug), label: String(m.display_name ?? m.slug) }));
+      .map((m) => ({ id: String(m.slug), label: String(m.display_name ?? m.slug), reasoning_efforts: codexEfforts(m) }));
   } catch {
     return [];
   }

@@ -1,4 +1,5 @@
 // Nested subagent lifecycle and child transcript tailing for Memento's Antigravity ACP runner.
+import { subagentMessage, childFinalStep, type ChildStatus } from "../agy-subagent.js";
 import { join } from "node:path";
 
 import {
@@ -28,6 +29,8 @@ export interface SubagentTrack {
   stepTools: Map<number, string>;
   pendingTools: string[];
   stepSeq: number;
+  reply?: string;
+  finalStep?: ChildStatus;
 }
 
 export interface SubagentTrackerDeps {
@@ -35,6 +38,8 @@ export interface SubagentTrackerDeps {
   emit: (event: Json) => void;
   onSnapshotChange?: () => void;
   onActivity?: () => void;
+  parentId?: () => string;
+  onDeferredEnd?: () => void;
   onRegistered?: () => void;
 }
 
@@ -62,11 +67,13 @@ export class SubagentTracker {
   }
 
   registerFromTranscript(subCid: string, logPath?: string): void {
+    if (subCid === this.deps.parentId?.()) return;
     const queuedMeta = !this.activeSubagents.has(subCid) ? this.pendingSubagentMeta.shift() : undefined;
     this.registerSubagent(subCid, { ...queuedMeta, logPath });
   }
 
   registerSubagent(subCid: string, meta: SubagentMeta): void {
+    if (subCid === this.deps.parentId?.()) return;
     const existing = this.activeSubagents.get(subCid);
     if (existing) {
       // Enrich fallback ID-only name when handleToolUpdate arrives after pollParentTranscript
@@ -152,15 +159,17 @@ export class SubagentTracker {
   }
 
   completeFromSystemMessage(content: string): number {
-    let endedCount = 0;
-    for (const [subCid] of [...this.activeSubagents]) {
-      if (content.includes(`sender=${subCid}`) || content.includes(subCid)) {
-        const failed = /failed|error|terminated|cancelled/i.test(content) && !/completed/i.test(content);
-        this.closeSubagent(subCid, failed ? "failed" : "done", content);
-        endedCount++;
-      }
+    const message = subagentMessage(content);
+    if (!message) return 0;
+    const sub = this.activeSubagents.get(message.sender);
+    if (!sub) return 0;
+    const status = message.status ?? sub.finalStep;
+    if (!status) {
+      sub.reply = content;
+      return 0;
     }
-    return endedCount;
+    this.closeSubagent(sub.id, status, content);
+    return 1;
   }
 
   pollSubagents(): boolean {
@@ -169,6 +178,7 @@ export class SubagentTracker {
       const steps = sub.tailer.poll();
       for (const step of steps) {
         activity = true;
+        sub.finalStep = childFinalStep(step);
         const stype = str(step.type).toUpperCase();
         const sstatus = str(step.status).toUpperCase();
         const scontent = str(step.content);
@@ -209,6 +219,10 @@ export class SubagentTracker {
             });
           }
         }
+      }
+      if (sub.reply && sub.finalStep) {
+        this.closeSubagent(sub.id, sub.finalStep, sub.reply);
+        this.deps.onDeferredEnd?.();
       }
     }
     if (activity) this.deps.onActivity?.();

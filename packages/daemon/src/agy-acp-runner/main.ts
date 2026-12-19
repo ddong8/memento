@@ -1,3 +1,4 @@
+import { isSubagentLaunch } from "../agy-subagent.js";
 // Memento's Antigravity ACP runner: drives Google's `agy acp --stdio` (JSON-RPC 2.0)
 // instead of `agy -p --output-format stream-json`, giving:
 //   - true token-by-token streaming (agent_message_chunk / agent_thought_chunk) with zero head-of-line blocking
@@ -165,6 +166,10 @@ const permissions = new PermissionBridge({
 const askQuestions = new AskQuestionBridge(emit);
 
 const subagents = new SubagentTracker({
+  parentId: () => sessionId,
+  onDeferredEnd: () => {
+    if (!inFlightPrompts && !hasOpenNonDaemonAsync()) enterWakeup();
+  },
   cliBrainRoot,
   emit,
   onSnapshotChange: () => emitBackgroundSnapshot(),
@@ -251,8 +256,9 @@ function armActivityTimeout(force = false): void {
       return;
     }
     if (hasOpenNonDaemonAsync()) {
-      err(`\n⏳ [任务在后台持续执行中（${backgroundSummaryNames()}），达到单次静默等待上限（${args.timeout}s），保持后台运行]\n`);
-      finishCleanly(true);
+      // This is an inactivity deadline. Only the task's end event can release its tracker.
+      emitBackgroundSnapshot();
+      armActivityTimeout(true);
       return;
     }
     void cancelAndExit(124, `\n[Agent timeout: 任务执行已达到静默安全上限（${args.timeout}s）]\n`);
@@ -382,7 +388,7 @@ function pollParentTranscript(): void {
       const startedBg = parseBackgroundStart(content);
       if (startedBg) bg.attachBackgroundTask(startedBg, content, createdAt);
     } else if (type === "GENERIC" && (statusRaw === "DONE" || statusRaw === "RUNNING")) {
-      const launched = parseSubagentLaunch(content);
+      const launched = isSubagentLaunch(content, subagents.pendingSubagentMeta.length > 0) ? parseSubagentLaunch(content) : null;
       if (launched) subagents.registerFromTranscript(launched.conversationId, launched.logPath);
     } else if (type === "SYSTEM_MESSAGE" && content) {
       const msgIsCancel = isCancelOutput(content);

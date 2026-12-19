@@ -1,5 +1,7 @@
 "use client";
 
+import { compatibleEffort, effortChoices } from "@/lib/ask/reasoning-effort";
+
 import { memo, useMemo, useState, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { Icon } from "@/components/aurora/Icon";
@@ -258,18 +260,17 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
     return opts;
   }, [capabilities, executionMode, quotasData, isZh]);
 
-  const effortOptions = useMemo<CustomSelectOption[]>(() => {
-    const source =
-      capabilities?.effort_options && capabilities.effort_options.length > 0
-        ? capabilities.effort_options
-        : [
-            { id: "", name: isZh ? "默认思考强度（跟随配置）" : "Default effort" },
-            { id: "low", name: "Low (快速/轻量思考)" },
-            { id: "medium", name: "Medium (标准思考量)" },
-            { id: "high", name: "High (深度推理/高思考量)" },
-          ];
-    return source.map((opt) => ({ value: opt.id, label: opt.name, sublabel: opt.desc }));
-  }, [capabilities, isZh]);
+  const effortOptions = useMemo<CustomSelectOption[]>(() =>
+    effortChoices(executionMode, capabilities, selectedModel, isZh).map(opt => ({
+      value: opt.id, label: opt.name, sublabel: opt.desc,
+    })), [capabilities, executionMode, selectedModel, isZh]);
+
+  function chooseModel(model: string) {
+    const effort = compatibleEffort(executionMode, capabilities, model, selectedEffort);
+    setSelectedModel(model);
+    if (effort !== selectedEffort) setSelectedEffort(effort);
+    persistCurrentConfig({ model, effort });
+  }
 
   const permissionOptions = useMemo<CustomSelectOption[]>(
     () => PERMISSION_MODE_OPTIONS.map((opt) => ({ value: opt.id, label: isZh ? opt.zh : opt.en })),
@@ -631,10 +632,9 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               type="text"
               value={selectedModel}
               onChange={(e) => {
-                setSelectedModel(e.target.value);
-                persistCurrentConfig({ model: e.target.value });
+                chooseModel(e.target.value);
               }}
-              placeholder={isZh ? "输入模型名称, 如 gpt-6-astra..." : "Model name, e.g. gpt-6-astra..."}
+              placeholder={isZh ? "输入模型名称" : "Enter model name"}
               autoFocus
               style={{
                 background: "transparent",
@@ -652,8 +652,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               type="button"
               onClick={() => {
                 setIsCustomModel(false);
-                setSelectedModel("");
-                persistCurrentConfig({ model: "" });
+                chooseModel("");
               }}
               aria-label={isZh ? "返回快捷预设列表" : "Return to preset list"}
               className="memento-touch-target inline-flex items-center justify-center min-h-[28px] min-w-[28px] -my-1 -mr-1.5 rounded-md hover:bg-[var(--aurora-surface-solid)] transition-colors"
@@ -686,11 +685,9 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               onChange={(val) => {
                 if (val === "__custom__") {
                   setIsCustomModel(true);
-                  setSelectedModel("");
-                  persistCurrentConfig({ model: "" });
+                  chooseModel("");
                 } else {
-                  setSelectedModel(val);
-                  persistCurrentConfig({ model: val });
+                  chooseModel(val);
                 }
               }}
               options={modelOptions}
@@ -720,7 +717,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
         )
       )}
 
-      {/* Agent Reasoning Effort selector (Low / Medium / High) */}
+      {/* Agent Reasoning Effort selector */}
       {isCliAgentMode(executionMode) && (capabilities?.supports_effort || executionMode === "codex" || executionMode === "workbuddy") && (
         <div
           style={{

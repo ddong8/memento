@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b48009ef` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `bd9d53e8` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 371 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 375 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `b48009ef` (2026-12-19): chore(release): 配置集群监控与 Playwright CI、刷新双蓝图并升级客户端至 v1.0.220
+- 最近改动 (Latest): `bd9d53e8` (2026-12-19): fix(ci): 适配 Windows SIGTERM 语义并拆分 Gitleaks 测试夹具白名单
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-NO-CONFIGMAP-HOTFIX`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `S-CLIENT-VERSION`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -745,9 +745,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 123 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 111 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 91 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 124 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 112 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 93 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 17 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 6 | `diag-log.test.ts`, `hardening.test.ts`, `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts` |
@@ -758,7 +758,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (14 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (13 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (8 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (7 commits)
@@ -790,12 +790,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `bd9d53e8` (2026-12-19): fix(ci): 适配 Windows SIGTERM 语义并拆分 Gitleaks 测试夹具白名单
 - `b48009ef` (2026-12-19): chore(release): 配置集群监控与 Playwright CI、刷新双蓝图并升级客户端至 v1.0.220
 - `9c737a75` (2026-12-19): feat(web): 接入短时媒体票据、推进 SSR 与 i18n 收口、拆解热点组件并新增 Playwright E2E
 - `3ce66426` (2026-12-19): refactor(client): 适配 Expo SDK 58、接入 @memento/core、清零空 catch 并升级行为单测
 - `0a6ace68` (2026-12-19): refactor(daemon): 清零 daemon 与 mcp 空 catch 并拆解 watcher 与 quotas 热点
 - `2ea451a8` (2026-12-19): feat(server): 淘汰 URL query 主 JWT、清零空 catch 并拆解服务端热点模块
-- `84f9359e` (2026-12-19): chore(deps): 收紧 Dependabot 策略、升级移动端至 Expo SDK 58 并打通全端 @memento/core 依赖
 
 ## 10. Key Environment Variables & Configuration
 

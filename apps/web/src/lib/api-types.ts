@@ -603,6 +603,7 @@ export interface AgentQuotasResponse {
 }
 
 export interface AgentModelOption {
+  reasoning_efforts?: string[];
   id: string;
   name: string;
   desc?: string;

@@ -1,5 +1,6 @@
 "use client";
 
+import { compatibleEffort, effortChoices } from "@/lib/ask/reasoning-effort";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -73,12 +74,13 @@ export function HandoffModal({
   const [targetMode, setTargetMode] = useState<HandoffModeOption["id"]>(defaultTarget);
   const [targetDevice, setTargetDevice] = useState<string>(currentDeviceId);
   const [targetModel, setTargetModel] = useState<string>("");
-  const [targetEffort, setTargetEffort] = useState<string>("");
+  const [requestedEffort, setTargetEffort] = useState<string>("");
   const [instruction, setInstruction] = useState<string>("");
   const [autoSend, setAutoSend] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [caps, setCaps] = useState<AgentCapabilities | null>(null);
 
+  const targetEffort = compatibleEffort(targetMode, caps, targetModel, requestedEffort);
   const openKey = open ? `${currentMode}\0${currentDeviceId}` : "";
   const [prevOpenKey, setPrevOpenKey] = useState(openKey);
   if (openKey !== prevOpenKey) {
@@ -162,7 +164,7 @@ export function HandoffModal({
   const presets = isZh ? PRESET_INSTRUCTIONS_ZH : PRESET_INSTRUCTIONS_EN;
   const activeCaps = targetMode === "ai" ? null : caps;
   const models = activeCaps?.models || [];
-  const efforts = activeCaps?.effort_options || [];
+  const efforts = (targetMode === "codex" ? effortChoices(targetMode, activeCaps, targetModel, isZh) : activeCaps?.effort_options ?? []).filter(opt => opt.id);
 
   const modalNode = (
     <div
@@ -309,7 +311,7 @@ export function HandoffModal({
               </label>
               <CustomSelect
                 value={targetDevice}
-                onChange={setTargetDevice}
+                onChange={device => { setTargetDevice(device); setCaps(null); setTargetModel(""); setTargetEffort(""); }}
                 options={[
                   { value: "auto", label: isZh ? "沿用当前设备" : "Keep current" },
                   ...devices.map((d) => ({ value: d.device_id, label: d.name })),
@@ -328,7 +330,7 @@ export function HandoffModal({
               </label>
               <CustomSelect
                 value={targetModel}
-                onChange={setTargetModel}
+                onChange={model => { setTargetModel(model); setTargetEffort(compatibleEffort(targetMode, caps, model, targetEffort)); }}
                 disabled={models.length === 0}
                 options={[
                   { value: "", label: isZh ? "智能体默认模型" : "Agent default" },
@@ -352,7 +354,7 @@ export function HandoffModal({
                 disabled={efforts.length === 0}
                 options={[
                   { value: "", label: isZh ? "默认" : "Default" },
-                  ...efforts.map((ef) => ({ value: ef.id, label: ef.name || ef.id })),
+                  ...efforts.map((ef) => ({ value: ef.id, label: ef.name || ef.id, sublabel: ef.desc })),
                 ]}
                 variant="field"
                 size="sm"

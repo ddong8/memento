@@ -1,3 +1,4 @@
+import { childFinalStep, isSubagentLaunch, subagentMessage } from "./agy-subagent.js";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, readFile, readdir, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -753,7 +754,8 @@ const BACKGROUND_ENDED = ["finished with result", "The command exited with code"
  * ("[Message] … sender=<id> … Task id "<id>" finished with result"), a step reporting its end, or the
  * agent stopping it (manage_task / manage_subagents). Steps that only show a file never count: they may quote any id.
  */
-export function openBackgroundTasks(transcript: string, since: number): string[] {
+export function openBackgroundTasks(transcript: string, since: number, parentId?: string, childEnded?: (id: string) => boolean): string[] {
+  const replies = new Set<string>();
   const open = new Map<string, string>(); // full id -> short id
   const openSubagents = new Set<string>();
   let pendingSubagent = 0;
@@ -775,10 +777,10 @@ export function openBackgroundTasks(transcript: string, since: number): string[]
       if (m && !(at < since - 1000)) open.set(m[1]!.trim(), short(m[1]!.trim()));
       continue;
     }
-    if (step.type === "GENERIC" && (pendingSubagent > 0 || /Subagent\s+[0-9a-fA-F-]{8,}\s+is running/i.test(content))) {
+    if (step.type === "GENERIC" && isSubagentLaunch(content, pendingSubagent > 0)) {
       const sm = SUBAGENT_STARTED.exec(content);
       const subId = (sm?.[1] ?? sm?.[2])?.trim();
-      if (subId && !(at < since - 1000)) {
+      if (subId && subId !== parentId && !(at < since - 1000)) {
         open.set(subId, subId);
         openSubagents.add(subId);
         if (pendingSubagent > 0) pendingSubagent--;
@@ -819,6 +821,15 @@ export function openBackgroundTasks(transcript: string, since: number): string[]
     }
     if (!content || content.includes("File Path: `") || content.includes("The following changes were made by the ")) continue;
     for (const [tid, tc] of open) {
+      if (openSubagents.has(tid)) {
+        const message = step.type === "SYSTEM_MESSAGE" ? subagentMessage(content) : undefined;
+        if (message?.sender === tid && !message.status) replies.add(tid);
+        if (message?.sender === tid && message.status) {
+          open.delete(tid);
+          openSubagents.delete(tid);
+        }
+        continue;
+      }
       const sender = step.type === "SYSTEM_MESSAGE" && (content.includes(`sender=${tid}`) || content.includes(`sender=${tc}`));
       const mentioned = new RegExp(`(?:^|[^\\w-])${tc}(?!\\d)`).test(content);
       if (sender || (mentioned && BACKGROUND_ENDED.some((kw) => content.includes(kw)))) {
@@ -827,7 +838,29 @@ export function openBackgroundTasks(transcript: string, since: number): string[]
       }
     }
   }
-  return [...open.keys()];
+  return [...open.keys()].filter(id => !replies.has(id) || !childEnded?.(id));
+}
+
+// Only consult children whose parent already received a reply without a terminal status.
+// Bound disk reads even for long sessions. Partial or missing records keep the child open.
+function childTranscriptEnded(id: string, home: string): boolean {
+  const file = antigravityTranscriptFile(id, home);
+  if (!file) return false;
+  let fd: number | undefined;
+  try {
+    const size = statSync(file).size;
+    const buf = Buffer.alloc(Math.min(size, 128 * 1024));
+    fd = openSync(file, "r");
+    const n = readSync(fd, buf, 0, buf.length, size - buf.length);
+    const tail = buf.toString("utf8", 0, n).trimEnd();
+    const last = tail.slice(tail.lastIndexOf("\n") + 1);
+    return !!last && !!childFinalStep(JSON.parse(last));
+  } catch (err) {
+    logDaemonDiagIfUnexpected("antigravity.readChildTranscript", err, undefined, { ignoreSyntaxError: true });
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 /**
@@ -846,7 +879,7 @@ export function agyCliOpenBackgroundTasks(
     const logs = join(home, ".gemini", subdir, "brain", conversationId, ".system_generated", "logs");
     for (const name of ["transcript_full.jsonl", "transcript.jsonl"]) {
       try {
-        return openBackgroundTasks(readFileSync(join(logs, name), "utf8"), since);
+        return openBackgroundTasks(readFileSync(join(logs, name), "utf8"), since, conversationId, id => childTranscriptEnded(id, home));
       } catch (err) {
         logDaemonDiagIfUnexpected("antigravity.readBgTranscript", err, { file: name });
       }

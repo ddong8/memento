@@ -184,10 +184,10 @@ export function formatLiveActivityTaskEvent(
     };
   }
   if (kind === "tool" && (event.status === "running" || event.status === "background")) {
-    const isBg = event.status === "background";
+    const isBg = event.status === "background" || Boolean(event.subagent_id);
     const tname = String(event.name || "tool").replace(/\s+/g, " ").trim() || "tool";
     const detail = String(event.detail || "").replace(/\s+/g, " ").trim().slice(0, 30);
-    const prefix = isBg ? "后台运行" : "执行工具";
+    const prefix = event.subagent_id ? String(event.subagent_name || "子任务").slice(0, 24) : isBg ? "后台运行" : "执行工具";
     const raw = detail ? `${prefix}: ${tname} (${detail})` : `${prefix}: ${tname}`;
     const status = isBg ? "background" : "tool";
     return {

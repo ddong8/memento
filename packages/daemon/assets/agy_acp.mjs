@@ -2,6 +2,39 @@
 // Memento's Antigravity ACP runner: drives Google's `agy acp --stdio` (JSON-RPC) with live streaming, mid-turn steering, ask_question, subagents and background task tracking.
 // Generated from packages/daemon/src/agy-acp-runner by packages/daemon/scripts/build-runners.mjs: do not edit.
 
+// packages/daemon/src/agy-subagent.ts
+function isSubagentLaunch(content, pending) {
+  const body = content.replace(/^(?:Created At:[^\n]*\n)?(?:Completed At:[^\n]*\n)?/, "").trimStart();
+  return /^(?:Created the following subagent:|Subagent\s+[\da-f-]{8,64}\s+is running\b)/i.test(body) || pending && /^(?:Launched subagent\b|Subagent started\b|Conversation ID:|\{\s*["']conversationId["'])/i.test(body);
+}
+function subagentMessage(content) {
+  const message = /(?:^|\n)\s*\[Message\]\s+([^\n]*?)\bcontent=([\s\S]*)/i.exec(content);
+  if (!message) return;
+  const sender = /(?:^|\s)sender=([^\s\]]+)/.exec(message[1])?.[1];
+  if (!sender) return;
+  const header = /(?:^|\s)status=(\w+)/i.exec(message[1])?.[1];
+  const line = message[2].trim().split("\n", 1)[0].replace(/^[#*\s]+/, "");
+  const status = header ?? /^(?:subagent\s+)?status\s*:\s*(\w+)/i.exec(line)?.[1];
+  if (status) {
+    if (/^(?:error|failed|terminated|killed|cancelled|canceled|timeout|timed_out)$/i.test(status)) return { sender, status: "failed" };
+    if (/^(?:done|success|succeeded|completed|finished)$/i.test(status)) return { sender, status: "done" };
+    return { sender };
+  }
+  if (/^(?:(?:subagent|task|worker\s+\S+)\s+)?(?:failed|terminated|killed|cancelled|canceled|timed out|timeout)\b|^(?:子任务|子智能体|任务)?(?:执行失败|已取消|已终止|已超时)/i.test(line)) {
+    return { sender, status: "failed" };
+  }
+  if (/^(?:进度|正在|progress\b)|(?:仍在|正在|接下来|继续处理|已完成第.{1,8}[项步阶段]|已完成\s*\d+\s*\/\s*\d+|completed step\b|in progress)/i.test(line)) return { sender };
+  if (/^(?:(?:subagent|task|audit|worker\s+\S+)\s+)?(?:completed|finished|done|succeeded)\b|^(?:Worker\s+\S+.{0,60}?)?(?:全部.{0,20})?已(?:经)?(?:全部)?(?:完成|完整落地)/i.test(line)) {
+    return { sender, status: "done" };
+  }
+  return { sender };
+}
+function childFinalStep(step) {
+  if (step.source !== "MODEL" || step.type !== "PLANNER_RESPONSE") return;
+  if (step.status === "FAILED" || step.status === "ERROR" || step.status === "CANCELLED") return "failed";
+  if (step.status === "DONE" && (!Array.isArray(step.tool_calls) || !step.tool_calls.length)) return "done";
+}
+
 // packages/daemon/src/agy-acp-runner/main.ts
 import { join as join3 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
@@ -1915,10 +1948,12 @@ var SubagentTracker = class {
     this.pendingSubagentMeta.push(meta);
   }
   registerFromTranscript(subCid, logPath) {
+    if (subCid === this.deps.parentId?.()) return;
     const queuedMeta = !this.activeSubagents.has(subCid) ? this.pendingSubagentMeta.shift() : void 0;
     this.registerSubagent(subCid, { ...queuedMeta, logPath });
   }
   registerSubagent(subCid, meta) {
+    if (subCid === this.deps.parentId?.()) return;
     const existing = this.activeSubagents.get(subCid);
     if (existing) {
       const fallbackPrefix = `子智能体 ${subCid.slice(0, 8)}`;
@@ -1998,15 +2033,17 @@ var SubagentTracker = class {
     }
   }
   completeFromSystemMessage(content) {
-    let endedCount = 0;
-    for (const [subCid] of [...this.activeSubagents]) {
-      if (content.includes(`sender=${subCid}`) || content.includes(subCid)) {
-        const failed = /failed|error|terminated|cancelled/i.test(content) && !/completed/i.test(content);
-        this.closeSubagent(subCid, failed ? "failed" : "done", content);
-        endedCount++;
-      }
+    const message = subagentMessage(content);
+    if (!message) return 0;
+    const sub = this.activeSubagents.get(message.sender);
+    if (!sub) return 0;
+    const status = message.status ?? sub.finalStep;
+    if (!status) {
+      sub.reply = content;
+      return 0;
     }
-    return endedCount;
+    this.closeSubagent(sub.id, status, content);
+    return 1;
   }
   pollSubagents() {
     let activity = false;
@@ -2014,6 +2051,7 @@ var SubagentTracker = class {
       const steps = sub.tailer.poll();
       for (const step of steps) {
         activity = true;
+        sub.finalStep = childFinalStep(step);
         const stype = str(step.type).toUpperCase();
         const sstatus = str(step.status).toUpperCase();
         const scontent = str(step.content);
@@ -2053,6 +2091,10 @@ var SubagentTracker = class {
             });
           }
         }
+      }
+      if (sub.reply && sub.finalStep) {
+        this.closeSubagent(sub.id, sub.finalStep, sub.reply);
+        this.deps.onDeferredEnd?.();
       }
     }
     if (activity) this.deps.onActivity?.();
@@ -2183,6 +2225,10 @@ var permissions = new PermissionBridge({
 });
 var askQuestions = new AskQuestionBridge(emit);
 var subagents = new SubagentTracker({
+  parentId: () => sessionId,
+  onDeferredEnd: () => {
+    if (!inFlightPrompts && !hasOpenNonDaemonAsync()) enterWakeup();
+  },
   cliBrainRoot,
   emit,
   onSnapshotChange: () => emitBackgroundSnapshot(),
@@ -2262,10 +2308,8 @@ function armActivityTimeout(force = false) {
       return;
     }
     if (hasOpenNonDaemonAsync()) {
-      err(`
-⏳ [任务在后台持续执行中（${backgroundSummaryNames()}），达到单次静默等待上限（${args.timeout}s），保持后台运行]
-`);
-      finishCleanly(true);
+      emitBackgroundSnapshot();
+      armActivityTimeout(true);
       return;
     }
     void cancelAndExit(124, `
@@ -2377,7 +2421,7 @@ function pollParentTranscript() {
       const startedBg = parseBackgroundStart(content);
       if (startedBg) bg.attachBackgroundTask(startedBg, content, createdAt);
     } else if (type === "GENERIC" && (statusRaw === "DONE" || statusRaw === "RUNNING")) {
-      const launched = parseSubagentLaunch(content);
+      const launched = isSubagentLaunch(content, subagents.pendingSubagentMeta.length > 0) ? parseSubagentLaunch(content) : null;
       if (launched) subagents.registerFromTranscript(launched.conversationId, launched.logPath);
     } else if (type === "SYSTEM_MESSAGE" && content) {
       const msgIsCancel = isCancelOutput(content);

@@ -116,16 +116,8 @@ export const FALLBACK_AGENT_CAPABILITIES: Record<string, Record<string, unknown>
     tool: "codex",
     models: [
       { id: "", name: "⚡ 默认模型 (跟随客户端/CLI配置)", desc: "使用本地 Codex 客户端配置的默认模型", is_default: true },
-      { id: "gpt-6-astra", name: "GPT-6-Astra (最新旗舰)", desc: "前沿深度多步推理模型，复杂编码首选" },
-      { id: "gpt-reserve", name: "GPT-Reserve (极速主力)", desc: "高性价比快速编码与日常任务" },
-      { id: "gpt-5.6-sol", name: "GPT-5.6-Sol (日常主力)", desc: "可靠的主力 Agent 编码模型" },
-      { id: "gpt-5.6-terra", name: "GPT-5.6-Terra", desc: "均衡的高性价比日常模型" },
-      { id: "gpt-5.6-luna", name: "GPT-5.6-Luna", desc: "极速响应日常编码模型" },
-      { id: "gpt-5.5", name: "GPT-5.5 (经典稳定)", desc: "经典全能编码与推理模型" },
-      { id: "o3", name: "o3 (深度思维)", desc: "OpenAI 深度思维链" },
-      { id: "o4-mini", name: "o4-mini", desc: "轻量高速响应" },
     ],
-    default_model: "gpt-5.6-sol",
+    default_model: "",
     supports_effort: true,
     default_effort: "medium",
     effort_options: [
@@ -133,6 +125,7 @@ export const FALLBACK_AGENT_CAPABILITIES: Record<string, Record<string, unknown>
       { id: "low", name: "Low (快速 / 低思考量)", desc: "轻量思考，极速响应，节省 Token" },
       { id: "medium", name: "Medium (标准思考量)", desc: "平衡速度与推理质量，适合日常编程" },
       { id: "high", name: "High (深度推理 / 高思考量)", desc: "深入思维链，攻坚复杂架构与疑难排错" },
+      { id: "xhigh", name: "XHigh (超高思考量)" },
     ],
   },
   claude: {

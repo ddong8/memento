@@ -1,3 +1,4 @@
+import { subagentMessage, isSubagentLaunch, childFinalStep, type ChildStatus } from "../agy-subagent.js";
 import { execFile, spawn } from "node:child_process";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -22,7 +23,6 @@ import { sqliteRows } from "../sqlite.js";
  *   - the reply on stdout, with memento_event JSON lines for each tool call (what it works on, its
  *     status and output) and each question;
  *   - answers on stdin as {"type":"memento_answer","question_id","answer"}; any other line is a follow-up;
- *   - "[STATUS_STILL_RUNNING: tasks=…]" when background tasks outlive the wait;
  *   - exit 0 done, 1 failed, 124 timed out or unfinished, 130 stopped.
  */
 
@@ -675,7 +675,7 @@ export function timerSeconds(content: string): number | undefined {
  */
 export const TIMER_WAKE_GRACE_MS = 5 * 60_000;
 
-/** How long background commands may stay quiet before the run hands them over (180 s; tests shorten it). */
+/** How often to refresh an unchanged background snapshot. Silence does not end the task. */
 const backgroundQuietMs = () => Number(process.env.MEMENTO_AGY_BACKGROUND_QUIET_MS) || 180_000;
 
 function timerEnded(logPath: string, size: number): boolean {
@@ -1017,7 +1017,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   const reader = new TranscriptReader(existsSync(fullLog) ? fullLog : plainLog, startPos);
 
-  const startTime = Date.now();
+  let lastActivity = Date.now();
+  let lastBackgroundReport = lastActivity;
   let idle = 0;
   let completed = false;
   let lastError = "";
@@ -1032,6 +1033,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     agentType: "subagent" | "swarm" | "workflow";
     detail?: string;
     reader?: TranscriptReader;
+    reply?: string;
+    finalStep?: ChildStatus;
     pendingTools: (string | null)[];
     stepSeq: number;
   };
@@ -1104,6 +1107,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
           continue;
         }
         if (!isObj(subParsed)) continue;
+        sub.finalStep = childFinalStep(subParsed);
         const stype = subParsed.type;
         const scontent = str(subParsed.content);
         if (stype === "GENERIC" && sub.pendingTools.length) {
@@ -1146,19 +1150,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
           }
         }
       }
+      if (sub.reply && sub.finalStep) closeSubagent(sub.id, sub.finalStep, sub.reply);
     }
     return anyActivity;
   };
 
   try {
     for (;;) {
-      if (args.timeout > 0 && Date.now() - startTime > args.timeout * 1000) {
-        if (hasPendingAsync()) {
-          err(`\n[STATUS_STILL_RUNNING: tasks=${backgroundNames()}]\n`);
-          err(`\n⏳ [任务在后台持续执行中（${backgroundNames()}），达到单次等待上限（${args.timeout}s），保持后台运行]\n`);
-          completed = true;
-          break;
-        }
+      if (hasPendingAsync() || !idle) lastActivity = Date.now();
+      if (args.timeout > 0 && Date.now() - lastActivity > args.timeout * 1000) {
         err(`\n[Agent timeout: 任务执行已达到安全上限（${args.timeout}s）]\n`);
         return 124;
       }
@@ -1256,17 +1256,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
           continue;
         }
 
-        // 3. Background tasks / subagents: a timer not yet due keeps the run; otherwise
-        //    after 180 s quiet, hand them over to background monitoring
+        // 3. Stay attached until the task finishes, is stopped, or the language server goes away.
         if (hasPendingAsync()) {
           for (const t of timerDue.keys()) if (!background.has(t)) timerDue.delete(t);
           const timerPending = [...timerDue.values()].some((due) => Date.now() < due + TIMER_WAKE_GRACE_MS);
-          if (timerPending) continue;
-          if (idle * 200 > backgroundQuietMs()) {
-            err(`\n[STATUS_STILL_RUNNING: tasks=${backgroundNames()}]\n`);
-            err(`\n⏳ [后台任务/子智能体（${backgroundNames()}）持续运行中，达到单次轮询等待上限（180s），已安全转入后台监控]\n`);
-            completed = true;
-            break;
+          if (!timerPending && Date.now() - lastBackgroundReport >= backgroundQuietMs()) {
+            emitBackgroundSnapshot();
+            lastBackgroundReport = Date.now();
           }
           continue;
         }
@@ -1322,12 +1318,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       }
 
       // Subagent launch response: capture child conversationId from invoke_subagent tool output
-      if (stepType === "GENERIC" && (pendingSubagentCalls.length > 0 || /Subagent\s+[0-9a-fA-F-]{8,}\s+is running/i.test(content))) {
+      if (stepType === "GENERIC" && isSubagentLaunch(content, pendingSubagentCalls.length > 0)) {
         const subMatch =
           /["']?conversationId["']?\s*[:=]\s*["']?([0-9a-fA-F-]{8,64})/i.exec(content) ??
           /Subagent\s+([0-9a-fA-F-]{8,64})\s+is running/i.exec(content) ??
           /Conversation ID:\s*([0-9a-fA-F-]{8,64})/i.exec(content);
-        if (subMatch?.[1]) {
+        if (subMatch?.[1] && subMatch[1] !== cid) {
           const subCid = subMatch[1].trim();
           const meta = pendingSubagentCalls.shift();
           if (!activeSubagents.has(subCid)) {
@@ -1359,11 +1355,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
       // Did a subagent finish / reply via SYSTEM_MESSAGE?
       if (stepType === "SYSTEM_MESSAGE" && activeSubagents.size > 0) {
-        const senderMatch = /\bsender=([^\s\]]+)/.exec(content);
-        const senderId = senderMatch?.[1]?.trim();
+        const message = subagentMessage(content);
+        const senderId = message?.sender;
         if (senderId && activeSubagents.has(senderId)) {
           const sub = activeSubagents.get(senderId)!;
-          const isFailed = /Status:\s*(?:ERROR|FAILED|CANCELLED|CANCELED)|failed with|terminated|killed/i.test(content);
+          const result = message?.status ?? sub.finalStep;
+          if (!result) { sub.reply = content; continue; }
+          const isFailed = result === "failed";
           closeSubagent(senderId, isFailed ? "failed" : "done", content);
           err(`\n${isFailed ? "⏹️" : "✅"} [子智能体 ${sub.name} ${isFailed ? "已终止/失败" : "执行完毕，已回传结果"}]\n\n`);
           idle = 0;

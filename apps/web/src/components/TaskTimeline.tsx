@@ -551,6 +551,11 @@ export default function TaskTimeline({
         const titleText = str(ev.name) || str(ev.role) || subId.slice(0, 12);
         const roleText = str(ev.role);
         const detail = str(ev.detail);
+        const lastChild = children.at(-1);
+        const lastAt = lastChild?.at || ev.at;
+        const updated = lastAt && Number.isFinite(Date.parse(lastAt))
+          ? new Date(lastAt).toLocaleTimeString(locale, { hour12: false }) : "";
+        const latestTool = lastChild?.kind === "tool" && lastChild.name ? taskToolLabel(lastChild.name, locale) : "";
         const hasBody = children.length > 0 || Boolean(output);
         const isExpanded = expandedSubagents[subId] ?? (status === "running" && hasBody);
         const toggle = () => {
@@ -671,7 +676,7 @@ export default function TaskTimeline({
                     whiteSpace: "nowrap",
                   }}
                 >
-                  {`${children.length} 步`}
+                  {isZh ? `${children.length} 步` : `${children.length} steps`}
                 </span>
               )}
               <span
@@ -694,6 +699,13 @@ export default function TaskTimeline({
                 )}
               </span>
             </button>
+            {running && status === "running" && (
+              <div style={{ fontSize: 12, lineHeight: 1.6, color: "var(--aurora-accent)", overflowWrap: "anywhere" }}>
+                {isZh ? "子任务执行中" : "Subtask running"}
+                {latestTool && ` · ${latestTool}`}
+                {updated && <time suppressHydrationWarning dateTime={lastAt}> · {isZh ? "最近更新" : "Updated"} {updated}</time>}
+              </div>
+            )}
             {isExpanded && hasBody && (
               <div
                 style={{

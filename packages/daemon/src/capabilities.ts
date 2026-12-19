@@ -1,3 +1,4 @@
+import { codexEfforts } from "./codex-efforts.js";
 import { loadPty } from "./terminal.js";
 import { allAcpAgents } from "./acp-runner/protocol.js";
 import { readCachedAcpModels } from "./acp.js";
@@ -22,6 +23,7 @@ import { workbuddyProductModels } from "./workbuddy-models.js";
 export type Capabilities = Record<string, Record<string, unknown>>;
 
 interface ModelOption {
+  reasoning_efforts?: string[];
   id: string;
   name: string;
   desc: string;
@@ -313,14 +315,15 @@ export function codexConfigValues(text: string): { model: string; effort: string
   let effort = "medium";
   for (const raw of text.split("\n")) {
     const line = raw.trim();
-    const value = () => (line.split("=")[1] ?? "").trim().replaceAll('"', "").replaceAll("'", "");
-    if (line.startsWith("model =")) model = value();
-    else if (line.startsWith("model_reasoning_effort =")) effort = value();
+    if (line.startsWith("[")) break;
+    const pair = /^(model|model_reasoning_effort)\s*=\s*["']([^"']+)["']\s*(?:#.*)?$/.exec(line);
+    if (pair?.[1] === "model") model = pair[2]!;
+    else if (pair) effort = pair[2]!;
   }
   return { model, effort };
 }
 
-async function codexCapabilities(codexPath: string, home: string): Promise<Record<string, unknown>> {
+export async function codexCapabilities(codexPath: string, home: string): Promise<Record<string, unknown>> {
   const codexHome = process.env.CODEX_HOME || join(home, ".codex");
   const { model: defaultModel, effort: defaultEffort } = codexConfigValues(
     await readFile(join(codexHome, "config.toml"), "utf8").catch(() => ""),
@@ -334,11 +337,12 @@ async function codexCapabilities(codexPath: string, home: string): Promise<Recor
     raw.sort((a, b) => Number(a.priority ?? 999) - Number(b.priority ?? 999));
     for (const m of raw) {
       const slug = String(m.slug ?? "");
-      if (!slug || slug === "codex-auto-review" || found.has(slug)) continue;
+      if (!slug || (m.visibility === "hide" && slug !== defaultModel) || slug === "codex-auto-review" || found.has(slug)) continue;
       found.add(slug);
       const name = String(m.display_name ?? slug);
       cachedOptions.push({
         id: slug,
+        reasoning_efforts: codexEfforts(m),
         name: slug === defaultModel ? `${name} (当前主力)` : name,
         desc: String(m.description ?? ""),
       });
@@ -366,18 +370,9 @@ async function codexCapabilities(codexPath: string, home: string): Promise<Recor
     ...cachedOptions,
   ];
 
-  if (models.length === 1) {
-    models.push(
-      { id: "gpt-reserve", name: "GPT-Reserve (极速主力)", desc: "高性价比快速编码与日常任务" },
-      { id: "gpt-6-astra", name: "GPT-6-Astra (前沿旗舰)", desc: "前沿深度多步推理模型，复杂编码首选" },
-      { id: "gpt-5.6-sol", name: "GPT-5.6-Sol (日常主力)", desc: "可靠的主力 Agent 编码模型" },
-      { id: "gpt-5.6-terra", name: "GPT-5.6-Terra", desc: "均衡的高性价比日常模型" },
-      { id: "gpt-5.6-luna", name: "GPT-5.6-Luna", desc: "极速响应日常编码模型" },
-      { id: "gpt-5.5", name: "GPT-5.5 (经典稳定)", desc: "经典全能编码与推理模型" },
-      { id: "o3", name: "o3 (深度思维)", desc: "OpenAI 深度思维链" },
-      { id: "o4-mini", name: "o4-mini", desc: "轻量高速响应" },
-    );
-  }
+  const levels = cachedOptions.find(m => m.id === defaultModel)?.reasoning_efforts
+    ?? (!defaultModel ? cachedOptions[0]?.reasoning_efforts : undefined);
+  if (levels) models[0]!.reasoning_efforts = levels;
   return {
     tool: "codex",
     available: true,
@@ -388,9 +383,7 @@ async function codexCapabilities(codexPath: string, home: string): Promise<Recor
     default_effort: defaultEffort,
     effort_options: [
       { id: "", name: `⚡ 默认 Effort (${defaultEffort})`, desc: `使用本地配置的 reasoning_effort (${defaultEffort})` },
-      { id: "low", name: "Low (快速 / 低思考量)", desc: "轻量思考，极速响应，节省 Token" },
-      { id: "medium", name: "Medium (标准思考量)", desc: "平衡速度与推理质量，适合日常编程" },
-      { id: "high", name: "High (深度推理 / 高思考量)", desc: "深入思维链，攻坚复杂架构与疑难排错" },
+      ...(levels ?? ["low", "medium", "high", "xhigh"]).map(id => ({ id, name: id === "xhigh" ? "XHigh" : id[0]!.toUpperCase() + id.slice(1) })),
     ],
   };
 }

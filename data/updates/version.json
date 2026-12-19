@@ -1,26 +1,25 @@
 {
-  "version": "1.0.219",
-  "title": "Memento v1.0.219",
+  "version": "1.0.220",
+  "title": "Memento v1.0.220",
   "release_notes": "1) 全面淘汰 URL query 传输长期主 JWT，改用 15 分钟短时受限票据 + HttpOnly Cookie，并升级短期访问令牌与滑动刷新机制。\n2) 全仓 7 个工作区接入脱敏限频诊断日志，彻底清零 538 处静默空 catch 并启用 ESLint 门禁防回归。\n3) 升级移动端至 Expo SDK 58 与统一 TypeScript 5.9，打通全端 @memento/core 共享契约并拆解 11 个超千行热点模块。\n4) 推进首页、公开分享页与文档详情 SSR 首屏减负、补齐高频页面中英双语词条，新增真实浏览器 Playwright E2E 与 Prometheus 采集注解。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.219-win-x64.zip",
-      "size": 224207123,
-      "sha256": "d243b1f66ec31da49f8cb63e702da1284a5c93b1e374e86c5113601a66ecf5c4",
-      "sha512": "qz0pTHm+OQpAzPuCP4yGNO+EUjKL/HH/Eo7Ali1u5jZer3OEl81IPzxeWneZqqzjEbnFcsYAEXOonDnYAOOz/g=="
+      "asset_name": "Memento-1.0.220-win-x64.zip",
+      "size": 224337182,
+      "sha256": "262909e7c0d3995d5fd79e9b81a6be7cc312c76da5393ab7ff9ce478c05ee308",
+      "sha512": "T5YuB18csx+DJAQryuEcXYYn4RUWhg2YYSfPfYX3kWBziX1dQ9/J2bqKcRRtbEivGFJUY5RysqlEBpuXZrvWpA=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.219-mac-arm64.zip",
-      "size": 214734858,
-      "sha256": "44192e354b13b7f7894150dd102163ee2865018119e2244af80367410c9ddf76",
-      "sha512": "MEMwwWLWPU4WupmlYo+MfPrncOv4CWc7zEi3zjqCTz3+OF3Ay1MUTIOFBlSQ7K63S8oTE+DxDWF+RoTdSw7ALg=="
+      "asset_name": "Memento-1.0.220-mac-arm64.zip",
+      "size": 214866958,
+      "sha256": "0bd8c5f90676c93c28c34ce0db2e9a8e643f5e42170460a533fc1a42b2fa7a34",
+      "sha512": "tNQ8J77wkgHYDbakG+bVyk/b5xgsOii4jqV2bADdxc+hE66otVQ7t9xv9YPWJToRqkJyzPVTdR6283UCcOmsvA=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.219-linux-x64.tar.gz",
-      "size": 193701361,
-      "sha256": "1ca1c3575b1e44880e9b889d236caa1605d2938c38d01bdeb875ffe1104a1ef4",
-      "sha512": "TPnM3IRzTIpROrFAOyHuZWoHZqicX/e5I2W1MnI8lQv787rPvULSQbizJoI9vx4SHVLI7/69gPDklI8l45IlYw=="
+      "asset_name": "Memento-1.0.220-linux-x64.tar.gz",
+      "size": 193824341,
+      "sha256": "66826df229e0ea5c50774a3fc03a74ef643c8a353e113f9464b2fb17411b86f6",
+      "sha512": "w9To4ateErAdWm6cEe5a59UtUYd29DZIQE1erg+YBr8t9fuGoZtO6a3HD5CjSade2RpR54dLKjoRytvjuor88Q=="
     }
-  },
-  "release_notes_version": "1.0.220"
+  }
 }

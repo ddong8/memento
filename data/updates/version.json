@@ -1,26 +1,25 @@
 {
-  "version": "1.0.220",
-  "title": "Memento v1.0.220",
+  "version": "1.0.221",
+  "title": "Memento v1.0.221",
   "release_notes": "1) 远程任务在后台长时间没有输出时继续跟踪。子任务卡片显示当前工具和最近更新时间，成功报告中提到错误统计时不再误报失败。\n2) Codex 的思考选项跟随执行设备和当前模型。模型支持时可选 XHigh、Max、Ultra 和 Persistent，切换模型、移交会话或额度不足时检查档位兼容性。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.220-win-x64.zip",
-      "size": 224337182,
-      "sha256": "262909e7c0d3995d5fd79e9b81a6be7cc312c76da5393ab7ff9ce478c05ee308",
-      "sha512": "T5YuB18csx+DJAQryuEcXYYn4RUWhg2YYSfPfYX3kWBziX1dQ9/J2bqKcRRtbEivGFJUY5RysqlEBpuXZrvWpA=="
+      "asset_name": "Memento-1.0.221-win-x64.zip",
+      "size": 224344613,
+      "sha256": "3a5f1db81a04d48d14c5d1223edb23e1a04345db567013ef085a01279730a0d0",
+      "sha512": "EYdTm+xrKGmbmQEOvoDuVsXQrA4sKQDyb6XBUmsbiv+6PTHMKlVR8+NwUFv46iih8UBscPi4DtXMxMDNR3iMwQ=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.220-mac-arm64.zip",
-      "size": 214866958,
-      "sha256": "0bd8c5f90676c93c28c34ce0db2e9a8e643f5e42170460a533fc1a42b2fa7a34",
-      "sha512": "tNQ8J77wkgHYDbakG+bVyk/b5xgsOii4jqV2bADdxc+hE66otVQ7t9xv9YPWJToRqkJyzPVTdR6283UCcOmsvA=="
+      "asset_name": "Memento-1.0.221-mac-arm64.zip",
+      "size": 214871011,
+      "sha256": "59c3aaf758ab89d693a712b51f2777eef4c913b5197c5338cd38cb224d3a56b4",
+      "sha512": "nVsni4/OIONZfDTtDwf2CEMWdgmGBIGmLFKxZPShl6l8fU3vtkwT09uoTwGadpXmPwl4IZz+K2V6mY2ui7JJYQ=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.220-linux-x64.tar.gz",
-      "size": 193824341,
-      "sha256": "66826df229e0ea5c50774a3fc03a74ef643c8a353e113f9464b2fb17411b86f6",
-      "sha512": "w9To4ateErAdWm6cEe5a59UtUYd29DZIQE1erg+YBr8t9fuGoZtO6a3HD5CjSade2RpR54dLKjoRytvjuor88Q=="
+      "asset_name": "Memento-1.0.221-linux-x64.tar.gz",
+      "size": 193826181,
+      "sha256": "74b66ae10e540b32e1b7b0bfa164a4fc848c6a6ad026626dd604b5aff164802e",
+      "sha512": "0r7ebgmG4LQOkXnC7WuxKB5tYlwgSqZZ0Gp/ERdRmJEKTDfQVIMwiQi3Zya88D+IEFpMx5Ucnhb8HNRkEMESNg=="
     }
-  },
-  "release_notes_version": "1.0.221"
+  }
 }

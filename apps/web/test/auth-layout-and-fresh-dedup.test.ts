@@ -172,7 +172,8 @@ describe("first-login auth shell isolation", () => {
         );
       }
       if (url.includes("/api/auth/media-ticket")) {
-        return new Response(JSON.stringify({ ticket: "mt_test_scoped", expires_in: 600 }), {
+        const ticket = "header." + Buffer.from(JSON.stringify({ scope: "media_ticket" })).toString("base64url") + ".sig";
+        return new Response(JSON.stringify({ ticket, expires_in: 600 }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });

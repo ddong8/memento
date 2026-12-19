@@ -9,6 +9,7 @@ import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { fmt, useI18n } from "@/lib/i18n";
 import { ImagePreview } from "./ImagePreview";
+import { useMediaSource } from "@/lib/media-source";
 import {
   detectMediaType,
   getFilenameFromUrl,
@@ -67,6 +68,7 @@ function LazyVideoPlayer({ src, title }: { src: string; title?: string }) {
     getServerVideoPlayerChunkLoaded,
   );
   const resolved = useMemo(() => resolveMediaUrl(src), [src]);
+  const previewSrc = useMediaSource(loaded ? null : resolved.playUrl);
 
   return (
     <>
@@ -75,7 +77,7 @@ function LazyVideoPlayer({ src, title }: { src: string; title?: string }) {
         <div className="my-4 rounded-2xl border border-[var(--aurora-border-strong)] bg-black/90 overflow-hidden">
           <video
             ref={applyInlineVideoAttributes}
-            src={appendIosFirstFrameHash(resolved.playUrl)}
+            src={previewSrc ? appendIosFirstFrameHash(previewSrc) : undefined}
             aria-label={title}
             controls
             playsInline

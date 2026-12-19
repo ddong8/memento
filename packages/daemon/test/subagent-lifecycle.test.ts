@@ -48,6 +48,37 @@ it("does not treat a parent id, quoted sender, ordinary progress or background t
   expect(openBackgroundTasks(rows.map(row => JSON.stringify(row)).join("\n"), 0)).toEqual([child]);
 });
 
+it.each([
+  "已完成 1 项，还剩 2 项", "已完成代码修改，下一步跑测试", "Completed 1 of 3 checks",
+  "Completed the first task", "已完成第一步，正在运行测试", "已完成代码修改", "已完成\n下一步继续处理",
+])("keeps partial reports open in live and replay paths until a reliable terminal signal: %s", progress => {
+  const { t, events } = tracker();
+  const rows = [
+    { type: "GENERIC", content: 'Created the following subagent:\n{"conversationId":"' + child + '"}' },
+    { type: "SYSTEM_MESSAGE", content: report(progress) },
+  ];
+  const jsonl = () => rows.map(row => JSON.stringify(row)).join("\n");
+  expect(t.completeFromSystemMessage(report(progress))).toBe(0);
+  expect(openBackgroundTasks(jsonl(), 0)).toEqual([child]);
+  expect(openBackgroundTasks(jsonl(), 0, parent, () => true)).toEqual([]);
+  const failed = report("Status: FAILED");
+  expect(t.completeFromSystemMessage(failed)).toBe(1);
+  expect(events.at(-1)).toMatchObject({ id: child, status: "failed" });
+  rows.push({ type: "SYSTEM_MESSAGE", content: failed });
+  expect(openBackgroundTasks(jsonl(), 0)).toEqual([]);
+});
+
+it.each([
+  "Worker A 已全部完成，单测 44/44 通过",
+  "已完成全部任务，0 项未完成，无剩余问题",
+  "Completed: 126/126 tests passed, 0 remaining",
+  "Worker B 全部完成（12/12 项）",
+  "任务已完成，下一步无需处理",
+  "已完成全部任务（2026/12/19 验收通过）",
+])("accepts completion reports containing full test ratios or negated remaining phrases: %s", body => {
+  expect(subagentMessage(report(body))?.status).toBe("done");
+});
+
 it.each(["Status: FAILED", "Status: CANCELLED", "Status: TIMEOUT", "Subagent terminated", "任务执行失败"])("honors explicit failure %s", msg => {
   expect(subagentMessage(report(msg))?.status).toBe("failed");
 });

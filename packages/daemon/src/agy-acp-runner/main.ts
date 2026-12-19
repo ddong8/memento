@@ -390,10 +390,11 @@ function pollParentTranscript(): void {
     } else if (type === "GENERIC" && (statusRaw === "DONE" || statusRaw === "RUNNING")) {
       const launched = isSubagentLaunch(content, subagents.pendingSubagentMeta.length > 0) ? parseSubagentLaunch(content) : null;
       if (launched) subagents.registerFromTranscript(launched.conversationId, launched.logPath);
-    } else if (type === "SYSTEM_MESSAGE" && content) {
+    }
+    if ((type === "SYSTEM_MESSAGE" || (type === "GENERIC" && statusRaw !== "RUNNING")) && content) {
       const msgIsCancel = isCancelOutput(content);
-      const bgRes = bg.completeFromSystemMessage(content, msgIsCancel);
-      const subEnded = subagents.completeFromSystemMessage(content);
+      const bgRes = bg.completeFromSystemMessage(content, msgIsCancel, type === "SYSTEM_MESSAGE");
+      const subEnded = type === "SYSTEM_MESSAGE" ? subagents.completeFromSystemMessage(content) : 0;
       const asyncFinished = bgRes.asyncFinished || subEnded > 0;
       const endedCount = bgRes.endedCount + subEnded;
       const cancelledCount = bgRes.cancelledCount + (msgIsCancel ? subEnded : 0);
@@ -407,7 +408,7 @@ function pollParentTranscript(): void {
         if (inFlightPrompts === 0 && !hasOpenNonDaemonAsync()) {
           enterWakeup(idx, allCancelled);
         }
-      } else if (awaitingWakeup && idx >= 0 && /\bsender=/.test(content)) {
+      } else if (type === "SYSTEM_MESSAGE" && awaitingWakeup && idx >= 0 && /\bsender=/.test(content)) {
         // SYSTEM_MESSAGE landed slightly after tool_call_update already cleared activeBgTasks:
         // advance wakeupStepIndex so only a PLANNER_RESPONSE strictly after this SYSTEM_MESSAGE confirms completion.
         if (idx > wakeupStepIndex) wakeupStepIndex = idx;

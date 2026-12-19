@@ -15,6 +15,7 @@
  * Codex: `codex exec --json`, or assets/codex_app.mjs, which prints the same lines.
  * Google's Antigravity CLI: `agy -p --output-format stream-json` (AgyCliStreamParser).
  */
+import { AgyBackgroundState, unwrapTranscriptArgs } from "./agy-background.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
 export type AgentEvent = Record<string, unknown> & { kind: string };
@@ -659,12 +660,47 @@ export function codexErrorText(message: string): string {
 }
 
 export class CodexStreamParser extends AgentStreamParser {
-  /** Codex's JSON stream has no dedicated background-task notification. We only trust
-   * explicit Memento background snapshots, not words in a completed shell command. */
   override tracksBackgroundTasks = true;
   private lastError = "";
   private messages: string[] = [];
-  private readonly subagents = new Map<string, { name: string }>();
+  private readonly subagents = new Map<string, { name: string; status: "running" | "done" | "failed" }>();
+  private readonly snapshots = new Set<string>();
+  private readonly pendingSpawns = new Set<string>();
+  rootFinished = false;
+  sawCommand = false;
+  sawDetachedCommand = false;
+  onShellLaunch?: (id: string) => void;
+  onShellFinish?: (id: string) => void;
+
+  /** A spawn call, a thread and a shell item have different lifetimes. Only real threads
+   * belong in the child list. A background snapshot owns just its own set of jobs. */
+  private updateBackground(): void {
+    this.activeBackgroundTasks.clear();
+    for (const id of this.snapshots) this.activeBackgroundTasks.add(id);
+    for (const [id, child] of this.subagents) {
+      if (child.status === "running") this.activeBackgroundTasks.add(id);
+    }
+    this.isStillRunning = this.activeBackgroundTasks.size > 0 || this.pendingSpawns.size > 0;
+  }
+
+  private childEvent(event: AgentEvent, newTurn = false): AgentEvent[] {
+    const id = str(event.id)?.trim();
+    if (!id || id === this.sessionId) return [];
+    const previous = this.subagents.get(id);
+    const state = str(event.status)?.toLowerCase().replace(/_/g, "");
+    const status = /^(failed|errored|error|notfound|interrupted|aborted|cancelled|canceled)$/.test(state ?? "")
+      ? "failed"
+      : /^(done|completed|shutdown|closed)$/.test(state ?? "") ? "done" : "running";
+    const name = str(event.name) || previous?.name || `Codex 子智能体 ${id.slice(0, 8)}`;
+    // A wait response can duplicate turn/completed. Late tool items and spawn acks cannot revive it.
+    if (previous && previous.status !== "running" && !(newTurn && status === "running")) {
+      return event.output ? [{ kind: "subagent", id, output: event.output }] : [];
+    }
+    this.subagents.set(id, { name, status });
+    this.updateBackground();
+    if (previous?.status === status && previous.name === name && !event.detail && !event.output && !event.role) return [];
+    return [{ agent_type: "subagent", ...event, id, name, status }];
+  }
 
   get finalText(): string | undefined {
     return this.messages.join("\n\n").trim() || undefined;
@@ -675,20 +711,13 @@ export class CodexStreamParser extends AgentStreamParser {
     if (!d) return null;
     if (d.type === "memento_event" && isObject(d.event)) {
       const ev = d.event as AgentEvent;
-      if (ev.kind === "subagent" && ev.id != null) {
-        const sid = String(ev.id);
-        const existing = this.subagents.get(sid);
-        const name = str(ev.name) || existing?.name || "Codex 子智能体";
-        this.subagents.set(sid, { name });
-      }
+      if (ev.kind === "subagent" && ev.id != null) return this.childEvent(ev, ev.status === "running");
       if (ev.kind === "background" && Array.isArray(ev.tasks)) {
-        this.activeBackgroundTasks.clear();
+        this.snapshots.clear();
         for (const task of ev.tasks) {
-          if (isObject(task) && typeof task.id === "string" && task.id.trim()) {
-            this.activeBackgroundTasks.add(task.id.trim());
-          }
+          if (isObject(task) && typeof task.id === "string" && task.id.trim()) this.snapshots.add(task.id.trim());
         }
-        this.isStillRunning = this.activeBackgroundTasks.size > 0;
+        this.updateBackground();
       }
       return [ev];
     }
@@ -708,19 +737,7 @@ export class CodexStreamParser extends AgentStreamParser {
         const running = (failed: boolean) => (!done ? "running" : failed ? "failed" : "done");
         const subThreadId = str(d.subagent_thread_id) ?? str(item.subagent_thread_id);
         if (subThreadId && !this.subagents.has(subThreadId)) {
-          this.subagents.set(subThreadId, { name: "Codex 子智能体" });
-          events.push({
-            kind: "subagent",
-            id: subThreadId,
-            name: "Codex 子智能体",
-            agent_type: "subagent",
-            status: "running",
-          });
-        }
-        if (subThreadId) {
-          if (done) this.activeBackgroundTasks.delete(subThreadId);
-          else this.activeBackgroundTasks.add(subThreadId);
-          this.isStillRunning = this.activeBackgroundTasks.size > 0;
+          events.push(...this.childEvent({ kind: "subagent", id: subThreadId, status: "running" }));
         }
         const subTag = subThreadId
           ? { subagent_id: subThreadId, ...(this.subagents.get(subThreadId)?.name ? { subagent_name: this.subagents.get(subThreadId)!.name } : {}) }
@@ -748,12 +765,28 @@ export class CodexStreamParser extends AgentStreamParser {
             const exit = num(item.exit_code);
             const cmd = str(item.command) ?? "";
             const outText = str(item.aggregated_output) ?? "";
-            const detached = /\b(?:nohup|screen|tmux|daemon)\b|&\s*$/i.test(cmd) || /(?:started in background|running in background)/i.test(outText);
-            if (detached) {
-              const pid = /(?:^|\n)\s*\[\d+\]\s+(\d+)\b/.exec(outText)?.[1];
-              if (pid) this.backgroundProcessPids.add(Number(pid));
-            }
+            this.sawCommand = true;
             const toolId = str(item.id);
+            const jobId = (subThreadId ?? "") + ":" + (toolId ?? cmd);
+            const shell = codexCommand(cmd);
+            const detached = /(?:^|[^&\\])&\s*$/.test(shell) || (
+              process.platform === "win32" &&
+              /(?:^|[;&|]\s*)\s*(?:Start-Process|Start-Job|start\s+\/b)\b/i.test(shell) &&
+              !/(?:^|\s)(?:-Wait|\/wait|Wait-Job)\b/i.test(shell)
+            );
+            if (detached) {
+              this.sawDetachedCommand = true;
+              if (!done && d.type === "item.started") this.onShellLaunch?.(jobId);
+              if (done) this.onShellFinish?.(jobId);
+            }
+            // Codex's processId is a protocol handle. A shell job pid is only a
+            // liveness hint, never a signal target or proof of group ownership.
+            if (detached && done && exit === 0) {
+              const pid = Number(/(?:^|\n)\s*\[\d+\]\s+(\d+)\s*(?:\n|$)/.exec(outText)?.[1]);
+              if (Number.isSafeInteger(pid) && pid > 1 && pid <= 0x7fffffff && pid !== process.pid) {
+                this.backgroundProcessPids.add(pid);
+              }
+            }
             events.push({
               kind: "tool",
               id: subThreadId && toolId ? `${subThreadId}:${toolId}` : toolId,
@@ -877,34 +910,14 @@ export class CodexStreamParser extends AgentStreamParser {
               : [];
             const states = isObject(item.agents_states) ? item.agents_states : {};
             const failed = item.status === "failed";
-            if (/^spawn/i.test(collabTool)) {
-              const ids = receivers.length ? receivers : [str(item.id) ?? `codex_sub_${Date.now()}`];
-              for (const rid of ids) {
-                const stObj = isObject(states[rid]) ? states[rid] : {};
-                const agentStatus = str(stObj.status);
-                const subName = this.subagents.get(rid)?.name || `Codex 子智能体 ${rid.slice(0, 8)}`;
-                this.subagents.set(rid, { name: subName });
-                const resolvedStatus =
-                  failed || agentStatus === "errored"
-                    ? "failed"
-                    : agentStatus === "completed" || agentStatus === "shutdown"
-                    ? "done"
-                    : "running";
-                if (resolvedStatus === "running") this.activeBackgroundTasks.add(rid);
-                else this.activeBackgroundTasks.delete(rid);
-                const msg = str(stObj.message);
-                events.push({
-                  kind: "subagent",
-                  id: rid,
-                  name: subName,
-                  agent_type: "subagent",
-                  ...(promptText ? { detail: clip(firstLine(promptText), 200) } : {}),
-                  status: resolvedStatus,
-                  ...(msg ? { output: clipOutput(msg) } : {}),
-                });
-              }
-              this.isStillRunning = this.activeBackgroundTasks.size > 0;
-            } else {
+            const spawning = /^spawn/i.test(collabTool);
+            const callId = str(item.id);
+            if (spawning && callId) {
+              if (done || failed || receivers.length || Object.keys(states).length) this.pendingSpawns.delete(callId);
+              else this.pendingSpawns.add(callId);
+              this.updateBackground();
+            }
+            if (!spawning || (failed && !receivers.length)) {
               const normalizedName =
                 /^wait/i.test(collabTool)
                   ? "wait_agent"
@@ -922,22 +935,20 @@ export class CodexStreamParser extends AgentStreamParser {
                 status: running(failed),
                 ...subTag,
               });
-              for (const [rid, rawState] of Object.entries(states)) {
-                if (!isObject(rawState)) continue;
-                const st = str(rawState.status);
-                if (!st) continue;
-                if (st === "completed" || st === "shutdown" || st === "errored") {
-                  this.activeBackgroundTasks.delete(rid);
-                  const msg = str(rawState.message);
-                  events.push({
-                    kind: "subagent",
-                    id: rid,
-                    status: st === "errored" ? "failed" : "done",
-                    ...(msg ? { output: clipOutput(msg) } : {}),
-                  });
-                }
-              }
-              this.isStillRunning = this.activeBackgroundTasks.size > 0;
+            }
+            for (const rid of new Set([...receivers, ...Object.keys(states)])) {
+              const state = isObject(states[rid]) ? states[rid] : {};
+              const closing = done && !failed && /^close/i.test(collabTool);
+              const status = spawning && failed ? "failed" : closing ? "done" : str(state.status);
+              if (!status && !spawning) continue;
+              const msg = str(state.message);
+              events.push(...this.childEvent({
+                kind: "subagent",
+                id: rid,
+                status: status ?? "running",
+                ...(spawning && promptText ? { detail: clip(firstLine(promptText), 200) } : {}),
+                ...(msg ? { output: clipOutput(msg) } : {}),
+              }, done && /^(send|resume)/i.test(collabTool)));
             }
             break;
           }
@@ -952,6 +963,7 @@ export class CodexStreamParser extends AgentStreamParser {
         break;
       }
       case "turn.completed": {
+        this.rootFinished = true;
         const usage = isObject(d.usage) ? d.usage : {};
         events.push({
           kind: "usage",
@@ -1242,49 +1254,7 @@ export function agyToolOutput(content: string): string {
  *     text_delta?, tool_name?, tool_info?: {name, parameters, output, error?: {type, message}}, subagent_info?}}
  *   {"event":"result","result":{conversation_id, status: SUCCESS|ERROR|…, response, error?, duration_seconds, num_turns, usage}}
  */
-const AGY_BG_STARTED =
-  /(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[0-9a-fA-F-]+\/)?task-\d+)/i;
-const AGY_BG_ENDED = [
-  "finished with result",
-  "The command exited with code",
-  "Command exited with code",
-  "Timer fired",
-  "Timer cancelled",
-  "Status: DONE",
-  "was canceled",
-  "was cancelled",
-  "Status: CANCELLED",
-  "Status: CANCELED",
-  "Status: ERROR",
-  "Status: FAILED",
-  "failed with result",
-];
 
-function unwrapTranscriptArgs(raw: unknown): Json {
-  let obj: Json = {};
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (isObject(parsed)) obj = parsed;
-    } catch {
-      return {};
-    }
-  } else if (isObject(raw)) {
-    obj = { ...raw };
-  }
-  // Antigravity transcript.jsonl often stores tool arg values as JSON-encoded strings (e.g. "\"kubectl ...\"").
-  for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === "string" && v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
-      try {
-        const inner = JSON.parse(v) as unknown;
-        if (typeof inner === "string") obj[k] = inner;
-      } catch (err) {
-        logDaemonDiagIfUnexpected("agent-stream.unwrapJsonArg", err, undefined, { ignoreSyntaxError: true });
-      }
-    }
-  }
-  return obj;
-}
 
 export class AgyCliStreamParser extends AgentStreamParser {
   private messages: string[] = [];
@@ -1307,8 +1277,11 @@ export class AgyCliStreamParser extends AgentStreamParser {
   private pendingTools: Array<{ name: string; args: Json }> = [];
   /** Tool metadata already bound to a specific transcript step_index (prevents double-shift on RUNNING -> DONE). */
   private stepTools = new Map<number, { name: string; args: Json }>();
-  /** Short task IDs (e.g. task-250) for open background tasks observed from transcript. */
-  readonly activeBackgroundTaskIds = new Map<string, string>();
+  /** Keep the final snapshot for task outcome calculation instead of rereading the entire transcript. */
+  readonly background = new AgyBackgroundState();
+  readonly activeBackgroundTaskIds = this.background.commands;
+  private readonly backgroundSteps = new Map<string, number>();
+  transcriptOpenIds?: string[];
   /** Descriptions of open background tasks observed from transcript. */
   private readonly bgDescriptions = new Map<string, string>();
 
@@ -1343,20 +1316,30 @@ export class AgyCliStreamParser extends AgentStreamParser {
    * completed replies within ~400 ms, while deduplicating cleanly when stdout eventually flushes them.
    */
   feedTranscriptStep(step: Json, runStartedAt = 0): AgentEvent[] {
+    const events: AgentEvent[] = [];
     const index = num(step.step_index);
-    if (index === undefined) return [];
     const statusRaw = str(step.status)?.toUpperCase() ?? "";
     const key = `${index}:${statusRaw}`;
-    if (this.seenTranscriptKeys.has(key)) return [];
-
     const createdAt = typeof step.created_at === "string" ? Date.parse(step.created_at) : NaN;
-    if (runStartedAt > 0 && Number.isFinite(createdAt) && createdAt < runStartedAt - 2000) {
-      this.seenTranscriptKeys.add(key);
-      return [];
+    if (runStartedAt > 0 && Number.isFinite(createdAt) && createdAt < runStartedAt - 1000) return [];
+    const { started, ended } = this.background.feed(step, runStartedAt, this.sessionId);
+    for (const [id, result] of ended) {
+      this.activeBackgroundTasks.delete(id);
+      this.bgDescriptions.delete(id);
+      const stepIndex = this.backgroundSteps.get(id);
+      if (stepIndex !== undefined) {
+        this.backgroundedSteps.delete(stepIndex);
+        this.backgroundSteps.delete(id);
+        if (!this.stdoutDoneTools.has(stepIndex)) {
+          this.stdoutDoneTools.add(stepIndex);
+          events.push({ kind: "tool", id: `agy_step_${stepIndex}`, status: result });
+        }
+      }
     }
+    if (ended.size > 0) events.push(this.backgroundSnapshotEvent());
+    if (started) this.activeBackgroundTasks.add(started.fullId);
+    if (index === undefined || (!started && this.seenTranscriptKeys.has(key))) return events;
     this.seenTranscriptKeys.add(key);
-
-    const events: AgentEvent[] = [];
     const type = str(step.type)?.toUpperCase() ?? "";
     const source = str(step.source)?.toUpperCase() ?? "";
     const content = typeof step.content === "string" ? step.content : "";
@@ -1389,14 +1372,10 @@ export class AgyCliStreamParser extends AgentStreamParser {
         tc = this.pendingTools.shift();
         if (tc) this.stepTools.set(index, tc);
       }
-      const bgMatch = statusRaw === "RUNNING" && content.startsWith("Created At:") ? AGY_BG_STARTED.exec(content) : null;
-      if (bgMatch) {
-        const fullId = bgMatch[1]!.trim();
-        const shortId = fullId.split("/").pop()!;
-        if (this.stdoutDoneTools.has(index)) return events;
-        this.backgroundedSteps.add(index);
-        this.activeBackgroundTasks.add(fullId);
-        this.activeBackgroundTaskIds.set(fullId, shortId);
+      if (started) {
+        const { fullId, shortId } = started;
+        this.backgroundSteps.set(fullId, index);
+        if (!this.stdoutDoneTools.has(index)) this.backgroundedSteps.add(index);
         const desc = /Task Description:\s*(.+)/i.exec(content)?.[1]?.trim();
         const name = tc?.name || "run_command";
         const detail = tc ? agyToolDetail(name, tc.args) : desc ? clip(desc, 200) : shortId;
@@ -1417,6 +1396,7 @@ export class AgyCliStreamParser extends AgentStreamParser {
       // tool steps directly from the transcript so the timeline keeps moving live.
       if (
         this.backgroundedSteps.size > 0 &&
+        !this.stdoutDoneTools.has(index) &&
         !this.stdoutEmittedTools.has(index) &&
         (statusRaw === "DONE" || statusRaw === "ERROR" || statusRaw === "FAILED")
       ) {
@@ -1433,24 +1413,6 @@ export class AgyCliStreamParser extends AgentStreamParser {
       }
       return events;
     }
-
-    if (type === "SYSTEM_MESSAGE" && this.activeBackgroundTaskIds.size > 0 && content) {
-      let bgChanged = false;
-      for (const [fullId, shortId] of [...this.activeBackgroundTaskIds]) {
-        const sender = content.includes(`sender=${fullId}`) || content.includes(`sender=${shortId}`);
-        const mentioned = new RegExp(`(?:^|[^\\w-])${shortId}(?!\\d)`).test(content);
-        if (sender || (mentioned && AGY_BG_ENDED.some((kw) => content.includes(kw)))) {
-          this.activeBackgroundTasks.delete(fullId);
-          this.activeBackgroundTaskIds.delete(fullId);
-          this.bgDescriptions.delete(fullId);
-          bgChanged = true;
-          const stepNum = Number(/task-(\d+)$/.exec(shortId)?.[1]);
-          if (Number.isInteger(stepNum)) this.backgroundedSteps.delete(stepNum);
-        }
-      }
-      if (bgChanged) events.push(this.backgroundSnapshotEvent());
-    }
-
     return events;
   }
 

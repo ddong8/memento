@@ -7,6 +7,19 @@ function isSubagentLaunch(content, pending) {
   const body = content.replace(/^(?:Created At:[^\n]*\n)?(?:Completed At:[^\n]*\n)?/, "").trimStart();
   return /^(?:Created the following subagent:|Subagent\s+[\da-f-]{8,64}\s+is running\b)/i.test(body) || pending && /^(?:Launched subagent\b|Subagent started\b|Conversation ID:|\{\s*["']conversationId["'])/i.test(body);
 }
+function hasPartialFraction(text) {
+  for (const match of text.matchAll(/(?:^|[^\d/])(\d+)\s*(?:\/|\bof\b)\s*(\d+)(?![/\d])/gi)) {
+    const done = Number(match[1]);
+    const total = Number(match[2]);
+    if (total > 0 && done < total) return true;
+  }
+  return false;
+}
+function hasInProgressSignal(report) {
+  if (hasPartialFraction(report)) return true;
+  const normalized = report.replace(/(?:0\s*(?:项|个|条)?|无|没有|暂无)\s*(?:未完成|待完成|剩余|遗留|pending|remaining)/gi, "").replace(/(?:未完成|待完成|剩余|pending|remaining)\s*[:：]?\s*0\b/gi, "").replace(/(?:下一步|接下来)\s*(?:无需|不用|不需要)/g, "");
+  return /(?:还剩|剩余|下一步|接下来|仍在|正在|继续处理|尚未|未完成|待完成|进行中|\b(?:in progress|remaining|next step|still running|pending)\b)/i.test(normalized);
+}
 function subagentMessage(content) {
   const message = /(?:^|\n)\s*\[Message\]\s+([^\n]*?)\bcontent=([\s\S]*)/i.exec(content);
   if (!message) return;
@@ -23,15 +36,17 @@ function subagentMessage(content) {
   if (/^(?:(?:subagent|task|worker\s+\S+)\s+)?(?:failed|terminated|killed|cancelled|canceled|timed out|timeout)\b|^(?:子任务|子智能体|任务)?(?:执行失败|已取消|已终止|已超时)/i.test(line)) {
     return { sender, status: "failed" };
   }
-  if (/^(?:进度|正在|progress\b)|(?:仍在|正在|接下来|继续处理|已完成第.{1,8}[项步阶段]|已完成\s*\d+\s*\/\s*\d+|completed step\b|in progress)/i.test(line)) return { sender };
-  if (/^(?:(?:subagent|task|audit|worker\s+\S+)\s+)?(?:completed|finished|done|succeeded)\b|^(?:Worker\s+\S+.{0,60}?)?(?:全部.{0,20})?已(?:经)?(?:全部)?(?:完成|完整落地)/i.test(line)) {
+  const report = message[2].replace(/<\/SYSTEM_MESSAGE>\s*$/i, "").trim();
+  if (hasInProgressSignal(report)) return { sender };
+  const summary = line.replace(/^Worker\s+[^\s（(]+(?:[（(][^）)]*[）)])?\s*/i, "");
+  if (/^(?:(?:subagent|task|audit)\s+)?(?:completed|finished|done|succeeded)(?:[.!。！]*$|[:：]\s*)/i.test(summary) || /^(?:全部.{0,32}已(?:经)?(?:完成|完整落地)|全部(?:完成|完整落地)|已(?:经)?(?:全部完成|完成全部)|(?:子任务|子智能体|任务)已(?:经)?完成(?:[。！!]*$|[，,：:\s])|已(?:经)?完成[。！!]*$)/.test(summary)) {
     return { sender, status: "done" };
   }
   return { sender };
 }
 function childFinalStep(step) {
   if (step.source !== "MODEL" || step.type !== "PLANNER_RESPONSE") return;
-  if (step.status === "FAILED" || step.status === "ERROR" || step.status === "CANCELLED") return "failed";
+  if (step.status === "FAILED" || step.status === "ERROR" || step.status === "CANCELLED" || step.status === "CANCELED") return "failed";
   if (step.status === "DONE" && (!Array.isArray(step.tool_calls) || !step.tool_calls.length)) return "done";
 }
 
@@ -259,6 +274,65 @@ function sqliteRows(path, sql, params = [], timeout = 3e3) {
   }
 }
 
+// packages/daemon/src/agy-background.ts
+var isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+function unwrapTranscriptArgs(raw) {
+  let obj = {};
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (isObject(parsed)) obj = parsed;
+    } catch {
+      return {};
+    }
+  } else if (isObject(raw)) {
+    obj = { ...raw };
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === "string" && v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+      try {
+        const inner = JSON.parse(v);
+        if (typeof inner === "string") obj[k] = inner;
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("agent-stream.unwrapJsonArg", err2, void 0, { ignoreSyntaxError: true });
+      }
+    }
+  }
+  return obj;
+}
+var AGY_BG_STARTED = /(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[0-9a-fA-F-]+\/)?task-\d+)/i;
+var FAILED = /was cancel(?:l)?ed|timer cancel(?:l)?ed|status:\s*(?:cancelled|canceled|failed|error)\b|failed with result|command exited with code -?[1-9]\d*\b|tool execution was cancel(?:l)?ed|task "[^"]+" cancel(?:l)?ed/i;
+var DONE = /finished with result|command exited with code|timer fired|status:\s*done\b|\btask finished\b/i;
+function hasBackgroundEndMarker(content) {
+  return FAILED.test(content) || DONE.test(content);
+}
+function parseBackgroundStart(content) {
+  const m = AGY_BG_STARTED.exec(content);
+  if (!m?.[1]) return null;
+  const fullId = m[1].trim();
+  const shortId = fullId.split("/").pop();
+  const description = /Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || void 0;
+  return { fullId, shortId, description };
+}
+function sameBackgroundTask(id, target) {
+  return id === target || !target.includes("/") && id.endsWith("/" + target) || !id.includes("/") && target.endsWith("/" + id);
+}
+function backgroundEnd(content, id, system) {
+  if (!content || content.includes("File Path: `") || content.includes("The following changes were made by the ")) return;
+  const sender = system ? /(?:^|\s)sender=([^\s\]]+)/.exec(content)?.[1] : void 0;
+  if (sender) {
+    if (!sameBackgroundTask(id, sender)) return;
+  } else {
+    const ids = [...content.matchAll(/(?:[\w-]+\/)?\btask-\d+\b/g)];
+    const index = ids.findIndex((match) => sameBackgroundTask(id, match[0]));
+    if (index < 0) return;
+    const next = ids.slice(index + 1).find((match) => !sameBackgroundTask(id, match[0]));
+    if (index > 0 || next) content = content.slice(ids[index].index, next?.index);
+  }
+  if (FAILED.test(content)) return "failed";
+  if (DONE.test(content)) return "done";
+}
+
 // packages/daemon/src/agy-acp-runner/helpers.ts
 var isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 var str = (v) => typeof v === "string" ? v : v == null ? "" : String(v);
@@ -469,30 +543,6 @@ function formatAskQuestionAnswers(questions, answers) {
   return questions.map((q, i) => `${i + 1}. ${q.question}
 ${(answers[i] ?? "").trim()}`).join("\n\n");
 }
-var AGY_BG_STARTED = /(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[0-9a-fA-F-]+\/)?task-\d+)/i;
-var AGY_BG_ENDED = [
-  "finished with result",
-  "The command exited with code",
-  "Command exited with code",
-  "Timer fired",
-  "Timer cancelled",
-  "Status: DONE",
-  "was canceled",
-  "was cancelled",
-  "Status: CANCELLED",
-  "Status: CANCELED",
-  "Status: ERROR",
-  "Status: FAILED",
-  "failed with result"
-];
-function parseBackgroundStart(content) {
-  const m = AGY_BG_STARTED.exec(content);
-  if (!m?.[1]) return null;
-  const fullId = m[1].trim();
-  const shortId = fullId.split("/").pop();
-  const description = /Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || void 0;
-  return { fullId, shortId, description };
-}
 function parseSubagentLaunch(content) {
   const cidMatch = /["']?conversationId["']?\s*[:=]\s*["']?([0-9a-fA-F-]{8,64})/i.exec(content) ?? /Subagent\s+([0-9a-fA-F-]{8,64})\s+is running/i.exec(content) ?? /Conversation ID:\s*([0-9a-fA-F-]{8,64})/i.exec(content);
   if (!cidMatch?.[1]) return null;
@@ -515,30 +565,6 @@ function timerSeconds(content) {
   if (u.startsWith("h")) return n * 3600;
   if (u.startsWith("m")) return n * 60;
   return n;
-}
-function unwrapTranscriptArgs(raw) {
-  let obj = {};
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw);
-      if (isObj(parsed)) obj = parsed;
-    } catch {
-      return {};
-    }
-  } else if (isObj(raw)) {
-    obj = { ...raw };
-  }
-  for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === "string" && v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
-      try {
-        const inner = JSON.parse(v);
-        if (typeof inner === "string") obj[k] = inner;
-      } catch (err2) {
-        logDaemonDiagIfUnexpected("agy-acp.helpers.unwrapJsonString", err2, void 0, { ignoreSyntaxError: true });
-      }
-    }
-  }
-  return obj;
 }
 function readAgyConversationState(dbPath, conversationId) {
   if (!conversationId || !existsSync(dbPath)) return null;
@@ -568,9 +594,6 @@ function isCascadeIdle(state) {
 }
 function isAsyncToolName(name) {
   return name === "run_command" || name === "schedule" || name === "run_workflow" || name === "bash";
-}
-function hasBackgroundEndMarker(content) {
-  return AGY_BG_ENDED.some((kw) => content.includes(kw));
 }
 function isFailedToolOutput(content) {
   return /(?:^|\n)\s*(?:The )?command exited with code [1-9]\d*\.?|\bStatus:\s*(?:ERROR|FAILED)\b|failed with result/i.test(content);
@@ -1022,10 +1045,9 @@ var BackgroundTaskTracker = class {
   }
   removeByTarget(target) {
     if (!target) return false;
-    const targetShort = target.split("/").pop() || target;
     let removed = false;
     for (const [fullId, bg2] of [...this.activeBgTasks]) {
-      if (fullId.includes(target) || target.includes(fullId) || bg2.shortId === targetShort) {
+      if (sameBackgroundTask(fullId, target)) {
         this.activeBgTasks.delete(fullId);
         if (bg2.toolCallId) {
           const open = this.inProgressTools.get(bg2.toolCallId);
@@ -1186,14 +1208,13 @@ ${cleanToolOutput(content)}`
     });
     return { wasBackgrounded, wasDaemon, removedNonDaemonBg };
   }
-  completeFromSystemMessage(content, msgIsCancel) {
+  completeFromSystemMessage(content, msgIsCancel, system = true) {
     let asyncFinished = false;
     let endedCount = 0;
     let cancelledCount = 0;
     for (const [fullId, bg2] of [...this.activeBgTasks]) {
-      const sender = content.includes(`sender=${fullId}`) || content.includes(`sender=${bg2.shortId}`);
-      const mentioned = new RegExp(`(?:^|[^\\w-])${bg2.shortId}(?!\\d)`).test(content);
-      if (sender || mentioned && hasBackgroundEndMarker(content)) {
+      const result = backgroundEnd(content, fullId, system);
+      if (result) {
         this.activeBgTasks.delete(fullId);
         if (!bg2.isDaemon) {
           asyncFinished = true;
@@ -1205,7 +1226,7 @@ ${cleanToolOutput(content)}`
           if (open) {
             this.inProgressTools.delete(bg2.toolCallId);
             this.completedTools.add(bg2.toolCallId);
-            const failed = isFailedToolOutput(content);
+            const failed = result === "failed" || isFailedToolOutput(content);
             this.deps.emit({
               kind: "tool",
               id: open.id,
@@ -1424,14 +1445,14 @@ function collectDescendants(rootPid, parentToChildren) {
   return result;
 }
 var wmicUnavailable = false;
-function getWindowsDescendantPids(rootPid, execImpl = execFile) {
-  if (!rootPid || rootPid <= 0) return Promise.resolve([]);
+function getWindowsDescendantPids(rootPid, execImpl = execFile, signal) {
+  if (!rootPid || rootPid <= 0 || signal?.aborted) return Promise.resolve([]);
   const queryPowerShell = (resolve) => {
     const psCmd = `Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId)" }`;
     execImpl(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
-      { windowsHide: true, timeout: 5e3 },
+      { windowsHide: true, timeout: 5e3, signal },
       (psErr, psStdout) => {
         if (psErr || !psStdout) {
           resolve([]);
@@ -1462,8 +1483,9 @@ function getWindowsDescendantPids(rootPid, execImpl = execFile) {
     execImpl(
       "wmic",
       ["process", "get", "ProcessId,ParentProcessId"],
-      { windowsHide: true, timeout: 3e3 },
+      { windowsHide: true, timeout: 3e3, signal },
       (err2, stdout) => {
+        if (signal?.aborted) return resolve([]);
         const text = String(stdout || "");
         if (!err2 && text.includes("ParentProcessId")) {
           const map = /* @__PURE__ */ new Map();
@@ -1508,6 +1530,7 @@ function isPidAlive(pid) {
   }
 }
 function isGroupAlive(pgid) {
+  if (process.platform === "win32" || !Number.isSafeInteger(pgid) || pgid <= 1) return false;
   try {
     process.kill(-pgid, 0);
     return true;
@@ -1520,6 +1543,8 @@ function killProcessTree(proc, options) {
   if (!pid || pid <= 0) return Promise.resolve();
   const platform = options?.platform ?? process.platform;
   const execImpl = options?.execFileImpl ?? execFile;
+  const exited = () => options?.groupOnly || typeof proc === "object" && (proc.exitCode != null || proc.signalCode != null);
+  if (exited() && (platform === "win32" || !isGroupAlive(pid))) return Promise.resolve();
   const task = (async () => {
     if (platform === "win32") {
       const descendantsPromise = getWindowsDescendantPids(pid, execImpl).catch(() => []);
@@ -1542,7 +1567,7 @@ function killProcessTree(proc, options) {
       await Promise.all([rootKill, descendantsKill]);
       return;
     }
-    const descendants = await getUnixDescendantPids(pid, execImpl).catch(() => []);
+    const descendants = exited() ? [] : await getUnixDescendantPids(pid, execImpl).catch(() => []);
     const signalTree = (sig) => {
       for (const d of descendants) {
         try {
@@ -1551,7 +1576,7 @@ function killProcessTree(proc, options) {
           logDaemonDiagIfUnexpected("process-tree.killDescendant", err2, { pid: d, sig });
         }
       }
-      if (typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
+      if (!exited() && typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
         try {
           proc.kill(sig);
         } catch (err2) {
@@ -1563,6 +1588,7 @@ function killProcessTree(proc, options) {
       } catch (err2) {
         logDaemonDiagIfUnexpected("process-tree.killGroup", err2, { pid, sig });
       }
+      if (exited()) return;
       try {
         process.kill(pid, sig);
       } catch (err2) {
@@ -1571,7 +1597,7 @@ function killProcessTree(proc, options) {
     };
     const hardKill = async () => {
       signalTree("SIGKILL");
-      await execAsync(execImpl, "pkill", ["-9", "-P", String(pid)], { timeout: 2e3 });
+      if (!exited()) await execAsync(execImpl, "pkill", ["-9", "-P", String(pid)], { timeout: 2e3 });
     };
     if (options?.force) {
       await hardKill();
@@ -1581,7 +1607,7 @@ function killProcessTree(proc, options) {
     const graceMs = Math.max(0, options?.graceMs ?? 800);
     const anyAlive = () => {
       if (typeof proc === "object" && proc.exitCode === null && proc.signalCode === null && isPidAlive(pid)) return true;
-      if (typeof proc === "number" && isPidAlive(pid)) return true;
+      if (!exited() && typeof proc === "number" && isPidAlive(pid)) return true;
       if (isGroupAlive(pid)) return true;
       return descendants.some((d) => isPidAlive(d));
     };
@@ -2423,10 +2449,11 @@ function pollParentTranscript() {
     } else if (type === "GENERIC" && (statusRaw === "DONE" || statusRaw === "RUNNING")) {
       const launched = isSubagentLaunch(content, subagents.pendingSubagentMeta.length > 0) ? parseSubagentLaunch(content) : null;
       if (launched) subagents.registerFromTranscript(launched.conversationId, launched.logPath);
-    } else if (type === "SYSTEM_MESSAGE" && content) {
+    }
+    if ((type === "SYSTEM_MESSAGE" || type === "GENERIC" && statusRaw !== "RUNNING") && content) {
       const msgIsCancel = isCancelOutput(content);
-      const bgRes = bg.completeFromSystemMessage(content, msgIsCancel);
-      const subEnded = subagents.completeFromSystemMessage(content);
+      const bgRes = bg.completeFromSystemMessage(content, msgIsCancel, type === "SYSTEM_MESSAGE");
+      const subEnded = type === "SYSTEM_MESSAGE" ? subagents.completeFromSystemMessage(content) : 0;
       const asyncFinished = bgRes.asyncFinished || subEnded > 0;
       const endedCount = bgRes.endedCount + subEnded;
       const cancelledCount = bgRes.cancelledCount + (msgIsCancel ? subEnded : 0);
@@ -2439,7 +2466,7 @@ function pollParentTranscript() {
         if (inFlightPrompts === 0 && !hasOpenNonDaemonAsync()) {
           enterWakeup(idx, allCancelled);
         }
-      } else if (awaitingWakeup && idx >= 0 && /\bsender=/.test(content)) {
+      } else if (type === "SYSTEM_MESSAGE" && awaitingWakeup && idx >= 0 && /\bsender=/.test(content)) {
         if (idx > wakeupStepIndex) wakeupStepIndex = idx;
         if (msgIsCancel) wakeupTriggerWasCancel = true;
         wakeupDoneConfirmed = false;

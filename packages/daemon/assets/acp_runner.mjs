@@ -440,14 +440,14 @@ function collectDescendants(rootPid, parentToChildren) {
   return result;
 }
 var wmicUnavailable = false;
-function getWindowsDescendantPids(rootPid, execImpl = execFile) {
-  if (!rootPid || rootPid <= 0) return Promise.resolve([]);
+function getWindowsDescendantPids(rootPid, execImpl = execFile, signal) {
+  if (!rootPid || rootPid <= 0 || signal?.aborted) return Promise.resolve([]);
   const queryPowerShell = (resolve) => {
     const psCmd = `Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId)" }`;
     execImpl(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
-      { windowsHide: true, timeout: 5e3 },
+      { windowsHide: true, timeout: 5e3, signal },
       (psErr, psStdout) => {
         if (psErr || !psStdout) {
           resolve([]);
@@ -478,8 +478,9 @@ function getWindowsDescendantPids(rootPid, execImpl = execFile) {
     execImpl(
       "wmic",
       ["process", "get", "ProcessId,ParentProcessId"],
-      { windowsHide: true, timeout: 3e3 },
+      { windowsHide: true, timeout: 3e3, signal },
       (err, stdout) => {
+        if (signal?.aborted) return resolve([]);
         const text = String(stdout || "");
         if (!err && text.includes("ParentProcessId")) {
           const map = /* @__PURE__ */ new Map();
@@ -524,6 +525,7 @@ function isPidAlive(pid) {
   }
 }
 function isGroupAlive(pgid) {
+  if (process.platform === "win32" || !Number.isSafeInteger(pgid) || pgid <= 1) return false;
   try {
     process.kill(-pgid, 0);
     return true;
@@ -536,6 +538,8 @@ function killProcessTree(proc, options) {
   if (!pid || pid <= 0) return Promise.resolve();
   const platform = options?.platform ?? process.platform;
   const execImpl = options?.execFileImpl ?? execFile;
+  const exited = () => options?.groupOnly || typeof proc === "object" && (proc.exitCode != null || proc.signalCode != null);
+  if (exited() && (platform === "win32" || !isGroupAlive(pid))) return Promise.resolve();
   const task = (async () => {
     if (platform === "win32") {
       const descendantsPromise = getWindowsDescendantPids(pid, execImpl).catch(() => []);
@@ -558,7 +562,7 @@ function killProcessTree(proc, options) {
       await Promise.all([rootKill, descendantsKill]);
       return;
     }
-    const descendants = await getUnixDescendantPids(pid, execImpl).catch(() => []);
+    const descendants = exited() ? [] : await getUnixDescendantPids(pid, execImpl).catch(() => []);
     const signalTree = (sig) => {
       for (const d of descendants) {
         try {
@@ -567,7 +571,7 @@ function killProcessTree(proc, options) {
           logDaemonDiagIfUnexpected("process-tree.killDescendant", err, { pid: d, sig });
         }
       }
-      if (typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
+      if (!exited() && typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
         try {
           proc.kill(sig);
         } catch (err) {
@@ -579,6 +583,7 @@ function killProcessTree(proc, options) {
       } catch (err) {
         logDaemonDiagIfUnexpected("process-tree.killGroup", err, { pid, sig });
       }
+      if (exited()) return;
       try {
         process.kill(pid, sig);
       } catch (err) {
@@ -587,7 +592,7 @@ function killProcessTree(proc, options) {
     };
     const hardKill = async () => {
       signalTree("SIGKILL");
-      await execAsync(execImpl, "pkill", ["-9", "-P", String(pid)], { timeout: 2e3 });
+      if (!exited()) await execAsync(execImpl, "pkill", ["-9", "-P", String(pid)], { timeout: 2e3 });
     };
     if (options?.force) {
       await hardKill();
@@ -597,7 +602,7 @@ function killProcessTree(proc, options) {
     const graceMs = Math.max(0, options?.graceMs ?? 800);
     const anyAlive = () => {
       if (typeof proc === "object" && proc.exitCode === null && proc.signalCode === null && isPidAlive(pid)) return true;
-      if (typeof proc === "number" && isPidAlive(pid)) return true;
+      if (!exited() && typeof proc === "number" && isPidAlive(pid)) return true;
       if (isGroupAlive(pid)) return true;
       return descendants.some((d) => isPidAlive(d));
     };

@@ -6,6 +6,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { SiWechat } from "@/components/icons/BrandIcons";
 import { resolveMediaUrl, getFilenameFromUrl } from "./media-utils";
 import { markDirectFailed } from "@/lib/p2p";
+import { mediaSource, readyMediaSource, useMediaTicketReady } from "@/lib/media-source";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { shareMediaFile } from "@/lib/media-share";
 
@@ -144,7 +145,8 @@ export function ImageViewerModal({
   }, [images]);
 
   const currentItem = normalizedList[currentIndex] || normalizedList[0];
-  const activeSrc = useFallback && currentItem?.fallbackSrc ? currentItem.fallbackSrc : currentItem?.src || "";
+  const mediaReady = useMediaTicketReady(isOpen && normalizedList.some(item => !!item.fallbackSrc || item.src.includes("/api/")));
+  const activeSrc = mediaSource(useFallback && currentItem?.fallbackSrc ? currentItem.fallbackSrc : currentItem?.src || "", mediaReady) ?? "";
 
   const resetTransform = useCallback(() => {
     setZoom(1);
@@ -339,9 +341,18 @@ export function ImageViewerModal({
   const handleDownload = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!currentItem) return;
+    const rawTarget = currentItem.downloadUrl || currentItem.src;
+    let resolvedTarget = (await readyMediaSource(rawTarget)) || rawTarget;
     try {
       const filename = currentItem.title || "image.png";
-      const res = await fetch(currentItem.downloadUrl || currentItem.src);
+      let res = await fetch(resolvedTarget);
+      if (res.status === 401 || res.status === 403) {
+        const refreshed = await readyMediaSource(rawTarget, { force: true });
+        if (refreshed) {
+          resolvedTarget = refreshed;
+          res = await fetch(resolvedTarget);
+        }
+      }
       if (!res.ok) throw new Error("Network response error");
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
@@ -355,7 +366,7 @@ export function ImageViewerModal({
       showInAppToast("已下载原图", filename);
     } catch {
       // Fallback: direct download link opening
-      window.open(currentItem.downloadUrl || currentItem.src, "_blank");
+      window.open(resolvedTarget, "_blank");
     }
   };
 
@@ -430,13 +441,17 @@ export function ImageViewerModal({
           <button
             type="button"
             onClick={() =>
-              void shareMediaFile({
-                url: currentItem.downloadUrl,
-                localPath: currentItem.localPath,
-                filename: currentItem.title,
-                title: currentItem.title,
-                preferWeChat: true,
-              })
+              void (async () => {
+                const rawTarget = currentItem.downloadUrl || currentItem.src;
+                const targetUrl = (await readyMediaSource(rawTarget)) || rawTarget;
+                await shareMediaFile({
+                  url: targetUrl,
+                  localPath: currentItem.localPath,
+                  filename: currentItem.title,
+                  title: currentItem.title,
+                  preferWeChat: true,
+                });
+              })()
             }
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[#07C160] hover:bg-[#07C160]/20 transition-all active:scale-95"
             aria-label="分享图片"
@@ -541,7 +556,7 @@ export function ImageViewerModal({
         ) : (
           <img
             key={activeSrc}
-            src={activeSrc}
+            src={activeSrc || undefined}
             alt={currentItem.alt || currentItem.title}
             onError={() => {
               if (activeSrc.startsWith("/p2p/")) {
@@ -595,7 +610,7 @@ export function ImageViewerModal({
                   }`}
                 >
                   <img
-                    src={item.src}
+                    src={mediaSource(item.src, mediaReady) ?? undefined}
                     alt={`Thumbnail ${idx + 1}`}
                     onError={(e) => {
                       if (item.fallbackSrc && !e.currentTarget.dataset.fallbackApplied) {

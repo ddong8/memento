@@ -10,15 +10,71 @@ const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 let cachedTicket: string | null = null;
 let cachedExpiresAtMs = 0;
+let refreshAtMs = 0;
+let renewalTimer: ReturnType<typeof setTimeout> | undefined;
+let renewalUsers = 0;
+const subscribers = new Set<() => void>();
 let cachedOwnerToken: string | null = null;
 let cachedApiBase: string | null = null;
 
 let inflightPromise: Promise<string | null> | null = null;
+let inflightController: AbortController | null = null;
 let inflightOwnerToken: string | null = null;
 let inflightApiBase: string | null = null;
 
 let ticketEpoch = 0;
-let lastFailureAt = 0;
+let retryAtMs = 0;
+
+function notifyTicketChange(): void {
+  for (const listener of subscribers) listener();
+}
+
+export function subscribeMediaTicket(listener: () => void): () => void {
+  subscribers.add(listener);
+  return () => { subscribers.delete(listener); };
+}
+
+function cancelRenewal(): void {
+  if (renewalTimer !== undefined) clearTimeout(renewalTimer);
+  renewalTimer = undefined;
+}
+
+function scheduleRenewal(): void {
+  cancelRenewal();
+  if (!renewalUsers || (!refreshAtMs && !retryAtMs) || inflightPromise) return;
+  const next = Math.max(refreshAtMs, retryAtMs);
+  renewalTimer = setTimeout(() => {
+    renewalTimer = undefined;
+    const activeToken = _getToken();
+    if (activeToken) void ensureMediaTicket(activeToken);
+    else clearMediaTicket();
+  }, Math.max(0, next - Date.now()));
+}
+
+/** Renew relative to the issued lifetime. A suspended tab also catches up on resume. */
+export function startMediaTicketRenewal(): () => void {
+  const resume = (event?: Event) => {
+    if (document.visibilityState === "hidden") return;
+    if (event?.type === "online") retryAtMs = 0;
+    const token = _getToken();
+    if (token) void ensureMediaTicket(token);
+    else clearMediaTicket();
+  };
+  renewalUsers++;
+  window.addEventListener("focus", resume);
+  window.addEventListener("pageshow", resume);
+  window.addEventListener("online", resume);
+  document.addEventListener("visibilitychange", resume);
+  scheduleRenewal();
+  resume();
+  return () => {
+    window.removeEventListener("focus", resume);
+    window.removeEventListener("pageshow", resume);
+    window.removeEventListener("online", resume);
+    document.removeEventListener("visibilitychange", resume);
+    if (--renewalUsers === 0) cancelRenewal();
+  };
+}
 
 function decodeBase64UrlToUtf8(segment: string): string | null {
   if (!segment || !BASE64URL_RE.test(segment)) return null;
@@ -79,6 +135,10 @@ export function isLikelyScopedTicket(tok: string): boolean {
 /** Clears the cached short-lived media ticket and cancels any pending in-flight write-back. */
 export function clearMediaTicket(): void {
   ticketEpoch += 1;
+  inflightController?.abort();
+  inflightController = null;
+  cancelRenewal();
+  refreshAtMs = 0;
   cachedTicket = null;
   cachedExpiresAtMs = 0;
   cachedOwnerToken = null;
@@ -86,34 +146,26 @@ export function clearMediaTicket(): void {
   inflightPromise = null;
   inflightOwnerToken = null;
   inflightApiBase = null;
-  lastFailureAt = 0;
+  retryAtMs = 0;
+  notifyTicketChange();
 }
 
-/**
- * Returns the cached short-lived scoped media ticket bound to the active `dr_token` & API base.
- * Triggers a silent background refresh when within 90s of expiration.
- */
+/** A render-safe snapshot. Never reuse a ticket after an account or server change. */
+export function peekMediaTicket(): string | null {
+  if (!cachedTicket || cachedExpiresAtMs <= Date.now() || cachedOwnerToken !== _getToken()) return null;
+  return cachedApiBase === getApiBase().replace(/\/+$/, "") ? cachedTicket : null;
+}
+
 export function getCachedMediaTicket(): string | null {
-  if (!cachedTicket) return null;
-  const activeToken = _getToken();
-  const activeBase = getApiBase().replace(/\/+$/, "");
-  if (!activeToken || cachedOwnerToken !== activeToken || cachedApiBase !== activeBase) {
-    clearMediaTicket();
-    return null;
+  const ticket = peekMediaTicket();
+  if (cachedTicket && Date.now() >= refreshAtMs && !inflightPromise && Date.now() >= retryAtMs) {
+    // URL builders are also used during React render. Do not synchronously change the store there.
+    const epoch = ticketEpoch;
+    queueMicrotask(() => {
+      if (ticketEpoch === epoch && !inflightPromise) void ensureMediaTicket();
+    });
   }
-  const now = Date.now();
-  if (cachedExpiresAtMs <= now) {
-    cachedTicket = null;
-    cachedExpiresAtMs = 0;
-    if (!inflightPromise && now - lastFailureAt >= FAILURE_BACKOFF_MS) {
-      void ensureMediaTicket(activeToken);
-    }
-    return null;
-  }
-  if (cachedExpiresAtMs - now <= REFRESH_LEAD_MS && !inflightPromise && now - lastFailureAt >= FAILURE_BACKOFF_MS) {
-    void ensureMediaTicket(activeToken);
-  }
-  return cachedTicket;
+  return ticket;
 }
 
 /**
@@ -121,7 +173,7 @@ export function getCachedMediaTicket(): string | null {
  * `memento_media_ticket` cookie is minted via `POST /api/auth/media-ticket`.
  * Deduplicates concurrent calls and binds cache entries to the caller's access token.
  */
-export function ensureMediaTicket(token?: string | null): Promise<string | null> {
+export function ensureMediaTicket(token?: string | null, opts?: { force?: boolean }): Promise<string | null> {
   const activeToken = (token ?? _getToken())?.trim() || null;
   if (!activeToken) {
     clearMediaTicket();
@@ -133,26 +185,36 @@ export function ensureMediaTicket(token?: string | null): Promise<string | null>
 
   const base = getApiBase().replace(/\/+$/, "");
   const now = Date.now();
+  const force = opts?.force === true;
 
-  if (
-    cachedTicket &&
-    cachedOwnerToken === activeToken &&
-    cachedApiBase === base &&
-    cachedExpiresAtMs - now > REFRESH_LEAD_MS
-  ) {
-    return Promise.resolve(cachedTicket);
+  if (inflightPromise && inflightOwnerToken === activeToken && inflightApiBase === base) return inflightPromise;
+  if (inflightPromise || (cachedOwnerToken !== null && (cachedOwnerToken !== activeToken || cachedApiBase !== base))) {
+    clearMediaTicket();
   }
-
-  if (inflightPromise && inflightOwnerToken === activeToken && inflightApiBase === base) {
-    return inflightPromise;
-  }
+  if (!force && cachedTicket && now < refreshAtMs) return Promise.resolve(cachedTicket);
+  if (!force && now < retryAtMs) return Promise.resolve(peekMediaTicket());
+  cancelRenewal();
+  cachedOwnerToken = activeToken;
+  cachedApiBase = base;
 
   const myEpoch = ticketEpoch;
-  let run: Promise<string | null> | null = null;
-  run = (async (): Promise<string | null> => {
+  const request = new AbortController();
+  inflightController = request;
+  // A hung renewal must not permanently block all subsequent media opens.
+  const requestTimeout = setTimeout(() => request.abort(), 10_000);
+  request.signal.addEventListener("abort", () => clearTimeout(requestTimeout), { once: true });
+  const failed = () => {
+    if (myEpoch !== ticketEpoch) return null;
+    const remaining = cachedExpiresAtMs - Date.now();
+    // A short-lived ticket may have less than the usual backoff left.
+    retryAtMs = Date.now() + (remaining > 0 ? Math.min(FAILURE_BACKOFF_MS, Math.max(1000, remaining / 2)) : FAILURE_BACKOFF_MS);
+    return peekMediaTicket();
+  };
+  const run = (async (): Promise<string | null> => {
     try {
       const res = await fetch(`${base}/api/auth/media-ticket`, {
         method: "POST",
+        signal: request.signal,
         credentials: "include",
         headers: {
           Authorization: `Bearer ${activeToken}`,
@@ -164,48 +226,50 @@ export function ensureMediaTicket(token?: string | null): Promise<string | null>
       if (myEpoch !== ticketEpoch) return null;
 
       if (!res.ok) {
-        lastFailureAt = Date.now();
         if (res.status === 401 || res.status === 403) {
           cachedTicket = null;
           cachedExpiresAtMs = 0;
         }
         logWebDiag("media-ticket:http-error", new Error(`HTTP ${res.status}`), { status: res.status });
-        return null;
+        return failed();
       }
 
       const data = (await res.json()) as Partial<MediaTicketPayload> | null;
       if (myEpoch !== ticketEpoch) return null;
 
-      const latestStored = _getToken();
-      if (latestStored && latestStored !== activeToken) {
+      if (_getToken() !== activeToken || getApiBase().replace(/\/+$/, "") !== base) {
+        clearMediaTicket();
         return null;
       }
 
       const nextTicket = typeof data?.ticket === "string" ? data.ticket.trim() : "";
-      if (!nextTicket || !isLikelyScopedTicket(nextTicket)) {
-        lastFailureAt = Date.now();
-        logWebDiag("media-ticket:invalid-ticket", new Error("Server returned non-scoped media ticket"));
-        return null;
+      const receivedAt = Date.now();
+      const expiresAt = normalizeExpiresAtMs(data?.expires_at, data?.expires_in, now);
+      if (!nextTicket || !isLikelyScopedTicket(nextTicket) || expiresAt <= receivedAt) {
+        logWebDiag("media-ticket:invalid-ticket", new Error("Server returned an invalid or expired media ticket"));
+        return failed();
       }
 
       cachedTicket = nextTicket;
-      cachedExpiresAtMs = normalizeExpiresAtMs(data?.expires_at, data?.expires_in);
-      cachedOwnerToken = activeToken;
-      cachedApiBase = base;
-      lastFailureAt = 0;
+      cachedExpiresAtMs = expiresAt;
+      refreshAtMs = expiresAt - Math.min(REFRESH_LEAD_MS, Math.floor((expiresAt - receivedAt) / 3));
+      retryAtMs = 0;
       return nextTicket;
     } catch (err) {
-      lastFailureAt = Date.now();
+      if (myEpoch !== ticketEpoch) return null;
       logWebDiagIfUnexpected("media-ticket:fetch", err);
-      return null;
-    } finally {
-      if (inflightPromise === run) {
-        inflightPromise = null;
-        inflightOwnerToken = null;
-        inflightApiBase = null;
-      }
+      return failed();
     }
-  })();
+  })().finally(() => {
+    clearTimeout(requestTimeout);
+    if (inflightPromise !== run) return;
+    inflightController = null;
+    inflightPromise = null;
+    inflightOwnerToken = null;
+    inflightApiBase = null;
+    scheduleRenewal();
+    notifyTicketChange();
+  });
 
   inflightPromise = run;
   inflightOwnerToken = activeToken;

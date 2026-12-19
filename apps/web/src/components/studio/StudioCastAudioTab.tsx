@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaTicketReady } from "@/lib/media-source";
+
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -37,6 +39,7 @@ export function StudioCastAudioTab({
   onReloadEpisode,
   onNotify,
 }: StudioCastAudioTabProps) {
+  const mediaReady = useMediaTicketReady();
   const { t } = useI18n();
   const st = t.studio;
 
@@ -59,7 +62,7 @@ export function StudioCastAudioTab({
               <div className="flex items-center gap-2.5">
                 {ch.reference_path ? (
                   <img
-                    src={studioAssetUrl(ch.reference_path)}
+                    src={mediaReady ? studioAssetUrl(ch.reference_path) : undefined}
                     alt={ch.name}
                     className="h-12 w-12 rounded-lg object-cover shrink-0"
                   />

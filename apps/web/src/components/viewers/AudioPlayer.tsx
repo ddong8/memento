@@ -7,6 +7,7 @@ import { showInAppToast } from "@/lib/native-notify";
 import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/lib/media-share";
 import { useMediaInspector } from "./MediaInspectorContext";
 import { formatTime, resolveMediaUrl, useDirectSrc } from "./media-utils";
+import { readyMediaSource, useFreshMediaSource } from "@/lib/media-source";
 import { useMediaSessionIntegration } from "./media-session";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
@@ -33,7 +34,8 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
   const { src: directSrc, fail: directFailed } = useDirectSrc(resolved);
   const playUrl = directSrc ?? "";
   const displayTitle = (title && title.includes(".") ? title : "") || resolvedFilename || title || "audio-file";
-  const finalDownloadUrl = downloadUrl || resolvedDownload || playUrl;
+  const rawDownloadUrl = downloadUrl || resolvedDownload || playUrl;
+  const finalDownloadUrl = useFreshMediaSource(rawDownloadUrl) ?? "";
 
   let downloadFilename = displayTitle;
   const ext = resolvedFilename.split(".").pop();
@@ -106,8 +108,9 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
   };
 
   const handleShare = async () => {
+    const targetUrl = (await readyMediaSource(rawDownloadUrl)) ?? finalDownloadUrl;
     await shareMediaFile({
-      url: finalDownloadUrl,
+      url: targetUrl,
       localPath,
       filename: downloadFilename,
       title: displayTitle,
@@ -195,7 +198,7 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
             {copied ? <Icon name="check" size={14} className="text-emerald-500" /> : <Icon name="copy" size={14} />}
           </button>
           <a
-            href={finalDownloadUrl}
+            href={finalDownloadUrl || undefined}
             download={downloadFilename}
             target="_blank"
             rel="noopener noreferrer"

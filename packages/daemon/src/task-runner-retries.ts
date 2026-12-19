@@ -493,7 +493,10 @@ export function evaluateTaskOutcome(input: TaskOutcomeInput): TaskOutcome {
   const hasStillRunningTag = out.stdout.includes("STATUS_STILL_RUNNING") || fullErr.includes("STATUS_STILL_RUNNING");
   // Google's agy CLI: its conversation's transcript says which background tasks ended. Its stream and the
   // agent's words don't (2026-11-19: both tasks of a run on vps3 exited 0 and it still read as left running).
-  const agyOpen = officialAgy && parser?.sessionId ? agyCliOpenBackgroundTasks(parser.sessionId, startedAt, undefined, agyAcpAppDataDir) : undefined;
+  const agyOpen = officialAgy && parser?.sessionId
+    ? (parser instanceof AgyCliStreamParser ? parser.transcriptOpenIds : undefined)
+      ?? agyCliOpenBackgroundTasks(parser.sessionId, startedAt, undefined, agyAcpAppDataDir)
+    : undefined;
   const isStillRunning = hasStillRunningTag
     ? true
     : agyOpen

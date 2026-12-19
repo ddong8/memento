@@ -11,7 +11,7 @@ import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 import { deviceRelayUrl, fileDevice } from "@/lib/file-devices";
 import { fmt, useI18n } from "@/lib/i18n";
 import { shareMediaFile } from "@/lib/media-share";
-import { getCachedMediaTicket } from "@/lib/media-ticket";
+import { readyMediaSource, useFreshMediaSource, useMediaSource } from "@/lib/media-source";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { directMediaUrl, markDirectFailed } from "@/lib/p2p";
 import { cacheVideoInBackground, evictCachedVideo, getCachedVideoUrl, peekCachedVideoUrl } from "@/lib/video-cache";
@@ -136,6 +136,7 @@ export function useVideoPlayerController({
   const qualityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryController = useRef<AbortController | null>(null);
   const lastTimeUpdateRef = useRef<number>(0);
   const lastSavePosTimeRef = useRef<number>(0);
   const retryCountRef = useRef<number>(0);
@@ -192,6 +193,8 @@ export function useVideoPlayerController({
     setResolved(relayMedia);
     setCachedBlobUrl(memHit);
     setIsCached(Boolean(memHit));
+    setIsRecovering(false);
+    setRetryCount(0);
     setHasError(false);
     setIsLoading(true);
     setDirect(!memHit && relayMedia.playUrl.includes("/files/stream/") ? "trying" : "off");
@@ -316,9 +319,10 @@ export function useVideoPlayerController({
   }, [brightness, filterMode]);
 
   const { playUrl, downloadUrl: resolvedDownload, localPath, filename: resolvedFilename } = resolved;
-  const effectivePlayUrl = cachedBlobUrl || playUrl;
+  const effectivePlayUrl = useMediaSource(cachedBlobUrl || (direct === "trying" ? null : playUrl)) ?? "";
   const displayTitle = (title && title.includes(".") ? title : "") || resolvedFilename || title || "video-file";
-  const finalDownloadUrl = downloadUrl || cachedBlobUrl || resolvedDownload || playUrl;
+  const rawDownloadUrl = downloadUrl || cachedBlobUrl || resolvedDownload || playUrl;
+  const finalDownloadUrl = useFreshMediaSource(rawDownloadUrl) ?? "";
 
   let downloadFilename = displayTitle;
   const ext = resolvedFilename.split(".").pop();
@@ -385,7 +389,16 @@ export function useVideoPlayerController({
     triggerControlsActivity();
   }, [triggerControlsActivity, triggerFlashAction, vp.filterNormalFlash, vp.filterVividFlash, vp.filterWarmFlash]);
 
+  useEffect(() => {
+    retryCountRef.current = 0;
+    return () => {
+      retryController.current?.abort();
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, [activeSrc]);
+
   const handleVideoError = useCallback(() => {
+    retryController.current?.abort();
     const v = videoRef.current;
     const currentPos = v?.currentTime || currentTime;
 
@@ -408,7 +421,7 @@ export function useVideoPlayerController({
     if (resolved.playUrl.startsWith("memento-media://")) {
       const fallbackUrl =
         resolved.relayUrl ||
-        deviceRelayUrl(localPath || "", resolvedFilename, fileDevice(localPath), getCachedMediaTicket());
+        deviceRelayUrl(localPath || "", resolvedFilename, fileDevice(localPath));
       resumeAtRef.current = currentPos;
       setResolved((prev) => ({
         ...prev,
@@ -423,29 +436,35 @@ export function useVideoPlayerController({
       setRetryCount(retryCountRef.current);
       setIsRecovering(true);
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = setTimeout(() => {
-        if (videoRef.current) {
-          const baseSrc = videoSrc.replace(/([?&])_retry=\d+/, "").replace(/([?&])_t=\d+/, "");
-          const sep = baseSrc.includes("?") ? "&" : "?";
-          const retryUrl = `${baseSrc}${sep}_retry=${retryCountRef.current}&_t=${Date.now()}`;
-          videoRef.current.src = retryUrl;
-          videoRef.current.load();
-
-          const onCanPlayOnce = () => {
-            if (videoRef.current) {
-              videoRef.current.currentTime = currentPos;
-              videoRef.current.play().catch((err) => {
-                logWebDiagIfUnexpected("video-player:retry-play", err);
-              });
-            }
-            setIsRecovering(false);
-            setHasError(false);
-            retryCountRef.current = 0;
-            setRetryCount(0);
-            videoRef.current?.removeEventListener("canplay", onCanPlayOnce);
-          };
-          videoRef.current.addEventListener("canplay", onCanPlayOnce, { once: true });
+      const controller = new AbortController();
+      retryController.current = controller;
+      retryTimerRef.current = setTimeout(async () => {
+        if (controller.signal.aborted || !v || videoRef.current !== v) return;
+        const fresh = await readyMediaSource(videoSrc, { force: true });
+        if (controller.signal.aborted || videoRef.current !== v) return;
+        if (!fresh) {
+          setIsLoading(false);
+          setIsRecovering(false);
+          setHasError(true);
+          return;
         }
+        const retryUrl = new URL(fresh, window.location.href);
+        retryUrl.searchParams.set("_retry", String(retryCountRef.current));
+        retryUrl.searchParams.set("_t", String(Date.now()));
+        const onCanPlayOnce = () => {
+          if (controller.signal.aborted || videoRef.current !== v) return;
+          v.currentTime = currentPos;
+          v.play().catch((err) => {
+            logWebDiagIfUnexpected("video-player:retry-play", err);
+          });
+          setIsRecovering(false);
+          setHasError(false);
+          retryCountRef.current = 0;
+          setRetryCount(0);
+        };
+        v.addEventListener("canplay", onCanPlayOnce, { once: true, signal: controller.signal });
+        v.src = retryUrl.href;
+        v.load();
       }, retryCountRef.current * 1000);
       return;
     }
@@ -970,11 +989,12 @@ export function useVideoPlayerController({
       }
     }
     if (d && typeof d.openExternal === "function") {
-      d.openExternal(finalDownloadUrl);
-    } else {
+      const targetUrl = (await readyMediaSource(rawDownloadUrl)) ?? finalDownloadUrl;
+      if (targetUrl) d.openExternal(targetUrl);
+    } else if (finalDownloadUrl) {
       window.open(finalDownloadUrl, "_blank", "noopener,noreferrer");
     }
-  }, [displayTitle, finalDownloadUrl, localPath, vp.openedLocalPlayerToast]);
+  }, [displayTitle, finalDownloadUrl, localPath, rawDownloadUrl, vp.openedLocalPlayerToast]);
 
   const handleRevealFolder = useCallback(() => {
     const d = desktop();
@@ -985,8 +1005,9 @@ export function useVideoPlayerController({
   }, [displayTitle, localPath, vp.revealedInFinderToast]);
 
   const handleShare = useCallback(async () => {
+    const targetUrl = (await readyMediaSource(rawDownloadUrl)) ?? finalDownloadUrl;
     const res = await shareMediaFile({
-      url: finalDownloadUrl,
+      url: targetUrl,
       localPath,
       filename: downloadFilename,
       title: displayTitle,
@@ -997,7 +1018,7 @@ export function useVideoPlayerController({
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
     }
-  }, [displayTitle, downloadFilename, finalDownloadUrl, localPath]);
+  }, [displayTitle, downloadFilename, finalDownloadUrl, localPath, rawDownloadUrl]);
 
   const touchGestures = useVideoTouchGestures({
     videoRef,

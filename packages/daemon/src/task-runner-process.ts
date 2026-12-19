@@ -1,16 +1,18 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface, type Interface as ReadlineInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { AcpAgent } from "./acp-runner/protocol.js";
 import { defaultToolRegistry, type ToolAdapter, type ToolAdapterRegistry } from "./adapters/tool-adapter.js";
 import { AgyCliStreamParser, ClaudeStreamParser, CodexStreamParser, cleanSessionId, type AgentEvent } from "./agent-stream.js";
-import { agyCliOpenBackgroundTasks, AgyCliTranscriptTailer } from "./antigravity.js";
+import { AgyCliTranscriptTailer } from "./antigravity.js";
 import { homeDir, loadConfig } from "./config.js";
 import { LineDecoder } from "./console-text.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { findExecutable, killProcessTree, prepareCommand } from "./exec-env.js";
 import { STEER_AFTER_ANSWER_MS, TIMED_OUT, claudeUserMessage, type RunSpec } from "./task-adapters.js";
 import { missingAgentCliTip } from "./task-runner-retries.js";
+import { descendantShellGroups, getWindowsDescendantPids, isGroupAlive } from "./process-tree.js";
 
 export const MAX_TASK_OUTPUT_CHARS = 2_500_000;
 
@@ -87,6 +89,7 @@ export function appendCappedOutput(current: string, chunk: string, limit = MAX_T
 }
 
 export interface RunTaskProcessHooks {
+  signal?: AbortSignal;
   out: { stdout: string; stderr: string };
   onSpawn: (proc: ChildProcess) => void;
   onChunk: (stream: "stdout" | "stderr", text: string) => void;
@@ -102,7 +105,8 @@ export interface RunTaskProcessHooks {
 /** Starts one child process for a task, streams stdout/stderr & parsed events, and resolves with its exit code (`TIMED_OUT` on timeout). */
 export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hooks: RunTaskProcessHooks): Promise<number> {
   const { parser } = spec;
-  const { out } = hooks;
+  const { out, signal } = hooks;
+  if (signal?.aborted) return 130;
   const runStartedAt = Date.now();
   const initialAgySid = (() => {
     if (!(parser instanceof AgyCliStreamParser)) return undefined;
@@ -113,9 +117,10 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   // and fast new writes are never missed.
   const agyTailer = parser instanceof AgyCliStreamParser ? new AgyCliTranscriptTailer(homeDir(), initialAgySid) : undefined;
   const prep = await prepareCommand(spec.exe, spec.args);
+  if (signal?.aborted) return 130;
   const proc = spawn(prep.executable, prep.args, {
     cwd: spec.cwd,
-    env: spec.env,
+    env: parser instanceof CodexStreamParser ? { ...spec.env, MEMENTO_CODEX_DRAIN_CHILDREN: "1" } : spec.env,
     windowsHide: true,
     ...(spec.verbatim ? { windowsVerbatimArguments: true } : {}),
     // Its own process group, so cancelling reaches everything it started.
@@ -127,7 +132,10 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   proc.stdin.on("error", () => {});
   hooks.registerSteer(proc.stdin);
   let steerCap: NodeJS.Timeout | undefined;
+  let steerClosed = false;
   const closeSteer = () => {
+    if (steerClosed) return;
+    steerClosed = true;
     if (steerCap) clearTimeout(steerCap);
     hooks.closeSteerIfMatch(proc.stdin);
   };
@@ -151,6 +159,67 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   const stdoutDone = new Promise<void>((resolve) => proc.stdout.once("end", () => resolve()));
 
   let timedOut = false;
+  let exited = false;
+  let settled = false;
+  let lastActivityAt = Date.now();
+  const stopped = () => settled || timedOut || signal?.aborted === true;
+  const shellGroups = new Set<number>();
+  const windowsChildren = new Set<number>();
+  const probes = new Set<Promise<void>>();
+  const probeTimers = new Map<string, NodeJS.Timeout>();
+  const probeController = new AbortController();
+  const clearProbeTimers = () => {
+    for (const t of probeTimers.values()) clearTimeout(t);
+    probeTimers.clear();
+  };
+  if (parser instanceof CodexStreamParser && proc.pid) {
+    const root = proc.pid;
+    const runProbe = () => {
+      if (stopped()) return;
+      const probe =
+        process.platform === "win32"
+          ? getWindowsDescendantPids(root, undefined, probeController.signal).then(pids => {
+              if (stopped()) return;
+              for (const pid of pids) {
+                windowsChildren.add(pid);
+                parser.backgroundProcessPids.add(pid);
+              }
+            })
+          : descendantShellGroups(root, probeController.signal).then(groups => {
+              if (stopped()) return;
+              for (const group of groups) shellGroups.add(group);
+            });
+      probes.add(probe);
+      void probe.finally(() => probes.delete(probe));
+    };
+    parser.onShellLaunch = id => {
+      // A command may enter a new session slightly after item.started. Probe immediately
+      // and schedule one short follow-up probe while the launch item is still active.
+      runProbe();
+      const prev = probeTimers.get(id);
+      if (prev) clearTimeout(prev);
+      const followUp = setTimeout(() => {
+        probeTimers.delete(id);
+        runProbe();
+      }, 40);
+      followUp.unref?.();
+      probeTimers.set(id, followUp);
+    };
+    parser.onShellFinish = id => {
+      const prev = probeTimers.get(id);
+      if (prev) {
+        clearTimeout(prev);
+        probeTimers.delete(id);
+      }
+    };
+  }
+  const stopProcess = () => {
+    clearProbeTimers();
+    probeController.abort();
+    for (const pgid of shellGroups) void killProcessTree(pgid, { groupOnly: true });
+    for (const child of windowsChildren) void killProcessTree(child);
+    void killProcessTree(proc);
+  };
   let timer: NodeJS.Timeout | undefined;
   let stallTimer: NodeJS.Timeout | undefined;
   let agyTranscriptTimer: NodeJS.Timeout | undefined;
@@ -168,6 +237,7 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
     if (stallTimer) clearTimeout(stallTimer);
     // If process runs for 5 minutes with zero output, send a progress heartbeat alert
     stallTimer = setTimeout(() => {
+      if (exited || stopped()) return;
       const bgCount = Math.max(agyIdleBackgroundCount, parser?.activeBackgroundTasks.size ?? 0);
       hooks.onProgress(
         bgCount > 0
@@ -179,17 +249,21 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
 
   // Activity-based watchdog: refreshed whenever process produces stdout/stderr, disabled if timeoutSeconds <= 0
   const armTimer = () => {
+    if (stopped()) return;
+    lastActivityAt = Date.now();
+    if (exited) return;
     armStallWatchdog();
     if (effectiveTimeout > 0) {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
+        if (exited || stopped()) return;
         if (hooks.hasWaitingQuestion()) {
           // User is reviewing an interactive question dialog; defer timeout
           armTimer();
           return;
         }
         timedOut = true;
-        killProcessTree(proc);
+        stopProcess();
       }, effectiveTimeout * 1000);
     }
   };
@@ -198,6 +272,7 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   const dispatchParsedEvents = (events: AgentEvent[]) => {
     if (events.length > 0) lastServerActivityAt = Date.now();
     for (const e of events) {
+      if (stopped()) return;
       if (e.kind === "text_delta") {
         const text = String(e.text ?? "");
         if (text) {
@@ -216,19 +291,24 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   };
 
   const drainAgyTranscript = () => {
-    if (!agyTailer || !(parser instanceof AgyCliStreamParser)) return;
+    if (stopped() || !agyTailer || !(parser instanceof AgyCliStreamParser)) return;
     if (parser.sessionId) agyTailer.attach(parser.sessionId);
     const steps = agyTailer.poll();
     let hadActivity = false;
     for (const step of steps) {
+      if (stopped()) return;
+      const at = Date.parse(String(step.created_at ?? ""));
+      if (!(at < runStartedAt - 1000)) hadActivity = true;
       const evs = parser.feedTranscriptStep(step, runStartedAt);
       if (evs.length > 0) {
         hadActivity = true;
         dispatchParsedEvents(evs);
       }
     }
-    if (parser.activeBackgroundTaskIds.size > 0 && agyTailer.hasBackgroundLogGrowth(parser.activeBackgroundTaskIds.values())) {
-      hadActivity = true;
+    if (agyTailer.attached) {
+      const snapshot = agyTailer.backgroundSnapshot(parser.background);
+      parser.transcriptOpenIds = snapshot.ids;
+      if (snapshot.activity) hadActivity = true;
     }
     if (hadActivity) armTimer();
   };
@@ -255,6 +335,7 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   let rl: ReadlineInterface | undefined;
   if (!parser) {
     const onStdout = (text: string) => {
+      if (stopped()) return;
       armTimer();
       out.stdout = appendCappedOutput(out.stdout, text);
       hooks.onChunk("stdout", text);
@@ -268,8 +349,13 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   } else {
     rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
     rl.on("line", (line) => {
+      if (stopped()) return;
       armTimer();
       const events = parser.feed(line);
+      if (parser instanceof CodexStreamParser && parser.rootFinished && !parser.isStillRunning && proc.stdin.writable) {
+        closeSteer();
+        if (proc.stdin.writable) proc.stdin.end();
+      }
       if (events === null) {
         if (!line.trim()) {
           // Preserve paragraph separation while preventing excessive empty lines
@@ -310,6 +396,7 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   }
 
   const onStderr = (text: string) => {
+    if (stopped()) return;
     armTimer();
     if (parser instanceof AgyCliStreamParser) {
       const idleBg = /root agent idle;\s*waiting(?:\s+up to\s+\S+)?\s+for\s+(\d+)\s+background task/i.exec(text);
@@ -359,82 +446,99 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
     }
   };
 
-  /**
-   * The official Antigravity CLI can exit after printing the root answer while its
-   * background command keeps writing the conversation transcript. Keep the task
-   * open and consume that transcript until every task has a terminal update. This
-   * is deliberately based on the structured task set, never on answer wording.
-   */
-  const waitForAgyBackground = async (): Promise<boolean> => {
-    if (!(parser instanceof AgyCliStreamParser)) return true;
-    const openFromTranscript = () =>
-      parser.sessionId ? agyCliOpenBackgroundTasks(parser.sessionId, runStartedAt, homeDir()) ?? [] : [];
-    if (parser.activeBackgroundTaskIds.size === 0 && openFromTranscript().length === 0) return true;
-    const deadline = effectiveTimeout > 0 ? Date.now() + effectiveTimeout * 1000 : Number.POSITIVE_INFINITY;
+  // The CLI exiting does not start a second timeout. Only new activity extends the
+  // original inactivity budget. No process watchdog is rearmed once the CLI has exited.
+  const waitForBackground = async () => {
+    if (stopped()) return;
+    const codex = parser instanceof CodexStreamParser && parser.sawCommand ? parser : undefined;
+    const agy = parser instanceof AgyCliStreamParser ? parser : undefined;
+    if (!codex && !agy) return;
+    if (probes.size) await Promise.all(probes);
+    if (codex && proc.pid && process.platform === "win32" && codex.sawDetachedCommand) {
+      for (const pid of await getWindowsDescendantPids(proc.pid, undefined, signal)) {
+        windowsChildren.add(pid);
+        codex.backgroundProcessPids.add(pid);
+      }
+    }
     let lastProgressAt = 0;
-    while (parser.activeBackgroundTaskIds.size > 0 || openFromTranscript().length > 0) {
+    while (!stopped()) {
       drainAgyTranscript();
-      if (parser.activeBackgroundTaskIds.size === 0 && openFromTranscript().length === 0) return true;
-      if (Date.now() >= deadline) return false;
-      const now = Date.now();
-      if (now - lastProgressAt >= 120_000) {
-        lastProgressAt = now;
-        hooks.onProgress(`后台任务运行中（当前 ${Math.max(parser.activeBackgroundTaskIds.size, openFromTranscript().length)} 个），等待结果后自动继续`);
-      }
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 400);
-        timer.unref?.();
-      });
-    }
-    return true;
-  };
-
-  const waitForCodexBackgroundProcesses = async (): Promise<boolean> => {
-    if (!(parser instanceof CodexStreamParser) || parser.backgroundProcessPids.size === 0) return true;
-    const deadline = effectiveTimeout > 0 ? Date.now() + effectiveTimeout * 1000 : Number.POSITIVE_INFINITY;
-    while (parser.backgroundProcessPids.size > 0) {
-      for (const pid of [...parser.backgroundProcessPids]) {
-        try {
-          process.kill(pid, 0);
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException | null)?.code === "ESRCH") parser.backgroundProcessPids.delete(pid);
+      let count = agy?.transcriptOpenIds?.length ?? agy?.activeBackgroundTaskIds.size ?? 0;
+      if (codex) {
+        // spawn(detached) created a private POSIX group. Its id survives the leader
+        // and covers non-interactive shells which never print a [job] PID.
+        for (const pid of codex.backgroundProcessPids) {
+          try {
+            process.kill(pid, 0);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code === "ESRCH") {
+              codex.backgroundProcessPids.delete(pid);
+              windowsChildren.delete(pid);
+            }
+          }
         }
+        for (const pgid of [...shellGroups]) {
+          if (!isGroupAlive(pgid)) shellGroups.delete(pgid);
+        }
+        const groupAlive = !!proc.pid && isGroupAlive(proc.pid);
+        count = Math.max(codex.backgroundProcessPids.size, shellGroups.size + Number(groupAlive));
       }
-      if (parser.backgroundProcessPids.size === 0) return true;
-      if (Date.now() >= deadline) return false;
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 400);
-        timer.unref?.();
+      if (stopped() || (!count && !agyTailer?.hasUnread)) return;
+      const now = Date.now();
+      const remaining = effectiveTimeout > 0 ? effectiveTimeout * 1000 - (now - lastActivityAt) : Infinity;
+      if (remaining <= 0) {
+        timedOut = true;
+        if (codex) stopProcess();
+        return;
+      }
+      if (count && now - lastProgressAt >= 120_000) {
+        lastProgressAt = now;
+        hooks.onProgress(`后台任务运行中（当前 ${count} 个），等待结果后自动继续`);
+      }
+      await delay(agyTailer?.hasUnread ? 0 : Math.min(400, remaining), undefined, { signal }).catch(err => {
+        if (!signal?.aborted) throw err;
       });
     }
-    return true;
   };
 
-  return new Promise<number>((resolve, reject) => {
-    proc.once("error", (e) => {
-      clearRunTimers();
-      closeSteer();
+  signal?.addEventListener("abort", stopProcess, { once: true });
+  if (signal?.aborted) stopProcess();
+  try {
+    const code = await new Promise<number>((resolve, reject) => {
+      proc.once("error", reject);
+      proc.once("exit", (code, reason) => {
+        exited = true;
+        clearRunTimers();
+        closeSteer();
+        resolve(code ?? (reason ? -1 : 1));
+      });
+    });
+    if (!stopped()) {
+      // Drain buffered output without waiting indefinitely on an inherited pipe.
+      const drain = new AbortController();
+      const abortDrain = () => drain.abort();
+      signal?.addEventListener("abort", abortDrain, { once: true });
+      try {
+        await Promise.race([stdoutDone, delay(3000, undefined, { signal: drain.signal, ref: false }).catch(() => {})]);
+      } finally {
+        signal?.removeEventListener("abort", abortDrain);
+        drain.abort();
+      }
       rl?.close();
-      reject(e);
-    });
-    proc.once("exit", (code, signal) => {
-      clearRunTimers();
-      closeSteer();
-      drainAgyTranscript();
-      // Let the last output drain, but don't wait on a pipe some leftover child still holds.
-      let drainTimer: NodeJS.Timeout | undefined;
-      const drainGuard = new Promise<void>((r) => {
-        drainTimer = setTimeout(r, 3000);
-        drainTimer.unref?.();
-      });
-      void Promise.race([stdoutDone, drainGuard]).then(async () => {
-        if (drainTimer) clearTimeout(drainTimer);
-        rl?.close();
-        drainAgyTranscript();
-        const backgroundFinished = await waitForAgyBackground();
-        const detachedProcessesFinished = await waitForCodexBackgroundProcesses();
-        resolve(timedOut || !backgroundFinished || !detachedProcessesFinished ? TIMED_OUT : (code ?? (signal ? -1 : 1)));
-      });
-    });
-  });
+      await waitForBackground();
+    }
+    return signal?.aborted ? 130 : timedOut ? TIMED_OUT : code;
+  } finally {
+    settled = true;
+    clearProbeTimers();
+    signal?.removeEventListener("abort", stopProcess);
+    if (parser instanceof CodexStreamParser) {
+      parser.onShellLaunch = undefined;
+      parser.onShellFinish = undefined;
+    }
+    probeController.abort();
+    clearRunTimers();
+    closeSteer();
+    rl?.close();
+  }
 }

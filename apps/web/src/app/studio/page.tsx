@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaTicketReady } from "@/lib/media-source";
+
 import { Suspense, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -195,9 +197,10 @@ function StudioInner() {
   }, [streamKey, selectedEpisodeId, publishedVideoUrl]);
   const streamDecided = streamChoice?.key === streamKey;
 
+  const mediaReady = useMediaTicketReady();
   const episodePreviewSrc = useMemo(() => {
     if (publishedVideoUrl) return publishedVideoUrl;
-    if (!selectedEpisodeId || !streamDecided) return "";
+    if (!mediaReady || !selectedEpisodeId || !streamDecided) return "";
     return studioEpisodeVideoUrl(
       selectedEpisodeId,
       episodeVideoVersion,
@@ -205,6 +208,7 @@ function StudioInner() {
     );
   }, [
     publishedVideoUrl,
+    mediaReady,
     selectedEpisodeId,
     episodeVideoVersion,
     streamDecided,
@@ -295,7 +299,7 @@ function StudioInner() {
               renderShotClip={(assetPath) => (
                 <video
                   ref={applyInlineVideoAttributes}
-                  src={appendIosFirstFrameHash(studioAssetUrl(assetPath))}
+                  src={mediaReady ? appendIosFirstFrameHash(studioAssetUrl(assetPath)) : undefined}
                   controls
                   playsInline
                   {...INLINE_VIDEO_ATTRS}

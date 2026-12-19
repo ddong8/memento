@@ -7,7 +7,7 @@ import { clearAllAskCaches } from "./ask/cache";
 import { desktop } from "./desktop";
 import { logWebDiagIfUnexpected } from "./diag-log";
 import { resetLiveEvents, wakeLiveEvents } from "./live-events";
-import { clearMediaTicket, ensureMediaTicket } from "./media-ticket";
+import { clearMediaTicket, ensureMediaTicket, startMediaTicketRenewal } from "./media-ticket";
 import { startNotificationFeedPoller } from "./native-notify";
 import {
   _getToken,
@@ -280,22 +280,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(id);
   }, [token, setToken]);
 
-  // Keep short-lived scoped media ticket & HttpOnly cookie fresh on schedule and window focus/visibility resume.
   useEffect(() => {
     if (!token || typeof window === "undefined") return;
-    const renewTicket = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      const activeToken = _getToken() || token;
-      if (activeToken) void ensureMediaTicket(activeToken);
-    };
-    const intervalId = setInterval(renewTicket, 4 * 60 * 1000);
-    window.addEventListener("focus", renewTicket);
-    document.addEventListener("visibilitychange", renewTicket);
-    return () => {
-      clearInterval(intervalId);
-      window.removeEventListener("focus", renewTicket);
-      document.removeEventListener("visibilitychange", renewTicket);
-    };
+    return startMediaTicketRenewal();
   }, [token]);
 
   // Start real-time local native notification feed listener across all pages

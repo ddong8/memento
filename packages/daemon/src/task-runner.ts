@@ -125,6 +125,7 @@ export class TaskRunner {
   /** Post-task delayed cleanup timers, unref'd and cleared on dispose. */
   private readonly cleanupTimers = new Set<NodeJS.Timeout>();
   private readonly cancelledTasks = new Set<string>();
+  private readonly processControllers = new Map<string, AbortController>();
   private readonly taskSeq = new Map<string, number>();
   private readonly taskLogBuffer = new Map<string, TaskChunkMessage[]>();
   private readonly MAX_TASK_LOG_BUFFER = 2000;
@@ -149,7 +150,6 @@ export class TaskRunner {
 
   sendChunk(taskId: string, stream: "stdout" | "stderr", text: string): TaskChunkMessage {
     const nextSeq = (this.taskSeq.get(taskId) ?? 0) + 1;
-    this.taskSeq.set(taskId, nextSeq);
     const msg: TaskChunkMessage = {
       type: "task_chunk",
       task_id: taskId,
@@ -158,6 +158,8 @@ export class TaskRunner {
       seq: nextSeq,
       timestamp: Date.now(),
     };
+    if (this.cancelledTasks.has(taskId)) return msg;
+    this.taskSeq.set(taskId, nextSeq);
     let buf = this.taskLogBuffer.get(taskId);
     if (!buf) {
       buf = [];
@@ -242,15 +244,20 @@ export class TaskRunner {
   }
 
   emitEvent(taskId: string, event: AgentEvent): void {
+    if (this.cancelledTasks.has(taskId)) return;
     const row = this.eventLogs.get(taskId)?.add(event) ?? { ...event, at: new Date().toISOString() };
     this.send({ type: "agent_event", task_id: taskId, event: row });
   }
 
   cancel(taskId: string): boolean {
+    if (this.cancelledTasks.has(taskId)) return true;
     const proc = this.running.get(taskId);
     const pid = this.taskPids.get(taskId) ?? proc?.pid;
     this.log(`Cancelling task ${taskId} (proc running: ${Boolean(proc)}, pid: ${pid})`);
     this.cancelledTasks.add(taskId);
+    const controller = this.processControllers.get(taskId);
+    controller?.abort();
+    this.answerers.delete(taskId);
     this.running.delete(taskId);
     this.taskPids.delete(taskId);
     this.steerInputs.delete(taskId);
@@ -274,7 +281,7 @@ export class TaskRunner {
       void stopWorkbuddyGateway(gatewayFile).catch(() => {});
     }
 
-    if (proc || pid) {
+    if (!controller && (proc || pid)) {
       killProcessTree(proc ?? pid);
     }
     // 立即向服务端发送 task_finished (status: cancelled)，防止服务端、灵动岛挂死等待。带上到停止为止的回复和步骤：
@@ -301,6 +308,7 @@ export class TaskRunner {
    * memento_answer line. Anything else steers the running task.
    */
   input(taskId: string, text: string, questionId?: string): void {
+    if (this.cancelledTasks.has(taskId)) return;
     if (this.answerers.get(taskId)?.(questionId, text)) return this.echoInput(taskId, text);
     if (this.noSteerTasks.has(taskId)) {
       this.emitEvent(taskId, { kind: "steer", text, status: "unsupported" });
@@ -335,11 +343,16 @@ export class TaskRunner {
   }
 
   dispose(): void {
-    const killedPids = new Set<number>();
-    for (const proc of this.running.values()) {
-      if (proc.pid) killedPids.add(proc.pid);
-      killProcessTree(proc);
+    for (const [taskId, controller] of this.processControllers) {
+      this.cancelledTasks.add(taskId);
+      controller.abort();
     }
+    const killedPids = new Set<number>();
+    for (const [taskId, proc] of this.running) {
+      if (proc.pid) killedPids.add(proc.pid);
+      if (!this.processControllers.has(taskId)) killProcessTree(proc);
+    }
+    this.processControllers.clear();
     for (const pid of this.taskPids.values()) {
       if (!killedPids.has(pid)) {
         killedPids.add(pid);
@@ -373,7 +386,6 @@ export class TaskRunner {
     this.taskSessions.clear();
     this.ownedGateways.clear();
     this.editOnly.clear();
-    this.cancelledTasks.clear();
     this.taskLogBuffer.clear();
     this.taskSeq.clear();
     for (const gwFile of dirGatewaysToStop) {
@@ -389,8 +401,12 @@ export class TaskRunner {
 
   /** Starts one process for the task and resolves with its exit code (TIMED_OUT on timeout). */
   private runOnce(taskId: string, spec: RunSpec, timeoutSeconds: number): Promise<number> {
+    if (this.cancelledTasks.has(taskId)) return Promise.resolve(130);
     const out = this.outputs.get(taskId)!;
+    const controller = new AbortController();
+    this.processControllers.set(taskId, controller);
     return runTaskProcess(spec, timeoutSeconds, {
+      signal: controller.signal,
       out,
       onSpawn: (proc) => {
         this.running.set(taskId, proc);
@@ -415,6 +431,8 @@ export class TaskRunner {
         sink.end();
       },
       registerAnswerer: (fn) => this.answerers.set(taskId, fn),
+    }).finally(() => {
+      if (this.processControllers.get(taskId) === controller) this.processControllers.delete(taskId);
     });
   }
 
@@ -1153,7 +1171,7 @@ export class TaskRunner {
       if (wsRun) fullOut = toSourcePaths(fullOut, wsRun.mirror.workDir, wsRun.spec.sourcePath);
       if (wsRun && this.relay) {
         // Back to the device the code is on: into its files when the run finished well, else only kept there
-        const ok = !this.cancelledTasks.has(taskId) && !usageLimit && !timedOut && effectiveExitCode === 0;
+        const ok = !this.cancelledTasks.has(taskId) && !usageLimit && !timedOut && !isStillRunning && effectiveExitCode === 0;
         const activeWsRun = wsRun;
         wsRun = undefined;
         const done = await finishWorkspace(activeWsRun, taskId, ok ? "apply" : "save", this.relay, { env: await executionEnvironment() });
@@ -1165,7 +1183,7 @@ export class TaskRunner {
       const finalSessionId = cleanSessionId(parser?.sessionId) ?? sid ?? (sessionFailedFinal ? null : (sessionId || null));
       await syncLocalDesktopFinal(wasCancelled, effectiveExitCode, finalSessionId);
 
-      if (wasCancelled) {
+      if (wasCancelled || this.cancelledTasks.has(taskId)) {
         this.log(`Task ${taskId} was cancelled by user; skipping final task_finished overwrite`);
         return;
       }

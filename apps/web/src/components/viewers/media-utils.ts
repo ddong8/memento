@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { deviceRelayUrl, fileDevice, foreignPathStyle, onThisDevice } from "@/lib/file-devices";
-import { getCachedMediaTicket } from "@/lib/media-ticket";
+import { useMediaSource } from "@/lib/media-source";
 import { directMediaUrl, markDirectFailed, viaRelay as isRelayed } from "@/lib/p2p";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
@@ -311,7 +311,7 @@ export function useDirectSrc(r: ResolvedMedia, enabled = true): { src: string | 
       cancelled = true;
     };
   }, [relayed, r.playUrl]);
-  const src = !relayed ? r.playUrl : got?.for === r.playUrl ? got.url : null;
+  const src = useMediaSource(!relayed ? r.playUrl : got?.for === r.playUrl ? got.url : null);
   const fail = useCallback(() => {
     if (src && src.startsWith("/p2p/")) {
       markDirectFailed(src);
@@ -354,7 +354,7 @@ export function resolveMediaUrl(rawUrl: string | null | undefined): ResolvedMedi
     }
     // From the device the file came from (the task that read or wrote it), through the server relay
     const device = fileDevice(clean);
-    const relayUrl = deviceRelayUrl(clean, filename, device, getCachedMediaTicket());
+    const relayUrl = deviceRelayUrl(clean, filename, device);
     const d = desktop();
     if (d && typeof d.toMediaUrl === "function") {
       // In the desktop app this computer's files come straight from disk; another device's through the

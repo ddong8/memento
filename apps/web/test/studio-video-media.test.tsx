@@ -109,6 +109,11 @@ describe("Studio published video inline playback in chat", () => {
         store.delete(k);
       },
     });
+    const ticket = "header." + Buffer.from(JSON.stringify({ scope: "media_ticket" })).toString("base64url") + ".sig";
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toContain("/api/auth/media-ticket");
+      return Response.json({ ticket, expires_in: 900 });
+    }));
     try {
       const zipUrl = studioPublishBundleUrl("ep_demo_1");
       expect(zipUrl).toContain("/api/studio/episodes/ep_demo_1/publish/bundle.zip");
@@ -239,6 +244,8 @@ describe("Studio published video inline playback in chat", () => {
       expect(container.textContent).toContain("下载全平台发布包 (.zip)");
       const zipLink = container.querySelector('a[href*="/publish/bundle.zip"]');
       expect(zipLink).not.toBeNull();
+      expect(zipLink?.getAttribute("href")).toContain("ticket=" + ticket);
+      expect(zipLink?.getAttribute("href")).not.toContain("tok_publish_test");
     } finally {
       vi.unstubAllGlobals();
     }

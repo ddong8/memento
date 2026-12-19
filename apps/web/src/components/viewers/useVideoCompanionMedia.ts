@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { desktop } from "@/lib/desktop";
+import { readyMediaSource } from "@/lib/media-source";
 import { isLocalFilePath, parseVttCues, resolveMediaUrl, safeDecodePath, srtToVtt, type SubtitleCue } from "./media-utils";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
@@ -48,8 +49,9 @@ export function useVideoCompanionMedia({ src, poster, subtitles }: UseVideoCompa
         if (canceled || controller.signal.aborted) break;
         try {
           const resolvedSub = resolveMediaUrl(cand);
-          if (!resolvedSub.playUrl) continue;
-          const res = await fetch(resolvedSub.playUrl, { method: "GET", signal: controller.signal });
+          const subtitleUrl = await readyMediaSource(resolvedSub.playUrl);
+          if (!subtitleUrl || canceled) continue;
+          const res = await fetch(subtitleUrl, { method: "GET", signal: controller.signal });
           if (canceled || controller.signal.aborted) break;
           if (res.ok) {
             const rawText = await res.text();
@@ -110,10 +112,11 @@ export function useVideoCompanionMedia({ src, poster, subtitles }: UseVideoCompa
         if (canceled) break;
         try {
           const resolvedImg = resolveMediaUrl(cand);
-          if (!resolvedImg.playUrl) continue;
-          const res = await fetch(resolvedImg.playUrl, { method: "HEAD" });
+          const posterUrl = await readyMediaSource(resolvedImg.playUrl);
+          if (!posterUrl || canceled) continue;
+          const res = await fetch(posterUrl, { method: "HEAD" });
           if (res.ok) {
-            if (!canceled) setAutoPoster(resolvedImg.playUrl);
+            if (!canceled) setAutoPoster(posterUrl);
             return;
           }
         } catch (err) {

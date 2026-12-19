@@ -227,33 +227,7 @@ export function formatAskQuestionAnswers(questions: readonly AcpQuestionItem[], 
   return questions.map((q, i) => `${i + 1}. ${q.question}\n${(answers[i] ?? "").trim()}`).join("\n\n");
 }
 
-export const AGY_BG_STARTED =
-  /(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[0-9a-fA-F-]+\/)?task-\d+)/i;
-
-export const AGY_BG_ENDED = [
-  "finished with result",
-  "The command exited with code",
-  "Command exited with code",
-  "Timer fired",
-  "Timer cancelled",
-  "Status: DONE",
-  "was canceled",
-  "was cancelled",
-  "Status: CANCELLED",
-  "Status: CANCELED",
-  "Status: ERROR",
-  "Status: FAILED",
-  "failed with result",
-];
-
-export function parseBackgroundStart(content: string): { fullId: string; shortId: string; description?: string } | null {
-  const m = AGY_BG_STARTED.exec(content);
-  if (!m?.[1]) return null;
-  const fullId = m[1].trim();
-  const shortId = fullId.split("/").pop()!;
-  const description = /Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || undefined;
-  return { fullId, shortId, description };
-}
+export { AGY_BG_STARTED, parseBackgroundStart, unwrapTranscriptArgs } from "../agy-background.js";
 
 export function parseSubagentLaunch(content: string): { conversationId: string; logPath?: string } | null {
   const cidMatch =
@@ -285,30 +259,7 @@ export function timerSeconds(content: string): number | undefined {
   return n;
 }
 
-export function unwrapTranscriptArgs(raw: unknown): Json {
-  let obj: Json = {};
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (isObj(parsed)) obj = parsed;
-    } catch {
-      return {};
-    }
-  } else if (isObj(raw)) {
-    obj = { ...raw };
-  }
-  for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === "string" && v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
-      try {
-        const inner = JSON.parse(v) as unknown;
-        if (typeof inner === "string") obj[k] = inner;
-      } catch (err) {
-        logDaemonDiagIfUnexpected("agy-acp.helpers.unwrapJsonString", err, undefined, { ignoreSyntaxError: true });
-      }
-    }
-  }
-  return obj;
-}
+
 
 export interface AgyConversationState {
   status: string;
@@ -355,9 +306,7 @@ export function isAsyncToolName(name: string): boolean {
   return name === "run_command" || name === "schedule" || name === "run_workflow" || name === "bash";
 }
 
-export function hasBackgroundEndMarker(content: string): boolean {
-  return AGY_BG_ENDED.some((kw) => content.includes(kw));
-}
+export { hasBackgroundEndMarker } from "../agy-background.js";
 
 export function isFailedToolOutput(content: string): boolean {
   return /(?:^|\n)\s*(?:The )?command exited with code [1-9]\d*\.?|\bStatus:\s*(?:ERROR|FAILED)\b|failed with result/i.test(content);

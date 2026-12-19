@@ -146,16 +146,16 @@
 
 ### R-TRACK-BACKGROUND 后台任务跟踪到结束，不提前收尾
 - 来源: CLAUDE.md（memento）「后台任务要跟踪到结束，不要提前结束」；用户 2026-11-14「antigravity经常会出现任务还没完成……不能精准的判断到任务是否结束吗」；用户 2026-11-23「antigravity 的后台任务没有完整的跟踪而提前退出了。实际上任务没有完成」
-- 说明: 不能用固定的安静时长判定结束。Antigravity 的定时器到点前日志为空，按定时时长等到点再加宽限。用 Google 的 agy 命令行跑的任务，ACP 通道（`agy_acp.mjs`）在后台任务/定时器/子智能体结束后不得用 2.5s/6s 固定静默超时提前收尾，必须结合 `conversation_summaries.db` 的 Cascade 引擎实时运行状态（`CASCADE_RUN_STATUS_RUNNING` / `not_fully_idle`）与唤醒后的 `PLANNER_RESPONSE`（无 `tool_calls`）确认真正空闲，并支持唤醒中接力启动下一波后台任务与静默保活；后台命令是否跑完按会话记录里每个后台任务自己的结束消息判断，不看回复里的字眼（2026-11-19 vps3 误报、2026-11-23 filmkit 8/8 后台唤醒被 6s/2.5s 提前终止）。
-- 代码: `packages/daemon/src/agy-runner/runner.ts#timerSeconds`, `packages/daemon/src/agy-runner/runner.ts#backgroundQuietMs`, `packages/daemon/src/agy-acp-runner/main.ts#evaluateWakeupCompletion`, `packages/daemon/src/agy-acp-runner/helpers.ts#readAgyConversationState`, `packages/daemon/src/antigravity.ts#openBackgroundTasks`, `packages/daemon/src/antigravity.ts#agyCliOpenBackgroundTasks`
-- 测试: `packages/daemon/test/antigravity-runner.test.ts#waits for a timer Antigravity set and ends on the work it wakes up for, not at the quiet limit`, `packages/daemon/test/agy-project-folder.test.ts#reads how long a schedule timer waits from its task description`, `packages/daemon/test/still-running.test.ts#detects Antigravity active background task`, `packages/daemon/test/antigravity-official-cli.test.ts#background commands: done once the transcript says they ended, whatever the reply says; one still going leaves the task running`, `packages/daemon/test/agy-background.test.ts#none once each one's own message says it finished (the run on vps3 that read as still running)`, `packages/daemon/test/antigravity-acp.test.ts#tracks slow-thinking (>6s) and multi-step (>2.5s gaps) autonomous wakeups to completion without exiting early`, `packages/daemon/test/antigravity-acp.test.ts#tracks chained multi-wave background tasks launched during an autonomous wakeup turn`
+- 说明: 不能用固定的安静时长判定结束。Antigravity 的定时器到点前日志为空，按定时时长等到点再加宽限。用 Google 的 agy 命令行跑的任务，ACP 通道（`agy_acp.mjs`）在后台任务/定时器/子智能体结束后不得用 2.5s/6s 固定静默超时提前收尾，必须结合 `conversation_summaries.db` 的 Cascade 引擎实时运行状态（`CASCADE_RUN_STATUS_RUNNING` / `not_fully_idle`）与唤醒后的 `PLANNER_RESPONSE`（无 `tool_calls`）确认真正空闲，并支持唤醒中接力启动下一波后台任务与静默保活；后台命令是否跑完按会话记录里每个后台任务自己的结束消息判断，不看回复里的字眼（2026-11-19 vps3 误报、2026-11-23 filmkit 8/8 后台唤醒被 6s/2.5s 提前终止）。 部分进度保留为运行中。Codex 以子线程的终态和所启动后台进程的存活状态为准。Antigravity 的命令结束、失败、取消按任务编号逐项核对，等待期间只读取新增记录，实际进展延长静默时限。
+- 代码: `packages/daemon/src/agy-runner/runner.ts#timerSeconds`, `packages/daemon/src/agy-runner/runner.ts#backgroundQuietMs`, `packages/daemon/src/agy-acp-runner/main.ts#evaluateWakeupCompletion`, `packages/daemon/src/agy-acp-runner/helpers.ts#readAgyConversationState`, `packages/daemon/src/antigravity.ts#openBackgroundTasks`, `packages/daemon/src/antigravity.ts#agyCliOpenBackgroundTasks`, `packages/daemon/src/agy-background.ts#AgyBackgroundState`, `packages/daemon/src/agy-subagent.ts#subagentMessage`, `packages/daemon/src/agent-stream.ts#CodexStreamParser`, `packages/daemon/src/antigravity.ts#AgyCliTranscriptTailer`, `packages/daemon/src/task-runner-process.ts#runTaskProcess`
+- 测试: `packages/daemon/test/antigravity-runner.test.ts#waits for a timer Antigravity set and ends on the work it wakes up for, not at the quiet limit`, `packages/daemon/test/agy-project-folder.test.ts#reads how long a schedule timer waits from its task description`, `packages/daemon/test/still-running.test.ts#detects Antigravity active background task`, `packages/daemon/test/antigravity-official-cli.test.ts#follows background commands to the end recorded in the transcript and times out unfinished commands`, `packages/daemon/test/agy-background.test.ts#none once each one's own message says it finished (the run on vps3 that read as still running)`, `packages/daemon/test/antigravity-acp.test.ts#tracks slow-thinking (>6s) and multi-step (>2.5s gaps) autonomous wakeups to completion without exiting early`, `packages/daemon/test/antigravity-acp.test.ts#tracks chained multi-wave background tasks launched during an autonomous wakeup turn`, `packages/daemon/test/subagent-lifecycle.test.ts`, `packages/daemon/test/agy-task-lifecycle.test.ts#refreshes inactivity on genuine post-exit progress and disarms both watchdogs`, `packages/daemon/test/agy-task-lifecycle.test.ts#reads a large unchanged parent once in chunks and observes completion in the child alone`, `packages/daemon/test/codex-background.test.ts#keeps a Codex child open across tool completions and closes it exactly once on a thread terminal event`, `packages/daemon/test/codex-background.test.ts#waits for the actual non-interactive shell job with no printed PID through codex_app`
 - 要求: `timerSeconds(` @ `packages/daemon/src/agy-runner/runner.ts`; `readAgyConversationState(` @ `packages/daemon/src/agy-acp-runner/main.ts`
 - 禁止: `quietMs >= 6000` @ `packages/daemon/src/agy-acp-runner/main.ts`; `quietMs >= 2500` @ `packages/daemon/src/agy-acp-runner/main.ts`
 
 ### R-STOP-ALL-AGENTS Antigravity、Claude Code、Codex 运行中的任务都必须能停
 - 来源: CLAUDE.md（memento）「必须能停止 Antigravity、Claude Code、Codex 运行中的任务」
-- 代码: `packages/daemon/src/task-runner.ts#cancel`, `packages/server/src/services/ask-runs.ts#cancel`, `packages/server/src/services/ws-manager.ts#cancelWhenBack`
-- 测试: `packages/server/test/p4.test.ts#handles warmup, capabilities, runs, followups, ensure-by-session, ETag 304, patch, handoff & delete`, `packages/daemon/test/antigravity-runner.test.ts#gives up at the task timeout and stops on a signal`
+- 代码: `packages/daemon/src/task-runner.ts#cancel`, `packages/server/src/services/ask-runs.ts#cancel`, `packages/server/src/services/ws-manager.ts#cancelWhenBack`, `packages/daemon/src/task-runner-process.ts#runTaskProcess`, `packages/daemon/src/process-tree.ts#killProcessTree`
+- 测试: `packages/server/test/p4.test.ts#handles warmup, capabilities, runs, followups, ensure-by-session, ETag 304, patch, handoff & delete`, `packages/daemon/test/antigravity-runner.test.ts#gives up at the task timeout and stops on a signal`, `packages/daemon/test/agy-task-lifecycle.test.ts#stops waiting at cancel even with no deadline and sends no events after task_finished`, `packages/daemon/test/codex-background.test.ts`
 - 要求: `killProcessTree(` @ `packages/daemon/src/task-runner.ts`
 
 ### R-ISLAND-CLEANUP 任务结束必须清掉灵动岛状态
@@ -768,9 +768,9 @@
 
 ### R-MEDIA-VIEW 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物
 - 来源: CLAUDE.md（memento）「图片可点击放大；视频可预览、可全屏、播放后缓存；工作台能查看图片和 ppt/excel/word/md 等产物」
-- 说明: 视频整片缓冲完或看完后才存进本地缓存，开播时不另起整片下载（11-24 查实它和播放抢公网入口约 3.25 Mbps 的带宽，演播台必卡）。
-- 代码: `apps/web/src/components/viewers/ImageViewerModal.tsx#ImageViewerModal`, `apps/web/src/components/viewers/MediaPreview.tsx`, `apps/web/src/components/viewers/VideoPlayer.tsx#VideoPlayer`, `apps/web/src/lib/video-cache.ts#cacheVideoInBackground`, `apps/web/src/components/viewers/OfficePreview.tsx`, `apps/web/src/lib/office-preview.ts`, `apps/web/src/components/viewers/MediaInspectorPanel.tsx`
-- 测试: `apps/web/test/video-player-fullscreen.test.tsx#clicking center '点击放大全屏播放' badge triggers fullscreen toggle and playback`, `apps/web/test/video-cache.test.tsx#caches once after the first playback (not at play start)`, `apps/web/test/office-preview.test.ts#places shapes on the slide`, `apps/web/test/office-preview.test.ts#reads sheets with shared strings`, `apps/web/test/markdown-viewer.test.ts`, `apps/web/test/workbench-links.test.ts`
+- 说明: 视频整片缓冲完或看完后才存进本地缓存，开播时不另起整片下载（11-24 查实它和播放抢公网入口约 3.25 Mbps 的带宽，演播台必卡）。 设备中继和演播台媒体按实际有效期提前续签。首次打开和唤醒时先取得有效票据，正常续签保持正在播放的地址不变。
+- 代码: `apps/web/src/components/viewers/ImageViewerModal.tsx#ImageViewerModal`, `apps/web/src/components/viewers/MediaPreview.tsx`, `apps/web/src/components/viewers/VideoPlayer.tsx#VideoPlayer`, `apps/web/src/lib/video-cache.ts#cacheVideoInBackground`, `apps/web/src/components/viewers/OfficePreview.tsx`, `apps/web/src/lib/office-preview.ts`, `apps/web/src/components/viewers/MediaInspectorPanel.tsx`, `apps/web/src/lib/media-ticket.ts#startMediaTicketRenewal`, `apps/web/src/lib/media-source.ts#useMediaSource`, `apps/web/src/lib/auth-context.tsx`
+- 测试: `apps/web/test/video-player-fullscreen.test.tsx#clicking center '点击放大全屏播放' badge triggers fullscreen toggle and playback`, `apps/web/test/video-cache.test.tsx#caches once after the first playback (not at play start)`, `apps/web/test/office-preview.test.ts#places shapes on the slide`, `apps/web/test/office-preview.test.ts#reads sheets with shared strings`, `apps/web/test/markdown-viewer.test.ts`, `apps/web/test/workbench-links.test.ts`, `apps/web/test/media-renewal.test.tsx#does not mount an unauthenticated native source or restart playback on routine renewal`, `apps/web/test/media-renewal.test.tsx#waits for a single ticket on cold open or wake, preserving the path and never forwarding it to other origins`
 
 ### R-LATEX-MATH 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码
 - 来源: 用户 12-05「现在的memento 好像不支持latex 公式吧」「接入」「还是有很多公式没有渲染出来啊」「Latex还是没有正确解析啊，公式都看不到」
@@ -1065,8 +1065,8 @@
 | `F-BLUEPRINT` | 蓝图生成与核对 | 5/5 | — | — | ✅ |
 | `R-AGY-WORKDIR` | 选了哪个目录，Antigravity 就在那个目录干活 | 4/4 | 3/3 | 3/3 | ✅ |
 | `R-AGY-APP-CSRF` | Antigravity 应用不给会话接口令牌时，任务改走 Google 官方 agy 命令行并共用桌面会话库保持双向同步 | 8/8 | 3/3 | 2/2 | ✅ |
-| `R-TRACK-BACKGROUND` | 后台任务跟踪到结束，不提前收尾 | 6/6 | 7/7 | 4/4 | ✅ |
-| `R-STOP-ALL-AGENTS` | Antigravity、Claude Code、Codex 运行中的任务都必须能停 | 3/3 | 2/2 | 1/1 | ✅ |
+| `R-TRACK-BACKGROUND` | 后台任务跟踪到结束，不提前收尾 | 11/11 | 12/12 | 4/4 | ✅ |
+| `R-STOP-ALL-AGENTS` | Antigravity、Claude Code、Codex 运行中的任务都必须能停 | 5/5 | 4/4 | 1/1 | ✅ |
 | `R-ISLAND-CLEANUP` | 任务结束必须清掉灵动岛状态 | 9/9 | 5/5 | 3/3 | ✅ |
 | `R-MULTI-DEVICE-STABLE` | 多机任务并发执行，过程和结果稳定回传 | 4/4 | 4/4 | — | ✅ |
 | `R-WS-BIG-UNTRACKED` | 跨设备改代码时，没进 .gitignore 的大文件不让任务失败 | 4/4 | 1/1 | 1/1 | ✅ |
@@ -1161,7 +1161,7 @@
 | `R-THINKING-FULL` | 思考过程始终铺满显示，回答正文字号统一 | 3/3 | 2/2 | 2/2 | ✅ |
 | `R-PASTE-IMAGE-ONCE` | 粘贴图片不重复 | 2/2 | — | 1/1 | ✅ |
 | `R-ASK-ANY-ATTACHMENT` | 提问输入框支持全类型附件（图片、声音/音频、视频、文档、代码、压缩包等）与大文件分片流式传输 | 13/13 | 7/7 | 5/5 | ✅ |
-| `R-MEDIA-VIEW` | 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物 | 7/7 | 6/6 | — | ✅ |
+| `R-MEDIA-VIEW` | 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物 | 10/10 | 8/8 | — | ✅ |
 | `R-LATEX-MATH` | 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码 | 6/6 | 5/5 | 3/3 | ✅ |
 | `R-LLM-IN-PROFILE` | 大模型配置放在个人设置里 | 2/2 | — | 1/1 | ✅ |
 | `R-PERSONA-ONBOARD` | 个人画像首次进入引导设性别和卡通形象，可上传照片生成，默认全屏 3D 动画，3D 形象按所选卡通形象生成，手机端完整显示 | 6/6 | 4/4 | 6/6 | ✅ |

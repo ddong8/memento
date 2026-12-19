@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaTicketReady } from "@/lib/media-source";
+
 import type { ReactNode } from "react";
 import { Glass } from "@/components/aurora/primitives";
 import { SiWechat } from "@/components/icons/BrandIcons";
@@ -39,6 +41,7 @@ export function StudioShotCard({
   onShotAction,
   renderShotClip,
 }: StudioShotCardProps) {
+  const mediaReady = useMediaTicketReady();
   const { t } = useI18n();
   const st = t.studio;
   const activeCand = shot.active_candidate;
@@ -62,7 +65,7 @@ export function StudioShotCard({
                 renderShotClip(activeCand.path)
               ) : (
                 <img
-                  src={studioAssetUrl(activeCand.path)}
+                  src={mediaReady ? studioAssetUrl(activeCand.path) : undefined}
                   alt={fmt(st.shotAlt, { n: shot.sort_order })}
                   className="h-full w-full object-cover"
                 />
@@ -161,7 +164,7 @@ export function StudioShotCard({
           {shot.tts_preview_path && (
             <div className="flex items-center gap-2">
               <audio
-                src={studioAssetUrl(shot.tts_preview_path)}
+                src={mediaReady ? studioAssetUrl(shot.tts_preview_path) : undefined}
                 controls
                 className="flex-1 min-w-0 h-8"
                 onPlay={() =>

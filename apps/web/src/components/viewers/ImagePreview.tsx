@@ -29,8 +29,9 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
   const resolved = useMemo(() => resolveMediaUrl(src), [src]);
 
   const { filename: resolvedFilename } = resolved;
-  const { src: directSrc, fail: directFailed } = useDirectSrc(resolved);
-  const playUrl = viaRelay && resolved.relayUrl ? resolved.relayUrl : directSrc;
+  const { src: playUrl, fail: directFailed } = useDirectSrc(
+    viaRelay && resolved.relayUrl ? { ...resolved, playUrl: resolved.relayUrl } : resolved, !viaRelay,
+  );
   const displayTitle = alt || resolvedFilename || "image-preview";
   const isStage = variant === "stage";
 

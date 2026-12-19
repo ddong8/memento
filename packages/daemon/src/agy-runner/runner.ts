@@ -1,4 +1,5 @@
 import { subagentMessage, isSubagentLaunch, childFinalStep, type ChildStatus } from "../agy-subagent.js";
+import { backgroundEnd, sameBackgroundTask, unwrapTranscriptArgs } from "../agy-background.js";
 import { execFile, spawn } from "node:child_process";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -1369,24 +1370,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       }
 
       // Did a background task finish, fail or get cancelled?
-      const isFileView = content.includes("File Path: `") || content.includes("The following changes were made by the ");
       for (const tid of [...background]) {
         const tc = short(tid);
-        const matched = !isFileView && (content.includes(tc) || content.includes(tid));
-        const senderMatched = stepType === "SYSTEM_MESSAGE" && (content.includes(`sender=${tid}`) || content.includes(`sender=${tc}`));
-        const cancelled =
-          matched &&
-          [
-            "was canceled", "was cancelled", "Tool execution was canceled",
-            "Tool execution was cancelled", "Status: CANCELLED", "Status: CANCELED",
-            "Status: ERROR", "Status: FAILED", "failed with result",
-            `Task "${tid}" cancelled`, `Task "${tc}" cancelled`,
-          ].some((kw) => content.includes(kw));
-        const finished =
-          !cancelled &&
-          (senderMatched ||
-            (matched && ["finished with result", "The command exited with code", "Timer fired", "Status: DONE"].some((kw) => content.includes(kw))));
-        if (finished || cancelled) {
+        const result = stepType === "SYSTEM_MESSAGE" || (stepType === "GENERIC" && !startedTask)
+          ? backgroundEnd(content, tid, stepType === "SYSTEM_MESSAGE") : undefined;
+        if (result) {
+          const cancelled = result === "failed";
           background.delete(tid);
           backgroundEnded(tid, cancelled ? "failed" : "done");
           emitBackgroundSnapshot();
@@ -1474,20 +1463,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
           for (const [i, tc] of toolCalls.entries()) {
             const tcName = str(tc.name) || "tool";
-            let tcArgs: Obj = obj(tc.args);
-            if (typeof tc.args === "string") {
-              try {
-                tcArgs = obj(JSON.parse(tc.args));
-              } catch {
-                tcArgs = {};
-              }
-            }
-            if (tcName === "manage_task" && ["kill", "stop", "cancel"].includes(str(tcArgs.Action))) {
+            const tcArgs = unwrapTranscriptArgs(tc.args);
+            if (tcName === "manage_task" && ["kill", "stop", "cancel"].includes(str(tcArgs.Action).toLowerCase())) {
               const target = truthy(tcArgs.TaskId) ? String(tcArgs.TaskId) : "";
               for (const tid of [...background]) {
-                if (target && (tid.includes(target) || target.includes(tid) || short(target) === short(tid))) {
+                if (target && sameBackgroundTask(tid, target)) {
                   background.delete(tid);
-                  backgroundEnded(tid, "done");
+                  backgroundEnded(tid, "failed");
                   emitBackgroundSnapshot();
                   err(`\n⏹️ [后台任务 ${short(tid)} 已由 Agent 主动终止]\n\n`);
                   idle = 0;

@@ -7,6 +7,8 @@ export interface KillProcessTreeOptions {
   graceMs?: number;
   /** Skip SIGTERM grace period on Unix and send SIGKILL immediately. */
   force?: boolean;
+  /** A previously observed private Unix group whose shell may already have exited. */
+  groupOnly?: boolean;
   /** Override platform (primarily for unit tests). */
   platform?: NodeJS.Platform;
   /** Override execFile (primarily for unit tests). */
@@ -77,6 +79,39 @@ function collectDescendants(rootPid: number, parentToChildren: Map<number, numbe
   return result;
 }
 
+/** Codex can put a command into its own session/process group (e.g. PTY or setsid).
+ * Record any distinct process group owned by a live descendant of this runner —
+ * without relying on shell ucomm whitelists (which miss tail-exec'd commands and
+ * login shells) and without reading argv/env or trusting command-printed PIDs. */
+export function descendantShellGroups(rootPid: number, signal: AbortSignal): Promise<number[]> {
+  if (process.platform === "win32" || !Number.isSafeInteger(rootPid) || rootPid <= 1) return Promise.resolve([]);
+  return new Promise(resolve => {
+    execFile("ps", ["-ax", "-o", "pid=,ppid=,pgid="], { timeout: 1500, signal }, (err, stdout) => {
+      if (err) return resolve([]);
+      const tree = new Map<number, number[]>();
+      const pgids = new Map<number, number>();
+      for (const line of stdout.split("\n")) {
+        const row = /^\s*(\d+)\s+(\d+)\s+(\d+)/.exec(line);
+        if (!row) continue;
+        const pid = Number(row[1]);
+        const parent = Number(row[2]);
+        const pgid = Number(row[3]);
+        const children = tree.get(parent) ?? [];
+        children.push(pid);
+        tree.set(parent, children);
+        if (pid > 0 && pgid > 1) pgids.set(pid, pgid);
+      }
+      const rootPgid = pgids.get(rootPid) ?? rootPid;
+      const groups = new Set<number>();
+      for (const pid of collectDescendants(rootPid, tree)) {
+        const pgid = pgids.get(pid);
+        if (pgid && pgid > 1 && pgid !== rootPgid) groups.add(pgid);
+      }
+      resolve([...groups]);
+    });
+  });
+}
+
 let wmicUnavailable = false;
 
 /** For tests: reset the cached wmic availability flag. */
@@ -85,14 +120,14 @@ export function resetWmicCache(): void {
 }
 
 /** Recursively collect all descendant PIDs of a process on Windows using single-pass process query. */
-export function getWindowsDescendantPids(rootPid: number, execImpl: typeof execFile = execFile): Promise<number[]> {
-  if (!rootPid || rootPid <= 0) return Promise.resolve([]);
+export function getWindowsDescendantPids(rootPid: number, execImpl: typeof execFile = execFile, signal?: AbortSignal): Promise<number[]> {
+  if (!rootPid || rootPid <= 0 || signal?.aborted) return Promise.resolve([]);
   const queryPowerShell = (resolve: (pids: number[]) => void) => {
     const psCmd = `Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId)" }`;
     execImpl(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
-      { windowsHide: true, timeout: 5000 },
+      { windowsHide: true, timeout: 5000, signal },
       (psErr, psStdout) => {
         if (psErr || !psStdout) {
           resolve([]);
@@ -124,8 +159,9 @@ export function getWindowsDescendantPids(rootPid: number, execImpl: typeof execF
     execImpl(
       "wmic",
       ["process", "get", "ProcessId,ParentProcessId"],
-      { windowsHide: true, timeout: 3000 },
+      { windowsHide: true, timeout: 3000, signal },
       (err, stdout) => {
+        if (signal?.aborted) return resolve([]);
         const text = String(stdout || "");
         if (!err && text.includes("ParentProcessId")) {
           const map = new Map<number, number[]>();
@@ -173,7 +209,8 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-function isGroupAlive(pgid: number): boolean {
+export function isGroupAlive(pgid: number): boolean {
+  if (process.platform === "win32" || !Number.isSafeInteger(pgid) || pgid <= 1) return false;
   try {
     process.kill(-pgid, 0);
     return true;
@@ -193,6 +230,11 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
 
   const platform = options?.platform ?? process.platform;
   const execImpl = options?.execFileImpl ?? execFile;
+
+  // While draining a background job the original leader has already exited.
+  // Its numeric PID can be reused. Only signal the private group that survived it.
+  const exited = () => options?.groupOnly || (typeof proc === "object" && (proc.exitCode != null || proc.signalCode != null));
+  if (exited() && (platform === "win32" || !isGroupAlive(pid))) return Promise.resolve();
 
   const task = (async (): Promise<void> => {
     if (platform === "win32") {
@@ -222,7 +264,7 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
 
     // Unix / macOS: snapshot descendants BEFORE signalling so children aren't reparented to init first,
     // send graceful SIGTERM, poll briefly for early exit, then send hard SIGKILL to any survivors.
-    const descendants = await getUnixDescendantPids(pid, execImpl).catch(() => [] as number[]);
+    const descendants = exited() ? [] : await getUnixDescendantPids(pid, execImpl).catch(() => [] as number[]);
 
     const signalTree = (sig: NodeJS.Signals) => {
       for (const d of descendants) {
@@ -232,7 +274,7 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
           logDaemonDiagIfUnexpected("process-tree.killDescendant", err, { pid: d, sig });
         }
       }
-      if (typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
+      if (!exited() && typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
         try {
           proc.kill(sig);
         } catch (err) {
@@ -244,6 +286,7 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
       } catch (err) {
         logDaemonDiagIfUnexpected("process-tree.killGroup", err, { pid, sig });
       }
+      if (exited()) return;
       try {
         process.kill(pid, sig);
       } catch (err) {
@@ -254,7 +297,7 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
     const hardKill = async () => {
       signalTree("SIGKILL");
       // Parent-PID match (`-P <pid>`) only; never match by command line pattern.
-      await execAsync(execImpl, "pkill", ["-9", "-P", String(pid)], { timeout: 2000 });
+      if (!exited()) await execAsync(execImpl, "pkill", ["-9", "-P", String(pid)], { timeout: 2000 });
     };
 
     if (options?.force) {
@@ -267,7 +310,7 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
     const graceMs = Math.max(0, options?.graceMs ?? 800);
     const anyAlive = () => {
       if (typeof proc === "object" && proc.exitCode === null && proc.signalCode === null && isPidAlive(pid)) return true;
-      if (typeof proc === "number" && isPidAlive(pid)) return true;
+      if (!exited() && typeof proc === "number" && isPidAlive(pid)) return true;
       if (isGroupAlive(pid)) return true;
       return descendants.some((d) => isPidAlive(d));
     };

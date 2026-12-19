@@ -2,10 +2,11 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { backgroundEnd, sameBackgroundTask } from "../agy-background.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import {
   cleanToolOutput,
-  hasBackgroundEndMarker,
+
   isAsyncToolName,
   isFailedToolOutput,
   parseBackgroundStart,
@@ -101,10 +102,10 @@ export class BackgroundTaskTracker {
 
   removeByTarget(target: string): boolean {
     if (!target) return false;
-    const targetShort = target.split("/").pop() || target;
+
     let removed = false;
     for (const [fullId, bg] of [...this.activeBgTasks]) {
-      if (fullId.includes(target) || target.includes(fullId) || bg.shortId === targetShort) {
+      if (sameBackgroundTask(fullId, target)) {
         this.activeBgTasks.delete(fullId);
         if (bg.toolCallId) {
           const open = this.inProgressTools.get(bg.toolCallId);
@@ -297,14 +298,14 @@ export class BackgroundTaskTracker {
   completeFromSystemMessage(
     content: string,
     msgIsCancel: boolean,
+    system = true,
   ): { asyncFinished: boolean; endedCount: number; cancelledCount: number } {
     let asyncFinished = false;
     let endedCount = 0;
     let cancelledCount = 0;
     for (const [fullId, bg] of [...this.activeBgTasks]) {
-      const sender = content.includes(`sender=${fullId}`) || content.includes(`sender=${bg.shortId}`);
-      const mentioned = new RegExp(`(?:^|[^\\w-])${bg.shortId}(?!\\d)`).test(content);
-      if (sender || (mentioned && hasBackgroundEndMarker(content))) {
+      const result = backgroundEnd(content, fullId, system);
+      if (result) {
         this.activeBgTasks.delete(fullId);
         if (!bg.isDaemon) {
           asyncFinished = true;
@@ -316,7 +317,7 @@ export class BackgroundTaskTracker {
           if (open) {
             this.inProgressTools.delete(bg.toolCallId);
             this.completedTools.add(bg.toolCallId);
-            const failed = isFailedToolOutput(content);
+            const failed = result === "failed" || isFailedToolOutput(content);
             this.deps.emit({
               kind: "tool",
               id: open.id,

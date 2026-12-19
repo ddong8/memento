@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9f39be6c` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `8ded556a` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 375 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 378 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `9f39be6c` (2026-12-19): fix(ci): 修正后台任务蓝图核对
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
+- 最近改动 (Latest): `8ded556a` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.5.1 (73df617c406c)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ENT-DEVICE-POLICY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L772-L789 |
 | 9. Recent Architectural Evolutions | L791-L798 |
 | 10. Key Environment Variables & Configuration | L800-L812 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L824 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L822 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -745,9 +745,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 124 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 125 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 112 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 93 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 95 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 17 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 6 | `diag-log.test.ts`, `hardening.test.ts`, `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts` |
@@ -758,15 +758,15 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (11 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (7 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (7 commits)
-- [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (7 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (6 commits)
+- [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (6 commits)
 - [`packages/server/test/backend-hardening-20261218.test.ts`](packages/server/test/backend-hardening-20261218.test.ts) (6 commits)
 
 ## 8. Development & Verification Commands
@@ -790,12 +790,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `8ded556a` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.5.1 (73df617c406c)
 - `9f39be6c` (2026-12-19): fix(ci): 修正后台任务蓝图核对
 - `e3dc091a` (2026-12-19): fix(daemon): 完善后台任务生命周期守门
 - `bbbc2c3a` (2026-12-19): test(server): 适配 Windows 源码路径并单独设置全量语法树检查时限
 - `376778e0` (2026-12-19): chore(release): 发布远程任务持续跟踪与 Codex 思考档位更新 v1.0.221
 - `ccff9c7f` (2026-12-19): fix(executor): 持续跟踪远程子任务并按模型能力开放 Codex 思考档位
-- `bd9d53e8` (2026-12-19): fix(ci): 适配 Windows SIGTERM 语义并拆分 Gitleaks 测试夹具白名单
 
 ## 10. Key Environment Variables & Configuration
 
@@ -818,10 +818,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `9f39be6c` fix(ci): 修正后台任务蓝图核对 → `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`
-- `e3dc091a` fix(daemon): 完善后台任务生命周期守门 → `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-ENT-DEVICE-POLICY`
-- `376778e0` chore(release): 发布远程任务持续跟踪与 Codex 思考档位更新 v1.0.221 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
-- `ccff9c7f` fix(executor): 持续跟踪远程子任务并按模型能力开放 Codex 思考档位 → `T-BACKGROUND-TASK`, `F-AGY-NEW`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-WS-BIG-UNTRACKED`, `R-MODEL-SWITCH`, `R-MODELS-DYNAMIC`, `R-AI-TARGET-DEVICE`
+- `9f39be6c` fix(ci): 修正后台任务蓝图核对 → `R-AGY-APP-CSRF`
+- `e3dc091a` fix(daemon): 完善后台任务生命周期守门 → `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ENT-DEVICE-POLICY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

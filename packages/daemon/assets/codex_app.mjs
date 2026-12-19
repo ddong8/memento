@@ -46,6 +46,7 @@ const server = viaShell
 server.on("error", (e) => fail(`Codex app-server failed to start: ${e.message}`));
 server.on("exit", (code) => {
   if (!finished && !exiting) fail(`Codex app-server exited (${code ?? "signal"}) before the turn finished`);
+  else if (!exiting) shutdown(code ?? 1);
 });
 server.stderr.on("data", (c) => process.stderr.write(c));
 
@@ -224,6 +225,11 @@ function onNotification(msg) {
       }
       return;
     }
+    case "turn/started":
+      if (p.threadId && threadId && p.threadId !== threadId) {
+        out({ type: "memento_event", event: { kind: "subagent", id: p.threadId, status: "running" } });
+      }
+      return;
     case "item/started":
     case "item/completed": {
       const isSubagent = Boolean(p.threadId && threadId && p.threadId !== threadId);
@@ -246,7 +252,7 @@ function onNotification(msg) {
       return;
     case "turn/completed": {
       if (p.threadId && threadId && p.threadId !== threadId) {
-        const failed = p.turn?.status === "failed" || Boolean(p.turn?.error);
+        const failed = p.turn?.status === "failed" || p.turn?.status === "interrupted" || Boolean(p.turn?.error);
         out({
           type: "memento_event",
           event: {
@@ -265,7 +271,11 @@ function onNotification(msg) {
         shutdown(1);
       } else {
         out({ type: "turn.completed", usage: totalUsage() });
-        shutdown(p.turn?.status === "interrupted" ? 130 : 0);
+        if (p.turn?.status === "interrupted") shutdown(130);
+        // The daemon closes stdin after its stream parser has also seen the last child finish.
+        // Keep the server connected for child events arriving after the root's final answer.
+        else if (process.env.MEMENTO_CODEX_DRAIN_CHILDREN !== "1" || process.stdin.readableEnded) shutdown(0);
+        else process.stdin.once("end", () => shutdown(0));
       }
       return;
     }

@@ -8,6 +8,7 @@ import { useMediaInspector } from "./MediaInspectorContext";
 import { ImageViewerModal } from "./ImageViewerModal";
 import { ImagePreview, type ImagePreviewProps } from "./ImagePreview";
 import { detectMediaType, resolveMediaUrl } from "./media-utils";
+import { readyMediaSource, useFreshMediaSource } from "@/lib/media-source";
 import { VideoPlayer } from "./VideoPlayer";
 import { AudioPlayer } from "./AudioPlayer";
 
@@ -52,7 +53,8 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
   const inspector = useMediaInspector();
 
   const displayTitle = (title && title.includes(".") ? title : "") || resolved.filename || title || "media-file";
-  const finalDownloadUrl = resolved.downloadUrl || url;
+  const rawDownloadUrl = resolved.downloadUrl || url;
+  const finalDownloadUrl = useFreshMediaSource(rawDownloadUrl) ?? "";
 
   if (type === "video") {
     return (
@@ -123,13 +125,16 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
         <button
           type="button"
           onClick={() =>
-            void shareMediaFile({
-              url: finalDownloadUrl,
-              localPath: resolved.localPath,
-              filename: displayTitle,
-              title: displayTitle,
-              preferWeChat: true,
-            })
+            void (async () => {
+              const targetUrl = (await readyMediaSource(rawDownloadUrl)) ?? finalDownloadUrl;
+              await shareMediaFile({
+                url: targetUrl,
+                localPath: resolved.localPath,
+                filename: displayTitle,
+                title: displayTitle,
+                preferWeChat: true,
+              });
+            })()
           }
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] border border-[#07C160]/25 text-xs font-medium transition-all cursor-pointer shrink-0"
           aria-label={resolved.localPath ? "发给微信（复制真实文件，也可直接拖进微信）" : "发给微信 / 分享文件"}
@@ -138,7 +143,7 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
           <span>{getShareToWeChatLabel()}</span>
         </button>
         <a
-          href={finalDownloadUrl}
+          href={finalDownloadUrl || undefined}
           download={displayTitle}
           target="_blank"
           rel="noopener noreferrer"

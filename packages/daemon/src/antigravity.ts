@@ -1,4 +1,6 @@
-import { childFinalStep, isSubagentLaunch, subagentMessage } from "./agy-subagent.js";
+import { childFinalStep } from "./agy-subagent.js";
+import { AgyBackgroundState } from "./agy-background.js";
+import { StringDecoder } from "node:string_decoder";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, readFile, readdir, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -322,11 +324,13 @@ export function updateAntigravitySessionTitle(sessionId: string, newTitle: strin
   return updatedDb;
 }
 
-function antigravityTranscriptFile(sessionId: string, home = homeDir()): string | undefined {
+function antigravityTranscriptFile(sessionId: string, home = homeDir(), allowFull = false): string | undefined {
   if (!/^[\w-]+$/.test(sessionId)) return undefined;
   for (const subdir of ["antigravity", "antigravity-cli"] as const) {
-    const p = join(home, ".gemini", subdir, "brain", sessionId, ".system_generated", "logs", "transcript.jsonl");
+    const dir = join(home, ".gemini", subdir, "brain", sessionId, ".system_generated", "logs");
+    const p = join(dir, "transcript.jsonl");
     if (existsSync(p)) return p;
+    if (allowFull && existsSync(join(dir, "transcript_full.jsonl"))) return join(dir, "transcript_full.jsonl");
   }
   return undefined;
 }
@@ -744,9 +748,7 @@ export function antigravityDesktopTranscriptContext(
   return `【前文对话历史（续接自 Antigravity 桌面会话 ${sessionId.slice(0, 8)}）】\n${recent.join("\n\n")}\n\n--------------------`;
 }
 
-const BACKGROUND_STARTED = /(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[0-9a-fA-F-]+\/)?task-\d+)/i;
-const SUBAGENT_STARTED = /(?:["']?conversationId["']?\s*[:=]\s*["']?([0-9a-fA-F-]{8,64})|Subagent\s+([0-9a-fA-F-]{8,64})\s+is running)/i;
-const BACKGROUND_ENDED = ["finished with result", "The command exited with code", "Command exited with code", "Timer fired", "Timer cancelled", "Status: DONE", "was canceled", "was cancelled", "Status: CANCELLED", "Status: CANCELED", "Status: ERROR", "Status: FAILED", "failed with result"];
+
 
 /**
  * The background tasks and subagents an Antigravity conversation started at or after `since` (ms) and hasn't
@@ -755,96 +757,24 @@ const BACKGROUND_ENDED = ["finished with result", "The command exited with code"
  * agent stopping it (manage_task / manage_subagents). Steps that only show a file never count: they may quote any id.
  */
 export function openBackgroundTasks(transcript: string, since: number, parentId?: string, childEnded?: (id: string) => boolean): string[] {
-  const replies = new Set<string>();
-  const open = new Map<string, string>(); // full id -> short id
-  const openSubagents = new Set<string>();
-  let pendingSubagent = 0;
-  const short = (t: string) => t.split("/").pop()!;
+  const state = new AgyBackgroundState();
   for (const line of transcript.split("\n")) {
     if (!line.trim()) continue;
-    let step: Record<string, unknown>;
+    let step: unknown;
     try {
-      step = JSON.parse(line) as Record<string, unknown>;
+      step = JSON.parse(line);
     } catch {
       continue;
     }
-    if (!step || typeof step !== "object") continue;
-    const content = typeof step.content === "string" ? step.content : "";
-    const at = Date.parse(String(step.created_at ?? ""));
-    if (step.type === "GENERIC" && step.status === "RUNNING" && content.startsWith("Created At:")) {
-      const m = BACKGROUND_STARTED.exec(content);
-      // A second's slack: the transcript's times are whole seconds
-      if (m && !(at < since - 1000)) open.set(m[1]!.trim(), short(m[1]!.trim()));
-      continue;
-    }
-    if (step.type === "GENERIC" && isSubagentLaunch(content, pendingSubagent > 0)) {
-      const sm = SUBAGENT_STARTED.exec(content);
-      const subId = (sm?.[1] ?? sm?.[2])?.trim();
-      if (subId && subId !== parentId && !(at < since - 1000)) {
-        open.set(subId, subId);
-        openSubagents.add(subId);
-        if (pendingSubagent > 0) pendingSubagent--;
-      }
-      continue;
-    }
-    for (const call of Array.isArray(step.tool_calls) ? step.tool_calls : []) {
-      const c = call as { name?: unknown; args?: unknown };
-      let a: Record<string, unknown> = {};
-      try {
-        a = (typeof c.args === "string" ? JSON.parse(c.args) : c.args ?? {}) as Record<string, unknown>;
-      } catch (err) {
-        logDaemonDiagIfUnexpected("antigravity.parseToolArgs", err, undefined, { ignoreSyntaxError: true });
-      }
-      if (c.name === "invoke_subagent") {
-        if (!(at < since - 1000)) pendingSubagent++;
-        continue;
-      }
-      if (c.name === "manage_subagents") {
-        const act = String(a.Action ?? "");
-        if (act === "kill_all") {
-          for (const sid of [...openSubagents]) {
-            open.delete(sid);
-            openSubagents.delete(sid);
-          }
-        } else if (act === "kill" && Array.isArray(a.ConversationIds)) {
-          for (const rawId of a.ConversationIds) {
-            const sid = String(rawId);
-            open.delete(sid);
-            openSubagents.delete(sid);
-          }
-        }
-        continue;
-      }
-      if (c.name !== "manage_task" || !["kill", "stop", "cancel"].includes(String(a.Action ?? ""))) continue;
-      const target = String(a.TaskId ?? "");
-      for (const [tid, tc] of open) if (target && (tid.includes(target) || target.includes(tid) || short(target) === tc)) open.delete(tid);
-    }
-    if (!content || content.includes("File Path: `") || content.includes("The following changes were made by the ")) continue;
-    for (const [tid, tc] of open) {
-      if (openSubagents.has(tid)) {
-        const message = step.type === "SYSTEM_MESSAGE" ? subagentMessage(content) : undefined;
-        if (message?.sender === tid && !message.status) replies.add(tid);
-        if (message?.sender === tid && message.status) {
-          open.delete(tid);
-          openSubagents.delete(tid);
-        }
-        continue;
-      }
-      const sender = step.type === "SYSTEM_MESSAGE" && (content.includes(`sender=${tid}`) || content.includes(`sender=${tc}`));
-      const mentioned = new RegExp(`(?:^|[^\\w-])${tc}(?!\\d)`).test(content);
-      if (sender || (mentioned && BACKGROUND_ENDED.some((kw) => content.includes(kw)))) {
-        open.delete(tid);
-        openSubagents.delete(tid);
-      }
-    }
+    if (step && typeof step === "object" && !Array.isArray(step)) state.feed(step as Record<string, unknown>, since, parentId);
   }
-  return [...open.keys()].filter(id => !replies.has(id) || !childEnded?.(id));
+  return state.openIds(childEnded);
 }
 
 // Only consult children whose parent already received a reply without a terminal status.
 // Bound disk reads even for long sessions. Partial or missing records keep the child open.
 function childTranscriptEnded(id: string, home: string): boolean {
-  const file = antigravityTranscriptFile(id, home);
+  const file = antigravityTranscriptFile(id, home, true);
   if (!file) return false;
   let fd: number | undefined;
   try {
@@ -859,7 +789,26 @@ function childTranscriptEnded(id: string, home: string): boolean {
     logDaemonDiagIfUnexpected("antigravity.readChildTranscript", err, undefined, { ignoreSyntaxError: true });
     return false;
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    if (fd !== undefined) closeTranscript(fd);
+  }
+}
+
+// A transcript can be removed or replaced while the agent is writing. A polling
+// error must not escape an interval and take down unrelated tasks in the daemon.
+function statTranscript(file: string) {
+  try {
+    return statSync(file, { throwIfNoEntry: false });
+  } catch (err) {
+    logDaemonDiagIfUnexpected("antigravity.tailer.stat", err);
+    return undefined;
+  }
+}
+
+function closeTranscript(fd: number): void {
+  try {
+    closeSync(fd);
+  } catch (err) {
+    logDaemonDiagIfUnexpected("antigravity.tailer.close", err);
   }
 }
 
@@ -896,11 +845,15 @@ export function agyCliOpenBackgroundTasks(
  */
 export class AgyCliTranscriptTailer {
   private sessionId?: string;
-  private filePath?: string;
   private activeSubdir: AntigravityAppDataDir = "antigravity-cli";
-  private offset = 0;
-  private remainder = "";
-  private taskLogSizes = new Map<string, number>();
+  private readonly files = new Map<string, { offset: number; ino: number; remainder: string; decoder: StringDecoder }>();
+  private readonly childVersions = new Map<string, string>();
+  private readonly stepSources = new Map<string, string>();
+  private readonly taskLogSizes = new Map<string, number>();
+  hasUnread = false;
+  get attached(): boolean {
+    return this.files.size > 0;
+  }
 
   constructor(
     private readonly home = homeDir(),
@@ -916,95 +869,107 @@ export class AgyCliTranscriptTailer {
     const sid = sessionId.trim();
     if (!sid || !/^[\w-]+$/.test(sid) || sid === this.sessionId) return;
     this.sessionId = sid;
-    this.filePath = undefined;
-    this.offset = 0;
-    this.remainder = "";
+    this.files.clear();
+    this.childVersions.clear();
+    this.stepSources.clear();
     this.taskLogSizes.clear();
-    const resolved = this.resolvePath();
-    if (resolved && fromEnd) {
-      try {
-        this.offset = statSync(resolved).size;
-      } catch {
-        this.offset = 0;
-      }
-    }
+    this.hasUnread = false;
+    if (fromEnd) this.poll(true);
   }
 
-  private resolvePath(): string | undefined {
-    if (this.filePath && existsSync(this.filePath)) return this.filePath;
-    if (!this.sessionId) return undefined;
+  /** Both transcript variants can coexist. Each file has its own byte cursor. */
+  poll(fromEnd = false): Record<string, unknown>[] {
+    this.hasUnread = false;
+    if (!this.sessionId) return [];
     const dirs: AntigravityAppDataDir[] =
       this.preferredSubdir === "antigravity" ? ["antigravity", "antigravity-cli"] : ["antigravity-cli", "antigravity"];
+    const steps: Record<string, unknown>[] = [];
     for (const subdir of dirs) {
       const logs = join(this.home, ".gemini", subdir, "brain", this.sessionId, ".system_generated", "logs");
+      let found = false;
       for (const name of ["transcript.jsonl", "transcript_full.jsonl"]) {
-        const candidate = join(logs, name);
-        if (existsSync(candidate)) {
-          this.activeSubdir = subdir;
-          this.filePath = candidate;
-          return candidate;
+        const file = join(logs, name);
+        const info = statTranscript(file);
+        if (!info?.isFile()) continue;
+        this.activeSubdir = subdir;
+        found = true;
+        let cursor = this.files.get(file);
+        if (!cursor || cursor.ino !== info.ino || cursor.offset > info.size) {
+          cursor = { offset: fromEnd ? info.size : 0, ino: info.ino, remainder: "", decoder: new StringDecoder("utf8") };
+          this.files.set(file, cursor);
         }
-      }
-    }
-    return undefined;
-  }
-
-  /** Reads newly appended complete JSON step objects since the previous poll. */
-  poll(): Record<string, unknown>[] {
-    const path = this.resolvePath();
-    if (!path) return [];
-    let size: number;
-    try {
-      size = statSync(path).size;
-    } catch {
-      return [];
-    }
-    if (size < this.offset) {
-      // File rotated or truncated
-      this.offset = 0;
-      this.remainder = "";
-    }
-    if (size === this.offset) return [];
-    const maxChunk = 2 * 1024 * 1024;
-    const toRead = Math.min(size - this.offset, maxChunk);
-    let fd: number | undefined;
-    let text = "";
-    try {
-      fd = openSync(path, "r");
-      const buf = Buffer.alloc(toRead);
-      const bytesRead = readSync(fd, buf, 0, toRead, this.offset);
-      if (bytesRead <= 0) return [];
-      this.offset += bytesRead;
-      text = buf.toString("utf8", 0, bytesRead);
-    } catch {
-      return [];
-    } finally {
-      if (fd !== undefined) {
+        if (cursor.offset === info.size) continue;
+        let fd: number | undefined;
         try {
-          closeSync(fd);
-        } catch (closeErr) {
-          logDaemonDiagIfUnexpected("antigravity.tailer.closeFd", closeErr);
+          fd = openSync(file, "r");
+          const buf = Buffer.allocUnsafe(Math.min(info.size - cursor.offset, 2 * 1024 * 1024));
+          const read = readSync(fd, buf, 0, buf.length, cursor.offset);
+          if (read <= 0) continue;
+          cursor.offset += read;
+          const more = cursor.offset < info.size;
+          if (more) this.hasUnread = true;
+          const lines = (cursor.remainder + cursor.decoder.write(buf.subarray(0, read))).split("\n");
+          cursor.remainder = lines.pop() ?? "";
+          // The last record may have been flushed without a trailing newline.
+          if (!more && cursor.remainder.trimEnd().endsWith("}")) {
+            try {
+              JSON.parse(cursor.remainder);
+              lines.push(cursor.remainder);
+              cursor.remainder = "";
+            } catch {
+              // An inner object may end at the write boundary. Keep it for the next poll.
+            }
+          }
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            try {
+              const step = JSON.parse(line) as unknown;
+              if (!step || typeof step !== "object" || Array.isArray(step)) continue;
+              const row = step as Record<string, unknown>;
+              // A delayed second transcript may replay an already completed launch.
+              // Accept new occurrences in the same log, including reused job numbers.
+              if (typeof row.step_index === "number" && (row.type === "GENERIC" || row.type === "SYSTEM_MESSAGE" || Array.isArray(row.tool_calls))) {
+                const calls = Array.isArray(row.tool_calls) ? row.tool_calls.length : 0;
+                const key = [row.step_index, row.type, row.status, row.created_at, calls].join(":");
+                const previous = this.stepSources.get(key);
+                if (previous && previous !== name) continue;
+                this.stepSources.set(key, name);
+              }
+              steps.push(row);
+            } catch (err) {
+              logDaemonDiagIfUnexpected("antigravity.tailer.parseLine", err, undefined, { ignoreSyntaxError: true });
+            }
+          }
+        } catch (err) {
+          logDaemonDiagIfUnexpected("antigravity.tailer.read", err);
+        } finally {
+          if (fd !== undefined) closeTranscript(fd);
         }
       }
-    }
-
-    const combined = this.remainder + text;
-    const lines = combined.split("\n");
-    this.remainder = lines.pop() ?? "";
-    const steps: Record<string, unknown>[] = [];
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const parsed = JSON.parse(trimmed) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          steps.push(parsed as Record<string, unknown>);
-        }
-      } catch (err) {
-        logDaemonDiagIfUnexpected("antigravity.tailer.parseLine", err, undefined, { ignoreSyntaxError: true });
-      }
+      if (found) break;
     }
     return steps;
+  }
+
+  /** Child work can progress while the parent's transcript is completely quiet.
+   * Read the bounded tail only for a new or changed child that has sent a reply. */
+  backgroundSnapshot(state: AgyBackgroundState): { ids: string[]; activity: boolean } {
+    let activity = this.hasBackgroundLogGrowth(state.commands.values());
+    const ended = new Set<string>();
+    for (const id of state.children) {
+      const file = antigravityTranscriptFile(id, this.home, true);
+      if (!file) continue;
+      const info = statTranscript(file);
+      if (!info) continue;
+      const replied = state.replies.has(id);
+      const version = `${info.ino}:${info.size}:${info.mtimeMs}:${replied}`;
+      const previous = this.childVersions.get(id);
+      if (previous === version) continue;
+      this.childVersions.set(id, version);
+      if (previous !== undefined) activity = true;
+      if (replied && childTranscriptEnded(id, this.home)) ended.add(id);
+    }
+    return { ids: state.openIds(id => ended.has(id)), activity };
   }
 
   /** Returns true when any active background task's log file grew since the previous check. */

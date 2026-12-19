@@ -1,5 +1,7 @@
 "use client";
 
+import { useFreshMediaSource, useMediaTicketReady } from "@/lib/media-source";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   studioApi,
@@ -86,9 +88,11 @@ interface JobDraft {
 }
 
 export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) {
+  const mediaReady = useMediaTicketReady();
   const [platforms, setPlatforms] = useState<PublishPlatformMeta[]>([]);
   const [agent, setAgent] = useState<PublishAgentInfo | null>(null);
   const [overview, setOverview] = useState<EpisodePublishOverview | null>(null);
+  const bundleHref = useFreshMediaSource(overview?.has_zip ? studioPublishBundleUrl(episode.id) : null);
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([
     "weixin_channels",
     "douyin",
@@ -633,7 +637,7 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
 
           {overview?.has_zip && (
             <a
-              href={studioPublishBundleUrl(episode.id)}
+              href={bundleHref ?? undefined}
               download
               className="aurora-btn aurora-btn-ghost"
               style={{ textDecoration: "none" }}
@@ -725,7 +729,7 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
                     >
                       {job.cover_path ? (
                         <img
-                          src={studioAssetUrl(job.cover_path)}
+                          src={mediaReady ? studioAssetUrl(job.cover_path) : undefined}
                           alt={`${meta?.name || job.platform} 封面`}
                           className="h-full w-full object-contain"
                         />
@@ -759,7 +763,7 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
                               }}
                             >
                               <img
-                                src={studioAssetUrl(c.path)}
+                                src={mediaReady ? studioAssetUrl(c.path) : undefined}
                                 alt={c.name}
                                 className="h-full w-full object-cover"
                               />

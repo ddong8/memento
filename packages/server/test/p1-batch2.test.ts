@@ -1,11 +1,12 @@
 // Tests for P1 batch 2: tokenize, notify, sse, llm, daily, life, proactive, data-io export/import.
 import { unzipSync, zipSync } from "fflate";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAccessToken } from "../src/auth/jwt";
 import { conversationMessages, dailySummaries, documents, machines, tools } from "../src/db/pulled/schema";
 import { splitThinking } from "../src/services/ai-provider";
 import { maskPushUrl, parsePushUrl, sanitizeLiveActivityStep } from "../src/services/notify";
+import * as publicAddress from "../src/services/public-address";
 import { eveningSummaryText } from "../src/services/pulse";
 import { publishEvent } from "../src/services/sse";
 import { queryTerms, tokenizeForIndex, tokenizeForQuery } from "../src/services/tokenize";
@@ -66,11 +67,17 @@ describe.skipIf(!TEST_DB)("P1 batch 2 routes (against Postgres)", () => {
     expect(await dt.json()).toMatchObject({ registered: true, device_tokens_count: 1 });
 
     // LLM settings (sealed in DB, masked in response) + agent settings
+    // Keep the real URL and address checks. Local DNS proxies can return reserved IPs.
+    const verify = publicAddress.verifyPublicUrl;
+    const resolveDns = vi.fn(async () => ["93.184.216.34"]);
+    const lookup = vi.spyOn(publicAddress, "verifyPublicUrl").mockImplementationOnce(url => verify(url, { resolveDns }));
+    cleanups.push(() => { lookup.mockRestore(); });
     const llmPut = await app.request("/api/profile/llm", {
       method: "PUT",
       headers: { "content-type": "application/json", ...auth },
       body: JSON.stringify({ custom_enabled: true, base_url: "https://api.openai.com/v1/", api_key: "sk-1234567890abcd", model: "gpt-4o" }),
     });
+    expect(resolveDns).toHaveBeenCalledWith("api.openai.com");
     expect(llmPut.status).toBe(200);
     expect(await llmPut.json()).toMatchObject({ has_api_key: true, api_key_masked: "sk-1****abcd", base_url: "https://api.openai.com/v1" });
 

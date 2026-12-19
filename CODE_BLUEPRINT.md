@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f9842487` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `8aa8c859` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 386 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `81fcd820` (2026-12-19): fix(daemon): 修复 Antigravity 幽灵后台任务误挂载与一次性定时器漏收尾，准备 v1.0.223
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-AGY-NEW`, `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `T-FOLLOWUP`, `F-ASK`
+- 最近改动 (Latest): `7eccbb46` (2026-12-20): perf(memento): 加速媒体索引查询、启用 WAL 归档、拆解全栈热点并扩充 E2E 与黄金回归库，准备 v1.0.224
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-SESSION`, `T-PLAN`, `T-COMPACT`, `F-ASK`, `F-STOP`, `F-PLAN`, `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -760,15 +760,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
-- [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (9 commits)
-- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (7 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
+- [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (10 commits)
+- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
+- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
+- [`CHANGELOG.md`](CHANGELOG.md) (6 commits)
+- [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (6 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (6 commits)
-- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (6 commits)
-- [`CHANGELOG.md`](CHANGELOG.md) (5 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `7eccbb46` (2026-12-20): perf(memento): 加速媒体索引查询、启用 WAL 归档、拆解全栈热点并扩充 E2E 与黄金回归库，准备 v1.0.224
 - `81fcd820` (2026-12-19): fix(daemon): 修复 Antigravity 幽灵后台任务误挂载与一次性定时器漏收尾，准备 v1.0.223
 - `77c70c56` (2026-12-19): fix(memento): 修复后台任务跟踪、子任务终态判定与媒体下载续签，准备 v1.0.222
 - `8ded556a` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.5.1 (73df617c406c)
 - `9f39be6c` (2026-12-19): fix(ci): 修正后台任务蓝图核对
 - `e3dc091a` (2026-12-19): fix(daemon): 完善后台任务生命周期守门
-- `bbbc2c3a` (2026-12-19): test(server): 适配 Windows 源码路径并单独设置全量语法树检查时限
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,8 +819,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `7eccbb46` perf(memento): 加速媒体索引查询、启用 WAL 归档、拆解全栈热点并扩充 E2E 与黄金回归库，准备 v1.0.224 → `T-SESSION`, `T-PLAN`, `T-COMPACT`, `F-ASK`, `F-STOP`, `F-PLAN`, `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-ENT-DEVICE-POLICY`, `R-RUN-OUTLIVES-PAGE`, `R-QUOTA-PER-MODEL`, `R-QUOTA-AGY-GROUPS`, `R-QUOTA-PANEL-TRUE`, `R-PLAN-QUOTA-GATE`, `R-DEVICE-SESSION-MAP`, `R-DEVICE-ENV-PROFILE`, `R-NO-STDERR`, `R-CLAUDE-TUI-SYNC`, `R-CLAUDE-RESUME-IN-PLACE`, `R-APP-NAME`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-PG-TIMESTAMPS`, `R-DEVICE-RECONNECT-WAIT`, `R-ORPHAN-TASK-TAKEOVER`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-PUSH-PUBLIC-ONLY`, `R-ASK-ONLY-NO-DEVICE`, `R-STANDALONE-PHONE-QR`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-WORKBUDDY-WIN-LAYOUT`, `R-DAEMON-EVENT-PATH-MCP`, `R-ASK-TURNS-TABLE`, `R-LONG-AGENT-ACTIVITY-TIMEOUT`, `R-STREAM-REPLAY-ANCHOR`, `S-QUOTA`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-CONV-TITLE`, `S-CLIENT-VERSION`
 - `81fcd820` fix(daemon): 修复 Antigravity 幽灵后台任务误挂载与一次性定时器漏收尾，准备 v1.0.223 → `F-AGY-NEW`, `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
-- `77c70c56` fix(memento): 修复后台任务跟踪、子任务终态判定与媒体下载续签，准备 v1.0.222 → `T-FOLLOWUP`, `F-ASK`, `F-AGY-NEW`, `F-FOLLOWUP`, `F-STOP`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-STUDIO-INLINE-PLAY`, `R-STUDIO-PUBLISH-PULL`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

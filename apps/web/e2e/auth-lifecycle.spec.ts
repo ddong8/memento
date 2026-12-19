@@ -69,8 +69,15 @@ test.describe("Auth lifecycle, security headers & logout revocation", () => {
     });
     expect(revokedResp.status()).toBe(401);
 
-    // Navigating to a protected route with cleared/revoked credentials lands on /auth/login
-    await page.goto("/ask", { waitUntil: "commit" });
-    await page.waitForURL(/\/auth\/login/, { timeout: 15_000 });
+    // Navigating to a protected route with cleared/revoked credentials lands on /auth/login.
+    // Open a clean tab in the same browser context (shared localStorage/cookies) so in-flight
+    // 401 redirects from the already-open /ask tab cannot race with page.goto("/ask").
+    const freshPage = await page.context().newPage();
+    try {
+      await freshPage.goto("/ask", { waitUntil: "commit" });
+      await freshPage.waitForURL(/\/auth\/login/, { timeout: 15_000 });
+    } finally {
+      await freshPage.close();
+    }
   });
 });

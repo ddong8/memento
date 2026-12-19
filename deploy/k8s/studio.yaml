@@ -28,15 +28,20 @@ spec:
         app: filmkit
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 60
+      terminationGracePeriodSeconds: 120
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       imagePullSecrets:
         - name: ghcr-pull
       containers:
         - name: filmkit
-          image: ghcr.io/ddong8/filmkit:d35f9fb50899
+          image: ghcr.io/ddong8/filmkit:843a1b5077d7
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `07c16a01` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f8fa6898` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 405 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 361 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `07c16a01` (2026-12-19): chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明
+- 最近改动 (Latest): `f8fa6898` (2026-12-19): fix(ci): 修复 Windows 临时目录清理 EBUSY 竞态并配置 Gitleaks 测试夹具白名单
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L741-L758 |
 | 9. Recent Architectural Evolutions | L760-L767 |
 | 10. Key Environment Variables & Configuration | L769-L781 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L783-L797 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L783-L796 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -759,12 +759,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `f8fa6898` (2026-12-19): fix(ci): 修复 Windows 临时目录清理 EBUSY 竞态并配置 Gitleaks 测试夹具白名单
 - `07c16a01` (2026-12-19): chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明
 - `cc5ca13c` (2026-12-19): fix(web): 接入 Markdown/Mermaid XSS 净化、双向虚拟化并清零全部 React 19 Hooks 告警
 - `647ef2ba` (2026-12-19): fix(server): 修复后端 P0 安全与迁移缺陷并治理多副本一致性、索引对齐与可观测性
 - `2b1f3983` (2026-12-19): fix(daemon): 根除蓝图克隆 RCE、堵死 MDM 绕过、消除内存峰值并适配 Windows 安全测试
 - `05bb87c3` (2026-12-19): feat(mcp): 支持工具分组启停与幂等重试，并在 @memento/core 沉淀共享契约
-- `4af4958d` (2026-12-19): fix(client): 加固桌面端与移动端安全边界、自动更新器及内置服务健壮性
 
 ## 10. Key Environment Variables & Configuration
 
@@ -794,7 +794,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 - `05bb87c3` feat(mcp): 支持工具分组启停与幂等重试，并在 @memento/core 沉淀共享契约 → `R-OBSERVABILITY`, `R-CODE-BLUEPRINT-NAME`, `R-DAEMON-EVENT-PATH-MCP`, `R-BUSINESS-CHECKED`
 - `4af4958d` fix(client): 加固桌面端与移动端安全边界、自动更新器及内置服务健壮性 → `R-ENT-DEVICE-POLICY`, `R-CLIENT-HARDENING-20261209`
 - `f1d0173a` ci(security): 收紧工作流权限并锁定 Action SHA，加固容器部署与同步架构文档 → `F-BLUEPRINT`, `R-ENT-DEPLOY`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-PUBLIC-REPO-CLEAN`, `R-NO-CONFIGMAP-HOTFIX`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`
-- `b86c04ce` chore(deps): 升级安全依赖至 vitest 5.1.2、electron 44.13.3 与 eslint-config-next 16.5.1 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

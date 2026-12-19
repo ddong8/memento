@@ -1,26 +1,25 @@
 {
-  "version": "1.0.221",
-  "title": "Memento v1.0.221",
-  "release_notes_version": "1.0.222",
+  "version": "1.0.222",
+  "title": "Memento v1.0.222",
   "release_notes": "1) Codex 分开跟踪子任务和工具调用；主回复发出后持续等待独立进程组与后台命令结束，同时不再误判回合内已正常结束的短时后台命令。\n2) Antigravity 准确区分部分进度与带统计/零剩余表述的完成报告；停止任务时立即退出等待，长会话只增量读取新增日志。\n3) 网页按有效期提前续签媒体凭据，同步保持下载与外部打开链接的实时签名，并在 401 异常重试时支持强制刷新票据。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.221-win-x64.zip",
-      "size": 224344613,
-      "sha256": "3a5f1db81a04d48d14c5d1223edb23e1a04345db567013ef085a01279730a0d0",
-      "sha512": "EYdTm+xrKGmbmQEOvoDuVsXQrA4sKQDyb6XBUmsbiv+6PTHMKlVR8+NwUFv46iih8UBscPi4DtXMxMDNR3iMwQ=="
+      "asset_name": "Memento-1.0.222-win-x64.zip",
+      "size": 224367149,
+      "sha256": "894ef86cfa04f91c8ea493761002ccbd6b1cfba79ad95d71f850a367368e08a5",
+      "sha512": "NMnDGOCHTt8HB3/1I74mrW6K7+TOzsCza9c+ZPkBW/Jj2ndJq9q3OhZoBz0u8DPSppNfK8T9GXWFosMF1ukQHA=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.221-mac-arm64.zip",
-      "size": 214871011,
-      "sha256": "59c3aaf758ab89d693a712b51f2777eef4c913b5197c5338cd38cb224d3a56b4",
-      "sha512": "nVsni4/OIONZfDTtDwf2CEMWdgmGBIGmLFKxZPShl6l8fU3vtkwT09uoTwGadpXmPwl4IZz+K2V6mY2ui7JJYQ=="
+      "asset_name": "Memento-1.0.222-mac-arm64.zip",
+      "size": 214893052,
+      "sha256": "c7ebfd397403bef46df787d5796a10c89ffee317b7c3f3deee52aa4e1c845749",
+      "sha512": "KduTZ6cRBqE7ZWvoTWNxFxwE/mAqCHZuV2SdOb0alcAliAOIEs2ExLTPklCa7av6dsebPSYhEYTQZncrxKv8JQ=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.221-linux-x64.tar.gz",
-      "size": 193826181,
-      "sha256": "74b66ae10e540b32e1b7b0bfa164a4fc848c6a6ad026626dd604b5aff164802e",
-      "sha512": "0r7ebgmG4LQOkXnC7WuxKB5tYlwgSqZZ0Gp/ERdRmJEKTDfQVIMwiQi3Zya88D+IEFpMx5Ucnhb8HNRkEMESNg=="
+      "asset_name": "Memento-1.0.222-linux-x64.tar.gz",
+      "size": 193853787,
+      "sha256": "39e6e639c6deb01d1527106eae82a367d4e382bca09e762fd2407bf3e11dc228",
+      "sha512": "LRt977qfoLg/NmZ0n+sq9iXMZRYxWkmmgpD2+xAZXjrSVP0xjCKx2xZ21cqu92NuhofXtKVpHyVRoxHCBRD5mg=="
     }
   }
 }

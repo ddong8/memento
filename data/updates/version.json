@@ -1,26 +1,25 @@
 {
-  "version": "1.0.222",
-  "title": "Memento v1.0.222",
-  "release_notes_version": "1.0.223",
+  "version": "1.0.223",
+  "title": "Memento v1.0.223",
   "release_notes": "1) 修复 Antigravity 误把文件内容或 diff 中的任务编号登记为幽灵后台任务导致会话长期挂起的问题。\n2) 修复 Antigravity 一次性定时提醒触发后未能正常收尾的问题，同时继续忽略运行中进度通知。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.222-win-x64.zip",
-      "size": 224367149,
-      "sha256": "894ef86cfa04f91c8ea493761002ccbd6b1cfba79ad95d71f850a367368e08a5",
-      "sha512": "NMnDGOCHTt8HB3/1I74mrW6K7+TOzsCza9c+ZPkBW/Jj2ndJq9q3OhZoBz0u8DPSppNfK8T9GXWFosMF1ukQHA=="
+      "asset_name": "Memento-1.0.223-win-x64.zip",
+      "size": 224367256,
+      "sha256": "88cdf4dcca086bb611697457e8f143480687ff39827296cfb889d60859182f59",
+      "sha512": "3skXmKUQ0jkDa7Nn6jTdadAoXiF0EYTpVN8tNN9DwFbUOMA+u9/Cw7vYs69hIL8mcDIz9trs3h1lGLGCQ+F24A=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.222-mac-arm64.zip",
-      "size": 214893052,
-      "sha256": "c7ebfd397403bef46df787d5796a10c89ffee317b7c3f3deee52aa4e1c845749",
-      "sha512": "KduTZ6cRBqE7ZWvoTWNxFxwE/mAqCHZuV2SdOb0alcAliAOIEs2ExLTPklCa7av6dsebPSYhEYTQZncrxKv8JQ=="
+      "asset_name": "Memento-1.0.223-mac-arm64.zip",
+      "size": 214894291,
+      "sha256": "bb2feec05bd588942461dc73dffc99b24279f7366dbf79d5a76dfe9ee6de4f05",
+      "sha512": "tIYhXUKWp4ehXoZ09siUTAuBACBxjp49BR8YOqBkFU6net9yFy858y5Wh/PYLVcXeUYePjdJ3PNf644/Y3hlUQ=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.222-linux-x64.tar.gz",
-      "size": 193853787,
-      "sha256": "39e6e639c6deb01d1527106eae82a367d4e382bca09e762fd2407bf3e11dc228",
-      "sha512": "LRt977qfoLg/NmZ0n+sq9iXMZRYxWkmmgpD2+xAZXjrSVP0xjCKx2xZ21cqu92NuhofXtKVpHyVRoxHCBRD5mg=="
+      "asset_name": "Memento-1.0.223-linux-x64.tar.gz",
+      "size": 193849772,
+      "sha256": "2fe54fa426e72ebd3d1cc1531b6bd2123ba334234ffa1a010ea6bb1fb9782d16",
+      "sha512": "SUQA89OgeGoU2PduhCD48UtBjJ9QdA3koFEXyXwO8A6v7B3b4B4DqeRaLv0CBnjgUQanxfHSswqTfzePpvuZkw=="
     }
   }
 }

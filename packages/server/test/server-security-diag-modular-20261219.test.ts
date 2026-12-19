@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -548,7 +549,7 @@ describe("Task 2: Server diag-log secret redaction, rate limiting & zero empty c
   });
 
   it("packages/server/src contains zero empty catch blocks and zero empty .catch(() => {}) handlers", () => {
-    const srcRoot = new URL("../src", import.meta.url).pathname;
+    const srcRoot = fileURLToPath(new URL("../src", import.meta.url));
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const ent of readdirSync(dir, { withFileTypes: true })) {
@@ -607,7 +608,7 @@ describe("Task 2: Server diag-log secret redaction, rate limiting & zero empty c
       visitAst(parsed.ast, file);
     }
     expect(violations).toEqual([]);
-  });
+  }, 30_000); // Parse the entire server tree on shared CI runners.
 });
 
 describe("Task 3: @memento/core contracts & modularized mind-resonance-service / ask-store facades", () => {

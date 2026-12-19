@@ -1,7 +1,7 @@
 {
   "version": "1.0.220",
   "title": "Memento v1.0.220",
-  "release_notes": "1) 全面淘汰 URL query 传输长期主 JWT，改用 15 分钟短时受限票据 + HttpOnly Cookie，并升级短期访问令牌与滑动刷新机制。\n2) 全仓 7 个工作区接入脱敏限频诊断日志，彻底清零 538 处静默空 catch 并启用 ESLint 门禁防回归。\n3) 升级移动端至 Expo SDK 58 与统一 TypeScript 5.9，打通全端 @memento/core 共享契约并拆解 11 个超千行热点模块。\n4) 推进首页、公开分享页与文档详情 SSR 首屏减负、补齐高频页面中英双语词条，新增真实浏览器 Playwright E2E 与 Prometheus 采集注解。",
+  "release_notes": "1) 远程任务在后台长时间没有输出时继续跟踪。子任务卡片显示当前工具和最近更新时间，成功报告中提到错误统计时不再误报失败。\n2) Codex 的思考选项跟随执行设备和当前模型。模型支持时可选 XHigh、Max、Ultra 和 Persistent，切换模型、移交会话或额度不足时检查档位兼容性。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.220-win-x64.zip",
@@ -21,5 +21,6 @@
       "sha256": "66826df229e0ea5c50774a3fc03a74ef643c8a353e113f9464b2fb17411b86f6",
       "sha512": "w9To4ateErAdWm6cEe5a59UtUYd29DZIQE1erg+YBr8t9fuGoZtO6a3HD5CjSade2RpR54dLKjoRytvjuor88Q=="
     }
-  }
+  },
+  "release_notes_version": "1.0.221"
 }

@@ -31,7 +31,7 @@
     "lint": "eslint --max-warnings 0 src test"
   },
   "dependencies": {
-    "node-datachannel": "^0.33.4",
+    "node-datachannel": "^0.33.7",
     "ws": "^8.18.3"
   },
   "devDependencies": {

@@ -482,10 +482,9 @@ export function sessionMetadata(
         if (haystack) {
           // The first folder it mentions outside Antigravity's own files: the db also names files the agent
           // wrote (brain/<id>/.system_generated/steps/2/output.txt became a project "output.txt")
-          for (const ws of haystack.matchAll(/file:\/\/(\/[a-zA-Z]:\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*|\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*)/g)) {
-            let raw = ws[1]!;
-            if (/^\/[a-zA-Z]:/.test(raw)) raw = raw.slice(1);
-            const candidate = cleanPath(raw);
+          for (const ws of haystack.matchAll(/file:\/\/(\/[a-zA-Z]:\/[a-zA-Z0-9_.~%-]+(?:\/[a-zA-Z0-9_.~%-]+)*|\/[a-zA-Z0-9_.~%-]+(?:\/[a-zA-Z0-9_.~%-]+)*)/g)) {
+            let candidate = cleanPath(ws[0]);
+            if (/^\/[a-zA-Z]:/.test(candidate)) candidate = candidate.slice(1);
             if (/\.[a-zA-Z0-9]{1,8}$/.test(basename(candidate))) continue; // a file, not a workspace
             if (setProject(candidate)) break;
           }

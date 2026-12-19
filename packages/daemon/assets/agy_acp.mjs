@@ -1209,10 +1209,12 @@ ${cleanToolOutput(content)}`
 };
 
 // packages/daemon/src/agy-acp-runner/rpc-client.ts
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 // packages/daemon/src/acp-runner/protocol.ts
+import { existsSync as existsSync3, readFileSync } from "node:fs";
+import { win32 } from "node:path";
 var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var str2 = (v) => typeof v === "string" ? v : "";
 var clip2 = (s, n) => s.length > n ? `${s.slice(0, n)}…` : s;
@@ -1245,6 +1247,329 @@ function toolDetail(tc) {
   const cmd = str2(raw.command) || (Array.isArray(raw.command) ? raw.command.join(" ") : "");
   return clip2(title || cmd || loc || str2(tc.kind) || "tool", 300);
 }
+var WINDOWS_CTRL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+var WINDOWS_CMD_META_RE = /[&|<>^%!()"]/;
+var WINDOWS_BATCH_PATH_FORBIDDEN_RE = /[\u0000-\u001f\u007f"&|<>^%!]/;
+function resolveWindowsBatchTargetSync(cmdPath, options = {}) {
+  const exists = options.exists ?? existsSync3;
+  const readText = options.readText ?? ((p) => {
+    try {
+      return readFileSync(p, "utf8");
+    } catch {
+      return void 0;
+    }
+  });
+  try {
+    if (!exists(cmdPath)) return null;
+    const content = readText(cmdPath);
+    if (!content) return null;
+    const dir = win32.dirname(cmdPath);
+    const dp0Js = /["']?%(?:~)?dp0%?[\\/]([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
+    if (dp0Js?.[1]) {
+      const jsPath = win32.normalize(win32.join(dir, dp0Js[1].replaceAll("/", "\\")));
+      if (exists(jsPath)) {
+        const localNode = win32.join(dir, "node.exe");
+        return { command: exists(localNode) ? localNode : "node", prefixArgs: [jsPath] };
+      }
+    }
+    const dp0Exe = /["']?%(?:~)?dp0%?[\\/]([^"\r\n']+\.exe)["']?/i.exec(content);
+    if (dp0Exe?.[1]) {
+      const exePath = win32.normalize(win32.join(dir, dp0Exe[1].replaceAll("/", "\\")));
+      if (exists(exePath)) {
+        return { command: exePath, prefixArgs: [] };
+      }
+    }
+    const nodeJs = /node(?:\.exe)?\s+["']?([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
+    if (nodeJs?.[1]) {
+      const jsPath = win32.normalize(nodeJs[1].replaceAll("/", "\\"));
+      if (exists(jsPath)) {
+        const localNode = win32.join(dir, "node.exe");
+        return { command: exists(localNode) ? localNode : "node", prefixArgs: [jsPath] };
+      }
+    }
+    const pyScript = /python(?:\.exe)?\s+["']?([^"\r\n']+\.py)["']?/i.exec(content);
+    if (pyScript?.[1]) {
+      const pyPath = win32.normalize(pyScript[1].replaceAll("/", "\\"));
+      if (exists(pyPath)) {
+        return { command: "python", prefixArgs: [pyPath] };
+      }
+    }
+  } catch {
+  }
+  return null;
+}
+function quoteWindowsCmdArg(arg) {
+  if (WINDOWS_CTRL_CHAR_RE.test(arg)) {
+    throw new Error("Refusing Windows cmd argument containing control or newline characters");
+  }
+  if (!arg) return '""';
+  if (!/[\s"&|<>^%!()]/.test(arg)) return arg;
+  if (!WINDOWS_CMD_META_RE.test(arg)) {
+    return `"${arg.replace(/(\\+)$/, "$1$1")}"`;
+  }
+  const msvcQuoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+  return msvcQuoted.replace(/([&|<>^%!()"])/g, "^$1");
+}
+function buildAcpSpawnSpec(cmd, args2, platform = process.platform, options = {}) {
+  if (!cmd || cmd.includes("\0") || /[\r\n]/.test(cmd)) {
+    throw new Error("Refusing invalid executable path containing control or newline characters");
+  }
+  for (const a of args2) {
+    if (a.includes("\0")) {
+      throw new Error("Refusing command argument containing NUL byte");
+    }
+  }
+  const isWinBatch = platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
+  if (!isWinBatch) {
+    return { command: cmd, args: [...args2], shell: false };
+  }
+  const unwrapped = resolveWindowsBatchTargetSync(cmd, options);
+  if (unwrapped) {
+    return {
+      command: unwrapped.command,
+      args: [...unwrapped.prefixArgs, ...args2],
+      shell: false
+    };
+  }
+  if (WINDOWS_BATCH_PATH_FORBIDDEN_RE.test(cmd)) {
+    throw new Error("Refusing Windows batch path containing unsafe shell metacharacters or control characters");
+  }
+  const quotedCmd = `"${cmd.replace(/(\\+)$/, "$1$1")}"`;
+  const quotedArgs = args2.map(quoteWindowsCmdArg);
+  const inner = quotedArgs.length ? `${quotedCmd} ${quotedArgs.join(" ")}` : quotedCmd;
+  const comSpec = options.comSpec ?? process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe";
+  return {
+    command: comSpec,
+    args: ["/d", "/s", "/c", `"${inner}"`],
+    shell: false,
+    windowsVerbatimArguments: true
+  };
+}
+
+// packages/daemon/src/process-tree.ts
+import { execFile } from "node:child_process";
+var pendingKills = /* @__PURE__ */ new Set();
+function getUnixDescendantPids(rootPid, execImpl = execFile) {
+  if (!rootPid || rootPid <= 0) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    execImpl("pgrep", ["-P", String(rootPid)], { timeout: 2e3 }, (err2, stdout) => {
+      if (err2 || !stdout || !String(stdout).trim()) {
+        resolve([]);
+        return;
+      }
+      const directChildren = String(stdout).trim().split(/\s+/).map((s) => parseInt(s, 10)).filter((n) => !isNaN(n) && n > 0);
+      if (directChildren.length === 0) {
+        resolve([]);
+        return;
+      }
+      Promise.all(directChildren.map((p) => getUnixDescendantPids(p, execImpl))).then((nested) => {
+        const all = new Set(directChildren);
+        for (const sub of nested) {
+          for (const sp of sub) all.add(sp);
+        }
+        resolve(Array.from(all));
+      });
+    });
+  });
+}
+function collectDescendants(rootPid, parentToChildren) {
+  const result = [];
+  const queue = [rootPid];
+  const seen = /* @__PURE__ */ new Set([rootPid]);
+  while (queue.length > 0) {
+    const current = queue.shift();
+    const children = parentToChildren.get(current) || [];
+    for (const ch of children) {
+      if (!seen.has(ch)) {
+        seen.add(ch);
+        result.push(ch);
+        queue.push(ch);
+      }
+    }
+  }
+  return result;
+}
+var wmicUnavailable = false;
+function getWindowsDescendantPids(rootPid, execImpl = execFile) {
+  if (!rootPid || rootPid <= 0) return Promise.resolve([]);
+  const queryPowerShell = (resolve) => {
+    const psCmd = `Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId)" }`;
+    execImpl(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
+      { windowsHide: true, timeout: 5e3 },
+      (psErr, psStdout) => {
+        if (psErr || !psStdout) {
+          resolve([]);
+          return;
+        }
+        const map = /* @__PURE__ */ new Map();
+        for (const line of String(psStdout).split(/\r?\n/)) {
+          const parts = line.trim().split(/\s+/);
+          if (parts.length >= 2 && parts[0] && parts[1]) {
+            const ppid = parseInt(parts[0], 10);
+            const pid = parseInt(parts[1], 10);
+            if (!isNaN(ppid) && !isNaN(pid) && pid > 0) {
+              const list = map.get(ppid) || [];
+              list.push(pid);
+              map.set(ppid, list);
+            }
+          }
+        }
+        resolve(collectDescendants(rootPid, map));
+      }
+    );
+  };
+  return new Promise((resolve) => {
+    if (wmicUnavailable) {
+      queryPowerShell(resolve);
+      return;
+    }
+    execImpl(
+      "wmic",
+      ["process", "get", "ProcessId,ParentProcessId"],
+      { windowsHide: true, timeout: 3e3 },
+      (err2, stdout) => {
+        const text = String(stdout || "");
+        if (!err2 && text.includes("ParentProcessId")) {
+          const map = /* @__PURE__ */ new Map();
+          for (const line of text.split(/\r?\n/)) {
+            const parts = line.trim().split(/\s+/);
+            if (parts.length >= 2 && parts[0] && parts[1]) {
+              const ppid = parseInt(parts[0], 10);
+              const pid = parseInt(parts[1], 10);
+              if (!isNaN(ppid) && !isNaN(pid) && pid > 0) {
+                const list = map.get(ppid) || [];
+                list.push(pid);
+                map.set(ppid, list);
+              }
+            }
+          }
+          resolve(collectDescendants(rootPid, map));
+          return;
+        }
+        if (err2?.code === "ENOENT") {
+          wmicUnavailable = true;
+        }
+        queryPowerShell(resolve);
+      }
+    );
+  });
+}
+function execAsync(execImpl, file, args2, opts) {
+  return new Promise((resolve) => {
+    try {
+      execImpl(file, args2, opts, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err2) {
+    return err2?.code === "EPERM";
+  }
+}
+function isGroupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (err2) {
+    return err2?.code === "EPERM";
+  }
+}
+function killProcessTree(proc, options) {
+  const pid = typeof proc === "number" ? proc : proc?.pid;
+  if (!pid || pid <= 0) return Promise.resolve();
+  const platform = options?.platform ?? process.platform;
+  const execImpl = options?.execFileImpl ?? execFile;
+  const task = (async () => {
+    if (platform === "win32") {
+      const descendantsPromise = getWindowsDescendantPids(pid, execImpl).catch(() => []);
+      const rootKill = execAsync(execImpl, "taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true, timeout: 5e3 }).then(() => {
+        if (typeof proc === "object" && proc?.kill) {
+          try {
+            proc.kill("SIGKILL");
+          } catch (err2) {
+            logDaemonDiagIfUnexpected("process-tree.winFallbackKill", err2);
+          }
+        }
+      });
+      const descendantsKill = descendantsPromise.then(async (descendants2) => {
+        const extras = descendants2.filter((d) => d > 0 && d !== pid);
+        if (extras.length === 0) return;
+        await Promise.all(
+          extras.map((d) => execAsync(execImpl, "taskkill", ["/F", "/T", "/PID", String(d)], { windowsHide: true, timeout: 5e3 }))
+        );
+      });
+      await Promise.all([rootKill, descendantsKill]);
+      return;
+    }
+    const descendants = await getUnixDescendantPids(pid, execImpl).catch(() => []);
+    const signalTree = (sig) => {
+      for (const d of descendants) {
+        try {
+          process.kill(d, sig);
+        } catch (err2) {
+          logDaemonDiagIfUnexpected("process-tree.killDescendant", err2, { pid: d, sig });
+        }
+      }
+      if (typeof proc === "object" && proc?.exitCode === null && proc?.signalCode === null) {
+        try {
+          proc.kill(sig);
+        } catch (err2) {
+          logDaemonDiagIfUnexpected("process-tree.killProc", err2, { sig });
+        }
+      }
+      try {
+        process.kill(-pid, sig);
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("process-tree.killGroup", err2, { pid, sig });
+      }
+      try {
+        process.kill(pid, sig);
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("process-tree.killPid", err2, { pid, sig });
+      }
+    };
+    const hardKill = async () => {
+      signalTree("SIGKILL");
+      await execAsync(execImpl, "pkill", ["-9", "-P", String(pid)], { timeout: 2e3 });
+    };
+    if (options?.force) {
+      await hardKill();
+      return;
+    }
+    signalTree("SIGTERM");
+    const graceMs = Math.max(0, options?.graceMs ?? 800);
+    const anyAlive = () => {
+      if (typeof proc === "object" && proc.exitCode === null && proc.signalCode === null && isPidAlive(pid)) return true;
+      if (typeof proc === "number" && isPidAlive(pid)) return true;
+      if (isGroupAlive(pid)) return true;
+      return descendants.some((d) => isPidAlive(d));
+    };
+    if (graceMs > 0 && anyAlive()) {
+      await new Promise((resolve) => {
+        const deadline = Date.now() + graceMs;
+        const poll = setInterval(() => {
+          if (!anyAlive() || Date.now() >= deadline) {
+            clearInterval(poll);
+            resolve();
+          }
+        }, 40);
+      });
+    }
+    if (anyAlive()) {
+      await hardKill();
+    }
+  })();
+  pendingKills.add(task);
+  void task.finally(() => pendingKills.delete(task));
+  return task;
+}
 
 // packages/daemon/src/agy-acp-runner/rpc-client.ts
 function filterAgyStderr(text) {
@@ -1265,17 +1590,14 @@ var AcpStdioClient = class {
     return this.server;
   }
   spawn(opts) {
-    const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(opts.bin);
-    const proc = viaShell ? spawn(`"${opts.bin}" ${opts.flags.join(" ")}`, {
+    const spec = buildAcpSpawnSpec(opts.bin, opts.flags);
+    const proc = spawn(spec.command, spec.args, {
       cwd: opts.cwd || void 0,
       env: opts.env,
       stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-      shell: true
-    }) : spawn(opts.bin, opts.flags, {
-      cwd: opts.cwd || void 0,
-      env: opts.env,
-      stdio: ["pipe", "pipe", "pipe"],
+      shell: false,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+      detached: process.platform !== "win32",
       windowsHide: true
     });
     this.server = proc;
@@ -1373,72 +1695,50 @@ var AcpStdioClient = class {
 `);
   }
   /**
-   * Gracefully closes the child subprocess and forces tree termination across Windows
-   * (`taskkill /F /T /PID` + SIGKILL fallback) and POSIX (`SIGTERM` -> `SIGKILL`).
+   * Gracefully closes the child subprocess and kills the entire process tree via `process-tree.ts`
+   * so detached grandchildren (shells, subagents, `.cmd` shims) are never orphaned.
    */
   shutdown(onDone) {
     let exited = false;
-    let killTimer;
-    let hardFallback;
+    let killing = false;
+    let graceTimer;
     const done = () => {
       if (exited) return;
       exited = true;
-      if (killTimer) clearTimeout(killTimer);
-      if (hardFallback) clearTimeout(hardFallback);
+      if (graceTimer) clearTimeout(graceTimer);
       onDone();
     };
     const proc = this.server;
-    if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+    if (!proc) {
       done();
       return;
     }
-    proc.once("exit", done);
     try {
       proc.stdin.end();
     } catch (err2) {
       logDaemonDiagIfUnexpected("agy-acp.rpc.endStdin", err2);
     }
-    if (process.platform === "win32") {
-      const pid = proc.pid;
-      killTimer = setTimeout(() => {
-        if (pid && pid > 0) {
-          hardFallback = setTimeout(done, 1500);
-          hardFallback.unref();
-          execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
-            if (hardFallback) clearTimeout(hardFallback);
-            try {
-              proc.kill("SIGKILL");
-            } catch (err2) {
-              logDaemonDiagIfUnexpected("agy-acp.rpc.winSigkill", err2);
-            }
-            done();
-          });
-        } else {
-          try {
-            proc.kill("SIGKILL");
-          } catch (err2) {
-            logDaemonDiagIfUnexpected("agy-acp.rpc.winSigkillNoPid", err2);
-          }
-          done();
-        }
-      }, 150);
-      killTimer.unref();
+    const sweepTree = (force) => {
+      if (killing) return;
+      killing = true;
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = void 0;
+      }
+      const target = proc.exitCode === null && proc.signalCode === null ? proc : proc.pid;
+      if (!target) {
+        done();
+        return;
+      }
+      void killProcessTree(target, force ? { force: true } : { graceMs: 150 }).finally(done);
+    };
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      sweepTree(true);
       return;
     }
-    try {
-      proc.kill("SIGTERM");
-    } catch (err2) {
-      logDaemonDiagIfUnexpected("agy-acp.rpc.sigterm", err2);
-    }
-    killTimer = setTimeout(() => {
-      try {
-        proc.kill("SIGKILL");
-      } catch (err2) {
-        logDaemonDiagIfUnexpected("agy-acp.rpc.sigkill", err2);
-      }
-      done();
-    }, 150);
-    killTimer.unref();
+    proc.once("exit", () => sweepTree(true));
+    graceTimer = setTimeout(() => sweepTree(false), 150);
+    graceTimer.unref?.();
   }
 };
 var PermissionBridge = class {

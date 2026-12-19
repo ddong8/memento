@@ -74,7 +74,8 @@ const spawnSpec = buildAcpSpawnSpec(opts.cmd, opts.args);
 const agent = spawn(spawnSpec.command, spawnSpec.args, {
   cwd: opts.cwd,
   stdio: ["pipe", "pipe", "pipe"],
-  shell: spawnSpec.shell,
+  shell: false,
+  windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
   detached: process.platform !== "win32",
   windowsHide: true,
 });

@@ -1,3 +1,4 @@
+export * from "./adapters/tool-adapter.js";
 export * from "./agent-stream.js";
 export * from "./antigravity.js";
 export * from "./autostart.js";

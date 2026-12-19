@@ -12,10 +12,8 @@ import {
   type AgentStreamParser,
 } from "./agent-stream.js";
 import { acpRunnerArgs, acpRunnerScript } from "./acp.js";
-import { acpAgent } from "./acp-runner/protocol.js";
 import {
   agyAcpRunner,
-  antigravityExecutable,
   bindAntigravitySessionProject,
   discoverAntigravityEnv,
   ensureOfficialAgyCli,
@@ -37,17 +35,16 @@ import {
   type ModelChoice,
 } from "./model-limits.js";
 import { probeAllQuotas } from "./quotas.js";
-import { homeDir, loadConfig } from "./config.js";
+import { homeDir } from "./config.js";
 import { windowsConsoleEncoding } from "./console-text.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
-import { executionEnvironment, findExecutable, killProcessTree, shellInvocation, withExeDirOnPath } from "./exec-env.js";
+import { executionEnvironment, killProcessTree, shellInvocation, withExeDirOnPath } from "./exec-env.js";
 import { HookBridge, type ToolUse } from "./hook-bridge.js";
 import { getOfflineMindSnapshot } from "./profile-inject.js";
 import { codexRunner } from "./codex.js";
 import {
   adoptWorkbuddySession,
   cancelWorkbuddySession,
-  ensureWorkbuddyCliInstalled,
   ensureWorkbuddyGateway,
   isWorkbuddyDirGateway,
   reapWorkbuddyGateways,
@@ -66,7 +63,7 @@ import { managedPolicy, pathAllowed, taskRefusal } from "./managed-policy.js";
 import { finishWorkspace, parseWorkspaceSpec, prepareWorkspace, toSourcePaths, type Relay, type WorkspaceRun } from "./workspace-sync.js";
 
 export * from "./task-adapters.js";
-export { MAX_TASK_OUTPUT_CHARS, appendCappedOutput } from "./task-runner-process.js";
+export { MAX_TASK_OUTPUT_CHARS, appendCappedOutput, resolveAgentExecutable, type ResolvedAgentExecutable } from "./task-runner-process.js";
 export {
   cleanupExpiredImageDirs,
   localAttachmentPaths,
@@ -96,13 +93,12 @@ import {
 } from "./task-adapters.js";
 import { wrapMementoContext } from "./memento-context.js";
 import { materializeTaskAttachments, materializeTaskImages } from "./task-runner-attachments.js";
-import { appendCappedOutput, runTaskProcess } from "./task-runner-process.js";
+import { appendCappedOutput, resolveAgentExecutable, runTaskProcess } from "./task-runner-process.js";
 import {
   ANTIGRAVITY_CLI_INSTALL_HELP,
   appendRepoBlueprintGuidance,
   bridgeLegacyDesktopAgySession,
   evaluateTaskOutcome,
-  missingAgentCliTip,
   refreshRepoBlueprintBeforeRun,
   runAgentRecoveryRetries,
   type RetryState,
@@ -653,31 +649,16 @@ export class TaskRunner {
         shellVerbatim = shell.verbatim;
         if (process.platform === "win32") consoleEncoding = await windowsConsoleEncoding();
       } else {
-        isAntigravity = binary.includes("agy") || binary.includes("antigravity");
-        const isWorkbuddy = binary.includes("workbuddy") || binary.includes("codebuddy");
-        if (isWorkbuddy) await ensureWorkbuddyCliInstalled();
-        let customAcpAgents: import("./acp-runner/protocol.js").AcpAgent[] | undefined;
-        try {
-          customAcpAgents = (await loadConfig()).customAcpAgents;
-        } catch (err) {
-          logDaemonDiagIfUnexpected("task-runner.loadCustomAcpAgents", err);
-        }
-        const acp = acpAgent(binary, customAcpAgents);
-        const candidates = binary === "workbuddy" ? ["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"] : acp ? acp.bins : [binary];
-        const wbExtraDirs = isWorkbuddy
-          ? [join(homeDir(), ".workbuddy", "bin"), join(homeDir(), "AppData", "Local", "workbuddy", "bin"), join(homeDir(), ".local", "bin")]
-          : undefined;
-        const resolved = isAntigravity ? await antigravityExecutable() : await findExecutable(candidates, undefined, undefined, wbExtraDirs);
-        if (!resolved) {
-          const tip = missingAgentCliTip(binary, isAntigravity, isWorkbuddy, acp);
-          this.send(
-            taskFinishedMessage({ taskId, status: "failed", exitCode: 1, error: `Agent CLI executable not found on device: ${binary}${tip}` }),
-          );
+        const resolvedAgent = await resolveAgentExecutable(binary);
+        isAntigravity = resolvedAgent.isAntigravity;
+        const { isWorkbuddy, acp } = resolvedAgent;
+        if (!resolvedAgent.executable) {
+          this.send(taskFinishedMessage({ taskId, status: "failed", exitCode: 1, error: resolvedAgent.missingError }));
           wsRun?.release();
           wsRun = undefined;
           return;
         }
-        exe = resolved;
+        exe = resolvedAgent.executable;
         if (isAntigravity && exe.toLowerCase().endsWith(".mjs")) {
           agyRunner = exe;
           exe = process.execPath;

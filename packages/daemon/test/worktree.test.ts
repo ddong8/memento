@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -7,19 +7,20 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { TaskWorktree } from "../src/worktree.js";
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" });
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8" });
 
 let tmp: string;
 let repo: string;
 let home: string;
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "worktree_test"));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "worktree_test")));
   repo = join(tmp, "repo");
   home = join(tmp, "home");
   mkdirSync(join(repo, "server"), { recursive: true });
   writeFileSync(join(repo, "server", "app.py"), "print(1)\n");
   git(repo, "init", "-q");
+  git(repo, "config", "core.autocrlf", "false");
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "init");
 });

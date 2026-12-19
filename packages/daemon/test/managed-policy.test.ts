@@ -1,6 +1,6 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -16,7 +16,17 @@ import {
 } from "../src/managed-policy.js";
 import { TaskRunner } from "../src/task-runner.js";
 
-afterEach(() => resetManagedPolicy());
+const tempDirs: string[] = [];
+function makeTmp(prefix: string): string {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  resetManagedPolicy();
+  for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 
 describe("the policy the company's IT puts on the computer", () => {
   it("lives where MDM / group policy can write it on each system", () => {
@@ -27,14 +37,16 @@ describe("the policy the company's IT puts on the computer", () => {
   });
 
   it("reads server, task kinds and directories; a broken file locks nobody out", () => {
+    const fakeHome = resolve("/home/li");
+    const srvRepos = resolve("/srv/repos");
     const p = parseManagedPolicy(
-      JSON.stringify({ server_url: "https://memento.corp.example.com/", remote_tasks: "agent", allowed_roots: ["~/work", "/srv/repos", 3] }),
-      "/home/li",
+      JSON.stringify({ server_url: "https://memento.corp.example.com/", remote_tasks: "agent", allowed_roots: ["~/work", srvRepos, 3] }),
+      fakeHome,
     );
     expect(p.serverUrl).toBe("https://memento.corp.example.com");
     expect(p.remoteTasks).toBe("agent");
-    expect(p.allowedRoots).toEqual(["/home/li/work", "/srv/repos"]);
-    expect(parseManagedPolicy("{not json", "/home/li")).toMatchObject({ remoteTasks: "all", allowedRoots: [] });
+    expect(p.allowedRoots).toEqual([resolve(fakeHome, "work"), srvRepos]);
+    expect(parseManagedPolicy("{not json", fakeHome)).toMatchObject({ remoteTasks: "all", allowedRoots: [] });
     expect(parseManagedPolicy(JSON.stringify({ server_url: "javascript:alert(1)", remote_tasks: "everything" })))
       .toMatchObject({ remoteTasks: "all" });
     expect(parseManagedPolicy(JSON.stringify({ server_url: "javascript:alert(1)" })).serverUrl).toBeUndefined();
@@ -50,24 +62,52 @@ describe("the policy the company's IT puts on the computer", () => {
   });
 
   it("reaches only inside the allowed directories, not a sibling that shares a prefix", () => {
-    const p = parseManagedPolicy(JSON.stringify({ allowed_roots: ["/srv/repos"] }));
-    expect(pathAllowed("/srv/repos", p, "linux")).toBe(true);
-    expect(pathAllowed("/srv/repos/app/src/a.ts", p, "linux")).toBe(true);
-    expect(pathAllowed("/srv/repos/../secrets/key", p, "linux")).toBe(false);
-    expect(pathAllowed("/srv/repos-old/a", p, "linux")).toBe(false);
-    expect(pathAllowed("/home/li/.ssh/id_rsa", p, "linux")).toBe(false);
-    expect(() => assertPathAllowed("/etc/passwd", p)).toThrow(/管理员策略不允许访问/);
-    expect(pathAllowed("/anything", parseManagedPolicy("{}"), "linux")).toBe(true);
+    const allowedRoot = resolve("/srv/repos");
+    const p = parseManagedPolicy(JSON.stringify({ allowed_roots: [allowedRoot] }));
+    expect(pathAllowed(allowedRoot, p)).toBe(true);
+    expect(pathAllowed(join(allowedRoot, "app", "src", "a.ts"), p)).toBe(true);
+    expect(pathAllowed(join(allowedRoot, "..", "secrets", "key"), p)).toBe(false);
+    expect(pathAllowed(resolve("/srv/repos-old/a"), p)).toBe(false);
+    expect(pathAllowed(resolve("/home/li/.ssh/id_rsa"), p)).toBe(false);
+    expect(() => assertPathAllowed(resolve("/etc/passwd"), p)).toThrow(/管理员策略不允许访问/);
+    expect(pathAllowed(resolve("/anything"), parseManagedPolicy("{}"))).toBe(true);
+  });
+
+  it("blocks symlink escapes outside allowed directories when the OS permits creating symlinks", () => {
+    const root = makeTmp("mp-sym-");
+    const allowed = join(root, "allowed");
+    const outside = join(root, "outside");
+    mkdirSync(allowed, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    const secret = join(outside, "secret.txt");
+    writeFileSync(secret, "top-secret");
+
+    const escapeLink = join(allowed, "escape.txt");
+    try {
+      symlinkSync(secret, escapeLink);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      // Windows without Developer Mode or Administrator privilege rejects symlink creation with EPERM/EACCES
+      if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+        return;
+      }
+      throw err;
+    }
+
+    const p = parseManagedPolicy(JSON.stringify({ allowed_roots: [allowed] }));
+    expect(pathAllowed(join(allowed, "safe.txt"), p)).toBe(true);
+    expect(pathAllowed(escapeLink, p)).toBe(false);
+    expect(() => assertPathAllowed(escapeLink, p)).toThrow(/管理员策略不允许访问/);
   });
 
   it("the server it names wins over the user's own setting", async () => {
-    const home = mkdtempSync(join(tmpdir(), "mp-home-"));
+    const home = makeTmp("mp-home-");
     mkdirSync(join(home, ".memento"), { recursive: true });
     writeFileSync(join(home, ".memento", "collector.json"), JSON.stringify({ server_url: "https://somewhere.else", token: "t" }));
     const file = join(home, "managed.json");
     writeFileSync(file, JSON.stringify({ server_url: "https://memento.corp.example.com" }));
     resetManagedPolicy();
-    const cfg = await loadConfig({ home, env: { HOME: home, MEMENTO_MANAGED_CONFIG: file } });
+    const cfg = await loadConfig({ home, env: { HOME: home, USERPROFILE: home, MEMENTO_MANAGED_CONFIG: file } });
     expect(managedPolicy().source).toBe(file);
     expect(cfg.serverUrl).toBe("https://memento.corp.example.com");
     expect(cfg.token).toBe("t");

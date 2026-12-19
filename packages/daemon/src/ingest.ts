@@ -342,13 +342,42 @@ export class IngestClient {
     return this.getJson("/api/profile/injection");
   }
 
-  /** Fetch the server's project_blueprint.mjs when it is newer than ours. */
+  /** Fetch the server's project_blueprint.mjs when it is newer than ours, preserving integrity headers. */
   async fetchBlueprintGenerator(): Promise<{
     version?: number;
     hash?: string;
+    sha256?: string;
+    headerSha256?: string;
+    signature?: string;
     content?: string;
   } | null> {
-    return this.getJson("/api/profile/blueprint-generator");
+    try {
+      const res = await this.request("/api/profile/blueprint-generator");
+      if (!res.ok) return null;
+      const headerSha256 = res.headers.get("x-blueprint-sha256")?.trim() || undefined;
+      const headerSignature = res.headers.get("x-blueprint-signature")?.trim() || undefined;
+      const body = (await res.json()) as {
+        version?: number;
+        hash?: string;
+        sha256?: string;
+        signature?: string;
+        content?: string;
+      };
+      if (!body || typeof body !== "object") return null;
+      const bodySha256 = typeof body.sha256 === "string" ? body.sha256.trim() || undefined : undefined;
+      const bodySignature = typeof body.signature === "string" ? body.signature.trim() || undefined : undefined;
+      return {
+        version: body.version,
+        hash: body.hash,
+        // Prefer X-Blueprint-SHA256 header when present; keep both so verifier can detect mismatch
+        sha256: headerSha256 ?? bodySha256,
+        ...(headerSha256 ? { headerSha256 } : {}),
+        ...(headerSignature ?? bodySignature ? { signature: headerSignature ?? bodySignature } : {}),
+        content: body.content,
+      };
+    } catch {
+      return null;
+    }
   }
 
   /** Fetch the synthesized User Cognitive & Domain Blueprint (USER_BLUEPRINT.md) from the server. */

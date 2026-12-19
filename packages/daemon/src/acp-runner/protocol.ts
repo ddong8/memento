@@ -5,6 +5,9 @@
 // Cursor https://cursor.com/docs/cli/acp , Kiro https://kiro.dev/docs/cli/acp/ , Copilot CLI (GitHub changelog
 // 2026-01-28), Gemini CLI `gemini --help` ("--experimental-acp  Starts the agent in ACP mode").
 
+import { existsSync, readFileSync } from "node:fs";
+import { win32 } from "node:path";
+
 export type Json = Record<string, unknown>;
 export type PermissionMode = "full" | "auto_edits" | "supervised" | "auto";
 
@@ -244,32 +247,158 @@ export function resolveAcpRequestedModel(requested: string, available: readonly 
   return ci ? ci.id : req;
 }
 
-/** Quotes a single argument for Windows `cmd.exe` when spawning a `.cmd`/`.bat` shim via `shell: true`. */
-export function quoteWindowsCmdArg(arg: string): string {
-  if (!arg) return '""';
-  if (!/[\s"&|<>^()%!]/.test(arg)) return arg;
-  return `"${arg.replace(/"/g, '\\"')}"`;
+const WINDOWS_CTRL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const WINDOWS_CMD_META_RE = /[&|<>^%!()"]/;
+const WINDOWS_BATCH_PATH_FORBIDDEN_RE = /[\u0000-\u001f\u007f"&|<>^%!]/;
+
+export interface AcpSpawnSpec {
+  command: string;
+  args: string[];
+  shell: boolean;
+  windowsVerbatimArguments?: boolean;
+}
+
+export interface BuildAcpSpawnSpecOptions {
+  comSpec?: string;
+  exists?: (p: string) => boolean;
+  readText?: (p: string) => string | undefined;
 }
 
 /**
- * Builds spawn parameters for an ACP agent executable:
- * - On Windows `.cmd`/`.bat` shims: `shell: true` with a single quoted command line (avoids DEP0190 & broken spaces).
+ * Attempts to unwrap a Windows `.cmd`/`.bat` npm/python/exe shim directly to its underlying
+ * executable (e.g. `node.exe` + JS entrypoint) so we never invoke `cmd.exe` at all.
+ */
+export function resolveWindowsBatchTargetSync(
+  cmdPath: string,
+  options: BuildAcpSpawnSpecOptions = {},
+): { command: string; prefixArgs: string[] } | null {
+  const exists = options.exists ?? existsSync;
+  const readText =
+    options.readText ??
+    ((p: string) => {
+      try {
+        return readFileSync(p, "utf8");
+      } catch {
+        return undefined;
+      }
+    });
+  try {
+    if (!exists(cmdPath)) return null;
+    const content = readText(cmdPath);
+    if (!content) return null;
+    const dir = win32.dirname(cmdPath);
+
+    // 1. npm/pnpm/yarn shim: "%_prog%" "%dp0%\node_modules\...\cli.js" %*
+    const dp0Js = /["']?%(?:~)?dp0%?[\\/]([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
+    if (dp0Js?.[1]) {
+      const jsPath = win32.normalize(win32.join(dir, dp0Js[1].replaceAll("/", "\\")));
+      if (exists(jsPath)) {
+        const localNode = win32.join(dir, "node.exe");
+        return { command: exists(localNode) ? localNode : "node", prefixArgs: [jsPath] };
+      }
+    }
+
+    // 2. Direct .exe wrapper relative to %~dp0%
+    const dp0Exe = /["']?%(?:~)?dp0%?[\\/]([^"\r\n']+\.exe)["']?/i.exec(content);
+    if (dp0Exe?.[1]) {
+      const exePath = win32.normalize(win32.join(dir, dp0Exe[1].replaceAll("/", "\\")));
+      if (exists(exePath)) {
+        return { command: exePath, prefixArgs: [] };
+      }
+    }
+
+    // 3. Explicit node(.exe) <absolute-js-script>
+    const nodeJs = /node(?:\.exe)?\s+["']?([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
+    if (nodeJs?.[1]) {
+      const jsPath = win32.normalize(nodeJs[1].replaceAll("/", "\\"));
+      if (exists(jsPath)) {
+        const localNode = win32.join(dir, "node.exe");
+        return { command: exists(localNode) ? localNode : "node", prefixArgs: [jsPath] };
+      }
+    }
+
+    // 4. Explicit python(.exe) <script.py>
+    const pyScript = /python(?:\.exe)?\s+["']?([^"\r\n']+\.py)["']?/i.exec(content);
+    if (pyScript?.[1]) {
+      const pyPath = win32.normalize(pyScript[1].replaceAll("/", "\\"));
+      if (exists(pyPath)) {
+        return { command: "python", prefixArgs: [pyPath] };
+      }
+    }
+  } catch {
+    // Fall through to safe cmd.exe invocation
+  }
+  return null;
+}
+
+/**
+ * Safely quotes and escapes a single argument for Windows `cmd.exe /d /s /c` (mitigating BatBadBut / CVE-2024-24576):
+ * - Rejects NUL, CR, LF, and all ASCII control characters.
+ * - Leaves safe bare tokens unquoted.
+ * - Double-quotes whitespace-only arguments with trailing backslash escaping.
+ * - For any argument containing `cmd.exe` metacharacters (`&|<>^%!()"`), applies MSVC quote/backslash
+ *   escaping followed by `^`-escaping of every `cmd.exe` metacharacter so `cmd.exe` cannot split or inject commands.
+ */
+export function quoteWindowsCmdArg(arg: string): string {
+  if (WINDOWS_CTRL_CHAR_RE.test(arg)) {
+    throw new Error("Refusing Windows cmd argument containing control or newline characters");
+  }
+  if (!arg) return '""';
+  if (!/[\s"&|<>^%!()]/.test(arg)) return arg;
+  if (!WINDOWS_CMD_META_RE.test(arg)) {
+    return `"${arg.replace(/(\\+)$/, "$1$1")}"`;
+  }
+  const msvcQuoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+  return msvcQuoted.replace(/([&|<>^%!()"])/g, "^$1");
+}
+
+/**
+ * Builds spawn parameters for an ACP agent executable (never using `shell: true`):
+ * - On Windows `.cmd`/`.bat` shims: first tries to unwrap directly to the underlying `node.exe` / `.exe` / `python`
+ *   target (bypassing `cmd.exe` entirely). When a batch file must run through `cmd.exe`, spawns
+ *   `cmd.exe /d /s /c "<safeCmdLine>"` with `shell: false`, `windowsVerbatimArguments: true`, strict control-char
+ *   rejection, and full `cmd.exe` metacharacter escaping.
  * - On Windows `.exe` binaries and all POSIX platforms: `shell: false` with direct argv array.
  */
 export function buildAcpSpawnSpec(
   cmd: string,
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
-): { command: string; args: string[]; shell: boolean } {
-  const viaShell = platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
-  if (viaShell) {
-    const quotedCmd = `"${cmd.replace(/"/g, '\\"')}"`;
-    const quotedArgs = args.map(quoteWindowsCmdArg);
+  options: BuildAcpSpawnSpecOptions = {},
+): AcpSpawnSpec {
+  if (!cmd || cmd.includes("\0") || /[\r\n]/.test(cmd)) {
+    throw new Error("Refusing invalid executable path containing control or newline characters");
+  }
+  for (const a of args) {
+    if (a.includes("\0")) {
+      throw new Error("Refusing command argument containing NUL byte");
+    }
+  }
+  const isWinBatch = platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
+  if (!isWinBatch) {
+    return { command: cmd, args: [...args], shell: false };
+  }
+
+  const unwrapped = resolveWindowsBatchTargetSync(cmd, options);
+  if (unwrapped) {
     return {
-      command: quotedArgs.length ? `${quotedCmd} ${quotedArgs.join(" ")}` : quotedCmd,
-      args: [],
-      shell: true,
+      command: unwrapped.command,
+      args: [...unwrapped.prefixArgs, ...args],
+      shell: false,
     };
   }
-  return { command: cmd, args: [...args], shell: false };
+
+  if (WINDOWS_BATCH_PATH_FORBIDDEN_RE.test(cmd)) {
+    throw new Error("Refusing Windows batch path containing unsafe shell metacharacters or control characters");
+  }
+  const quotedCmd = `"${cmd.replace(/(\\+)$/, "$1$1")}"`;
+  const quotedArgs = args.map(quoteWindowsCmdArg);
+  const inner = quotedArgs.length ? `${quotedCmd} ${quotedArgs.join(" ")}` : quotedCmd;
+  const comSpec = options.comSpec ?? process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe";
+  return {
+    command: comSpec,
+    args: ["/d", "/s", "/c", `"${inner}"`],
+    shell: false,
+    windowsVerbatimArguments: true,
+  };
 }

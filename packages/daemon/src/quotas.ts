@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -59,13 +59,55 @@ export interface DeviceQuotasReport {
   };
 }
 
-async function run(cmd: string, args: string[], timeout = 6000, env?: NodeJS.ProcessEnv): Promise<{ code: number; stdout: string }> {
+async function run(
+  cmd: string,
+  args: string[],
+  timeout = 6000,
+  env?: NodeJS.ProcessEnv,
+  maxBytes = 4 * 1024 * 1024,
+): Promise<{ code: number; stdout: string }> {
   const execEnv = env ?? (await executionEnvironment());
   const resolved = await prepareCommand(cmd, args);
   return new Promise((resolve) => {
-    execFile(resolved.executable, resolved.args, { env: execEnv, timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) =>
-      resolve({ code: err ? 1 : 0, stdout: String(stdout || "") }),
-    );
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(resolved.executable, resolved.args, {
+        env: execEnv,
+        stdio: ["ignore", "pipe", "ignore"],
+        detached: process.platform !== "win32",
+        windowsHide: true,
+      });
+    } catch {
+      resolve({ code: 1, stdout: "" });
+      return;
+    }
+    let settled = false;
+    let timedOut = false;
+    let outLen = 0;
+    const chunks: Buffer[] = [];
+    const done = (code: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, stdout: Buffer.concat(chunks, outLen).toString("utf8") });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void killProcessTree(child, { graceMs: 300 }).finally(() => done(1));
+    }, timeout);
+    timer.unref?.();
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (outLen >= maxBytes) return;
+      const take = chunk.byteLength > maxBytes - outLen ? chunk.subarray(0, maxBytes - outLen) : chunk;
+      chunks.push(take);
+      outLen += take.byteLength;
+    });
+    child.on("error", () => {
+      if (!timedOut) done(1);
+    });
+    child.on("exit", (code) => {
+      if (!timedOut) done(code === 0 ? 0 : 1);
+    });
   });
 }
 
@@ -446,14 +488,7 @@ async function agyCliUsage(home: string, force = false): Promise<AgyQuotaSummary
       const bin = await officialAgyCli(home);
       if (!bin) return agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.summary : undefined;
       const env = await executionEnvironment();
-      const stdout = await new Promise<string>((resolve) => {
-        execFile(
-          bin,
-          ["-p", "/usage", "--output-format", "json"],
-          { env: withAgySilentEnv(env), timeout: 30_000, windowsHide: true, maxBuffer: 1 << 20 },
-          (_e, out) => resolve(String(out ?? "")),
-        );
-      });
+      const { stdout } = await run(bin, ["-p", "/usage", "--output-format", "json"], 30_000, withAgySilentEnv(env), 1 << 20);
       const summary = agyUsageSummary(stdout);
       if (summary) {
         agyUsageCache = { home, at: Date.now(), ok: true, summary };
@@ -1360,6 +1395,7 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Pro
         child = spawn(resolved.executable, resolved.args, {
           env: execEnv,
           stdio: ["pipe", "pipe", "ignore"],
+          detached: process.platform !== "win32",
           windowsHide: true,
         });
       } catch {
@@ -1377,14 +1413,14 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Pro
           logDaemonDiagIfUnexpected("quotas.codexAppServer.endStdin", err);
         }
         const isDirectNativeCodex = process.platform === "win32" && /[\\/]codex\.exe$/i.test(resolved.executable);
-        if (process.platform === "win32" && !isDirectNativeCodex) {
-          killProcessTree(child);
-        } else {
+        if (isDirectNativeCodex) {
           try {
             child.kill();
           } catch (err) {
             logDaemonDiagIfUnexpected("quotas.codexAppServer.kill", err);
           }
+        } else {
+          void killProcessTree(child, { graceMs: 300 });
         }
         resolve(v);
       };

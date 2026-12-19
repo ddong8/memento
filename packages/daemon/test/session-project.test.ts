@@ -1,6 +1,8 @@
+import { realpathSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -14,7 +16,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const home = await mkdtemp(join(tmpdir(), "session-project-"));
+  const home = realpathSync.native(await mkdtemp(join(tmpdir(), "session-project-")));
   homes.push(home);
   const sent: { relativePath: string; offset: number; metadata: Record<string, unknown> }[] = [];
   const ingest = {
@@ -55,9 +57,12 @@ describe("the project a session log is filed under", () => {
     const brain = join(home, ".gemini", "antigravity", "brain", sid);
     await mkdir(brain, { recursive: true });
     await mkdir(join(home, ".gemini", "antigravity", "conversations"), { recursive: true });
-    const internal = `file://${join(brain, ".system_generated", "steps", "2", "output.txt")}`;
+    const internal = pathToFileURL(join(brain, ".system_generated", "steps", "2", "output.txt")).href;
     const workspace = join(home, "work", "video-tool");
-    await writeFile(join(home, ".gemini", "antigravity", "conversations", `${sid}.db`), `\x00${internal}\x00file://${workspace}\x00`);
+    await writeFile(
+      join(home, ".gemini", "antigravity", "conversations", `${sid}.db`),
+      `\x00${internal}\x00${pathToFileURL(workspace).href}\x00`,
+    );
     const file = join(brain, "transcript.jsonl");
     await writeFile(file, `${JSON.stringify({ type: "user", content: "做个视频" })}\n`);
     await watcher.syncFile(file, "antigravity");

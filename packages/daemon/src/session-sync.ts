@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { once } from "node:events";
+import { createReadStream, createWriteStream, existsSync, readdirSync } from "node:fs";
 import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
+import { createInterface } from "node:readline";
 
 import {
   antigravityCliHasConversation,
@@ -84,6 +86,39 @@ export async function exportClaudeSession(sessionId: string, home = homeDir()): 
   }
 }
 
+const STREAM_CHUNK_BYTES = 256 * 1024;
+
+function extractCwdFromLine(line: string): string {
+  const m = /"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(line);
+  if (!m) return "";
+  try {
+    return JSON.parse(`"${m[1]}"`) as string;
+  } catch {
+    return "";
+  }
+}
+
+function rewriteClaudeCwdLine(line: string, from: string, fromBase: string, to: string, posix: boolean): string {
+  if (!line.includes('"cwd"')) return line;
+  let entry: Record<string, unknown>;
+  try {
+    entry = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return line;
+  }
+  const cwd = entry.cwd;
+  if (typeof cwd !== "string") return line;
+  let moved: string | undefined;
+  if (cwd === fromBase || cwd === from) moved = to;
+  else if (cwd.startsWith(`${fromBase}/`) || cwd.startsWith(`${fromBase}\\`)) {
+    const rest = cwd.slice(fromBase.length);
+    moved = to + (posix ? rest.replaceAll("\\", "/") : rest.replaceAll("/", "\\"));
+  }
+  if (moved === undefined) return line;
+  entry.cwd = moved;
+  return JSON.stringify(entry);
+}
+
 /**
  * The transcript with its working directory moved: entries' cwd under the session's own directory
  * (the first one recorded) are put under toCwd, so Claude Code resumes it as a session of that
@@ -93,42 +128,116 @@ export function moveSessionCwd(text: string, toCwd: string): string {
   const lines = text.split("\n");
   let from = "";
   for (const line of lines) {
-    const m = /"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(line);
-    if (m) {
-      try {
-        from = JSON.parse(`"${m[1]}"`) as string;
-      } catch {
-        from = "";
-      }
-      if (from) break;
-    }
+    from = extractCwdFromLine(line);
+    if (from) break;
   }
   const to = toCwd.replace(/[\\/]+$/, "");
   if (!from || from === to) return text;
   const fromBase = from.replace(/[\\/]+$/, "");
   const posix = !/^[A-Za-z]:[\\/]/.test(to) && !to.startsWith("\\\\");
-  return lines
-    .map((line) => {
-      if (!line.includes('"cwd"')) return line;
-      let entry: Record<string, unknown>;
-      try {
-        entry = JSON.parse(line) as Record<string, unknown>;
-      } catch {
-        return line;
+  return lines.map((line) => rewriteClaudeCwdLine(line, from, fromBase, to, posix)).join("\n");
+}
+
+async function fileTailInfo(filePath: string, tailBytes = STREAM_CHUNK_BYTES): Promise<{ size: number; endsWithNewline: boolean; tailText: string }> {
+  const st = await stat(filePath);
+  if (st.size === 0) return { size: 0, endsWithNewline: false, tailText: "" };
+  const handle = await open(filePath, "r");
+  try {
+    const len = Math.min(st.size, tailBytes);
+    const buf = Buffer.alloc(len);
+    const { bytesRead } = await handle.read(buf, 0, len, st.size - len);
+    const slice = buf.subarray(0, bytesRead);
+    return {
+      size: st.size,
+      endsWithNewline: bytesRead > 0 && slice[bytesRead - 1] === 0x0a,
+      tailText: slice.toString("utf8"),
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function writeChunkSafe(ws: ReturnType<typeof createWriteStream>, chunk: string, wsError: Promise<never>): Promise<void> {
+  if (!ws.write(chunk)) {
+    await Promise.race([once(ws, "drain"), wsError]);
+  }
+}
+
+/**
+ * Streams a Claude/WorkBuddy JSONL transcript line-by-line via `createReadStream` + `readline`,
+ * rewriting `cwd` in constant memory without ever buffering the full file or calling `split("\n")`.
+ */
+export async function streamMoveSessionCwd(srcPath: string, destPath: string, toCwd: string): Promise<void> {
+  const { size, endsWithNewline } = await fileTailInfo(srcPath, 1);
+  await mkdir(dirname(destPath), { recursive: true });
+  if (size === 0) {
+    await writeFile(destPath, "", "utf8");
+    return;
+  }
+  const to = toCwd.replace(/[\\/]+$/, "");
+  const posix = !/^[A-Za-z]:[\\/]/.test(to) && !to.startsWith("\\\\");
+  let from = "";
+  let fromBase = "";
+
+  const rs = createReadStream(srcPath, { encoding: "utf8", highWaterMark: STREAM_CHUNK_BYTES });
+  const ws = createWriteStream(destPath, { encoding: "utf8", highWaterMark: STREAM_CHUNK_BYTES });
+  const rl = createInterface({ input: rs, crlfDelay: Infinity });
+  const wsError = new Promise<never>((_, reject) => ws.once("error", reject));
+  let lineIndex = 0;
+
+  try {
+    for await (const line of rl) {
+      if (!from) {
+        from = extractCwdFromLine(line);
+        if (from) fromBase = from.replace(/[\\/]+$/, "");
       }
-      const cwd = entry.cwd;
-      if (typeof cwd !== "string") return line;
-      let moved: string | undefined;
-      if (cwd === fromBase || cwd === from) moved = to;
-      else if (cwd.startsWith(`${fromBase}/`) || cwd.startsWith(`${fromBase}\\`)) {
-        const rest = cwd.slice(fromBase.length);
-        moved = to + (posix ? rest.replaceAll("\\", "/") : rest.replaceAll("/", "\\"));
+      const outLine = from && from !== to ? rewriteClaudeCwdLine(line, from, fromBase, to, posix) : line;
+      await writeChunkSafe(ws, lineIndex === 0 ? outLine : `\n${outLine}`, wsError);
+      lineIndex++;
+    }
+    if (endsWithNewline) {
+      await writeChunkSafe(ws, "\n", wsError);
+    }
+    ws.end();
+    await Promise.race([once(ws, "finish"), wsError]);
+  } catch (err) {
+    rl.close();
+    rs.destroy();
+    ws.destroy();
+    await rm(destPath, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+/** Streams a local JSONL file to check whether it already contains the target Claude entry UUID. */
+async function fileContainsClaudeUuid(filePath: string, uuid: string): Promise<boolean> {
+  if (!uuid) return false;
+  const compact = `"uuid":"${uuid}"`;
+  const spaced = `"uuid": "${uuid}"`;
+  try {
+    const tail = await fileTailInfo(filePath, STREAM_CHUNK_BYTES);
+    if (tail.tailText.includes(compact) || tail.tailText.includes(spaced)) return true;
+    if (tail.size <= STREAM_CHUNK_BYTES) return false;
+  } catch {
+    return false;
+  }
+  const rs = createReadStream(filePath, { encoding: "utf8", highWaterMark: STREAM_CHUNK_BYTES });
+  const rl = createInterface({ input: rs, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      if (line.includes(compact) || line.includes(spaced)) {
+        rl.close();
+        rs.destroy();
+        return true;
       }
-      if (moved === undefined) return line;
-      entry.cwd = moved;
-      return JSON.stringify(entry);
-    })
-    .join("\n");
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    rl.close();
+    rs.destroy();
+  }
 }
 
 export interface SessionFetch {
@@ -147,40 +256,60 @@ const DIRECT_MIN = 256 * 1024;
 /** Bigger than any transcript worth resuming (Claude Code compacts long before). */
 const MAX_SESSION_BYTES = 512 * 1024 * 1024;
 
-async function pullSessionBytes(o: {
+/**
+ * Pulls a session transcript directly into a temporary file on disk (via WebRTC P2P or chunked relay)
+ * so even 512 MB transcripts never allocate a matching in-memory Buffer.
+ */
+async function pullSessionToFile(o: {
   size: number;
   token: string;
   iceServers: string[] | null;
   relay: SessionRelay;
-}): Promise<{ buf: Buffer; direct: number }> {
-  // Straight from the source over WebRTC when the server offers it and a direct path exists (the
-  // server's public entry is a few Mbps); the rest, or all of it, piece by piece through the server
-  const buf = Buffer.alloc(o.size);
-  let offset = 0;
-  if (o.iceServers && o.size >= DIRECT_MIN) {
-    try {
-      offset = await pullDirect({
-        size: o.size,
-        iceServers: o.iceServers,
-        signal: async (sdp) => {
-          const r = await o.relay("p2p", { token: o.token, sdp }, 30_000);
-          return { sdp: String(r.sdp ?? ""), path: String(r.path ?? "") };
-        },
-        write: async (data, at) => data.copy(buf, at),
-      });
-    } catch (e) {
-      offset = e instanceof DirectPullError ? e.written : 0;
+  destTmp: string;
+}): Promise<{ direct: number }> {
+  await mkdir(dirname(o.destTmp), { recursive: true });
+  const fh = await open(o.destTmp, "w");
+  try {
+    let offset = 0;
+    if (o.iceServers && o.size >= DIRECT_MIN) {
+      try {
+        offset = await pullDirect({
+          size: o.size,
+          iceServers: o.iceServers,
+          signal: async (sdp) => {
+            const r = await o.relay("p2p", { token: o.token, sdp }, 30_000);
+            return { sdp: String(r.sdp ?? ""), path: String(r.path ?? "") };
+          },
+          write: async (data, at) => {
+            if (at < 0 || at + data.length > MAX_SESSION_BYTES) {
+              throw new Error("会话文件超出大小上限");
+            }
+            await fh.write(data, 0, data.length, at);
+          },
+        });
+      } catch (e) {
+        offset = e instanceof DirectPullError ? e.written : 0;
+      }
     }
+    const direct = offset;
+    while (offset < o.size) {
+      const want = Math.min(CHUNK, o.size - offset);
+      const r = await o.relay("chunk", { token: o.token, offset, length: want }, 120_000);
+      const data = Buffer.from(String(r.data_b64 ?? ""), "base64");
+      if (!data.length) throw new Error("会话文件读取中断");
+      if (offset + data.length > MAX_SESSION_BYTES) throw new Error("会话文件超出大小上限");
+      const toWrite = offset + data.length > o.size ? data.subarray(0, o.size - offset) : data;
+      await fh.write(toWrite, 0, toWrite.length, offset);
+      offset += toWrite.length;
+    }
+    return { direct };
+  } catch (err) {
+    await fh.close().catch(() => {});
+    await rm(o.destTmp, { force: true }).catch(() => {});
+    throw err;
+  } finally {
+    await fh.close().catch(() => {});
   }
-  const direct = offset;
-  while (offset < o.size) {
-    const r = await o.relay("chunk", { token: o.token, offset, length: Math.min(CHUNK, o.size - offset) }, 120_000);
-    const data = Buffer.from(String(r.data_b64 ?? ""), "base64");
-    if (!data.length) throw new Error("会话文件读取中断");
-    data.copy(buf, offset);
-    offset += data.length;
-  }
-  return { buf, direct };
 }
 
 /**
@@ -206,19 +335,27 @@ export async function fetchClaudeSession(o: {
 
   const target = join(claudeProjectsDir(home), claudeProjectDirName(o.workDir), `${o.sessionId}.jsonl`);
   const local = await findClaudeSession(o.sessionId, home);
-  if (local && lastUuid) {
-    const text = await readFile(local, "utf8").catch(() => "");
-    if (text.includes(`"uuid":"${lastUuid}"`) || text.includes(`"uuid": "${lastUuid}"`)) {
-      // Up to date (or ahead) already: only make sure it is where this directory's sessions are
-      if (local !== target) await placeCopy(moveSessionCwd(text, o.workDir), target, local);
-      return { status: "current", path: target };
+  if (local && lastUuid && (await fileContainsClaudeUuid(local, lastUuid))) {
+    // Up to date (or ahead) already: only make sure it is where this directory's sessions are
+    if (local !== target) {
+      const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+      await streamMoveSessionCwd(local, outTmp, o.workDir);
+      await placeFileAtomic(outTmp, target, local);
     }
+    return { status: "current", path: target };
   }
 
   const iceServers = Array.isArray(info.ice_servers) ? info.ice_servers.map(String) : null;
-  const { buf, direct } = await pullSessionBytes({ size, token, iceServers, relay: o.relay });
-  await placeCopy(moveSessionCwd(buf.toString("utf8"), o.workDir), target, local);
-  return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
+  const rawTmp = `${target}.${randomBytes(4).toString("hex")}.raw.tmp`;
+  const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp });
+    await streamMoveSessionCwd(rawTmp, outTmp, o.workDir);
+    await placeFileAtomic(outTmp, target, local);
+    return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
+  } finally {
+    await rm(rawTmp, { force: true }).catch(() => {});
+  }
 }
 
 // ── OpenAI Codex cross-device session sync ────────────────────────────────
@@ -290,17 +427,6 @@ export function lastCodexEntryMarker(text: string): string {
   return fallback;
 }
 
-function codexTranscriptHasMarker(text: string, marker: string): boolean {
-  if (!marker) return false;
-  const lines = text.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const trimmed = (lines[i] ?? "").trim();
-    if (!trimmed) continue;
-    if (codexLineHash(trimmed) === marker) return true;
-  }
-  return false;
-}
-
 function defaultCodexRelativePath(sessionId: string, mtimeMs = Date.now()): string {
   const d = new Date(mtimeMs);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -347,28 +473,113 @@ export async function exportCodexSession(sessionId: string, home = homeDir()): P
   }
 }
 
+async function fileHasLineMarker(filePath: string, marker: string, hashLine: (line: string) => string): Promise<boolean> {
+  if (!marker) return false;
+  try {
+    const tail = await fileTailInfo(filePath, STREAM_CHUNK_BYTES);
+    const tailLines = tail.tailText.split("\n");
+    for (let i = tailLines.length - 1; i >= 0; i--) {
+      const trimmed = (tailLines[i] ?? "").trim();
+      if (!trimmed) continue;
+      if (hashLine(trimmed) === marker) return true;
+    }
+    if (tail.size <= STREAM_CHUNK_BYTES) return false;
+  } catch {
+    return false;
+  }
+  const rs = createReadStream(filePath, { encoding: "utf8", highWaterMark: STREAM_CHUNK_BYTES });
+  const rl = createInterface({ input: rs, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (hashLine(trimmed) === marker) {
+        rl.close();
+        rs.destroy();
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    rl.close();
+    rs.destroy();
+  }
+}
+
+function rewriteCodexMetaLine(line: string, to: string): { line: string; matched: boolean } {
+  if (!line.includes('"session_meta"')) return { line, matched: false };
+  try {
+    const obj = JSON.parse(line) as { type?: unknown; payload?: Record<string, unknown> };
+    if (obj?.type !== "session_meta" || !obj.payload || typeof obj.payload !== "object") return { line, matched: false };
+    obj.payload.cwd = to;
+    if (Array.isArray(obj.payload.runtime_workspace_roots)) {
+      obj.payload.runtime_workspace_roots = [to];
+    }
+    return { line: JSON.stringify(obj), matched: true };
+  } catch (err) {
+    logDaemonDiagIfUnexpected("session-sync.rewriteCodexCwd.parse", err, undefined, { ignoreSyntaxError: true });
+    return { line, matched: false };
+  }
+}
+
 /** Updates the Codex `session_meta` line's `cwd` and `runtime_workspace_roots` to match the target device's directory. */
 export function moveCodexSessionCwd(text: string, toCwd: string): string {
   const to = toCwd.replace(/[\\/]+$/, "");
   if (!to) return text;
   const lines = text.split("\n");
   for (let i = 0; i < Math.min(lines.length, 5); i++) {
-    const line = lines[i] ?? "";
-    if (!line.includes('"session_meta"')) continue;
-    try {
-      const obj = JSON.parse(line) as { type?: unknown; payload?: Record<string, unknown> };
-      if (obj?.type !== "session_meta" || !obj.payload || typeof obj.payload !== "object") continue;
-      obj.payload.cwd = to;
-      if (Array.isArray(obj.payload.runtime_workspace_roots)) {
-        obj.payload.runtime_workspace_roots = [to];
-      }
-      lines[i] = JSON.stringify(obj);
+    const res = rewriteCodexMetaLine(lines[i] ?? "", to);
+    if (res.matched) {
+      lines[i] = res.line;
       return lines.join("\n");
-    } catch (err) {
-      logDaemonDiagIfUnexpected("session-sync.rewriteCodexCwd.parse", err, undefined, { ignoreSyntaxError: true });
     }
   }
   return text;
+}
+
+/** Streams a Codex rollout JSONL file and updates its `session_meta` cwd in constant memory. */
+export async function streamMoveCodexSessionCwd(srcPath: string, destPath: string, toCwd: string): Promise<void> {
+  const { size, endsWithNewline } = await fileTailInfo(srcPath, 1);
+  await mkdir(dirname(destPath), { recursive: true });
+  if (size === 0) {
+    await writeFile(destPath, "", "utf8");
+    return;
+  }
+  const to = toCwd.replace(/[\\/]+$/, "");
+  const rs = createReadStream(srcPath, { encoding: "utf8", highWaterMark: STREAM_CHUNK_BYTES });
+  const ws = createWriteStream(destPath, { encoding: "utf8", highWaterMark: STREAM_CHUNK_BYTES });
+  const rl = createInterface({ input: rs, crlfDelay: Infinity });
+  const wsError = new Promise<never>((_, reject) => ws.once("error", reject));
+  let lineIndex = 0;
+  let updatedMeta = false;
+
+  try {
+    for await (const line of rl) {
+      let outLine = line;
+      if (to && !updatedMeta && lineIndex < 5) {
+        const res = rewriteCodexMetaLine(line, to);
+        if (res.matched) {
+          outLine = res.line;
+          updatedMeta = true;
+        }
+      }
+      await writeChunkSafe(ws, lineIndex === 0 ? outLine : `\n${outLine}`, wsError);
+      lineIndex++;
+    }
+    if (endsWithNewline) {
+      await writeChunkSafe(ws, "\n", wsError);
+    }
+    ws.end();
+    await Promise.race([once(ws, "finish"), wsError]);
+  } catch (err) {
+    rl.close();
+    rs.destroy();
+    ws.destroy();
+    await rm(destPath, { force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 /** Updates `rollout_path` and `cwd` in Codex's local `state_*.sqlite` index if a prior row for `sessionId` exists. */
@@ -436,22 +647,28 @@ export async function fetchCodexSession(o: {
   const localInSessions = local && local.startsWith(`${sessionsRoot}${sep}`) ? local : undefined;
   const target = localInSessions ?? join(sessionsRoot, ...sanitizeCodexRelativePath(info.relative_path, o.sessionId).split("/"));
 
-  if (local && lastMarker) {
-    const text = await readFile(local, "utf8").catch(() => "");
-    if (codexTranscriptHasMarker(text, lastMarker)) {
-      if (local !== target) {
-        await placeCopy(moveCodexSessionCwd(text, o.workDir), target, local);
-      }
-      updateCodexStateDb(home, o.sessionId, target, o.workDir);
-      return { status: "current", path: target };
+  if (local && lastMarker && (await fileHasLineMarker(local, lastMarker, codexLineHash))) {
+    if (local !== target) {
+      const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+      await streamMoveCodexSessionCwd(local, outTmp, o.workDir);
+      await placeFileAtomic(outTmp, target, local);
     }
+    updateCodexStateDb(home, o.sessionId, target, o.workDir);
+    return { status: "current", path: target };
   }
 
   const iceServers = Array.isArray(info.ice_servers) ? info.ice_servers.map(String) : null;
-  const { buf, direct } = await pullSessionBytes({ size, token, iceServers, relay: o.relay });
-  await placeCopy(moveCodexSessionCwd(buf.toString("utf8"), o.workDir), target, local);
-  updateCodexStateDb(home, o.sessionId, target, o.workDir);
-  return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
+  const rawTmp = `${target}.${randomBytes(4).toString("hex")}.raw.tmp`;
+  const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp });
+    await streamMoveCodexSessionCwd(rawTmp, outTmp, o.workDir);
+    await placeFileAtomic(outTmp, target, local);
+    updateCodexStateDb(home, o.sessionId, target, o.workDir);
+    return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
+  } finally {
+    await rm(rawTmp, { force: true }).catch(() => {});
+  }
 }
 
 // ── WorkBuddy cross-device session sync ───────────────────────────────────
@@ -507,17 +724,6 @@ export function lastWorkbuddyEntryMarker(text: string): string {
   return "";
 }
 
-function workbuddyTranscriptHasMarker(text: string, marker: string): boolean {
-  if (!marker) return false;
-  const lines = text.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const trimmed = (lines[i] ?? "").trim();
-    if (!trimmed) continue;
-    if (workbuddyLineHash(trimmed) === marker) return true;
-  }
-  return false;
-}
-
 /** Source side for WorkBuddy cross-device resume: where the transcript is and its tail marker. */
 export async function exportWorkbuddySession(sessionId: string, home = homeDir()): Promise<SessionExport> {
   const path = await findWorkbuddySession(sessionId, home);
@@ -564,24 +770,32 @@ export async function fetchWorkbuddySession(o: {
   // Never rename away a copy owned by WorkBuddy Desktop (~/.workbuddy/projects) when copying into managed CLI dir.
   const olderToMove = local && (local === target || local.startsWith(`${root}${sep}`)) ? local : undefined;
 
-  if (local && lastMarker) {
-    const text = await readFile(local, "utf8").catch(() => "");
-    if (workbuddyTranscriptHasMarker(text, lastMarker)) {
-      if (local !== target) await placeCopy(moveSessionCwd(text, o.workDir), target, olderToMove);
-      if (!o.targetRoot) {
-        await syncWorkbuddySessionToDesktop(o.sessionId, { cwd: o.workDir, gatewayCwd: o.workDir, title: o.title, home }).catch(() => {});
-      }
-      return { status: "current", path: target };
+  if (local && lastMarker && (await fileHasLineMarker(local, lastMarker, workbuddyLineHash))) {
+    if (local !== target) {
+      const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+      await streamMoveSessionCwd(local, outTmp, o.workDir);
+      await placeFileAtomic(outTmp, target, olderToMove);
     }
+    if (!o.targetRoot) {
+      await syncWorkbuddySessionToDesktop(o.sessionId, { cwd: o.workDir, gatewayCwd: o.workDir, title: o.title, home }).catch(() => {});
+    }
+    return { status: "current", path: target };
   }
 
   const iceServers = Array.isArray(info.ice_servers) ? info.ice_servers.map(String) : null;
-  const { buf, direct } = await pullSessionBytes({ size, token, iceServers, relay: o.relay });
-  await placeCopy(moveSessionCwd(buf.toString("utf8"), o.workDir), target, olderToMove);
-  if (!o.targetRoot) {
-    await syncWorkbuddySessionToDesktop(o.sessionId, { cwd: o.workDir, gatewayCwd: o.workDir, title: o.title, home }).catch(() => {});
+  const rawTmp = `${target}.${randomBytes(4).toString("hex")}.raw.tmp`;
+  const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp });
+    await streamMoveSessionCwd(rawTmp, outTmp, o.workDir);
+    await placeFileAtomic(outTmp, target, olderToMove);
+    if (!o.targetRoot) {
+      await syncWorkbuddySessionToDesktop(o.sessionId, { cwd: o.workDir, gatewayCwd: o.workDir, title: o.title, home }).catch(() => {});
+    }
+    return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
+  } finally {
+    await rm(rawTmp, { force: true }).catch(() => {});
   }
-  return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
 }
 
 // ── Bidirectional local session rename ────────────────────────────────────
@@ -786,11 +1000,9 @@ export async function renameLocalSession(
   return { updated: false };
 }
 
-/** Writes the transcript to target (whole, then renamed in) and sets an older copy elsewhere aside. */
-async function placeCopy(text: string, target: string, older: string | undefined): Promise<void> {
+/** Atomically moves a streamed temporary transcript file to `target` and sets an older copy elsewhere aside. */
+async function placeFileAtomic(tmp: string, target: string, older: string | undefined): Promise<void> {
   await mkdir(join(target, ".."), { recursive: true });
-  const tmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, text);
   if (older && older !== target) {
     await rename(older, `${older}.moved-${Date.now()}`).catch(() => {});
   } else if (older === target) {

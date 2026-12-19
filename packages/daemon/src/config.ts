@@ -1,10 +1,43 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmodSync, statSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, platform as osPlatform } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { managedPolicy } from "./managed-policy.js";
 import { normalizeCustomAcpAgents, type AcpAgent } from "./acp-runner/protocol.js";
+
+/** Tightens an existing credential file to 0o600 on POSIX if permissions are overly broad. */
+function tightenSecretFileMode(filePath: string): void {
+  if (process.platform === "win32") return;
+  try {
+    const st = statSync(filePath);
+    if (st.isFile() && (st.mode & 0o777) !== 0o600) {
+      chmodSync(filePath, 0o600);
+    }
+  } catch {
+    // Missing file or read-only filesystem: ignore
+  }
+}
+
+/** Atomically writes a sensitive credential file with 0o600 permissions on POSIX. */
+async function writeSecretFile(filePath: string, content: string): Promise<void> {
+  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+  const tmp = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(tmp, content, { encoding: "utf8", mode: 0o600 });
+    if (process.platform !== "win32") {
+      chmodSync(tmp, 0o600);
+    }
+    await rename(tmp, filePath);
+    if (process.platform !== "win32") {
+      chmodSync(filePath, 0o600);
+    }
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
 
 /**
  * The daemon's settings, in ~/.memento (collector.json, device_id, remote_exec_key).
@@ -113,16 +146,19 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
   if (!deviceId) {
     deviceId = newDeviceId();
     try {
-      await mkdir(paths.dir, { recursive: true });
-      await writeFile(paths.deviceId, deviceId);
+      await writeSecretFile(paths.deviceId, deviceId);
     } catch (err) {
+      // A read-only home still gets an id for this run.
       logDaemonDiagIfUnexpected("config.writeDeviceId", err, { path: paths.deviceId });
     }
   }
 
+  tightenSecretFileMode(paths.remoteExecKey);
   if (!execKey) execKey = (await readText(paths.remoteExecKey))?.trim() || undefined;
 
+  tightenSecretFileMode(paths.config);
   const json = await readText(paths.config);
+  if (json === undefined) tightenSecretFileMode(paths.legacyJson);
   const legacy = json === undefined ? await readText(paths.legacyJson) : undefined;
   try {
     if (json !== undefined || legacy !== undefined) {
@@ -143,6 +179,7 @@ export async function loadConfig(options: { home?: string; env?: NodeJS.ProcessE
         extraWatchDirs.push(map.obsidian_vault_path);
       }
     } else {
+      tightenSecretFileMode(paths.legacyToml);
       const toml = await readText(paths.legacyToml);
       for (const line of toml?.split("\n") ?? []) {
         const t = line.trim();
@@ -231,6 +268,6 @@ export async function saveConfig(config: CollectorConfig, home = homeDir(), opts
     ...(config.customAcpAgents?.length ? { custom_acp_agents: config.customAcpAgents } : {}),
     updated_at: new Date().toISOString(),
   };
-  await writeFile(paths.config, JSON.stringify(data, null, 2));
-  if (currentKey) await writeFile(paths.remoteExecKey, currentKey);
+  await writeSecretFile(paths.config, JSON.stringify(data, null, 2));
+  if (currentKey) await writeSecretFile(paths.remoteExecKey, currentKey);
 }

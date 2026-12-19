@@ -160,23 +160,53 @@ describe("ACP protocol pieces", () => {
     expect(argsWithModel[argsWithModel.indexOf("--model") + 1]).toBe("claude-4");
   });
 
-  it("uses shell:true with quoted cmd/args only for Windows .cmd/.bat shims and shell:false for .exe & POSIX", () => {
+  it("never uses shell:true; unwraps Windows .cmd shims or invokes cmd.exe /d /s /c safely with BatBadBut protection", () => {
     expect(quoteWindowsCmdArg("acp")).toBe("acp");
     expect(quoteWindowsCmdArg("--model=gpt 5")).toBe('"--model=gpt 5"');
     expect(quoteWindowsCmdArg("")).toBe('""');
 
-    const winCmd = buildAcpSpawnSpec("C:\\Program Files\\nodejs\\opencode.cmd", ["acp", "--dir", "C:\\My Projects\\app"], "win32");
+    const winCmd = buildAcpSpawnSpec(
+      "C:\\Program Files\\nodejs\\opencode.cmd",
+      ["acp", "--dir", "C:\\My Projects\\app"],
+      "win32",
+      { comSpec: "cmd.exe", exists: () => false },
+    );
     expect(winCmd).toEqual({
-      command: '"C:\\Program Files\\nodejs\\opencode.cmd" acp --dir "C:\\My Projects\\app"',
-      args: [],
-      shell: true,
+      command: "cmd.exe",
+      args: ["/d", "/s", "/c", '""C:\\Program Files\\nodejs\\opencode.cmd" acp --dir "C:\\My Projects\\app""'],
+      shell: false,
+      windowsVerbatimArguments: true,
     });
 
-    const winBat = buildAcpSpawnSpec("C:\\Tools\\agent.BAT", ["--acp"], "win32");
+    const winBat = buildAcpSpawnSpec(
+      "C:\\Tools\\agent.BAT",
+      ["--acp"],
+      "win32",
+      { comSpec: "cmd.exe", exists: () => false },
+    );
     expect(winBat).toEqual({
-      command: '"C:\\Tools\\agent.BAT" --acp',
-      args: [],
-      shell: true,
+      command: "cmd.exe",
+      args: ["/d", "/s", "/c", '""C:\\Tools\\agent.BAT" --acp"'],
+      shell: false,
+      windowsVerbatimArguments: true,
+    });
+
+    // When a Windows .cmd npm shim wraps a JS entrypoint, unwrap directly to node without cmd.exe
+    const unwrapped = buildAcpSpawnSpec(
+      "C:\\Users\\dev\\AppData\\Roaming\\npm\\opencode.cmd",
+      ["acp", "--prompt", 'hi" & calc.exe'],
+      "win32",
+      {
+        exists: (p) =>
+          p === "C:\\Users\\dev\\AppData\\Roaming\\npm\\opencode.cmd" ||
+          p === "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\opencode\\bin\\cli.js",
+        readText: () => '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\opencode\\bin\\cli.js" %*\r\n',
+      },
+    );
+    expect(unwrapped).toEqual({
+      command: "node",
+      args: ["C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\opencode\\bin\\cli.js", "acp", "--prompt", 'hi" & calc.exe'],
+      shell: false,
     });
 
     const winExe = buildAcpSpawnSpec("C:\\Program Files\\Kiro\\kiro-cli.exe", ["acp"], "win32");

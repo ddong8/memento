@@ -3,6 +3,7 @@ import { open, stat } from "node:fs/promises";
 
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { deviceFilePath } from "./file-path.js";
+import { assertNotSensitivePath, assertPathAllowed } from "./managed-policy.js";
 
 /**
  * Direct file transfer to a page over WebRTC, so videos and large files on this device reach a browser
@@ -176,6 +177,12 @@ export class P2PHost {
       }
       const path = deviceFilePath(String(req.path ?? ""));
       if (!path) return reply({ id, error: "no path" });
+      try {
+        assertPathAllowed(path);
+        assertNotSensitivePath(path);
+      } catch (e) {
+        return reply({ id, error: e instanceof Error ? e.message : String(e) });
+      }
       if (req.op === "stat") {
         void stat(path)
           .then((st) => (st.isFile() ? reply({ id, size: st.size }) : reply({ id, error: `not a file: ${path}` })))

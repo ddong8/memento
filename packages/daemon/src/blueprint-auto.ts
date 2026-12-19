@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,6 +23,7 @@ import {
 } from "./blueprint/meta.js";
 import { homeDir, mementoDir } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
+import { killProcessTree } from "./process-tree.js";
 
 /** Cache ttl in milliseconds for git roots verified to have blueprint configured */
 const VERIFIED_TTL_MS = 10 * 60 * 1000;
@@ -345,21 +346,14 @@ function locateBundledBlueprintGenerator(): string | null {
 }
 
 /**
- * Locate generator script:
- * 1. Target project's own scripts/project_blueprint.mjs
- * 2. Bundled / Memento repository's scripts/project_blueprint.mjs
- * 3. Global ~/.memento/scripts/project_blueprint.mjs (synced from bundled asset or server OTA)
+ * Locate Memento's trusted generator script.
+ * SECURITY (P0-10): NEVER load or execute `scripts/project_blueprint.mjs` from any scanned
+ * target/third-party Git repository (regardless of its declared version) to eliminate
+ * "clone-to-RCE" attacks. Only Memento's own bundled generator or the integrity-verified
+ * global `~/.memento/scripts/project_blueprint.mjs` copy is permitted.
  */
-export async function locateBlueprintGenerator(gitRoot?: string): Promise<string | null> {
-  const shared = await locateSharedGenerator();
-  if (gitRoot) {
-    // A repo's own copy wins, unless it is older than ours (copied once and never updated)
-    const localScript = join(gitRoot, "scripts", SCRIPT_NAME);
-    if (existsSync(localScript) && (!shared || (await generatorVersion(localScript)) >= (await generatorVersion(shared)))) {
-      return localScript;
-    }
-  }
-  return shared;
+export async function locateBlueprintGenerator(_gitRoot?: string): Promise<string | null> {
+  return locateSharedGenerator();
 }
 
 async function locateSharedGenerator(): Promise<string | null> {
@@ -367,7 +361,7 @@ async function locateSharedGenerator(): Promise<string | null> {
   const bundled = locateBundledBlueprintGenerator();
   if (existsSync(globalScript) && bundled) {
     const [gVersion, bVersion] = await Promise.all([generatorVersion(globalScript), generatorVersion(bundled)]);
-    // Prefer globalScript if it was upgraded via OTA to a newer version than bundled asset
+    // Prefer globalScript if it was upgraded via verified OTA to a newer version than bundled asset
     if (gVersion > bVersion || (!hasRepoCheckoutScript() && gVersion === bVersion)) {
       return globalScript;
     }
@@ -397,12 +391,27 @@ export function hookRuntimeScript(execPath = process.execPath, platform = proces
   ].join("\n");
 }
 
-async function writeIfChanged(target: string, content: string, executable: boolean): Promise<boolean> {
-  if ((await readFile(target, "utf8").catch(() => null)) === content) return false;
-  const tmp = `${target}.tmp`;
-  await writeFile(tmp, content, "utf8");
-  if (executable && process.platform !== "win32") await chmod(tmp, 0o755);
-  await rename(tmp, target);
+async function writeIfChanged(target: string, content: string, mode: number): Promise<boolean> {
+  const existingStat = await lstat(target).catch(() => null);
+  if (existingStat?.isSymbolicLink()) {
+    throw new Error(`Refusing to overwrite symlink at ${target}`);
+  }
+  if ((await readFile(target, "utf8").catch(() => null)) === content) {
+    if (process.platform !== "win32" && existingStat && (existingStat.mode & 0o777) !== mode) {
+      await chmod(target, mode);
+    }
+    return false;
+  }
+  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(tmp, content, { encoding: "utf8", mode });
+    if (process.platform !== "win32") await chmod(tmp, mode);
+    await rename(tmp, target);
+    if (process.platform !== "win32") await chmod(target, mode);
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
   return true;
 }
 
@@ -413,9 +422,9 @@ async function writeIfChanged(target: string, content: string, executable: boole
 export async function syncGlobalBlueprintScript(): Promise<string | null> {
   try {
     const globalDir = join(mementoDir(homeDir()), "scripts");
-    await mkdir(globalDir, { recursive: true });
+    await mkdir(globalDir, { recursive: true, mode: 0o700 });
     const target = join(globalDir, SCRIPT_NAME);
-    await writeIfChanged(join(globalDir, RUNTIME_NAME), hookRuntimeScript(), true);
+    await writeIfChanged(join(globalDir, RUNTIME_NAME), hookRuntimeScript(), 0o700);
     await rm(join(globalDir, LEGACY_SCRIPT_NAME), { force: true });
 
     const bundled = locateBundledBlueprintGenerator();
@@ -432,7 +441,7 @@ export async function syncGlobalBlueprintScript(): Promise<string | null> {
           bundledMeta.hash !== existingMeta.hash &&
           hasRepoCheckoutScript());
 
-      if (shouldWrite && (await writeIfChanged(target, bundledContent, true))) verifiedCache.clear();
+      if (shouldWrite && (await writeIfChanged(target, bundledContent, 0o600))) verifiedCache.clear();
     }
     return existsSync(target) ? target : bundled;
   } catch {
@@ -462,20 +471,150 @@ export async function needsRemoteBlueprintSync(
   }
 }
 
-/** Atomically install the OTA blueprint generator script downloaded from the server */
-export async function applyRemoteBlueprintScript(
-  remote?: { version?: number; hash?: string; content?: string } | null,
-): Promise<boolean> {
-  if (!remote?.content || !remote.content.includes(SCRIPT_SIGNATURE) || !scriptVersionOf(remote.content)) {
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const SHORT_HASH_HEX_RE = /^[0-9a-f]{8,64}$/i;
+const MAX_OTA_BLUEPRINT_BYTES = 10 * 1024 * 1024;
+
+export interface RemoteBlueprintScript {
+  version?: number;
+  hash?: string;
+  /** Full 64-hex SHA-256 digest (from `X-Blueprint-SHA256` response header or trusted metadata). */
+  sha256?: string;
+  /** Raw `X-Blueprint-SHA256` header digest when fetched over HTTP (must match `sha256` if both present). */
+  headerSha256?: string;
+  /** Optional Ed25519 signature (base64 or hex) over the UTF-8 script content. */
+  signature?: string;
+  /** Optional script filename (must match `SCRIPT_NAME`, strictly rejecting path traversal). */
+  filename?: string;
+  content?: string;
+}
+
+export interface ApplyRemoteBlueprintOptions {
+  /** Optional Ed25519 SPKI PEM public key; falls back to `process.env.MEMENTO_BLUEPRINT_PUBKEY`. */
+  publicKeyPem?: string;
+  /** Logger for integrity/signature warnings and errors. */
+  log?: (msg: string) => void;
+}
+
+function decodeSignatureBytes(sig: string): Buffer | null {
+  const clean = sig.trim();
+  if (!clean) return null;
+  if (/^[0-9a-f]{128}$/i.test(clean)) {
+    return Buffer.from(clean, "hex");
+  }
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(clean) && clean.length % 4 === 0) {
+    const buf = Buffer.from(clean, "base64");
+    if (buf.length === 64) return buf;
+  }
+  return null;
+}
+
+/** Verifies an Ed25519 signature (base64 or 128-hex) over UTF-8 blueprint script content. */
+export function verifyBlueprintSignature(content: string, signature: string, publicKeyPem: string): boolean {
+  try {
+    const sigBytes = decodeSignatureBytes(signature);
+    if (!sigBytes) return false;
+    const normalizedPem = publicKeyPem.includes("\\n") ? publicKeyPem.replace(/\\n/g, "\n") : publicKeyPem;
+    const keyObj = createPublicKey(normalizedPem.trim());
+    if (keyObj.asymmetricKeyType !== "ed25519") return false;
+    return verify(null, Buffer.from(content, "utf8"), keyObj, sigBytes);
+  } catch {
     return false;
   }
+}
+
+/**
+ * Atomically install the OTA blueprint generator script downloaded from the server after verifying:
+ * 1. Script signature banner, valid monotonic version, and safe size/filename (no path traversal).
+ * 2. Mandatory full 64-hex SHA-256 integrity check (`X-Blueprint-SHA256` / `sha256`) using timing-safe comparison.
+ * 3. Optional Ed25519 asymmetric signature verification whenever a public key is configured
+ *    (`options.publicKeyPem` or `MEMENTO_BLUEPRINT_PUBKEY`).
+ * 4. Atomic write with `0o600` permissions (refusing symlink targets).
+ */
+export async function applyRemoteBlueprintScript(
+  remote?: RemoteBlueprintScript | null,
+  options: ApplyRemoteBlueprintOptions = {},
+): Promise<boolean> {
+  const warn = (msg: string) => {
+    if (options.log) options.log(msg);
+    else console.warn(msg);
+  };
+
+  if (!remote?.content || typeof remote.content !== "string") {
+    warn("[blueprint-auto] Rejected OTA blueprint script: empty content");
+    return false;
+  }
+  if (Buffer.byteLength(remote.content, "utf8") > MAX_OTA_BLUEPRINT_BYTES) {
+    warn("[blueprint-auto] Rejected OTA blueprint script: payload exceeds size limit");
+    return false;
+  }
+  if (remote.filename !== undefined) {
+    const fname = String(remote.filename);
+    if (fname !== SCRIPT_NAME || fname.includes("/") || fname.includes("\\") || fname.includes("..") || fname.includes("\0")) {
+      warn(`[blueprint-auto] Rejected OTA blueprint script: unsafe filename "${fname}"`);
+      return false;
+    }
+  }
+  const declaredVersion = scriptVersionOf(remote.content);
+  if (!remote.content.includes(SCRIPT_SIGNATURE) || !declaredVersion) {
+    warn("[blueprint-auto] Rejected OTA blueprint script: missing generator signature or version");
+    return false;
+  }
+  if (typeof remote.version === "number" && Number.isFinite(remote.version) && declaredVersion !== remote.version) {
+    warn(`[blueprint-auto] Rejected OTA blueprint script: version mismatch (meta=${remote.version}, script=${declaredVersion})`);
+    return false;
+  }
+
+  // Mandatory full SHA-256 digest verification (X-Blueprint-SHA256)
+  const expectedSha256 = (remote.sha256 ?? "").trim().toLowerCase();
+  if (!SHA256_HEX_RE.test(expectedSha256)) {
+    warn("[blueprint-auto] Rejected OTA blueprint script: missing or invalid X-Blueprint-SHA256 digest");
+    return false;
+  }
+  if (remote.headerSha256 !== undefined) {
+    const hdr = remote.headerSha256.trim().toLowerCase();
+    if (!SHA256_HEX_RE.test(hdr) || hdr !== expectedSha256) {
+      warn("[blueprint-auto] Rejected OTA blueprint script: X-Blueprint-SHA256 header mismatch");
+      return false;
+    }
+  }
+  const actualSha256 = createHash("sha256").update(remote.content, "utf8").digest("hex");
+  const expectedBuf = Buffer.from(expectedSha256, "hex");
+  const actualBuf = Buffer.from(actualSha256, "hex");
+  if (expectedBuf.length !== actualBuf.length || !timingSafeEqual(expectedBuf, actualBuf)) {
+    warn(`[blueprint-auto] Rejected OTA blueprint script: SHA-256 mismatch (expected=${expectedSha256.slice(0, 16)}, actual=${actualSha256.slice(0, 16)})`);
+    return false;
+  }
+  if (remote.hash !== undefined) {
+    const shortHash = String(remote.hash).trim().toLowerCase();
+    if (!SHORT_HASH_HEX_RE.test(shortHash) || !actualSha256.startsWith(shortHash)) {
+      warn("[blueprint-auto] Rejected OTA blueprint script: short hash prefix mismatch");
+      return false;
+    }
+  }
+
+  // Asymmetric Ed25519 signature verification when a public key is configured
+  const pubKeyPem = (options.publicKeyPem ?? process.env.MEMENTO_BLUEPRINT_PUBKEY ?? "").trim();
+  if (pubKeyPem) {
+    if (!remote.signature || !verifyBlueprintSignature(remote.content, remote.signature, pubKeyPem)) {
+      warn("[blueprint-auto] Rejected OTA blueprint script: invalid or missing Ed25519 signature");
+      return false;
+    }
+  }
+
   try {
-    const globalDir = join(mementoDir(homeDir()), "scripts");
-    await mkdir(globalDir, { recursive: true });
-    await writeIfChanged(join(globalDir, SCRIPT_NAME), remote.content, true);
+    const globalDir = resolve(mementoDir(homeDir()), "scripts");
+    await mkdir(globalDir, { recursive: true, mode: 0o700 });
+    const target = resolve(globalDir, SCRIPT_NAME);
+    if (dirname(target) !== globalDir) {
+      warn("[blueprint-auto] Rejected OTA blueprint script: target path escaped global scripts directory");
+      return false;
+    }
+    await writeIfChanged(target, remote.content, 0o600);
     verifiedCache.clear();
     return true;
-  } catch {
+  } catch (err) {
+    warn(`[blueprint-auto] Failed to install OTA blueprint script: ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
 }
@@ -506,9 +645,15 @@ export interface GeneratorResult {
 }
 
 /** The generator runs on this process's runtime: Electron as Node in the desktop app, node otherwise. */
-async function runGenerator(generator: string, args: string[], cwd: string): Promise<GeneratorResult> {
+export async function runBlueprintGenerator(
+  generator: string,
+  args: string[],
+  cwd: string,
+  timeoutMs = GENERATOR_TIMEOUT_MS,
+): Promise<GeneratorResult> {
   return new Promise<GeneratorResult>((resolveDone) => {
     let settled = false;
+    let timedOut = false;
     let stderr = "";
     const done = (code: number | null, extra = "", failure?: GeneratorResult["failure"]) => {
       if (settled) return;
@@ -517,27 +662,34 @@ async function runGenerator(generator: string, args: string[], cwd: string): Pro
       const text = (stderr + extra).trim().slice(-600);
       resolveDone({ code, stderr: text, ...(failure ? { failure } : {}) });
     };
-    const timer = setTimeout(() => {
-      try {
-        proc.kill("SIGKILL");
-      } catch (err) {
-        logDaemonDiagIfUnexpected("blueprint-auto.killTimeoutProc", err);
-      }
-      done(null, `timed out after ${GENERATOR_TIMEOUT_MS / 1000}s`, "timeout");
-    }, GENERATOR_TIMEOUT_MS);
-    timer.unref?.();
     const proc = spawn(process.execPath, [generator, ...args], {
       cwd,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", "ignore", "pipe"],
     });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void killProcessTree(proc, { force: true }).finally(() => {
+        done(null, `timed out after ${timeoutMs / 1000}s`, "timeout");
+      });
+    }, timeoutMs);
+    timer.unref?.();
     proc.stderr?.on("data", (chunk) => {
       if (stderr.length < 4000) stderr += String(chunk);
     });
-    proc.once("error", (err) => done(null, err.message, (err as NodeJS.ErrnoException).code === "ENOENT" ? "no_runtime" : undefined));
-    proc.once("exit", (code) => done(code));
+    proc.once("error", (err) => {
+      if (!timedOut) done(null, err.message, (err as NodeJS.ErrnoException).code === "ENOENT" ? "no_runtime" : undefined);
+    });
+    proc.once("exit", (code) => {
+      if (!timedOut) done(code);
+    });
   });
+}
+
+async function runGenerator(generator: string, args: string[], cwd: string): Promise<GeneratorResult> {
+  return runBlueprintGenerator(generator, args, cwd, GENERATOR_TIMEOUT_MS);
 }
 
 /** The reason shown on the devices page: a known cause, or the exit code and the error's last line. */

@@ -21,10 +21,10 @@ function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<GitR
   });
 }
 
-// git reports the real path (/private/var/... on macOS); compare like with like.
+// git reports the real path (/private/var/... on macOS, long names on Windows); compare like with like.
 function real(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return normalize(path);
   }

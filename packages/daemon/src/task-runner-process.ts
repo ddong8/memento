@@ -1,14 +1,72 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface, type Interface as ReadlineInterface } from "node:readline";
 
+import type { AcpAgent } from "./acp-runner/protocol.js";
+import { defaultToolRegistry, type ToolAdapter, type ToolAdapterRegistry } from "./adapters/tool-adapter.js";
 import { AgyCliStreamParser, ClaudeStreamParser, cleanSessionId, type AgentEvent } from "./agent-stream.js";
 import { AgyCliTranscriptTailer } from "./antigravity.js";
-import { homeDir } from "./config.js";
+import { homeDir, loadConfig } from "./config.js";
 import { LineDecoder } from "./console-text.js";
-import { killProcessTree, prepareCommand } from "./exec-env.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
+import { findExecutable, killProcessTree, prepareCommand } from "./exec-env.js";
 import { STEER_AFTER_ANSWER_MS, TIMED_OUT, claudeUserMessage, type RunSpec } from "./task-adapters.js";
+import { missingAgentCliTip } from "./task-runner-retries.js";
 
 export const MAX_TASK_OUTPUT_CHARS = 2_500_000;
+
+export interface ResolvedAgentExecutable {
+  adapter?: ToolAdapter;
+  acp?: AcpAgent;
+  isAntigravity: boolean;
+  isWorkbuddy: boolean;
+  executable?: string;
+  missingError?: string;
+}
+
+/**
+ * Resolves a dispatched agent binary through `ToolAdapterRegistry` (overlaying user-defined
+ * `customAcpAgents` from local config), invoking any preparation hook and returning either the
+ * resolved executable path or a formatted missing-executable error message.
+ */
+export async function resolveAgentExecutable(
+  binary: string,
+  baseRegistry: ToolAdapterRegistry = defaultToolRegistry,
+): Promise<ResolvedAgentExecutable> {
+  let customAcpAgents: AcpAgent[] | undefined;
+  try {
+    customAcpAgents = (await loadConfig()).customAcpAgents;
+  } catch (err) {
+    logDaemonDiagIfUnexpected("task-runner.loadCustomAcpAgents", err);
+  }
+  const registry = baseRegistry.withCustomAcpAgents(customAcpAgents);
+  const adapter = registry.resolveByBinary(binary);
+  const isAntigravity = adapter?.id === "antigravity" || binary.includes("agy") || binary.includes("antigravity");
+  const isWorkbuddy = adapter?.id === "workbuddy" || binary.includes("workbuddy") || binary.includes("codebuddy");
+  const acp = adapter?.acp;
+
+  let executable: string | undefined;
+  const isExactRegistered = registry.has(binary) && binary !== "codebuddy";
+  if (adapter && (isExactRegistered || isAntigravity)) {
+    const probed = await registry.probeExecutable(binary);
+    executable = probed?.executable;
+  } else {
+    if (adapter?.prepareExecutable) await adapter.prepareExecutable();
+    const extraDirs = adapter?.extraBinDirs?.({ home: homeDir() });
+    executable = await findExecutable([binary], undefined, undefined, extraDirs);
+  }
+
+  if (!executable) {
+    const tip = adapter?.missingExecutableHint || missingAgentCliTip(binary, isAntigravity, isWorkbuddy, acp);
+    return {
+      adapter,
+      acp,
+      isAntigravity,
+      isWorkbuddy,
+      missingError: `Agent CLI executable not found on device: ${binary}${tip}`,
+    };
+  }
+  return { adapter, acp, isAntigravity, isWorkbuddy, executable };
+}
 
 /**
  * Appends `chunk` to `current` while enforcing a memory ceiling (`limit` chars).

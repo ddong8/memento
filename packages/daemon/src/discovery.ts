@@ -2,6 +2,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
 import { homeDir } from "./config.js";
@@ -301,6 +302,81 @@ export async function discoverCodex(env = defaultEnv()): Promise<DiscoveredTool 
   return { id: "codex", name: "OpenAI Codex", root, projects, metadata: { total_sessions: sessions } };
 }
 
+const VSCDB_CHUNK_BYTES = 256 * 1024;
+const VSCDB_OVERLAP_CHARS = 4096;
+const VSCDB_MAX_CONCURRENCY = 2;
+const DISCOVER_ALL_CONCURRENCY = 4;
+
+/** Simple FIFO concurrency limiter so large IDE scans never spike memory concurrently. */
+function createConcurrencyLimiter(limit: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  const next = () => {
+    active--;
+    const wake = queue.shift();
+    if (wake) wake();
+  };
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= limit) {
+      await new Promise<void>((resolve) => queue.push(resolve));
+    }
+    active++;
+    try {
+      return await fn();
+    } finally {
+      next();
+    }
+  };
+}
+
+const vscdbScanLimit = createConcurrencyLimiter(VSCDB_MAX_CONCURRENCY);
+
+/**
+ * Streams an IDE `state.vscdb` SQLite file in bounded chunks (default 256 KB) with an overlapping
+ * sliding window so multi-hundred-MB databases are scanned in constant memory without whole-file `readFile`.
+ */
+export async function scanStateVscdbStream(
+  dbPath: string,
+  onUri: (uri: string) => void,
+  opts?: { chunkBytes?: number; overlapChars?: number },
+): Promise<void> {
+  const chunkBytes = Math.max(1024, opts?.chunkBytes ?? VSCDB_CHUNK_BYTES);
+  const overlapChars = Math.max(256, opts?.overlapChars ?? VSCDB_OVERLAP_CHARS);
+  const decoder = new StringDecoder("utf8");
+  const seenRaw = new Set<string>();
+  const emit = (candidate: string) => {
+    if (!candidate || seenRaw.has(candidate)) return;
+    seenRaw.add(candidate);
+    onUri(candidate);
+  };
+  const scanWindow = (windowText: string) => {
+    for (const m of windowText.matchAll(/"folderUri"\s*:\s*"([^"]+)"/g)) {
+      if (m[1]) emit(m[1]);
+    }
+    for (const m of windowText.matchAll(/file:\/\/\/[^"'`<>\r\n\x00-\x1f\\]+/g)) {
+      const candidate = m[0].replace(/[\]},);]+$/, "");
+      if (candidate.length > 8) emit(candidate);
+    }
+  };
+
+  let carry = "";
+  const stream = createReadStream(dbPath, { highWaterMark: chunkBytes });
+  try {
+    for await (const rawChunk of stream) {
+      const piece = decoder.write(rawChunk as Buffer);
+      const windowText = carry + piece;
+      scanWindow(windowText);
+      carry = windowText.length > overlapChars ? windowText.slice(-overlapChars) : windowText;
+    }
+    const tail = decoder.end();
+    if (tail) {
+      scanWindow(carry + tail);
+    }
+  } finally {
+    stream.destroy();
+  }
+}
+
 /** Workspace folders a VS Code style app (Antigravity, Cursor, Windsurf) remembers. */
 export async function extractVscWorkspaces(globalStorage: string, platform: NodeJS.Platform = process.platform): Promise<string[]> {
   const paths: string[] = [];
@@ -339,15 +415,13 @@ export async function extractVscWorkspaces(globalStorage: string, platform: Node
   } catch (err) {
     logDaemonDiagIfUnexpected("discovery.vscode.storageJson", err);
   }
-  try {
-    const content = (await readFile(join(globalStorage, "state.vscdb"))).toString("utf8");
-    for (const m of content.matchAll(/"folderUri"\s*:\s*"([^"]+)"/g)) if (m[1]) add(m[1]);
-    for (const m of content.matchAll(/file:\/\/\/[^"'`<>\r\n\x00-\x1f\\]+/g)) {
-      const candidate = m[0].replace(/[\]},);]+$/, "");
-      if (candidate.length > 8) add(candidate);
+  const dbPath = join(globalStorage, "state.vscdb");
+  if (existsSync(dbPath)) {
+    try {
+      await vscdbScanLimit(() => scanStateVscdbStream(dbPath, add));
+    } catch (err) {
+      logDaemonDiagIfUnexpected("discovery.vscode.stateDb", err);
     }
-  } catch (err) {
-    logDaemonDiagIfUnexpected("discovery.vscode.stateDb", err);
   }
   return paths;
 }
@@ -677,24 +751,26 @@ export async function discoverLocalWorkspace(env = defaultEnv()): Promise<Discov
   return { id: "workspace", name: "本地项目", root: searchBases[0]!, projects };
 }
 
-/** Every supported tool installed on this machine, by id. */
+/** Every supported tool installed on this machine, by id (bounded concurrency to avoid I/O & memory spikes). */
 export async function discoverAll(env = defaultEnv()): Promise<Record<string, DiscoveredTool>> {
-  const found = await Promise.all([
-    discoverClaudeCode(env),
-    discoverCodex(env),
-    discoverAntigravity(env),
-    discoverWorkbuddy(env),
-    discoverCursor(env),
-    discoverGeminiCli(env),
-    discoverCopilotCli(env),
-    discoverOpenCode(env),
-    discoverKiroCli(env),
-    discoverWindsurf(env),
-    discoverVsCode(env),
-    discoverCline(env),
-    discoverObsidian(env),
-    discoverLocalWorkspace(env),
-  ]);
+  const limit = createConcurrencyLimiter(DISCOVER_ALL_CONCURRENCY);
+  const probes: Array<() => Promise<DiscoveredTool | null>> = [
+    () => discoverClaudeCode(env),
+    () => discoverCodex(env),
+    () => discoverAntigravity(env),
+    () => discoverWorkbuddy(env),
+    () => discoverCursor(env),
+    () => discoverGeminiCli(env),
+    () => discoverCopilotCli(env),
+    () => discoverOpenCode(env),
+    () => discoverKiroCli(env),
+    () => discoverWindsurf(env),
+    () => discoverVsCode(env),
+    () => discoverCline(env),
+    () => discoverObsidian(env),
+    () => discoverLocalWorkspace(env),
+  ];
+  const found = await Promise.all(probes.map((probe) => limit(probe)));
   return Object.fromEntries(found.filter((t): t is DiscoveredTool => t !== null).map((t) => [t.id, t]));
 }
 

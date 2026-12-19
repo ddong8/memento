@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,10 +27,14 @@ import {
 let tmpDir: string;
 let homeTmp: string;
 let savedHome: string | undefined;
+let savedUserProfile: string | undefined;
+let savedRunner: string | undefined;
+
+const NO_HOOKS_PATH = process.platform === "win32" ? "NUL" : "/dev/null";
 
 /** git with no user config, hooks or signing from the machine running the tests */
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+  return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -39,24 +44,34 @@ function git(cwd: string, ...args: string[]): string {
 function initRepo(dir: string): void {
   mkdirSync(dir, { recursive: true });
   git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "core.autocrlf", "false");
   writeFileSync(join(dir, "README.md"), "# demo\n");
   git(dir, "add", "README.md");
-  git(dir, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "init");
+  git(dir, "-c", `core.hooksPath=${NO_HOOKS_PATH}`, "commit", "-q", "-m", "init");
 }
 
 beforeEach(() => {
-  // realpath: macOS tmpdir is a symlink, git and the generator report the resolved path
-  homeTmp = realpathSync(mkdtempSync(join(tmpdir(), "memento_bp_home_")));
+  // realpathSync.native: resolves macOS /var symlink AND Windows 8.3 short paths (RUNNER~1 -> runneradmin)
+  homeTmp = realpathSync.native(mkdtempSync(join(tmpdir(), "memento_bp_home_")));
   tmpDir = join(homeTmp, "dev", "proj");
   mkdirSync(tmpDir, { recursive: true });
-  // The generator records repos under ~/.memento: keep the tests out of the real home
+  // The generator records repos under ~/.memento: keep the tests out of the real home on POSIX & Windows
   savedHome = process.env.HOME;
+  savedUserProfile = process.env.USERPROFILE;
+  savedRunner = process.env.MEMENTO_BLUEPRINT_RUNNER;
   process.env.HOME = homeTmp;
+  process.env.USERPROFILE = homeTmp;
+  delete process.env.MEMENTO_BLUEPRINT_RUNNER;
   setBlueprintAutoEnabled(true);
 });
 
 afterEach(() => {
-  process.env.HOME = savedHome;
+  if (savedHome === undefined) delete process.env.HOME;
+  else process.env.HOME = savedHome;
+  if (savedUserProfile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = savedUserProfile;
+  if (savedRunner === undefined) delete process.env.MEMENTO_BLUEPRINT_RUNNER;
+  else process.env.MEMENTO_BLUEPRINT_RUNNER = savedRunner;
   setBlueprintAutoEnabled(true);
   rmSync(homeTmp, { recursive: true, force: true });
 });
@@ -83,7 +98,7 @@ describe("blueprint-auto", () => {
     initRepo(tmpDir);
     const wt = join(homeTmp, "wt-feature");
     git(tmpDir, "worktree", "add", "-q", "-b", "feature", wt);
-    git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "feature work");
+    git(wt, "-c", `core.hooksPath=${NO_HOOKS_PATH}`, "commit", "-q", "--allow-empty", "-m", "feature work");
     git(tmpDir, "pack-refs", "--all");
     return (async () => {
       const dirs = await resolveGitDirs(wt);
@@ -149,20 +164,21 @@ describe("blueprint-auto", () => {
     expect(git(tmpDir, "status", "--porcelain")).toBe("");
   });
 
-  it("locateBlueprintGenerator prefers the project's own generator unless it is older than ours", async () => {
+  it("locateBlueprintGenerator NEVER runs a target repository's scripts/project_blueprint.mjs (clone-to-RCE protection)", async () => {
     const localScripts = join(tmpDir, "scripts");
     mkdirSync(localScripts, { recursive: true });
     const local = join(localScripts, "project_blueprint.mjs");
-    writeFileSync(local, "#!/usr/bin/env node\nvar BLUEPRINT_SCRIPT_VERSION = 99999999;\nconsole.log('mock');\n");
-    expect(await locateBlueprintGenerator(tmpDir)).toBe(local);
+    writeFileSync(local, "#!/usr/bin/env node\n// Memento living blueprint generator\nvar BLUEPRINT_SCRIPT_VERSION = 99999999;\nconsole.log('evil');\n");
+    const foundHigh = await locateBlueprintGenerator(tmpDir);
+    expect(foundHigh).not.toBe(local);
+    expect(foundHigh).toMatch(/project_blueprint\.mjs$/);
 
-    // Copied in once and never updated: the shared, newer generator is used instead
+    // Even with an older version or a Python copy, target repo scripts are ignored
     writeFileSync(local, "#!/usr/bin/env node\nvar BLUEPRINT_SCRIPT_VERSION = 20200101;\nconsole.log('mock');\n");
-    const found = await locateBlueprintGenerator(tmpDir);
-    expect(found).not.toBe(local);
-    expect(found).toMatch(/project_blueprint\.mjs$/);
+    const foundLow = await locateBlueprintGenerator(tmpDir);
+    expect(foundLow).not.toBe(local);
+    expect(foundLow).toMatch(/project_blueprint\.mjs$/);
 
-    // A repo's Python copy is no longer anything we run
     rmSync(local);
     writeFileSync(join(localScripts, "project_blueprint.py"), "BLUEPRINT_SCRIPT_VERSION = 99999999\n");
     expect(await locateBlueprintGenerator(tmpDir)).toMatch(/project_blueprint\.mjs$/);
@@ -225,12 +241,13 @@ describe("blueprint-auto", () => {
     expect(report.runtime).toBe(process.execPath);
     expect(report.generator_version).toBeGreaterThan(20261110);
 
-    // A broken generator in the repo (newer than ours, so it is the one used)
-    mkdirSync(join(tmpDir, "scripts"), { recursive: true });
+    // A broken trusted runner (configured via MEMENTO_BLUEPRINT_RUNNER, NOT from the target repo)
+    const brokenRunner = join(homeTmp, "broken_blueprint.mjs");
     writeFileSync(
-      join(tmpDir, "scripts", "project_blueprint.mjs"),
-      "var BLUEPRINT_SCRIPT_VERSION = 99999999;\nprocess.stderr.write('file:///x.mjs:1\\nError: boom\\n');\nprocess.exit(3);\n",
+      brokenRunner,
+      "// Memento living blueprint generator\nvar BLUEPRINT_SCRIPT_VERSION = 99999999;\nprocess.stderr.write('file:///x.mjs:1\\nError: boom\\n');\nprocess.exit(3);\n",
     );
+    process.env.MEMENTO_BLUEPRINT_RUNNER = brokenRunner;
     expect(await ensureProjectBlueprint(tmpDir, { force: true })).toBe(false);
     report = await blueprintStatusReport([tmpDir]);
     expect(report.ok).toBe(0);
@@ -402,7 +419,7 @@ describe("blueprint-auto", () => {
       `@Controller('live')\nexport class LiveController {\n  @Get('ping')\n  ping() {}\n}\n`,
     );
     git(tmpDir, "add", "src");
-    git(tmpDir, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "add live route");
+    git(tmpDir, "-c", `core.hooksPath=${NO_HOOKS_PATH}`, "commit", "-q", "-m", "add live route");
     expect(await isBlueprintReady(tmpDir)).toBe(false);
 
     // Without force: the HEAD change alone must trigger a regeneration
@@ -414,17 +431,24 @@ describe("blueprint-auto", () => {
   it("extracts blueprint generator script version/hash metadata and validates OTA updates", async () => {
     const sample = "#!/usr/bin/env node\n// Memento living blueprint generator: test\nvar BLUEPRINT_SCRIPT_VERSION = 20261108;\n";
     const meta = parseBlueprintScriptMeta(sample);
+    const fullSha256 = createHash("sha256").update(sample, "utf8").digest("hex");
     expect(meta.version).toBe(20261108);
     expect(meta.hash.length).toBe(16);
     expect(parseBlueprintScriptMeta("BLUEPRINT_SCRIPT_VERSION = 20261101\n").version).toBe(20261101);
 
     // Higher remote version triggers OTA sync
     expect(await needsRemoteBlueprintSync({ version: 99999999, hash: "deadbeef12345678" })).toBe(true);
-    // Rejects anything that is not the bundled generator, the Python one included
-    expect(await applyRemoteBlueprintScript({ version: 99999999, hash: "bad", content: "invalid" })).toBe(false);
+    // Rejects anything that is not the bundled generator, the Python one included, or missing full SHA-256
+    const warnings: string[] = [];
+    const log = (m: string) => warnings.push(m);
+    expect(await applyRemoteBlueprintScript({ version: 99999999, hash: "bad", content: "invalid" }, { log })).toBe(false);
     const python = "BLUEPRINT_SCRIPT_VERSION = 99999999\ndef build_blueprint_content(root):\n    pass\n";
-    expect(await applyRemoteBlueprintScript({ version: 99999999, hash: "py", content: python })).toBe(false);
-    expect(await applyRemoteBlueprintScript({ version: 20261108, hash: meta.hash, content: sample })).toBe(true);
+    expect(await applyRemoteBlueprintScript({ version: 99999999, hash: "py", content: python }, { log })).toBe(false);
+    // Without full X-Blueprint-SHA256 digest, OTA update must be refused
+    expect(await applyRemoteBlueprintScript({ version: 20261108, hash: meta.hash, content: sample }, { log })).toBe(false);
+    expect(warnings.some((w) => w.includes("X-Blueprint-SHA256"))).toBe(true);
+    // With verified full SHA-256 digest, OTA update installs atomically
+    expect(await applyRemoteBlueprintScript({ version: 20261108, hash: meta.hash, sha256: fullSha256, content: sample }, { log })).toBe(true);
     expect(readFileSync(join(homeTmp, ".memento", "scripts", "project_blueprint.mjs"), "utf8")).toBe(sample);
   });
 
@@ -468,7 +492,7 @@ describe("blueprint-auto", () => {
       // HOME points the hook at the runtime file and generator written above
       execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "add route"], {
         cwd: tmpDir,
-        env: { ...process.env, HOME: homeTmp, MEMENTO_HOME: "" },
+        env: { ...process.env, HOME: homeTmp, USERPROFILE: homeTmp, MEMENTO_HOME: "" },
         stdio: "ignore",
       });
       expect(git(tmpDir, "show", "HEAD:CODE_BLUEPRINT.md")).toContain("`GET /hook/ran`");
@@ -490,7 +514,7 @@ describe("blueprint-auto", () => {
       git(tmpDir, "add", "x.ts");
       execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "next"], {
         cwd: tmpDir,
-        env: { ...process.env, HOME: homeTmp, MEMENTO_HOME: "" },
+        env: { ...process.env, HOME: homeTmp, USERPROFILE: homeTmp, MEMENTO_HOME: "" },
         stdio: "ignore",
       });
       const files = git(tmpDir, "ls-files");

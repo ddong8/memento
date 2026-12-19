@@ -49,7 +49,9 @@ it("installs the script and both hooks, trusts the Codex one, then removes every
   const trust = vi.fn(async () => "trusted");
   const on = await applyGuards({ tools: ["claude_code", "codex"], home, targets, statePath, trustCodex: trust, platform: "darwin" });
   expect(on).toEqual({ claude_code: "written", codex: "written", codex_trust: "trusted" });
-  expect(statSync(stopScriptPath(home)).mode & 0o777).toBe(0o700);
+  if (process.platform !== "win32") {
+    expect(statSync(stopScriptPath(home)).mode & 0o777).toBe(0o700);
+  }
   expect(readFileSync(stopScriptPath(home), "utf8")).toContain(curlConfigPath(home));
   const claude = readJson(targets.claude_code.file);
   expect(claude.model).toBe("opus");

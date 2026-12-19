@@ -162,6 +162,8 @@ function logDaemonDiagIfUnexpected(key, err, context, opts2) {
 }
 
 // packages/daemon/src/acp-runner/protocol.ts
+import { existsSync, readFileSync } from "node:fs";
+import { win32 } from "node:path";
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var str = (v) => typeof v === "string" ? v : "";
 var clip = (s, n) => s.length > n ? `${s.slice(0, n)}…` : s;
@@ -294,23 +296,103 @@ function resolveAcpRequestedModel(requested, available) {
   const ci = available.find((m) => m.id.toLowerCase() === low || m.name.toLowerCase() === low);
   return ci ? ci.id : req;
 }
-function quoteWindowsCmdArg(arg) {
-  if (!arg) return '""';
-  if (!/[\s"&|<>^()%!]/.test(arg)) return arg;
-  return `"${arg.replace(/"/g, '\\"')}"`;
+var WINDOWS_CTRL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+var WINDOWS_CMD_META_RE = /[&|<>^%!()"]/;
+var WINDOWS_BATCH_PATH_FORBIDDEN_RE = /[\u0000-\u001f\u007f"&|<>^%!]/;
+function resolveWindowsBatchTargetSync(cmdPath, options = {}) {
+  const exists = options.exists ?? existsSync;
+  const readText = options.readText ?? ((p) => {
+    try {
+      return readFileSync(p, "utf8");
+    } catch {
+      return void 0;
+    }
+  });
+  try {
+    if (!exists(cmdPath)) return null;
+    const content = readText(cmdPath);
+    if (!content) return null;
+    const dir = win32.dirname(cmdPath);
+    const dp0Js = /["']?%(?:~)?dp0%?[\\/]([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
+    if (dp0Js?.[1]) {
+      const jsPath = win32.normalize(win32.join(dir, dp0Js[1].replaceAll("/", "\\")));
+      if (exists(jsPath)) {
+        const localNode = win32.join(dir, "node.exe");
+        return { command: exists(localNode) ? localNode : "node", prefixArgs: [jsPath] };
+      }
+    }
+    const dp0Exe = /["']?%(?:~)?dp0%?[\\/]([^"\r\n']+\.exe)["']?/i.exec(content);
+    if (dp0Exe?.[1]) {
+      const exePath = win32.normalize(win32.join(dir, dp0Exe[1].replaceAll("/", "\\")));
+      if (exists(exePath)) {
+        return { command: exePath, prefixArgs: [] };
+      }
+    }
+    const nodeJs = /node(?:\.exe)?\s+["']?([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
+    if (nodeJs?.[1]) {
+      const jsPath = win32.normalize(nodeJs[1].replaceAll("/", "\\"));
+      if (exists(jsPath)) {
+        const localNode = win32.join(dir, "node.exe");
+        return { command: exists(localNode) ? localNode : "node", prefixArgs: [jsPath] };
+      }
+    }
+    const pyScript = /python(?:\.exe)?\s+["']?([^"\r\n']+\.py)["']?/i.exec(content);
+    if (pyScript?.[1]) {
+      const pyPath = win32.normalize(pyScript[1].replaceAll("/", "\\"));
+      if (exists(pyPath)) {
+        return { command: "python", prefixArgs: [pyPath] };
+      }
+    }
+  } catch {
+  }
+  return null;
 }
-function buildAcpSpawnSpec(cmd, args, platform = process.platform) {
-  const viaShell = platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
-  if (viaShell) {
-    const quotedCmd = `"${cmd.replace(/"/g, '\\"')}"`;
-    const quotedArgs = args.map(quoteWindowsCmdArg);
+function quoteWindowsCmdArg(arg) {
+  if (WINDOWS_CTRL_CHAR_RE.test(arg)) {
+    throw new Error("Refusing Windows cmd argument containing control or newline characters");
+  }
+  if (!arg) return '""';
+  if (!/[\s"&|<>^%!()]/.test(arg)) return arg;
+  if (!WINDOWS_CMD_META_RE.test(arg)) {
+    return `"${arg.replace(/(\\+)$/, "$1$1")}"`;
+  }
+  const msvcQuoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+  return msvcQuoted.replace(/([&|<>^%!()"])/g, "^$1");
+}
+function buildAcpSpawnSpec(cmd, args, platform = process.platform, options = {}) {
+  if (!cmd || cmd.includes("\0") || /[\r\n]/.test(cmd)) {
+    throw new Error("Refusing invalid executable path containing control or newline characters");
+  }
+  for (const a of args) {
+    if (a.includes("\0")) {
+      throw new Error("Refusing command argument containing NUL byte");
+    }
+  }
+  const isWinBatch = platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
+  if (!isWinBatch) {
+    return { command: cmd, args: [...args], shell: false };
+  }
+  const unwrapped = resolveWindowsBatchTargetSync(cmd, options);
+  if (unwrapped) {
     return {
-      command: quotedArgs.length ? `${quotedCmd} ${quotedArgs.join(" ")}` : quotedCmd,
-      args: [],
-      shell: true
+      command: unwrapped.command,
+      args: [...unwrapped.prefixArgs, ...args],
+      shell: false
     };
   }
-  return { command: cmd, args: [...args], shell: false };
+  if (WINDOWS_BATCH_PATH_FORBIDDEN_RE.test(cmd)) {
+    throw new Error("Refusing Windows batch path containing unsafe shell metacharacters or control characters");
+  }
+  const quotedCmd = `"${cmd.replace(/(\\+)$/, "$1$1")}"`;
+  const quotedArgs = args.map(quoteWindowsCmdArg);
+  const inner = quotedArgs.length ? `${quotedCmd} ${quotedArgs.join(" ")}` : quotedCmd;
+  const comSpec = options.comSpec ?? process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe";
+  return {
+    command: comSpec,
+    args: ["/d", "/s", "/c", `"${inner}"`],
+    shell: false,
+    windowsVerbatimArguments: true
+  };
 }
 
 // packages/daemon/src/process-tree.ts
@@ -578,7 +660,8 @@ var spawnSpec = buildAcpSpawnSpec(opts.cmd, opts.args);
 var agent = spawn(spawnSpec.command, spawnSpec.args, {
   cwd: opts.cwd,
   stdio: ["pipe", "pipe", "pipe"],
-  shell: spawnSpec.shell,
+  shell: false,
+  windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
   detached: process.platform !== "win32",
   windowsHide: true
 });

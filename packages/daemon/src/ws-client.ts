@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { open, rename, rm, stat } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 
 import WebSocket from "ws";
 
 import { AgentLogins, LOGIN_AGENTS, type LoginAgent } from "./agent-login.js";
 import { probeCapabilities } from "./capabilities.js";
-import type { CollectorConfig } from "./config.js";
+import { homeDir, type CollectorConfig } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { deviceFilePath } from "./file-path.js";
 import { createDirectory, listDirectories } from "./fs-browse.js";
@@ -21,7 +22,7 @@ import { cancelSourceExec, commitOnSource, execOnSource, execStatus, noteExecSta
 import { computeBackoffWithJitter, parseTaskDispatch, TaskRunner } from "./task-runner.js";
 import { applyWorkspaceRequest, exportWorkspace, WorkspaceError } from "./workspace.js";
 import { flushPendingPatches, type Relay } from "./workspace-sync.js";
-import { assertPathAllowed } from "./managed-policy.js";
+import { assertNotSensitivePath, assertPathAllowed, managedPolicy, pathAllowed, taskRefusal } from "./managed-policy.js";
 import { TerminalManager } from "./terminal.js";
 import { fetchLocal, listeningPorts, type PreviewRequest } from "./preview.js";
 
@@ -631,11 +632,30 @@ export class WsTaskClient {
           const reqId = String(data.req_id ?? "");
           const id = String(data.term_id ?? "");
           let error: string | null;
-          try {
-            const cwd = data.cwd ? assertPathAllowed(deviceFilePath(String(data.cwd))) : "";
-            error = this.terminals.open(id, cwd, Number(data.cols), Number(data.rows));
-          } catch (e) {
-            error = e instanceof Error ? e.message : String(e);
+          const refusal = taskRefusal("shell");
+          if (refusal) {
+            error = refusal;
+          } else {
+            try {
+              let cwd = "";
+              if (data.cwd) {
+                cwd = assertPathAllowed(deviceFilePath(String(data.cwd)));
+              } else {
+                const policy = managedPolicy();
+                if (policy.allowedRoots.length > 0) {
+                  const defaultHome = homeDir();
+                  if (pathAllowed(defaultHome, policy)) {
+                    cwd = defaultHome;
+                  } else {
+                    const firstAllowed = policy.allowedRoots.find((r) => existsSync(r));
+                    cwd = assertPathAllowed(firstAllowed ?? defaultHome, policy);
+                  }
+                }
+              }
+              error = this.terminals.open(id, cwd, Number(data.cols), Number(data.rows));
+            } catch (e) {
+              error = e instanceof Error ? e.message : String(e);
+            }
           }
           if (!error) this.log(`Terminal ${id} open (${this.terminals.count} running)`);
           this.sendJson({ type: "term_open_resp", req_id: reqId, ok: !error, ...(error ? { error } : {}) });
@@ -861,6 +881,7 @@ export class WsTaskClient {
     const path = deviceFilePath(rawPath);
     try {
       assertPathAllowed(path);
+      assertNotSensitivePath(path);
       const st = await stat(path);
       if (!st.isFile()) throw new Error(`File not found on device: ${path}`);
       this.sendJson({ type: "file_stat_resp", req_id: reqId, exists: true, total_size: st.size });
@@ -880,6 +901,7 @@ export class WsTaskClient {
     let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
       assertPathAllowed(path);
+      assertNotSensitivePath(path);
       handle = await open(path, "r");
       const buffer = Buffer.alloc(Math.max(0, Math.min(length, 8 * 1024 * 1024)));
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
@@ -906,6 +928,11 @@ export class WsTaskClient {
   private async handleWorkspaceExport(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     try {
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "workspace_resp", req_id: reqId, error: refusal, code: "policy" });
+        return;
+      }
       const have = Array.isArray(data.have) ? data.have.map(String) : [];
       const r = await exportWorkspace(assertPathAllowed(deviceFilePath(String(data.path ?? ""))), have);
       this.log(`Workspace export of ${r.root}: ${r.upToDate ? "up to date" : `${r.size} bytes`}`);
@@ -937,8 +964,21 @@ export class WsTaskClient {
     const path = String(data.path ?? "");
     const execId = String(data.exec_id ?? "");
     try {
+      const refusal = taskRefusal("shell");
+      if (refusal) {
+        this.answerExec(execId, { type: "workspace_resp", req_id: reqId, error: refusal, code: "policy" });
+        return;
+      }
+      const allowedPath = assertPathAllowed(deviceFilePath(path));
+      const rel = String(data.rel ?? "").replaceAll("\\", "/");
+      if (rel) {
+        if (rel.split("/").includes("..") || isAbsolute(rel)) {
+          throw new WorkspaceError(`工作目录不对：${rel}`);
+        }
+        assertPathAllowed(resolve(allowedPath, rel));
+      }
       this.log(`Running a command for an agent on another device in ${path}: ${String(data.command ?? "").slice(0, 200)}`);
-      const r = await execOnSource(assertPathAllowed(deviceFilePath(path)), data);
+      const r = await execOnSource(allowedPath, data);
       this.log(`Command for the agent on another device exited ${r.exit_code} after ${r.seconds}s`);
       this.answerExec(execId, { type: "workspace_resp", req_id: reqId, ...r });
     } catch (e) {
@@ -958,6 +998,11 @@ export class WsTaskClient {
     const reqId = String(data.req_id ?? "");
     const path = String(data.path ?? "");
     try {
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "workspace_resp", req_id: reqId, error: refusal, code: "policy" });
+        return;
+      }
       this.log(`Committing for an agent on another device in ${path}: ${String(data.message ?? "").split("\n")[0]!.slice(0, 120)}`);
       const r = await commitOnSource(assertPathAllowed(deviceFilePath(path)), data);
       this.log(r.sha ? `Committed ${r.sha.slice(0, 8)} for the agent on another device` : `Commit for the agent on another device failed (exit ${r.exit_code})`);
@@ -971,7 +1016,32 @@ export class WsTaskClient {
   private async handleWorkspaceGet(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     try {
-      const r = await readOnSource(assertPathAllowed(deviceFilePath(String(data.path ?? ""))), data);
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "workspace_resp", req_id: reqId, error: refusal, code: "policy" });
+        return;
+      }
+      const allowedPath = assertPathAllowed(deviceFilePath(String(data.path ?? "")));
+      const rel = String(data.rel ?? "").replaceAll("\\", "/");
+      if (rel) {
+        if (rel.split("/").includes("..") || isAbsolute(rel)) {
+          throw new WorkspaceError(`工作目录不对：${rel}`);
+        }
+        assertPathAllowed(resolve(allowedPath, rel));
+      }
+      const rawFile = String(data.file ?? "").trim();
+      if (!rawFile) throw new WorkspaceError("没有给要取回的文件");
+      const filePath = deviceFilePath(rawFile);
+      const fileIsAbsolute = isAbsolute(filePath) || /^[A-Za-z]:[\\/]/.test(filePath);
+      if (fileIsAbsolute) {
+        assertPathAllowed(filePath);
+        assertNotSensitivePath(filePath);
+      } else {
+        const candidate = resolve(allowedPath, rel, filePath);
+        assertPathAllowed(candidate);
+        assertNotSensitivePath(candidate);
+      }
+      const r = await readOnSource(allowedPath, { ...data, file: filePath });
       this.log(`Sent ${r.path} (${r.size} bytes) to an agent on another device`);
       this.sendJson({ type: "workspace_resp", req_id: reqId, ...r });
     } catch (e) {
@@ -983,7 +1053,20 @@ export class WsTaskClient {
   private async handleWorkspacePut(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     try {
-      const r = await writeOnSource(assertPathAllowed(deviceFilePath(String(data.path ?? ""))), data);
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "workspace_resp", req_id: reqId, error: refusal, code: "policy" });
+        return;
+      }
+      const allowedPath = assertPathAllowed(deviceFilePath(String(data.path ?? "")));
+      const rawDest = String(data.dest ?? "").trim();
+      const destPath = deviceFilePath(rawDest);
+      if (!(isAbsolute(destPath) || /^[A-Za-z]:[\\/]/.test(destPath))) {
+        throw new WorkspaceError(`要写到的位置必须是绝对路径：${rawDest}`);
+      }
+      assertPathAllowed(destPath);
+      assertNotSensitivePath(destPath);
+      const r = await writeOnSource(allowedPath, { ...data, dest: destPath });
       this.log(`Wrote ${r.path} (${r.size} bytes) for an agent on another device${r.backup ? `, backup ${r.backup}` : ""}`);
       this.sendJson({ type: "workspace_resp", req_id: reqId, ...r });
     } catch (e) {
@@ -1056,6 +1139,11 @@ export class WsTaskClient {
   private async handleWorkspaceApply(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     try {
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "workspace_resp", req_id: reqId, error: refusal, code: "policy" });
+        return;
+      }
       const { result: r, reply } = await applyWorkspaceRequest(assertPathAllowed(deviceFilePath(String(data.path ?? ""))), data);
       const commits = r.commits?.length ? `, ${r.commits.length} commit(s) ${r.committed === "branch" ? "on the branch" : `kept on ${r.commitBranch}`}` : "";
       const push = r.push ? `, push ${r.push.status}` : "";
@@ -1071,11 +1159,19 @@ export class WsTaskClient {
     const reqId = String(data.req_id ?? "");
     try {
       const cwd = assertPathAllowed(deviceFilePath(String(data.cwd ?? "")));
+      let filePath: string | undefined;
+      if (typeof data.file_path === "string" && data.file_path.trim()) {
+        const rawFp = data.file_path.trim();
+        const candidate = isAbsolute(rawFp) ? deviceFilePath(rawFp) : resolve(cwd, rawFp);
+        assertPathAllowed(candidate);
+        assertNotSensitivePath(candidate);
+        filePath = rawFp;
+      }
       const res = await getGitDiff({
         cwd,
         baseRef: typeof data.base_ref === "string" ? data.base_ref : undefined,
         targetRef: typeof data.target_ref === "string" ? data.target_ref : undefined,
-        filePath: typeof data.file_path === "string" ? data.file_path : undefined,
+        filePath,
         env: await executionEnvironment(),
       });
       this.sendJson({ type: "git_resp", req_id: reqId, ...res });
@@ -1088,6 +1184,11 @@ export class WsTaskClient {
   private async handleGitCheckpointRestore(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     try {
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "git_resp", req_id: reqId, ok: false, error: refusal });
+        return;
+      }
       const cwd = assertPathAllowed(deviceFilePath(String(data.cwd ?? "")));
       const targetRef = String(data.target_ref ?? "");
       const res = await restoreGitCheckpoint({
@@ -1106,11 +1207,24 @@ export class WsTaskClient {
   private async handleGitCommitPushPr(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     try {
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "git_resp", req_id: reqId, ok: false, error: refusal });
+        return;
+      }
       const cwd = assertPathAllowed(deviceFilePath(String(data.cwd ?? "")));
+      const files = Array.isArray(data.files) ? data.files.map(String) : undefined;
+      if (files) {
+        for (const f of files) {
+          const candidate = isAbsolute(f) ? deviceFilePath(f) : resolve(cwd, f);
+          assertPathAllowed(candidate);
+          assertNotSensitivePath(candidate);
+        }
+      }
       const res = await deliverGitChanges({
         cwd,
         message: String(data.message ?? ""),
-        files: Array.isArray(data.files) ? data.files.map(String) : undefined,
+        files,
         push: Boolean(data.push),
         createPr: Boolean(data.create_pr),
         prTitle: typeof data.pr_title === "string" ? data.pr_title : undefined,

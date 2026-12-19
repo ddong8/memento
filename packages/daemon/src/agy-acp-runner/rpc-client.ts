@@ -1,16 +1,18 @@
 // JSON-RPC 2.0 stdio transport (`AcpStdioClient`) and interactive permission approval
 // bridge (`PermissionBridge`) for Memento's Antigravity ACP runner (`agy acp --stdio`).
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
 import {
   autoPermissionOption,
+  buildAcpSpawnSpec,
   chosenPermissionOption,
   toolDetail as permToolDetail,
   type PermissionMode,
   type PermissionOption,
 } from "../acp-runner/protocol.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
+import { killProcessTree } from "../process-tree.js";
 import { clip, isObj, shouldSkipAgyPermissions, str, type Json } from "./helpers.js";
 
 export interface AcpStdioSpawnOptions {
@@ -61,21 +63,16 @@ export class AcpStdioClient {
   }
 
   spawn(opts: AcpStdioSpawnOptions): void {
-    const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(opts.bin);
-    const proc = viaShell
-      ? spawn(`"${opts.bin}" ${opts.flags.join(" ")}`, {
-          cwd: opts.cwd || undefined,
-          env: opts.env,
-          stdio: ["pipe", "pipe", "pipe"],
-          windowsHide: true,
-          shell: true,
-        })
-      : spawn(opts.bin, opts.flags, {
-          cwd: opts.cwd || undefined,
-          env: opts.env,
-          stdio: ["pipe", "pipe", "pipe"],
-          windowsHide: true,
-        });
+    const spec = buildAcpSpawnSpec(opts.bin, opts.flags);
+    const proc = spawn(spec.command, spec.args, {
+      cwd: opts.cwd || undefined,
+      env: opts.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: false,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+      detached: process.platform !== "win32",
+      windowsHide: true,
+    });
 
     this.server = proc;
     // Prevent unhandled EPIPE error events if the child exits while a JSON-RPC write is in flight.
@@ -175,72 +172,50 @@ export class AcpStdioClient {
   }
 
   /**
-   * Gracefully closes the child subprocess and forces tree termination across Windows
-   * (`taskkill /F /T /PID` + SIGKILL fallback) and POSIX (`SIGTERM` -> `SIGKILL`).
+   * Gracefully closes the child subprocess and kills the entire process tree via `process-tree.ts`
+   * so detached grandchildren (shells, subagents, `.cmd` shims) are never orphaned.
    */
   shutdown(onDone: () => void): void {
     let exited = false;
-    let killTimer: NodeJS.Timeout | undefined;
-    let hardFallback: NodeJS.Timeout | undefined;
+    let killing = false;
+    let graceTimer: NodeJS.Timeout | undefined;
     const done = () => {
       if (exited) return;
       exited = true;
-      if (killTimer) clearTimeout(killTimer);
-      if (hardFallback) clearTimeout(hardFallback);
+      if (graceTimer) clearTimeout(graceTimer);
       onDone();
     };
     const proc = this.server;
-    if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+    if (!proc) {
       done();
       return;
     }
-    proc.once("exit", done);
     try {
       proc.stdin.end();
     } catch (err) {
       logDaemonDiagIfUnexpected("agy-acp.rpc.endStdin", err);
     }
-    if (process.platform === "win32") {
-      const pid = proc.pid;
-      killTimer = setTimeout(() => {
-        if (pid && pid > 0) {
-          hardFallback = setTimeout(done, 1_500);
-          hardFallback.unref();
-          execFile("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true }, () => {
-            if (hardFallback) clearTimeout(hardFallback);
-            try {
-              proc.kill("SIGKILL");
-            } catch (err) {
-              logDaemonDiagIfUnexpected("agy-acp.rpc.winSigkill", err);
-            }
-            done();
-          });
-        } else {
-          try {
-            proc.kill("SIGKILL");
-          } catch (err) {
-            logDaemonDiagIfUnexpected("agy-acp.rpc.winSigkillNoPid", err);
-          }
-          done();
-        }
-      }, 150);
-      killTimer.unref();
+    const sweepTree = (force: boolean) => {
+      if (killing) return;
+      killing = true;
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = undefined;
+      }
+      const target = proc.exitCode === null && proc.signalCode === null ? proc : proc.pid;
+      if (!target) {
+        done();
+        return;
+      }
+      void killProcessTree(target, force ? { force: true } : { graceMs: 150 }).finally(done);
+    };
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      sweepTree(true);
       return;
     }
-    try {
-      proc.kill("SIGTERM");
-    } catch (err) {
-      logDaemonDiagIfUnexpected("agy-acp.rpc.sigterm", err);
-    }
-    killTimer = setTimeout(() => {
-      try {
-        proc.kill("SIGKILL");
-      } catch (err) {
-        logDaemonDiagIfUnexpected("agy-acp.rpc.sigkill", err);
-      }
-      done();
-    }, 150);
-    killTimer.unref();
+    proc.once("exit", () => sweepTree(true));
+    graceTimer = setTimeout(() => sweepTree(false), 150);
+    graceTimer.unref?.();
   }
 }
 

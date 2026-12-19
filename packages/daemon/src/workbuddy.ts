@@ -643,7 +643,7 @@ function isDirectory(dir: string): boolean {
 /** The path the CLI sees for a directory (it canonicalises with realpath too). */
 function canonicalDir(dir: string): string {
   try {
-    return realpathSync(dir);
+    return realpathSync.native(dir);
   } catch {
     return dir;
   }

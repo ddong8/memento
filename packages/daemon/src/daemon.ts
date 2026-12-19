@@ -301,7 +301,7 @@ export class Daemon extends EventEmitter {
     let force = false;
     if (await needsRemoteBlueprintSync(profile.blueprint_generator)) {
       const remoteBp = await ingest.fetchBlueprintGenerator();
-      if (await applyRemoteBlueprintScript(remoteBp)) {
+      if (await applyRemoteBlueprintScript(remoteBp, { log: this.log })) {
         force = true;
         this.log(`Blueprint generator synced from server (v${remoteBp?.version ?? 1}, ${remoteBp?.hash ?? ""})`);
       }

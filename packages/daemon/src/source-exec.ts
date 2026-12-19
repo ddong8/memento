@@ -9,6 +9,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { AgentEvent } from "./agent-stream.js";
 import { homeDir } from "./config.js";
 import { executionEnvironment, killProcessTree, shellInvocation } from "./exec-env.js";
+import { deviceFilePath } from "./file-path.js";
+import { assertNotSensitivePath, assertPathAllowed } from "./managed-policy.js";
 import { mirrorPatch, packPatch, PATCH_LIMIT, repoOf, unpackPatch, WorkspaceError, type Mirror } from "./workspace.js";
 import type { Relay, WorkspaceRun } from "./workspace-sync.js";
 
@@ -922,16 +924,29 @@ export async function commitOnSource(
 export const GET_LIMIT = 8 * 1024 * 1024;
 
 /** A file the task's commands made, relative to its checkout: the one it used last, else the newest copy in any. */
-async function inCheckout(root: string, taskId: string, rel: string, file: string, home?: string): Promise<string> {
+async function inCheckout(
+  root: string,
+  taskId: string,
+  rel: string,
+  file: string,
+  home?: string,
+): Promise<{ path: string; checkoutRoot: string }> {
   const pref = taskId ? lastSlot.get(`${root}|${taskId}`) : undefined;
-  const at = (slot: number) => resolve(checkDir(root, home, slot), rel, file);
-  if (pref !== undefined && existsSync(at(pref))) return at(pref);
-  let best: { path: string; mtime: number } | undefined;
-  for (let i = 0; i < MAX_CHECKOUTS; i++) {
-    const st = await stat(at(i)).catch(() => null);
-    if (st?.isFile() && (!best || st.mtimeMs > best.mtime)) best = { path: at(i), mtime: st.mtimeMs };
+  const at = (slot: number) => {
+    const checkoutRoot = checkDir(root, home, slot);
+    return { checkoutRoot, path: resolve(checkoutRoot, rel, file) };
+  };
+  if (pref !== undefined) {
+    const hit = at(pref);
+    if (existsSync(hit.path)) return hit;
   }
-  return best?.path ?? at(pref ?? 0);
+  let best: { path: string; checkoutRoot: string; mtime: number } | undefined;
+  for (let i = 0; i < MAX_CHECKOUTS; i++) {
+    const candidate = at(i);
+    const st = await stat(candidate.path).catch(() => null);
+    if (st?.isFile() && (!best || st.mtimeMs > best.mtime)) best = { ...candidate, mtime: st.mtimeMs };
+  }
+  return best ? { path: best.path, checkoutRoot: best.checkoutRoot } : at(pref ?? 0);
 }
 
 /**
@@ -945,11 +960,28 @@ export async function readOnSource(
 ): Promise<{ data_b64: string; size: number; path: string }> {
   const env = options.env ?? (await executionEnvironment());
   const { root } = await repoOf(dir, env);
-  const file = String(data.file ?? "").trim();
-  if (!file) throw new WorkspaceError("没有给要取回的文件");
+  const rawFile = String(data.file ?? "").trim();
+  if (!rawFile) throw new WorkspaceError("没有给要取回的文件");
+  const file = deviceFilePath(rawFile);
   const rel = String(data.rel ?? "").replaceAll("\\", "/");
   if (rel.split("/").includes("..") || isAbsolute(rel)) throw new WorkspaceError(`工作目录不对：${rel}`);
-  const at = isAbsolute(file) || /^[A-Za-z]:[\\/]/.test(file) ? file : await inCheckout(root, String(data.task_id ?? ""), rel, file, options.home);
+  const fileIsAbsolute = isAbsolute(file) || /^[A-Za-z]:[\\/]/.test(file);
+  let at: string;
+  if (fileIsAbsolute) {
+    assertPathAllowed(file);
+    assertNotSensitivePath(file);
+    at = file;
+  } else {
+    const hit = await inCheckout(root, String(data.task_id ?? ""), rel, file, options.home);
+    const realAt = await realDir(hit.path);
+    const realRoot = await realDir(hit.checkoutRoot);
+    const relFromRoot = relative(realRoot, realAt);
+    if (!relFromRoot || relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) {
+      throw new WorkspaceError(`文件路径超出工作区范围：${rawFile}`);
+    }
+    assertNotSensitivePath(realAt);
+    at = hit.path;
+  }
   const st = await stat(at).catch(() => null);
   if (!st) throw new WorkspaceError(`这台设备上没有 ${at}`);
   if (!st.isFile()) throw new WorkspaceError(`${at} 不是文件`);
@@ -1028,12 +1060,17 @@ export async function writeOnSource(
   options: { home?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<{ path: string; size: number; backup?: string }> {
   const env = options.env ?? (await executionEnvironment());
-  const dest = String(data.dest ?? "").trim();
+  const dest = deviceFilePath(String(data.dest ?? "").trim());
   if (!(isAbsolute(dest) || /^[A-Za-z]:[\\/]/.test(dest))) throw new WorkspaceError(`要写到的位置必须是绝对路径：${dest}`);
   const at = resolve(dest);
+  assertPathAllowed(at);
+  assertNotSensitivePath(at);
   const { root } = await repoOf(dir, env).catch(() => ({ root: dir }));
   // Compared as real paths: a link on the way (macOS /var → /private/var) mustn't hide that it's in the project
-  const inside = relative(await realDir(root), await realDir(at));
+  const realAt = await realDir(at);
+  assertPathAllowed(realAt);
+  assertNotSensitivePath(realAt);
+  const inside = relative(await realDir(root), realAt);
   if (!inside || (!inside.startsWith("..") && !isAbsolute(inside))) {
     throw new WorkspaceError("这是任务项目里的文件：直接在执行机的副本里改，任务结束会自动写回");
   }

@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -115,7 +115,7 @@ describe("files sent whole", () => {
     sent.failBatch = undefined;
     for (const f of files) internals(w).enqueue(f, "claude_code"); // the next scan
     await drain(w);
-    expect(sent.batches).toEqual([files.map((f) => `projects/-w-app/${f.split("/").pop()}`)]);
+    expect(sent.batches).toEqual([files.map((f) => `projects/-w-app/${basename(f)}`)]);
     expect(sent.singles).toEqual(["projects/-w-app/agent-1.meta.json"]);
     await w.dispose();
   });

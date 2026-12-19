@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -47,7 +47,7 @@ const temps: string[] = [];
 const pids: number[] = [];
 const servers: Server[] = [];
 async function tempHome(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "memento-wb-"));
+  const dir = realpathSync.native(await mkdtemp(join(tmpdir(), "memento-wb-")));
   temps.push(dir);
   return dir;
 }
@@ -534,7 +534,7 @@ describe("workbuddy_cli.mjs on memento's gateway", () => {
     await mkdir(join(home, ".memento"), { recursive: true });
     await writeFile(join(home, ".memento", "workbuddy-gateway.json"), JSON.stringify({ endpoint: `http://127.0.0.1:${port}`, password, pid: process.pid }));
 
-    const child = spawn(process.execPath, [RUNNER, "-p", "long job"], { cwd: home, env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [RUNNER, "-p", "long job"], { cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     child.stdout.on("data", (c) => (stdout += c));
     const closed = new Promise<number | null>((r) => child.on("close", r));
@@ -592,7 +592,7 @@ describe("workbuddy_cli.mjs on memento's gateway", () => {
     await mkdir(join(home, ".memento"), { recursive: true });
     await writeFile(join(home, ".memento", "workbuddy-gateway.json"), JSON.stringify({ endpoint: `http://127.0.0.1:${port}`, password: "pw", pid: process.pid }));
 
-    const child = spawn(process.execPath, [RUNNER, "-p", "ask me"], { cwd: home, env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [RUNNER, "-p", "ask me"], { cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     child.stdout.on("data", (c) => (stdout += c));
     const closed = new Promise<number | null>((r) => child.on("close", r));
@@ -645,7 +645,7 @@ describe("workbuddy_cli.mjs on memento's gateway", () => {
     await mkdir(join(home, ".memento"), { recursive: true });
     await writeFile(join(home, ".memento", "workbuddy-gateway.json"), JSON.stringify({ endpoint: `http://127.0.0.1:${port}`, password: "pw", pid: process.pid }));
 
-    const child = spawn(process.execPath, [RUNNER, "-p", "写个文件"], { cwd: home, env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [RUNNER, "-p", "写个文件"], { cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     child.stdout.on("data", (c) => (stdout += c));
     const code = await new Promise<number | null>((r) => child.on("close", r));
@@ -689,7 +689,7 @@ describe("workbuddy_cli.mjs on memento's gateway", () => {
     await mkdir(join(home, ".memento"), { recursive: true });
     await writeFile(join(home, ".memento", "workbuddy-gateway.json"), JSON.stringify({ endpoint: `http://127.0.0.1:${port}`, password: "pw", pid: process.pid }));
 
-    const child = spawn(process.execPath, [RUNNER, "-p", "看看 README"], { cwd: home, env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [RUNNER, "-p", "看看 README"], { cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     child.stdout.on("data", (c) => (stdout += c));
     expect(await new Promise<number | null>((r) => child.on("close", r))).toBe(0);
@@ -998,7 +998,7 @@ describe("WorkBuddy gateways per task directory", () => {
 
     const child = spawn(process.execPath, [RUNNER, "-p", "改个文件"], {
       cwd: dir,
-      env: { ...process.env, HOME: home, MEMENTO_WORKBUDDY_GATEWAY_FILE: own },
+      env: { ...process.env, HOME: home, USERPROFILE: home, MEMENTO_WORKBUDDY_GATEWAY_FILE: own },
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";

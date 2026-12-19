@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 
 /**
  * A policy the company's IT puts on the computer (pushed by MDM / group policy), above what the
@@ -97,17 +97,191 @@ export function taskRefusal(action: string, policy: ManagedPolicy = managedPolic
   return null;
 }
 
+const MAX_SYMLINK_HOPS = 40;
+
+/**
+ * Resolves a path to its real physical path using `realpathSync`:
+ * - Follows existing symlinks via `realpathSync`.
+ * - For non-existent target files/subpaths, walks up to the nearest existing ancestor
+ *   (also dereferencing dangling symlinks via `lstatSync` + `readlinkSync`) and joins
+ *   the remaining path segments back onto the real physical ancestor.
+ * - Throws on NUL bytes or symlink loops (> MAX_SYMLINK_HOPS) so callers fail closed.
+ */
+export function resolveRealPath(targetPath: string, platform: NodeJS.Platform = process.platform): string {
+  if (typeof targetPath !== "string" || !targetPath.trim() || targetPath.includes("\0")) {
+    throw new Error("无效的文件路径");
+  }
+  if (platform !== process.platform) {
+    return platform === "win32" ? win32.resolve(targetPath) : posix.resolve(targetPath);
+  }
+
+  let current = resolve(targetPath);
+  let hops = 0;
+  for (;;) {
+    let head = current;
+    const rest: string[] = [];
+    let resolvedViaLink = false;
+
+    for (;;) {
+      try {
+        const real = realpathSync.native(head);
+        return rest.length ? join(real, ...rest.reverse()) : real;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (code === "ELOOP") {
+          throw new Error(`路径存在符号链接循环：${targetPath}`);
+        }
+        // Check if `head` itself is a dangling symlink pointing to a non-existent location:
+        // dereference it so writes/reads through dangling symlinks cannot escape allowed roots.
+        try {
+          const lst = lstatSync(head);
+          if (lst.isSymbolicLink()) {
+            if (++hops > MAX_SYMLINK_HOPS) {
+              throw new Error(`符号链接层级过深：${targetPath}`);
+            }
+            const linkTarget = readlinkSync(head);
+            const nextHead = resolve(dirname(head), linkTarget);
+            current = rest.length ? join(nextHead, ...rest.reverse()) : nextHead;
+            resolvedViaLink = true;
+            break;
+          }
+        } catch (lstatErr) {
+          if (lstatErr instanceof Error && lstatErr.message.startsWith("符号链接")) {
+            throw lstatErr;
+          }
+          // `head` genuinely does not exist yet: walk up to parent
+        }
+        const up = dirname(head);
+        if (up === head) {
+          return rest.length ? join(head, ...rest.reverse()) : head;
+        }
+        rest.push(basename(head));
+        head = up;
+      }
+    }
+
+    if (!resolvedViaLink) {
+      return current;
+    }
+  }
+}
+
+/** Directories whose entire contents are treated as local credentials / secrets. */
+const SENSITIVE_PATH_DIRS = new Set([".ssh", ".aws", ".gnupg", ".kube", "keychains", ".password-store"]);
+
+/** Standalone credential filenames blocked regardless of parent directory. */
+const SENSITIVE_FILENAMES = new Set([
+  ".npmrc",
+  ".netrc",
+  "_netrc",
+  ".git-credentials",
+  ".pypirc",
+  ".pgpass",
+  "pgpass.conf",
+  ".dockercfg",
+  "id_rsa",
+  "id_ed25519",
+  "id_ecdsa",
+  "id_dsa",
+]);
+
+/** Sensitive credential files directly inside `~/.memento/`. */
+const SENSITIVE_MEMENTO_FILES = new Set([
+  "collector.json",
+  "config.json",
+  "config.toml",
+  "daemon.json",
+  "daemon.curl",
+  "remote_exec_key",
+  "server-profiles.json",
+]);
+
+function matchesSensitivePattern(rawPath: string, platform: NodeJS.Platform): boolean {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes("\0")) return true;
+
+  const isWinStyle = platform === "win32" || /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith("\\\\");
+  const normalized = (isWinStyle ? win32.normalize(trimmed) : posix.normalize(trimmed.replace(/\\/g, "/"))).replace(/\\/g, "/");
+  const lower = normalized.toLowerCase();
+  const segments = lower.split("/").filter(Boolean);
+  if (segments.length === 0) return true;
+
+  for (const seg of segments) {
+    if (SENSITIVE_PATH_DIRS.has(seg)) return true;
+  }
+
+  const base = segments[segments.length - 1]!;
+  if (SENSITIVE_FILENAMES.has(base)) return true;
+
+  // Unix system shadow/password stores
+  if (segments.length >= 2 && segments[0] === "etc" && (segments[1] === "shadow" || segments[1] === "gshadow" || segments[1] === "master.passwd")) {
+    return true;
+  }
+
+  // ~/.docker/config.json and ~/.memento sensitive credential stores
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    const next = segments[i + 1];
+    if (seg === ".docker" && next === "config.json") return true;
+    if (seg === ".memento" && next) {
+      if (SENSITIVE_MEMENTO_FILES.has(next) || next.startsWith("remote_exec_key.")) {
+        return true;
+      }
+      const next2 = segments[i + 2];
+      if (next === "server-data" && (next2 === ".env" || next2 === ".pgpass.tmp")) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Returns true when `filePath` (or its symlink-resolved physical target) points at sensitive
+ * local credentials / key material that must not be read or overwritten remotely.
+ */
+export function isSensitivePath(filePath: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (typeof filePath !== "string" || !filePath.trim() || filePath.includes("\0")) return true;
+  if (matchesSensitivePattern(filePath, platform)) return true;
+  try {
+    const real = resolveRealPath(filePath, platform);
+    return matchesSensitivePattern(real, platform);
+  } catch {
+    // Fail closed on symlink loops or invalid paths
+    return true;
+  }
+}
+
+/** Throws when `filePath` targets a sensitive local credential/secret path (including via symlink). */
+export function assertNotSensitivePath(filePath: string, platform: NodeJS.Platform = process.platform): string {
+  if (isSensitivePath(filePath, platform)) {
+    throw new Error(`安全策略禁止访问敏感凭据或系统密钥路径：${filePath}`);
+  }
+  return filePath;
+}
+
 /** Whether a path is inside one of the allowed directories (always, when none are set). */
 export function pathAllowed(path: string, policy: ManagedPolicy = managedPolicy(), platform: NodeJS.Platform = process.platform): boolean {
   if (!policy.allowedRoots.length) return true;
+  const pathSep = platform === "win32" ? win32.sep : platform === process.platform ? sep : posix.sep;
   const norm = (p: string) => {
-    const r = resolve(p);
+    const r = resolveRealPath(p, platform);
     return platform === "win32" || platform === "darwin" ? r.toLowerCase() : r;
   };
-  const target = norm(path);
+  let target: string;
+  try {
+    target = norm(path);
+  } catch {
+    return false;
+  }
   return policy.allowedRoots.some((root) => {
-    const r = norm(root);
-    return target === r || target.startsWith(r.endsWith(sep) ? r : r + sep);
+    try {
+      const r = norm(root);
+      return target === r || target.startsWith(r.endsWith(pathSep) ? r : r + pathSep);
+    } catch {
+      return false;
+    }
   });
 }
 

@@ -1,6 +1,6 @@
 # The TypeScript server (docs/ts-server-migration.md). Built from the repo root (npm workspace):
 #   docker build -f packages/server/Dockerfile .
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY packages/server/package.json packages/server/
@@ -9,7 +9,7 @@ COPY packages/server packages/server
 RUN npm run build -w @memento/server
 
 # One bundled file + native @node-rs/jieba binding (~6 MB)
-FROM node:22-alpine
+FROM node:25-alpine
 WORKDIR /app
 COPY --from=build /repo/packages/server/dist ./dist
 COPY --from=build /repo/node_modules/@node-rs ./node_modules/@node-rs

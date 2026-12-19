@@ -6,7 +6,7 @@
 #   - Container explicitly binds dual-stack `::` via MEMENTO_EMBEDDING_HOST
 #   - Graceful SIGTERM shutdown + optional Bearer auth (MEMENTO_EMBEDDING_AUTH_TOKEN)
 
-FROM python:3.12.10-slim
+FROM python:3.15.3-slim
 
 ARG MODEL_NAME=BAAI/bge-m3
 ARG PIP_INDEX_URL=

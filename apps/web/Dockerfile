@@ -1,6 +1,6 @@
 # Built from the repo root (npm workspace): web depends on packages/core.
 #   docker build -f apps/web/Dockerfile .
-FROM node:22-alpine AS builder
+FROM node:25-alpine AS builder
 
 WORKDIR /repo
 COPY package.json package-lock.json ./
@@ -16,7 +16,7 @@ ARG GIT_SHA=""
 # Don't set NEXT_PUBLIC_API_URL — frontend auto-detects from window.location
 RUN npm run build -w web
 
-FROM node:22-alpine AS runner
+FROM node:25-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

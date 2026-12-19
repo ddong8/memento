@@ -40,9 +40,40 @@ export const USER_ROLE_RANK: Readonly<Record<UserRole, number>> = {
  * - `full`: Interactive login session with full role permissions.
  * - `collector_exchange`: Token exchanged from a device `collector_token`; barred from `/api/admin/**`
  *   and privileged account mutations.
+ * - `media_ticket`: Short-lived (5-15 min) scoped ticket valid ONLY for media/file/studio downloads & streaming.
+ * - `stream_ticket`: Short-lived (5-15 min) scoped ticket valid ONLY for SSE event/media streams.
+ * - `refresh`: Long-lived sliding refresh token valid ONLY at `/api/auth/refresh` (never accepted on general APIs).
  */
-export const TOKEN_SCOPES = ["full", "collector_exchange"] as const;
+export const TOKEN_SCOPES = [
+  "full",
+  "collector_exchange",
+  "media_ticket",
+  "stream_ticket",
+  "refresh",
+] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
+
+/** Scopes permitted for short-lived URL/Cookie media & SSE tickets. */
+export const SCOPED_MEDIA_TOKEN_SCOPES = ["media_ticket", "stream_ticket"] as const;
+export type ScopedMediaTokenScope = (typeof SCOPED_MEDIA_TOKEN_SCOPES)[number];
+
+/** Response from `POST /api/auth/media-ticket`. */
+export interface MediaTicketPayload {
+  ticket: string;
+  scope: ScopedMediaTokenScope;
+  expires_in: number;
+  expires_at: number;
+}
+
+/** Response from `POST /api/auth/refresh` (and login/register sliding-refresh extensions). */
+export interface RefreshTokenPayload {
+  access_token: string;
+  refresh_token?: string;
+  token_type: string;
+  expires_in?: number;
+  user_id?: string;
+  role?: UserRole | string;
+}
 
 /**
  * Shared summary of an authenticated user session across `/api/auth/login`,
@@ -98,6 +129,7 @@ export interface WechatTicketPollResponse {
 
 const USER_ROLE_SET: ReadonlySet<string> = new Set(USER_ROLES);
 const TOKEN_SCOPE_SET: ReadonlySet<string> = new Set(TOKEN_SCOPES);
+const SCOPED_MEDIA_TOKEN_SCOPE_SET: ReadonlySet<string> = new Set(SCOPED_MEDIA_TOKEN_SCOPES);
 
 export function isUserRole(value: unknown): value is UserRole {
   return typeof value === "string" && USER_ROLE_SET.has(value);
@@ -105,6 +137,19 @@ export function isUserRole(value: unknown): value is UserRole {
 
 export function isTokenScope(value: unknown): value is TokenScope {
   return typeof value === "string" && TOKEN_SCOPE_SET.has(value);
+}
+
+export function isScopedMediaTokenScope(value: unknown): value is ScopedMediaTokenScope {
+  return typeof value === "string" && SCOPED_MEDIA_TOKEN_SCOPE_SET.has(value);
+}
+
+export function isMediaTicketPayload(value: unknown): value is MediaTicketPayload {
+  if (!isPlainRecord(value)) return false;
+  if (typeof value.ticket !== "string" || !value.ticket.trim()) return false;
+  if (!isScopedMediaTokenScope(value.scope)) return false;
+  if (typeof value.expires_in !== "number" || !Number.isFinite(value.expires_in) || value.expires_in <= 0) return false;
+  if (typeof value.expires_at !== "number" || !Number.isFinite(value.expires_at) || value.expires_at <= 0) return false;
+  return true;
 }
 
 export function hasRoleAtLeast(role: UserRole, minimum: UserRole): boolean {

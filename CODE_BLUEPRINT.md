@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f8fa6898` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `924d0260` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 405 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 361 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 371 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `f8fa6898` (2026-12-19): fix(ci): 修复 Windows 临时目录清理 EBUSY 竞态并配置 Gitleaks 测试夹具白名单
+- 最近改动 (Latest): `6510ddcc` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.5.0 (843a1b5077d7) 并启用非 root 安全上下文
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -27,12 +27,12 @@
 | 4. Key Entry Points & API Endpoints | L92-L491 |
 | 5. Core Domain Services & Background Schedules | L493-L598 |
 | 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L600-L637 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L688 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L690-L739 |
-| 8. Development & Verification Commands | L741-L758 |
-| 9. Recent Architectural Evolutions | L760-L767 |
-| 10. Key Environment Variables & Configuration | L769-L781 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L783-L796 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L717 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L719-L770 |
+| 8. Development & Verification Commands | L772-L789 |
+| 9. Recent Architectural Evolutions | L791-L798 |
+| 10. Key Environment Variables & Configuration | L800-L812 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -167,9 +167,9 @@ flowchart TD
 - `GET /api/auth/registration-mode`
 - `POST /api/auth/register`
 - `POST /api/auth/login`
+- `POST /api/auth/media-ticket`
 - `POST /api/auth/refresh`
-- `POST /api/auth/logout`
-- _... (16 more endpoints)_
+- _... (17 more endpoints)_
 
 #### `/api/collect/exclusions` (collect-exclusions.ts)
 
@@ -506,7 +506,7 @@ flowchart TD
 | `ask-retrieval` | [`packages/server/src/services/ask-retrieval.ts`](packages/server/src/services/ask-retrieval.ts) | Hybrid retrieval & Ebbinghaus core-memory recall for /api/ask (server/server/services/ask_retrieval.py). |
 | `ask-run-remote` | [`packages/server/src/services/ask-run-remote.ts`](packages/server/src/services/ask-run-remote.ts) | Shared constants, types, pure handover helpers, Redis mirror/replay/handover utilities, and RemoteRun |
 | `ask-runs` | [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) | Background Ask runs, SSE replay, cross-replica Redis Stream mirror & rolling handover |
-| `ask-store` | [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) | AskConversation persistence, config inference, session reconciliation & orphaned task recovery |
+| `ask-store` | [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) | AskConversation facade: persistence, response sanitization & turn appending |
 | `ask-stream` | [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) | Direct agent SSE streaming (with 20ms chunk coalescing, session reconciliation & handover resume) |
 | `blueprint-pick` | [`packages/server/src/services/blueprint-pick.ts`](packages/server/src/services/blueprint-pick.ts) | Which of several devices' copies of a project's code blueprint describes the newest code |
 | `business-blueprint` | [`packages/server/src/services/business-blueprint.ts`](packages/server/src/services/business-blueprint.ts) | BUSINESS_BLUEPRINT.md parser, rule coverage, resolution & generation dispatch (server/server/services/business |
@@ -553,7 +553,7 @@ flowchart TD
 | `message-audit` | [`packages/server/src/services/message-audit.ts`](packages/server/src/services/message-audit.ts) | Checking & repairing conversation_messages against document text (server/server/services/message_audit.py). |
 | `message-store` | [`packages/server/src/services/message-store.ts`](packages/server/src/services/message-store.ts) | Stable-ID message alignment & slice storage (server/server/services/message_store.py). |
 | `metrics` | [`packages/server/src/services/metrics.ts`](packages/server/src/services/metrics.ts) | Lightweight in-memory key-path observability with bounded ring buffers (zero external dependencies) |
-| `mind-resonance-service` | [`packages/server/src/services/mind-resonance-service.ts`](packages/server/src/services/mind-resonance-service.ts) | Mind resonance: user context injected before an agent/ask works on a request |
+| `mind-resonance-service` | [`packages/server/src/services/mind-resonance-service.ts`](packages/server/src/services/mind-resonance-service.ts) | Mind resonance facade: orchestrates user context injected before an agent/ask works on a request |
 | `mission-service` | [`packages/server/src/services/mission-service.ts`](packages/server/src/services/mission-service.ts) | Autonomous Background Missions (server/server/services/mission_service.py). |
 | `model-family` | [`packages/server/src/services/model-family.ts`](packages/server/src/services/model-family.ts) | Thinking levels an agent model id can end with ("gemini-4-argon-medium"). |
 | `notify` | [`packages/server/src/services/notify.ts`](packages/server/src/services/notify.ts) | Phone push notifications: native APNs (HTTP/2 + Live Activity), Expo, Bark & ntfy (server/server/services/noti |
@@ -640,15 +640,23 @@ flowchart TD
 
 ### Workspace Package Dependency Graph
 
+- `apps/desktop` ➔ `packages/core` (`@memento/core`)
 - `apps/desktop` ➔ `packages/daemon` (`@memento/daemon`)
 - `apps/desktop` ➔ `packages/mcp` (`@memento/mcp`)
+- `apps/mobile` ➔ `packages/core` (`@memento/core`)
 - `apps/web` ➔ `packages/core` (`@memento/core`)
+- `packages/daemon` ➔ `packages/core` (`@memento/core`)
+- `packages/mcp` ➔ `packages/core` (`@memento/core`)
+- `packages/server` ➔ `packages/core` (`@memento/core`)
 
 ### AST Cross-Layer Call & Import Graph (Entry ➔ Service / Store)
 
+- `src/app-usage` ➔ `diag-log`
 - `src/app-usage` ➔ `frontmost-app`
 - `src/app-usage` ➔ `helpers`
+- `src/daemon-host` ➔ `diag-log`
 - `src/desktop-auth` ➔ `daemon-host`
+- `src/desktop-auth` ➔ `diag-log`
 - `src/desktop-auth` ➔ `server-profiles`
 - `src/desktop-auth` ➔ `updater`
 - `src/desktop-ipc-server` ➔ `daemon-host`
@@ -661,18 +669,38 @@ flowchart TD
 - `src/desktop-ipc-server` ➔ `local-file-guard`
 - `src/desktop-ipc-server` ➔ `local-server`
 - `src/desktop-ipc-server` ➔ `mobile-connect`
+- `src/desktop-ipc-server` ➔ `server-profiles`
 - `src/desktop-ipc-server` ➔ `url-safety`
-- `src/desktop-ipc-share` ➔ `file-share`
-- `src/desktop-ipc-share` ➔ `local-file-guard`
-- `src/desktop-media-protocol` ➔ `helpers`
-- `src/desktop-media-protocol` ➔ `local-file-guard`
 
 ### Key Request / Response DTO & OpenAPI Schemas
 
 | Schema Name | Type | Source File | Core Fields |
 | :--- | :--- | :--- | :--- |
-| `SchedulerDeps` | TS Interface | [`packages/server/src/services/scheduler/types.ts`](packages/server/src/services/scheduler/types.ts) | `db`, `settings`, `redis` |
-| `JobSpec` | TS Interface | [`packages/server/src/services/scheduler/types.ts`](packages/server/src/services/scheduler/types.ts) | `name`, `cron`, `leaseSeconds`, `perReplica`, `heavy`, `run` |
+| `GitDiffDrawerProps` | TS Interface | [`apps/web/src/components/ask/git-diff/types.ts`](apps/web/src/components/ask/git-diff/types.ts) | `open`, `onClose`, `deviceId`, `deviceName`, `cwd`, `conversationId` |
+| `SplitRow` | TS Interface | [`apps/web/src/components/ask/git-diff/types.ts`](apps/web/src/components/ask/git-diff/types.ts) | `left`, `right` |
+| `WorktreeStatusSnapshot` | TS Interface | [`apps/web/src/components/ask/git-diff/types.ts`](apps/web/src/components/ask/git-diff/types.ts) | `exists`, `branch`, `target_branch`, `ahead`, `dirty_count` |
+| `DraftCommentAnchor` | TS Interface | [`apps/web/src/components/ask/git-diff/types.ts`](apps/web/src/components/ask/git-diff/types.ts) | `path`, `line`, `side`, `lineText` |
+| `HistoryDrawerProps` | TS Interface | [`apps/web/src/components/ask/history/types.ts`](apps/web/src/components/ask/history/types.ts) | `open`, `onClose`, `conversations`, `activeConversationId`, `selectedDevice`, `devices` |
+| `ConversationGroup` | TS Interface | [`apps/web/src/components/ask/history/types.ts`](apps/web/src/components/ask/history/types.ts) | `id`, `title`, `items` |
+| `VirtualHistoryLayout` | TS Interface | [`apps/web/src/components/ask/history/types.ts`](apps/web/src/components/ask/history/types.ts) | `rows`, `totalHeight` |
+| `SynapsePulse` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `text`, `dimension`, `complianceStatus`, `timestamp` |
+| `PersonaRuleStats` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `ironLaws`, `communication`, `tech`, `execution`, `project` |
+| `DigitalTwinAvatar3DProps` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `activeDimension`, `onSelectDimension`, `activeSynapse`, `evolutionLevel`, `evolutionExp`, `evolutionStage` |
+| `BonePose` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `head` |
+| `CachedAvatarModel` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `scene`, `animations` |
+| `StageMutableState` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `isPaused`, `isPanelCollapsed`, `isRotating`, `activeDimension`, `isIntercept`, `pulseIntensity` |
+| `CachedPersonaData` | TS Interface | [`apps/web/src/components/persona-page/types.ts`](apps/web/src/components/persona-page/types.ts) | `state`, `pending`, `dailyHistory`, `avatarSettings`, `userBlueprint` |
+| `PersonaSandboxResult` | TS Interface | [`apps/web/src/components/persona-page/types.ts`](apps/web/src/components/persona-page/types.ts) | `reply`, `triggered_dimension`, `triggered_rule`, `compliance_status`, `latency_ms`, `prompt` |
+| `PersonaRuleStats` | TS Interface | [`apps/web/src/components/persona-page/types.ts`](apps/web/src/components/persona-page/types.ts) | `ironLaws`, `communication`, `tech`, `execution`, `project` |
+| `PersonaEvolutionData` | TS Interface | [`apps/web/src/components/persona-page/types.ts`](apps/web/src/components/persona-page/types.ts) | `level`, `stage`, `exp`, `activeDays`, `todayDocs`, `totalDocs` |
+| `PersonaPriorityCounts` | TS Interface | [`apps/web/src/components/persona-page/types.ts`](apps/web/src/components/persona-page/types.ts) | `p0`, `p1`, `p2`, `total` |
+| `ShareMeta` | TS Interface | [`apps/web/src/components/share/types.ts`](apps/web/src/components/share/types.ts) | `kind`, `target_id`, `title`, `owner_name`, `expires_at`, `created_at` |
+| `SharedTurn` | TS Interface | [`apps/web/src/components/share/types.ts`](apps/web/src/components/share/types.ts) | `role`, `content`, `images`, `attachments`, `thinking`, `toolCalls` |
+| `SharedConversationItem` | TS Interface | [`apps/web/src/components/share/types.ts`](apps/web/src/components/share/types.ts) | `id`, `title`, `type`, `tool_id`, `created_at`, `updated_at` |
+| `ConversationShareData` | TS Interface | [`apps/web/src/components/share/types.ts`](apps/web/src/components/share/types.ts) | `total_conversations`, `conversations` |
+| `SessionMessage` | TS Interface | [`apps/web/src/components/share/types.ts`](apps/web/src/components/share/types.ts) | `role`, `content`, `thinking`, `tool_name`, `tool_input`, `timestamp` |
+| `SessionArtifact` | TS Interface | [`apps/web/src/components/share/types.ts`](apps/web/src/components/share/types.ts) | `id`, `title`, `doc_type`, `content` |
+| `Session` | TS Interface | [`apps/web/src/components/share/types.ts`](apps/web/src/components/share/types.ts) | `session_id`, `title`, `conversation_id`, `timestamp`, `message_count`, `messages` |
 
 ### CLI Binaries & Automation Entrypoints
 
@@ -685,6 +713,7 @@ flowchart TD
 | `check_ipv6.sh` | Automation Script | `scripts/check_ipv6.sh` |
 | `ddns_ipv6.sh` | Automation Script | `scripts/ddns_ipv6.sh` |
 | `fetch_geoip.py` | Automation Script | `scripts/fetch_geoip.py` |
+| `pg-slow-query-audit.sh` | Automation Script | `scripts/pg-slow-query-audit.sh` |
 | `project_blueprint.mjs` | Automation Script | `scripts/project_blueprint.mjs` |
 
 ## 7. CI/CD Pipelines, Code Hotspots & Test Suites
@@ -695,12 +724,13 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | GitHub Actions | `Android APK` | [`.github/workflows/android.yml`](.github/workflows/android.yml) | Jobs: apk |
 | GitHub Actions | `Auto Release` | [`.github/workflows/auto-release.yml`](.github/workflows/auto-release.yml) | Jobs: tag-and-release |
-| GitHub Actions | `CI` | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Jobs: ts-server, ts-client, ts-mobile, ts-web, ts-windows-unit, embedding-check |
+| GitHub Actions | `CI` | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Jobs: ts-server, ts-client, ts-mobile, ts-web, e2e-playwright, ts-windows-unit |
 | GitHub Actions | `Build & Deploy (k3s via Fleet)` | [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) | Jobs: changes, manual-ci, wait-ci, build, bump, verify |
 | GitHub Actions | `Desktop Release` | [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) | Jobs: build-electron, android, publish-release, attach-standalone, attach-apk |
 | GitHub Actions | `Embedded Postgres + pgvector` | [`.github/workflows/embedded-pg.yml`](.github/workflows/embedded-pg.yml) | Jobs: build |
 | GitHub Actions | `Personal images (stable, multi-arch)` | [`.github/workflows/personal-images.yml`](.github/workflows/personal-images.yml) | Jobs: tags, arm64, stable |
 | GitHub Actions | `Security` | [`.github/workflows/security.yml`](.github/workflows/security.yml) | Jobs: codeql, trivy, gitleaks |
+| K8s / GitOps | `filmkit-gitrepo.yaml` | [`deploy/fleet/filmkit-gitrepo.yaml`](deploy/fleet/filmkit-gitrepo.yaml) | Resources: GitRepo |
 | K8s / GitOps | `gitrepo.yaml` | [`deploy/fleet/gitrepo.yaml`](deploy/fleet/gitrepo.yaml) | Resources: GitRepo |
 | K8s / GitOps | `api-ts.yaml` | [`deploy/k8s/api-ts.yaml`](deploy/k8s/api-ts.yaml) | Resources: Deployment, Service, PodDisruptionBudget, HorizontalPodAutoscaler |
 | K8s / GitOps | `api-worker.yaml` | [`deploy/k8s/api-worker.yaml`](deploy/k8s/api-worker.yaml) | Resources: Deployment |
@@ -715,14 +745,15 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 122 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 110 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 90 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 123 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 111 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 91 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 17 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
-| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 5 | `hardening.test.ts`, `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts`, `tools-and-compat.test.ts` |
+| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 6 | `diag-log.test.ts`, `hardening.test.ts`, `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts` |
+| apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 5 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `mobile-viewport-overflow.spec.ts`, `public-share-xss.spec.ts` |
+| packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 4 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `task-events.test.ts` |
 | scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
-| packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 3 | `ask-stream.test.ts`, `contracts.test.ts`, `task-events.test.ts` |
 | embedding (pytest) | [`embedding`](embedding) | 1 | `test_embedding_server.py` |
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
@@ -759,12 +790,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `6510ddcc` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.5.0 (843a1b5077d7) 并启用非 root 安全上下文
 - `f8fa6898` (2026-12-19): fix(ci): 修复 Windows 临时目录清理 EBUSY 竞态并配置 Gitleaks 测试夹具白名单
 - `07c16a01` (2026-12-19): chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明
 - `cc5ca13c` (2026-12-19): fix(web): 接入 Markdown/Mermaid XSS 净化、双向虚拟化并清零全部 React 19 Hooks 告警
 - `647ef2ba` (2026-12-19): fix(server): 修复后端 P0 安全与迁移缺陷并治理多副本一致性、索引对齐与可观测性
 - `2b1f3983` (2026-12-19): fix(daemon): 根除蓝图克隆 RCE、堵死 MDM 绕过、消除内存峰值并适配 Windows 安全测试
-- `05bb87c3` (2026-12-19): feat(mcp): 支持工具分组启停与幂等重试，并在 @memento/core 沉淀共享契约
 
 ## 10. Key Environment Variables & Configuration
 
@@ -790,10 +821,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 - `07c16a01` chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 - `cc5ca13c` fix(web): 接入 Markdown/Mermaid XSS 净化、双向虚拟化并清零全部 React 19 Hooks 告警 → `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`, `R-PROJECT-EXCLUDE`, `R-QUOTA-PER-MODEL`, `R-QUOTA-PANEL-TRUE`, `R-RESUME-LABEL`, `R-PREVIEW-ONLY-EMPTY`, `R-RESTORE-CONFIG`, `R-DELETE-GONE-EVERYWHERE`, `R-FOLLOWUP-NOT-LOST`, `R-REPLY-VISIBLE`, `R-NEWCHAT-WORKS`, `R-MOBILE-DEVICE-SCOPED`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-LLM-IN-PROFILE`, `R-PERSONA-ONBOARD`, `R-ASK-INSTANT`, `R-SESSION-PREVIEW-WHOLE`, `R-WECHAT-DRAFT`, `R-STUDIO-PUBLISH-PULL`, `R-CONV-PIN-INSTANT`, `R-FULLSTACK-HARDENING-20261213`, `R-ASK-ESC-NO-STOP`, `S-CONV-LIST`, `S-RUN-STATE`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-FOLLOWUPS`
 - `647ef2ba` fix(server): 修复后端 P0 安全与迁移缺陷并治理多副本一致性、索引对齐与可观测性 → `T-RUN`, `F-ASK`, `F-STOP`, `F-DELETE`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`, `R-ENT-SSO`, `R-ENT-AUDIT`, `R-WS-EXEC-REMIND`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-DELETE-GONE-EVERYWHERE`, `R-REPLICA-STATE`, `R-TURN-SLIM`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-NOT-COPIED-MIDWAY`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-DOCS-WRITE-LIGHT`, `R-SELF-EVOLVE`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-PUBLISH-PULL`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `R-STREAM-REPLAY-ANCHOR`, `S-CONV-LIST`, `S-RUN-STATE`, `S-LOGIN-TICKET`
-- `2b1f3983` fix(daemon): 根除蓝图克隆 RCE、堵死 MDM 绕过、消除内存峰值并适配 Windows 安全测试 → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-AGY-GROUPS`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-STANDALONE-DISCOVERY-SYNC`, `R-WIN-NO-CONSOLE-FLASH`
-- `05bb87c3` feat(mcp): 支持工具分组启停与幂等重试，并在 @memento/core 沉淀共享契约 → `R-OBSERVABILITY`, `R-CODE-BLUEPRINT-NAME`, `R-DAEMON-EVENT-PATH-MCP`, `R-BUSINESS-CHECKED`
-- `4af4958d` fix(client): 加固桌面端与移动端安全边界、自动更新器及内置服务健壮性 → `R-ENT-DEVICE-POLICY`, `R-CLIENT-HARDENING-20261209`
-- `f1d0173a` ci(security): 收紧工作流权限并锁定 Action SHA，加固容器部署与同步架构文档 → `F-BLUEPRINT`, `R-ENT-DEPLOY`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-PUBLIC-REPO-CLEAN`, `R-NO-CONFIGMAP-HOTFIX`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

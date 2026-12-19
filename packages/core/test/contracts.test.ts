@@ -9,6 +9,7 @@ import {
   DEFAULT_QUOTA_STALE_MS,
   MANAGED_REMOTE_TASK_MODES,
   QUOTA_AGENT_TOOL_IDS,
+  SCOPED_MEDIA_TOKEN_SCOPES,
   TERMINAL_ASK_STREAM_EVENT_TYPES,
   TOKEN_SCOPES,
   USER_ROLE_RANK,
@@ -26,7 +27,9 @@ import {
   isAuthSessionSummary,
   isManagedPolicySchema,
   isManagedRemoteTaskMode,
+  isMediaTicketPayload,
   isQuotaSnapshotStale,
+  isScopedMediaTokenScope,
   isTerminalAskStreamEvent,
   isTokenScope,
   isUserRole,
@@ -50,7 +53,13 @@ import {
 describe("auth & role contracts", () => {
   it("recognizes canonical UserRole and TokenScope values and rejects unknown inputs", () => {
     expect(USER_ROLES).toEqual(["owner", "admin", "member", "viewer"]);
-    expect(TOKEN_SCOPES).toEqual(["full", "collector_exchange"]);
+    expect(TOKEN_SCOPES).toEqual(["full", "collector_exchange", "media_ticket", "stream_ticket", "refresh"]);
+    expect(SCOPED_MEDIA_TOKEN_SCOPES).toEqual(["media_ticket", "stream_ticket"]);
+    expect(isScopedMediaTokenScope("media_ticket")).toBe(true);
+    expect(isScopedMediaTokenScope("stream_ticket")).toBe(true);
+    expect(isScopedMediaTokenScope("full")).toBe(false);
+    expect(isMediaTicketPayload({ ticket: "jwt.a.b", scope: "media_ticket", expires_in: 900, expires_at: 1800000000 })).toBe(true);
+    expect(isMediaTicketPayload({ ticket: "jwt.a.b", scope: "full", expires_in: 900, expires_at: 1800000000 })).toBe(false);
 
     for (const role of USER_ROLES) {
       expect(isUserRole(role)).toBe(true);

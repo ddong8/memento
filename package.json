@@ -18,15 +18,18 @@
   },
   "overrides": {
     "katex": "0.19.1",
-    "react": "19.2.3",
-    "react-dom": "19.2.3",
-    "react-native-gesture-handler": "~2.32.0",
-    "react-native-reanimated": "4.5.1",
-    "react-native-worklets": "0.10.1"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-worklets": "0.13.3",
+    "minimatch@3.1.5": {
+      "brace-expansion": "^1.1.22"
+    }
   },
   "devDependencies": {
-    "react": "19.2.3",
-    "react-dom": "19.2.3",
-    "expo-router": "~57.0.32"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "expo-router": "~58.1.1"
   }
 }

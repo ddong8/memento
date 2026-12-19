@@ -15,12 +15,50 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "UTC"
-    open-pull-requests-limit: 8
+    open-pull-requests-limit: 6
     commit-message:
       prefix: "chore(deps)"
+    # Keep runtime-coupled majors pinned so Dependabot doesn't generate broken standalone major PRs:
+    # - @types/node stays on Node 22.x (runtime engines >=22, Docker node:22-alpine)
+    # - Expo / React Native SDK upgrades must be coordinated together via Expo SDK upgrade
+    # - Electron & TypeScript major bumps are planned intentionally across the monorepo
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "expo"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@expo/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native-*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "electron"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
+      expo-sdk-minor-and-patch:
+        patterns:
+          - "expo"
+          - "expo-*"
+          - "@expo/*"
+          - "react-native"
+          - "react-native-*"
+          - "@bacons/*"
+        update-types:
+          - "minor"
+          - "patch"
       production-minor-and-patch:
         dependency-type: "production"
+        exclude-patterns:
+          - "expo"
+          - "expo-*"
+          - "@expo/*"
+          - "react-native"
+          - "react-native-*"
         update-types:
           - "minor"
           - "patch"
@@ -41,7 +79,7 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "UTC"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 4
     commit-message:
       prefix: "chore(ci)"
     groups:
@@ -59,7 +97,7 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "UTC"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 4
     commit-message:
       prefix: "chore(docker)"
     groups:

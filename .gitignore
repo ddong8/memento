@@ -59,5 +59,7 @@ apps/desktop/dist-embedded/
 apps/desktop/release/
 apps/desktop/assets/
 dist-standalone/
+apps/web/playwright-report/
+apps/web/test-results/
 !apps/desktop/build/
 .agents/

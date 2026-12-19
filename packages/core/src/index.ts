@@ -3,3 +3,4 @@ export * from "./events.js";
 export * from "./task-events.js";
 export * from "./ask-stream.js";
 export * from "./contracts.js";
+export * from "./diag-log.js";

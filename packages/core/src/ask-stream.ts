@@ -1,3 +1,4 @@
+import { coreDiagLogger } from "./diag-log.js";
 import type { AskRequest, AskStreamEvent } from "./events.js";
 import { resolveCoreLocale, type CoreLocale } from "./locale.js";
 
@@ -172,8 +173,9 @@ export class AskStream {
         headers: this.headers(false),
         ...(this.options.credentials ? { credentials: this.options.credentials } : {}),
       });
-    } catch {
+    } catch (err) {
       // Already finished, or unreachable: nothing left to stop from here.
+      coreDiagLogger.logIfUnexpected("ask-stream.stop", err, { conversationId: id });
     }
   }
 
@@ -434,7 +436,9 @@ export class AskStream {
         if (done) {
           try {
             await reader.cancel();
-          } catch {}
+          } catch (cancelErr) {
+            coreDiagLogger.logIfUnexpected("ask-stream.reader-cancel", cancelErr);
+          }
           break;
         }
       }

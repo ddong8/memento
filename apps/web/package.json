@@ -1,6 +1,6 @@
 {
   "name": "web",
-  "version": "1.0.219",
+  "version": "1.0.220",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint --max-warnings 0",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "prebuild": "npm run build -w @memento/core",
     "typecheck": "tsc --noEmit"
   },
@@ -21,8 +22,8 @@
     "katex": "^0.19.1",
     "mermaid": "^12.2.0",
     "next": "16.5.1",
-    "react": "19.2.3",
-    "react-dom": "19.2.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
     "rehype-raw": "^7.0.0",
@@ -32,8 +33,9 @@
     "three": "^0.186.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^22.20.7",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.186.0",

@@ -137,6 +137,7 @@ export interface TaskResult {
   device_id?: string;
   device_name?: string;
   action?: string;
+  binary?: string;
   status?: string;
   exit_code?: number | null;
   stdout?: string;
@@ -144,6 +145,7 @@ export interface TaskResult {
   error?: string | null;
   note?: string;
   session_id?: string | null;
+  session_reset?: boolean;
   devices?: unknown[];
   alerts?: TaskAlert[];
   events?: TaskEvent[];
@@ -193,12 +195,21 @@ export type AskStreamEvent =
       name: string;
       args?: Record<string, unknown>;
       device_name?: string;
+      binary?: string;
       call?: Record<string, unknown>;
     }
   | { type: "task_progress"; task_id?: string; tool_call_id?: string; device_id?: string; device_name?: string; action?: string; binary?: string; status?: string }
   | { type: "task_chunk"; task_id?: string | null; tool_call_id?: string; device_name?: string; action?: string; binary?: string; stream: "stdout" | "stderr"; text: string }
   | { type: "tool_stream"; task_id?: string | null; tool_call_id?: string; device_name?: string; action?: string; binary?: string; stream?: "stdout" | "stderr"; text: string }
   | { type: "task_alert"; task_id?: string; tool_call_id?: string; device_name?: string; alert: TaskAlert }
+  | {
+      type: "alert";
+      level?: "info" | "warn" | "error" | string;
+      code?: string;
+      tool?: string;
+      outcome?: string;
+      message: string;
+    }
   | { type: "task_event"; task_id?: string; tool_call_id?: string; device_name?: string; action?: string; binary?: string; event: TaskEvent }
   | { type: "checkpoint"; data?: { task_id?: string; session_id?: string; [key: string]: unknown } }
   | { type: "tool_result"; task_id?: string; tool_call_id?: string; result: TaskResult }

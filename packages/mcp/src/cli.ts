@@ -17,6 +17,7 @@ import { createServer } from "./server.js";
  *   memento-mcp --server URL --token TOKEN   a collector token or a JWT
  *
  * MEMENTO_SERVER_URL / MEMENTO_SERVER_TOKEN / MEMENTO_COLLECTOR_CONFIG work too.
+ * MEMENTO_MCP_TOOLSETS / MEMENTO_MCP_DISABLE_TOOLSETS control which tool groups are registered.
  */
 /**
  * Where the Memento app keeps this device's sign-in. The same home as the daemon's (packages/daemon

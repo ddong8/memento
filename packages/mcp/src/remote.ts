@@ -4,6 +4,10 @@
  * or a JWT given directly; supports dynamic `configLoader` so switching servers
  * (e.g. standalone <-> cloud) or rotating tokens in `~/.memento/collector.json`
  * takes effect without restarting the MCP process.
+ *
+ * Idempotent read requests (GET/HEAD and token exchange) automatically retry on
+ * transient HTTP 429/502/503/504 and network errors with capped exponential backoff;
+ * non-idempotent write requests (POST/PUT) are never retried blindly.
  */
 export type Json = Record<string, unknown>;
 
@@ -12,16 +16,36 @@ export interface RemoteCredentials {
   token?: string;
 }
 
+export interface RetryOptions {
+  /** Max retry attempts after the initial request (default: MEMENTO_MCP_MAX_RETRIES or 2, range 0..5). */
+  maxRetries?: number;
+  /** Initial backoff delay in ms (default: MEMENTO_MCP_RETRY_BASE_MS or 200, range 10..10_000). */
+  baseDelayMs?: number;
+  /** Maximum backoff delay cap in ms (default: MEMENTO_MCP_RETRY_MAX_MS or 2_000, range 50..30_000). */
+  maxDelayMs?: number;
+  /** Custom sleep implementation (primarily for deterministic tests). */
+  sleep?: (ms: number) => Promise<void>;
+}
+
 export interface RemoteClientOptions {
   /** Dynamically reloads server URL and token (e.g. from ~/.memento/collector.json). */
   configLoader?: () => Promise<RemoteCredentials | undefined>;
   /** Request timeout in milliseconds (defaults to MEMENTO_MCP_TIMEOUT_MS or 30_000). */
   timeoutMs?: number;
+  /** Exponential backoff retry policy for idempotent read requests. */
+  retry?: RetryOptions;
 }
 
 const JWT_MAX_AGE_MS = 20 * 60 * 60_000; // tokens expire at 24 h
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const AUTH_TIMEOUT_MS = 10_000;
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_RETRY_BASE_MS = 200;
+const DEFAULT_RETRY_MAX_MS = 2_000;
+
+const RETRYABLE_STATUS_CODES = new Set([429, 502, 503, 504]);
+const TRANSIENT_ERROR_RE =
+  /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|socket hang up|network error|fetch failed/i;
 
 const MISSING_LOGIN_MESSAGE =
   "尚未登录 Memento：请先打开 Memento 桌面端登录账号（或切换至单机模式），凭据会自动写入 ~/.memento/collector.json；" +
@@ -53,16 +77,90 @@ function isAuthFailure(err: unknown): boolean {
   return false;
 }
 
+export function isTransientNetworkError(err: unknown): boolean {
+  if (!err || err instanceof RemoteHttpError) return false;
+  if (err instanceof Error) {
+    if (err.name === "AbortError" || err.name === "TimeoutError") return false;
+    if (err instanceof TypeError) return true;
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string" && TRANSIENT_ERROR_RE.test(code)) return true;
+    if (TRANSIENT_ERROR_RE.test(err.message)) return true;
+    const cause = (err as { cause?: unknown }).cause;
+    if (cause && cause !== err) return isTransientNetworkError(cause);
+  } else if (typeof err === "object") {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string" && TRANSIENT_ERROR_RE.test(code)) return true;
+  }
+  return false;
+}
+
 const isJwtShape = (token: string): boolean => /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token.trim());
 
 function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
 
+function clampInt(raw: number | undefined, fallback: number, min: number, max: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(raw)));
+}
+
+function parseEnvNumber(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 function resolveRequestTimeout(override?: number): number {
   if (typeof override === "number" && Number.isFinite(override) && override > 0) return override;
-  const fromEnv = Number(process.env.MEMENTO_MCP_TIMEOUT_MS);
-  return Number.isFinite(fromEnv) && fromEnv >= 1000 ? fromEnv : DEFAULT_REQUEST_TIMEOUT_MS;
+  const fromEnv = parseEnvNumber("MEMENTO_MCP_TIMEOUT_MS");
+  return fromEnv !== undefined && fromEnv >= 1000 ? fromEnv : DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
+interface ResolvedRetryConfig {
+  maxRetries: number;
+  baseDelayMs: number;
+  maxDelayMs: number;
+  sleep: (ms: number) => Promise<void>;
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function resolveRetryConfig(override?: RetryOptions): ResolvedRetryConfig {
+  const maxRetries = clampInt(override?.maxRetries ?? parseEnvNumber("MEMENTO_MCP_MAX_RETRIES"), DEFAULT_MAX_RETRIES, 0, 5);
+  const baseDelayMs = clampInt(override?.baseDelayMs ?? parseEnvNumber("MEMENTO_MCP_RETRY_BASE_MS"), DEFAULT_RETRY_BASE_MS, 10, 10_000);
+  const maxDelayMs = clampInt(
+    override?.maxDelayMs ?? parseEnvNumber("MEMENTO_MCP_RETRY_MAX_MS"),
+    DEFAULT_RETRY_MAX_MS,
+    Math.max(50, baseDelayMs),
+    30_000,
+  );
+  return { maxRetries, baseDelayMs, maxDelayMs, sleep: override?.sleep ?? defaultSleep };
+}
+
+function parseRetryAfterMs(header: string | null, maxDelayMs: number): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    if (Number.isFinite(secs) && secs >= 0) return Math.min(maxDelayMs, Math.round(secs * 1000));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.min(maxDelayMs, Math.max(0, dateMs - Date.now()));
+  }
+  return undefined;
+}
+
+function computeBackoffMs(attempt: number, baseDelayMs: number, maxDelayMs: number, retryAfterHeader: string | null): number {
+  const retryAfter = parseRetryAfterMs(retryAfterHeader, maxDelayMs);
+  if (retryAfter !== undefined) return retryAfter;
+  const exp = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
+  const jitterCap = Math.min(50, Math.max(1, Math.floor(exp * 0.25)));
+  const jitter = Math.floor(Math.random() * jitterCap);
+  return Math.min(maxDelayMs, exp + jitter);
 }
 
 async function readErrorDetail(res: Response): Promise<string> {
@@ -91,6 +189,7 @@ export class RemoteClient {
   private jwtInFlight: { key: string; promise: Promise<string> } | undefined;
   private readonly configLoader?: () => Promise<RemoteCredentials | undefined>;
   private readonly timeoutOverride?: number;
+  private readonly retryOverride?: RetryOptions;
 
   constructor(
     serverUrl: string,
@@ -102,10 +201,35 @@ export class RemoteClient {
     this._baseUrl = normalizeBaseUrl(serverUrl);
     this.configLoader = options?.configLoader;
     this.timeoutOverride = options?.timeoutMs;
+    this.retryOverride = options?.retry;
   }
 
   get baseUrl(): string {
     return this._baseUrl;
+  }
+
+  private async fetchWithRetry(doFetch: () => Promise<Response>, idempotent: boolean): Promise<Response> {
+    if (!idempotent) return doFetch();
+    const { maxRetries, baseDelayMs, maxDelayMs, sleep } = resolveRetryConfig(this.retryOverride);
+    for (let attempt = 0; ; attempt++) {
+      let res: Response;
+      try {
+        res = await doFetch();
+      } catch (err) {
+        if (attempt < maxRetries && isTransientNetworkError(err)) {
+          await sleep(computeBackoffMs(attempt, baseDelayMs, maxDelayMs, null));
+          continue;
+        }
+        throw err;
+      }
+      if (attempt < maxRetries && RETRYABLE_STATUS_CODES.has(res.status)) {
+        const delayMs = computeBackoffMs(attempt, baseDelayMs, maxDelayMs, res.headers.get("retry-after"));
+        await res.body?.cancel().catch(() => {});
+        await sleep(delayMs);
+        continue;
+      }
+      return res;
+    }
   }
 
   /** Applies refreshed credentials from configLoader; resets cached JWT whenever server or token changes. */
@@ -145,10 +269,14 @@ export class RemoteClient {
     if (!token) throw new RemoteAuthError(MISSING_LOGIN_MESSAGE, 401);
 
     if (isJwtShape(token)) {
-      const me = await this.fetchImpl(`${this._baseUrl}/api/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-      });
+      const me = await this.fetchWithRetry(
+        () =>
+          this.fetchImpl(`${this._baseUrl}/api/auth/me`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+          }),
+        true,
+      );
       if (me.ok) return token;
       if (me.status === 401 || me.status === 403) {
         throw new RemoteAuthError(`${AUTH_EXPIRED_GUIDANCE} (${this._baseUrl} /api/auth/me returned ${me.status})`, me.status);
@@ -160,21 +288,29 @@ export class RemoteClient {
     }
 
     // Non-JWT collector tokens go straight to /api/auth/token-exchange (avoids a guaranteed 401 on cold start).
-    const res = await this.fetchImpl(`${this._baseUrl}/api/auth/token-exchange`, {
-      method: "POST",
-      headers: { "X-Collector-Token": token },
-      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-    });
+    const res = await this.fetchWithRetry(
+      () =>
+        this.fetchImpl(`${this._baseUrl}/api/auth/token-exchange`, {
+          method: "POST",
+          headers: { "X-Collector-Token": token },
+          signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+        }),
+      true,
+    );
     if (res.ok) {
       const data = (await res.json()) as { access_token?: string };
       if (data.access_token) return data.access_token;
     }
     // Compatibility fallback for direct-JWT test stubs or servers that only expose /api/auth/me.
     if (res.status === 404 && !isJwtShape(token)) {
-      const me = await this.fetchImpl(`${this._baseUrl}/api/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-      });
+      const me = await this.fetchWithRetry(
+        () =>
+          this.fetchImpl(`${this._baseUrl}/api/auth/me`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+          }),
+        true,
+      );
       if (me.ok) return token;
     }
     if (res.ok || res.status === 401 || res.status === 403) {
@@ -233,7 +369,11 @@ export class RemoteClient {
     return run;
   }
 
-  private async request<T>(method: string, path: string, options: { params?: Record<string, unknown>; body?: unknown } = {}): Promise<T> {
+  private async request<T>(
+    method: string,
+    path: string,
+    options: { params?: Record<string, unknown>; body?: unknown; retry?: boolean } = {},
+  ): Promise<T> {
     await this.refreshFromConfigLoader();
     const buildUrl = () => {
       const url = new URL(`${this._baseUrl}${path}`);
@@ -242,16 +382,26 @@ export class RemoteClient {
       }
       return url;
     };
+    const upperMethod = method.toUpperCase();
+    const idempotent = options.retry ?? (upperMethod === "GET" || upperMethod === "HEAD");
     const timeoutMs = resolveRequestTimeout(this.timeoutOverride);
-    const send = async (jwt: string) =>
-      this.fetchImpl(buildUrl(), {
-        method,
-        headers: { Authorization: `Bearer ${jwt}`, ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}) },
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+    const send = (jwt: string) =>
+      this.fetchWithRetry(
+        () =>
+          this.fetchImpl(buildUrl(), {
+            method: upperMethod,
+            headers: {
+              Authorization: `Bearer ${jwt}`,
+              ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+            },
+            body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+            signal: AbortSignal.timeout(timeoutMs),
+          }),
+        idempotent,
+      );
     let res = await send(await this.ensureJwt({ skipConfigRefresh: true }));
     if (res.status === 401) {
+      await res.body?.cancel().catch(() => {});
       this.jwt = undefined; // expired or server switched: exchange again once (re-checking configLoader)
       res = await send(await this.ensureJwt());
     }
@@ -265,9 +415,9 @@ export class RemoteClient {
     return (await res.json()) as T;
   }
 
-  get = <T = Json>(path: string, params?: Record<string, unknown>) => this.request<T>("GET", path, { params });
-  post = <T = Json>(path: string, body?: unknown) => this.request<T>("POST", path, { body });
-  put = <T = Json>(path: string, body?: unknown) => this.request<T>("PUT", path, { body });
+  get = <T = Json>(path: string, params?: Record<string, unknown>) => this.request<T>("GET", path, { params, retry: true });
+  post = <T = Json>(path: string, body?: unknown) => this.request<T>("POST", path, { body, retry: false });
+  put = <T = Json>(path: string, body?: unknown) => this.request<T>("PUT", path, { body, retry: false });
 
   /**
    * Keyword + multi-chunk semantic hybrid search (with optional rerank & token budget);

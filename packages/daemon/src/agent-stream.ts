@@ -101,6 +101,8 @@ export abstract class AgentStreamParser {
   isStillRunning = false;
   /** Active background task or process IDs detected in the stream. */
   activeBackgroundTasks = new Set<string>();
+  /** OS PIDs explicitly reported for detached shell jobs (for example `[1] 12345`). */
+  backgroundProcessPids = new Set<number>();
   /**
    * The stream reports every background task's end, so isStillRunning is the whole answer and the
    * agent's own words ("left it running in the background") mustn't override it (detectStillRunning).
@@ -657,6 +659,9 @@ export function codexErrorText(message: string): string {
 }
 
 export class CodexStreamParser extends AgentStreamParser {
+  /** Codex's JSON stream has no dedicated background-task notification. We only trust
+   * explicit Memento background snapshots, not words in a completed shell command. */
+  override tracksBackgroundTasks = true;
   private lastError = "";
   private messages: string[] = [];
   private readonly subagents = new Map<string, { name: string }>();
@@ -675,6 +680,15 @@ export class CodexStreamParser extends AgentStreamParser {
         const existing = this.subagents.get(sid);
         const name = str(ev.name) || existing?.name || "Codex 子智能体";
         this.subagents.set(sid, { name });
+      }
+      if (ev.kind === "background" && Array.isArray(ev.tasks)) {
+        this.activeBackgroundTasks.clear();
+        for (const task of ev.tasks) {
+          if (isObject(task) && typeof task.id === "string" && task.id.trim()) {
+            this.activeBackgroundTasks.add(task.id.trim());
+          }
+        }
+        this.isStillRunning = this.activeBackgroundTasks.size > 0;
       }
       return [ev];
     }
@@ -703,6 +717,11 @@ export class CodexStreamParser extends AgentStreamParser {
             status: "running",
           });
         }
+        if (subThreadId) {
+          if (done) this.activeBackgroundTasks.delete(subThreadId);
+          else this.activeBackgroundTasks.add(subThreadId);
+          this.isStillRunning = this.activeBackgroundTasks.size > 0;
+        }
         const subTag = subThreadId
           ? { subagent_id: subThreadId, ...(this.subagents.get(subThreadId)?.name ? { subagent_name: this.subagents.get(subThreadId)!.name } : {}) }
           : {};
@@ -729,8 +748,10 @@ export class CodexStreamParser extends AgentStreamParser {
             const exit = num(item.exit_code);
             const cmd = str(item.command) ?? "";
             const outText = str(item.aggregated_output) ?? "";
-            if (!subThreadId && (/\b(?:nohup|screen|tmux|daemon)\b|&\s*$/i.test(cmd) || /(?:started in background|running in background)/i.test(outText))) {
-              this.isStillRunning = true;
+            const detached = /\b(?:nohup|screen|tmux|daemon)\b|&\s*$/i.test(cmd) || /(?:started in background|running in background)/i.test(outText);
+            if (detached) {
+              const pid = /(?:^|\n)\s*\[\d+\]\s+(\d+)\b/.exec(outText)?.[1];
+              if (pid) this.backgroundProcessPids.add(Number(pid));
             }
             const toolId = str(item.id);
             events.push({
@@ -869,6 +890,8 @@ export class CodexStreamParser extends AgentStreamParser {
                     : agentStatus === "completed" || agentStatus === "shutdown"
                     ? "done"
                     : "running";
+                if (resolvedStatus === "running") this.activeBackgroundTasks.add(rid);
+                else this.activeBackgroundTasks.delete(rid);
                 const msg = str(stObj.message);
                 events.push({
                   kind: "subagent",
@@ -880,6 +903,7 @@ export class CodexStreamParser extends AgentStreamParser {
                   ...(msg ? { output: clipOutput(msg) } : {}),
                 });
               }
+              this.isStillRunning = this.activeBackgroundTasks.size > 0;
             } else {
               const normalizedName =
                 /^wait/i.test(collabTool)
@@ -903,6 +927,7 @@ export class CodexStreamParser extends AgentStreamParser {
                 const st = str(rawState.status);
                 if (!st) continue;
                 if (st === "completed" || st === "shutdown" || st === "errored") {
+                  this.activeBackgroundTasks.delete(rid);
                   const msg = str(rawState.message);
                   events.push({
                     kind: "subagent",
@@ -912,6 +937,7 @@ export class CodexStreamParser extends AgentStreamParser {
                   });
                 }
               }
+              this.isStillRunning = this.activeBackgroundTasks.size > 0;
             }
             break;
           }
@@ -950,6 +976,8 @@ export class CodexStreamParser extends AgentStreamParser {
 }
 
 export class UniversalStreamParser extends AgentStreamParser {
+  /** Memento runners emit structured background snapshots; never infer lifecycle from prose. */
+  override tracksBackgroundTasks = true;
   private lastText = "";
   private plainTexts: string[] = [];
   /**
@@ -1021,6 +1049,7 @@ export class UniversalStreamParser extends AgentStreamParser {
               for (const t of ev.tasks) {
                 if (isObject(t) && typeof t.id === "string" && t.id) this.activeBackgroundTasks.add(t.id);
               }
+              this.isStillRunning = this.activeBackgroundTasks.size > 0;
             }
             return [ev];
           }

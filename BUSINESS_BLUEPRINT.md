@@ -3,8 +3,8 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
-- 核对：全部通过（详见末尾「自动核对」）
+- 汇总：规则 129（✅ 128 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10
+- 核对：❌ 2 条需要处理（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
@@ -12,7 +12,7 @@
 | 2. 关键流程 | L71-L128 |
 | 3. 业务规则 | L130-L982 |
 | 4. 状态归属 | L984-L1034 |
-| 自动核对 (Auto Check) | L1037-L1208 |
+| 自动核对 (Auto Check) | L1037-L1209 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -1038,7 +1038,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 129（✅ 128 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1049,7 +1049,7 @@
 | `T-AGY-PROJECT` | Antigravity 项目 | 2/2 | — | — | ✅ |
 | `T-QUOTA` | 额度 | 3/3 | — | — | ✅ |
 | `T-FOLLOWUP` | 追问 | 3/3 | — | — | ✅ |
-| `T-BACKGROUND-TASK` | 后台任务 | 2/2 | — | — | ✅ |
+| `T-BACKGROUND-TASK` | 后台任务 | 1/2 | — | — | ❌ |
 | `T-RUN` | 运行 | 2/2 | — | — | ✅ |
 | `T-PLAN` | 协作任务 | 2/2 | — | — | ✅ |
 | `T-COMPACT` | 瘦身续接与空闲压缩 | 5/5 | — | — | ✅ |
@@ -1065,7 +1065,7 @@
 | `F-BLUEPRINT` | 蓝图生成与核对 | 5/5 | — | — | ✅ |
 | `R-AGY-WORKDIR` | 选了哪个目录，Antigravity 就在那个目录干活 | 4/4 | 3/3 | 3/3 | ✅ |
 | `R-AGY-APP-CSRF` | Antigravity 应用不给会话接口令牌时，任务改走 Google 官方 agy 命令行并共用桌面会话库保持双向同步 | 8/8 | 3/3 | 2/2 | ✅ |
-| `R-TRACK-BACKGROUND` | 后台任务跟踪到结束，不提前收尾 | 6/6 | 7/7 | 4/4 | ✅ |
+| `R-TRACK-BACKGROUND` | 后台任务跟踪到结束，不提前收尾 | 5/6 | 6/7 | 4/4 | ❌ |
 | `R-STOP-ALL-AGENTS` | Antigravity、Claude Code、Codex 运行中的任务都必须能停 | 3/3 | 2/2 | 1/1 | ✅ |
 | `R-ISLAND-CLEANUP` | 任务结束必须清掉灵动岛状态 | 9/9 | 5/5 | 3/3 | ✅ |
 | `R-MULTI-DEVICE-STABLE` | 多机任务并发执行，过程和结果稳定回传 | 4/4 | 4/4 | — | ✅ |
@@ -1205,5 +1205,6 @@
 
 ### 需要处理
 
-- 没有。
+- ❌ `T-BACKGROUND-TASK` 后台任务（L51）：代码位置失效 `packages/daemon/src/agy-runner/runner.ts#backgroundQuietMs`：找不到 backgroundQuietMs
+- ❌ `R-TRACK-BACKGROUND` 后台任务跟踪到结束，不提前收尾（L147）：代码位置失效 `packages/daemon/src/agy-runner/runner.ts#backgroundQuietMs`：找不到 backgroundQuietMs；测试失效 `packages/daemon/test/antigravity-official-cli.test.ts#background commands: done once the transcript says they ended, whatever the reply says; one still going leaves the task running`：测试里找不到「background commands: done once the transcript says they ended, whatever the reply says; one still going leaves the task running」
 <!-- memento:business-check:end -->

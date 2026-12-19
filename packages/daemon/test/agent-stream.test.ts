@@ -288,10 +288,24 @@ describe("Background task detection", () => {
     expect(parser.isStillRunning).toBe(false);
   });
 
-  it("Codex detects background nohup execution", () => {
+  it("Codex does not mark a completed shell item as still running just because it used nohup", () => {
     const parser = new CodexStreamParser();
     parser.feed('{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"nohup python train.py &","aggregated_output":"[1] 12345","exit_code":0,"status":"completed"}}');
+    expect(parser.isStillRunning).toBe(false);
+  });
+
+  it("Codex trusts explicit Memento background snapshots", () => {
+    const parser = new CodexStreamParser();
+    parser.feed('{"type":"memento_event","event":{"kind":"background","tasks":[{"id":"build-1"}]}}');
     expect(parser.isStillRunning).toBe(true);
+    parser.feed('{"type":"memento_event","event":{"kind":"background","tasks":[]}}');
+    expect(parser.isStillRunning).toBe(false);
+  });
+
+  it("Codex records the PID of a detached shell job for lifecycle waiting", () => {
+    const parser = new CodexStreamParser();
+    parser.feed('{"type":"item.completed","item":{"id":"c2","type":"command_execution","command":"nohup npm test &","aggregated_output":"[1] 12345","exit_code":0,"status":"completed"}}');
+    expect(parser.backgroundProcessPids).toEqual(new Set([12345]));
   });
 });
 

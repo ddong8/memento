@@ -1182,7 +1182,7 @@ export class TaskRunner {
           taskId,
           status: usageLimit
             ? "failed"
-            : timedOut && !isStillRunning
+            : timedOut
               ? "timeout"
               : isStillRunning
                 ? "still_running"

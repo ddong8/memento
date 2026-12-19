@@ -114,14 +114,14 @@ emit({ event: "result", result: { conversation_id: "${CID}", status: "SUCCESS", 
 
 afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-async function runTask(taskId: string, payload: Record<string, unknown>) {
+async function runTask(taskId: string, payload: Record<string, unknown>, timeoutSeconds = 120) {
   const received: Record<string, unknown>[] = [];
   const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
   let resolveDone!: (m: Record<string, unknown>) => void;
   const finished = new Promise<Record<string, unknown>>((r) => (resolveDone = r));
   wss.on("connection", (ws) => {
     ws.send(JSON.stringify({ type: "connected", device_name: "test" }));
-    ws.send(JSON.stringify({ type: "task_dispatch", task: { id: taskId, action: "agent", timeout_seconds: 120, payload: { binary: "agy", cwd: dir, ...payload } } }));
+      ws.send(JSON.stringify({ type: "task_dispatch", task: { id: taskId, action: "agent", timeout_seconds: timeoutSeconds, payload: { binary: "agy", cwd: dir, ...payload } } }));
     ws.on("message", (raw) => {
       const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
       received.push(msg);
@@ -217,15 +217,15 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "background commands: done once the transcript says they ended, whatever the reply says; one still going leaves the task running",
+  "background commands: wait for completion and time out safely instead of returning still_running",
   async () => {
     const home = process.env.HOME;
     process.env.HOME = join(dir, "home");
     try {
       const ended = await runTask("feedbeef-0000-4000-8000-0000000000b6", { prompt: "后台跑测试" });
       expect(ended.done, `${ended.done.error}\n${ended.done.stderr}`).toMatchObject({ status: "succeeded", session_id: BG_CID });
-      const open = await runTask("feedbeef-0000-4000-8000-0000000000b7", { prompt: "后台起服务" });
-      expect(open.done).toMatchObject({ status: "still_running", session_id: BG_CID });
+      const open = await runTask("feedbeef-0000-4000-8000-0000000000b7", { prompt: "后台起服务" }, 1);
+      expect(open.done).toMatchObject({ status: "timeout", session_id: BG_CID });
     } finally {
       process.env.HOME = home;
     }

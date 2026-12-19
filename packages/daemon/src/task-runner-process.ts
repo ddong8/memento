@@ -3,8 +3,8 @@ import { createInterface, type Interface as ReadlineInterface } from "node:readl
 
 import type { AcpAgent } from "./acp-runner/protocol.js";
 import { defaultToolRegistry, type ToolAdapter, type ToolAdapterRegistry } from "./adapters/tool-adapter.js";
-import { AgyCliStreamParser, ClaudeStreamParser, cleanSessionId, type AgentEvent } from "./agent-stream.js";
-import { AgyCliTranscriptTailer } from "./antigravity.js";
+import { AgyCliStreamParser, ClaudeStreamParser, CodexStreamParser, cleanSessionId, type AgentEvent } from "./agent-stream.js";
+import { agyCliOpenBackgroundTasks, AgyCliTranscriptTailer } from "./antigravity.js";
 import { homeDir, loadConfig } from "./config.js";
 import { LineDecoder } from "./console-text.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
@@ -359,6 +359,57 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
     }
   };
 
+  /**
+   * The official Antigravity CLI can exit after printing the root answer while its
+   * background command keeps writing the conversation transcript. Keep the task
+   * open and consume that transcript until every task has a terminal update. This
+   * is deliberately based on the structured task set, never on answer wording.
+   */
+  const waitForAgyBackground = async (): Promise<boolean> => {
+    if (!(parser instanceof AgyCliStreamParser)) return true;
+    const openFromTranscript = () =>
+      parser.sessionId ? agyCliOpenBackgroundTasks(parser.sessionId, runStartedAt, homeDir()) ?? [] : [];
+    if (parser.activeBackgroundTaskIds.size === 0 && openFromTranscript().length === 0) return true;
+    const deadline = effectiveTimeout > 0 ? Date.now() + effectiveTimeout * 1000 : Number.POSITIVE_INFINITY;
+    let lastProgressAt = 0;
+    while (parser.activeBackgroundTaskIds.size > 0 || openFromTranscript().length > 0) {
+      drainAgyTranscript();
+      if (parser.activeBackgroundTaskIds.size === 0 && openFromTranscript().length === 0) return true;
+      if (Date.now() >= deadline) return false;
+      const now = Date.now();
+      if (now - lastProgressAt >= 120_000) {
+        lastProgressAt = now;
+        hooks.onProgress(`后台任务运行中（当前 ${Math.max(parser.activeBackgroundTaskIds.size, openFromTranscript().length)} 个），等待结果后自动继续`);
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 400);
+        timer.unref?.();
+      });
+    }
+    return true;
+  };
+
+  const waitForCodexBackgroundProcesses = async (): Promise<boolean> => {
+    if (!(parser instanceof CodexStreamParser) || parser.backgroundProcessPids.size === 0) return true;
+    const deadline = effectiveTimeout > 0 ? Date.now() + effectiveTimeout * 1000 : Number.POSITIVE_INFINITY;
+    while (parser.backgroundProcessPids.size > 0) {
+      for (const pid of [...parser.backgroundProcessPids]) {
+        try {
+          process.kill(pid, 0);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException | null)?.code === "ESRCH") parser.backgroundProcessPids.delete(pid);
+        }
+      }
+      if (parser.backgroundProcessPids.size === 0) return true;
+      if (Date.now() >= deadline) return false;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 400);
+        timer.unref?.();
+      });
+    }
+    return true;
+  };
+
   return new Promise<number>((resolve, reject) => {
     proc.once("error", (e) => {
       clearRunTimers();
@@ -376,11 +427,13 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
         drainTimer = setTimeout(r, 3000);
         drainTimer.unref?.();
       });
-      void Promise.race([stdoutDone, drainGuard]).then(() => {
+      void Promise.race([stdoutDone, drainGuard]).then(async () => {
         if (drainTimer) clearTimeout(drainTimer);
         rl?.close();
         drainAgyTranscript();
-        resolve(timedOut ? TIMED_OUT : (code ?? (signal ? -1 : 1)));
+        const backgroundFinished = await waitForAgyBackground();
+        const detachedProcessesFinished = await waitForCodexBackgroundProcesses();
+        resolve(timedOut || !backgroundFinished || !detachedProcessesFinished ? TIMED_OUT : (code ?? (signal ? -1 : 1)));
       });
     });
   });

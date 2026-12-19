@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectStillRunning } from "../src/task-runner.js";
-import { ClaudeStreamParser } from "../src/agent-stream.js";
+import { ClaudeStreamParser, CodexStreamParser } from "../src/agent-stream.js";
 
 describe("detectStillRunning", () => {
   it("detects Antigravity active background task", () => {
@@ -52,6 +52,13 @@ Tool is running as a background task with task id: eebfe902/task-73
     const parser = new ClaudeStreamParser();
     parser.isStillRunning = true;
     expect(detectStillRunning("正常输出", "", parser, 0)).toBe(true);
+  });
+
+  it("does not turn a completed Codex answer into still_running from background wording", () => {
+    const parser = new CodexStreamParser();
+    parser.feed('{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"nohup npm test &","aggregated_output":"[1] 12345","exit_code":0,"status":"completed"}}');
+    parser.feed('{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"测试已完成，后台命令也已退出。"}}');
+    expect(detectStillRunning("测试已完成，后台命令也已退出。", "", parser, 0)).toBe(false);
   });
 
   it("trusts Claude's task events over the answer's wording", () => {

@@ -217,7 +217,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "background commands: wait for completion and time out safely instead of returning still_running",
+  "background commands: done once the transcript says they ended, whatever the reply says; one still going leaves the task running",
   async () => {
     const home = process.env.HOME;
     process.env.HOME = join(dir, "home");

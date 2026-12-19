@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `376778e0` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e3dc091a` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 375 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `376778e0` (2026-12-19): chore(release): 发布远程任务持续跟踪与 Codex 思考档位更新 v1.0.221
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `T-BACKGROUND-TASK`, `F-AGY-NEW`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`
+- 最近改动 (Latest): `e3dc091a` (2026-12-19): fix(daemon): 完善后台任务生命周期守门
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `T-BACKGROUND-TASK`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L772-L789 |
 | 9. Recent Architectural Evolutions | L791-L798 |
 | 10. Key Environment Variables & Configuration | L800-L812 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L825 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -759,15 +759,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (11 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (7 commits)
-- [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (7 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (7 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (7 commits)
-- [`apps/web/src/lib/i18n/en-US.ts`](apps/web/src/lib/i18n/en-US.ts) (6 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
+- [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (6 commits)
+- [`packages/server/test/backend-hardening-20261218.test.ts`](packages/server/test/backend-hardening-20261218.test.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -790,12 +790,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `e3dc091a` (2026-12-19): fix(daemon): 完善后台任务生命周期守门
+- `bbbc2c3a` (2026-12-19): test(server): 适配 Windows 源码路径并单独设置全量语法树检查时限
 - `376778e0` (2026-12-19): chore(release): 发布远程任务持续跟踪与 Codex 思考档位更新 v1.0.221
 - `ccff9c7f` (2026-12-19): fix(executor): 持续跟踪远程子任务并按模型能力开放 Codex 思考档位
 - `bd9d53e8` (2026-12-19): fix(ci): 适配 Windows SIGTERM 语义并拆分 Gitleaks 测试夹具白名单
 - `b48009ef` (2026-12-19): chore(release): 配置集群监控与 Playwright CI、刷新双蓝图并升级客户端至 v1.0.220
-- `9c737a75` (2026-12-19): feat(web): 接入短时媒体票据、推进 SSR 与 i18n 收口、拆解热点组件并新增 Playwright E2E
-- `3ce66426` (2026-12-19): refactor(client): 适配 Expo SDK 58、接入 @memento/core、清零空 catch 并升级行为单测
 
 ## 10. Key Environment Variables & Configuration
 
@@ -818,11 +818,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `e3dc091a` fix(daemon): 完善后台任务生命周期守门 → `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-ENT-DEVICE-POLICY`
 - `376778e0` chore(release): 发布远程任务持续跟踪与 Codex 思考档位更新 v1.0.221 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 - `ccff9c7f` fix(executor): 持续跟踪远程子任务并按模型能力开放 Codex 思考档位 → `T-BACKGROUND-TASK`, `F-AGY-NEW`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-WS-BIG-UNTRACKED`, `R-MODEL-SWITCH`, `R-MODELS-DYNAMIC`, `R-AI-TARGET-DEVICE`
-- `b48009ef` chore(release): 配置集群监控与 Playwright CI、刷新双蓝图并升级客户端至 v1.0.220 → `F-BLUEPRINT`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-NO-CONFIGMAP-HOTFIX`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `S-CLIENT-VERSION`
-- `9c737a75` feat(web): 接入短时媒体票据、推进 SSR 与 i18n 收口、拆解热点组件并新增 Playwright E2E → `F-ASK`, `F-STOP`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`, `R-QUOTA-PER-MODEL`, `R-QUOTA-PANEL-TRUE`, `R-CONFIG-LOCK`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-STANDALONE-PHONE-QR`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-PASTE-IMAGE-ONCE`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-LLM-IN-PROFILE`, `R-PERSONA-ONBOARD`, `R-ASK-INSTANT`, `R-WECHAT-DRAFT`, `R-STUDIO-INLINE-PLAY`, `R-STUDIO-SMOOTH-PLAY`, `R-PLUGIN-MARKETPLACE`, `R-THREE-COL-SPACING`, `R-CONV-PIN-INSTANT`, `R-TOPBAR-WIN-CLEARANCE`, `R-CLIENT-HARDENING-20261209`, `R-ASK-ESC-NO-STOP`, `S-RUN-STATE`
-- `3ce66426` refactor(client): 适配 Expo SDK 58、接入 @memento/core、清零空 catch 并升级行为单测 → `R-ENT-DEVICE-POLICY`, `R-DAEMON-FOLLOWS-SERVER`, `R-STANDALONE-PHONE-QR`, `R-LOGIN-PERSIST`, `R-MAC-TRAY`, `R-OFFLINE-RECOVERY`, `R-CLIENT-HARDENING-20261209`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-FULLSTACK-HARDENING-20261213`, `R-WIN-NO-CONSOLE-FLASH`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

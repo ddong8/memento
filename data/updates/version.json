@@ -1,26 +1,25 @@
 {
-  "version": "1.0.223",
-  "title": "Memento v1.0.223",
-  "release_notes_version": "1.0.224",
+  "version": "1.0.224",
+  "title": "Memento v1.0.224",
   "release_notes": "1) 数据库媒体反查新增局部索引与写穿回填（提速 87 倍），生产库启用 WAL 连续归档与 PITR 基础备份。\n2) 沉淀多 Agent 真实日志黄金回归库并修复 ACP 定时器冒号格式解析，完成 7 大核心热点文件模块化拆解。\n3) 网页中英文 i18n 分片按需懒加载、10 个核心页转为 Server Component 壳页，Playwright 真浏览器 E2E 扩充至 9 个核心场景，npm audit high/critical 漏洞归零。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.223-win-x64.zip",
-      "size": 224367256,
-      "sha256": "88cdf4dcca086bb611697457e8f143480687ff39827296cfb889d60859182f59",
-      "sha512": "3skXmKUQ0jkDa7Nn6jTdadAoXiF0EYTpVN8tNN9DwFbUOMA+u9/Cw7vYs69hIL8mcDIz9trs3h1lGLGCQ+F24A=="
+      "asset_name": "Memento-1.0.224-win-x64.zip",
+      "size": 224623335,
+      "sha256": "df024c2af70a0c704eb808169458da2bac2883b3c7187e290a8bfd18fbcec64c",
+      "sha512": "UCd4UBuP+zeObke8RZMcx/OE7JDdLAYB7Y4gi0CjI0bmiuBIw+ZLi5trQqJSB0fDK0Fyfhsr4kEZRvymWva8Dw=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.223-mac-arm64.zip",
-      "size": 214894291,
-      "sha256": "bb2feec05bd588942461dc73dffc99b24279f7366dbf79d5a76dfe9ee6de4f05",
-      "sha512": "tIYhXUKWp4ehXoZ09siUTAuBACBxjp49BR8YOqBkFU6net9yFy858y5Wh/PYLVcXeUYePjdJ3PNf644/Y3hlUQ=="
+      "asset_name": "Memento-1.0.224-mac-arm64.zip",
+      "size": 215209216,
+      "sha256": "2b9380d60ea3f35b4b7d18c2401f43216194cfd03a24314504a12cc01b91002f",
+      "sha512": "Ba74l85rfJ9cMgMf6wqZa+iQe3qDhwmzDQzzMsKpb49SuLcGdpv5bmzVmUjk9v6UkYjalMZqu8NAC4PFS/naXw=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.223-linux-x64.tar.gz",
-      "size": 193849772,
-      "sha256": "2fe54fa426e72ebd3d1cc1531b6bd2123ba334234ffa1a010ea6bb1fb9782d16",
-      "sha512": "SUQA89OgeGoU2PduhCD48UtBjJ9QdA3koFEXyXwO8A6v7B3b4B4DqeRaLv0CBnjgUQanxfHSswqTfzePpvuZkw=="
+      "asset_name": "Memento-1.0.224-linux-x64.tar.gz",
+      "size": 187493849,
+      "sha256": "4788bb6f1e31978fe5f04526ad44d02462d3ecf1c3ef472a48a1aa57fb17c46e",
+      "sha512": "jeGsPoVqvAPSxpWC0X8HPp5T63PrM3DR9IFt0I47JSFKfmgljUJql3iqbZaZLW2J+y1h31DX1IWyVwF4FdNAyw=="
     }
   }
 }

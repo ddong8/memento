@@ -57,7 +57,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          SERVER_PATHS="packages/server :(exclude)packages/server/embedded :(exclude)packages/server/test scripts/project_blueprint.mjs scripts/legacy deploy/bootstrap data/updates package.json package-lock.json .dockerignore .github/workflows/deploy.yml"
+          SERVER_PATHS="packages/server :(exclude)packages/server/embedded :(exclude)packages/server/test packages/core scripts/project_blueprint.mjs scripts/legacy deploy/bootstrap data/updates package.json package-lock.json .dockerignore .github/workflows/deploy.yml"
           WEB_PATHS="apps/web packages/core package.json package-lock.json .dockerignore .github/workflows/deploy.yml"
           deployed_tag() {
             awk -v n="${REGISTRY}/${OWNER}/$1" '$1=="-" && $2=="name:" {cur=$3} $1=="newTag:" && cur==n {gsub(/"/,"",$2); print $2; exit}' deploy/k8s/kustomization.yaml

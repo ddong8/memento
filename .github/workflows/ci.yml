@@ -41,7 +41,10 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - run: npm ci --workspace @memento/server --include-workspace-root
+      - run: npm ci --workspace @memento/core --workspace @memento/server --include-workspace-root
+
+      - name: core · build dependency
+        run: npm run build -w @memento/core
 
       - name: typecheck, lint & bundle
         run: |
@@ -155,8 +158,9 @@ jobs:
           # Typechecking the desktop app doesn't need the Electron binary.
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
-      - name: core · typecheck, lint & test
+      - name: core · build, typecheck, lint & test
         run: |
+          npm run build -w @memento/core
           npm run typecheck -w @memento/core
           npm run lint -w @memento/core
           npm run test -w @memento/core
@@ -268,6 +272,34 @@ jobs:
           npm run test -w web
           npm run build -w web
 
+  e2e-playwright:
+    name: e2e · web (Playwright real browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci --workspace @memento/core --workspace web --include-workspace-root
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+      - name: Build @memento/core and web
+        run: |
+          npm run build -w @memento/core
+          npm run build -w web
+
+      - name: Install Chromium for Playwright
+        run: npx -w web playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite
+        run: npm run test:e2e -w web
+
   ts-windows-unit:
     name: ts · windows unit (daemon + desktop)
     runs-on: windows-latest
@@ -287,12 +319,13 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - run: npm ci --workspace @memento/daemon --workspace @memento/mcp --workspace @memento/desktop --include-workspace-root
+      - run: npm ci --workspace @memento/core --workspace @memento/daemon --workspace @memento/mcp --workspace @memento/desktop --include-workspace-root
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
       - name: build workspace dependencies
         run: |
+          npm run build -w @memento/core
           npm run build -w @memento/daemon
           npm run build -w @memento/mcp
 

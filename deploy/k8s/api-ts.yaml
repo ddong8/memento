@@ -11,7 +11,13 @@ spec:
   strategy:
     rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   template:
-    metadata: { labels: { app: api-ts } }
+    metadata:
+      labels:
+        app: api-ts
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/api/metrics/prometheus"
+        prometheus.io/port: "8000"
     spec:
       automountServiceAccountToken: false
       # 10s preStop + graceful shutdown + up to 600s for active agent runs to finish or hand over

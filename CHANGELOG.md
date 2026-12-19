@@ -4,7 +4,24 @@
 
 ---
 
-## 未发布 (2026-12-19 全维度安全加固与架构升级)
+## v1.0.220 (2026-12-19 令牌最小化、可观测性、全端解耦与真实浏览器 E2E)
+
+### 认证安全与可观测性
+1) 彻底淘汰 URL query 传输长期主 JWT：新增 `POST /api/auth/media-ticket` 签发 15 分钟受限 `media_ticket`/`stream_ticket` 并同步设置同源 `HttpOnly; SameSite=Lax` Cookie，媒体流、SSE `/api/events/stream` 与演播台代理默认拒绝长期主 JWT 走 URL query 并补齐 SSE `token_version` 吊销校验；主访问令牌默认收紧至 7 天并全面支持滑动 `refresh_token` 无感续期。
+2) 消除全仓 538 处静默空 catch：在 `@memento/core` 沉淀零依赖脱敏限频诊断日志器 `createDiagLogger`，接入 server、daemon、mcp、web、desktop、mobile 全部工作区并在全部 7 份 ESLint 配置启用 `no-empty: ["error", { allowEmptyCatch: false }]`。
+
+### 依赖治理、全端契约与架构拆解
+1) 依赖与供应链治理：收紧 Dependabot 策略（锁定 `@types/node` 22.x、分组管理 Expo SDK 并屏蔽跨大版本噪音），关闭 16 个不兼容噪音 PR；移动端整体升级至 Expo SDK 58（RN 0.88.2）并将 TypeScript 对齐至 5.9，npm audit 高危项由 6 项压降至 2 项（0 critical）。
+2) 全端共享契约与热点拆解：将 `@memento/core` 全面接入 server（含 Docker/CI/Deploy）、desktop、mobile、daemon、mcp、web；拆解 11 个超千行热点文件（`VideoPlayer`、`memory/persona`、`watcher`、`studio`、`mind-resonance-service`、`HistoryDrawer`、`ask-store`、`quotas`、`GitDiffDrawer`、`DigitalTwinAvatar3D`、`s/[token]`），主门面均收口至 480 行以内。
+
+### Web SSR、i18n、Playwright E2E 与集群可观测性
+1) Web SSR 与国际化：首页 `/`、公开分享页 `/s/[token]`、文档详情页 `/documents/[id]` 与静态说明页升级为 Server Component；对称新增 393 组中英双语词条收口高频页面。
+2) 真实浏览器 E2E 与测试升级：新增 5 组 9 项 Playwright Chromium 端到端回归（接入 CI `e2e-playwright` 任务）；将 Web/Desktop/Mobile 依赖 `readFileSync` 做源码正则断言的测试（49 -> 18，单文件 `src` 源码正则归零）全面升级为真实行为与 DOM 测试。
+3) 集群观测与解耦准备：`api-ts` 补齐 Prometheus 自动抓取注解，新增告警规则清单、filmkit 独立 Fleet GitRepo 迁移清单与只读 PostgreSQL 慢查询巡检脚本。
+
+---
+
+## v1.0.219 (2026-12-19 全维度安全加固与架构升级)
 
 ### 安全与供应链加固
 1) 后端认证与权限边界：堵死普通 admin 读取/轮换 owner 采集令牌及降级 owner 漏洞；将 `collector_token` 换取令牌与管理权限解耦；为 JWT 引入 `token_version` 吊销机制；微信登录轮询绑定会话 nonce 并限流；第三方镜像回落自动剥离 `GITHUB_TOKEN`。

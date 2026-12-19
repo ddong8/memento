@@ -586,7 +586,7 @@
 - 说明: 旧副本退出时先把进行中的运行交接出去并发出通知，之后才关 Redis 和数据库（原来同时进行，通知可能发不出去）；每个副本每 15 秒扫一次待接手列表（滚动发版时新副本先启动，启动那一刻还没有可接手的），接手后页面、灵动岛看到的仍是运行中；过期没人接的从列表清掉，设备任务结束时其结果仍由恢复逻辑补进对话。交接期间（旧副本还在退出、或已退出而新副本还没接手），无论是单个对话 `/run` 还是运行列表 `/runs` / `/runs/active` 都返回「运行中（服务更新中，正在交给新的服务副本继续）」，不再在列表接口里被判成丢失；接手时继承原始 `started_at`、`step_count` 与 Redis Stream 末尾帧序号，避免接手后 `XADD` ID 冲突丢帧与计时清零。
 - 代码: `packages/server/src/services/ask-runs.ts#adoptPendingHandovers`, `packages/server/src/services/ask-runs.ts#drain`, `packages/server/src/services/ask-runs.ts#tryAdopt`, `packages/server/src/main.ts`
 - 测试: `packages/server/test/ask-runs-replicas.test.ts#a run handed over at a deploy that nobody took is picked up by the sweep; an expired one is cleared`, `packages/server/test/ask-runs-replicas.test.ts#while a run is being handed over at a release, it reads as still going, not finished`, `packages/server/test/ask-runs-replicas.test.ts#an adopted run preserves original started_at and continues Redis stream frame IDs without XADD collision`
-- 要求: `await askRuns.drain().catch(() => {});` @ `packages/server/src/main.ts`; `setInterval(() => void this.adoptPendingHandovers(), ADOPT_SWEEP_MS)` @ `packages/server/src/services/ask-runs.ts`
+- 要求: `await askRuns.drain().catch(` @ `packages/server/src/main.ts`; `setInterval(() => void this.adoptPendingHandovers(), ADOPT_SWEEP_MS)` @ `packages/server/src/services/ask-runs.ts`
 
 ### R-RUN-STATE-ACROSS-REPLICAS 在哪个服务副本上看，运行状态都准确且秒回
 - 来源: 用户 2026-12-04「按钮和灵动岛与真实回复状态不同步」「小程序性能要持续优化，保证操作流畅不卡顿」；2026-12-05「任务状态经常切换回来与实际任务状态不同步」线上查实超过 30 分钟长任务丢失 `askrun-cur` / `askrun-user` 导致双副本矛盾

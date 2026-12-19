@@ -1,0 +1,58 @@
+# Prometheus alert rules for Memento production deployment (memento namespace).
+# Apply manually or wire into your Prometheus / kube-prometheus-stack once cluster monitoring is active:
+#   kubectl -n monitoring apply -f deploy/monitoring/prometheus-rules.yaml
+# Note: api-ts Pods already carry standard `prometheus.io/scrape`, `prometheus.io/path: /api/metrics/prometheus`,
+# and `prometheus.io/port: "8000"` annotations for automatic scrape discovery.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: memento-api-alerts
+  namespace: memento
+  labels:
+    app: api-ts
+    release: prometheus
+spec:
+  groups:
+    - name: memento.api.health
+      interval: 30s
+      rules:
+        - alert: MementoApiDown
+          expr: up{job=~".*api-ts.*", namespace="memento"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Memento api-ts replica unreachable"
+            description: "Prometheus cannot scrape /api/metrics/prometheus on {{ $labels.pod }} for 2 minutes."
+
+        - alert: MementoApiHigh5xxRate
+          expr: |
+            (
+              sum(rate(memento_http_requests_total{status=~"5.."}[5m]))
+              /
+              clamp_min(sum(rate(memento_http_requests_total[5m])), 1)
+            ) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Memento API 5xx error ratio above 5%"
+            description: "5xx ratio is {{ $value | humanizePercentage }} over the last 5 minutes."
+
+        - alert: MementoApiSlowKeyPaths
+          expr: memento_key_path_latency_p95_ms > 2000
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Memento key-path p95 latency > 2000ms"
+            description: "Path {{ $labels.path }} p95 latency is {{ $value }}ms."
+
+        - alert: MementoRedisOrDbDegraded
+          expr: memento_dependency_ready == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Memento backend dependency not ready"
+            description: "Dependency {{ $labels.dependency }} reported ready=0 on {{ $labels.pod }}."

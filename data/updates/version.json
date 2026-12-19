@@ -1,7 +1,7 @@
 {
   "version": "1.0.219",
   "title": "Memento v1.0.219",
-  "release_notes": "1) 全面加固全栈安全防线：修复 RBAC、IDOR、SSRF、Markdown/Mermaid XSS、蓝图自动扫描与 MDM 策略边界。\n2) 升级桌面端运行时至 Electron 44.13.3，统一本地文件与分享安全守卫，优化 macOS 提权更新签名与内置服务恢复。\n3) 优化长对话双向虚拟化与大文件流式同步，降低内存峰值并支持 MCP 工具分组启停。\n4) 增强多副本一致性、数据库索引对齐、移动端配对确认与安全响应头保护。",
+  "release_notes": "1) 全面淘汰 URL query 传输长期主 JWT，改用 15 分钟短时受限票据 + HttpOnly Cookie，并升级短期访问令牌与滑动刷新机制。\n2) 全仓 7 个工作区接入脱敏限频诊断日志，彻底清零 538 处静默空 catch 并启用 ESLint 门禁防回归。\n3) 升级移动端至 Expo SDK 58 与统一 TypeScript 5.9，打通全端 @memento/core 共享契约并拆解 11 个超千行热点模块。\n4) 推进首页、公开分享页与文档详情 SSR 首屏减负、补齐高频页面中英双语词条，新增真实浏览器 Playwright E2E 与 Prometheus 采集注解。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.219-win-x64.zip",
@@ -21,5 +21,6 @@
       "sha256": "1ca1c3575b1e44880e9b889d236caa1605d2938c38d01bdeb875ffe1104a1ef4",
       "sha512": "TPnM3IRzTIpROrFAOyHuZWoHZqicX/e5I2W1MnI8lQv787rPvULSQbizJoI9vx4SHVLI7/69gPDklI8l45IlYw=="
     }
-  }
+  },
+  "release_notes_version": "1.0.220"
 }

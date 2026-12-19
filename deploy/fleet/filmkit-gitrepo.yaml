@@ -1,0 +1,26 @@
+# Rancher Fleet GitRepo — 独立纳管 Filmkit（演播台引擎）
+#
+# 背景：
+#   deploy/k8s/studio.yaml 目前仍暂留在 memento 仓库中以保证线上 filmkit 不中断。
+#   一旦在内网 k3s 集群通过本清单注册独立 filmkit GitRepo 并确认 BundleDeployment Ready，
+#   即可平滑地把 studio.yaml 从 memento/deploy/k8s/kustomization.yaml 中移除，实现双项目完全解耦。
+#
+# 零停机迁移步骤（在可连 NAS k3s 的终端执行）：
+#   1) 确认 filmkit 仓库 deploy/k8s/ 中已包含最新 filmkit Deployment/Service/PVC（与当前 studio.yaml 对齐）
+#   2) 先在集群中注册本独立 GitRepo：
+#        KUBECONFIG=~/.kube/config-nas.yaml kubectl apply -f deploy/fleet/filmkit-gitrepo.yaml
+#   3) 观察独立 GitRepo 同步状态：
+#        KUBECONFIG=~/.kube/config-nas.yaml kubectl -n fleet-local get gitrepo,bundledeployment filmkit
+#   4) 确认 filmkit Pod 健康且无资源归属冲突后，再从 memento 的 deploy/k8s/kustomization.yaml 移除 studio.yaml
+apiVersion: fleet.cattle.io/v1alpha1
+kind: GitRepo
+metadata:
+  name: filmkit
+  namespace: fleet-local
+spec:
+  repo: https://github.com/ddong8/filmkit
+  branch: main
+  paths:
+    - deploy/k8s
+  pollingInterval: 30s
+  targetNamespace: memento

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, isAbsolute, posix, relative, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deviceFilePath } from "@memento/daemon";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { validateRemoteUrlSyntax } from "./url-safety";
 
 /** A notification shown twice within two minutes (from the push stream and the feed poll) is dropped;
@@ -291,8 +292,8 @@ export function classifyWillNavigate(opts: {
         ) {
           return "recover-app";
         }
-      } catch {
-        /* ignore unparseable currentUrl */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("navigation.parse_current_url", err);
       }
     }
 

@@ -20,15 +20,12 @@ import { DaemonHost } from "./daemon-host";
 import {
   createWebLoginAdopter,
   exchangeCollectorTokenForHandoff,
-  exchangeCollectorTokenForJwt,
-  loginWithPasswordForJwt,
-  reconcileDaemonAfterSwitch,
+  HANDOFF_TIMEOUT_MS,
   syncLastRouteFromWindow,
 } from "./desktop-auth";
 import {
-  dispatchServerMigration,
   ensureEmbeddedServerForSwitch,
-  parseMigrationRequest,
+  executeLocalServerMigration,
   registerAppMiscIpc,
   registerDaemonIpc,
   registerRecoveryIpc,
@@ -48,12 +45,13 @@ import {
   buildTrayContextMenu,
   createTrayIcon,
   daemonModeLabel,
+  DESKTOP_NAV_ITEMS,
   getOpenAtLoginSetting,
   installAppMenu,
   installDockMenu,
   registerDesktopGlobalShortcuts,
   setOpenAtLoginSetting,
-  type DesktopNavItem,
+  SWITCH_SERVER_MENU_LABEL,
 } from "./desktop-menus";
 import {
   bindWindowOpenHandler,
@@ -63,8 +61,11 @@ import {
   loadAppUrlWithRetry,
   loadBundledHtmlPage,
   navigateWindowToPath,
+  performServerSwitch,
+  performStandaloneRecoverySwitch,
   runDesktopStartupMode,
   showOrRestoreWindow,
+  shutdownDesktopServices,
   toggleButlerView,
   urlMatchesOrigin,
 } from "./desktop-navigation";
@@ -86,10 +87,12 @@ import {
   RecentOriginTracker,
   resolveEmbeddedBundleDir,
   setupWindowRevealFallback,
+  SHOW_WINDOW_FALLBACK_MS,
   showNativeMessageBox,
   spawnEmbeddedServerProcess,
   updateWindowTitleBarOverlay,
 } from "./desktop-window-chrome";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { disposeFrontmostAppWatcher } from "./frontmost-app";
 import {
   buildContextMenuItems,
@@ -109,26 +112,15 @@ import { LocalServer } from "./local-server";
 import { fetchTextWithLimits } from "./media-and-notify";
 import { MobileConnectManager } from "./mobile-connect";
 import { DesktopNotificationController } from "./notification-controller";
-import { normalizeServerProfileKey, ServerProfileStore } from "./server-profiles";
+import { ServerProfileStore } from "./server-profiles";
 import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type DownloadedUpdateInfo } from "./updater";
 
 const UPDATE_CHECK_MS = 6 * 60 * 60_000;
 const HIDDEN_ARG = "--hidden";
 const DAEMON_WATCHDOG_MS = 20_000;
-const HANDOFF_TIMEOUT_MS = 3_500;
-const SHOW_WINDOW_FALLBACK_MS = 1_200;
 const MAC_DEVELOPER_ID_AUTHORITY = "Authority=Developer ID Application";
 /** Installed by itself only when nothing runs and nobody is at the computer for this long. */
 const IDLE_INSTALL_SECONDS = 300;
-const SWITCH_SERVER_MENU_LABEL = "切换运行模式 / 服务器…";
-
-const DESKTOP_NAV_ITEMS: readonly DesktopNavItem[] = [
-  { label: "AI 执事", path: "/ask", accelerator: "CmdOrCtrl+1", inDock: true, inTray: false },
-  { label: "长期记忆", path: "/memory", accelerator: "CmdOrCtrl+2", inDock: true, inTray: true },
-  { label: "作息节律", path: "/daily", accelerator: "CmdOrCtrl+3", inDock: true, inTray: true },
-  { label: "工作待办", path: "/inbox", accelerator: "CmdOrCtrl+4", inDock: true, inTray: true },
-  { label: "全景总览", path: "/app", accelerator: "CmdOrCtrl+5", inDock: false, inTray: false },
-];
 
 let win: BrowserWindow | undefined;
 let tray: Tray | undefined;
@@ -200,45 +192,27 @@ function recoverWindowToCurrentServer(): void {
 }
 
 async function switchToStandaloneFromRecovery(): Promise<{ ok: boolean; error?: string }> {
-  const fixed = managedPolicy().serverUrl;
-  if (fixed) return { ok: false, error: `这台电脑的管理员已指定服务器 ${fixed}，不能改用本机服务` };
-  if (!localServer.embedded.isAvailable()) return { ok: false, error: "当前安装包未包含内置单机服务" };
-  switchingServer = true;
-  let handedOffToBoot = false;
-  try {
-    const embeddedUrl = localServer.embedded.url();
-    if (config?.serverUrl && config?.token) {
-      serverProfiles.save(config.serverUrl, { token: config.token, lastRoute: config.lastRoute });
-    }
-    const savedStandalone = serverProfiles.get(embeddedUrl);
-    recentPreviousOrigins.record(serverOrigins());
-    daemon.log(`Switching from recovery page to standalone mode: ${config?.serverUrl ?? "?"} -> ${embeddedUrl}`);
-    await detachWindowForSwitch(embeddedUrl, true);
-    config = { ...config, serverUrl: embeddedUrl, webUrl: undefined, token: savedStandalone?.token ?? "", lastRoute: savedStandalone?.lastRoute };
-    await saveConfig(config);
-    notificationController.restart();
-    await reconcileDaemonAfterSwitch(daemon, {
-      token: config.token,
-      serverUrl: config.serverUrl,
-      startIfToken: false,
-      warnLabel: "Daemon stop on standalone recovery error",
-    });
-    refreshTray();
-    if (win && !win.isDestroyed() && !savedStandalone?.token) {
-      const targetOrigin = new URL(embeddedUrl).origin;
-      await runWithTimeout(
-        () => win!.webContents.session.clearStorageData({ origin: targetOrigin, storages: ["cookies", "localstorage"] }),
-        4_000,
-      );
-    }
-    handedOffToBoot = true;
-    void bootEmbeddedAndLoad().finally(() => {
-      switchingServer = false;
-    });
-    return { ok: true };
-  } finally {
-    if (!handedOffToBoot) switchingServer = false;
-  }
+  return performStandaloneRecoverySwitch({
+    managedServerUrl: managedPolicy().serverUrl,
+    embeddedAvailable: localServer.embedded.isAvailable(),
+    embeddedUrl: () => localServer.embedded.url(),
+    getConfig: () => config,
+    setConfig: (next) => {
+      config = next;
+    },
+    saveConfig,
+    serverProfiles,
+    recordPreviousOrigins: () => recentPreviousOrigins.record(serverOrigins()),
+    detachWindowForSwitch,
+    restartNotifications: () => notificationController.restart(),
+    daemon,
+    refreshTray,
+    getWindow: () => win,
+    bootEmbeddedAndLoad,
+    setSwitchingServer: (active) => {
+      switchingServer = active;
+    },
+  });
 }
 
 async function bootEmbeddedAndLoad(): Promise<void> {
@@ -502,7 +476,9 @@ function startActiveAppTracker(): void {
   appUsage.start();
   try {
     powerMonitor.on("suspend", () => void appUsage.sync(true));
-  } catch {}
+  } catch (err) {
+    logDesktopDiagIfUnexpected("main.power_monitor_suspend", err);
+  }
 }
 
 function openServerSwitchFromChrome(): void {
@@ -580,16 +556,15 @@ function createTray(): void {
 async function shutdownBackgroundServices(): Promise<void> {
   if (shuttingDownServices) return;
   shuttingDownServices = true;
-  notificationController.stop();
-  disposeFrontmostAppWatcher();
-  const tasks: Promise<unknown>[] = [mobileConnect.stop().catch(() => {})];
-  if (daemon.mode === "running" || daemon.mode === "starting") {
-    tasks.push(daemon.stop().catch(() => {}));
-  }
-  if (localServer.embedded.isActive()) {
-    tasks.push(localServer.embedded.stop().catch(() => {}));
-  }
-  await Promise.allSettled(tasks);
+  await shutdownDesktopServices({
+    stopNotifications: () => notificationController.stop(),
+    disposeFrontmostWatcher: () => disposeFrontmostAppWatcher(),
+    stopMobileConnect: () => mobileConnect.stop(),
+    daemonMode: daemon.mode,
+    stopDaemon: () => daemon.stop(),
+    isEmbeddedActive: () => localServer.embedded.isActive(),
+    stopEmbedded: () => localServer.embedded.stop(),
+  });
 }
 
 async function checkForUpdates(manual: boolean): Promise<void> {
@@ -678,65 +653,30 @@ async function switchServer(cleanUrl: string, resetAuth: boolean): Promise<void>
 }
 
 async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<void> {
-  const previousServerUrl = config?.serverUrl ?? "";
-  daemon.log(`Switching server: ${previousServerUrl || "?"} -> ${cleanUrl}${resetAuth ? " (sign in again)" : ""}`);
-  if (previousServerUrl && config?.token) {
-    serverProfiles.save(previousServerUrl, { token: config.token, lastRoute: config.lastRoute });
-  }
-  recentPreviousOrigins.record(serverOrigins());
-  const switchingToEmbedded = isSameLocalOrigin(cleanUrl, localServer.embedded.url());
-  // Detach the window from the previous origin BEFORE mutating config or clearing storage,
-  // so the old page cannot emit 401 -> /auth/login navigations or hold Windows LevelDB locks.
-  await detachWindowForSwitch(cleanUrl, switchingToEmbedded);
-
-  const targetUrl = await ensureEmbeddedServerForSwitch({
+  await performServerSwitch({
     cleanUrl,
-    switchingToEmbedded,
-    localServer,
-    mobileConnect,
+    resetAuth,
+    getConfig: () => config,
+    saveConfig,
+    serverProfiles,
+    recordPreviousOrigins: () => recentPreviousOrigins.record(serverOrigins()),
+    embeddedUrl: () => localServer.embedded.url(),
+    detachWindowForSwitch,
+    ensureEmbeddedForSwitch: (url, switchingToEmbedded) =>
+      ensureEmbeddedServerForSwitch({
+        cleanUrl: url,
+        switchingToEmbedded,
+        localServer,
+        mobileConnect,
+        daemon,
+        getWindow: () => win,
+      }),
+    restartNotifications: () => notificationController.restart(),
     daemon,
+    refreshTray,
     getWindow: () => win,
+    loadApp,
   });
-
-  const sameServer = normalizeServerProfileKey(previousServerUrl) === normalizeServerProfileKey(targetUrl);
-  const restoredProfile = !sameServer ? serverProfiles.get(targetUrl) : null;
-
-  config.serverUrl = targetUrl;
-  config.webUrl = switchingToEmbedded ? undefined : targetUrl;
-  if (restoredProfile?.token) {
-    config.token = restoredProfile.token;
-    config.lastRoute = restoredProfile.lastRoute;
-  } else if (resetAuth) {
-    if (sameServer) serverProfiles.delete(targetUrl);
-    config.token = "";
-    config.lastRoute = undefined;
-  }
-  await saveConfig(config);
-
-  // Stop the previous server's SSE stream, wipe stale dedup state, and reconnect to the new server.
-  notificationController.restart();
-  await reconcileDaemonAfterSwitch(daemon, {
-    token: config.token,
-    serverUrl: config.serverUrl,
-    startIfToken: true,
-    warnLabel: "Daemon restart on server switch error",
-  });
-  refreshTray();
-
-  if (win && !win.isDestroyed()) {
-    const shouldResetTargetStorage = resetAuth && !restoredProfile?.token;
-    if (shouldResetTargetStorage) {
-      const targetOrigin = new URL(targetUrl).origin;
-      await runWithTimeout(
-        () => win!.webContents.session.clearStorageData({ origin: targetOrigin, storages: ["cookies", "localstorage"] }),
-        4_000,
-      );
-    }
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-    await loadApp(shouldResetTargetStorage ? "/auth/login" : undefined);
-  }
 }
 
 function setupIpc(): void {
@@ -760,8 +700,8 @@ function setupIpc(): void {
     nativeTheme.themeSource = next;
     try {
       saveDesktopPrefs(desktopPrefsPath(), { themeSource: next });
-    } catch {
-      /* ignore write errors in read-only env */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("main.save_desktop_prefs", err);
     }
     updateTitleBarOverlay();
     applyWindowMaterial();
@@ -810,37 +750,16 @@ function setupIpc(): void {
   });
 
   handle("local-server:migrate", async (e, raw: unknown) => {
-    const parsed = parseMigrationRequest(raw);
-    if (!parsed.ok) return { ok: false, error: parsed.error };
-    const { direction, remoteBase, remoteEmail, remotePassword, remoteToken: presetRemote } = parsed;
-    let localBase = localServer.url().replace(/\/+$/, "");
     const progress = (line: string) => {
       if (!e.sender.isDestroyed()) e.sender.send("local-server:progress", line);
     };
-
-    if (direction === "to-local" && !(await localServer.healthy(localBase))) {
-      progress("本机单机服务未启动，正在自动启动…");
-      const started = await localServer.start(progress);
-      if (!started.ok) return { ok: false, error: started.error || "无法自动启动本机单机服务" };
-      localBase = (started.url || localServer.url()).replace(/\/+$/, "");
-    }
-
-    const currentUrl = (config?.serverUrl || "").replace(/\/+$/, "");
-    const currentJwt = await webToken();
-    const exchange = (base: string, tok?: string | null) => exchangeCollectorTokenForJwt(base, tok, 10_000, "/api/auth/token-exchange");
-    const onLocal = normalizeServerProfileKey(currentUrl) === normalizeServerProfileKey(localBase);
-    const localToken =
-      (onLocal ? currentJwt : null) ||
-      (await exchange(localBase, serverProfiles.get(localBase)?.token)) ||
-      (await exchange(localBase, localServer.collectorToken())) ||
-      (await loginWithPasswordForJwt(localBase, remoteEmail, remotePassword));
-    const remoteToken =
-      presetRemote ||
-      (!onLocal && normalizeServerProfileKey(currentUrl) === normalizeServerProfileKey(remoteBase) ? currentJwt : null) ||
-      (await exchange(remoteBase, serverProfiles.get(remoteBase)?.token)) ||
-      (await loginWithPasswordForJwt(remoteBase, remoteEmail, remotePassword));
-
-    return dispatchServerMigration({ direction, localBase, remoteBase, localToken, remoteToken, onProgress: progress });
+    return executeLocalServerMigration(raw, {
+      localServer,
+      getConfig: () => config,
+      getWebToken: webToken,
+      serverProfiles,
+      onProgress: progress,
+    });
   });
 
   handle("shell:open-external", (_e, url: unknown) => {
@@ -894,7 +813,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on("will-quit", (event) => {
     try {
       globalShortcut.unregisterAll();
-    } catch {}
+    } catch (err) {
+      logDesktopDiagIfUnexpected("main.unregister_shortcuts", err);
+    }
     if (daemonWatchdogTimer) {
       clearInterval(daemonWatchdogTimer);
       daemonWatchdogTimer = null;
@@ -973,7 +894,9 @@ if (!app.requestSingleInstanceLock()) {
         if (quitting) return;
         void probeDaemonAfterResume(readLocalApiInfo);
       });
-    } catch {}
+    } catch (err) {
+      logDesktopDiagIfUnexpected("main.power_monitor_resume", err);
+    }
     // Signed in means a daemon runs against this server. A switch between 单机模式 and the server could leave
     // none (killed old daemon's pid file, a start that saw it still alive) or one still on the old server.
     daemonWatchdogTimer = setInterval(() => {

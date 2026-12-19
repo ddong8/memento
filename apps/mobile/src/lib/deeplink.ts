@@ -1,3 +1,5 @@
+import { logMobileDiagIfUnexpected } from "./diag-log";
+
 type DeepLinkListener = (targetPath: string) => void;
 type PairingLinkListener = (rawUrl: string) => void;
 
@@ -53,8 +55,8 @@ export function normalizeDeepLinkTarget(rawUrl?: string | null): string | null {
       if (decoded) {
         return decoded.startsWith("/") || decoded.startsWith("http") ? decoded : `/${decoded}`;
       }
-    } catch {
-      // fallback to standard parsing below
+    } catch (err) {
+      logMobileDiagIfUnexpected("deeplink.decode_target", err);
     }
   }
 

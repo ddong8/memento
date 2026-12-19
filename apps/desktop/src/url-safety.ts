@@ -1,5 +1,6 @@
 import { lookup as dnsLookupNative } from "node:dns/promises";
 import { isIP } from "node:net";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 
 export interface DnsAddressRecord {
   address: string;
@@ -459,8 +460,8 @@ export async function fetchWithSafeRedirects(
       const location = res.headers.get("location");
       try {
         await res.body?.cancel();
-      } catch {
-        /* ignore */
+      } catch (cancelErr) {
+        logDesktopDiagIfUnexpected("url_safety.redirect_body_cancel", cancelErr);
       }
       if (!location) {
         return { ok: false, error: `无效的重定向响应（HTTP ${res.status}）` };

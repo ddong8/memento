@@ -6,6 +6,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 
 export interface ServerProfileEntry {
   token: string;
@@ -73,14 +74,14 @@ export class ServerProfileStore {
     writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
     try {
       chmodSync(tmp, 0o600);
-    } catch {
-      /* windows */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("server_profiles.chmod_tmp", err, undefined, { extraExpectedCodes: ["EPERM", "ENOSYS"] });
     }
     renameSync(tmp, this.filePath);
     try {
       chmodSync(this.filePath, 0o600);
-    } catch {
-      /* windows */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("server_profiles.chmod_file", err, undefined, { extraExpectedCodes: ["EPERM", "ENOSYS"] });
     }
   }
 

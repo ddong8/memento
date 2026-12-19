@@ -5,6 +5,7 @@
 //   3) Bundled @memento/server on http://127.0.0.1:8770 proxying non-API routes to the local Next.js server
 // All persistent data lives under ~/.memento/server-data/ (pg/, storage/, backups/, .env).
 // Also provides bidirectional account data migration (standalone <-> cloud/enterprise server) with local backup.
+import { extractApiErrorMessage } from "@memento/core";
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -28,6 +29,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { parseEnv } from "./local-server";
 
 export type EmbeddedSpawner = (
@@ -167,10 +169,14 @@ function runFile(bin: string, args: string[], env: NodeJS.ProcessEnv = process.e
       clearTimeout(timer);
       try {
         child.stdout?.destroy();
-      } catch {}
+      } catch (err) {
+        logDesktopDiagIfUnexpected("embedded.run_stdout_destroy", err);
+      }
       try {
         child.stderr?.destroy();
-      } catch {}
+      } catch (err) {
+        logDesktopDiagIfUnexpected("embedded.run_stderr_destroy", err);
+      }
       done({ code, out });
     };
     const append = (buf: Buffer) => {
@@ -189,7 +195,9 @@ function runFile(bin: string, args: string[], env: NodeJS.ProcessEnv = process.e
     const timer = setTimeout(() => {
       try {
         child.kill();
-      } catch {}
+      } catch (err) {
+        logDesktopDiagIfUnexpected("embedded.run_timeout_kill", err);
+      }
       out += `\n[timeout after ${timeoutMs}ms]`;
       finish(1);
     }, timeoutMs);
@@ -256,8 +264,8 @@ export function pruneOldBackups(backupDir: string, keep = MAX_BACKUP_KEEP): stri
         let mtimeMs = 0;
         try {
           mtimeMs = statSync(full).mtimeMs;
-        } catch {
-          /* ignore */
+        } catch (err) {
+          logDesktopDiagIfUnexpected("embedded.backup_stat", err);
         }
         return { name, full, mtimeMs };
       })
@@ -267,12 +275,12 @@ export function pruneOldBackups(backupDir: string, keep = MAX_BACKUP_KEEP): stri
       try {
         rmSync(item.full, { force: true });
         removed.push(item.full);
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("embedded.backup_prune_rm", err);
       }
     }
-  } catch {
-    /* ignore */
+  } catch (err) {
+    logDesktopDiagIfUnexpected("embedded.backup_prune_dir", err);
   }
   return removed;
 }
@@ -440,15 +448,15 @@ function defaultSpawnServer(entry: string, env: NodeJS.ProcessEnv, onLog: (line:
     kill: () => {
       try {
         child.kill("SIGTERM");
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("embedded.child_sigterm", err);
       }
     },
     forceKill: () => {
       try {
         child.kill("SIGKILL");
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("embedded.child_sigkill", err);
       }
     },
     onExit: (cb) => {
@@ -610,6 +618,23 @@ export class EmbeddedServer {
     }
   }
 
+  /**
+   * Readiness probe targeting `/health/ready` (honoring 503 `draining` / `not_ready`),
+   * falling back to `/health` ONLY when `/health/ready` returns 404 for older server builds.
+   */
+  async readyCheck(url = this.url()): Promise<boolean> {
+    try {
+      const res = await fetch(`${url}/health/ready`, { signal: AbortSignal.timeout(2500) });
+      if (res.status === 404) {
+        return this.healthy(url);
+      }
+      const body = (await res.json().catch(() => null)) as { status?: string } | null;
+      return res.ok && body?.status === "ok";
+    } catch {
+      return false;
+    }
+  }
+
   private async webReady(url: string): Promise<boolean> {
     try {
       const res = await fetch(`${url}/auth/login`, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(2500) });
@@ -722,8 +747,8 @@ export class EmbeddedServer {
       this.pgRestartAttempts = 0;
       onLog("[supervisor] 内置 PostgreSQL 已恢复运行");
 
-      // Reconcile the API child if it crashed or fails /health after PostgreSQL went away
-      const apiOk = Boolean(this.proc && !this.proc.exited) && (await this.healthy(this.url()));
+      // Reconcile the API child if it crashed or fails /health/ready after PostgreSQL went away
+      const apiOk = Boolean(this.proc && !this.proc.exited) && (await this.readyCheck(this.url()));
       if (!apiOk && !this.stopping && this.ready && this.lastApiSpec) {
         onLog("[supervisor] PostgreSQL 恢复后正在重建内置服务端连接…");
         await this.terminateManagedChild(this.proc, Math.min(2000, this.stopTimeoutMs));
@@ -1021,8 +1046,8 @@ export class EmbeddedServer {
       writeFileSync(this.envPath(), envText, { mode: 0o600 });
       try {
         chmodSync(this.envPath(), 0o600);
-      } catch {
-        /* windows */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("embedded.chmod_env", err, undefined, { extraExpectedCodes: ["EPERM", "ENOSYS"] });
       }
       const envMap = parseEnv(envText);
 
@@ -1054,8 +1079,8 @@ export class EmbeddedServer {
         } finally {
           try {
             writeFileSync(pgPassFile, "");
-          } catch {
-            /* ignore */
+          } catch (err) {
+            logDesktopDiagIfUnexpected("embedded.pgpass_wipe", err);
           }
           rmSync(pgPassFile, { force: true });
         }
@@ -1144,7 +1169,7 @@ export class EmbeddedServer {
         );
         for (let i = 0; i < 60; i++) {
           if (apiExitedEarly || this.stopping) return false;
-          if (await this.healthy(url)) return true;
+          if (await this.readyCheck(url)) return true;
           await new Promise((r) => setTimeout(r, 500));
         }
         return false;
@@ -1261,8 +1286,8 @@ export async function migrateServerData(opts: MigrationOptions): Promise<Migrati
     tmpPath = null;
     try {
       chmodSync(backupPath, 0o600);
-    } catch {
-      /* windows */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("embedded.migrate_chmod_backup", err, undefined, { extraExpectedCodes: ["EPERM", "ENOSYS"] });
     }
     pruneOldBackups(backupDir, MAX_BACKUP_KEEP);
     log(`已保存本地备份（${(byteLength / 1024 / 1024).toFixed(2)} MB）：${backupPath}`);
@@ -1282,14 +1307,15 @@ export async function migrateServerData(opts: MigrationOptions): Promise<Migrati
     let impJson: Record<string, unknown> = {};
     try {
       impJson = JSON.parse(impText) as Record<string, unknown>;
-    } catch {
-      /* non-json */
+    } catch (parseErr) {
+      logDesktopDiagIfUnexpected("embedded.migrate_import_json", parseErr, undefined, { ignoreSyntaxError: true });
     }
     if (!impRes.ok) {
+      const detail = extractApiErrorMessage(impJson, impText);
       return {
         ok: false,
         backupPath,
-        error: `目标服务器导入失败（HTTP ${impRes.status}）：${String(impJson.detail || impText).slice(0, 240)}`,
+        error: `目标服务器导入失败（HTTP ${impRes.status}）：${detail.slice(0, 240)}`,
       };
     }
 
@@ -1306,8 +1332,8 @@ export async function migrateServerData(opts: MigrationOptions): Promise<Migrati
     if (tmpPath) {
       try {
         rmSync(tmpPath, { force: true });
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("embedded.migrate_cleanup_tmp", err);
       }
     }
   }

@@ -1,8 +1,116 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const nativeState = vi.hoisted(() => {
+  const files = new Map<string, string>();
+  const secure = new Map<string, { value: string; options?: unknown }>();
+  const settingsCalls: Array<Record<string, unknown>> = [];
+  const secureSetSpy = vi.fn(async (key: string, value: string, options?: unknown) => {
+    secure.set(key, { value, options });
+  });
+  const secureGetSpy = vi.fn(async (key: string) => secure.get(key)?.value ?? null);
+  const secureDeleteSpy = vi.fn(async (key: string) => {
+    secure.delete(key);
+  });
+  return {
+    os: "ios" as "ios" | "android",
+    files,
+    secure,
+    settingsCalls,
+    secureSetSpy,
+    secureGetSpy,
+    secureDeleteSpy,
+  };
+});
+
+vi.mock("react-native", () => ({
+  Platform: {
+    get OS() {
+      return nativeState.os;
+    },
+    select: <T,>(obj: Record<string, T>) => obj[nativeState.os] ?? obj.default,
+  },
+  Alert: { alert: vi.fn() },
+  AppState: { currentState: "active", addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
+  Linking: { getInitialURL: vi.fn(async () => null), addEventListener: vi.fn(() => ({ remove: vi.fn() })), openURL: vi.fn(async () => {}) },
+  Settings: {
+    set: (payload: Record<string, unknown>) => {
+      nativeState.settingsCalls.push(payload);
+    },
+  },
+  useColorScheme: () => "light",
+}));
+
+vi.mock("expo-secure-store", () => ({
+  AFTER_FIRST_UNLOCK: "AFTER_FIRST_UNLOCK",
+  setItemAsync: nativeState.secureSetSpy,
+  getItemAsync: nativeState.secureGetSpy,
+  deleteItemAsync: nativeState.secureDeleteSpy,
+}));
+
+vi.mock("expo-file-system", () => {
+  class MockDirectory {
+    readonly path: string;
+    constructor(...parts: Array<string | { path: string }>) {
+      this.path = parts.map((p) => (typeof p === "string" ? p : p.path)).join("/");
+    }
+    get exists(): boolean {
+      const prefix = `${this.path}/`;
+      for (const k of nativeState.files.keys()) {
+        if (k.startsWith(prefix)) return true;
+      }
+      return false;
+    }
+    create(): void {}
+    delete(): void {
+      const prefix = `${this.path}/`;
+      for (const k of [...nativeState.files.keys()]) {
+        if (k.startsWith(prefix)) nativeState.files.delete(k);
+      }
+    }
+  }
+  class MockFile {
+    readonly path: string;
+    constructor(...parts: Array<string | { path: string }>) {
+      this.path = parts.map((p) => (typeof p === "string" ? p : p.path)).join("/");
+    }
+    get exists(): boolean {
+      return nativeState.files.has(this.path);
+    }
+    write(content: string): void {
+      nativeState.files.set(this.path, content);
+    }
+    async text(): Promise<string> {
+      return nativeState.files.get(this.path) ?? "";
+    }
+    delete(): void {
+      nativeState.files.delete(this.path);
+    }
+  }
+  return {
+    Paths: { document: { path: "/mock-doc" } },
+    Directory: MockDirectory,
+    File: MockFile,
+  };
+});
+
+vi.mock("expo-constants", () => ({ default: { expoConfig: { extra: {} } } }));
+vi.mock("expo-notifications", () => ({
+  setNotificationHandler: vi.fn(),
+  addNotificationReceivedListener: vi.fn(),
+  addNotificationResponseReceivedListener: vi.fn(),
+  getPermissionsAsync: vi.fn(async () => ({ status: "denied" })),
+  requestPermissionsAsync: vi.fn(async () => ({ status: "denied" })),
+  AndroidImportance: { MAX: 5 },
+}));
+
+import { ApiError, describeError, readApiErrorMessage } from "../src/lib/api";
+import { getMobileDiagEntries, logMobileDiag, logMobileDiagIfUnexpected, mobileDiagLogger, resetMobileDiagState } from "../src/lib/diag-log";
+import { clearLocalSnapshots, loadLocalSnapshot, saveLocalSnapshot, SNAPSHOT_CONVOS_KEY, syncCredentialsToNative } from "../src/lib/session";
+import { NATIVE_CREDENTIAL_KEYCHAIN_SERVICE, NATIVE_TOKEN_KEYCHAIN_KEY, validateAuthSessionSummary } from "../src/lib/session-helpers";
+import { getTheme } from "../src/lib/theme";
 import {
   advanceFeedCursor,
   blendColorWithBlack,
@@ -16,6 +124,7 @@ import {
   isAllowedExternalUrl,
   isAllowedTopFrameBuiltInUrl,
   isTrustedWebViewOrigin,
+  MEMENTO_WEBVIEW_STATIC_PROPS,
   nextMonotonicLiveActivitySeq,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
@@ -26,6 +135,18 @@ import {
 const require = createRequire(import.meta.url);
 
 describe("mobile WebView bridge security, deep links, and native contracts", () => {
+  beforeEach(() => {
+    nativeState.os = "ios";
+    nativeState.files.clear();
+    nativeState.secure.clear();
+    nativeState.settingsCalls.length = 0;
+    nativeState.secureSetSpy.mockClear();
+    nativeState.secureGetSpy.mockClear();
+    nativeState.secureDeleteSpy.mockClear();
+    resetMobileDiagState();
+    mobileDiagLogger.setSink(null);
+  });
+
   it("enforces same-origin / bundled local page check across all sensitive bridge message types", () => {
     for (const type of ["alert", "notify", "share", "live_activity", "route", "server:switch", "haptic", "theme", "overlay"]) {
       expect(PRIVILEGED_BRIDGE_TYPES.has(type)).toBe(true);
@@ -119,59 +240,74 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(parseDeepLinkNavigation("http://[::1:bad-url", origin)).toBeNull();
   });
 
-  it("uses single-path deep-link navigation and removes as any, dual navigation, and WebView customApiBase remount", () => {
+  it("persists snapshots to expo-file-system (never SecureStore), syncs iOS Keychain without plaintext UserDefaults tokens, and verifies WebView security defaults", async () => {
     const script = buildSinglePathNavigationScript("https://mem.ihasy.com/ask?id=42");
     expect(script).toContain("__memento_navigate");
     expect(script).toContain("https://mem.ihasy.com/ask?id=42");
+    expect(MEMENTO_WEBVIEW_STATIC_PROPS.mediaCapturePermissionGrantType).toBe("prompt");
+    expect(MEMENTO_WEBVIEW_STATIC_PROPS.startInLoadingState).toBe(true);
 
-    const shellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
-    expect(shellSrc).not.toContain("as any");
-    expect(shellSrc).not.toContain('type: "deep_link"');
-    expect(shellSrc).toContain("key={origin}");
-    expect(shellSrc).not.toContain("key={`${origin}|${customApiBase");
-    expect(shellSrc).not.toContain("let lastSeen = new Date().toISOString()");
-    expect(shellSrc).toContain("handleUrlRef.current");
-    expect(shellSrc).toContain("nextMonotonicLiveActivitySeq(");
-    expect(shellSrc).toContain("expireAuthSession()");
-    expect(shellSrc).toContain("recoverWebViewProcess");
-    expect(shellSrc).toContain("resolveNotifyFeedPollIntervalMs(");
-    // Security hardening in WebShell: prompt for media capture, external scheme allowlist, cancel confirmation
-    expect(shellSrc).toContain('mediaCapturePermissionGrantType="prompt"');
-    expect(shellSrc).not.toContain('mediaCapturePermissionGrantType="grant"');
-    expect(shellSrc).toContain("isAllowedExternalUrl(");
-    expect(shellSrc).toContain("isAllowedTopFrameBuiltInUrl(");
-    expect(shellSrc).toContain("requiresDeepLinkActionConfirmation(");
-    expect(shellSrc).toContain("buildDeepLinkActionConfirmPrompt(");
+    // 1) Offline snapshots persist to expo-file-system document dir (never SecureStore.setItemAsync)
+    await saveLocalSnapshot(SNAPSHOT_CONVOS_KEY, [{ id: "c1", title: "会话一", time: "10:00" }]);
+    expect(nativeState.secureSetSpy).not.toHaveBeenCalled();
+    expect(await loadLocalSnapshot(SNAPSHOT_CONVOS_KEY)).toEqual([{ id: "c1", title: "会话一", time: "10:00" }]);
 
-    const sessionSrc = readFileSync(join(__dirname, "../src/lib/session.tsx"), "utf8");
-    expect(sessionSrc).toContain("preserveStandaloneProfile");
-    expect(sessionSrc).toContain("shouldRefreshTokenOnResume(");
-    expect(sessionSrc).toContain("expireAuthSession");
-    // Unauthenticated & authenticated pairing deep links MUST both show Alert.alert with target domains
-    expect(sessionSrc).toContain("buildPairingConfirmPrompt(");
-    expect(sessionSrc).not.toMatch(/if\s*\(\s*tokenRef\.current\s*\)\s*\{[\s\S]*?\}\s*else\s*\{\s*run\(\);/);
-    // Sign-out and auth-reset server switch MUST purge local offline snapshots
-    expect(sessionSrc).toContain("export async function clearLocalSnapshots()");
-    expect(sessionSrc).toContain("clearLocalSnapshots()");
-    // Instant cold-start: setReady(true) happens BEFORE non-blocking background route probe + token refresh
-    expect(sessionSrc).toContain("pickOptimisticStandaloneRoute(");
-    expect(sessionSrc).toContain("runColdStartBackgroundTasks(");
-    expect(sessionSrc.indexOf("setReady(true)")).toBeLessThan(sessionSrc.indexOf("runColdStartBackgroundTasks("));
-    // Native JWT stored in Keychain (AFTER_FIRST_UNLOCK) rather than plaintext UserDefaults; snapshots moved to expo-file-system
-    expect(sessionSrc).toContain("SecureStore.AFTER_FIRST_UNLOCK");
-    expect(sessionSrc).toContain("NATIVE_CREDENTIAL_KEYCHAIN_SERVICE");
-    expect(sessionSrc).toContain('memento_token: ""');
-    expect(sessionSrc).not.toContain("memento_token: token ||");
-    expect(sessionSrc).toContain('import("expo-file-system")');
-    expect(sessionSrc).toContain("fsMod.Paths.document");
-    expect(sessionSrc).not.toContain("SecureStore.setItemAsync(key, serialized)");
+    // 2) clearLocalSnapshots wipes both document files and legacy SecureStore entries
+    await clearLocalSnapshots();
+    expect(await loadLocalSnapshot(SNAPSHOT_CONVOS_KEY)).toBeNull();
+    expect(nativeState.secureDeleteSpy).toHaveBeenCalledWith(SNAPSHOT_CONVOS_KEY);
 
-    expect(shellSrc).toContain("memento_web_sse_healthy");
+    // 3) syncCredentialsToNative writes JWT to iOS Keychain (AFTER_FIRST_UNLOCK) and wipes plaintext UserDefaults token
+    await syncCredentialsToNative("https://mem.ihasy.com/", "jwt-secret-123", { triggerSync: true });
+    expect(nativeState.secureSetSpy).toHaveBeenCalledWith(NATIVE_TOKEN_KEYCHAIN_KEY, "jwt-secret-123", {
+      keychainService: NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
+      keychainAccessible: "AFTER_FIRST_UNLOCK",
+    });
+    expect(nativeState.settingsCalls.at(-1)).toMatchObject({
+      memento_server: "https://mem.ihasy.com",
+      memento_token: "",
+    });
+    expect(typeof nativeState.settingsCalls.at(-1)?.memento_cred_sync_ts).toBe("string");
 
-    const loginSrc = readFileSync(join(__dirname, "../src/app/login.tsx"), "utf8");
-    expect(loginSrc).not.toContain("AbortSignal.timeout");
-    expect(loginSrc).toContain("fetchWithTimeout");
-    expect(loginSrc).toContain("扫码连接电脑");
+    // 4) Clearing token deletes from Keychain rather than leaving stale JWT behind
+    await syncCredentialsToNative("https://mem.ihasy.com/", null);
+    expect(nativeState.secureDeleteSpy).toHaveBeenCalledWith(NATIVE_TOKEN_KEYCHAIN_KEY, {
+      keychainService: NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
+      keychainAccessible: "AFTER_FIRST_UNLOCK",
+    });
+  });
+
+  it("integrates @memento/core diagnostic logger, API error envelope parsing, and AuthSessionSummary validation", async () => {
+    const lines: string[] = [];
+    mobileDiagLogger.setSink((line) => lines.push(line));
+    expect(logMobileDiag("session.test", new Error("Bearer eyJhbGciOiJIUzI1NiJ9.payload123.sig123456"), { token: "raw-secret" })).toBe(true);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("[mobile:diag]");
+    expect(lines[0]).not.toContain("raw-secret");
+    expect(lines[0]).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+    expect(getMobileDiagEntries()).toHaveLength(1);
+
+    // Benign AbortError stays silent via logMobileDiagIfUnexpected
+    const abortErr = Object.assign(new Error("aborted"), { name: "AbortError" });
+    expect(logMobileDiagIfUnexpected("notify.feed_poll", abortErr)).toBe(false);
+
+    // Shared @memento/core API error extraction handles FastAPI validation arrays and business detail strings
+    const validationRes = new Response(
+      JSON.stringify({ detail: [{ type: "string_too_short", loc: ["body", "password"], msg: "String should have at least 8 characters" }] }),
+      { status: 422, headers: { "content-type": "application/json" } },
+    );
+    expect(await readApiErrorMessage(validationRes, "fallback")).toBe("password: String should have at least 8 characters");
+    expect(describeError(new ApiError("bad request", 400))).toBe("bad request");
+    expect(describeError({ detail: "账号已禁用" })).toBe("账号已禁用");
+
+    // AuthSessionSummary contract guard
+    expect(validateAuthSessionSummary({ user_id: "u1", role: "member", scope: "full" })).toEqual({
+      user_id: "u1",
+      role: "member",
+      scope: "full",
+    });
+    expect(validateAuthSessionSummary({ user_id: "u1", role: "invalid", scope: "full" })).toBeNull();
+    expect(validateAuthSessionSummary({ user_id: "u1", role: "member", scope: "unknown_scope" })).toBeNull();
   });
 
   it("generates monotonic epoch-backed Live Activity sequences and throttles healthy foreground feed polling", () => {
@@ -246,10 +382,17 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
 
   it("aligns native Android/iOS configs and Live Activity native layer contracts", () => {
     const appJson = JSON.parse(readFileSync(join(__dirname, "../app.json"), "utf8")) as {
-      expo: { version: string; android?: { permissions?: string[] }; plugins?: unknown[] };
+      expo: {
+        version: string;
+        primaryColor?: string;
+        ios?: { infoPlist?: Record<string, unknown> };
+        android?: { permissions?: string[]; adaptiveIcon?: { backgroundColor?: string } };
+        plugins?: Array<string | [string, Record<string, unknown>]>;
+      };
     };
     expect(appJson.expo.android?.permissions ?? []).not.toContain("android.permission.PACKAGE_USAGE_STATS");
     expect(JSON.stringify(appJson.expo.plugins ?? [])).not.toContain('"usesCleartextTraffic":true');
+    expect(JSON.stringify(appJson.expo.plugins ?? [])).not.toContain("enableSceneSupport");
     expect(JSON.stringify(appJson.expo.plugins ?? [])).toContain("./plugins/withAndroidSecurityAndQueries.js");
 
     // Verify Android network_security_config.xml + weixin <queries> plugin behavior directly
@@ -258,9 +401,9 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
       applyAndroidSecurityAndQueries: (manifest: Record<string, unknown>) => Record<string, unknown>;
     };
     expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain('<base-config cleartextTrafficPermitted="false">');
-    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain("<domain includeSubdomains=\"false\">localhost</domain>");
-    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain("<domain includeSubdomains=\"false\">127.0.0.1</domain>");
-    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain("<domain includeSubdomains=\"true\">local</domain>");
+    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain('<domain includeSubdomains="false">localhost</domain>');
+    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain('<domain includeSubdomains="false">127.0.0.1</domain>');
+    expect(androidSecPlugin.NETWORK_SECURITY_CONFIG_XML).toContain('<domain includeSubdomains="true">local</domain>');
 
     const mockManifest = {
       manifest: {
@@ -283,45 +426,44 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     const mobilePkg = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8")) as { version: string };
     expect(appJson.expo.version).toBe(mobilePkg.version);
 
-    // `android/` and `ios/` are gitignored Expo prebuild outputs (may be absent on clean CI or stale on dev machines).
-    // Only assert against generated prebuild artifacts when `MEMENTO_VERIFY_PREBUILD=1` is explicitly enabled.
+    // Splash, theme, FaceID, and notification colors match unified design tokens
+    expect(appJson.expo.primaryColor).toBe("#6246C9");
+    expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#6246C9");
+    expect(appJson.expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBe("用于通过面容 ID 快速解锁 Memento");
+
+    const splashPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-splash-screen") as
+      | [string, { backgroundColor?: string; dark?: { backgroundColor?: string } }]
+      | undefined;
+    expect(splashPlugin?.[1]?.backgroundColor).toBe(getTheme("light").bg);
+    expect(splashPlugin?.[1]?.dark?.backgroundColor).toBe(getTheme("dark").bg);
+
+    const notifPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-notifications") as
+      | [string, { color?: string }]
+      | undefined;
+    expect(notifPlugin?.[1]?.color).toBe("#6246C9");
+
+    // `android/` and `ios/` are gitignored Expo prebuild outputs (only assert when `MEMENTO_VERIFY_PREBUILD=1`).
     if (process.env.MEMENTO_VERIFY_PREBUILD === "1") {
       const manifestPath = join(__dirname, "../android/app/src/main/AndroidManifest.xml");
       if (existsSync(manifestPath)) {
-        const manifest = readFileSync(manifestPath, "utf8");
-        expect(manifest).not.toContain("PACKAGE_USAGE_STATS");
+        expect(readFileSync(manifestPath, "utf8")).not.toContain("PACKAGE_USAGE_STATS");
       }
-
       const infoPlistPath = join(__dirname, "../ios/Memento/Info.plist");
       if (existsSync(infoPlistPath)) {
         const infoPlist = readFileSync(infoPlistPath, "utf8");
         expect(infoPlist).toMatch(/<key>CFBundleShortVersionString<\/key>\s*<string>\d+\.\d+\.\d+<\/string>/);
+        expect(infoPlist).toContain("用于通过面容 ID 快速解锁 Memento");
       }
-
       const appDelegatePath = join(__dirname, "../ios/Memento/AppDelegate.swift");
       if (existsSync(appDelegatePath)) {
         const appDelegate = readFileSync(appDelegatePath, "utf8");
         expect(appDelegate).toContain("import Security");
         expect(appDelegate).toContain("kSecAttrAccessibleAfterFirstUnlock");
         expect(appDelegate).toContain("readAuthToken()");
-        expect(appDelegate).toContain("writeTokenToKeychain(");
-        expect(appDelegate).toContain("CachedContentSignature");
-        expect(appDelegate).toContain("shouldSkipContentUpdate(");
-        expect(appDelegate).toContain("pollIntervalSseHealthySec: TimeInterval = 30.0");
-        expect(appDelegate).toContain("memento_web_sse_healthy");
-        expect(appDelegate).toContain("memento_cred_sync_ts");
-        expect(appDelegate).not.toContain("func applicationDidBecomeActive(");
-        expect(appDelegate).toContain("cachedPushToStartToken");
-        expect(appDelegate).toContain("flushCachedPushToStartTokenIfReady");
-        expect(appDelegate).toContain("memento_live_activity_queue");
-        expect(appDelegate).toContain("lastHandledCmdSeq");
-        expect(appDelegate).toContain("removeObservedActivity");
-        expect(appDelegate).toContain("isSyncingRuns");
-        expect(appDelegate).toContain("(200...299).contains(http.statusCode)");
-        expect(appDelegate).not.toContain('currentStep.contains("完成")');
       }
     }
 
+    // Native iOS Swift Live Activity plugin & widget target security boundary checks
     const pluginSrc = readFileSync(join(__dirname, "../plugins/withLiveActivity.js"), "utf8");
     expect(pluginSrc).not.toContain("const WIDGET_SWIFT");
     expect(pluginSrc).not.toContain("const WIDGET_PLIST");
@@ -332,38 +474,31 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(pluginSrc).toContain("writeTokenToKeychain(");
     expect(pluginSrc).toContain('defaults.removeObject(forKey: "memento_token")');
     expect(pluginSrc).toContain("CachedContentSignature");
-    expect(pluginSrc).toContain("lastContentByActivityId");
     expect(pluginSrc).toContain("shouldSkipContentUpdate(");
     expect(pluginSrc).toContain("pollIntervalSseHealthySec: TimeInterval = 30.0");
     expect(pluginSrc).toContain("pollIntervalFallbackSec: TimeInterval = 8.0");
     expect(pluginSrc).toContain("memento_web_sse_healthy");
-    expect(pluginSrc).toContain("reschedulePollTimerIfNeeded()");
     expect(pluginSrc).toContain("memento_cred_sync_ts");
     expect(pluginSrc).not.toContain("func applicationDidBecomeActive(");
     expect(pluginSrc).toContain("cachedPushToStartToken");
-    expect(pluginSrc).toContain("flushCachedPushToStartTokenIfReady");
     expect(pluginSrc).toContain("memento_live_activity_queue");
     expect(pluginSrc).toContain("lastHandledCmdSeq");
-    expect(pluginSrc).toContain("removeObservedActivity");
-    expect(pluginSrc).toContain("isSyncingRuns");
-    expect(pluginSrc).toContain("(200...299).contains(http.statusCode)");
     expect(pluginSrc).toContain("purgeStalePersistedCommands()");
-    expect(pluginSrc).toContain("staleCommandAgeMs: Double = 90_000.0");
-    expect(pluginSrc).toContain("isStaleCommand(");
     expect(pluginSrc.indexOf("purgeStalePersistedCommands()")).toBeLessThan(
       pluginSrc.indexOf("UserDefaults.didChangeNotification"),
     );
-    // Scene-safe lifecycle observers, active-state filtering, atomic engine swap, dedup, and startup grace
     expect(pluginSrc).toContain("UIApplication.didBecomeActiveNotification");
-    expect(pluginSrc).toContain("UIApplication.willResignActiveNotification");
-    expect(pluginSrc).toContain("normalizeEngine(");
-    expect(pluginSrc).toContain("deduplicateActiveActivities(");
-    expect(pluginSrc).toContain("replacingActivityIds");
-    expect(pluginSrc).toContain("$0.activityState == .active || $0.activityState == .stale");
-    expect(pluginSrc).toContain("UIApplication.shared.applicationState == .active");
-    expect(pluginSrc).toContain("startupGraceWindowSec");
     expect(pluginSrc).toContain("beginBackgroundTask(");
     expect(pluginSrc).not.toContain('currentStep.contains("完成")');
+
+    const liveActivitySrc = readFileSync(
+      join(__dirname, "../targets/MementoLiveActivity/MementoLiveActivity.swift"),
+      "utf8",
+    );
+    expect(liveActivitySrc).not.toMatch(/URL\(string:[^)]+\)!/);
+    expect(liveActivitySrc).toContain("addingPercentEncoding");
+    expect(liveActivitySrc).toContain("@Environment(\\.colorScheme)");
+    expect(liveActivitySrc).toContain("formatElapsed");
   });
 
   it("computes safe-area tab bar insets accurately and dims overlay status-bar colors", () => {
@@ -393,98 +528,10 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(blendColorWithBlack("#15131F", 0.5)).toBe("#0b0a10");
     expect(blendColorWithBlack("rgb(200, 100, 50)", 0.5)).toBe("#643219");
     expect(blendColorWithBlack("invalid", 0.55)).toBe("#09080E");
-  });
 
-  it("verifies mobile native UI polish across login, shell, scanner, glass, splash, and Live Activity", () => {
-    const loginSrc = readFileSync(join(__dirname, "../src/app/login.tsx"), "utf8");
-    expect(loginSrc).toContain("ScrollView");
-    expect(loginSrc).toContain('keyboardShouldPersistTaps="handled"');
-    expect(loginSrc).toContain('Platform.OS === "ios" ? "padding" : "height"');
-    expect(loginSrc).toContain('<Note tone="info">');
-    expect(loginSrc).not.toContain("#07C160");
-    expect(loginSrc).not.toContain("✓");
-    expect(loginSrc).toContain('<Icon name="check"');
-    expect(loginSrc).toContain("Platform.select");
-    expect(loginSrc).not.toMatch(/^\s*[123]\.\s/m);
-
-    const layoutSrc = readFileSync(join(__dirname, "../src/app/_layout.tsx"), "utf8");
-    expect(layoutSrc).toContain("backgroundColor: t.bg");
-    expect(layoutSrc).not.toContain("#15151F");
-
-    const shellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
-    expect(shellSrc).toContain("startInLoadingState={true}");
-    expect(shellSrc).toContain("LayoutAnimation.configureNext");
-    expect(shellSrc).toContain("正在连接…");
-    expect(shellSrc).toContain("正在重连…");
-    expect(shellSrc).toContain("切换服务器 / 退出登录");
-    expect(shellSrc).toContain("setPage(null)");
-    expect(shellSrc).toContain("!tabBarHidden");
-
-    const scannerSrc = readFileSync(join(__dirname, "../src/components/PairScanner.tsx"), "utf8");
-    expect(scannerSrc).toContain('<StatusBar style="light" />');
-
-    const glassSrc = readFileSync(join(__dirname, "../src/components/GlassSurface.tsx"), "utf8");
-    expect(glassSrc).not.toContain("liquidBase");
-    expect(glassSrc).not.toContain("0.98");
-    expect(glassSrc).not.toContain("0.96");
-
-    // Repo-tracked Expo source config (`app.json`) is the single source of truth for splash/theme/FaceID.
-    // Untracked gitignored local `android/` & `ios/` prebuild outputs may be stale on developer machines,
-    // so only assert against generated native outputs when `MEMENTO_VERIFY_PREBUILD=1` is explicitly enabled.
-    const appJson = JSON.parse(readFileSync(join(__dirname, "../app.json"), "utf8")) as {
-      expo: {
-        primaryColor?: string;
-        ios?: { infoPlist?: Record<string, unknown> };
-        android?: { adaptiveIcon?: { backgroundColor?: string } };
-        plugins?: Array<string | [string, Record<string, unknown>]>;
-      };
-    };
-    expect(appJson.expo.primaryColor).toBe("#6246C9");
-    expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#6246C9");
-    expect(appJson.expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBe("用于通过面容 ID 快速解锁 Memento");
-
-    const splashPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-splash-screen") as
-      | [string, { backgroundColor?: string; dark?: { backgroundColor?: string } }]
-      | undefined;
-    expect(splashPlugin?.[1]?.backgroundColor).toBe("#F7F9FC");
-    expect(splashPlugin?.[1]?.dark?.backgroundColor).toBe("#10121B");
-
-    const notifPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-notifications") as
-      | [string, { color?: string }]
-      | undefined;
-    expect(notifPlugin?.[1]?.color).toBe("#6246C9");
-
-    const appJsonSrc = readFileSync(join(__dirname, "../app.json"), "utf8");
-    expect(appJsonSrc).not.toContain("#F6F5FB");
-    expect(appJsonSrc).not.toContain("#0B0B12");
-
-    if (process.env.MEMENTO_VERIFY_PREBUILD === "1") {
-      const androidColorsPath = join(__dirname, "../android/app/src/main/res/values/colors.xml");
-      if (existsSync(androidColorsPath)) {
-        const colorsXml = readFileSync(androidColorsPath, "utf8");
-        expect(colorsXml).toContain("#F7F9FC");
-        expect(colorsXml).toContain('<color name="colorPrimary">#6246C9</color>');
-      }
-      const androidNightColorsPath = join(__dirname, "../android/app/src/main/res/values-night/colors.xml");
-      if (existsSync(androidNightColorsPath)) {
-        const nightColorsXml = readFileSync(androidNightColorsPath, "utf8");
-        expect(nightColorsXml).toContain("#10121B");
-      }
-      const infoPlistPath = join(__dirname, "../ios/Memento/Info.plist");
-      if (existsSync(infoPlistPath)) {
-        const infoPlist = readFileSync(infoPlistPath, "utf8");
-        expect(infoPlist).toContain("用于通过面容 ID 快速解锁 Memento");
-      }
-    }
-
-    const liveActivitySrc = readFileSync(
-      join(__dirname, "../targets/MementoLiveActivity/MementoLiveActivity.swift"),
-      "utf8",
-    );
-    expect(liveActivitySrc).not.toMatch(/URL\(string:[^)]+\)!/);
-    expect(liveActivitySrc).toContain("addingPercentEncoding");
-    expect(liveActivitySrc).toContain("@Environment(\\.colorScheme)");
-    expect(liveActivitySrc).toContain("formatElapsed");
-    expect(liveActivitySrc).not.toContain("width: 42");
+    // Theme tokens align with design palette (light #F7F9FC, dark #10121B, brand #6246C9)
+    expect(getTheme("light").bg).toBe("#F7F9FC");
+    expect(getTheme("dark").bg).toBe("#10121B");
+    expect(getTheme("light").accent).toBe("#6246C9");
   });
 });

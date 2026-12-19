@@ -1,5 +1,6 @@
 // Which app is in front, sampled every 15 seconds while the user is active, summed per day and sent to the
 // server's life rhythm (POST /api/life/rhythm). Split out of main.ts.
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { ACTIVE_APP_SAMPLE_MS, ACTIVE_APP_SAMPLE_SEC } from "./frontmost-app";
 import { getTodayKey } from "./helpers";
 
@@ -53,8 +54,8 @@ export class AppUsageTracker {
       const day = this.today();
       const stats = (this.secondsByDay[day] ??= {});
       stats[appName] = (stats[appName] || 0) + ACTIVE_APP_SAMPLE_SEC;
-    } catch {
-      // ignore
+    } catch (err) {
+      logDesktopDiagIfUnexpected("app_usage.sample", err);
     }
   }
 

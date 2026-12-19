@@ -1,5 +1,7 @@
 import { NativeModules, Platform, Share } from "react-native";
 
+import { logMobileDiagIfUnexpected } from "./diag-log";
+
 export interface NativeFileShareRequest {
   url: string;
   filename?: string;
@@ -25,8 +27,8 @@ export function sanitizeMobileShareFilename(rawName?: string, fallbackUrl?: stri
     try {
       const parsed = new URL(fallbackUrl);
       candidate = decodeURIComponent(parsed.pathname.split("/").pop() || "");
-    } catch {
-      // ignore
+    } catch (err) {
+      logMobileDiagIfUnexpected("file_share.parse_fallback_url", err);
     }
   }
   const base = candidate
@@ -87,8 +89,8 @@ export async function shareRemoteFileNatively(req: NativeFileShareRequest): Prom
     const cacheDir = new fsMod.Directory(fsMod.Paths.cache, SHARE_CACHE_SUBDIR);
     try {
       cacheDir.create({ intermediates: true, idempotent: true });
-    } catch {
-      // already exists
+    } catch (err) {
+      logMobileDiagIfUnexpected("file_share.cache_dir_create", err, undefined, { extraExpectedCodes: ["EEXIST"] });
     }
 
     // Best-effort LRU cache cap so repeated large video shares do not exhaust device storage
@@ -98,13 +100,13 @@ export async function shareRemoteFileNatively(req: NativeFileShareRequest): Prom
         for (const old of existing.slice(0, existing.length - MAX_MOBILE_CACHED_FILES + 1)) {
           try {
             old.delete();
-          } catch {
-            // ignore
+          } catch (err) {
+            logMobileDiagIfUnexpected("file_share.cache_evict_item", err);
           }
         }
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logMobileDiagIfUnexpected("file_share.cache_evict", err);
     }
 
     const destFile = new fsMod.File(cacheDir, filename);
@@ -136,8 +138,9 @@ export async function shareRemoteFileNatively(req: NativeFileShareRequest): Prom
         return { ok: true, mode: mode === "wechat" ? "android-wechat" : "android-chooser" };
       }
     }
-  } catch {
+  } catch (err) {
     // Fall back to sharing link below if file download or native share fails
+    logMobileDiagIfUnexpected("file_share.native_download_fallback", err, { platform: Platform.OS });
   }
 
   try {

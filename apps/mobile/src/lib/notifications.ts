@@ -3,6 +3,7 @@ import * as Notifications from "expo-notifications";
 import { Alert, Linking, Platform } from "react-native";
 
 import { fetchWithTimeout, type FetchLike } from "./api";
+import { logMobileDiagIfUnexpected } from "./diag-log";
 import { createNotifyDedupe } from "./notify-dedupe";
 
 export const IOS_NOTIFICATION_PERMISSIONS = {
@@ -164,8 +165,9 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
         return tokenData.data.trim();
       }
     }
-  } catch {
+  } catch (err) {
     // fallback to native APNs / FCM
+    logMobileDiagIfUnexpected("notifications.expo_push_token", err);
   }
 
   // 2. Fallback to native APNs / FCM device push token

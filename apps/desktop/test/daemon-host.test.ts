@@ -195,7 +195,9 @@ describe("desktop daemon host", () => {
     } finally {
       try {
         dummy.kill();
-      } catch {}
+      } catch (err) {
+        void err;
+      }
       server.close();
     }
   });
@@ -223,7 +225,9 @@ describe("desktop daemon host", () => {
     } finally {
       try {
         stubborn.kill("SIGKILL");
-      } catch {}
+      } catch (err) {
+        void err;
+      }
     }
   });
 

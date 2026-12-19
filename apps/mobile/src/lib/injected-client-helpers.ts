@@ -99,7 +99,7 @@ const THEME_AND_OVERLAY_BRIDGE = `
     const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(167, 139, 250, 0.15)" : "rgba(98, 70, 201, 0.10)");
     const fg = pick("--aurora-fg2", isDark ? "#CDD4E3" : "#343D52");
     let glass = root.getAttribute("data-glass") !== "off";
-    try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) {}
+    try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) { void e; }
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: "theme", bg: surface, pageBg, surface, border, accent, accentSoft, fg, dark: isDark, glass }));
     }
@@ -130,7 +130,7 @@ const HAPTIC_AND_SHARE_BRIDGE = `
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: "haptic", style: style || "light" }));
       }
-    } catch (e) {}
+    } catch (e) { void e; }
   };
 
   // 3. Native Share Bridge
@@ -207,7 +207,7 @@ const ROUTE_AND_ALERT_BRIDGE = `
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: "alert", title: "Memento 提示", body: String(msg ?? "") }));
       }
-    } catch (e) {}
+    } catch (e) { void e; }
   };
 `;
 

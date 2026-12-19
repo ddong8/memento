@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { Readable } from "node:stream";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { fetchWithSafeRedirects, type DnsLookupFn } from "./url-safety";
 
 export const DEFAULT_FETCH_TEXT_TIMEOUT_MS = 15_000;
@@ -27,8 +28,8 @@ export function nodeReadableToWebStream(stream: Readable): ReadableStream<Uint8A
           closed = true;
           try {
             controller.close();
-          } catch {
-            /* already closed/cancelled */
+          } catch (closeErr) {
+            logDesktopDiagIfUnexpected("media.stream_close", closeErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
           }
           return;
         }
@@ -40,8 +41,8 @@ export function nodeReadableToWebStream(stream: Readable): ReadableStream<Uint8A
           closed = true;
           try {
             controller.error(err);
-          } catch {
-            /* already closed/cancelled */
+          } catch (ctrlErr) {
+            logDesktopDiagIfUnexpected("media.stream_error", ctrlErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
           }
         }
       }
@@ -54,8 +55,8 @@ export function nodeReadableToWebStream(stream: Readable): ReadableStream<Uint8A
         } else {
           await web.cancel(reason);
         }
-      } catch {
-        /* ignore cancel errors */
+      } catch (cancelErr) {
+        logDesktopDiagIfUnexpected("media.stream_cancel", cancelErr);
       }
       if (!stream.destroyed) {
         stream.destroy();
@@ -120,8 +121,8 @@ export async function fetchTextWithLimits(
       if (Number.isFinite(declared) && declared > maxBytes) {
         try {
           await res.body?.cancel();
-        } catch {
-          /* ignore */
+        } catch (cancelErr) {
+          logDesktopDiagIfUnexpected("media.fetch_text_cancel_oversize", cancelErr);
         }
         return { error: `响应内容超过大小上限（${Math.round(maxBytes / (1024 * 1024))}MB）` };
       }
@@ -209,8 +210,8 @@ export function dispatchPlatformNotificationFallback(
       execFileFn("notify-send", ["--", cleanTitle, cleanBody], { timeout: 5_000 }, () => {});
       return true;
     }
-  } catch {
-    /* ignore */
+  } catch (err) {
+    logDesktopDiagIfUnexpected("notify.platform_cli_fallback", err, { platform });
   }
   return false;
 }

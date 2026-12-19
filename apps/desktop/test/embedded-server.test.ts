@@ -184,13 +184,6 @@ describe("embedded single-installer server helpers", () => {
   });
 
   it("streams multi-chunk migrateServerData via temp file + openAsBlob and cleans up temp files on empty/failed exports", async () => {
-    // Source verification: never buffer the full ZIP via expRes.arrayBuffer() or new Blob([zipBuf])
-    const srcText = readFileSync(join(__dirname, "../src/embedded-server.ts"), "utf8");
-    expect(srcText).toContain("createWriteStream(");
-    expect(srcText).toContain("openAsBlob(");
-    expect(srcText).not.toContain("expRes.arrayBuffer()");
-    expect(srcText).not.toContain("new Blob([zipBuf]");
-
     // 1) Multi-chunk 256 KB stream round-trip
     const chunksOut = Array.from({ length: 16 }, (_, i) => Buffer.alloc(16 * 1024, 65 + i));
     const expectedPayload = Buffer.concat(chunksOut);
@@ -459,11 +452,6 @@ describe("embedded single-installer server helpers", () => {
   });
 
   it("self-heals crashed embedded PostgreSQL before restarting api and passes -t 6 to pg_ctl stop (never pkill -f)", async () => {
-    const srcText = readFileSync(join(__dirname, "../src/embedded-server.ts"), "utf8");
-    expect(srcText).not.toContain("pkill -f");
-    expect(srcText).toContain('"-t", "6", "stop"');
-    expect(srcText).toContain("--encoding=UTF8");
-
     const bundle = mkTmp();
     const dataDir = mkTmp();
     mkdirSync(join(bundle, "server"), { recursive: true });
@@ -564,6 +552,7 @@ describe("embedded single-installer server helpers", () => {
       const stopCall = pgCmdLog.find((c) => c.args.includes("stop"));
       expect(stopCall).toBeTruthy();
       expect(stopCall!.args).toEqual(expect.arrayContaining(["-m", "fast", "-w", "-t", "6", "stop"]));
+      expect(pgCmdLog.every((c) => !c.bin.includes("pkill"))).toBe(true);
     } finally {
       await emb.stop().catch(() => {});
       for (const h of apiHandles) {
@@ -847,6 +836,147 @@ describe("embedded single-installer server helpers", () => {
         s.close();
         s.closeAllConnections?.();
       }
+    }
+  });
+
+  it("real forked HTTP lifecycle: falls back on port conflict, waits for /health/ready (503 -> 200) alongside /health, and drains gracefully on stop()", async () => {
+    const bundle = mkTmp();
+    const dataDir = mkTmp();
+    mkdirSync(join(bundle, "server"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "bin"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension"), { recursive: true });
+    writeFileSync(join(bundle, "embedded-pg", "native", "bin", process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension", "vector.control"), "");
+
+    // Write a real Node HTTP server script forked by EmbeddedServer's default spawner:
+    // - /health answers 200 immediately (liveness)
+    // - /health/ready returns 503 not_ready for the first 2 probes, then 200 ok (readiness)
+    // - On SIGTERM: flips /health/ready to 503 draining, closes HTTP server, and exits cleanly
+    const serverScript = `
+import http from "node:http";
+const port = Number(process.env.MEMENTO_PORT);
+let readyProbes = 0;
+let draining = false;
+const srv = http.createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", version: "test-lifecycle" }));
+    return;
+  }
+  if (req.url === "/health/ready") {
+    readyProbes += 1;
+    if (draining) {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "draining", db: "ok" }));
+      return;
+    }
+    if (readyProbes < 3) {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "not_ready", db: "initializing" }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", db: "ok", redis: "local", cluster: "local", probes: readyProbes }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+srv.listen(port, "127.0.0.1", () => {
+  console.log("REAL_SERVER_LISTENING:" + port);
+});
+process.on("SIGTERM", () => {
+  draining = true;
+  console.log("REAL_SERVER_DRAINING");
+  setTimeout(() => {
+    srv.close(() => {
+      console.log("REAL_SERVER_CLOSED");
+      process.exit(0);
+    });
+    srv.closeAllConnections?.();
+  }, 60);
+});
+`;
+    writeFileSync(join(bundle, "server", "main.mjs"), serverScript, "utf8");
+
+    // Occupy the preferred port with a real TCP server to force port conflict fallback
+    const blocker = createServer((_req, res) => {
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", () => r()));
+    const occupiedPort = (blocker.address() as AddressInfo).port;
+
+    let pgRunning = false;
+    const lifecycleEvents: string[] = [];
+    const runFileFn = async (bin: string, args: string[]) => {
+      if (bin.includes("initdb")) {
+        writeFileSync(join(dataDir, "pg", "PG_VERSION"), "16\n");
+        return { code: 0, out: "ok" };
+      }
+      if (args.includes("status")) return pgRunning ? { code: 0, out: "running" } : { code: 3, out: "stopped" };
+      if (args.includes("start")) {
+        pgRunning = true;
+        lifecycleEvents.push("pg:start");
+        return { code: 0, out: "started" };
+      }
+      if (args.includes("stop")) {
+        pgRunning = false;
+        lifecycleEvents.push("pg:stop");
+        return { code: 0, out: "stopped" };
+      }
+      return { code: 0, out: "ok" };
+    };
+
+    // NOTE: No spawnServer mock — uses EmbeddedServer's REAL default child_process.fork spawner!
+    const emb = new EmbeddedServer({
+      bundleDir: bundle,
+      dataDir,
+      port: occupiedPort,
+      requireWeb: false,
+      runFileFn,
+      pgHealthCheckIntervalMs: 0,
+      stopTimeoutMs: 2500,
+    });
+
+    const logs: string[] = [];
+    try {
+      const started = await emb.start((line) => {
+        logs.push(line);
+        if (line.includes("REAL_SERVER_CLOSED")) lifecycleEvents.push("child:closed");
+      });
+      expect(started.ok, `start failed: ${started.error}`).toBe(true);
+      expect(started.url).toBeTruthy();
+      expect(started.url).not.toBe(`http://127.0.0.1:${occupiedPort}`);
+      expect(logs.some((l) => l.includes("REAL_SERVER_LISTENING:"))).toBe(true);
+
+      // Verify live HTTP /health and /health/ready endpoints on the real forked child
+      const healthRes = await fetch(`${started.url}/health`);
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toEqual({ status: "ok", version: "test-lifecycle" });
+
+      const readyRes = await fetch(`${started.url}/health/ready`);
+      expect(readyRes.status).toBe(200);
+      const readyBody = (await readyRes.json()) as { status: string; db: string; probes: number };
+      expect(readyBody.status).toBe("ok");
+      expect(readyBody.db).toBe("ok");
+      // Proves start() waited through the initial 503 not_ready probes until >=3rd probe returned 200
+      expect(readyBody.probes).toBeGreaterThanOrEqual(4);
+      expect(await emb.readyCheck(started.url)).toBe(true);
+
+      // Graceful stop: sends SIGTERM, child drains & closes BEFORE pg_ctl stop runs
+      await emb.stop();
+      expect(emb.getHealth().state).toBe("stopped");
+      expect(logs.some((l) => l.includes("REAL_SERVER_DRAINING"))).toBe(true);
+      expect(lifecycleEvents.indexOf("child:closed")).toBeGreaterThan(-1);
+      expect(lifecycleEvents.indexOf("pg:stop")).toBeGreaterThan(lifecycleEvents.indexOf("child:closed"));
+
+      // After stop(), both /health and /health/ready are unreachable
+      expect(await emb.healthy(started.url)).toBe(false);
+      expect(await emb.readyCheck(started.url)).toBe(false);
+    } finally {
+      await emb.stop().catch(() => {});
+      await new Promise<void>((r) => blocker.close(() => r()));
     }
   });
 });

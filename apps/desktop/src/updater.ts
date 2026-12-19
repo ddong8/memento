@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 
 const execFileAsync = promisify(execFile);
 
@@ -670,8 +671,8 @@ export async function performMacUpdateInstall(
   } catch (err) {
     try {
       rmSync(tempExtractDir, { recursive: true, force: true });
-    } catch {
-      /* ignore */
+    } catch (cleanupErr) {
+      logDesktopDiagIfUnexpected("updater.cleanup_temp_extract", cleanupErr);
     }
     if (err instanceof UpdateIntegrityError) {
       // Never fall back to quitAndInstall when cryptographic checksum or Info.plist verification failed.

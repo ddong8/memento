@@ -2,8 +2,12 @@ import { app, BrowserWindow, dialog, Menu, MenuItem, nativeImage, utilityProcess
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, release as osRelease } from "node:os";
 import { join } from "node:path";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import type { EmbeddedProcessHandle } from "./embedded-server";
 import { hasConfiguredServer, type ContextMenuTemplateEntry } from "./helpers";
+
+/** Fallback delay before revealing a hidden-at-construct window if ready-to-show never fires. */
+export const SHOW_WINDOW_FALLBACK_MS = 1_200;
 
 /**
  * Windows: no system title bar above the app's own top bar (like VS Code, Teams, the new Outlook). The
@@ -68,8 +72,8 @@ export function spawnEmbeddedServerProcess(
     kill: () => {
       try {
         child.kill();
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("window_chrome.kill_embedded_child", err);
       }
     },
     onExit: (cb) => {
@@ -91,8 +95,8 @@ export function findSavedCollectorConfigFile(): string | undefined {
     if (!existsSync(file)) continue;
     try {
       if (hasConfiguredServer(readFileSync(file, "utf8"))) return name;
-    } catch {
-      /* ignore unreadable config */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("window_chrome.read_saved_config", err, { file: name });
     }
   }
   return undefined;
@@ -130,7 +134,9 @@ export function applyWindowMaterialTo(
     try {
       w.setVibrancy(null);
       w.setBackgroundColor(opts.backgroundColor);
-    } catch {}
+    } catch (err) {
+      logDesktopDiagIfUnexpected("window_chrome.apply_material_darwin", err);
+    }
     return;
   }
   if (IS_WIN11_PLUS) {
@@ -139,19 +145,25 @@ export function applyWindowMaterialTo(
       // never flashes a transparent black rectangle before first paint.
       w.setBackgroundColor(opts.backgroundColor);
       w.setBackgroundMaterial(glass ? "mica" : "none");
-    } catch {}
+    } catch (err) {
+      logDesktopDiagIfUnexpected("window_chrome.apply_material_win11", err);
+    }
     return;
   }
   try {
     w.setBackgroundColor(opts.backgroundColor);
-  } catch {}
+  } catch (err) {
+    logDesktopDiagIfUnexpected("window_chrome.apply_background", err);
+  }
 }
 
 export function updateWindowTitleBarOverlay(w: BrowserWindow | undefined, dark: boolean): void {
   if (!MERGED_TITLE_BAR || !w || w.isDestroyed()) return;
   try {
     w.setTitleBarOverlay(buildTitleBarOverlay(dark, w.getContentSize()[0]));
-  } catch {}
+  } catch (err) {
+    logDesktopDiagIfUnexpected("window_chrome.titlebar_overlay", err);
+  }
 }
 
 export function bindMergedTitleBarResize(w: BrowserWindow, onBreakpointCross: () => void): void {
@@ -211,8 +223,8 @@ export function clearWebCacheOnNewVersion(w: BrowserWindow | undefined): void {
   let last = "";
   try {
     last = readFileSync(marker, "utf8").trim();
-  } catch {
-    // first start
+  } catch (err) {
+    logDesktopDiagIfUnexpected("window_chrome.read_cache_version", err);
   }
   if (last === app.getVersion() || !w || w.isDestroyed()) return;
   w.webContents.session

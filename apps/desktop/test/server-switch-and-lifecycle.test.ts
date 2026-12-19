@@ -1,8 +1,20 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import type { CollectorConfig } from "@memento/daemon";
 
+vi.mock("electron", () => ({
+  app: { getVersion: () => "1.0.219", isPackaged: false, getPath: () => tmpdir() },
+  BrowserWindow: { fromWebContents: () => undefined },
+  ipcMain: { handle: vi.fn() },
+  net: { fetch: vi.fn() },
+  shell: { openExternal: vi.fn(), openPath: vi.fn(), showItemInFolder: vi.fn() },
+}));
+
+import type { DaemonHost } from "../src/daemon-host";
+import { executeLocalServerMigration } from "../src/desktop-ipc-server";
+import { performServerSwitch, shutdownDesktopServices } from "../src/desktop-navigation";
 import { DesktopNotificationController } from "../src/notification-controller";
 import { normalizeServerProfileKey, ServerProfileStore } from "../src/server-profiles";
 
@@ -76,8 +88,8 @@ describe("desktop server profile persistence, notification SSE restart & lifecyc
               () => {
                 try {
                   controller.close();
-                } catch {
-                  /* already closed */
+                } catch (err) {
+                  void err;
                 }
               },
               { once: true },
@@ -160,47 +172,136 @@ describe("desktop server profile persistence, notification SSE restart & lifecyc
     }
   });
 
-  it("enforces main.ts multi-server origin-scoped clearing, quit skip-when-inactive, focus rebinding, watchdog cleanup, and to-local migration auto-start", () => {
-    const mainTs = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
+  it("enforces origin-scoped storage clearing, profile restoration, inactive embedded shutdown skip, and to-local migration auto-start at runtime", async () => {
+    const dir = mkTmp();
+    const store = new ServerProfileStore(join(dir, "profiles.json"));
+    store.save("http://127.0.0.1:8770", { token: "local-saved-tok", lastRoute: "/memory" });
 
-    // 1) Never do an unscoped global clearStorageData across all origins
-    const clearMatches = [...mainTs.matchAll(/clearStorageData\(\{([^}]+)\}\)/g)];
-    expect(clearMatches.length).toBeGreaterThanOrEqual(2);
-    for (const m of clearMatches) {
-      expect(m[1]).toContain("origin:");
-    }
+    // 1) Switching to a server WITH a saved profile restores token/route and skips clearStorageData
+    const clearSpy = vi.fn(async () => {});
+    const restartNotifySpy = vi.fn();
+    const loadAppSpy = vi.fn(async () => {});
+    const fakeWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      restore: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(),
+      webContents: { session: { clearStorageData: clearSpy } },
+    } as unknown as Electron.BrowserWindow;
+    const fakeDaemon = {
+      mode: "running",
+      log: vi.fn(),
+      stopAll: vi.fn(async () => {}),
+      start: vi.fn(async () => {}),
+      setNoToken: vi.fn(),
+    } as unknown as DaemonHost;
 
-    // 2) Quit handler and shutdown only stop embedded server when actually started/active in this session
-    expect(mainTs).toContain("const needEmbeddedStop = localServer.embedded.isActive();");
-    expect(mainTs).toContain("if (localServer.embedded.isActive())");
-    expect(mainTs).not.toContain("const needEmbeddedStop = localServer.embedded.isAvailable();");
+    const cfg: CollectorConfig = { serverUrl: "https://mem.ihasy.com", token: "cloud-tok", lastRoute: "/ask" } as CollectorConfig;
+    await performServerSwitch({
+      cleanUrl: "http://127.0.0.1:8770",
+      resetAuth: true,
+      getConfig: () => cfg,
+      saveConfig: async () => {},
+      serverProfiles: store,
+      recordPreviousOrigins: vi.fn(),
+      embeddedUrl: () => "http://127.0.0.1:8770",
+      detachWindowForSwitch: async () => {},
+      ensureEmbeddedForSwitch: async (url) => url,
+      restartNotifications: restartNotifySpy,
+      daemon: fakeDaemon,
+      refreshTray: vi.fn(),
+      getWindow: () => fakeWin,
+      loadApp: loadAppSpy,
+    });
+    expect(store.get("https://mem.ihasy.com")?.token).toBe("cloud-tok");
+    expect(cfg.token).toBe("local-saved-tok");
+    expect(cfg.lastRoute).toBe("/memory");
+    expect(restartNotifySpy).toHaveBeenCalledTimes(1);
+    expect(clearSpy).not.toHaveBeenCalled();
+    expect(loadAppSpy).toHaveBeenCalledWith(undefined);
 
-    // 3) Watchdog timer is saved and cleared during will-quit
-    expect(mainTs).toContain("daemonWatchdogTimer = setInterval(");
-    expect(mainTs).toContain("clearInterval(daemonWatchdogTimer)");
+    // 2) Switching to a brand-new server with resetAuth clears ONLY target origin (never unscoped global clear)
+    await performServerSwitch({
+      cleanUrl: "https://brand-new.example.com",
+      resetAuth: true,
+      getConfig: () => cfg,
+      saveConfig: async () => {},
+      serverProfiles: store,
+      recordPreviousOrigins: vi.fn(),
+      embeddedUrl: () => "http://127.0.0.1:8770",
+      detachWindowForSwitch: async () => {},
+      ensureEmbeddedForSwitch: async (url) => url,
+      restartNotifications: restartNotifySpy,
+      daemon: fakeDaemon,
+      refreshTray: vi.fn(),
+      getWindow: () => fakeWin,
+      loadApp: loadAppSpy,
+    });
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(clearSpy).toHaveBeenCalledWith({
+      origin: "https://brand-new.example.com",
+      storages: ["cookies", "localstorage"],
+    });
+    expect(loadAppSpy).toHaveBeenLastCalledWith("/auth/login");
 
-    // 4) Window focus listener is bound inside createWindow for every window instance
-    const createWinStart = mainTs.indexOf("function createWindow(");
-    const createWinEnd = mainTs.indexOf("async function navigateApp(", createWinStart);
-    const createWinBody = mainTs.slice(createWinStart, createWinEnd);
-    expect(createWinBody).toContain('win.on("focus"');
-    expect(createWinBody).toContain("notificationController.onWindowFocus()");
+    // 3) shutdownDesktopServices skips embedded stop when inactive and invokes it when active
+    const stopEmbeddedInactive = vi.fn(async () => ({ ok: true }));
+    await shutdownDesktopServices({
+      stopNotifications: vi.fn(),
+      disposeFrontmostWatcher: vi.fn(),
+      stopMobileConnect: async () => {},
+      daemonMode: "stopped",
+      stopDaemon: vi.fn(async () => {}),
+      isEmbeddedActive: () => false,
+      stopEmbedded: stopEmbeddedInactive,
+    });
+    expect(stopEmbeddedInactive).not.toHaveBeenCalled();
 
-    // 5) Server switches restart the notification controller and persist/restore server profiles
-    const doSwitchStart = mainTs.indexOf("async function doSwitchServer(");
-    const setupIpcStart = mainTs.indexOf("function setupIpc()", doSwitchStart);
-    const doSwitchBody = mainTs.slice(doSwitchStart, setupIpcStart);
-    expect(doSwitchBody).toContain("serverProfiles.save(");
-    expect(doSwitchBody).toContain("serverProfiles.get(targetUrl)");
-    expect(doSwitchBody).toContain("notificationController.restart()");
+    const stopEmbeddedActive = vi.fn(async () => ({ ok: true }));
+    await shutdownDesktopServices({
+      stopNotifications: vi.fn(),
+      disposeFrontmostWatcher: vi.fn(),
+      stopMobileConnect: async () => {},
+      daemonMode: "running",
+      stopDaemon: vi.fn(async () => {}),
+      isEmbeddedActive: () => true,
+      stopEmbedded: stopEmbeddedActive,
+    });
+    expect(stopEmbeddedActive).toHaveBeenCalledTimes(1);
 
-    // 6) to-local migration auto-starts local server and uses /api/auth/token-exchange + local collector token
-    const migrateStart = mainTs.indexOf('handle("local-server:migrate"');
-    const migrateEnd = mainTs.indexOf('handle("shell:open-external"', migrateStart);
-    const migrateBody = mainTs.slice(migrateStart, migrateEnd);
-    expect(migrateBody).toContain('direction === "to-local" && !(await localServer.healthy(localBase))');
-    expect(migrateBody).toContain("await localServer.start(progress)");
-    expect(migrateBody).toContain("/api/auth/token-exchange");
-    expect(migrateBody).toContain("localServer.collectorToken()");
+    // 4) executeLocalServerMigration auto-starts unhealthy local server for `to-local` and exchanges local collector token
+    const startLocalSpy = vi.fn(async () => ({ ok: true, url: "http://127.0.0.1:8775" }));
+    const migrateSpy = vi.fn(async () => ({ ok: true, counts: { documents: 4 } }));
+    const exchangeSpy = vi.fn(async (_base: string, tok?: string | null) => (tok === "local-collector-tok" ? "local-jwt" : null));
+
+    const migRes = await executeLocalServerMigration(
+      { direction: "to-local", remoteUrl: "https://mem.ihasy.com", remoteToken: "remote-jwt" },
+      {
+        localServer: {
+          url: () => "http://127.0.0.1:8770",
+          healthy: async () => false,
+          start: startLocalSpy,
+          collectorToken: () => "local-collector-tok",
+        },
+        getConfig: () => ({ serverUrl: "https://mem.ihasy.com" } as CollectorConfig),
+        getWebToken: async () => null,
+        serverProfiles: { get: () => null },
+        onProgress: vi.fn(),
+        exchangeFn: exchangeSpy,
+        migrateFn: migrateSpy,
+      },
+    );
+    expect(startLocalSpy).toHaveBeenCalledTimes(1);
+    expect(exchangeSpy).toHaveBeenCalledWith("http://127.0.0.1:8775", "local-collector-tok");
+    expect(migrateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fromUrl: "https://mem.ihasy.com",
+        fromToken: "remote-jwt",
+        toUrl: "http://127.0.0.1:8775",
+        toToken: "local-jwt",
+      }),
+    );
+    expect(migRes.ok).toBe(true);
   });
 });

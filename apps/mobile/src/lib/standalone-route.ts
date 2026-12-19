@@ -3,6 +3,9 @@
 // Priority 2: Tailscale Serve (private WireGuard HTTPS, if installed)
 // Priority 3: Stateless Blind HTTPS Relay (4G/5G anywhere, zero DB/storage on relay server)
 
+import { extractApiErrorMessage, type RefreshTokenPayload } from "@memento/core";
+import { logMobileDiagIfUnexpected } from "./diag-log";
+
 export const DEFAULT_UI_ORIGIN = "https://mem.ihasy.com";
 const DEFAULT_RELAY_ORIGIN = "https://relay.ihasy.com";
 
@@ -168,8 +171,8 @@ export function isTrustedPairingUiOrigin(
     if (!clean) continue;
     try {
       endpointUrls.push(new URL(clean));
-    } catch {
-      /* ignore */
+    } catch (err) {
+      logMobileDiagIfUnexpected("standalone.parse_endpoint_url", err);
     }
   }
 
@@ -418,19 +421,19 @@ export async function claimPairingCode(
       });
       clearTimeout(timer);
       if (res.ok) {
-        const data = (await res.json()) as { access_token?: string };
+        const data = (await res.json()) as Partial<RefreshTokenPayload>;
         if (data.access_token) {
           return { accessToken: data.access_token, route, profile };
         }
         lastError = "桌面端未返回登录凭据";
         continue;
       }
-      const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
+      const errBody = await res.json().catch(() => null);
       // 401/403 means the desktop answered and rejected the code (expired or already used) — stop immediately.
       if (res.status === 401 || res.status === 403 || res.status === 429) {
-        throw new Error(errBody.detail || "配对码已失效或已过期，请在桌面端刷新二维码后重试");
+        throw new Error(extractApiErrorMessage(errBody, "配对码已失效或已过期，请在桌面端刷新二维码后重试"));
       }
-      lastError = errBody.detail || `桌面端返回 HTTP ${res.status}`;
+      lastError = extractApiErrorMessage(errBody, `桌面端返回 HTTP ${res.status}`);
     } catch (e) {
       clearTimeout(timer);
       if (e instanceof Error && /配对码|失效|过期|Too many/i.test(e.message)) {

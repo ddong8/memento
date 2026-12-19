@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ManagedPolicy } from "@memento/daemon";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { activateWeChatApp, formatShareTextForWeChat, stageShareFile, writeFileToOsClipboard } from "./file-share";
 import { guardLocalFileAccess, normalizeLocalFilePath } from "./local-file-guard";
 
@@ -186,8 +187,8 @@ export function openSystemShareLinkMenu(
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
         safeUrl = parsed.toString();
       }
-    } catch {
-      // ignore invalid url
+    } catch (err) {
+      logDesktopDiagIfUnexpected("share.parse_link_url", err);
     }
   }
   const texts: string[] = [];

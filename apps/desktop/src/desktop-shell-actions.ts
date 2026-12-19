@@ -4,6 +4,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { CollectorConfig } from "@memento/daemon";
 import { AppUsageTracker } from "./app-usage";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { getFrontmostAppName } from "./frontmost-app";
 import { createNotificationDeduper, isBundledStaticPage, normalizeMenuItems } from "./helpers";
 import { dispatchPlatformNotificationFallback } from "./media-and-notify";
@@ -51,8 +52,9 @@ export function showDesktopNotification(opts: {
       });
       notification.show();
       return;
-    } catch {
+    } catch (err) {
       // fall through to platform CLI fallback
+      logDesktopDiagIfUnexpected("notify.electron_native", err);
     }
   }
 

@@ -1,3 +1,9 @@
+import {
+  isAuthSessionSummary,
+  isTokenScope,
+  type AuthSessionSummary,
+  type RefreshTokenPayload,
+} from "@memento/core";
 import { fetchWithTimeout, type FetchLike } from "./api";
 import { DEFAULT_UI_ORIGIN, type ResolvedRoute, type StandaloneProfile } from "./standalone-route";
 import type { OfflineSnapshotItem } from "./webview-bridge";
@@ -156,6 +162,13 @@ export type TokenRefreshOutcome =
   | { kind: "unauthorized" }
   | { kind: "keep-existing"; token: string };
 
+/** Validate a `/api/auth/me` or session summary payload against `@memento/core`'s shared auth contract. */
+export function validateAuthSessionSummary(raw: unknown): AuthSessionSummary | null {
+  if (!isAuthSessionSummary(raw)) return null;
+  if (!isTokenScope(raw.scope)) return null;
+  return raw;
+}
+
 /**
  * Refresh the persisted JWT during cold start with an 8s AbortController timeout so poor networks
  * never trap the mobile app on a permanent blank screen.
@@ -179,7 +192,7 @@ export async function refreshStoredToken(
       fetchImpl,
     );
     if (res.ok) {
-      const body = (await res.json().catch(() => null)) as { access_token?: string } | null;
+      const body = (await res.json().catch(() => null)) as Partial<RefreshTokenPayload> | null;
       if (body?.access_token) {
         return { kind: "refreshed", token: body.access_token };
       }

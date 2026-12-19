@@ -1,9 +1,11 @@
+import type { RefreshTokenPayload } from "@memento/core";
 import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, type AppStateStatus, Linking, Platform, Settings } from "react-native";
 
-import { ApiError, fetchWithTimeout } from "./api";
+import { ApiError, fetchWithTimeout, readApiErrorMessage } from "./api";
 import { isPairingDeepLink, subscribePairingDeepLink } from "./deeplink";
+import { logMobileDiagIfUnexpected } from "./diag-log";
 import { registerForPushNotificationsAsync, syncPushTokenToServer, unregisterPushTokenFromServer } from "./notifications";
 import {
   NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
@@ -49,13 +51,13 @@ export async function saveLocalSnapshot(key: string, data: unknown): Promise<voi
     const dir = new fsMod.Directory(fsMod.Paths.document, SNAPSHOT_DIR_NAME);
     try {
       dir.create({ intermediates: true, idempotent: true });
-    } catch {
-      // directory already exists
+    } catch (err) {
+      logMobileDiagIfUnexpected("session.snapshot_dir_create", err, undefined, { extraExpectedCodes: ["EEXIST"] });
     }
     const file = new fsMod.File(dir, snapshotFileName(key));
     file.write(serialized);
-  } catch {
-    // silent fallback on storage failure
+  } catch (err) {
+    logMobileDiagIfUnexpected("session.snapshot_save", err, { key });
   }
 }
 
@@ -68,8 +70,8 @@ export async function loadLocalSnapshot<T>(key: string): Promise<T | null> {
       const raw = await file.text();
       if (raw) return JSON.parse(raw) as T;
     }
-  } catch {
-    // silent fallback on file read failure
+  } catch (err) {
+    logMobileDiagIfUnexpected("session.snapshot_load_file", err, { key }, { ignoreSyntaxError: true });
   }
   try {
     const legacy = await SecureStore.getItemAsync(key);
@@ -79,8 +81,8 @@ export async function loadLocalSnapshot<T>(key: string): Promise<T | null> {
       void SecureStore.deleteItemAsync(key).catch(() => {});
       return parsed;
     }
-  } catch {
-    // silent fallback
+  } catch (err) {
+    logMobileDiagIfUnexpected("session.snapshot_load_legacy", err, { key }, { ignoreSyntaxError: true });
   }
   return null;
 }
@@ -93,7 +95,8 @@ export async function clearLocalSnapshots(): Promise<void> {
     if (dir.exists) {
       dir.delete();
     }
-  } catch {
+  } catch (dirErr) {
+    logMobileDiagIfUnexpected("session.snapshot_clear_dir", dirErr);
     // Fallback: best-effort delete known snapshot files individually if directory removal failed
     try {
       const fsMod = await import("expo-file-system");
@@ -102,8 +105,8 @@ export async function clearLocalSnapshots(): Promise<void> {
         const file = new fsMod.File(dir, snapshotFileName(key));
         if (file.exists) file.delete();
       }
-    } catch {
-      // silent fallback
+    } catch (err) {
+      logMobileDiagIfUnexpected("session.snapshot_clear_fallback", err);
     }
   }
   await Promise.all([
@@ -118,7 +121,7 @@ export async function clearLocalSnapshots(): Promise<void> {
  * - Any legacy plaintext `memento_token` in UserDefaults is actively wiped.
  * - Passing `triggerSync: true` bumps `memento_cred_sync_ts` after Keychain write completes so Swift syncs with a fresh token.
  */
-async function syncCredentialsToNative(
+export async function syncCredentialsToNative(
   apiBase: string,
   token: string | null,
   opts: { triggerSync?: boolean } = {},
@@ -306,8 +309,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (storedToken && pushTok) {
           await unregisterPushTokenFromServer(apiBaseRef.current, storedToken, pushTok);
         }
-      } catch {
-        // ignore network errors on sign out
+      } catch (err) {
+        logMobileDiagIfUnexpected("session.signout_unregister_push", err);
       }
       const deletions: Array<Promise<void>> = [
         SecureStore.deleteItemAsync(TOKEN_KEY),
@@ -533,10 +536,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       15_000,
     );
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { detail?: string };
-      throw new ApiError(res.status === 401 ? "邮箱或密码不对" : data.detail || `登录失败（${res.status}）`, res.status);
+      const msg = res.status === 401 ? "邮箱或密码不对" : await readApiErrorMessage(res, `登录失败（${res.status}）`);
+      throw new ApiError(msg, res.status);
     }
-    const { access_token } = (await res.json()) as { access_token: string };
+    const { access_token } = (await res.json()) as RefreshTokenPayload;
     await Promise.all([
       SecureStore.setItemAsync(SERVER_KEY, base),
       SecureStore.setItemAsync(TOKEN_KEY, access_token),
@@ -611,8 +614,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       15_000,
     );
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { detail?: string };
-      throw new ApiError(data.detail || `注销失败（${res.status}）`, res.status);
+      throw new ApiError(await readApiErrorMessage(res, `注销失败（${res.status}）`), res.status);
     }
     await signOut();
   }, [apiBase, token, signOut]);

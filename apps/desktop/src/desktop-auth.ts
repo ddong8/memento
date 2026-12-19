@@ -1,8 +1,35 @@
+import {
+  extractApiErrorMessage,
+  isAuthSessionSummary,
+  isTokenScope,
+  type AuthSessionSummary,
+  type RefreshTokenPayload,
+} from "@memento/core";
 import type { BrowserWindow } from "electron";
 import type { CollectorConfig } from "@memento/daemon";
 import type { DaemonHost } from "./daemon-host";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import type { ServerProfileStore } from "./server-profiles";
 import { runWithTimeout } from "./updater";
+
+/** Max wait time for collector-token -> Web handoff exchange before opening login directly. */
+export const HANDOFF_TIMEOUT_MS = 3_500;
+
+/**
+ * Extract the authenticated user's `collector_token` from a `/api/auth/me` payload,
+ * validating shared `@memento/core` auth session contract fields when present.
+ */
+export function extractCollectorTokenFromProfile(raw: unknown): string | null {
+  if (isAuthSessionSummary(raw)) {
+    const tok = raw.collector_token?.trim();
+    return tok || null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Partial<AuthSessionSummary>;
+  if (rec.scope !== undefined && !isTokenScope(rec.scope)) return null;
+  const tok = typeof rec.collector_token === "string" ? rec.collector_token.trim() : "";
+  return tok || null;
+}
 
 /**
  * Signs the window in with the device's collector token when it has one and
@@ -23,7 +50,7 @@ export async function exchangeCollectorTokenForHandoff(opts: {
       signal: AbortSignal.timeout(opts.timeoutMs),
     });
     if (!res.ok) return undefined;
-    const { access_token } = (await res.json()) as { access_token?: string };
+    const { access_token } = (await res.json()) as Partial<RefreshTokenPayload>;
     return access_token
       ? `${opts.serverOrigin}/auth/handoff#token=${encodeURIComponent(access_token)}&next=${encodeURIComponent(opts.next)}`
       : undefined;
@@ -47,7 +74,7 @@ export async function exchangeCollectorTokenForJwt(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!r.ok) return null;
-    const body = (await r.json().catch(() => null)) as { access_token?: string } | null;
+    const body = (await r.json().catch(() => null)) as Partial<RefreshTokenPayload> | null;
     return body?.access_token ?? null;
   } catch {
     return null;
@@ -68,7 +95,7 @@ export async function loginWithPasswordForJwt(
       signal: AbortSignal.timeout(15_000),
     });
     if (!r.ok) return null;
-    const body = (await r.json().catch(() => null)) as { access_token?: string } | null;
+    const body = (await r.json().catch(() => null)) as Partial<RefreshTokenPayload> | null;
     return body?.access_token ?? null;
   } catch {
     return null;
@@ -118,9 +145,13 @@ export function createWebLoginAdopter(deps: WebLoginAdopterDeps): (directCollect
             headers: { Authorization: `Bearer ${jwt}` },
             signal: AbortSignal.timeout(15_000),
           });
-          if (!res.ok) return;
-          const me = (await res.json()) as { collector_token?: string };
-          nextToken = me.collector_token?.trim() || "";
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => null);
+            deps.daemon.log(`adoptWebLogin /api/auth/me failed (${res.status}): ${extractApiErrorMessage(errBody, `HTTP ${res.status}`)}`);
+            return;
+          }
+          const me: unknown = await res.json();
+          nextToken = extractCollectorTokenFromProfile(me) || "";
         }
         if (!nextToken) return;
         const latest = deps.getConfig();
@@ -171,7 +202,9 @@ export async function syncLastRouteFromWindow(opts: {
       void opts.saveConfig(updated);
       opts.serverProfiles.updateRoute(updated.serverUrl, route);
     }
-  } catch {}
+  } catch (err) {
+    logDesktopDiagIfUnexpected("auth.sync_last_route", err);
+  }
 }
 
 /** Stops any running daemon on server switch, then optionally restarts it against the new server or marks no-token. */

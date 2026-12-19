@@ -3,6 +3,51 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const shareElectronMocks = vi.hoisted(() => ({
+  exposeInMainWorld: vi.fn(),
+  ipcInvoke: vi.fn(async () => ({ ok: true })),
+  ipcOn: vi.fn(),
+  ipcSend: vi.fn(),
+  ipcRemoveListener: vi.fn(),
+  clipboardWriteText: vi.fn(),
+  clipboardWrite: vi.fn(async () => {}),
+  shareMenuPopup: vi.fn(),
+  shareMenuCtor: vi.fn(),
+}));
+
+vi.mock("electron", () => ({
+  BrowserWindow: class {},
+  clipboard: {
+    writeText: shareElectronMocks.clipboardWriteText,
+    write: shareElectronMocks.clipboardWrite,
+  },
+  ClipboardItem: class {
+    constructor(readonly data: Record<string, unknown>) {}
+  },
+  contextBridge: { exposeInMainWorld: shareElectronMocks.exposeInMainWorld },
+  ipcRenderer: {
+    invoke: shareElectronMocks.ipcInvoke,
+    on: shareElectronMocks.ipcOn,
+    send: shareElectronMocks.ipcSend,
+    removeListener: shareElectronMocks.ipcRemoveListener,
+  },
+  nativeImage: {
+    createFromPath: () => ({ isEmpty: () => true, resize: () => ({}) }),
+    createEmpty: () => ({ isEmpty: () => true }),
+  },
+  net: { fetch: vi.fn() },
+  ShareMenu: class {
+    constructor(opts: unknown) {
+      shareElectronMocks.shareMenuCtor(opts);
+    }
+    popup(opts: unknown) {
+      shareElectronMocks.shareMenuPopup(opts);
+    }
+  },
+}));
+
+import { copyTextForWeChat, openSystemShareLinkMenu } from "../src/desktop-ipc-share";
+
 import {
   activateWeChatApp,
   buildMacFilenamesPlistXml,
@@ -26,8 +71,8 @@ afterEach(() => {
     const d = tempDirs.pop()!;
     try {
       rmSync(d, { recursive: true, force: true });
-    } catch {
-      // ignore
+    } catch (err) {
+      void err;
     }
   }
 });
@@ -238,17 +283,65 @@ describe("desktop real-file WeChat sharing helpers", () => {
     expect(readFileSync(staged.filePath!, "utf8")).toBe("ABC");
   });
 
-  it("gates macOS-only ShareMenu IPCs in preload.ts, uses webToken JWT (not collector token) for file share, and registers link share handlers in main.ts", () => {
-    const preloadSrc = readFileSync(join(__dirname, "../src/preload.ts"), "utf8");
-    const mainSrc = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
-    expect(preloadSrc).toContain("platform: process.platform");
-    expect(preloadSrc).toContain('canSystemShareMenu: process.platform === "darwin"');
-    expect(preloadSrc).toContain("copyTextForWeChat:");
-    expect(preloadSrc).toContain("openSystemShareLink:");
-    expect(mainSrc).toContain('handle("share:copy-text-for-wechat"');
-    expect(mainSrc).toContain('handle("share:open-system-link"');
-    const copyBlock = mainSrc.slice(mainSrc.indexOf('handle("share:copy-file-for-wechat"'), mainSrc.indexOf('handle("share:copy-text-for-wechat"'));
-    expect(copyBlock).toContain("await webToken()");
-    expect(copyBlock).not.toContain("authToken: config?.token");
+  it("gates macOS-only ShareMenu IPCs in preload runtime and handles link/text share behavior directly", async () => {
+    shareElectronMocks.exposeInMainWorld.mockClear();
+    shareElectronMocks.ipcInvoke.mockClear();
+    shareElectronMocks.ipcSend.mockClear();
+    vi.resetModules();
+    await import("../src/preload");
+
+    const exposed = shareElectronMocks.exposeInMainWorld.mock.calls[0]![1] as {
+      platform: string;
+      share: {
+        canSystemShareMenu: boolean;
+        copyFileForWeChat: (o: Record<string, unknown>) => Promise<unknown>;
+        copyTextForWeChat: (o: Record<string, unknown>) => Promise<unknown>;
+        openSystemShareMenu?: (o: Record<string, unknown>) => Promise<unknown>;
+        openSystemShareLink?: (o: Record<string, unknown>) => Promise<unknown>;
+        startFileDrag: (p: string) => void;
+      };
+    };
+    expect(exposed.platform).toBe(process.platform);
+    expect(exposed.share.canSystemShareMenu).toBe(process.platform === "darwin");
+    if (process.platform === "darwin") {
+      expect(exposed.share.openSystemShareMenu).toBeTypeOf("function");
+      expect(exposed.share.openSystemShareLink).toBeTypeOf("function");
+      await exposed.share.openSystemShareLink!({ title: "Demo", url: "https://mem.ihasy.com/s/1" });
+      expect(shareElectronMocks.shareMenuCtor).not.toHaveBeenCalled();
+      expect(shareElectronMocks.ipcInvoke).toHaveBeenCalledWith("share:open-system-link", {
+        title: "Demo",
+        url: "https://mem.ihasy.com/s/1",
+      });
+    } else {
+      expect(exposed.share.openSystemShareMenu).toBeUndefined();
+      expect(exposed.share.openSystemShareLink).toBeUndefined();
+    }
+
+    await exposed.share.copyTextForWeChat({ title: "标题", url: "https://mem.ihasy.com/s/2" });
+    expect(shareElectronMocks.ipcInvoke).toHaveBeenCalledWith("share:copy-text-for-wechat", {
+      title: "标题",
+      url: "https://mem.ihasy.com/s/2",
+    });
+
+    // Direct IPC share handler behavior
+    shareElectronMocks.clipboardWriteText.mockClear();
+    const copiedText = await copyTextForWeChat({
+      title: "AI 执事摘要",
+      url: "https://mem.ihasy.com/s/abc",
+      openWeChat: false,
+    });
+    expect(copiedText).toEqual({ ok: true, wechatOpened: false });
+    expect(shareElectronMocks.clipboardWriteText).toHaveBeenCalledWith("AI 执事摘要\nhttps://mem.ihasy.com/s/abc");
+
+    const fakeWin = { isDestroyed: () => false } as unknown as Electron.BrowserWindow;
+    const linkMenuRes = openSystemShareLinkMenu({ title: "Demo", url: "https://mem.ihasy.com/s/abc" }, fakeWin);
+    if (process.platform === "darwin") {
+      expect(linkMenuRes).toEqual({ ok: true });
+      expect(shareElectronMocks.shareMenuCtor).toHaveBeenCalledWith({ urls: ["https://mem.ihasy.com/s/abc"] });
+      expect(shareElectronMocks.shareMenuPopup).toHaveBeenCalledWith({ window: fakeWin });
+    } else {
+      expect(linkMenuRes.ok).toBe(false);
+      expect(linkMenuRes.unsupported).toBe(true);
+    }
   });
 });

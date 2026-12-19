@@ -1,7 +1,32 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+
+const electronMocks = vi.hoisted(() => ({
+  protocolHandler: null as ((request: Request) => Promise<Response>) | null,
+}));
+
+vi.mock("electron", () => ({
+  net: { fetch: vi.fn() },
+  protocol: {
+    registerSchemesAsPrivileged: vi.fn(),
+    handle: vi.fn((_scheme: string, fn: (request: Request) => Promise<Response>) => {
+      electronMocks.protocolHandler = fn;
+    }),
+  },
+}));
+
+import { extractCollectorTokenFromProfile, HANDOFF_TIMEOUT_MS } from "../src/desktop-auth";
+import { registerMementoMediaProtocol } from "../src/desktop-media-protocol";
+import {
+  desktopDiagLogger,
+  getDesktopDiagEntries,
+  logDesktopDiag,
+  logDesktopDiagIfUnexpected,
+  resetDesktopDiagState,
+} from "../src/diag-log";
 
 import {
   authorizeMementoMediaRequest,
@@ -521,26 +546,88 @@ describe("desktop IPC, memento-media security boundaries, and resume daemon prob
     expect(await probeDaemonAfterResume(async () => undefined, fetchMock)).toBe("skipped");
   });
 
-  it("main.ts enforces fromApp on share:start-drag, removes wildcard CORS on memento-media, tightens handoffUrl to 3.5s, and wires powerMonitor resume", () => {
-    const mainTs = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
-    expect(mainTs).toContain("HANDOFF_TIMEOUT_MS = 3_500");
-    expect(mainTs).not.toContain('"Access-Control-Allow-Origin": "*"');
-    expect(mainTs).not.toContain('out.set("Access-Control-Allow-Origin", "*")');
+  it("enforces origin-scoped CORS (never wildcard *) on memento-media://, validates @memento/core auth/diag contracts, and keeps handoff timeout at 3.5s", async () => {
+    expect(HANDOFF_TIMEOUT_MS).toBe(3_500);
 
-    const dragStart = mainTs.indexOf('ipcMain.on("share:start-drag"');
-    const dragBody = mainTs.slice(dragStart, dragStart + 900);
-    expect(dragBody).toContain("if (!fromApp(event)) return;");
-    expect(dragBody).toContain("performNativeFileDrag(");
+    // 1) @memento/core shared auth profile contract extraction
+    expect(
+      extractCollectorTokenFromProfile({
+        user_id: "u-1",
+        role: "owner",
+        scope: "full",
+        collector_token: "ct_valid_123",
+      }),
+    ).toBe("ct_valid_123");
+    expect(extractCollectorTokenFromProfile({ collector_token: "ct_legacy_1" })).toBe("ct_legacy_1");
+    expect(extractCollectorTokenFromProfile({ scope: "bogus_scope", collector_token: "ct_bad" })).toBeNull();
 
-    const readFileStart = mainTs.indexOf('handle("fs:read-file"');
-    const readFileBody = mainTs.slice(readFileStart, readFileStart + 1000);
-    expect(readFileBody).toContain("guardLocalFileAccess(");
+    // 2) @memento/core diagnostic logger redaction, throttling, and benign error suppression
+    resetDesktopDiagState();
+    const lines: string[] = [];
+    desktopDiagLogger.setSink((line) => lines.push(line));
+    try {
+      expect(
+        logDesktopDiag("test.redaction", new Error("failed Bearer eyJhbGciOiJIUzI1NiJ9.payload123.sig123456"), {
+          token: "secret-val",
+        }),
+      ).toBe(true);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("[desktop:diag]");
+      expect(lines[0]).not.toContain("secret-val");
+      expect(lines[0]).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+      expect(getDesktopDiagEntries()).toHaveLength(1);
+      const enoent = Object.assign(new Error("missing"), { code: "ENOENT" });
+      expect(logDesktopDiagIfUnexpected("test.benign", enoent)).toBe(false);
+    } finally {
+      desktopDiagLogger.setSink(null);
+      resetDesktopDiagState();
+    }
 
-    const fetchTextStart = mainTs.indexOf('handle("net:fetch-text"');
-    const fetchTextBody = mainTs.slice(fetchTextStart, fetchTextStart + 500);
-    expect(fetchTextBody).toContain("trustedOrigins: serverOrigins()");
+    // 3) Live memento-media:// protocol handler checks origin-scoped CORS and sensitive-file blocking
+    const dir = mkdtempSync(join(tmpdir(), "memento-media-proto-"));
+    const sampleFile = join(dir, "clip.txt");
+    const envFile = join(dir, ".env");
+    writeFileSync(sampleFile, "hello-range-world");
+    writeFileSync(envFile, "SECRET=1");
+    try {
+      electronMocks.protocolHandler = null;
+      registerMementoMediaProtocol({
+        getAllowedOrigins: () => ["https://mem.ihasy.com"],
+        getCurrentWindowUrl: () => "https://mem.ihasy.com/ask",
+      });
+      const handler = electronMocks.protocolHandler!;
+      expect(handler).toBeTypeOf("function");
 
-    expect(mainTs).toContain('powerMonitor.on("resume"');
-    expect(mainTs).toContain("probeDaemonAfterResume(readLocalApiInfo)");
+      // Disallowed origin gets 403
+      const blockedRes = await handler(
+        new Request(`memento-media://local${sampleFile.startsWith("/") ? "" : "/"}${sampleFile}`, {
+          headers: { origin: "https://evil.example" },
+        }),
+      );
+      expect(blockedRes.status).toBe(403);
+
+      // Allowed origin gets exact echoed Origin + Vary (NEVER wildcard "*") and supports HTTP 206 Range
+      const okRes = await handler(
+        new Request(`memento-media://local${sampleFile.startsWith("/") ? "" : "/"}${sampleFile}`, {
+          headers: { origin: "https://mem.ihasy.com", range: "bytes=0-4" },
+        }),
+      );
+      expect(okRes.status).toBe(206);
+      expect(okRes.headers.get("Access-Control-Allow-Origin")).toBe("https://mem.ihasy.com");
+      expect(okRes.headers.get("Access-Control-Allow-Origin")).not.toBe("*");
+      expect(okRes.headers.get("Vary")).toBe("Origin");
+      expect(await okRes.text()).toBe("hello");
+
+      // Sensitive local files are blocked with 403 even from allowed origins
+      const envRes = await handler(
+        new Request(`memento-media://local${envFile.startsWith("/") ? "" : "/"}${envFile}`, {
+          headers: { origin: "https://mem.ihasy.com" },
+        }),
+      );
+      expect(envRes.status).toBe(403);
+      expect(pathToFileURL(sampleFile).protocol).toBe("file:");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

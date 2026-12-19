@@ -1,17 +1,32 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ManagedPolicy } from "@memento/daemon";
 
+const electronSpies = vi.hoisted(() => ({
+  exposeInMainWorld: vi.fn(),
+  ipcInvoke: vi.fn(async () => ({ ok: true })),
+  ipcOn: vi.fn(),
+  ipcSend: vi.fn(),
+  ipcRemoveListener: vi.fn(),
+}));
+
 vi.mock("electron", () => ({
   app: { getVersion: () => "1.0.218", isPackaged: false, getPath: () => tmpdir() },
   BrowserWindow: { fromWebContents: () => undefined },
   clipboard: { write: vi.fn(), writeText: vi.fn() },
   ClipboardItem: class {},
+  contextBridge: { exposeInMainWorld: electronSpies.exposeInMainWorld },
   dialog: { showOpenDialog: vi.fn(), showMessageBox: vi.fn() },
   ipcMain: { handle: vi.fn(), on: vi.fn(), removeAllListeners: vi.fn() },
+  ipcRenderer: {
+    invoke: electronSpies.ipcInvoke,
+    on: electronSpies.ipcOn,
+    send: electronSpies.ipcSend,
+    removeListener: electronSpies.ipcRemoveListener,
+  },
   Menu: { buildFromTemplate: vi.fn() },
   nativeImage: {
     createFromPath: () => ({ isEmpty: () => true, resize: () => ({}) }),
@@ -37,7 +52,12 @@ import {
 } from "../src/desktop-ipc-server";
 import { copyFileForWeChat, openSystemShareFileMenu, performNativeFileDrag } from "../src/desktop-ipc-share";
 import { stageShareFile } from "../src/file-share";
-import { guardLocalFileAccess, isPathWithinAllowedRoots, normalizeLocalFilePath } from "../src/local-file-guard";
+import {
+  guardLocalFileAccess,
+  isPathWithinAllowedRoots,
+  normalizeLocalFilePath,
+  parseDesktopManagedPolicy,
+} from "../src/local-file-guard";
 import { fetchTextWithLimits } from "../src/media-and-notify";
 import {
   isAlwaysBlockedIp,
@@ -278,10 +298,45 @@ describe("P1-5 desktop server:set confirmation lock, server:test and net:fetch-t
     expect(confirmSwitch).toHaveBeenCalledTimes(2);
     expect(switchServer).toHaveBeenCalledWith("https://mem.ihasy.com", true);
 
-    // preload.ts strips confirmed/skipConfirm at the bridge boundary as defense-in-depth
-    const preloadSrc = readFileSync(join(__dirname, "../src/preload.ts"), "utf8");
-    expect(preloadSrc).not.toContain("skipConfirm");
-    expect(preloadSrc).not.toContain("confirmed?:");
+    // preload.ts strips confirmed/skipConfirm at the real runtime bridge boundary as defense-in-depth
+    electronSpies.exposeInMainWorld.mockClear();
+    electronSpies.ipcInvoke.mockClear();
+    vi.resetModules();
+    await import("../src/preload");
+    expect(electronSpies.exposeInMainWorld).toHaveBeenCalledWith("mementoDesktop", expect.any(Object));
+    const exposed = electronSpies.exposeInMainWorld.mock.calls[0]![1] as {
+      server: { set: (opts: Record<string, unknown>) => Promise<unknown> };
+    };
+    await exposed.server.set({
+      url: "https://evil.attacker.example",
+      resetAuth: false,
+      confirmed: true,
+      skipConfirm: true,
+    });
+    expect(electronSpies.ipcInvoke).toHaveBeenCalledWith("server:set", {
+      url: "https://evil.attacker.example",
+      resetAuth: false,
+    });
+    const sentPayload = electronSpies.ipcInvoke.mock.calls[0]![1] as Record<string, unknown>;
+    expect("confirmed" in sentPayload).toBe(false);
+    expect("skipConfirm" in sentPayload).toBe(false);
+
+    // Managed policy parser shares @memento/core schema contract and tolerates partial malformed fields
+    expect(
+      parseDesktopManagedPolicy({
+        server_url: "https://corp.example.com/",
+        remote_tasks: "agent",
+        allowed_roots: ["/work", "/work", ""],
+      }),
+    ).toEqual({
+      serverUrl: "https://corp.example.com",
+      remoteTasks: "agent",
+      allowedRoots: ["/work"],
+    });
+    expect(parseDesktopManagedPolicy("invalid-json")).toEqual({
+      remoteTasks: "all",
+      allowedRoots: [],
+    });
   });
 
   it("classifies cloud metadata, link-local, private, loopback, and IPv4-mapped IPv6 addresses accurately", () => {

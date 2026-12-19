@@ -1,3 +1,5 @@
+import { extractApiErrorMessage, isApiErrorEnvelope } from "@memento/core";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -39,6 +41,12 @@ export async function fetchWithTimeout(
   }
 }
 
+/** Parse a JSON/text HTTP error response using `@memento/core`'s shared `ApiErrorEnvelope` contract. */
+export async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
+  const data = await res.json().catch(() => null);
+  return extractApiErrorMessage(data, fallback);
+}
+
 /** Plain-language message for a failed call. */
 export function describeError(e: unknown): string {
   if (e instanceof ApiError) {
@@ -51,5 +59,6 @@ export function describeError(e: unknown): string {
     return e.message;
   }
   if (e instanceof TypeError) return "连不上服务端，检查网络后再试";
-  return e instanceof Error ? e.message : String(e);
+  if (isApiErrorEnvelope(e)) return extractApiErrorMessage(e);
+  return extractApiErrorMessage(e, String(e));
 }

@@ -1,16 +1,18 @@
+import { extractApiErrorMessage } from "@memento/core";
 import { app, BrowserWindow, ipcMain, net, shell } from "electron";
 import { join, sep } from "node:path";
 import { managedPolicy, type CollectorConfig, type ManagedPolicy } from "@memento/daemon";
 import type { DaemonHost, DaemonMode } from "./daemon-host";
-import { exchangeCollectorTokenForJwt } from "./desktop-auth";
+import { exchangeCollectorTokenForJwt, loginWithPasswordForJwt } from "./desktop-auth";
 import { daemonModeLabel } from "./desktop-menus";
 import { popupNativeActionMenu, runsWhenOpened } from "./desktop-shell-actions";
 import { NATIVE_GLASS_SUPPORTED } from "./desktop-window-chrome";
-import { migrateServerData } from "./embedded-server";
+import { migrateServerData, type MigrationResult } from "./embedded-server";
 import { isBundledStaticPage, isSameLocalOrigin, shouldPromptNativeServerSwitchConfirm, validateSwitchServerUrl } from "./helpers";
 import { guardLocalFileAccess } from "./local-file-guard";
 import type { LocalServer } from "./local-server";
 import type { MobileConnectManager, MobileConnectUpdate } from "./mobile-connect";
+import { normalizeServerProfileKey, type ServerProfileStore } from "./server-profiles";
 import { buildServerHealthUrl, fetchWithSafeRedirects, validateRemoteUrl, type DnsLookupFn, type SafeFetchLike } from "./url-safety";
 
 export type IpcHandleRegistrar = (
@@ -161,7 +163,8 @@ export async function testMementoServerConnection(
     const res = fetched.response;
     const body = (await res.json().catch(() => null)) as { status?: string } | null;
     if (res.ok && body?.status === "ok") return { ok: true, latencyMs, status: res.status };
-    return { ok: false, latencyMs, status: res.status, error: res.ok ? "不是 memento 服务器" : `HTTP ${res.status}` };
+    const fallbackErr = res.ok ? "不是 memento 服务器" : `HTTP ${res.status}`;
+    return { ok: false, latencyMs, status: res.status, error: extractApiErrorMessage(body, fallbackErr) };
   } catch (err: unknown) {
     const latencyMs = Date.now() - start;
     const errorMsg = err instanceof Error ? err.message : "连接失败或超时";
@@ -394,11 +397,13 @@ export async function dispatchServerMigration(opts: {
   localToken: string | null;
   remoteToken: string | null;
   onProgress: (line: string) => void;
-}): Promise<{ ok: boolean; error?: string; stats?: Record<string, number> }> {
+  migrateFn?: typeof migrateServerData;
+}): Promise<MigrationResult> {
+  const runMigrate = opts.migrateFn ?? migrateServerData;
   if (opts.direction === "to-remote") {
     if (!opts.localToken) return { ok: false, error: "请先在当前窗口登录本机单机账号，或输入本机登录邮箱密码" };
     if (!opts.remoteToken) return { ok: false, error: "目标服务版登录失败，请检查邮箱密码或先在目标服务器注册账号" };
-    return migrateServerData({
+    return runMigrate({
       fromUrl: opts.localBase,
       fromToken: opts.localToken,
       toUrl: opts.remoteBase,
@@ -408,12 +413,74 @@ export async function dispatchServerMigration(opts: {
   }
   if (!opts.remoteToken) return { ok: false, error: "源服务版登录失败，请检查邮箱密码或先切换到源服务版登录" };
   if (!opts.localToken) return { ok: false, error: "请先在单机模式下注册本机账号后再迁入数据" };
-  return migrateServerData({
+  return runMigrate({
     fromUrl: opts.remoteBase,
     fromToken: opts.remoteToken,
     toUrl: opts.localBase,
     toToken: opts.localToken,
     onProgress: opts.onProgress,
+  });
+}
+
+export interface ExecuteLocalServerMigrationDeps {
+  localServer: Pick<LocalServer, "url" | "healthy" | "start" | "collectorToken">;
+  getConfig: () => CollectorConfig | undefined;
+  getWebToken: () => Promise<string | null>;
+  serverProfiles: Pick<ServerProfileStore, "get">;
+  onProgress: (line: string) => void;
+  exchangeFn?: (base: string, token?: string | null) => Promise<string | null>;
+  loginFn?: (base: string, email?: string, password?: string) => Promise<string | null>;
+  migrateFn?: typeof migrateServerData;
+}
+
+/**
+ * Full `local-server:migrate` orchestration: auto-starts local server for `to-local` when down,
+ * resolves local/remote JWTs via active web token, `/api/auth/token-exchange`, local collector token,
+ * or password login, and dispatches bidirectional migration.
+ */
+export async function executeLocalServerMigration(
+  raw: unknown,
+  deps: ExecuteLocalServerMigrationDeps,
+): Promise<MigrationResult> {
+  const parsed = parseMigrationRequest(raw);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const { direction, remoteBase, remoteEmail, remotePassword, remoteToken: presetRemote } = parsed;
+  let localBase = deps.localServer.url().replace(/\/+$/, "");
+
+  if (direction === "to-local" && !(await deps.localServer.healthy(localBase))) {
+    deps.onProgress("本机单机服务未启动，正在自动启动…");
+    const started = await deps.localServer.start(deps.onProgress);
+    if (!started.ok) return { ok: false, error: started.error || "无法自动启动本机单机服务" };
+    localBase = (started.url || deps.localServer.url()).replace(/\/+$/, "");
+  }
+
+  const currentUrl = (deps.getConfig()?.serverUrl || "").replace(/\/+$/, "");
+  const currentJwt = await deps.getWebToken();
+  const exchange =
+    deps.exchangeFn ??
+    ((base: string, tok?: string | null) => exchangeCollectorTokenForJwt(base, tok, 10_000, "/api/auth/token-exchange"));
+  const login = deps.loginFn ?? loginWithPasswordForJwt;
+
+  const onLocal = normalizeServerProfileKey(currentUrl) === normalizeServerProfileKey(localBase);
+  const localToken =
+    (onLocal ? currentJwt : null) ||
+    (await exchange(localBase, deps.serverProfiles.get(localBase)?.token)) ||
+    (await exchange(localBase, deps.localServer.collectorToken())) ||
+    (await login(localBase, remoteEmail, remotePassword));
+  const remoteToken =
+    presetRemote ||
+    (!onLocal && normalizeServerProfileKey(currentUrl) === normalizeServerProfileKey(remoteBase) ? currentJwt : null) ||
+    (await exchange(remoteBase, deps.serverProfiles.get(remoteBase)?.token)) ||
+    (await login(remoteBase, remoteEmail, remotePassword));
+
+  return dispatchServerMigration({
+    direction,
+    localBase,
+    remoteBase,
+    localToken,
+    remoteToken,
+    onProgress: deps.onProgress,
+    migrateFn: deps.migrateFn,
   });
 }
 

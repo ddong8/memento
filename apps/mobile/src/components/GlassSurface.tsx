@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { ComponentRef, ReactNode, RefObject } from "react";
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
@@ -63,7 +63,7 @@ export interface GlassSurfaceProps {
   surfaceColor?: string;
   /** Exact border color synced from web `--aurora-border-strong`. */
   borderColor?: string;
-  blurTarget?: RefObject<View | null>;
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   variant?: "tabbar" | "card";
   /** A small surface with text right behind it (the shrunk tab pill): denser veil so text underneath stays clean. */
   dense?: boolean;

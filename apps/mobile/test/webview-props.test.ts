@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { NATIVE_SHELL_CSS, VIEWPORT_META_CONTENT } from "../src/lib/injected-client-helpers";
+import { MEMENTO_WEBVIEW_STATIC_PROPS } from "../src/lib/webview-bridge";
 
 // On Android, react-native-webview passes props to the native (C++) props parser unconverted, so a
 // string given to a prop the native spec types as a number or an array crashes the app as soon as the
@@ -10,7 +11,6 @@ import { NATIVE_SHELL_CSS, VIEWPORT_META_CONTENT } from "../src/lib/injected-cli
 const require = createRequire(import.meta.url);
 const specPath = join(dirname(require.resolve("react-native-webview/package.json")), "src/RNCWebViewNativeComponent.ts");
 const spec = readFileSync(specPath, "utf8");
-const shell = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
 
 function nonStringProps(): string[] {
   const names = new Set<string>();
@@ -24,14 +24,24 @@ describe("web view props", () => {
     expect(nonStringProps()).toEqual(expect.arrayContaining(["dataDetectorTypes", "decelerationRate", "textZoom"]));
   });
 
-  it("no number or array prop is given a string literal", () => {
-    const bad = nonStringProps().filter((name) => new RegExp(`\\b${name}=["']`).test(shell));
+  it("runtime MEMENTO_WEBVIEW_STATIC_PROPS passes real array/number/boolean types (never strings) for all native non-string props", () => {
+    const specNonString = new Set(nonStringProps());
+    const bad: string[] = [];
+    for (const [key, value] of Object.entries(MEMENTO_WEBVIEW_STATIC_PROPS)) {
+      if (specNonString.has(key) && typeof value === "string") {
+        bad.push(key);
+      }
+    }
     expect(bad).toEqual([]);
+    expect(Array.isArray(MEMENTO_WEBVIEW_STATIC_PROPS.dataDetectorTypes)).toBe(true);
+    expect(MEMENTO_WEBVIEW_STATIC_PROPS.dataDetectorTypes).toEqual(["none"]);
+    expect(typeof MEMENTO_WEBVIEW_STATIC_PROPS.decelerationRate).toBe("number");
+    expect(typeof MEMENTO_WEBVIEW_STATIC_PROPS.textZoom).toBe("number");
+    expect(MEMENTO_WEBVIEW_STATIC_PROPS.startInLoadingState).toBe(true);
+    expect(MEMENTO_WEBVIEW_STATIC_PROPS.mediaCapturePermissionGrantType).toBe("prompt");
   });
 
   it("injected mobile CSS avoids optimizeLegibility and wildcard overflow-scrolling and does not disable user pinch-zoom", () => {
-    expect(shell).not.toContain("optimizeLegibility");
-    expect(shell).not.toContain("-webkit-overflow-scrolling");
     expect(NATIVE_SHELL_CSS).not.toContain("optimizeLegibility");
     expect(NATIVE_SHELL_CSS).not.toContain("-webkit-overflow-scrolling");
     expect(NATIVE_SHELL_CSS).toContain("overflow-x: hidden !important");

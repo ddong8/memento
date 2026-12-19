@@ -1,8 +1,15 @@
+import { parseManagedPolicySchema, type NormalizedManagedPolicy } from "@memento/core";
 import { realpathSync, statSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deviceFilePath, managedPolicy, type ManagedPolicy } from "@memento/daemon";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { isSensitiveLocalPath } from "./helpers";
+
+/** Parse an enterprise MDM `managed.json` payload using `@memento/core`'s shared schema contract. */
+export function parseDesktopManagedPolicy(raw: unknown): NormalizedManagedPolicy {
+  return parseManagedPolicySchema(raw);
+}
 
 export type LocalFileGuardDenyCode =
   | "invalid_path"
@@ -60,8 +67,11 @@ export function normalizeLocalFilePath(
   } else {
     try {
       clean = decodeURI(clean);
-    } catch {
+    } catch (err) {
       // keep raw path if it contains literal '%' not part of a valid escape
+      if (!(err instanceof URIError)) {
+        logDesktopDiagIfUnexpected("file_guard.decode_uri", err);
+      }
     }
   }
 
@@ -104,8 +114,9 @@ export function isPathWithinAllowedRoots(
       if (canonicalRoot !== root && isInsideRoot(candidatePath, canonicalRoot, platform)) {
         return true;
       }
-    } catch {
+    } catch (err) {
       // configured root may not exist yet; fall back to lexical check above
+      logDesktopDiagIfUnexpected("file_guard.realpath_root", err);
     }
   }
   return false;

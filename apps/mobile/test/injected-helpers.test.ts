@@ -1,10 +1,5 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INJECTED_CLIENT_HELPERS, tabBarInsetScript, VIEWPORT_META_CONTENT } from "../src/lib/injected-client-helpers";
-
-const indexSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
-const helpersModSrc = readFileSync(join(__dirname, "../src/lib/injected-client-helpers.ts"), "utf8");
 
 /** The document-start helper script, as the web view receives it. */
 function helperScript(): string {
@@ -13,12 +8,13 @@ function helperScript(): string {
 
 describe("native shell helpers injected into the web view", () => {
   it("wait for <html> instead of throwing when Android runs them before it exists", () => {
+    const cssProps = new Map<string, string>();
     const html = {
       classes: new Set<string>(),
       classList: { add: (...c: string[]) => c.forEach((x) => html.classes.add(x)) },
       getAttribute: () => null,
       appendChild: () => undefined,
-      style: { setProperty: () => undefined },
+      style: { setProperty: (k: string, v: string) => cssProps.set(k, v) },
     };
     const doc: Record<string, unknown> = {
       documentElement: null,
@@ -49,7 +45,15 @@ describe("native shell helpers injected into the web view", () => {
       ReactNativeWebView: { postMessage: () => undefined },
     };
     const run = new Function(
-      "document", "window", "MutationObserver", "history", "location", "localStorage", "navigator", "setTimeout", "requestAnimationFrame",
+      "document",
+      "window",
+      "MutationObserver",
+      "history",
+      "location",
+      "localStorage",
+      "navigator",
+      "setTimeout",
+      "requestAnimationFrame",
       helperScript(),
     );
     expect(() =>
@@ -63,19 +67,39 @@ describe("native shell helpers injected into the web view", () => {
     expect([...html.classes].sort()).toEqual(["memento-glass-tabbar", "memento-native-shell"]);
     expect(win.__memento_native_helpers_installed).toBe(true);
     expect(observers[0].off).toBe(true);
+    // Bootstrap script does not write --memento-tabbar-inset; tabBarInsetScript owns dynamic layout vars.
+    expect(cssProps.has("--memento-tabbar-inset")).toBe(false);
   });
 
-  it("re-mark <html> and publish the tab bar layout whenever it changes, and keeps injected JS extracted out of index.tsx", () => {
+  it("re-marks <html> and publishes exact CSS layout variables when tabBarInsetScript executes", () => {
+    const classes = new Set<string>();
+    const cssProps = new Map<string, string>();
+    const html = {
+      classList: {
+        add: (...c: string[]) => c.forEach((x) => classes.add(x)),
+        toggle: (name: string, force?: boolean) => {
+          if (force) classes.add(name);
+          else classes.delete(name);
+        },
+      },
+      style: {
+        setProperty: (k: string, v: string) => cssProps.set(k, v),
+      },
+    };
+    const win: Record<string, unknown> = {};
+    const doc = { documentElement: html };
+
     const script = tabBarInsetScript({ inset: 76, compact: false, side: 0, bottom: 8 });
-    expect(script).toContain('h.classList.add("memento-native-shell","memento-glass-tabbar");h.classList.toggle("memento-tabbar-compact"');
-    expect(script).toContain('h.style.setProperty("--memento-tabbar-side"');
-    expect(script).toContain('h.style.setProperty("--memento-tabbar-bottom"');
-    expect(script).toContain("window.__memento_tabbar_compact=");
-    expect(helpersModSrc).not.toContain('document.documentElement.style.setProperty("--memento-tabbar-inset"');
-    // Inline JS blob is extracted from index.tsx into src/lib/injected-client-helpers.ts
-    expect(indexSrc).toContain('from "../lib/injected-client-helpers"');
-    expect(indexSrc).not.toContain("const INJECTED_CLIENT_HELPERS = `");
-    expect(indexSrc).not.toContain("user-scalable=no");
+    new Function("document", "window", script)(doc, win);
+
+    expect([...classes].sort()).toEqual(["memento-glass-tabbar", "memento-native-shell"]);
+    expect(cssProps.get("--memento-tabbar-inset")).toBe("76px");
+    expect(cssProps.get("--memento-tabbar-side")).toBe("0px");
+    expect(cssProps.get("--memento-tabbar-bottom")).toBe("8px");
+    expect(win.__memento_tabbar_compact).toBe(false);
+
+    // Executing with null documentElement (early page boot) must stay safe
+    expect(() => new Function("document", "window", script)({ documentElement: null }, {})).not.toThrow();
   });
 
   it("keeps the bottom tab bar permanently full-width while scrolling (never emits tabbar_compact)", () => {
@@ -109,17 +133,36 @@ describe("native shell helpers injected into the web view", () => {
       disconnect() {}
     }
     new Function(
-      "document", "window", "MutationObserver", "history", "location", "localStorage", "navigator", "setTimeout", "requestAnimationFrame", "getComputedStyle",
+      "document",
+      "window",
+      "MutationObserver",
+      "history",
+      "location",
+      "localStorage",
+      "navigator",
+      "setTimeout",
+      "requestAnimationFrame",
+      "getComputedStyle",
       helperScript(),
-    )(doc, win, NoopObserver, win.history, win.location, { getItem: () => null, setItem: () => undefined }, {}, () => 0, () => 0,
-      () => ({ getPropertyValue: () => "1" }));
+    )(
+      doc,
+      win,
+      NoopObserver,
+      win.history,
+      win.location,
+      { getItem: () => null, setItem: () => undefined },
+      {},
+      () => 0,
+      () => 0,
+      () => ({ getPropertyValue: () => "1" }),
+    );
 
     expect(listeners.scroll).toBeUndefined();
     expect(posted.filter((m) => m.type === "tabbar_compact")).toEqual([]);
   });
 
-  it("forwards window.alert to native alert bridge, syncs data-overlay, and configures accessible viewport without locking user zoom", () => {
-    const attrs = new Map<string, string>();
+  it("forwards window.alert, theme tokens, history navigation, data-overlay, and accessible viewport without locking user zoom", () => {
+    const attrs = new Map<string, string>([["data-theme", "dark"]]);
     const injectedStyles: Array<{ innerHTML?: string }> = [];
     const createdElements: Array<{ tag: string; name?: string; content?: string; innerHTML?: string }> = [];
     const html: Record<string, unknown> = {
@@ -151,21 +194,59 @@ describe("native shell helpers injected into the web view", () => {
       observe() {}
       disconnect() {}
     }
+    const locationObj = { pathname: "/ask", search: "" };
+    const historyObj = {
+      pushState: (_s: unknown, _t: string, url?: string) => {
+        if (url) locationObj.pathname = url;
+      },
+      replaceState: () => undefined,
+    };
     const win: Record<string, unknown> = {
       innerHeight: 800,
       navigator: {},
-      history: { pushState: () => undefined, replaceState: () => undefined },
-      location: { pathname: "/ask", search: "" },
+      history: historyObj,
+      location: locationObj,
       addEventListener: () => undefined,
       matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
+      getComputedStyle: () => ({
+        getPropertyValue: (k: string) => (k === "--aurora-surface-solid" ? "#191D2A" : ""),
+      }),
       ReactNativeWebView: { postMessage: (m: string) => posted.push(JSON.parse(m)) },
     };
 
     new Function(
-      "document", "window", "MutationObserver", "history", "location", "localStorage", "navigator", "setTimeout", "requestAnimationFrame", "getComputedStyle",
+      "document",
+      "window",
+      "MutationObserver",
+      "history",
+      "location",
+      "localStorage",
+      "navigator",
+      "setTimeout",
+      "requestAnimationFrame",
+      "getComputedStyle",
       helperScript(),
-    )(doc, win, CaptureObserver, win.history, win.location, { getItem: () => null, setItem: () => undefined }, {}, () => 0, () => 0,
-      () => ({ getPropertyValue: () => "" }));
+    )(
+      doc,
+      win,
+      CaptureObserver,
+      win.history,
+      win.location,
+      { getItem: () => null, setItem: () => undefined },
+      {},
+      () => 0,
+      () => 0,
+      win.getComputedStyle,
+    );
+
+    // Theme post includes synced CSS variable surface
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: "theme", bg: "#191D2A", surface: "#191D2A", dark: true, glass: true }),
+    );
+
+    // Wrapped history.pushState notifies native tab bar
+    historyObj.pushState(null, "", "/memory");
+    expect(posted).toContainEqual({ type: "route", path: "/memory" });
 
     // window.alert sends type: "alert" (never swallowed by denied notification permissions)
     (win.alert as (msg: string) => void)("配置已保存");

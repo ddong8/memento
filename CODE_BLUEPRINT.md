@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2ea451a8` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0a6ace68` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 371 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `2ea451a8` (2026-12-19): feat(server): 淘汰 URL query 主 JWT、清零空 catch 并拆解服务端热点模块
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-CONVERSATION`, `T-FOLLOWUP`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`
+- 最近改动 (Latest): `0a6ace68` (2026-12-19): refactor(daemon): 清零 daemon 与 mcp 空 catch 并拆解 watcher 与 quotas 热点
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-QUOTA`, `R-QUOTA-AGY-GROUPS`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-DAEMON-EVENT-PATH-MCP`, `R-FULLSTACK-HARDENING-20261213`, `R-WIN-NO-CONSOLE-FLASH`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -758,16 +758,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (18 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (17 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (8 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (7 commits)
 - [`packages/server/test/backend-hardening-20261218.test.ts`](packages/server/test/backend-hardening-20261218.test.ts) (7 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
+- [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (6 commits)
 - [`packages/server/src/main.ts`](packages/server/src/main.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
-- [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -790,12 +790,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `0a6ace68` (2026-12-19): refactor(daemon): 清零 daemon 与 mcp 空 catch 并拆解 watcher 与 quotas 热点
 - `2ea451a8` (2026-12-19): feat(server): 淘汰 URL query 主 JWT、清零空 catch 并拆解服务端热点模块
 - `84f9359e` (2026-12-19): chore(deps): 收紧 Dependabot 策略、升级移动端至 Expo SDK 58 并打通全端 @memento/core 依赖
 - `6510ddcc` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.5.0 (843a1b5077d7) 并启用非 root 安全上下文
 - `f8fa6898` (2026-12-19): fix(ci): 修复 Windows 临时目录清理 EBUSY 竞态并配置 Gitleaks 测试夹具白名单
 - `07c16a01` (2026-12-19): chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明
-- `cc5ca13c` (2026-12-19): fix(web): 接入 Markdown/Mermaid XSS 净化、双向虚拟化并清零全部 React 19 Hooks 告警
 
 ## 10. Key Environment Variables & Configuration
 
@@ -818,9 +818,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `0a6ace68` refactor(daemon): 清零 daemon 与 mcp 空 catch 并拆解 watcher 与 quotas 热点 → `T-QUOTA`, `R-QUOTA-AGY-GROUPS`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-DAEMON-EVENT-PATH-MCP`, `R-FULLSTACK-HARDENING-20261213`, `R-WIN-NO-CONSOLE-FLASH`, `S-QUOTA`
 - `2ea451a8` feat(server): 淘汰 URL query 主 JWT、清零空 catch 并拆解服务端热点模块 → `T-CONVERSATION`, `T-FOLLOWUP`, `T-RUN`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-WS-EDIT-ONLY`, `R-BIZ-AUTO`, `R-ENT-SSO`, `R-ENT-SECRETS`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-PROJECT-EXCLUDE`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-RESTORE-CONFIG`, `R-DELETE-GONE-EVERYWHERE`, `R-REPLICA-STATE`, `R-FOLLOWUP-NOT-LOST`, `R-CLAUDE-RESUME-IN-PLACE`, `R-REPLY-RULES-LAST`, `R-TURN-SLIM`, `R-PYTHON-PARITY`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-REMOTE-EXEC-SWITCH`, `R-MEMORY-NO-STALE-FACT`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-STALL-ENDS`, `R-ORPHAN-TASK-TAKEOVER`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PLAN-STEP-SURVIVES-RELEASE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-PUSH-PUBLIC-ONLY`, `R-ONCE-GUARDS-WITHOUT-REDIS`, `R-ASK-ONLY-NO-DEVICE`, `R-GZIP-UPLOAD`, `R-USER-BLUEPRINT-BUSINESS`, `R-SELF-EVOLVE`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-PUBLISH-PULL`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-STANDALONE-DISCOVERY-SYNC`, `R-SERVER-SECURITY-HARDENING`, `R-ASK-TURNS-TABLE`, `R-LONG-AGENT-ACTIVITY-TIMEOUT`, `R-STREAM-REPLAY-ANCHOR`, `S-CONV-LIST`, `S-RUN-STATE`, `S-QUOTA`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
 - `84f9359e` chore(deps): 收紧 Dependabot 策略、升级移动端至 Expo SDK 58 并打通全端 @memento/core 依赖 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `07c16a01` chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

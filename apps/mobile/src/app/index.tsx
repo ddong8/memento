@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import { Redirect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -32,6 +32,7 @@ import { GlassSurface } from "../components/GlassSurface";
 import { Icon, type IconName } from "../components/Icon";
 import { Button, MementoMark } from "../components/ui";
 import { fetchWithTimeout } from "../lib/api";
+import { logMobileDiagIfUnexpected } from "../lib/diag-log";
 import {
   buildDeepLinkActionConfirmPrompt,
   isPairingDeepLink,
@@ -56,10 +57,13 @@ import {
   isAllowedExternalUrl,
   isAllowedTopFrameBuiltInUrl,
   isTrustedWebViewOrigin,
+  matchTabForPath,
+  MEMENTO_WEBVIEW_STATIC_PROPS,
   nextMonotonicLiveActivitySeq,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
   resolveNotifyFeedPollIntervalMs,
+  type MobileTabId,
   type OfflineSnapshotItem,
   type ServerFeedItem,
   type WebViewBridgeMessage,
@@ -71,7 +75,7 @@ if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-type TabId = "ask" | "memory" | "daily" | "inbox" | "profile";
+type TabId = MobileTabId;
 
 const TABS: Array<{ id: TabId; label: string; icon: IconName; path: string }> = [
   { id: "ask", label: "AI 执事", icon: "message", path: "/ask" },
@@ -90,15 +94,6 @@ type ShouldStartLoadRequest = Parameters<NonNullable<WebViewProps["onShouldStart
 const USER_AGENT_SUFFIX = `MementoMobile/${Constants.expoConfig?.version ?? "0"}`;
 /** Module-level monotonic sequence watermark so WebShell remounts never regress below Swift's lastHandledCmdSeq. */
 let lastLiveActivitySeq = 0;
-
-function matchTabForPath(path: string): TabId | null {
-  const direct = TABS.find((tab) => path === tab.path || path.startsWith(tab.path + "/"));
-  if (direct) return direct.id;
-  if (path === "/skills" || path.startsWith("/skills/")) return "memory";
-  if (path === "/tasks" || path.startsWith("/tasks/")) return "inbox";
-  if (path === "/devices" || path.startsWith("/devices/")) return "profile";
-  return null;
-}
 
 function sameOrigin(url: string, origin: string): boolean {
   return url.startsWith(origin) && /^(?:[/?#]|$)/.test(url.slice(origin.length));
@@ -125,8 +120,8 @@ export default function WebShell() {
     reprobeRoute,
     refreshSessionToken,
   } = useSession();
-  const web = useRef<WebView>(null);
-  const blurTargetRef = useRef<View | null>(null);
+  const web = useRef<WebView<object>>(null);
+  const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
   const canGoBack = useRef(false);
   const pendingUrlRef = useRef<string | null>(null);
   const liveActivitySeqRef = useRef(lastLiveActivitySeq);
@@ -147,8 +142,8 @@ export default function WebShell() {
     lastNativeSseHealthyRef.current = healthy;
     try {
       Settings.set({ memento_web_sse_healthy: healthy });
-    } catch {
-      // ignore native defaults errors
+    } catch (err) {
+      logMobileDiagIfUnexpected("webview.native_sse_health_sync", err);
     }
   }, []);
   const [page, setPage] = useState<{
@@ -242,9 +237,9 @@ export default function WebShell() {
   }, [origin, hasToken]);
   const customApiBootstrapScript = useMemo(() => {
     if (customApiBase) {
-      return `(function(){try{localStorage.setItem("memento_custom_server",${JSON.stringify(customApiBase)});}catch(e){}})();`;
+      return `(function(){try{localStorage.setItem("memento_custom_server",${JSON.stringify(customApiBase)});}catch(e){void e;}})();`;
     }
-    return `(function(){try{localStorage.removeItem("memento_custom_server");}catch(e){}})();`;
+    return `(function(){try{localStorage.removeItem("memento_custom_server");}catch(e){void e;}})();`;
   }, [customApiBase]);
 
   // Reset loaded, error, and theme state whenever the WebView truly remounts for a different origin
@@ -274,7 +269,7 @@ export default function WebShell() {
   useEffect(() => {
     if (!initialLoaded || !token || !web.current) return;
     web.current.injectJavaScript(
-      `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(token)});}catch(e){}})();true;`,
+      `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(token)});}catch(e){void e;}})();true;`,
     );
   }, [initialLoaded, token]);
 
@@ -347,7 +342,7 @@ export default function WebShell() {
               if (typeof window.__memento_stop_task === 'function') {
                 window.__memento_stop_task(${JSON.stringify(convId)});
               }
-            } catch(e) {}
+            } catch(e) { void e; }
             true;
           `);
         };
@@ -490,8 +485,8 @@ export default function WebShell() {
           markAsNotified(item.title, item.body, item.id);
           await triggerLocalNotification(item.title, item.body, { url: item.url });
         }
-      } catch {
-        // silent on network error
+      } catch (err) {
+        logMobileDiagIfUnexpected("notify.feed_poll", err);
       }
     };
 
@@ -502,7 +497,7 @@ export default function WebShell() {
       }
       if (cancelled) return;
       const intervalMs = resolveNotifyFeedPollIntervalMs({
-        appState: AppState.currentState,
+        appState: AppState.currentState ?? "unknown",
         webViewLoaded: initialLoadedRef.current,
         webViewErrored: webViewErroredRef.current,
         webSseHealthy: webSseHealthyRef.current,
@@ -538,7 +533,7 @@ export default function WebShell() {
           if (cancelled) return;
           if (freshToken && web.current && initialLoadedRef.current) {
             web.current.injectJavaScript(
-              `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(freshToken)});}catch(e){}})();true;`,
+              `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(freshToken)});}catch(e){void e;}})();true;`,
             );
           }
           // Silently advance server cursor on resume so APNs notifications received while backgrounded aren't replayed.
@@ -690,7 +685,9 @@ export default function WebShell() {
               memento_live_activity_cmd: JSON.stringify(cmd),
               memento_live_activity_queue: JSON.stringify(nextQueue),
             });
-          } catch {}
+          } catch (err) {
+            logMobileDiagIfUnexpected("webview.live_activity_sync", err);
+          }
         } else if (msg.type === "sse_status" && typeof msg.connected === "boolean") {
           if (webSseHealthyRef.current !== msg.connected) {
             webSseHealthyRef.current = msg.connected;
@@ -720,8 +717,8 @@ export default function WebShell() {
             setOfflineSnapshot(payload);
           }
         }
-      } catch {
-        // not ours
+      } catch (err) {
+        logMobileDiagIfUnexpected("webview.bridge_message", err, undefined, { ignoreSyntaxError: true });
       }
     },
     [activeApiBase, origin, switchServer, syncWebSseHealthToNative],
@@ -852,12 +849,12 @@ export default function WebShell() {
       <StatusBar style={statusBarIsLight ? "light" : "dark"} />
       <View style={{ height: insets.top, backgroundColor: topBarBg }} />
       <BlurTargetView ref={blurTargetRef} style={{ flex: 1, marginBottom: Platform.OS === "ios" ? keyboardHeight : 0 }}>
-        <WebView
+        <WebView<object>
+          {...MEMENTO_WEBVIEW_STATIC_PROPS}
           key={origin}
           ref={web}
           source={{ uri: start }}
           style={{ flex: 1, backgroundColor: pageBg }}
-          startInLoadingState={true}
           applicationNameForUserAgent={USER_AGENT_SUFFIX}
           injectedJavaScriptBeforeContentLoaded={`${customApiBootstrapScript}\n${INJECTED_CLIENT_HELPERS}\n${tabBarInsetScript(tabBarLayout)}`}
           onMessage={onMessage}
@@ -888,23 +885,6 @@ export default function WebShell() {
               rescheduleFeedPollRef.current?.();
             }
           }}
-          allowsBackForwardNavigationGestures
-          pullToRefreshEnabled={true}
-          bounces={true}
-          overScrollMode="never"
-          showsHorizontalScrollIndicator={false}
-          showsVerticalScrollIndicator={false}
-          // Array and number, not "none"/"normal": only the iOS wrapper converts those strings; Android
-          // hands them to the native props parser as is and the app crashes when the web view mounts.
-          dataDetectorTypes={["none"]}
-          decelerationRate={0.998}
-          textZoom={100}
-          automaticallyAdjustContentInsets={false}
-          contentInsetAdjustmentBehavior="never"
-          keyboardDisplayRequiresUserAction={false}
-          hideKeyboardAccessoryView={true}
-          allowsInlineMediaPlayback={true}
-          mediaCapturePermissionGrantType="prompt"
           webviewDebuggingEnabled={__DEV__}
           onLoadEnd={(e) => {
             if (loadHadErrorRef.current) {

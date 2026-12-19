@@ -5,6 +5,7 @@ import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 
 import { isProcessAlive, localApiFile, mementoDir, pidFile, readLocalApiInfo, runningCollectorPid, type LocalApiInfo } from "@memento/daemon";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 
 /** Where the daemon's lines and the app's daemon decisions go, so a device that went offline can be looked into later. */
 export const daemonLogFile = () => join(mementoDir(), "logs", "desktop-daemon.log");
@@ -117,8 +118,8 @@ export class DaemonHost extends EventEmitter {
             if (st.size > LOG_FILE_MAX) {
               await rename(file, `${file}.1`);
             }
-          } catch {
-            /* no file yet */
+          } catch (err) {
+            logDesktopDiagIfUnexpected("daemon.log_rotate", err);
           }
         }
         await appendFile(file, payload);
@@ -240,8 +241,8 @@ export class DaemonHost extends EventEmitter {
     if (!pid) return;
     try {
       process.kill(pid);
-    } catch {
-      /* gone already */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("daemon.stop_external_term", err, { pid });
     }
     const deadline = Date.now() + this.externalStopTimeoutMs;
     while (isProcessAlive(pid) && Date.now() < deadline) {
@@ -251,8 +252,8 @@ export class DaemonHost extends EventEmitter {
       this.log(`External daemon (pid ${pid}) did not exit within ${Math.round(this.externalStopTimeoutMs / 1000)}s: sending SIGKILL`);
       try {
         process.kill(pid, "SIGKILL");
-      } catch {
-        /* gone already */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("daemon.stop_external_kill", err, { pid });
       }
       const killDeadline = Date.now() + 2_000;
       while (isProcessAlive(pid) && Date.now() < killDeadline) {
@@ -261,8 +262,8 @@ export class DaemonHost extends EventEmitter {
     }
     try {
       if (readFileSync(pidFile(), "utf8").trim() === String(pid)) rmSync(pidFile(), { force: true });
-    } catch {
-      /* gone already */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("daemon.stop_external_cleanup_pid", err, { pid });
     }
     const info = await readLocalApiInfo();
     if (info?.pid === pid) rmSync(localApiFile(), { force: true });
@@ -507,13 +508,13 @@ export class DaemonHost extends EventEmitter {
           if (!event || !data) continue;
           try {
             this.emit(event, JSON.parse(data));
-          } catch {
-            // ignore a malformed frame
+          } catch (err) {
+            logDesktopDiagIfUnexpected("daemon.sse_parse_frame", err, { event }, { ignoreSyntaxError: true });
           }
         }
       }
-    } catch {
-      // aborted or the daemon went away
+    } catch (err) {
+      logDesktopDiagIfUnexpected("daemon.sse_stream", err, undefined, { extraExpectedCodes: ["ECONNREFUSED"] });
     }
     return opened;
   }
@@ -565,8 +566,8 @@ export class DaemonHost extends EventEmitter {
     if (killed && pid) {
       try {
         if (readFileSync(pidFile(), "utf8").trim() === String(pid)) rmSync(pidFile(), { force: true });
-      } catch {
-        /* no pid file */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("daemon.stop_cleanup_pid", err, { pid });
       }
       const info = await readLocalApiInfo();
       if (info?.pid === pid) rmSync(localApiFile(), { force: true });

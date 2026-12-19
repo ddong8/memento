@@ -1,3 +1,9 @@
+import {
+  extractApiErrorMessage,
+  isWechatTicketPayload,
+  type WechatTicketPayload,
+  type WechatTicketPollResponse,
+} from "@memento/core";
 import * as Clipboard from "expo-clipboard";
 import { Redirect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,6 +15,7 @@ import { Icon } from "../components/Icon";
 import { PairScanner } from "../components/PairScanner";
 import { Button, MementoMark, Note } from "../components/ui";
 import { describeError, fetchWithTimeout } from "../lib/api";
+import { logMobileDiagIfUnexpected } from "../lib/diag-log";
 import { DEFAULT_SERVER, useSession } from "../lib/session";
 import { radius, useTheme } from "../lib/theme";
 
@@ -57,8 +64,10 @@ export default function LoginScreen() {
       completedRef.current = false;
       const res = await fetchWithTimeout(`${baseServer}/api/auth/wechat/ticket`, {}, 10_000);
       if (!res.ok) throw new Error("获取口令失败");
-      const data = (await res.json()) as { ticket: string };
-      setTicket(data.ticket);
+      const data = (await res.json()) as Partial<WechatTicketPayload>;
+      const nextTicket = isWechatTicketPayload(data) ? data.ticket : typeof data.ticket === "string" ? data.ticket : "";
+      if (!nextTicket) throw new Error("获取口令失败");
+      setTicket(nextTicket);
     } catch {
       setError("获取登录口令失败，请检查网络或点击刷新");
       setTicketStatus("error");
@@ -96,7 +105,7 @@ export default function LoginScreen() {
     try {
       const res = await fetchWithTimeout(`${baseServer}/api/auth/wechat/poll?ticket=${encodeURIComponent(ticket)}`, {}, 5_000);
       if (!res.ok) return;
-      const data = (await res.json()) as { status: string; access_token?: string; detail?: string };
+      const data = (await res.json()) as WechatTicketPollResponse;
       if (data.status === "success" && data.access_token) {
         completedRef.current = true;
         setTicketStatus("success");
@@ -105,10 +114,11 @@ export default function LoginScreen() {
         setTicketStatus("expired");
       } else if (data.status === "account_disabled" || data.status === "registration_closed") {
         setTicketStatus("error");
-        setError(data.detail || "登录受限");
+        setError(extractApiErrorMessage(data, "登录受限"));
       }
-    } catch {
+    } catch (err) {
       // network blip — keep polling
+      logMobileDiagIfUnexpected("login.wechat_poll", err);
     }
   }, [ticket, ticketStatus, authTab, baseServer, signInWithToken]);
 
@@ -145,8 +155,8 @@ export default function LoginScreen() {
       setCopied(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => setCopied(false), 3500);
-    } catch {
-      // ignore
+    } catch (err) {
+      logMobileDiagIfUnexpected("login.clipboard_copy", err);
     }
     if (andOpenWeChat) {
       void Linking.openURL("weixin://").catch(() => {

@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { normalizeDesktopAppName } from "./helpers";
 
 const execFileAsync = promisify(execFile);
@@ -34,7 +35,7 @@ while ($null -ne ($cmd = [Console]::In.ReadLine())) {
         if ($p) { $name = $p.ProcessName }
       }
     }
-  } catch {}
+  } catch { $name = "" }
   [Console]::Out.WriteLine("APP:" + $name)
   [Console]::Out.Flush()
 }
@@ -161,8 +162,8 @@ export class WindowsFrontmostAppWatcher {
         if (!ok && this.child === proc) {
           try {
             proc.kill();
-          } catch {
-            /* ignore */
+          } catch (err) {
+            logDesktopDiagIfUnexpected("frontmost.kill_unready_worker", err);
           }
           this.cleanupChild(true);
         }
@@ -215,8 +216,8 @@ export class WindowsFrontmostAppWatcher {
           this.pendingQuery = null;
           try {
             proc.kill();
-          } catch {
-            /* ignore */
+          } catch (err) {
+            logDesktopDiagIfUnexpected("frontmost.kill_timedout_worker", err);
           }
           this.cleanupChild(true);
           resolve(null);
@@ -247,14 +248,14 @@ export class WindowsFrontmostAppWatcher {
         proc.stdin.write("EXIT\n");
         proc.stdin.end();
       }
-    } catch {
-      /* ignore */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("frontmost.dispose_stdin", err);
     }
     const killTimer = setTimeout(() => {
       try {
         if (!proc.killed) proc.kill();
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("frontmost.dispose_kill", err);
       }
     }, 300);
     killTimer.unref?.();

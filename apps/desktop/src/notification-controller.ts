@@ -5,6 +5,8 @@
  * focus wakeups across recreated windows.
  */
 
+import { logDesktopDiagIfUnexpected } from "./diag-log";
+
 export interface DesktopFeedItem {
   id: string;
   title: string;
@@ -252,13 +254,13 @@ export class DesktopNotificationController {
               if (ev.type === "notification" && ev.data && this.generation === gen && !this.stopped) {
                 this.showFeedItem(ev.data);
               }
-            } catch {
-              // skip malformed SSE frame
+            } catch (parseErr) {
+              logDesktopDiagIfUnexpected("notify.sse_parse_event", parseErr, undefined, { ignoreSyntaxError: true });
             }
           }
         }
-      } catch {
-        // dropped or refused: retried below
+      } catch (streamErr) {
+        logDesktopDiagIfUnexpected("notify.sse_stream", streamErr, undefined, { extraExpectedCodes: ["ECONNREFUSED"] });
       } finally {
         lifecycleCtrl.signal.removeEventListener("abort", onLifecycleAbort);
         if (watchdog) clearTimeout(watchdog);

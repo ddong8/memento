@@ -1,7 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { CollectorConfig } from "@memento/daemon";
+
+vi.mock("electron", () => ({
+  shell: { openExternal: vi.fn() },
+}));
+
+import type { DaemonHost } from "../src/daemon-host";
+import { performServerSwitch, performStandaloneRecoverySwitch } from "../src/desktop-navigation";
 import {
   describeServerConfigSource,
   hasConfiguredServer,
@@ -114,32 +122,130 @@ describe("desktop standalone-by-default startup", () => {
     expect(offlineHtml).toContain("memento:open-server-switch");
     expect(offlineHtml).toContain("改用单机模式（本机运行）");
     expect(offlineHtml).toContain("切换服务器");
-  });
-
-  it("detaches the old page before mutating serverUrl/clearing storage on switch so stale 401s cannot loop openExternal", () => {
-    const mainTs = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
-    const doSwitchStart = mainTs.indexOf("async function doSwitchServer(");
-    const setupIpcStart = mainTs.indexOf("function setupIpc()", doSwitchStart);
-    const doSwitchBody = mainTs.slice(doSwitchStart, setupIpcStart > doSwitchStart ? setupIpcStart : doSwitchStart + 3000);
-    const detachIdx = doSwitchBody.indexOf("await detachWindowForSwitch(");
-    const mutateIdx = doSwitchBody.indexOf("config.serverUrl = targetUrl;");
-    const clearIdx = doSwitchBody.indexOf("clearStorageData(");
-    expect(detachIdx).toBeGreaterThan(-1);
-    expect(mutateIdx).toBeGreaterThan(detachIdx);
-    expect(clearIdx).toBeGreaterThan(mutateIdx);
-    expect(doSwitchBody).toContain("runWithTimeout(");
-
-    const recoveryStart = mainTs.indexOf("async function switchToStandaloneFromRecovery(");
-    const bootStart = mainTs.indexOf("async function bootEmbeddedAndLoad(", recoveryStart);
-    const recoveryBody = mainTs.slice(recoveryStart, bootStart > recoveryStart ? bootStart : recoveryStart + 2400);
-    const recDetachIdx = recoveryBody.indexOf("await detachWindowForSwitch(");
-    const recMutateIdx = recoveryBody.indexOf("config = { ...config, serverUrl: embeddedUrl");
-    const recClearIdx = recoveryBody.indexOf("clearStorageData(");
-    expect(recDetachIdx).toBeGreaterThan(-1);
-    expect(recMutateIdx).toBeGreaterThan(recDetachIdx);
-    expect(recClearIdx).toBeGreaterThan(recMutateIdx);
 
     const bootingHtml = fs.readFileSync(path.resolve(__dirname, "../static/booting.html"), "utf8");
     expect(bootingHtml).toContain('bootMode === "switch"');
+  });
+
+  it("detaches the old page before mutating serverUrl/clearing storage on switch so stale 401s cannot loop openExternal", async () => {
+    // 1) Normal performServerSwitch execution order
+    const switchEvents: string[] = [];
+    const cfg: CollectorConfig = {
+      serverUrl: "https://old.example.com",
+      token: "old-tok",
+      lastRoute: "/ask",
+    } as CollectorConfig;
+    const clearStorageCalls: Array<Record<string, unknown>> = [];
+    const fakeWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      restore: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(),
+      webContents: {
+        session: {
+          clearStorageData: vi.fn(async (opts: Record<string, unknown>) => {
+            switchEvents.push("clearStorageData");
+            clearStorageCalls.push(opts);
+          }),
+        },
+      },
+    } as unknown as Electron.BrowserWindow;
+    const fakeDaemon = {
+      mode: "stopped",
+      log: vi.fn(),
+      stopAll: vi.fn(async () => {}),
+      start: vi.fn(async () => {}),
+      setNoToken: vi.fn(),
+    } as unknown as DaemonHost;
+
+    await performServerSwitch({
+      cleanUrl: "https://new.example.com",
+      resetAuth: true,
+      getConfig: () => cfg,
+      saveConfig: async (next) => {
+        switchEvents.push(`saveConfig:${next.serverUrl}`);
+      },
+      serverProfiles: {
+        save: vi.fn(),
+        get: vi.fn(() => null),
+        delete: vi.fn(),
+      },
+      recordPreviousOrigins: () => switchEvents.push("recordPreviousOrigins"),
+      embeddedUrl: () => EMBEDDED,
+      detachWindowForSwitch: async () => {
+        switchEvents.push("detachWindow");
+      },
+      ensureEmbeddedForSwitch: async (url) => url,
+      restartNotifications: () => switchEvents.push("restartNotifications"),
+      daemon: fakeDaemon,
+      refreshTray: () => switchEvents.push("refreshTray"),
+      getWindow: () => fakeWin,
+      loadApp: async (target) => {
+        switchEvents.push(`loadApp:${target ?? ""}`);
+      },
+    });
+
+    const detachIdx = switchEvents.indexOf("detachWindow");
+    const saveIdx = switchEvents.indexOf("saveConfig:https://new.example.com");
+    const clearIdx = switchEvents.indexOf("clearStorageData");
+    const loadIdx = switchEvents.indexOf("loadApp:/auth/login");
+    expect(detachIdx).toBeGreaterThan(-1);
+    expect(saveIdx).toBeGreaterThan(detachIdx);
+    expect(clearIdx).toBeGreaterThan(saveIdx);
+    expect(loadIdx).toBeGreaterThan(clearIdx);
+    expect(clearStorageCalls).toEqual([{ origin: "https://new.example.com", storages: ["cookies", "localstorage"] }]);
+
+    // 2) performStandaloneRecoverySwitch execution order
+    const recEvents: string[] = [];
+    let recCfg: CollectorConfig = { serverUrl: "https://dead.example.com", token: "dead-tok" } as CollectorConfig;
+    let switchingFlag = false;
+    const recClearWin = {
+      isDestroyed: () => false,
+      webContents: {
+        session: {
+          clearStorageData: vi.fn(async (opts: Record<string, unknown>) => {
+            recEvents.push(`clearStorageData:${String(opts.origin)}`);
+          }),
+        },
+      },
+    } as unknown as Electron.BrowserWindow;
+
+    const recRes = await performStandaloneRecoverySwitch({
+      embeddedAvailable: true,
+      embeddedUrl: () => EMBEDDED,
+      getConfig: () => recCfg,
+      setConfig: (next) => {
+        recCfg = next;
+      },
+      saveConfig: async (next) => {
+        recEvents.push(`saveConfig:${next.serverUrl}`);
+      },
+      serverProfiles: { save: vi.fn(), get: vi.fn(() => null) },
+      recordPreviousOrigins: () => recEvents.push("recordPreviousOrigins"),
+      detachWindowForSwitch: async () => {
+        recEvents.push("detachWindow");
+      },
+      restartNotifications: () => recEvents.push("restartNotifications"),
+      daemon: fakeDaemon,
+      refreshTray: () => recEvents.push("refreshTray"),
+      getWindow: () => recClearWin,
+      bootEmbeddedAndLoad: async () => {
+        recEvents.push("bootEmbeddedAndLoad");
+      },
+      setSwitchingServer: (active) => {
+        switchingFlag = active;
+      },
+    });
+    expect(recRes).toEqual({ ok: true });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(switchingFlag).toBe(false);
+
+    const recDetachIdx = recEvents.indexOf("detachWindow");
+    const recSaveIdx = recEvents.indexOf(`saveConfig:${EMBEDDED}`);
+    const recClearIdx = recEvents.indexOf(`clearStorageData:${EMBEDDED}`);
+    expect(recDetachIdx).toBeGreaterThan(-1);
+    expect(recSaveIdx).toBeGreaterThan(recDetachIdx);
+    expect(recClearIdx).toBeGreaterThan(recSaveIdx);
   });
 });

@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ManagedPolicy } from "@memento/daemon";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { guardLocalFileAccess } from "./local-file-guard";
 import { validateRemoteUrlSyntax } from "./url-safety";
 
@@ -75,8 +76,8 @@ export function sanitizeShareFilename(rawName?: string, fallbackUrl?: string): s
     try {
       const parsed = new URL(fallbackUrl);
       candidate = decodeURIComponent(parsed.pathname.split("/").pop() || "");
-    } catch {
-      // ignore
+    } catch (err) {
+      logDesktopDiagIfUnexpected("file_share.parse_fallback_url", err);
     }
   }
   const base = basename(candidate.replace(/\\/g, "/"))
@@ -135,13 +136,13 @@ export function pruneShareCacheDir(
       if (i >= maxFiles || nowMs - entry.mtimeMs > maxAgeMs) {
         try {
           unlinkSync(entry.full);
-        } catch {
-          // best effort
+        } catch (err) {
+          logDesktopDiagIfUnexpected("file_share.prune_unlink", err);
         }
       }
     }
-  } catch {
-    // ignore cleanup failures
+  } catch (err) {
+    logDesktopDiagIfUnexpected("file_share.prune_cache_dir", err);
   }
 }
 
@@ -177,8 +178,8 @@ export async function stageShareFile(options: StageShareFileOptions): Promise<St
       const wrapped = new URL(rawUrl);
       const remote = wrapped.searchParams.get("remote")?.trim();
       if (remote) rawUrl = remote;
-    } catch {
-      // fall through to validation error
+    } catch (err) {
+      logDesktopDiagIfUnexpected("file_share.unwrap_media_url", err);
     }
   }
 
@@ -258,8 +259,8 @@ export async function stageShareFile(options: StageShareFileOptions): Promise<St
       out.destroy();
       try {
         unlinkSync(partPath);
-      } catch {
-        // ignore
+      } catch (unlinkErr) {
+        logDesktopDiagIfUnexpected("file_share.cleanup_part_stream", unlinkErr);
       }
       throw streamErr;
     }
@@ -267,8 +268,8 @@ export async function stageShareFile(options: StageShareFileOptions): Promise<St
     if (written === 0) {
       try {
         unlinkSync(partPath);
-      } catch {
-        // ignore
+      } catch (unlinkErr) {
+        logDesktopDiagIfUnexpected("file_share.cleanup_part_empty", unlinkErr);
       }
       return { ok: false, error: "下载到的文件为空" };
     }
@@ -278,8 +279,8 @@ export async function stageShareFile(options: StageShareFileOptions): Promise<St
   } catch (err) {
     try {
       if (existsSync(partPath)) unlinkSync(partPath);
-    } catch {
-      // ignore
+    } catch (unlinkErr) {
+      logDesktopDiagIfUnexpected("file_share.cleanup_part_error", unlinkErr);
     }
     const msg = err instanceof Error ? (err.name === "AbortError" ? "下载文件超时，请重试" : err.message) : String(err);
     return { ok: false, error: msg };

@@ -68,6 +68,52 @@ export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
   "sse_status",
 ]);
 
+export type MobileTabId = "ask" | "memory" | "daily" | "inbox" | "profile";
+
+export const MOBILE_TAB_ROUTES: ReadonlyArray<{ id: MobileTabId; path: string }> = [
+  { id: "ask", path: "/ask" },
+  { id: "memory", path: "/memory" },
+  { id: "daily", path: "/daily" },
+  { id: "inbox", path: "/inbox" },
+  { id: "profile", path: "/profile" },
+];
+
+/** Map any web route path (including secondary pages like /skills, /tasks, /devices) to its parent bottom tab. */
+export function matchTabForPath(path: string): MobileTabId | null {
+  const direct = MOBILE_TAB_ROUTES.find((tab) => path === tab.path || path.startsWith(tab.path + "/"));
+  if (direct) return direct.id;
+  if (path === "/skills" || path.startsWith("/skills/")) return "memory";
+  if (path === "/tasks" || path.startsWith("/tasks/")) return "inbox";
+  if (path === "/devices" || path.startsWith("/devices/")) return "profile";
+  return null;
+}
+
+/**
+ * Shared static props passed to `react-native-webview` in `app/index.tsx`.
+ * Extracted so unit tests validate exact runtime prop types (arrays/numbers, never strings for C++ Fabric props)
+ * and security settings (`mediaCapturePermissionGrantType: "prompt"`) directly against the native spec.
+ */
+export const MEMENTO_WEBVIEW_STATIC_PROPS = {
+  startInLoadingState: true,
+  allowsBackForwardNavigationGestures: true,
+  pullToRefreshEnabled: true,
+  bounces: true,
+  overScrollMode: "never" as const,
+  showsHorizontalScrollIndicator: false,
+  showsVerticalScrollIndicator: false,
+  // Array and number, not "none"/"normal": only the iOS wrapper converts those strings; Android
+  // hands them to the native props parser as is and the app crashes when the web view mounts.
+  dataDetectorTypes: ["none"] as Array<"none">,
+  decelerationRate: 0.998,
+  textZoom: 100,
+  automaticallyAdjustContentInsets: false,
+  contentInsetAdjustmentBehavior: "never" as const,
+  keyboardDisplayRequiresUserAction: false,
+  hideKeyboardAccessoryView: true,
+  allowsInlineMediaPlayback: true,
+  mediaCapturePermissionGrantType: "prompt" as const,
+};
+
 /** Full floating tab bar height (60pt), matching iOS floating dock geometry with 50pt touch targets. */
 export const FULL_TAB_BAR_HEIGHT = 60;
 

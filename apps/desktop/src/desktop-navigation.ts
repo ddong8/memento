@@ -2,9 +2,12 @@ import { shell, type BrowserWindow } from "electron";
 import { join } from "node:path";
 import type { CollectorConfig } from "@memento/daemon";
 import type { DaemonHost } from "./daemon-host";
+import { reconcileDaemonAfterSwitch } from "./desktop-auth";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { classifyWillNavigate, describeServerConfigSource, isSameLocalOrigin, resolveDefaultDesktopRoute, resolveSameOriginAppPath, resolveStartupMode } from "./helpers";
 import type { LocalServer } from "./local-server";
 import type { MobileConnectManager } from "./mobile-connect";
+import { normalizeServerProfileKey, type ServerProfileStore } from "./server-profiles";
 import { runWithTimeout } from "./updater";
 
 /** Returns true if `url` shares an origin with `appOrigin` (treating localhost and 127.0.0.1 as equivalent). */
@@ -69,8 +72,8 @@ export async function detachWindowToBootingPage(
   if (!initial || initial.isDestroyed()) return;
   try {
     initial.webContents.stop();
-  } catch {
-    /* ignore */
+  } catch (err) {
+    logDesktopDiagIfUnexpected("navigation.detach_stop_initial", err);
   }
   const loadBoot = () =>
     loadBootingPage(
@@ -83,8 +86,8 @@ export async function detachWindowToBootingPage(
     if (!w || w.isDestroyed()) return;
     try {
       w.webContents.stop();
-    } catch {
-      /* ignore */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("navigation.detach_stop_attempt", err);
     }
     await runWithTimeout(loadBoot, 2_500);
     const after = getWindow();
@@ -170,8 +173,9 @@ export async function navigateWindowToPath(opts: {
       const ok = await w.webContents.executeJavaScript(script, true);
       if (ok) return;
     }
-  } catch {
+  } catch (err) {
     // fallback to loadApp
+    logDesktopDiagIfUnexpected("navigation.client_push", err);
   }
   await opts.loadApp(targetPath);
 }
@@ -205,8 +209,8 @@ export function showOrRestoreWindow(opts: {
         if (new URL(cur).hostname.toLowerCase() !== "github.com") {
           opts.recoverWindowToCurrentServer();
         }
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logDesktopDiagIfUnexpected("navigation.parse_stranded_url", err);
       }
     }
   }
@@ -371,4 +375,181 @@ export async function runDesktopStartupMode(opts: {
   opts.createWindow(!opts.hidden);
   if (cfg.token) await opts.daemon.start(cfg.serverUrl);
   else opts.daemon.setNoToken();
+}
+
+export interface PerformServerSwitchDeps {
+  cleanUrl: string;
+  resetAuth: boolean;
+  getConfig: () => CollectorConfig;
+  saveConfig: (cfg: CollectorConfig) => Promise<void>;
+  serverProfiles: Pick<ServerProfileStore, "save" | "get" | "delete">;
+  recordPreviousOrigins: () => void;
+  embeddedUrl: () => string;
+  detachWindowForSwitch: (targetUrl: string, switchingToEmbedded: boolean) => Promise<void>;
+  ensureEmbeddedForSwitch: (cleanUrl: string, switchingToEmbedded: boolean) => Promise<string>;
+  restartNotifications: () => void;
+  daemon: DaemonHost;
+  refreshTray: () => void;
+  getWindow: () => BrowserWindow | undefined;
+  loadApp: (target?: string) => Promise<void>;
+}
+
+/**
+ * Orchestrates a full server switch in strict safety order:
+ *   1) Save previous server profile & record previous origins
+ *   2) Detach window to booting page BEFORE mutating config or clearing storage (prevents stale 401 loops)
+ *   3) Boot/reconcile embedded server when switching to standalone
+ *   4) Persist config + restore saved target profile if available
+ *   5) Restart notification SSE stream & reconcile daemon
+ *   6) Clear ONLY target-origin storage when resetting auth without a saved profile, then loadApp
+ */
+export async function performServerSwitch(deps: PerformServerSwitchDeps): Promise<void> {
+  const config = deps.getConfig();
+  const previousServerUrl = config?.serverUrl ?? "";
+  deps.daemon.log(`Switching server: ${previousServerUrl || "?"} -> ${deps.cleanUrl}${deps.resetAuth ? " (sign in again)" : ""}`);
+  if (previousServerUrl && config?.token) {
+    deps.serverProfiles.save(previousServerUrl, { token: config.token, lastRoute: config.lastRoute });
+  }
+  deps.recordPreviousOrigins();
+  const switchingToEmbedded = isSameLocalOrigin(deps.cleanUrl, deps.embeddedUrl());
+  await deps.detachWindowForSwitch(deps.cleanUrl, switchingToEmbedded);
+
+  const targetUrl = await deps.ensureEmbeddedForSwitch(deps.cleanUrl, switchingToEmbedded);
+
+  const sameServer = normalizeServerProfileKey(previousServerUrl) === normalizeServerProfileKey(targetUrl);
+  const restoredProfile = !sameServer ? deps.serverProfiles.get(targetUrl) : null;
+
+  config.serverUrl = targetUrl;
+  config.webUrl = switchingToEmbedded ? undefined : targetUrl;
+  if (restoredProfile?.token) {
+    config.token = restoredProfile.token;
+    config.lastRoute = restoredProfile.lastRoute;
+  } else if (deps.resetAuth) {
+    if (sameServer) deps.serverProfiles.delete(targetUrl);
+    config.token = "";
+    config.lastRoute = undefined;
+  }
+  await deps.saveConfig(config);
+
+  deps.restartNotifications();
+  await reconcileDaemonAfterSwitch(deps.daemon, {
+    token: config.token,
+    serverUrl: config.serverUrl,
+    startIfToken: true,
+    warnLabel: "Daemon restart on server switch error",
+  });
+  deps.refreshTray();
+
+  const w = deps.getWindow();
+  if (w && !w.isDestroyed()) {
+    const shouldResetTargetStorage = deps.resetAuth && !restoredProfile?.token;
+    if (shouldResetTargetStorage) {
+      const targetOrigin = new URL(targetUrl).origin;
+      await runWithTimeout(
+        () => w.webContents.session.clearStorageData({ origin: targetOrigin, storages: ["cookies", "localstorage"] }),
+        4_000,
+      );
+    }
+    if (w.isMinimized()) w.restore();
+    w.show();
+    w.focus();
+    await deps.loadApp(shouldResetTargetStorage ? "/auth/login" : undefined);
+  }
+}
+
+export interface PerformStandaloneRecoverySwitchDeps {
+  managedServerUrl?: string;
+  embeddedAvailable: boolean;
+  embeddedUrl: () => string;
+  getConfig: () => CollectorConfig;
+  setConfig: (next: CollectorConfig) => void;
+  saveConfig: (cfg: CollectorConfig) => Promise<void>;
+  serverProfiles: Pick<ServerProfileStore, "save" | "get">;
+  recordPreviousOrigins: () => void;
+  detachWindowForSwitch: (targetUrl: string, switchingToEmbedded: boolean) => Promise<void>;
+  restartNotifications: () => void;
+  daemon: DaemonHost;
+  refreshTray: () => void;
+  getWindow: () => BrowserWindow | undefined;
+  bootEmbeddedAndLoad: () => Promise<void>;
+  setSwitchingServer: (active: boolean) => void;
+}
+
+/** Switches from offline/boot recovery page into standalone embedded mode while preserving detach -> mutate -> origin-scoped clear order. */
+export async function performStandaloneRecoverySwitch(
+  deps: PerformStandaloneRecoverySwitchDeps,
+): Promise<{ ok: boolean; error?: string }> {
+  if (deps.managedServerUrl) {
+    return { ok: false, error: `这台电脑的管理员已指定服务器 ${deps.managedServerUrl}，不能改用本机服务` };
+  }
+  if (!deps.embeddedAvailable) {
+    return { ok: false, error: "当前安装包未包含内置单机服务" };
+  }
+  deps.setSwitchingServer(true);
+  let handedOffToBoot = false;
+  try {
+    const embeddedUrl = deps.embeddedUrl();
+    const cur = deps.getConfig();
+    if (cur?.serverUrl && cur?.token) {
+      deps.serverProfiles.save(cur.serverUrl, { token: cur.token, lastRoute: cur.lastRoute });
+    }
+    const savedStandalone = deps.serverProfiles.get(embeddedUrl);
+    deps.recordPreviousOrigins();
+    deps.daemon.log(`Switching from recovery page to standalone mode: ${cur?.serverUrl ?? "?"} -> ${embeddedUrl}`);
+    await deps.detachWindowForSwitch(embeddedUrl, true);
+    const updated: CollectorConfig = {
+      ...cur,
+      serverUrl: embeddedUrl,
+      webUrl: undefined,
+      token: savedStandalone?.token ?? "",
+      lastRoute: savedStandalone?.lastRoute,
+    };
+    deps.setConfig(updated);
+    await deps.saveConfig(updated);
+    deps.restartNotifications();
+    await reconcileDaemonAfterSwitch(deps.daemon, {
+      token: updated.token,
+      serverUrl: updated.serverUrl,
+      startIfToken: false,
+      warnLabel: "Daemon stop on standalone recovery error",
+    });
+    deps.refreshTray();
+    const w = deps.getWindow();
+    if (w && !w.isDestroyed() && !savedStandalone?.token) {
+      const targetOrigin = new URL(embeddedUrl).origin;
+      await runWithTimeout(
+        () => w.webContents.session.clearStorageData({ origin: targetOrigin, storages: ["cookies", "localstorage"] }),
+        4_000,
+      );
+    }
+    handedOffToBoot = true;
+    void deps.bootEmbeddedAndLoad().finally(() => {
+      deps.setSwitchingServer(false);
+    });
+    return { ok: true };
+  } finally {
+    if (!handedOffToBoot) deps.setSwitchingServer(false);
+  }
+}
+
+/** Gracefully stops background services on quit, skipping embedded PG stop when embedded mode was never activated in this session. */
+export async function shutdownDesktopServices(deps: {
+  stopNotifications: () => void;
+  disposeFrontmostWatcher: () => void;
+  stopMobileConnect: () => Promise<unknown>;
+  daemonMode: string;
+  stopDaemon: () => Promise<unknown>;
+  isEmbeddedActive: () => boolean;
+  stopEmbedded: () => Promise<unknown>;
+}): Promise<void> {
+  deps.stopNotifications();
+  deps.disposeFrontmostWatcher();
+  const tasks: Promise<unknown>[] = [deps.stopMobileConnect().catch(() => {})];
+  if (deps.daemonMode === "running" || deps.daemonMode === "starting") {
+    tasks.push(deps.stopDaemon().catch(() => {}));
+  }
+  if (deps.isEmbeddedActive()) {
+    tasks.push(deps.stopEmbedded().catch(() => {}));
+  }
+  await Promise.allSettled(tasks);
 }

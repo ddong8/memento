@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "n
 import { homedir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
 
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { EmbeddedServer, type EmbeddedSpawner } from "./embedded-server";
 
 export const LOCAL_PROJECT = "memento-personal";
@@ -234,7 +235,9 @@ export class LocalServer {
       writeFileSync(this.envFile(), env, { mode: 0o600 });
       try {
         chmodSync(this.envFile(), 0o600);
-      } catch {}
+      } catch (err) {
+        logDesktopDiagIfUnexpected("local_server.chmod_env", err, undefined, { extraExpectedCodes: ["EPERM", "ENOSYS"] });
+      }
     }
   }
 

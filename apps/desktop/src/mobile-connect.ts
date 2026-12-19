@@ -3,6 +3,7 @@
 //   2) Automatic Tailscale Serve detection (with 30s TTL cache) & 1-click enable
 //   3) Outbound stateless blind HTTPS reverse tunnel (WSS /api/relay/connect) for seamless 4G/5G access
 //      with heartbeat liveness detection, incoming request caps, and WebSocket backpressure control.
+import { extractApiErrorMessage } from "@memento/core";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,6 +14,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import WebSocket from "ws";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
 
 const execFileAsync = promisify(execFile);
 
@@ -169,8 +171,8 @@ async function runTailscale(args: string[], timeoutMs = 3000): Promise<{ bin: st
     try {
       const { stdout } = await execFileAsync(bin, args, { timeout: timeoutMs, windowsHide: true });
       return { bin, stdout: stdout || "" };
-    } catch {
-      /* try next candidate */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("mobile_connect.tailscale_probe", err, { bin });
     }
   }
   return null;
@@ -224,8 +226,8 @@ export async function detectTailscaleServe(
       if (raw.includes(`:${localPort}`) && raw.includes(dnsName)) {
         serveUrl = `https://${dnsName}`;
       }
-    } catch {
-      /* not serving yet */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("mobile_connect.tailscale_serve_status", err);
     }
   }
   const info: TailscaleServeInfo = { installed: true, running, dnsName, serveUrl };
@@ -425,8 +427,8 @@ export class LanForwarder {
       if (origin && !isAllowedCorsOrigin(origin, this.allowedOrigins)) {
         try {
           socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-        } catch {
-          /* ignore */
+        } catch (writeErr) {
+          logDesktopDiagIfUnexpected("mobile_connect.lan_ws_reject_write", writeErr);
         }
         socket.destroy();
         return;
@@ -475,8 +477,8 @@ export class LanForwarder {
         upstream.destroy();
         try {
           socket.write("HTTP/1.1 504 Gateway Timeout\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-        } catch {
-          /* ignore */
+        } catch (writeErr) {
+          logDesktopDiagIfUnexpected("mobile_connect.lan_ws_timeout_write", writeErr);
         }
         socket.destroy();
       }, this.upgradeTimeoutMs);
@@ -657,8 +659,8 @@ export class RelayTunnelClient {
     if (this.ws) {
       try {
         this.ws.close(1000, "client stop");
-      } catch {
-        /* ignore */
+      } catch (closeErr) {
+        logDesktopDiagIfUnexpected("mobile_connect.relay_ws_close", closeErr);
       }
       this.ws = null;
     }
@@ -675,8 +677,8 @@ export class RelayTunnelClient {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
       this.ws.send(JSON.stringify(msg));
-    } catch {
-      /* socket closing */
+    } catch (sendErr) {
+      logDesktopDiagIfUnexpected("mobile_connect.relay_ws_send", sendErr);
     }
   }
 
@@ -736,8 +738,8 @@ export class RelayTunnelClient {
           this.lastError = "隧道心跳超时，正在重连…";
           try {
             ws.terminate();
-          } catch {
-            /* ignore */
+          } catch (termErr) {
+            logDesktopDiagIfUnexpected("mobile_connect.relay_ws_terminate", termErr);
           }
           onDisconnect(this.lastError);
           return;
@@ -965,8 +967,8 @@ export class RelayTunnelClient {
         clearDrainTimer();
         try {
           upReq.destroy();
-        } catch {
-          /* ignore */
+        } catch (abortErr) {
+          logDesktopDiagIfUnexpected("mobile_connect.relay_upstream_abort", abortErr);
         }
       },
     });
@@ -1038,8 +1040,8 @@ export class MobileConnectManager {
     writeFileSync(this.configPath, JSON.stringify(this.cfg, null, 2) + "\n", { mode: 0o600 });
     try {
       chmodSync(this.configPath, 0o600);
-    } catch {
-      /* windows */
+    } catch (err) {
+      logDesktopDiagIfUnexpected("mobile_connect.chmod_config", err, undefined, { extraExpectedCodes: ["EPERM", "ENOSYS"] });
     }
   }
 
@@ -1173,10 +1175,20 @@ export class MobileConnectManager {
       });
       if (!res.ok) {
         const txt = await res.text().catch(() => "");
+        let parsedErr: unknown = txt;
+        try {
+          parsedErr = txt ? JSON.parse(txt) : null;
+        } catch (parseErr) {
+          logDesktopDiagIfUnexpected("mobile_connect.pair_error_parse", parseErr, undefined, { ignoreSyntaxError: true });
+        }
+        const detail = extractApiErrorMessage(parsedErr, "");
         return {
           ok: false,
           status: await this.status(true, base),
-          error: res.status === 401 ? "请先在桌面端登录本机单机账号后再生成配对二维码" : `生成配对码失败（HTTP ${res.status}）${txt ? `：${txt.slice(0, 120)}` : ""}`,
+          error:
+            res.status === 401
+              ? "请先在桌面端登录本机单机账号后再生成配对二维码"
+              : `生成配对码失败（HTTP ${res.status}）${detail ? `：${detail.slice(0, 120)}` : ""}`,
         };
       }
       const body = (await res.json()) as { code?: string; expires_in?: number };

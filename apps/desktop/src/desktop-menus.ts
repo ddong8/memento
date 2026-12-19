@@ -10,6 +10,16 @@ export interface DesktopNavItem {
   readonly inTray: boolean;
 }
 
+export const SWITCH_SERVER_MENU_LABEL = "切换运行模式 / 服务器…";
+
+export const DESKTOP_NAV_ITEMS: readonly DesktopNavItem[] = [
+  { label: "AI 执事", path: "/ask", accelerator: "CmdOrCtrl+1", inDock: true, inTray: false },
+  { label: "长期记忆", path: "/memory", accelerator: "CmdOrCtrl+2", inDock: true, inTray: true },
+  { label: "作息节律", path: "/daily", accelerator: "CmdOrCtrl+3", inDock: true, inTray: true },
+  { label: "工作待办", path: "/inbox", accelerator: "CmdOrCtrl+4", inDock: true, inTray: true },
+  { label: "全景总览", path: "/app", accelerator: "CmdOrCtrl+5", inDock: false, inTray: false },
+];
+
 export function daemonModeLabel(mode: DaemonMode): string {
   switch (mode) {
     case "running":

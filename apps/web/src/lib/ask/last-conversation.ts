@@ -1,3 +1,4 @@
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 export const LAST_ASK_CONV_KEY = "memento_last_ask_conv_id";
 export const ACTIVE_CHAT_CHANGE_EVENT = "memento_active_chat_change";
 
@@ -56,7 +57,7 @@ export function setLastAskConversationId(
     if (lastMenu === "/ask" || lastMenu.startsWith("/ask?")) {
       localStorage.setItem("memento_last_menu_route", nextHref);
     }
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("last-conversation:setLastAskConversationId", err); }
   if (options?.notify !== false) {
     window.dispatchEvent(
       new CustomEvent(ACTIVE_CHAT_CHANGE_EVENT, { detail: { id: normalized } }),

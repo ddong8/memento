@@ -260,3 +260,37 @@
 @media (max-height: 520px) {
   .zoom button { position: fixed; top: 6px; right: 12px; }
 }
+
+.footerLink {
+  color: var(--aurora-fg3);
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+.footerLink:hover {
+  color: var(--aurora-accent);
+}
+
+.downloadTile {
+  text-decoration: none;
+  border-color: rgba(255, 255, 255, 0.08);
+  background: transparent;
+  transition: background-color 150ms ease;
+}
+.downloadTileFeatured {
+  background: rgba(255, 255, 255, 0.025);
+}
+.downloadTile:hover {
+  background: rgba(139, 92, 246, 0.12);
+}
+.downloadAction {
+  color: rgba(243, 242, 250, 0.74);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: color 150ms ease;
+}
+.downloadTile:hover .downloadAction {
+  color: #C4B5FD;
+}

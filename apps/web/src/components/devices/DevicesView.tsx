@@ -12,6 +12,7 @@ import { Btn, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { alertDialog } from "@/components/ui/ConfirmDialog";
 import { ExecutorGuide } from "./ExecutorGuide";
 import { AgentLoginModal } from "./AgentLogin";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface Device {
   id: string;
@@ -101,7 +102,7 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
     authFetch(`${getApiBase()}/api/system/update/check?platform=windows&version=0.0.0`)
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { latest_version?: string } | null) => alive && j?.latest_version && setLatestVersion(j.latest_version))
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("DevicesView:DevicesView", err); });
     return () => {
       alive = false;
     };
@@ -129,7 +130,7 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
         discoveriesRef.current = { ...discoveriesRef.current, [deviceRowId]: tools };
         setDiscoveries((prev) => ({ ...prev, [deviceRowId]: tools }));
       })
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("DevicesView:DevicesView:L132", err); });
   }, []);
 
   const applyDevices = useCallback((devs: Device[]) => {

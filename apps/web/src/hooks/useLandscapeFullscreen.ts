@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { LockableOrientation } from "@/lib/vendor-dom";
 import { triggerHapticFeedback } from "@/lib/native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export function lockLandscapeOrientation(): void {
   try {
     if (typeof screen !== "undefined" && screen.orientation && typeof (screen.orientation as LockableOrientation).lock === "function") {
-      (screen.orientation as LockableOrientation).lock?.("landscape").catch(() => {});
+      (screen.orientation as LockableOrientation).lock?.("landscape").catch((err) => { logWebDiagIfUnexpected("useLandscapeFullscreen:lockLandscapeOrientation", err); });
     }
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("useLandscapeFullscreen:lockLandscapeOrientation:L12", err); }
 }
 
 export function unlockScreenOrientation(): void {
@@ -17,7 +18,7 @@ export function unlockScreenOrientation(): void {
     if (typeof screen !== "undefined" && screen.orientation && typeof (screen.orientation as LockableOrientation).unlock === "function") {
       (screen.orientation as LockableOrientation).unlock?.();
     }
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("useLandscapeFullscreen:unlockScreenOrientation", err); }
 }
 
 export function getLandscapeRotatedStyle(zIndex = 999999): CSSProperties {

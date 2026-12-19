@@ -1,3 +1,4 @@
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 // When the agent must ask before running commands or editing files. Sent with every ask and kept in the
 // conversation's config; the daemon maps it to the agent's own mode (Claude Code: --permission-mode) and turns
 // the tool calls the mode leaves open into approval cards in the reply. "full" is how memento always ran.
@@ -33,8 +34,8 @@ export function defaultPermissionMode(): PermissionMode {
 export function rememberPermissionMode(mode: PermissionMode): void {
   try {
     localStorage.setItem(STORAGE_KEY, mode);
-  } catch {
-    // private mode: the conversation's own config still keeps it
+  } catch (err) {
+    logWebDiagIfUnexpected("permission-mode:rememberPermissionMode", err);
   }
 }
 

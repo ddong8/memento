@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { ToolDetail, DocumentSummary, getApiBase, authFetch } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n, fmt } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
 import { ToolGlyph, CategoryIcon } from "@/components/aurora/Icon";
@@ -27,7 +28,9 @@ export default function ToolDetailPage() {
     authFetch(`${getApiBase()}/api/tools/${toolId}?_=1${dq}`).then((r) => r.json()).then(setTool).catch(() => {
       setTool({ id: toolId, display_name: toolId, icon: null, total_files: 0, total_size_bytes: 0, last_sync_at: null, categories: {} });
     });
-    authFetch(`${getApiBase()}/api/projects?tool_id=${toolId}`).then((r) => r.json()).then(setProjects).catch(() => {});
+    authFetch(`${getApiBase()}/api/projects?tool_id=${toolId}`).then((r) => r.json()).then(setProjects).catch((err) => {
+      logWebDiag("tools.projects_load_failed", err, { toolId });
+    });
   }, [toolId, dq]);
 
   useEffect(() => {
@@ -54,7 +57,9 @@ export default function ToolDetailPage() {
         setFiles((prev) => [...prev, ...data]);
         setHasMore(data.length >= 50);
       })
-      .catch(() => {})
+      .catch((err) => {
+        logWebDiag("tools.load_more_files_failed", err, { toolId, offset: files.length });
+      })
       .finally(() => setLoadingMore(false));
   };
 

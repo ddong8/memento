@@ -1,93 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  api,
-  type GitDiffFile,
-  type GitDiffLine,
-  type GitDiffResponse,
-  type GitDeliverResponse,
-} from "@/lib/api-client";
+import { PreviewPanel } from "@/components/ask/PreviewPanel";
+import { PullRequestsPanel } from "@/components/ask/PullRequestsPanel";
+import { WorkspaceFilesPanel } from "@/components/ask/WorkspaceFilesPanel";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-import {
-  formatApiError,
-  formatInlineReviewPrompt,
-  type InlineDiffComment,
-  type OpenGitDiffEventDetail,
-} from "@/lib/ask/git-review";
-import { showInAppToast } from "@/lib/native-notify";
+import { api } from "@/lib/api-client";
+import { formatApiError } from "@/lib/ask/git-review";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 import { fmt, useI18n } from "@/lib/i18n";
-import { PullRequestsPanel } from "@/components/ask/PullRequestsPanel";
-import { PreviewPanel } from "@/components/ask/PreviewPanel";
-import { WorkspaceFilesPanel } from "@/components/ask/WorkspaceFilesPanel";
-import dynamic from "next/dynamic";
+import { showInAppToast } from "@/lib/native-notify";
+import { GitDeliverTab } from "./git-diff/GitDeliverTab";
+import { GitDiffViewTab } from "./git-diff/GitDiffViewTab";
+import { GitScopeAndWorktreeBars } from "./git-diff/GitScopeAndWorktreeBars";
+import type { GitDiffDrawerProps, GitDiffTab } from "./git-diff/types";
+import { useGitDiffData } from "./git-diff/useGitDiffData";
+import { useWorktreeLifecycle } from "./git-diff/useWorktreeLifecycle";
+import { buildSplitRows } from "./git-diff/utils";
+
+export { buildSplitRows };
 
 // xterm.js only loads when the terminal tab is opened
 const TerminalPanel = dynamic(() => import("@/components/ask/TerminalPanel").then((m) => m.TerminalPanel), { ssr: false });
-
-const STATUS_BADGE: Record<string, { key: "statusAdded" | "statusModified" | "statusDeleted" | "statusRenamed"; color: string; bg: string }> = {
-  A: { key: "statusAdded", color: "#059669", bg: "rgba(16, 185, 129, 0.14)" },
-  M: { key: "statusModified", color: "#D97706", bg: "rgba(217, 119, 6, 0.14)" },
-  D: { key: "statusDeleted", color: "#DC2626", bg: "rgba(220, 38, 38, 0.14)" },
-  R: { key: "statusRenamed", color: "#2563EB", bg: "rgba(37, 99, 235, 0.14)" },
-};
-
-const COMMIT_PREFIXES = ["feat:", "fix:", "refactor:", "chore:", "docs:"];
-
-interface GitDiffDrawerProps {
-  open: boolean;
-  onClose: () => void;
-  deviceId: string;
-  deviceName?: string;
-  cwd: string;
-  conversationId?: string | null;
-  turns?: Array<{ role: string; task_id?: string; toolCalls?: Array<{ result?: { task_id?: string } }> }>;
-  worktreePath?: string | null;
-  worktreeBranch?: string | null;
-  worktreeRepo?: string | null;
-  initialScope?: OpenGitDiffEventDetail | null;
-  onSendReviewComments: (prompt: string) => void;
-  onRewound?: (keepTurns: number) => void;
-  onWorktreeChanged?: () => void;
-  isZh: boolean;
-}
-
-type SplitRow = {
-  left: GitDiffLine | null;
-  right: GitDiffLine | null;
-};
-
-/** Pairs consecutive deletions and additions in a hunk into aligned left/right rows for Split diff view. */
-export function buildSplitRows(lines: GitDiffLine[]): SplitRow[] {
-  const rows: SplitRow[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const cur = lines[i]!;
-    if (cur.type === "context") {
-      rows.push({ left: cur, right: cur });
-      i += 1;
-      continue;
-    }
-    const dels: GitDiffLine[] = [];
-    const adds: GitDiffLine[] = [];
-    while (i < lines.length && lines[i]!.type === "del") {
-      dels.push(lines[i]!);
-      i += 1;
-    }
-    while (i < lines.length && lines[i]!.type === "add") {
-      adds.push(lines[i]!);
-      i += 1;
-    }
-    const count = Math.max(dels.length, adds.length);
-    for (let k = 0; k < count; k++) {
-      rows.push({ left: dels[k] ?? null, right: adds[k] ?? null });
-    }
-  }
-  return rows;
-}
 
 export function GitDiffDrawer({
   open,
@@ -108,156 +46,29 @@ export function GitDiffDrawer({
 }: GitDiffDrawerProps) {
   const { t } = useI18n();
   const gd = t.gitDiff;
-  const [activeTab, setActiveTab] = useState<"diff" | "files" | "deliver" | "pr" | "terminal" | "preview">("diff");
-  const [diffLayout, setDiffLayout] = useState<"unified" | "split">(() => {
-    if (typeof window === "undefined") return "unified";
-    return localStorage.getItem("memento_diff_layout") === "split" ? "split" : "unified";
-  });
-  const [diffSearch, setDiffSearch] = useState("");
+  const [activeTab, setActiveTab] = useState<GitDiffTab>("diff");
   const [baseRef, setBaseRef] = useState<string>("");
   const [targetRef, setTargetRef] = useState<string>("");
-  const [manualLoading, setManualLoading] = useState(false);
-  const [settledEffectSig, setSettledEffectSig] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [diffData, setDiffData] = useState<GitDiffResponse | null>(null);
-  const [selectedPath, setSelectedPath] = useState<string>("");
-
-  // Inline review comments
-  const [comments, setComments] = useState<InlineDiffComment[]>([]);
-  const [draftAnchor, setDraftAnchor] = useState<{
-    path: string;
-    line: number;
-    side: "new" | "old";
-    lineText: string;
-  } | null>(null);
-  const [draftText, setDraftText] = useState("");
-
-  // Safe checkpoint restore + optional conversation rewind confirmation
-  const [confirmRestore, setConfirmRestore] = useState(false);
-  const [rewindTurnsToo, setRewindTurnsToo] = useState(true);
-  const [restoring, setRestoring] = useState(false);
-
-  // Persistent Worktree lifecycle actions
-  const [wtStatus, setWtStatus] = useState<{
-    exists: boolean;
-    branch?: string;
-    target_branch?: string;
-    ahead?: number;
-    dirty_count?: number;
-  } | null>(null);
-  const [wtStrategy, setWtStrategy] = useState<"merge" | "squash" | "rebase">("merge");
-  const [wtBusy, setWtBusy] = useState<"" | "merge" | "cleanup">("");
-
-  // One-click Commit / Push / PR state
   const [selectedDeliverFiles, setSelectedDeliverFiles] = useState<Set<string>>(new Set());
   const [commitMessage, setCommitMessage] = useState("");
-  const [doPush, setDoPush] = useState(false);
-  const [doCreatePr, setDoCreatePr] = useState(false);
   const [prTitle, setPrTitle] = useState("");
   const [prBody, setPrBody] = useState("");
   const [suggesting, setSuggesting] = useState(false);
-  const [prBase, setPrBase] = useState("");
-  const [delivering, setDelivering] = useState(false);
-  const [deliverResult, setDeliverResult] = useState<GitDeliverResponse | null>(null);
-  const [copiedSha, setCopiedSha] = useState(false);
 
-  // A project folder holding several repositories (web, server, ...): the one picked here
   const [repos, setRepos] = useState<string[]>([]);
   const [repoPick, setRepoPick] = useState("");
   const effectiveCwd = (repoPick || initialScope?.repoRoot || cwd || "").trim();
 
-  const toggleDiffLayout = (next: "unified" | "split") => {
-    setDiffLayout(next);
-    try {
-      localStorage.setItem("memento_diff_layout", next);
-    } catch {}
-  };
-
-  const wtKey = open && deviceId && worktreePath ? `${deviceId}\0${worktreePath}` : "";
-  const [prevWtKey, setPrevWtKey] = useState(wtKey);
-  if (wtKey !== prevWtKey) {
-    setPrevWtKey(wtKey);
-    if (!wtKey) setWtStatus(null);
-  }
-
-  useEffect(() => {
-    if (!open || !deviceId || !worktreePath) return;
-    let cancelled = false;
-    api
-      .getWorktreeStatus({ device_id: deviceId, worktree_path: worktreePath })
-      .then((res) => {
-        if (!cancelled) {
-          setWtStatus({
-            exists: Boolean(res.exists),
-            branch: res.branch,
-            target_branch: res.target_branch,
-            ahead: res.ahead,
-            dirty_count: res.dirty_count,
-          });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setWtStatus(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, deviceId, worktreePath]);
-
-  const handleSendPromptAndClose = (prompt: string) => {
-    if (!prompt.trim()) return;
-    onSendReviewComments(prompt);
-    onClose();
-  };
-
-  const handleMergeWorktree = async () => {
-    if (!worktreePath || wtBusy) return;
-    setWtBusy("merge");
-    try {
-      const res = await api.mergeWorktree({
-        device_id: deviceId,
-        worktree_path: worktreePath,
-        repo_root: worktreeRepo || undefined,
-        branch: wtStatus?.branch || worktreeBranch || undefined,
-        strategy: wtStrategy,
-        cleanup: true,
-        conversation_id: conversationId || undefined,
-      });
-      if (res.ok) {
-        showInAppToast(gd.wtMergedTitle, res.summary || "");
-        setWtStatus({ exists: false });
-        onWorktreeChanged?.();
-      } else {
-        showInAppToast(gd.wtMergeFailed, res.error || "");
-      }
-    } catch (e) {
-      showInAppToast(gd.wtMergeFailed, formatApiError(e, ""));
-    } finally {
-      setWtBusy("");
-    }
-  };
-
-  const handleCleanupWorktree = async () => {
-    if (!worktreePath || wtBusy) return;
-    setWtBusy("cleanup");
-    try {
-      await api.cleanupWorktree({
-        device_id: deviceId,
-        worktree_path: worktreePath,
-        repo_root: worktreeRepo || undefined,
-        branch: wtStatus?.branch || worktreeBranch || undefined,
-        delete_branch: true,
-        conversation_id: conversationId || undefined,
-      });
-      showInAppToast(gd.wtCleanedTitle, worktreeBranch || worktreePath);
-      setWtStatus({ exists: false });
-      onWorktreeChanged?.();
-    } catch (e) {
-      showInAppToast(gd.wtCleanupFailed, formatApiError(e, ""));
-    } finally {
-      setWtBusy("");
-    }
-  };
+  const wt = useWorktreeLifecycle({
+    open,
+    deviceId,
+    worktreePath,
+    worktreeBranch,
+    worktreeRepo,
+    conversationId,
+    onWorktreeChanged,
+    gd,
+  });
 
   const reposKey = open && deviceId && cwd && !initialScope?.repoRoot ? `${deviceId}\0${cwd}` : "";
   const [prevReposKey, setPrevReposKey] = useState(reposKey);
@@ -274,50 +85,49 @@ export function GitDiffDrawer({
       .then((r) => {
         if (cancelled) return;
         setRepos(r.repos);
-        // The folder isn't a repository itself but holds some: start on the first
         if (r.repos.length && !r.repos.includes(cwd.replace(/[\\/]+$/, ""))) setRepoPick(r.repos[0]!);
       })
-      .catch(() => setRepos([]));
+      .catch((err) => {
+        logWebDiagIfUnexpected("git-diff:list-repos", err);
+        setRepos([]);
+      });
     return () => {
       cancelled = true;
     };
   }, [open, deviceId, cwd, initialScope?.repoRoot]);
-
-  const fetchDiff = useCallback(
-    async (bRef: string, tRef: string) => {
-      if (!deviceId || !effectiveCwd) {
-        setError(gd.selectDeviceFirst);
-        setDiffData(null);
-        return;
-      }
-      setManualLoading(true);
-      setError(null);
-      try {
-        const res = await api.getGitDiff({
-          device_id: deviceId,
-          cwd: effectiveCwd,
-          ...(bRef ? { base_ref: bRef } : {}),
-          ...(tRef ? { target_ref: tRef } : {}),
-        });
-        setDiffData(res);
-        const files = res.files || [];
-        setSelectedPath((prev) => (prev && files.some((f) => f.path === prev) ? prev : files[0]?.path || ""));
-        setSelectedDeliverFiles(new Set(files.map((f) => f.path)));
-      } catch (e: unknown) {
-        setError(formatApiError(e, gd.fetchFailed));
-        setDiffData(null);
-      } finally {
-        setManualLoading(false);
-      }
-    },
-    [deviceId, effectiveCwd, gd.fetchFailed, gd.selectDeviceFirst],
-  );
 
   const initBase = initialScope?.baseRef || "";
   const initTarget = initialScope?.targetRef || "";
   const openScopeSig = open
     ? `${initBase}\0${initTarget}\0${initialScope?.tab ?? "diff"}\0${initialScope?.mode ?? ""}\0${initialScope?.repoRoot ?? ""}`
     : "";
+
+  const data = useGitDiffData({
+    open,
+    deviceId,
+    effectiveCwd,
+    conversationId,
+    turns,
+    initBase,
+    initTarget,
+    openScopeSig,
+    baseRef,
+    targetRef,
+    setBaseRef,
+    setTargetRef,
+    selectedDeliverFiles,
+    setSelectedDeliverFiles,
+    commitMessage,
+    setCommitMessage,
+    prTitle,
+    prBody,
+    isZh,
+    gd,
+    onSendReviewComments,
+    onClose,
+    onRewound,
+  });
+
   const [prevOpenScopeSig, setPrevOpenScopeSig] = useState(openScopeSig);
   if (openScopeSig !== prevOpenScopeSig) {
     setPrevOpenScopeSig(openScopeSig);
@@ -325,55 +135,10 @@ export function GitDiffDrawer({
       setBaseRef(initBase);
       setTargetRef(initTarget);
       setActiveTab(initialScope?.tab ?? "diff");
-      setConfirmRestore(initialScope?.mode === "restore" && Boolean(initBase));
-      setDeliverResult(null);
-      setDraftAnchor(null);
-      setDraftText("");
-      if (!deviceId || !effectiveCwd) {
-        setError(gd.selectDeviceFirst);
-        setDiffData(null);
-      } else {
-        setError(null);
-      }
+      data.resetForOpenScope(initialScope?.mode === "restore" && Boolean(initBase));
     }
   }
 
-  const effectSig = open && deviceId && effectiveCwd ? `${deviceId}\0${effectiveCwd}\0${openScopeSig}` : "";
-  const loading = manualLoading || (Boolean(effectSig) && settledEffectSig !== effectSig);
-
-  // Fetch diff when drawer opens or scope / target repository changes
-  useEffect(() => {
-    if (!open || !deviceId || !effectiveCwd) return;
-    let cancelled = false;
-    api
-      .getGitDiff({
-        device_id: deviceId,
-        cwd: effectiveCwd,
-        ...(initBase ? { base_ref: initBase } : {}),
-        ...(initTarget ? { target_ref: initTarget } : {}),
-      })
-      .then((res) => {
-        if (cancelled) return;
-        setDiffData(res);
-        setError(null);
-        const nextFiles = res.files || [];
-        setSelectedPath((prev) => (prev && nextFiles.some((f) => f.path === prev) ? prev : nextFiles[0]?.path || ""));
-        setSelectedDeliverFiles(new Set(nextFiles.map((f) => f.path)));
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return;
-        setError(formatApiError(e, gd.fetchFailed));
-        setDiffData(null);
-      })
-      .finally(() => {
-        if (!cancelled) setSettledEffectSig(effectSig);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, deviceId, effectiveCwd, initBase, initTarget, effectSig, gd.fetchFailed]);
-
-  // Close on Escape
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -387,243 +152,57 @@ export function GitDiffDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  const files = useMemo(() => diffData?.files || [], [diffData]);
-  const activeFile: GitDiffFile | undefined = useMemo(
-    () => files.find((f) => f.path === selectedPath) || files[0],
-    [files, selectedPath],
-  );
-
-  const commentCountByFile = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const c of comments) {
-      map.set(c.path, (map.get(c.path) || 0) + 1);
-    }
-    return map;
-  }, [comments]);
-
-  const commentsByAnchor = useMemo(() => {
-    const map = new Map<string, InlineDiffComment[]>();
-    for (const c of comments) {
-      const key = `${c.path}\0${c.side}\0${c.line}`;
-      const bucket = map.get(key);
-      if (bucket) bucket.push(c);
-      else map.set(key, [c]);
-    }
-    return map;
-  }, [comments]);
-
-  const activeFileSplitHunks = useMemo(() => {
-    if (diffLayout !== "split" || !activeFile) return null;
-    return activeFile.hunks.map((hunk) => buildSplitRows(hunk.lines));
-  }, [diffLayout, activeFile]);
-
-  const isCheckpointScope = Boolean(
-    baseRef && targetRef && baseRef.startsWith("refs/memento/checkpoints/"),
-  );
-
-  const handleScopeChange = (val: string) => {
-    setConfirmRestore(false);
-    setDraftAnchor(null);
-    if (!val) {
-      setBaseRef("");
-      setTargetRef("");
-      void fetchDiff("", "");
-      return;
-    }
-    if (val.startsWith("cp:")) {
-      const id = val.slice(3);
-      const cp = (diffData?.checkpoints || []).find((c) => c.id === id);
-      if (cp) {
-        setBaseRef(cp.before_ref);
-        setTargetRef(cp.after_ref);
-        void fetchDiff(cp.before_ref, cp.after_ref);
-      }
-      return;
-    }
-    if (val.startsWith("commit:")) {
-      const sha = val.slice(7);
-      const commit = (diffData?.recent_commits || []).find((c) => c.sha === sha);
-      if (commit) {
-        setBaseRef(commit.parent_sha || "");
-        setTargetRef(commit.sha);
-        void fetchDiff(commit.parent_sha || "", commit.sha);
-      }
-    }
-  };
-
-  const handleLineClick = (filePath: string, line: GitDiffLine) => {
-    const lineNum = line.new_line ?? line.old_line;
-    if (!lineNum) return;
-    const side: "new" | "old" = line.new_line != null ? "new" : "old";
-    setDraftAnchor({ path: filePath, line: lineNum, side, lineText: line.content });
-    setDraftText("");
-  };
-
-  const handleSaveComment = () => {
-    if (!draftAnchor || !draftText.trim()) return;
-    const item: InlineDiffComment = {
-      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      path: draftAnchor.path,
-      line: draftAnchor.line,
-      side: draftAnchor.side,
-      lineText: draftAnchor.lineText,
-      comment: draftText.trim(),
-    };
-    setComments((prev) => [...prev, item]);
-    setDraftAnchor(null);
-    setDraftText("");
-  };
-
-  const handleDeleteComment = (id: string) => {
-    setComments((prev) => prev.filter((c) => c.id !== id));
-  };
-
-  const handleSendAllComments = () => {
-    const prompt = formatInlineReviewPrompt(comments, {
-      branch: diffData?.branch,
-      baseRef,
-      targetRef,
-      isZh,
-    });
-    if (!prompt) return;
+  const handleSendPromptAndClose = (prompt: string) => {
+    if (!prompt.trim()) return;
     onSendReviewComments(prompt);
-    setComments([]);
     onClose();
-  };
-
-  // Match current checkpoint id to the conversation turn index so checkpoint restore can optionally rewind turns too.
-  const matchedRewindKeepTurns = useMemo<number | null>(() => {
-    if (!isCheckpointScope || !baseRef || !Array.isArray(turns) || !turns.length) return null;
-    const m = /^refs\/memento\/checkpoints\/([^/]+)\//.exec(baseRef);
-    const cpPrefix = m?.[1]?.replaceAll("-", "").toLowerCase();
-    if (!cpPrefix) return null;
-    for (let idx = turns.length - 1; idx >= 0; idx--) {
-      const t = turns[idx];
-      if (!t || t.role !== "assistant") continue;
-      const tids: string[] = [];
-      if (typeof t.task_id === "string") tids.push(t.task_id);
-      if (Array.isArray(t.toolCalls)) {
-        for (const tc of t.toolCalls) {
-          if (typeof tc?.result?.task_id === "string") tids.push(tc.result.task_id);
-        }
-      }
-      if (tids.some((id) => id.replaceAll("-", "").toLowerCase().startsWith(cpPrefix))) {
-        // Keep everything before the user prompt that initiated this assistant turn
-        const userIdx = idx > 0 && turns[idx - 1]?.role === "user" ? idx - 1 : idx;
-        return userIdx;
-      }
-    }
-    return null;
-  }, [baseRef, isCheckpointScope, turns]);
-
-  const handleRestoreCheckpoint = async () => {
-    if (!isCheckpointScope || !baseRef || restoring) return;
-    setRestoring(true);
-    try {
-      if (conversationId && rewindTurnsToo && matchedRewindKeepTurns !== null) {
-        const res = await api.rewindAskConversation(conversationId, {
-          keep_turns: matchedRewindKeepTurns,
-          restore_checkpoint_ref: baseRef,
-          device_id: deviceId,
-          cwd: effectiveCwd,
-        });
-        setConfirmRestore(false);
-        showInAppToast(
-          gd.rewoundTitle,
-          fmt(gd.rewoundBody, { count: res.removed_turns }),
-        );
-        onRewound?.(res.keep_turns);
-      } else {
-        const res = await api.restoreGitCheckpoint({
-          device_id: deviceId,
-          cwd: effectiveCwd,
-          target_ref: baseRef,
-        });
-        setConfirmRestore(false);
-        showInAppToast(
-          gd.restoredTitle,
-          fmt(gd.restoredBody, { restored: res.files_restored ?? 0, removed: res.files_removed ?? 0 }),
-        );
-      }
-      setBaseRef("");
-      setTargetRef("");
-      await fetchDiff("", "");
-    } catch (e: unknown) {
-      showInAppToast(gd.restoreFailed, formatApiError(e, gd.restoreFailedFallback));
-    } finally {
-      setRestoring(false);
-    }
-  };
-
-  const handleDeliver = async () => {
-    if (!commitMessage.trim() || delivering) return;
-    setDelivering(true);
-    setDeliverResult(null);
-    try {
-      const chosenFiles =
-        selectedDeliverFiles.size > 0 && selectedDeliverFiles.size < files.length
-          ? Array.from(selectedDeliverFiles)
-          : undefined;
-      const res = await api.deliverGitChanges({
-        device_id: deviceId,
-        cwd: effectiveCwd,
-        message: commitMessage.trim(),
-        files: chosenFiles,
-        push: doPush || doCreatePr,
-        create_pr: doCreatePr,
-        ...(doCreatePr && prTitle.trim() ? { pr_title: prTitle.trim() } : {}),
-        ...(doCreatePr && prBody.trim() ? { pr_body: prBody.trim() } : {}),
-        ...(doCreatePr && prBase.trim() ? { pr_base: prBase.trim() } : {}),
-      });
-      setDeliverResult(res);
-      if (res.ok) {
-        showInAppToast(gd.deliverSuccessTitle, res.summary || "");
-        setCommitMessage("");
-        await fetchDiff("", "");
-      } else {
-        showInAppToast(gd.deliverIncompleteTitle, res.error || res.pr_error || "");
-      }
-    } catch (e: unknown) {
-      const msg = formatApiError(e, gd.deliverFailedFallback);
-      setDeliverResult({ ok: false, error: msg });
-      showInAppToast(gd.deliverFailedTitle, msg);
-    } finally {
-      setDelivering(false);
-    }
   };
 
   if (!open) return null;
 
-  const checkpoints = diffData?.checkpoints || [];
-  const recentCommits = diffData?.recent_commits || [];
-  const latestCommit = recentCommits[0];
+  const aiSuggestButton = (
+    <button
+      type="button"
+      data-testid="git-suggest-message"
+      disabled={suggesting}
+      onClick={async () => {
+        setSuggesting(true);
+        try {
+          const res = await api.suggestGitMessage({
+            device_id: deviceId,
+            cwd: effectiveCwd,
+            ...(selectedDeliverFiles.size > 0 ? { files: Array.from(selectedDeliverFiles) } : {}),
+          });
+          setCommitMessage(res.message);
+          if (res.pr_title) setPrTitle(res.pr_title);
+          if (res.pr_body) setPrBody(res.pr_body);
+        } catch (e) {
+          showInAppToast(gd.suggestFailedTitle, formatApiError(e, gd.suggestFailedFallback));
+        } finally {
+          setSuggesting(false);
+        }
+      }}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/40 bg-[var(--aurora-accent-soft)] hover:border-[var(--aurora-accent)] cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+    >
+      <Icon name="sparkles" size={11} />
+      {suggesting ? gd.writingWithAi : gd.writeWithAi}
+    </button>
+  );
 
-  const selectedScopeValue = (() => {
-    if (isCheckpointScope) {
-      const cp = checkpoints.find((c) => c.before_ref === baseRef);
-      return cp ? `cp:${cp.id}` : "";
-    }
-    if (targetRef && targetRef !== "WORKING_TREE") {
-      const cm = recentCommits.find((c) => c.sha === targetRef);
-      return cm ? `commit:${cm.sha}` : "";
-    }
-    return "";
-  })();
+  const tabButtonStyle = (tab: GitDiffTab) => ({
+    background: activeTab === tab ? "var(--aurora-surface-solid)" : "transparent",
+    color: activeTab === tab ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
+    border: "none",
+  });
 
   const drawerNode = (
     <div className="fixed inset-0 z-[90] flex justify-end overflow-hidden app-region-no-drag" role="dialog" aria-modal="true">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-        onClick={onClose}
-      />
+      <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px]" onClick={onClose} />
 
-      {/* Responsive Slide-Over Panel */}
       <div
         className="relative z-10 w-full max-w-[1060px] h-full flex flex-col border-l border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shadow-2xl overflow-hidden"
         style={{ maxWidth: "min(1060px, 100vw)" }}
       >
-        {/* Top Bar (data-window-controls keeps clear of Windows frameless titlebar buttons; safe-area-inset-top clears iOS notch) */}
         <div
           data-window-controls
           className="px-3 sm:px-5 pb-2.5 min-h-12 border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-2 shrink-0 bg-[var(--aurora-surface-solid)] app-region-drag"
@@ -641,19 +220,13 @@ export function GitDiffDrawer({
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
-                <h2 className="text-[14px] font-semibold text-[var(--aurora-fg1)] truncate">
-                  {gd.title}
-                </h2>
-                {diffData?.branch && (
+                <h2 className="text-[14px] font-semibold text-[var(--aurora-fg1)] truncate">{gd.title}</h2>
+                {data.diffData?.branch && (
                   <span
                     className="text-[11px] font-mono px-2 py-0.5 rounded-full shrink-0"
-                    style={{
-                      background: "var(--aurora-chip)",
-                      border: "1px solid var(--aurora-border)",
-                      color: "var(--aurora-fg2)",
-                    }}
+                    style={{ background: "var(--aurora-chip)", border: "1px solid var(--aurora-border)", color: "var(--aurora-fg2)" }}
                   >
-                    {diffData.branch}
+                    {data.diffData.branch}
                   </span>
                 )}
               </div>
@@ -681,321 +254,87 @@ export function GitDiffDrawer({
                 </div>
               ) : (
                 <div className="text-[11px] text-[var(--aurora-fg3)] truncate font-mono">
-                  {[deviceName, diffData?.repo_root || effectiveCwd].filter(Boolean).join(" · ")}
+                  {[deviceName, data.diffData?.repo_root || effectiveCwd].filter(Boolean).join(" · ")}
                 </div>
               )}
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial max-w-full overflow-hidden justify-end app-region-no-drag">
-            {/* Segmented Tab Switcher */}
             <div className="min-w-0 flex-1 sm:flex-initial overflow-hidden">
-            <div
-              className="no-scrollbar flex items-center p-0.5 rounded-lg border border-[var(--aurora-border)] max-w-full overflow-x-auto whitespace-nowrap min-w-0"
-              style={{ background: "var(--aurora-surface-mute)" }}
-            >
-              <button
-                type="button"
-                onClick={() => setActiveTab("diff")}
-                className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-                style={{
-                  background: activeTab === "diff" ? "var(--aurora-surface-solid)" : "transparent",
-                  color: activeTab === "diff" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                  border: "none",
-                }}
+              <div
+                className="no-scrollbar flex items-center p-0.5 rounded-lg border border-[var(--aurora-border)] max-w-full overflow-x-auto overscroll-x-contain whitespace-nowrap min-w-0"
+                style={{ background: "var(--aurora-surface-mute)" }}
               >
-                {gd.tabDiff}
-                {files.length > 0 && (
-                  <span className="ml-1 text-[10.5px] tabular-nums opacity-80">{files.length}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                data-testid="git-tab-files"
-                onClick={() => setActiveTab("files")}
-                className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-                style={{
-                  background: activeTab === "files" ? "var(--aurora-surface-solid)" : "transparent",
-                  color: activeTab === "files" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                  border: "none",
-                }}
-              >
-                {gd.tabFiles}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab("deliver");
-                  if (isCheckpointScope || (targetRef && targetRef !== "WORKING_TREE")) {
-                    setBaseRef("");
-                    setTargetRef("");
-                    void fetchDiff("", "");
-                  }
-                }}
-                className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-                style={{
-                  background: activeTab === "deliver" ? "var(--aurora-surface-solid)" : "transparent",
-                  color: activeTab === "deliver" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                  border: "none",
-                }}
-              >
-                {gd.tabDeliver}
-              </button>
-              <button
-                type="button"
-                data-testid="git-tab-prs"
-                onClick={() => setActiveTab("pr")}
-                className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-                style={{
-                  background: activeTab === "pr" ? "var(--aurora-surface-solid)" : "transparent",
-                  color: activeTab === "pr" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                  border: "none",
-                }}
-              >
-                {gd.tabPrs}
-              </button>
-              <button
-                type="button"
-                data-testid="git-tab-terminal"
-                onClick={() => setActiveTab("terminal")}
-                className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-                style={{
-                  background: activeTab === "terminal" ? "var(--aurora-surface-solid)" : "transparent",
-                  color: activeTab === "terminal" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                  border: "none",
-                }}
-              >
-                {gd.tabTerminal}
-              </button>
-              <button
-                type="button"
-                data-testid="git-tab-preview"
-                onClick={() => setActiveTab("preview")}
-                className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
-                style={{
-                  background: activeTab === "preview" ? "var(--aurora-surface-solid)" : "transparent",
-                  color: activeTab === "preview" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                  border: "none",
-                }}
-              >
-                {gd.tabPreview}
-              </button>
-            </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Btn
-                variant="glass"
-                size="sm"
-                icon="refresh"
-                onClick={() => void fetchDiff(baseRef, targetRef)}
-                disabled={loading}
-                aria-label={gd.refreshAria}
-                style={{ width: 32, padding: 0 }}
-              />
-              <Btn
-                variant="glass"
-                size="sm"
-                icon="close"
-                onClick={onClose}
-                aria-label={gd.closeAria}
-                style={{ width: 32, padding: 0 }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Scope & Stats Sub-bar (only relevant on Diff / Commit tabs) */}
-        {(activeTab === "diff" || activeTab === "deliver") && (
-        <div
-          className="px-3 sm:px-5 py-2 border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-[12px]"
-          style={{ background: "var(--aurora-surface-mute)" }}
-        >
-          <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
-            <Icon name="clock" size={13} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-            <CustomSelect
-              value={selectedScopeValue}
-              onChange={handleScopeChange}
-              disabled={loading || activeTab === "deliver"}
-              options={[
-                {
-                  value: "",
-                  label: gd.workingTreeScope,
-                },
-                ...checkpoints.map((cp, idx) => ({
-                  value: `cp:${cp.id}`,
-                  label: fmt(gd.checkpointItem, {
-                    index: idx + 1,
-                    id: cp.id.slice(0, 14),
-                    time: cp.created_at ? ` (${cp.created_at.slice(5, 16).replace("T", " ")})` : "",
-                  }),
-                  group: gd.checkpointGroup,
-                })),
-                ...recentCommits.map((cm) => ({
-                  value: `commit:${cm.sha}`,
-                  label: `${cm.short_sha} · ${cm.subject.length > 44 ? `${cm.subject.slice(0, 44)}…` : cm.subject}`,
-                  group: gd.recentCommitsGroup,
-                })),
-              ]}
-              variant="field"
-              size="xs"
-              searchable={checkpoints.length + recentCommits.length > 8}
-              maxWidthClass="w-full sm:w-auto sm:max-w-[360px]"
-              className="font-medium"
-              style={{ background: "var(--aurora-surface-solid)" }}
-              ariaLabel={gd.selectScope}
-              menuTitle={gd.selectScope}
-            />
-
-            {isCheckpointScope && activeTab === "diff" && (
-              <button
-                type="button"
-                onClick={() => setConfirmRestore((v) => !v)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer"
-                style={{
-                  background: "rgba(217, 119, 6, 0.12)",
-                  border: "1px solid rgba(217, 119, 6, 0.35)",
-                  color: "#D97706",
-                }}
-              >
-                <Icon name="refresh" size={11.5} />
-                <span>{gd.revertTurn}</span>
-              </button>
-            )}
-
-            {diffData?.legacy_fallback && (
-              <span
-                className="text-[11px] px-2 py-0.5 rounded-full shrink-0"
-                style={{
-                  background: "var(--aurora-chip)",
-                  border: "1px solid var(--aurora-border)",
-                  color: "var(--aurora-fg3)",
-                }}
-              >
-                {fmt(gd.compatMode, { version: diffData.client_version || gd.olderVersion })}
-              </span>
-            )}
-          </div>
-
-          {diffData?.ok && (
-            <div className="flex items-center gap-2.5 text-[11.5px] font-mono shrink-0">
-              <span className="text-[var(--aurora-fg3)]">
-                {fmt(gd.filesCount, { count: diffData.total_files ?? files.length })}
-              </span>
-              <span style={{ color: "#10B981", fontWeight: 600 }}>+{diffData.total_additions ?? 0}</span>
-              <span style={{ color: "#EF4444", fontWeight: 600 }}>-{diffData.total_deletions ?? 0}</span>
-            </div>
-          )}
-        </div>
-        )}
-
-        {/* Persistent Worktree Lifecycle Strip */}
-        {worktreePath && wtStatus?.exists && (
-          <div
-            data-testid="worktree-manage-bar"
-            className="px-3 sm:px-5 py-2 border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-[12px]"
-            style={{ background: "color-mix(in srgb, var(--aurora-accent) 7%, var(--aurora-surface-solid))" }}
-          >
-            <div className="flex items-center gap-2 min-w-0 flex-wrap">
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)]">
-                Worktree · {wtStatus.branch || worktreeBranch}
-              </span>
-              {typeof wtStatus.ahead === "number" && (
-                <span className="text-[11.5px] text-[var(--aurora-fg2)]">
-                  {fmt(gd.wtAhead, { branch: wtStatus.target_branch || gd.wtDefaultBranch, ahead: wtStatus.ahead })}
-                </span>
-              )}
-              {(wtStatus.dirty_count ?? 0) > 0 && (
-                <span className="text-[11px] text-[#D97706] font-medium">
-                  {fmt(gd.wtUncommitted, { count: wtStatus.dirty_count ?? 0 })}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-              <CustomSelect
-                value={wtStrategy}
-                onChange={(v) => setWtStrategy(v as "merge" | "squash" | "rebase")}
-                disabled={wtBusy !== ""}
-                options={[
-                  { value: "merge", label: gd.wtMerge },
-                  { value: "squash", label: gd.wtSquash },
-                  { value: "rebase", label: gd.wtRebase },
-                ]}
-                variant="field"
-                size="xs"
-                maxWidthClass="w-auto min-w-[96px]"
-                style={{ background: "var(--aurora-surface-solid)" }}
-                ariaLabel={gd.wtSelectStrategy}
-                menuTitle={gd.wtSelectStrategy}
-              />
-              <button
-                type="button"
-                disabled={wtBusy !== ""}
-                onClick={() => void handleMergeWorktree()}
-                className="px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-50 cursor-pointer"
-              >
-                {wtBusy === "merge" ? gd.wtMerging : gd.wtMergeToMain}
-              </button>
-              <button
-                type="button"
-                disabled={wtBusy !== ""}
-                onClick={() => void handleCleanupWorktree()}
-                className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#EF4444] border border-[#EF4444]/35 bg-[#EF4444]/8 disabled:opacity-50 cursor-pointer"
-              >
-                {wtBusy === "cleanup" ? gd.wtCleaning : gd.wtCleanup}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Safe Checkpoint Restore Inline Confirm Bar */}
-        {confirmRestore && isCheckpointScope && (
-          <div
-            className="px-3 sm:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 text-[12px]"
-            style={{
-              background: "rgba(217, 119, 6, 0.08)",
-              borderColor: "rgba(217, 119, 6, 0.3)",
-            }}
-          >
-            <div className="flex flex-col gap-1 text-[var(--aurora-fg1)] min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <Icon name="alert" size={14} style={{ color: "#D97706", flexShrink: 0 }} />
-                <span className="leading-snug">
-                  {gd.confirmRestoreDesc}
-                </span>
+                <button type="button" onClick={() => setActiveTab("diff")} className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer" style={tabButtonStyle("diff")}>
+                  {gd.tabDiff}
+                  {data.files.length > 0 && <span className="ml-1 text-[10.5px] tabular-nums opacity-80">{data.files.length}</span>}
+                </button>
+                <button type="button" data-testid="git-tab-files" onClick={() => setActiveTab("files")} className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer" style={tabButtonStyle("files")}>
+                  {gd.tabFiles}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("deliver");
+                    if (data.isCheckpointScope || (targetRef && targetRef !== "WORKING_TREE")) {
+                      setBaseRef("");
+                      setTargetRef("");
+                      void data.fetchDiff("", "");
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer"
+                  style={tabButtonStyle("deliver")}
+                >
+                  {gd.tabDeliver}
+                </button>
+                <button type="button" data-testid="git-tab-prs" onClick={() => setActiveTab("pr")} className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer" style={tabButtonStyle("pr")}>
+                  {gd.tabPrs}
+                </button>
+                <button type="button" data-testid="git-tab-terminal" onClick={() => setActiveTab("terminal")} className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer" style={tabButtonStyle("terminal")}>
+                  {gd.tabTerminal}
+                </button>
+                <button type="button" data-testid="git-tab-preview" onClick={() => setActiveTab("preview")} className="px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer" style={tabButtonStyle("preview")}>
+                  {gd.tabPreview}
+                </button>
               </div>
-              {conversationId && matchedRewindKeepTurns !== null && (
-                <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--aurora-fg2)] pl-5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={rewindTurnsToo}
-                    onChange={(e) => setRewindTurnsToo(e.target.checked)}
-                    data-testid="checkpoint-rewind-turns-toggle"
-                  />
-                  <span>
-                    {fmt(gd.rewindTurnsLabel, { count: matchedRewindKeepTurns })}
-                  </span>
-                </label>
-              )}
             </div>
+
             <div className="flex items-center gap-1.5 shrink-0">
-              <Btn variant="glass" size="sm" onClick={() => setConfirmRestore(false)} disabled={restoring}>
-                {gd.cancel}
-              </Btn>
-              <button
-                type="button"
-                onClick={() => void handleRestoreCheckpoint()}
-                disabled={restoring}
-                className="px-3 py-1.5 rounded-lg text-[12px] font-semibold text-white cursor-pointer disabled:opacity-60"
-                style={{ background: "#D97706", border: "none" }}
-              >
-                {restoring ? gd.restoring : gd.confirmRevert}
-              </button>
+              <Btn variant="glass" size="sm" icon="refresh" onClick={() => void data.fetchDiff(baseRef, targetRef)} disabled={data.loading} aria-label={gd.refreshAria} style={{ width: 32, padding: 0 }} />
+              <Btn variant="glass" size="sm" icon="close" onClick={onClose} aria-label={gd.closeAria} style={{ width: 32, padding: 0 }} />
             </div>
           </div>
-        )}
+        </div>
 
-        {/* Body */}
+        <GitScopeAndWorktreeBars
+          gd={gd}
+          activeTab={activeTab}
+          loading={data.loading}
+          diffData={data.diffData}
+          filesCount={data.files.length}
+          selectedScopeValue={data.selectedScopeValue}
+          isCheckpointScope={data.isCheckpointScope}
+          onScopeChange={data.handleScopeChange}
+          confirmRestore={data.confirmRestore}
+          onToggleConfirmRestore={() => data.setConfirmRestore((v) => !v)}
+          onCancelRestore={() => data.setConfirmRestore(false)}
+          conversationId={conversationId}
+          matchedRewindKeepTurns={data.matchedRewindKeepTurns}
+          rewindTurnsToo={data.rewindTurnsToo}
+          onRewindTurnsTooChange={data.setRewindTurnsToo}
+          restoring={data.restoring}
+          onRestoreCheckpoint={() => void data.handleRestoreCheckpoint()}
+          worktreePath={worktreePath}
+          worktreeBranch={worktreeBranch}
+          wtStatus={wt.wtStatus}
+          wtStrategy={wt.wtStrategy}
+          wtBusy={wt.wtBusy}
+          onWtStrategyChange={wt.setWtStrategy}
+          onMergeWorktree={() => void wt.handleMergeWorktree()}
+          onCleanupWorktree={() => void wt.handleCleanupWorktree()}
+        />
+
         {activeTab === "files" ? (
           <WorkspaceFilesPanel deviceId={deviceId} cwd={effectiveCwd} isZh={isZh} onSendToAgent={handleSendPromptAndClose} />
         ) : activeTab === "preview" ? (
@@ -1007,11 +346,10 @@ export function GitDiffDrawer({
             <TerminalPanel deviceId={deviceId} cwd={effectiveCwd} isZh={isZh} />
           </div>
         ) : activeTab === "pr" ? (
-          // Pull requests read straight from GitHub on the device: independent of the local diff loading above
           <div className="flex-1 overflow-y-auto min-h-0">
             <PullRequestsPanel deviceId={deviceId} cwd={effectiveCwd} isZh={isZh} onSendToAgent={handleSendPromptAndClose} />
           </div>
-        ) : loading && !diffData ? (
+        ) : data.loading && !data.diffData ? (
           <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
             <div className="hidden md:flex flex-col w-64 shrink-0 border-r border-[var(--aurora-border)] p-3 gap-2.5 bg-[var(--aurora-surface-mute)]/50">
               <Skeleton width="55%" height={14} />
@@ -1030,719 +368,106 @@ export function GitDiffDrawer({
               ))}
             </div>
           </div>
-        ) : error ? (
+        ) : data.error ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <Icon name="alert" size={22} style={{ color: "#EF4444" }} />
-            <div className="text-[13px] text-[var(--aurora-fg1)] max-w-md">{error}</div>
-            <Btn variant="glass" size="sm" icon="refresh" onClick={() => void fetchDiff(baseRef, targetRef)}>
+            <div className="text-[13px] text-[var(--aurora-fg1)] max-w-md">{data.error}</div>
+            <Btn variant="glass" size="sm" icon="refresh" onClick={() => void data.fetchDiff(baseRef, targetRef)}>
               {gd.retry}
             </Btn>
           </div>
         ) : activeTab === "diff" ? (
-          files.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center">
-              <Icon name="check" size={22} style={{ color: "#10B981" }} />
-              <div className="text-[14px] font-semibold text-[var(--aurora-fg1)]">
-                {selectedScopeValue ? gd.noChangesInScope : gd.workingTreeClean}
-              </div>
-              <div className="text-[12px] text-[var(--aurora-fg3)] max-w-md leading-relaxed">
-                {gd.cleanHint}
-              </div>
-              {!selectedScopeValue && latestCommit && (
-                <Btn
-                  variant="primary"
-                  size="sm"
-                  icon="code"
-                  onClick={() => handleScopeChange(`commit:${latestCommit.sha}`)}
-                >
-                  {fmt(gd.reviewLatestCommit, {
-                    sha: latestCommit.short_sha,
-                    subject: latestCommit.subject.length > 32 ? `${latestCommit.subject.slice(0, 32)}…` : latestCommit.subject,
-                  })}
-                </Btn>
-              )}
-            </div>
-          ) : (
-            <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
-              {/* Mobile horizontal file strip */}
-              <div className="md:hidden px-3 py-2 border-b border-[var(--aurora-border)] flex items-center gap-1.5 overflow-x-auto shrink-0">
-                {files.map((f) => {
-                  const active = f.path === activeFile?.path;
-                  const cCount = commentCountByFile.get(f.path) || 0;
-                  const shortName = f.path.split("/").pop() || f.path;
-                  return (
-                    <button
-                      key={f.path}
-                      type="button"
-                      onClick={() => setSelectedPath(f.path)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-mono shrink-0 cursor-pointer"
-                      style={{
-                        background: active ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-                        border: `1px solid ${active ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
-                        color: active ? "var(--aurora-accent)" : "var(--aurora-fg2)",
-                      }}
-                    >
-                      <span className="max-w-[160px] truncate">{shortName}</span>
-                      {cCount > 0 && (
-                        <span
-                          className="px-1 rounded-full text-[10px] font-bold"
-                          style={{ background: "var(--aurora-accent)", color: "#fff" }}
-                        >
-                          {cCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Desktop file list sidebar */}
-              <aside className="hidden md:flex flex-col w-64 shrink-0 border-r border-[var(--aurora-border)] overflow-y-auto bg-[var(--aurora-surface-mute)]/50">
-                <div className="px-3 py-2 text-[11px] font-semibold text-[var(--aurora-fg3)] border-b border-[var(--aurora-border)]">
-                  {fmt(gd.changedFiles, { count: files.length })}
-                </div>
-                <div className="p-1.5 flex flex-col gap-0.5">
-                  {files.map((f) => {
-                    const active = f.path === activeFile?.path;
-                    const st = STATUS_BADGE[f.status] || STATUS_BADGE.M!;
-                    const cCount = commentCountByFile.get(f.path) || 0;
-                    const parts = f.path.split("/");
-                    const baseName = parts.pop() || f.path;
-                    const dirName = parts.join("/");
-                    return (
-                      <button
-                        key={f.path}
-                        type="button"
-                        onClick={() => setSelectedPath(f.path)}
-                        className="w-full text-left px-2.5 py-2 rounded-lg transition-colors cursor-pointer flex flex-col gap-0.5"
-                        style={{
-                          background: active ? "var(--aurora-accent-soft)" : "transparent",
-                          border: active
-                            ? "1px solid color-mix(in srgb, var(--aurora-accent) 32%, transparent)"
-                            : "1px solid transparent",
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-1.5 min-w-0">
-                          <span
-                            className="text-[12px] font-mono font-medium truncate"
-                            style={{ color: active ? "var(--aurora-accent)" : "var(--aurora-fg1)" }}
-                          >
-                            {baseName}
-                          </span>
-                          <span
-                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0"
-                            style={{ background: st.bg, color: st.color }}
-                          >
-                            {f.status}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-1 text-[10.5px] font-mono">
-                          <span className="text-[var(--aurora-fg4)] truncate">{dirName || "."}</span>
-                          <span className="flex items-center gap-1.5 shrink-0">
-                            {cCount > 0 && (
-                              <span
-                                className="px-1 rounded text-[10px] font-bold"
-                                style={{ background: "var(--aurora-accent)", color: "#fff" }}
-                              >
-                                {cCount}
-                              </span>
-                            )}
-                            {f.additions > 0 && <span style={{ color: "#10B981" }}>+{f.additions}</span>}
-                            {f.deletions > 0 && <span style={{ color: "#EF4444" }}>-{f.deletions}</span>}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </aside>
-
-              {/* Main Unified Diff Viewer */}
-              <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden flex flex-col">
-                {activeFile && (
-                  <>
-                    <div className="px-3 sm:px-4 py-2 border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-2 bg-[var(--aurora-surface-solid)] sticky top-0 z-10">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <Icon name="file_text" size={13} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-                        <span className="text-[12px] font-mono font-semibold text-[var(--aurora-fg1)] truncate">
-                          {activeFile.old_path ? `${activeFile.old_path} → ${activeFile.path}` : activeFile.path}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                        <input
-                          type="text"
-                          value={diffSearch}
-                          onChange={(e) => setDiffSearch(e.target.value)}
-                          data-testid="diff-search-input"
-                          placeholder={gd.findInDiff}
-                          className="w-32 sm:w-44 px-2 py-0.5 rounded-md text-[11.5px] bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
-                        />
-                        <div className="inline-flex items-center rounded-md border border-[var(--aurora-border)] p-0.5 bg-[var(--aurora-surface-mute)]">
-                          <button
-                            type="button"
-                            data-testid="diff-layout-unified"
-                            onClick={() => toggleDiffLayout("unified")}
-                            className="px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer"
-                            style={{
-                              background: diffLayout === "unified" ? "var(--aurora-surface-solid)" : "transparent",
-                              color: diffLayout === "unified" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                            }}
-                          >
-                            {gd.layoutUnified}
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="diff-layout-split"
-                            onClick={() => toggleDiffLayout("split")}
-                            className="px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer"
-                            style={{
-                              background: diffLayout === "split" ? "var(--aurora-surface-solid)" : "transparent",
-                              color: diffLayout === "split" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                            }}
-                          >
-                            {gd.layoutSplit}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {activeFile.binary ? (
-                      <div className="p-6 text-[12.5px] text-[var(--aurora-fg3)] text-center">
-                        {gd.binaryFile}
-                      </div>
-                    ) : activeFile.hunks.length === 0 ? (
-                      <div className="p-6 text-[12.5px] text-[var(--aurora-fg3)] text-center">
-                        {activeFile.truncated ? gd.fileTruncated : gd.emptyOrModeOnly}
-                      </div>
-                    ) : (
-                      <div
-                        className="font-mono text-[12px] leading-[1.55]"
-                        style={{ paddingBottom: "calc(4.5rem + var(--memento-tabbar-inset, 0px) + env(safe-area-inset-bottom, 0px))" }}
-                      >
-                        {activeFile.hunks.map((hunk, hIdx) => (
-                          <div key={`${activeFile.path}-${hIdx}`} className="border-b border-[var(--aurora-border)]">
-                            <div
-                              className="px-3 py-1 text-[11px] text-[var(--aurora-fg3)] border-b border-[var(--aurora-border)]/60 overflow-x-auto overscroll-x-contain whitespace-nowrap"
-                              style={{ background: "var(--aurora-surface-mute)" }}
-                            >
-                              {hunk.header}
-                            </div>
-                            <div className="overflow-x-auto overscroll-x-contain">
-                              <div className={diffLayout === "split" ? "min-w-full w-full md:w-max" : "min-w-full w-max"}>
-                                {(() => {
-                                  const q = diffSearch.trim().toLowerCase();
-                                  if (diffLayout === "split") {
-                                    const splitRows = activeFileSplitHunks?.[hIdx] ?? [];
-                                    return splitRows.map((row, rIdx) => {
-                                      const lMatch = Boolean(q && row.left?.content.toLowerCase().includes(q));
-                                      const rMatch = Boolean(q && row.right?.content.toLowerCase().includes(q));
-                                      if (q && !lMatch && !rMatch) return null;
-                                      return (
-                                        <div key={rIdx} className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--aurora-border)]/50 md:min-w-[680px]">
-                                          <div
-                                            role={row.left ? "button" : undefined}
-                                            tabIndex={row.left ? 0 : undefined}
-                                            onClick={() => row.left && handleLineClick(activeFile.path, row.left)}
-                                            className={`flex items-stretch ${row.left ? "cursor-pointer hover:brightness-95 dark:hover:brightness-110" : ""}`}
-                                            style={{
-                                              background: lMatch
-                                                ? "rgba(250, 204, 21, 0.24)"
-                                                : row.left?.type === "del"
-                                                  ? "rgba(239, 68, 68, 0.11)"
-                                                  : "transparent",
-                                            }}
-                                          >
-                                            <span className="w-9 px-1 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
-                                              {row.left?.old_line ?? ""}
-                                            </span>
-                                            <span className="w-4 text-center select-none font-bold shrink-0" style={{ color: row.left?.type === "del" ? "#EF4444" : "var(--aurora-fg4)" }}>
-                                              {row.left?.type === "del" ? "-" : " "}
-                                            </span>
-                                            <span className="flex-1 pr-2 whitespace-pre text-[var(--aurora-fg1)]">{row.left?.content ?? ""}</span>
-                                          </div>
-                                          <div
-                                            role={row.right ? "button" : undefined}
-                                            tabIndex={row.right ? 0 : undefined}
-                                            onClick={() => row.right && handleLineClick(activeFile.path, row.right)}
-                                            className={`flex items-stretch ${row.right ? "cursor-pointer hover:brightness-95 dark:hover:brightness-110" : ""}`}
-                                            style={{
-                                              background: rMatch
-                                                ? "rgba(250, 204, 21, 0.24)"
-                                                : row.right?.type === "add"
-                                                  ? "rgba(16, 185, 129, 0.11)"
-                                                  : "transparent",
-                                            }}
-                                          >
-                                            <span className="w-9 px-1 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
-                                              {row.right?.new_line ?? ""}
-                                            </span>
-                                            <span className="w-4 text-center select-none font-bold shrink-0" style={{ color: row.right?.type === "add" ? "#10B981" : "var(--aurora-fg4)" }}>
-                                              {row.right?.type === "add" ? "+" : " "}
-                                            </span>
-                                            <span className="flex-1 pr-2 whitespace-pre text-[var(--aurora-fg1)]">{row.right?.content ?? ""}</span>
-                                          </div>
-                                        </div>
-                                      );
-                                    });
-                                  }
-                                  return hunk.lines.map((line, lIdx) => {
-                                    const searchHit = Boolean(q && line.content.toLowerCase().includes(q));
-                                    if (q && !searchHit) return null;
-                                    const anchorLine = line.new_line ?? line.old_line;
-                                    const side: "new" | "old" = line.new_line != null ? "new" : "old";
-                                    const isDraftTarget =
-                                      draftAnchor &&
-                                      draftAnchor.path === activeFile.path &&
-                                      draftAnchor.line === anchorLine &&
-                                      draftAnchor.side === side;
-                                    const lineComments =
-                                      anchorLine != null
-                                        ? commentsByAnchor.get(`${activeFile.path}\0${side}\0${anchorLine}`) ?? []
-                                        : [];
-                                    const rowBg = searchHit
-                                      ? "rgba(250, 204, 21, 0.24)"
-                                      : line.type === "add"
-                                        ? "rgba(16, 185, 129, 0.11)"
-                                        : line.type === "del"
-                                          ? "rgba(239, 68, 68, 0.11)"
-                                          : "transparent";
-                                    const signColor =
-                                      line.type === "add"
-                                        ? "#10B981"
-                                        : line.type === "del"
-                                          ? "#EF4444"
-                                          : "var(--aurora-fg4)";
-                                    return (
-                                      <div key={lIdx}>
-                                        <div
-                                          role="button"
-                                          tabIndex={0}
-                                          onClick={() => handleLineClick(activeFile.path, line)}
-                                          onKeyDown={(e) => {
-                                            if (e.key === "Enter" || e.key === " ") {
-                                              e.preventDefault();
-                                              handleLineClick(activeFile.path, line);
-                                            }
-                                          }}
-                                          className="flex items-stretch hover:brightness-95 dark:hover:brightness-110 cursor-pointer group"
-                                          style={{ background: rowBg }}
-                                        >
-                                          <span className="w-8 sm:w-10 px-1 sm:px-1.5 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
-                                            {line.old_line ?? ""}
-                                          </span>
-                                          <span className="w-8 sm:w-10 px-1 sm:px-1.5 text-right select-none text-[11px] text-[var(--aurora-fg4)] shrink-0 border-r border-[var(--aurora-border)]/40 tabular-nums">
-                                            {line.new_line ?? ""}
-                                          </span>
-                                          <span
-                                            className="w-5 text-center select-none font-bold shrink-0"
-                                            style={{ color: signColor }}
-                                          >
-                                            {line.type === "add" ? "+" : line.type === "del" ? "-" : " "}
-                                          </span>
-                                          <span className="flex-1 pr-3 whitespace-pre text-[var(--aurora-fg1)]">
-                                            {line.content}
-                                          </span>
-                                          <span className="px-2 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center transition-opacity">
-                                            <Icon name="plus" size={11} />
-                                          </span>
-                                        </div>
-
-                                        {/* Anchored Existing Comments */}
-                                        {lineComments.map((c) => (
-                                          <div
-                                            key={c.id}
-                                            className="mx-3 my-1.5 p-2.5 rounded-lg border flex items-start justify-between gap-2 font-sans text-[12px]"
-                                            style={{
-                                              background: "var(--aurora-accent-soft)",
-                                              borderColor: "color-mix(in srgb, var(--aurora-accent) 35%, transparent)",
-                                            }}
-                                          >
-                                            <div className="min-w-0 flex-1">
-                                              <div className="text-[11px] font-mono text-[var(--aurora-accent)] font-semibold mb-0.5">
-                                                {c.path}:{c.line}
-                                              </div>
-                                              <div className="text-[var(--aurora-fg1)] whitespace-pre-wrap break-words">
-                                                {c.comment}
-                                              </div>
-                                            </div>
-                                            <button
-                                              type="button"
-                                              onClick={() => handleDeleteComment(c.id)}
-                                              aria-label={gd.deleteComment}
-                                              className="p-1 rounded hover:bg-black/10 text-[var(--aurora-fg3)] cursor-pointer shrink-0"
-                                              style={{ border: "none", background: "transparent" }}
-                                            >
-                                              <Icon name="trash" size={12} />
-                                            </button>
-                                          </div>
-                                        ))}
-
-                                        {/* Inline Comment Input */}
-                                        {isDraftTarget && (
-                                          <div
-                                            className="mx-3 my-2 p-2.5 rounded-xl border border-[var(--aurora-accent)] bg-[var(--aurora-surface-solid)] font-sans shadow-sm"
-                                            onClick={(e) => e.stopPropagation()}
-                                          >
-                                            <div className="text-[11px] font-mono text-[var(--aurora-accent)] font-semibold mb-1.5">
-                                              {fmt(gd.commentOn, { path: draftAnchor.path, line: draftAnchor.line })}
-                                            </div>
-                                            <textarea
-                                              value={draftText}
-                                              onChange={(e) => setDraftText(e.target.value)}
-                                              onKeyDown={(e) => {
-                                                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                                                  e.preventDefault();
-                                                  handleSaveComment();
-                                                }
-                                              }}
-                                              rows={2}
-                                              autoFocus
-                                              placeholder={gd.commentPlaceholder}
-                                              className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)] resize-y"
-                                            />
-                                            <div className="mt-2 flex items-center justify-end gap-1.5">
-                                              <Btn
-                                                variant="glass"
-                                                size="sm"
-                                                onClick={() => {
-                                                  setDraftAnchor(null);
-                                                  setDraftText("");
-                                                }}
-                                              >
-                                                {gd.cancel}
-                                              </Btn>
-                                              <Btn
-                                                variant="primary"
-                                                size="sm"
-                                                onClick={handleSaveComment}
-                                                disabled={!draftText.trim()}
-                                              >
-                                                {gd.addComment}
-                                              </Btn>
-                                            </div>
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  });
-                                })()}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )
+          <GitDiffViewTab
+            gd={gd}
+            files={data.files}
+            activeFile={data.activeFile}
+            selectedScopeValue={data.selectedScopeValue}
+            latestCommit={data.recentCommits[0]}
+            commentCountByFile={data.commentCountByFile}
+            commentsByAnchor={data.commentsByAnchor}
+            diffSearch={data.diffSearch}
+            diffLayout={data.diffLayout}
+            activeFileSplitHunks={data.activeFileSplitHunks}
+            draftAnchor={data.draftAnchor}
+            draftText={data.draftText}
+            onSelectPath={data.setSelectedPath}
+            onScopeChange={data.handleScopeChange}
+            onDiffSearchChange={data.setDiffSearch}
+            onToggleDiffLayout={data.toggleDiffLayout}
+            onLineClick={data.handleLineClick}
+            onDeleteComment={(id) => data.setComments((prev) => prev.filter((c) => c.id !== id))}
+            onDraftTextChange={data.setDraftText}
+            onCancelDraft={() => {
+              data.setDraftAnchor(null);
+              data.setDraftText("");
+            }}
+            onSaveComment={data.handleSaveComment}
+          />
         ) : (
-          /* Tab 2: One-Click Commit / Push / Create PR */
-          <div
-            className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6"
-            style={{ paddingBottom: "calc(2rem + var(--memento-tabbar-inset, 0px) + env(safe-area-inset-bottom, 0px))" }}
-          >
-            <div className="max-w-2xl mx-auto flex flex-col gap-4">
-              {/* File Checklist */}
-              <div className="rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)]/50 overflow-hidden">
-                <div className="px-3.5 py-2.5 border-b border-[var(--aurora-border)] flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
-                    {fmt(gd.filesToStage, { selected: selectedDeliverFiles.size, total: files.length })}
-                  </span>
-                  {files.length > 0 && (
-                    <div className="flex items-center gap-2 text-[11.5px]">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDeliverFiles(new Set(files.map((f) => f.path)))}
-                        className="text-[var(--aurora-accent)] cursor-pointer"
-                        style={{ border: "none", background: "transparent" }}
-                      >
-                        {gd.selectAll}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDeliverFiles(new Set())}
-                        className="text-[var(--aurora-fg3)] cursor-pointer"
-                        style={{ border: "none", background: "transparent" }}
-                      >
-                        {gd.selectNone}
-                      </button>
-                    </div>
-                  )}
-                </div>
-                {files.length === 0 ? (
-                  <div className="px-3.5 py-4 text-[12px] text-[var(--aurora-fg3)]">
-                    {gd.noUncommittedFiles}
-                  </div>
-                ) : (
-                  <div className="max-h-48 overflow-y-auto divide-y divide-[var(--aurora-border)]/50">
-                    {files.map((f) => {
-                      const checked = selectedDeliverFiles.has(f.path);
-                      const st = STATUS_BADGE[f.status] || STATUS_BADGE.M!;
-                      return (
-                        <label
-                          key={f.path}
-                          className="px-3.5 py-2 flex items-center gap-2.5 cursor-pointer hover:bg-[var(--aurora-chip)]/50"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              setSelectedDeliverFiles((prev) => {
-                                const next = new Set(prev);
-                                if (e.target.checked) next.add(f.path);
-                                else next.delete(f.path);
-                                return next;
-                              });
-                            }}
-                          />
-                          <span
-                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0"
-                            style={{ background: st.bg, color: st.color }}
-                          >
-                            {f.status}
-                          </span>
-                          <span className="text-[12px] font-mono text-[var(--aurora-fg1)] truncate flex-1">
-                            {f.path}
-                          </span>
-                          <span className="text-[11px] font-mono shrink-0 flex items-center gap-1">
-                            <span style={{ color: "#10B981" }}>+{f.additions}</span>
-                            <span style={{ color: "#EF4444" }}>-{f.deletions}</span>
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Commit Message */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <label className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
-                    {gd.commitMessage}
-                  </label>
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {/* The user's model writes it from the selected changes, in the repo's style and the user's commit rules */}
-                    <button
-                      type="button"
-                      data-testid="git-suggest-message"
-                      disabled={suggesting}
-                      onClick={async () => {
-                        setSuggesting(true);
-                        try {
-                          const res = await api.suggestGitMessage({
-                            device_id: deviceId,
-                            cwd: effectiveCwd,
-                            ...(selectedDeliverFiles.size > 0 ? { files: Array.from(selectedDeliverFiles) } : {}),
-                          });
-                          setCommitMessage(res.message);
-                          if (res.pr_title) setPrTitle(res.pr_title);
-                          if (res.pr_body) setPrBody(res.pr_body);
-                        } catch (e) {
-                          showInAppToast(gd.suggestFailedTitle, formatApiError(e, gd.suggestFailedFallback));
-                        } finally {
-                          setSuggesting(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/40 bg-[var(--aurora-accent-soft)] hover:border-[var(--aurora-accent)] cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-                    >
-                      <Icon name="sparkles" size={11} />
-                      {suggesting ? gd.writingWithAi : gd.writeWithAi}
-                    </button>
-                    {COMMIT_PREFIXES.map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() =>
-                          setCommitMessage((prev) =>
-                            prev.startsWith(p) ? prev : `${p} ${prev.replace(/^[a-z]+:\s*/i, "")}`,
-                          )
-                        }
-                        className="px-2 py-0.5 rounded-md text-[11px] font-mono text-[var(--aurora-fg2)] border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] cursor-pointer"
-                      >
-                        {p}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <textarea
-                  value={commitMessage}
-                  onChange={(e) => setCommitMessage(e.target.value)}
-                  rows={3}
-                  placeholder={gd.commitPlaceholder}
-                  className="w-full rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-3 py-2 text-[13px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
-                />
-              </div>
-
-              {/* Push & PR Toggles */}
-              <div className="rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)]/50 p-3.5 flex flex-col gap-3">
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div>
-                    <div className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
-                      {gd.pushAfterCommit}
-                    </div>
-                    <div className="text-[11.5px] text-[var(--aurora-fg3)]">
-                      {fmt(gd.pushAfterCommitSub, { branch: diffData?.branch || gd.currentBranch })}
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={doPush || doCreatePr}
-                    disabled={doCreatePr}
-                    onChange={(e) => setDoPush(e.target.checked)}
-                    className="w-4 h-4 accent-[var(--aurora-accent)]"
-                  />
-                </label>
-
-                <div className="border-t border-[var(--aurora-border)]/70" />
-
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div>
-                    <div className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
-                      {gd.createPr}
-                    </div>
-                    <div className="text-[11.5px] text-[var(--aurora-fg3)]">
-                      {gd.createPrSub}
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={doCreatePr}
-                    onChange={(e) => {
-                      setDoCreatePr(e.target.checked);
-                      if (e.target.checked) setDoPush(true);
-                    }}
-                    className="w-4 h-4 accent-[var(--aurora-accent)]"
-                  />
-                </label>
-
-                {doCreatePr && (
-                  <div className="pt-2 border-t border-[var(--aurora-border)]/70 flex flex-col gap-2.5">
-                    <input
-                      type="text"
-                      value={prTitle}
-                      onChange={(e) => setPrTitle(e.target.value)}
-                      placeholder={gd.prTitlePlaceholder}
-                      className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
-                    />
-                    <input
-                      type="text"
-                      value={prBase}
-                      onChange={(e) => setPrBase(e.target.value)}
-                      placeholder={gd.prBasePlaceholder}
-                      className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
-                    />
-                    <textarea
-                      value={prBody}
-                      onChange={(e) => setPrBody(e.target.value)}
-                      rows={3}
-                      placeholder={gd.prBodyPlaceholder}
-                      className="w-full rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* Action Button */}
-              <div className="flex items-center justify-end gap-2">
-                <Btn
-                  variant="primary"
-                  size="md"
-                  icon="rocket"
-                  disabled={!commitMessage.trim() || delivering}
-                  onClick={() => void handleDeliver()}
-                >
-                  {delivering
-                    ? gd.delivering
-                    : doCreatePr
-                      ? gd.commitPushPr
-                      : doPush
-                        ? gd.commitAndPush
-                        : gd.commitChanges}
-                </Btn>
-              </div>
-
-              {/* Delivery Result */}
-              {deliverResult && (
-                <div
-                  className="rounded-xl p-3.5 border flex flex-col gap-2 text-[12.5px]"
-                  style={{
-                    background: deliverResult.ok ? "rgba(16, 185, 129, 0.08)" : "rgba(239, 68, 68, 0.08)",
-                    borderColor: deliverResult.ok ? "rgba(16, 185, 129, 0.35)" : "rgba(239, 68, 68, 0.35)",
-                  }}
-                >
-                  <div className="flex items-center gap-2 font-semibold text-[var(--aurora-fg1)]">
-                    <Icon
-                      name={deliverResult.ok ? "check" : "alert"}
-                      size={14}
-                      style={{ color: deliverResult.ok ? "#10B981" : "#EF4444" }}
-                    />
-                    <span>{deliverResult.summary || (deliverResult.ok ? gd.execSuccess : gd.execFailed)}</span>
-                  </div>
-                  {deliverResult.commit_sha && (
-                    <div className="flex items-center gap-2 text-[12px] font-mono text-[var(--aurora-fg2)]">
-                      <span>Commit: {deliverResult.commit_sha.slice(0, 10)}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(deliverResult.commit_sha || "");
-                          setCopiedSha(true);
-                          setTimeout(() => setCopiedSha(false), 1500);
-                        }}
-                        className="text-[var(--aurora-accent)] cursor-pointer inline-flex items-center"
-                        style={{ border: "none", background: "transparent" }}
-                      >
-                        <Icon name={copiedSha ? "check" : "copy"} size={12} />
-                      </button>
-                    </div>
-                  )}
-                  {deliverResult.pr_url && (
-                    <a
-                      href={deliverResult.pr_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--aurora-accent)] underline break-all"
-                    >
-                      <Icon name="external_link" size={12.5} />
-                      <span>{deliverResult.pr_url}</span>
-                    </a>
-                  )}
-                  {(deliverResult.error || deliverResult.pr_error) && (
-                    <div className="text-[12px] text-[#EF4444] whitespace-pre-wrap break-words">
-                      {deliverResult.error || deliverResult.pr_error}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
+          <GitDeliverTab
+            gd={gd}
+            branch={data.diffData?.branch}
+            files={data.files}
+            selectedDeliverFiles={selectedDeliverFiles}
+            commitMessage={commitMessage}
+            doPush={data.doPush}
+            doCreatePr={data.doCreatePr}
+            prTitle={prTitle}
+            prBase={data.prBase}
+            prBody={prBody}
+            delivering={data.delivering}
+            deliverResult={data.deliverResult}
+            copiedSha={data.copiedSha}
+            aiSuggestSlot={aiSuggestButton}
+            onSelectAllFiles={() => setSelectedDeliverFiles(new Set(data.files.map((f) => f.path)))}
+            onSelectNoFiles={() => setSelectedDeliverFiles(new Set())}
+            onToggleFile={(path, checked) => {
+              setSelectedDeliverFiles((prev) => {
+                const next = new Set(prev);
+                if (checked) next.add(path);
+                else next.delete(path);
+                return next;
+              });
+            }}
+            onCommitMessageChange={setCommitMessage}
+            onApplyPrefix={(p) =>
+              setCommitMessage((prev) => (prev.startsWith(p) ? prev : `${p} ${prev.replace(/^[a-z]+:\s*/i, "")}`))
+            }
+            onDoPushChange={data.setDoPush}
+            onDoCreatePrChange={(checked) => {
+              data.setDoCreatePr(checked);
+              if (checked) data.setDoPush(true);
+            }}
+            onPrTitleChange={setPrTitle}
+            onPrBaseChange={data.setPrBase}
+            onPrBodyChange={setPrBody}
+            onDeliver={() => void data.handleDeliver()}
+            onCopySha={data.handleCopySha}
+          />
         )}
 
-        {/* Sticky Inline Review Footer (clears native mobile floating TabBar & iOS home indicator) */}
-        {activeTab === "diff" && comments.length > 0 && (
+        {activeTab === "diff" && data.comments.length > 0 && (
           <div
             className="px-3 sm:px-5 pt-2.5 border-t border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] flex flex-wrap items-center justify-between gap-2 shrink-0"
-            style={{ paddingBottom: "calc(max(0.625rem, env(safe-area-inset-bottom, 0px)) + var(--memento-tabbar-inset, 0px))" }}
+            style={{
+              paddingBottom: "calc(max(0.625rem, env(safe-area-inset-bottom, 0px)) + var(--memento-tabbar-inset, 0px))",
+            }}
           >
             <div className="flex items-center gap-2 text-[12.5px] text-[var(--aurora-fg1)]">
               <span
                 className="w-5 h-5 rounded-full inline-flex items-center justify-center text-[11px] font-bold text-white"
                 style={{ background: "var(--aurora-accent)" }}
               >
-                {comments.length}
+                {data.comments.length}
               </span>
-              <span className="font-medium">
-                {fmt(gd.commentsReady, { count: comments.length })}
-              </span>
+              <span className="font-medium">{fmt(gd.commentsReady, { count: data.comments.length })}</span>
             </div>
             <div className="flex items-center gap-2">
-              <Btn variant="glass" size="sm" onClick={() => setComments([])}>
+              <Btn variant="glass" size="sm" onClick={() => data.setComments([])}>
                 {gd.clear}
               </Btn>
-              <Btn variant="primary" size="sm" icon="arrow_right" onClick={handleSendAllComments}>
-                {fmt(gd.sendCommentsToAgent, { count: comments.length })}
+              <Btn variant="primary" size="sm" icon="arrow_right" onClick={data.handleSendAllComments}>
+                {fmt(gd.sendCommentsToAgent, { count: data.comments.length })}
               </Btn>
             </div>
           </div>

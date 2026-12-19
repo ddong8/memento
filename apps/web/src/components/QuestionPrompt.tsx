@@ -6,6 +6,7 @@ import { authFetch, getApiBase } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "./aurora/Icon";
 import MarkdownViewer from "./viewers/MarkdownViewer";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 interface NormalizedOption {
   label: string;
@@ -110,7 +111,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
       const timer = setTimeout(() => {
         try {
           containerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("QuestionPrompt:QuestionPrompt", err); }
       }, 150);
       return () => clearTimeout(timer);
     }

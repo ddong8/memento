@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 type Theme = "light" | "dark";
 export type Skin = "aurora" | "arc" | "baseline";
@@ -88,9 +89,9 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   // Not chosen in the app: "system", so the page keeps seeing the system's changes (Electron's
   // prefers-color-scheme follows nativeTheme.themeSource)
   let chosen: string | null = null;
-  try { chosen = localStorage.getItem("dr_theme"); } catch {}
-  void dt?.setTheme?.(chosen === "light" || chosen === "dark" ? theme : "system")?.catch?.(() => {});
-  void dt?.setGlass?.(glass)?.catch?.(() => {});
+  try { chosen = localStorage.getItem("dr_theme"); } catch (err) { logWebDiagIfUnexpected("theme-context:applyAttrs", err); }
+  void dt?.setTheme?.(chosen === "light" || chosen === "dark" ? theme : "system")?.catch?.((err) => { logWebDiagIfUnexpected("theme-context:applyAttrs:L92", err); });
+  void dt?.setGlass?.(glass)?.catch?.((err) => { logWebDiagIfUnexpected("theme-context:applyAttrs:L93", err); });
 
   const bridge = window.ReactNativeWebView;
   if (bridge?.postMessage) {
@@ -109,7 +110,7 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
           glass,
         }),
       );
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("theme-context:applyAttrs:L112", err); }
   }
 }
 
@@ -118,7 +119,7 @@ function readInitialTheme(): Theme {
   try {
     const saved = localStorage.getItem("dr_theme") as Theme | null;
     if (saved === "light" || saved === "dark") return saved;
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("theme-context:readInitialTheme", err); }
   try {
     return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   } catch {
@@ -196,7 +197,7 @@ function subscribeTheme(cb: () => void) {
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onMediaChange = (e: MediaQueryListEvent) => {
       let saved: string | null = null;
-      try { saved = localStorage.getItem("dr_theme"); } catch {}
+      try { saved = localStorage.getItem("dr_theme"); } catch (err) { logWebDiagIfUnexpected("theme-context:onMediaChange", err); }
       if (saved === "light" || saved === "dark") return;
       const cur = getClientThemeSnapshot();
       const nextTheme: Theme = e.matches ? "dark" : "light";
@@ -259,7 +260,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setTheme = useCallback(
     (t: Theme) => {
-      try { localStorage.setItem("dr_theme", t); } catch {}
+      try { localStorage.setItem("dr_theme", t); } catch (err) { logWebDiagIfUnexpected("theme-context:ThemeProvider", err); }
       const cur = getClientThemeSnapshot();
       publishThemeSnapshot({ ...cur, theme: t });
       applyAttrs(cur.skin, t, cur.glass);
@@ -269,7 +270,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setSkin = useCallback(
     (s: Skin) => {
-      try { localStorage.setItem("dr_skin", s); } catch {}
+      try { localStorage.setItem("dr_skin", s); } catch (err) { logWebDiagIfUnexpected("theme-context:ThemeProvider:L272", err); }
       const cur = getClientThemeSnapshot();
       publishThemeSnapshot({ ...cur, skin: s });
       applyAttrs(s, cur.theme, cur.glass);
@@ -279,7 +280,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setGlass = useCallback(
     (on: boolean) => {
-      try { localStorage.setItem("dr_glass", on ? "on" : "off"); } catch {}
+      try { localStorage.setItem("dr_glass", on ? "on" : "off"); } catch (err) { logWebDiagIfUnexpected("theme-context:ThemeProvider:L282", err); }
       const cur = getClientThemeSnapshot();
       publishThemeSnapshot({ ...cur, glass: on });
       applyAttrs(cur.skin, cur.theme, on);

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "playwright-report/**",
+    "test-results/**",
   ]),
   {
     rules: {
@@ -21,6 +23,7 @@ const eslintConfig = defineConfig([
       "@next/next/no-img-element": "off",
       // {node, ...props} drops a prop on purpose; _x marks a parameter a signature needs but the body doesn't
       "@typescript-eslint/no-unused-vars": ["warn", { ignoreRestSiblings: true, argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
+      "no-empty": ["error", { allowEmptyCatch: false }],
       "react-hooks/set-state-in-effect": "warn",
       "react-hooks/refs": "warn",
       "react-hooks/purity": "warn",

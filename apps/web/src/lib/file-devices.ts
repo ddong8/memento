@@ -1,4 +1,5 @@
 import { getApiBase } from "./api-client";
+import { getCachedMediaTicket, isLikelyScopedTicket } from "./media-ticket";
 
 /**
  * Which of the user's devices a file path came from (the task that read, wrote or mentioned it), so the
@@ -64,11 +65,17 @@ export function foreignPathStyle(path: string, windows: boolean): boolean {
   return /^\/(Users|home|Volumes|private|var|opt|root|data\d*|Library|System)\//.test(p);
 }
 
-/** The server relay URL that streams a device's file (with Range), authenticated by the page's token. */
-export function deviceRelayUrl(path: string, filename: string, device?: FileDevice, token?: string | null): string {
-  const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
+/**
+ * The server relay URL that streams a device's file (with Range).
+ * Never places long-lived master JWTs (`dr_token`) into URL query params:
+ * uses an explicit scoped ticket if provided, else the cached short-lived media ticket (`&ticket=`),
+ * or omits query auth so the browser relies on the same-origin HttpOnly `memento_media_ticket` cookie.
+ */
+export function deviceRelayUrl(path: string, filename: string, device?: FileDevice, ticket?: string | null): string {
+  const scopedTicket = ticket && isLikelyScopedTicket(ticket) ? ticket.trim() : getCachedMediaTicket();
+  const ticketParam = scopedTicket ? `&ticket=${encodeURIComponent(scopedTicket)}` : "";
   const id = encodeURIComponent(device?.id || device?.name || "auto");
-  return `${getApiBase()}/api/devices/${id}/files/stream/${encodeURIComponent(filename || "file")}?path=${encodeURIComponent(path)}${tokenParam}`;
+  return `${getApiBase()}/api/devices/${id}/files/stream/${encodeURIComponent(filename || "file")}?path=${encodeURIComponent(path)}${ticketParam}`;
 }
 
 /** The device fields of a task result or a tool call (result.device_id / device_name, or args.device_id). */

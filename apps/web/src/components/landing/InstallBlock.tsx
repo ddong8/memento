@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 
@@ -97,7 +98,9 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
       await navigator.clipboard.writeText(cmd);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {}
+    } catch (err) {
+      logWebDiag("landing.copy_install_cmd_failed", err);
+    }
   };
 
   return (

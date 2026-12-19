@@ -1,6 +1,7 @@
 import type { ToolCallItem } from "@/components/ExecutionCard";
 import type { SessionResumeCost } from "@/lib/api-client";
 import type { Turn } from "@/lib/ask/turns";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 /** An agent session as the session picker lists it. */
 export interface AgentSessionItem {
@@ -157,7 +158,7 @@ function parseLegacyToolContent(text: string) {
   try {
     const parsed = JSON.parse(inputStr);
     if (typeof parsed === "object" && parsed !== null && parsed.command) command = parsed.command;
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("sessions:parseLegacyToolContent", err, undefined, { ignoreSyntaxError: true }); }
   return { preText, name, command };
 }
 
@@ -172,7 +173,7 @@ export function parseToolInput(raw: string | null | undefined): Record<string, u
   try {
     const parsed = JSON.parse(text);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("sessions:parseToolInput", err, undefined, { ignoreSyntaxError: true }); }
   if (!text.startsWith("{'")) return null;
   const out: Record<string, unknown> = {};
   const pair = /'([A-Za-z_][\w]*)':\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|(-?\d+(?:\.\d+)?|True|False|None))/g;
@@ -189,7 +190,7 @@ export function parseToolInput(raw: string | null | undefined): Record<string, u
       try {
         const inner = JSON.parse(value);
         if (typeof inner === "string") value = inner;
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("sessions:parseToolInput:L192", err, undefined, { ignoreSyntaxError: true }); }
     }
     out[m[1]] = value;
   }

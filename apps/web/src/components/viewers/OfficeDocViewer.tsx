@@ -13,6 +13,7 @@ import { officeKind } from "@/lib/office-preview";
 import { directFetch, viaRelay } from "@/lib/p2p";
 import type { MediaItem } from "./MediaInspectorContext";
 import { isLocalFilePath, resolveMediaUrl, safeDecodePath, useDirectSrc } from "./media-utils";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const OfficePreview = dynamic(
   () => import("./OfficePreview").then((m) => m.OfficePreview),
@@ -196,8 +197,8 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
       setCopied(true);
       showInAppToast("已复制路径", resolved.localPath || item.url);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("OfficeDocViewer:handleCopyPath", err);
     }
   };
 
@@ -746,7 +747,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               onClick={() => {
                 navigator.clipboard.writeText(textData).then(() => {
                   showInAppToast("已复制", "文本内容已复制到剪贴板");
-                }).catch(() => {});
+                }).catch((err) => { logWebDiagIfUnexpected("OfficeDocViewer:OfficeDocViewer", err); });
               }}
               className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer"
               style={{ border: "none", background: "transparent" }}

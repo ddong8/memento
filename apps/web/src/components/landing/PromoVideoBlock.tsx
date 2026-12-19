@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { triggerHaptic } from "@/lib/haptics";
@@ -358,7 +359,9 @@ export function PromoVideoBlock() {
                   pendingSeekRef.current = null;
                   try {
                     videoRef.current.currentTime = target;
-                  } catch {}
+                  } catch (err) {
+                    logWebDiag("landing.promo_canplay_seek_failed", err, { target });
+                  }
                 }
                 if (startedRef.current && videoRef.current && !videoRef.current.paused) {
                   clearStallTimer();
@@ -378,7 +381,9 @@ export function PromoVideoBlock() {
                   pendingSeekRef.current = null;
                   try {
                     v.currentTime = target;
-                  } catch {}
+                  } catch (err) {
+                    logWebDiag("landing.promo_metadata_seek_failed", err, { target });
+                  }
                 }
               }}
               onTimeUpdate={(e) => {

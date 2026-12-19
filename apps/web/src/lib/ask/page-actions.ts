@@ -25,6 +25,7 @@ import {
 } from "@/lib/api-client";
 import type { AskModeOption } from "@/components/ask/AskFooterParts";
 import { showInAppToast } from "@/lib/native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 // The page goes on while another menu is open (src/components/layout/RouteKeepAlive.tsx): the keys and
 // pastes there aren't for it.
@@ -346,7 +347,7 @@ export function refreshProjectsAfterDiscovery(params: {
       .then((list) => {
         if (Array.isArray(list) && list.length > 0) params.setProjects(list);
       })
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("page-actions:refreshProjectsAfterDiscovery", err); });
   } else if (isCliAgentMode(params.modeNow)) {
     if (params.configLocked || params.streaming || (!params.selectedProjectId && params.cwd.trim())) {
       const toolId = AGENT_TOOL_ID[params.modeNow];
@@ -359,7 +360,7 @@ export function refreshProjectsAfterDiscovery(params: {
             if (toolId) params.saveCachedProjects(toolId, listDev, list);
           }
         })
-        .catch(() => {});
+        .catch((err) => { logWebDiagIfUnexpected("page-actions:refreshProjectsAfterDiscovery:L362", err); });
     } else {
       void params.reloadProjectsForMode(params.modeNow, params.selectedDevice);
     }
@@ -381,7 +382,7 @@ export async function fetchRestoredProjectFallback(
       if (single.title && !isUuid(single.title)) onTitleResolved(single.title);
       return [...list, single];
     }
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("page-actions:fetchRestoredProjectFallback", err); }
   return list;
 }
 
@@ -399,7 +400,7 @@ export function applyStopRunSideEffects(params: {
   }
   if (convId) {
     params.postLiveActivityEnd(convId);
-    api.cancelAskRun(convId).catch(() => {});
+    api.cancelAskRun(convId).catch((err) => { logWebDiagIfUnexpected("page-actions:applyStopRunSideEffects", err); });
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("memento_ask_done", { detail: { conversation_id: convId } }));
     }
@@ -436,7 +437,7 @@ export function postNativeWebViewLiveActivity(payload: {
         startedAtEpoch: payload.startedAtEpoch || Math.floor(Date.now() / 1000),
       }),
     );
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("page-actions:postNativeWebViewLiveActivity", err); }
 }
 
 export function applyResolvedProjectSelection(params: {

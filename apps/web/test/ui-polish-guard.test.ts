@@ -63,6 +63,7 @@ describe("UI polish guard", () => {
     expect(css).toContain("@custom-variant dark");
     expect(css).toContain('[data-theme="dark"]');
     expect(css).toContain("--breakpoint-xs:");
+    expect(css).toMatch(/overflow-x:\s*(?:hidden|clip)/);
   });
 
   it("references no undefined --aurora-* CSS variables", () => {
@@ -131,7 +132,7 @@ describe("UI polish guard", () => {
     for (const f of files(SRC)) {
       const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
-        if (/react-icons\/fi/.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim()}`);
+        if (/["']react-icons(?:\/[^"']*)?["']/.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim()}`);
       });
     }
     expect(hits, hits.join("\n")).toEqual([]);

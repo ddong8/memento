@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -124,9 +122,22 @@ describe("ImageViewerModal P2P URL handling & fallback chain", () => {
     expect(document.body.textContent).toContain("重试加载");
   });
 
-  it("clears desktop window controls (macOS traffic lights & Windows caption buttons) on lightbox top bar", () => {
-    const css = readFileSync(resolve(__dirname, "../src/app/globals.css"), "utf8");
-    expect(css).toContain('html[data-client="desktop"][data-os="mac"] [data-image-viewer-topbar]');
-    expect(css).toContain('html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar]');
+  it("clears desktop window controls (macOS traffic lights & Windows caption buttons) on lightbox top bar", async () => {
+    await act(async () => {
+      root.render(
+        <ImageViewerModal
+          isOpen
+          onClose={() => {}}
+          images={[
+            {
+              src: "https://mem.ihasy.com/demo.png",
+              title: "demo.png",
+            },
+          ]}
+        />,
+      );
+    });
+    const topBar = document.body.querySelector("[data-image-viewer-topbar]");
+    expect(topBar).not.toBeNull();
   });
 });

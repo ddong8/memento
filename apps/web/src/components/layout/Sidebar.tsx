@@ -18,6 +18,7 @@ import { desktop, type DesktopUpdateProgress } from "@/lib/desktop";
 import { useIsClient, useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { useSidebar } from "@/lib/sidebar-context";
 import pkg from "../../../package.json";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const WEB_VERSION = `v${(pkg as { version: string }).version}`;
 
@@ -64,7 +65,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             setAppVersion(formatVersionTag(info.version));
           }
         })
-        .catch(() => {});
+        .catch((err) => { logWebDiagIfUnexpected("Sidebar:Sidebar", err); });
       return;
     }
     const mobileVer =
@@ -121,7 +122,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           ).length;
           setOnlineCount(online);
         })
-        .catch(() => {});
+        .catch((err) => { logWebDiagIfUnexpected("Sidebar:fetchDevices", err); });
     };
 
     fetchDevices(true);
@@ -153,7 +154,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
         const counts = data?.counts;
         const openTodos = typeof counts?.open === "number" ? counts.open : (Array.isArray(data?.open) ? data.open.length : 0);
         setTodoCount(openTodos);
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("Sidebar:fetchTodos", err); }
     };
 
     void fetchTodos(true);
@@ -172,14 +173,14 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
         const info = await d.info();
         if (info?.platform) plat = info.platform;
         if (info?.version) currentVer = info.version.replace(/^v/, "");
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("Sidebar:check", err); }
       try {
         const r = await authFetch(`${getApiBase()}/api/system/update/check?platform=${encodeURIComponent(plat)}&version=${encodeURIComponent(currentVer)}`);
         const data = await r.json();
         if (data?.has_update && data.latest_version) {
           setUpdateAvailable(formatVersionTag(data.latest_version));
         }
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("Sidebar:check:L182", err); }
     };
     void check();
   }, []);
@@ -215,7 +216,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           if (cancelled) return;
           try {
             router.prefetch(r);
-          } catch {}
+          } catch (err) { logWebDiagIfUnexpected("Sidebar:prewarmRoutes", err); }
         }, idx * 350);
         timers.push(t);
       });
@@ -248,15 +249,15 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     const resolvedHref = targetHref === "/ask" || targetHref.startsWith("/ask?") ? getLastAskHref() : targetHref;
     try {
       router.prefetch(resolvedHref);
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("Sidebar:handleItemHover", err); }
 
     // Pre-warm data caches for specific modules on mouse hover
     if (targetHref === "/inbox") {
-      void api.getTodos().catch(() => {});
+      void api.getTodos().catch((err) => { logWebDiagIfUnexpected("Sidebar:handleItemHover:L255", err); });
     } else if (targetHref === "/projects") {
-      void api.listProjects().catch(() => {});
+      void api.listProjects().catch((err) => { logWebDiagIfUnexpected("Sidebar:handleItemHover:L257", err); });
     } else if (targetHref === "/app") {
-      void api.getDevices().catch(() => {});
+      void api.getDevices().catch((err) => { logWebDiagIfUnexpected("Sidebar:handleItemHover:L259", err); });
     }
   };
 
@@ -273,12 +274,12 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
       try {
         localStorage.setItem("memento_last_route", targetHref);
         localStorage.setItem("memento_last_menu_route", targetHref);
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("Sidebar:handleItemClick", err); }
 
       if (typeof navigator !== "undefined" && "vibrate" in navigator) {
         try {
           navigator.vibrate(8);
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("Sidebar:handleItemClick:L281", err); }
       }
 
       if (window.innerWidth < 1024) {

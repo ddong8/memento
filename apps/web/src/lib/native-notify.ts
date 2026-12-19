@@ -11,6 +11,7 @@
 
 import { api } from "./api-client";
 import { isLiveConnected, onLiveEvent, onLiveStatus } from "./live-events";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export type NotificationPermissionState = "granted" | "denied" | "default" | "unsupported";
 
@@ -303,8 +304,8 @@ export async function sendLocalNotification(
           notif.onclick = handleNotificationClick;
           delivered = true;
         }
-      } catch {
-        // user declined or ignored
+      } catch (err) {
+        logWebDiagIfUnexpected("native-notify:sendLocalNotification", err);
       }
     }
   }
@@ -381,8 +382,8 @@ export function startNotificationFeedPoller(): () => void {
       if (Array.isArray(items)) {
         for (const item of items) await show(item as FeedItem);
       }
-    } catch {
-      // ignore network errors
+    } catch (err) {
+      logWebDiagIfUnexpected("native-notify:poll", err);
     }
   };
 
@@ -414,8 +415,8 @@ export function triggerHapticFeedback(pattern: number | number[] = 12): void {
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
       navigator.vibrate(pattern);
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    logWebDiagIfUnexpected("native-notify:triggerHapticFeedback", err);
   }
 }
 

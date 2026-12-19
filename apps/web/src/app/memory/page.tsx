@@ -4,6 +4,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { getApiBase, authFetch, api, type ProfileState } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 import { type EntityDetail, fetchEntityDetail, findEntityDetail, type MemoryGet, parseScenario } from "@/lib/memory-entity";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, Skeleton } from "@/components/aurora/primitives";
@@ -193,8 +194,8 @@ export default function MemoryPage() {
           }
         }
       })
-      .catch(() => {
-        // ignore
+      .catch((err) => {
+        logWebDiag("memory.tree_load_failed", err, { selectedDimension });
       })
       .finally(() => {
         if (!cancelled) setIsTreeLoading(false);
@@ -271,8 +272,8 @@ export default function MemoryPage() {
           }
         }
       })
-      .catch(() => {
-        // ignore
+      .catch((err) => {
+        logWebDiag("memory.graph_load_failed", err, { filterType });
       });
     return () => {
       cancelled = true;
@@ -289,7 +290,9 @@ export default function MemoryPage() {
         setStats(s);
         if (cachedMemoryData) cachedMemoryData.stats = s;
       })
-      .catch(() => {});
+      .catch((err) => {
+        logWebDiag("memory.stats_load_failed", err);
+      });
     api
       .getProfile()
       .then((p) => {
@@ -297,7 +300,9 @@ export default function MemoryPage() {
         setProfileState(p);
         if (cachedMemoryData) cachedMemoryData.profileState = p;
       })
-      .catch(() => {});
+      .catch((err) => {
+        logWebDiag("memory.profile_load_failed", err);
+      });
     authFetch(`${getApiBase()}/api/memory/core/markdown`)
       .then((res) => res.json())
       .then((data) => {

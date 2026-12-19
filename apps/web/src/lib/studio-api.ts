@@ -1,6 +1,7 @@
 "use client";
 
 import { authFetch, getApiBase } from "@/lib/api-client";
+import { getCachedMediaTicket } from "@/lib/media-ticket";
 
 export interface StudioProject {
   id: string;
@@ -332,26 +333,23 @@ function jsonPost(method: "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown): 
   };
 }
 
-function tokenParam(): string {
-  if (typeof window === "undefined") return "";
-  const tok = localStorage.getItem("dr_token") || "";
-  return tok ? `token=${encodeURIComponent(tok)}` : "";
+function ticketParam(): string {
+  const ticket = getCachedMediaTicket();
+  return ticket ? `ticket=${encodeURIComponent(ticket)}` : "";
 }
 
 export function studioAssetUrl(relPath: string): string {
   const base = getApiBase().replace(/\/+$/, "");
-  const tok = tokenParam();
-  const q = `path=${encodeURIComponent(relPath)}${tok ? `&${tok}` : ""}`;
+  const ticket = ticketParam();
+  const q = `path=${encodeURIComponent(relPath)}${ticket ? `&${ticket}` : ""}`;
   return `${base}/api/studio/assets?${q}`;
 }
 
 export function studioEpisodeVideoUrl(episodeId: string, version?: string | number, stream = false): string {
   const base = getApiBase().replace(/\/+$/, "");
   const params = new URLSearchParams();
-  if (typeof window !== "undefined") {
-    const tok = localStorage.getItem("dr_token") || "";
-    if (tok) params.set("token", tok);
-  }
+  const ticket = getCachedMediaTicket();
+  if (ticket) params.set("ticket", ticket);
   if (version !== undefined && String(version).trim() !== "") {
     params.set("v", String(version).trim());
   }
@@ -362,8 +360,8 @@ export function studioEpisodeVideoUrl(episodeId: string, version?: string | numb
 
 export function studioPublishBundleUrl(episodeId: string): string {
   const base = getApiBase().replace(/\/+$/, "");
-  const tok = tokenParam();
-  return `${base}/api/studio/episodes/${encodeURIComponent(episodeId)}/publish/bundle.zip${tok ? `?${tok}` : ""}`;
+  const ticket = ticketParam();
+  return `${base}/api/studio/episodes/${encodeURIComponent(episodeId)}/publish/bundle.zip${ticket ? `?${ticket}` : ""}`;
 }
 
 export const studioApi = {

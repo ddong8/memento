@@ -35,6 +35,7 @@ import {
   type TurnCompactionNotice,
 } from "@/lib/ask/turns";
 import type { ActiveRunCursor, LiveActivityPatch } from "./useAskRunWatchdog";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseAskStreamRunnerParams {
   locale: string;
@@ -632,8 +633,8 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
             await showSavedConversation(convId, ctrl);
             return "stop";
           }
-        } catch {
-          // Network error checking status; allow AskStream backoff loop to retry.
+        } catch (err) {
+          logWebDiagIfUnexpected("useAskStreamRunner:beforeReconnect", err);
         }
         return "continue";
       };

@@ -2,6 +2,7 @@
 
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 /**
  * Another site's document as text. The desktop app reads it in its main process (no CORS); a browser
@@ -14,23 +15,23 @@ export async function fetchExternalText(url: string): Promise<string> {
     try {
       const r = await d.fetchText(url);
       if (typeof r?.content === "string") return r.content;
-    } catch {
-      // older desktop build or a network error: try the other ways
+    } catch (err) {
+      logWebDiagIfUnexpected("doc-fetch:fetchExternalText", err);
     }
   }
   try {
     const res = await fetch(url, { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(8000) });
     if (res.ok) return await res.text();
-  } catch {
-    // no CORS headers on that site
+  } catch (err) {
+    logWebDiagIfUnexpected("doc-fetch:fetchExternalText:L24", err);
   }
   const res = await authFetch(`${getApiBase()}/api/documents/proxy-fetch?url=${encodeURIComponent(url)}`);
   if (!res.ok) {
     let detail = "";
     try {
       detail = ((await res.json()) as { detail?: string }).detail || "";
-    } catch {
-      // not JSON
+    } catch (err) {
+      logWebDiagIfUnexpected("doc-fetch:fetchExternalText:L32", err);
     }
     throw new Error(detail || `HTTP ${res.status}`);
   }

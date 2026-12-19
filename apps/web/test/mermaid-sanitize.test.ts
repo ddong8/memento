@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Config as DOMPurifyConfig } from "dompurify";
 
@@ -86,18 +84,25 @@ function patchHappyDomForDomPurify() {
 describe("sanitizeMermaidSvg (DOMPurify)", () => {
   let sanitizeMermaidSvg: (rawSvg: string) => string;
   let MERMAID_DOMPURIFY_CONFIG: DOMPurifyConfig;
+  let domPurifyMod: { sanitize: (...args: unknown[]) => unknown };
 
   beforeAll(async () => {
     patchHappyDomForDomPurify();
     vi.resetModules();
+    domPurifyMod = (await import("dompurify")).default as unknown as { sanitize: (...args: unknown[]) => unknown };
     const mod = await import("@/components/viewers/MermaidBlock");
     sanitizeMermaidSvg = mod.sanitizeMermaidSvg;
     MERMAID_DOMPURIFY_CONFIG = mod.MERMAID_DOMPURIFY_CONFIG;
   });
 
   it("uses DOMPurify with SVG + svgFilters profiles and forbids dangerous elements/attributes instead of regexes", () => {
-    const src = readFileSync(join(__dirname, "../src/components/viewers/MermaidBlock.tsx"), "utf8");
-    expect(src).toContain('from "dompurify"');
+    const sanitizeSpy = vi.spyOn(domPurifyMod, "sanitize");
+    const sample = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>';
+    const result = sanitizeMermaidSvg(sample);
+    expect(sanitizeSpy).toHaveBeenCalledWith(sample, MERMAID_DOMPURIFY_CONFIG);
+    expect(result).toContain("<rect");
+    sanitizeSpy.mockRestore();
+
     expect(MERMAID_DOMPURIFY_CONFIG.USE_PROFILES).toEqual({ svg: true, svgFilters: true });
     expect(MERMAID_DOMPURIFY_CONFIG.HTML_INTEGRATION_POINTS).toEqual({ foreignobject: true });
     expect(MERMAID_DOMPURIFY_CONFIG.FORBID_TAGS).toEqual(

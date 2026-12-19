@@ -35,6 +35,7 @@ import type { ActiveStreamingTurnStore } from "@/components/ask/ActiveStreamingT
 import type { AttachedFile, AttachedImage } from "@/hooks/ask/useAskAttachments";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { showInAppToast } from "@/lib/native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseAskWorkbenchControllersParams {
   // Git diff & Handoff state dependencies
@@ -295,7 +296,7 @@ export function useAskWorkbenchControllers(params: UseAskWorkbenchControllersPar
       updateFollowUps(() => []);
       for (const f of local) {
         if (f.status === "queued" && !f.held && f.text.trim()) {
-          void api.queueAskFollowUp(convId, f.text).catch(() => {});
+          void api.queueAskFollowUp(convId, f.text).catch((err) => { logWebDiagIfUnexpected("useAskWorkbenchControllers:useAskWorkbenchControllers", err); });
         }
       }
       return;
@@ -598,7 +599,7 @@ export function useAskConfigCollapsed() {
     try {
       const saved = localStorage.getItem("memento_ask_config_collapsed");
       if (saved !== null) return saved === "true";
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("useAskWorkbenchControllers:useAskConfigCollapsed", err); }
     return window.innerWidth < 768;
   });
 
@@ -607,7 +608,7 @@ export function useAskConfigCollapsed() {
       const next = !prev;
       try {
         localStorage.setItem("memento_ask_config_collapsed", String(next));
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("useAskWorkbenchControllers:useAskConfigCollapsed:L610", err); }
       return next;
     });
   }, []);

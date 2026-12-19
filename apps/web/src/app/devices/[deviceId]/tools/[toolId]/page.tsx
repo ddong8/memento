@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 import { Icon, ToolGlyph, CategoryIcon } from "@/components/aurora/Icon";
 import { Chip, Glass, SectionLabel, TopBar } from "@/components/aurora/primitives";
 
@@ -27,9 +28,13 @@ export default function DeviceToolPage() {
 
   useEffect(() => {
     authFetch(`${getApiBase()}/api/hierarchy/devices/${deviceId}/tools/${toolId}/projects`)
-      .then((r) => r.json()).then(setProjects).catch(() => {});
+      .then((r) => r.json()).then(setProjects).catch((err) => {
+        logWebDiag("devices.tool_projects_failed", err, { deviceId, toolId });
+      });
     authFetch(`${getApiBase()}/api/tools/${toolId}?_=1&device_id=${deviceId}`)
-      .then((r) => r.json()).then((d) => setCategories(d.categories || {})).catch(() => {});
+      .then((r) => r.json()).then((d) => setCategories(d.categories || {})).catch((err) => {
+        logWebDiag("devices.tool_categories_failed", err, { deviceId, toolId });
+      });
     authFetch(`${getApiBase()}/api/devices`)
       .then((r) => r.json())
       .then((devices: { id: string; device_id: string }[]) => {
@@ -38,15 +43,21 @@ export default function DeviceToolPage() {
           authFetch(`${getApiBase()}/api/devices/${dev.id}/discovery`)
             .then((r) => r.json())
             .then((d) => setDiscovery(d.tools?.[toolId] || null))
-            .catch(() => {});
+            .catch((err) => {
+              logWebDiag("devices.tool_discovery_failed", err, { deviceId, toolId });
+            });
         }
-      }).catch(() => {});
+      }).catch((err) => {
+        logWebDiag("devices.tool_devices_lookup_failed", err, { deviceId, toolId });
+      });
   }, [deviceId, toolId]);
 
   useEffect(() => {
     const catParam = activeCategory ? `&category=${activeCategory}` : "";
     authFetch(`${getApiBase()}/api/hierarchy/devices/${deviceId}/tools/${toolId}/files?limit=50${catParam}`)
-      .then((r) => r.json()).then((d) => { setFiles(d.files); setTotalFiles(d.total); }).catch(() => {});
+      .then((r) => r.json()).then((d) => { setFiles(d.files); setTotalFiles(d.total); }).catch((err) => {
+        logWebDiag("devices.tool_files_failed", err, { deviceId, toolId, activeCategory });
+      });
   }, [deviceId, toolId, activeCategory]);
 
   const toolName = toolId.replace("_", " ");

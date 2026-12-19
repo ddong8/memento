@@ -68,8 +68,12 @@ export const api = {
 
   // Key contract facades preserved on the main barrel for direct auditability
   listProjects: projectsApi.listProjects,
-  refreshToken: (token: string) =>
-    apiFetch<TokenResponse>("/api/auth/refresh", { method: "POST", token }),
+  refreshToken: (token?: string, refreshToken?: string) =>
+    apiFetch<TokenResponse>("/api/auth/refresh", {
+      method: "POST",
+      token,
+      ...(refreshToken ? { body: JSON.stringify({ refresh_token: refreshToken }) } : {}),
+    }),
   updateAskConversation: (
     id: string,
     patch: Partial<{

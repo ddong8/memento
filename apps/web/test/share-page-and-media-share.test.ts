@@ -1,7 +1,35 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { toggleThemeMock, headersMapRef } = vi.hoisted(() => ({
+  toggleThemeMock: vi.fn(),
+  headersMapRef: {
+    current: new Headers({
+      "x-forwarded-host": "share.example.com",
+      "x-forwarded-proto": "https",
+    }),
+  },
+}));
+
+vi.mock("next/headers", () => ({
+  headers: async () => headersMapRef.current,
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) =>
+    React.createElement("a", { href, ...props }, children),
+}));
+
+vi.mock("@/lib/theme-context", () => ({
+  useTheme: () => ({ theme: "light", toggleTheme: toggleThemeMock, skin: "aurora" }),
+}));
+
+vi.mock("@/lib/native-notify", () => ({
+  showInAppToast: vi.fn(),
+  triggerHapticFeedback: vi.fn(),
+}));
 
 import {
   buildConversationOutline,
@@ -18,8 +46,16 @@ import {
   inferMimeFromFilename,
   shareMediaFile,
 } from "@/lib/media-share";
+import { generateMetadata as generateShareLayoutMetadata } from "@/app/s/[token]/layout";
+import { generateMetadata as generateSharePageMetadata } from "@/app/s/[token]/page";
+import { SharedPageClient } from "@/components/share/SharedPageClient";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
+  toggleThemeMock.mockReset();
   const store = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -33,6 +69,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   delete (window as unknown as Record<string, unknown>).mementoDesktop;
   delete (window as unknown as Record<string, unknown>).ReactNativeWebView;
@@ -124,28 +161,119 @@ describe("public share page editorial helpers & cross-platform media sharing", (
     expect(sent.preferWeChat).toBe(true);
   });
 
-  it("verifies redesigned /s/[token] page renders attachments, images, sources, theme toggle & SSR OG metadata", () => {
-    const pageSrc = readFileSync(join(__dirname, "../src/app/s/[token]/page.tsx"), "utf8");
-    const layoutSrc = readFileSync(join(__dirname, "../src/app/s/[token]/layout.tsx"), "utf8");
+  it("verifies redesigned /s/[token] page renders attachments, images, sources, theme toggle & SSR OG metadata", async () => {
+    const requestedUrls: string[] = [];
+    const token = "abcdefgh234567";
 
-    // Eliminated legacy ugly artifacts
-    expect(pageSrc).not.toContain("text-amber-300");
-    expect(pageSrc).not.toContain("bg-[var(--aurora-primary-grad)]");
-    // Renders full multimedia & editorial affordances
-    expect(pageSrc).toContain("SharedImagesGrid");
-    expect(pageSrc).toContain("SharedAttachmentsList");
-    expect(pageSrc).toContain("shareMediaFile");
-    expect(pageSrc).toContain("toggleTheme");
-    expect(pageSrc).toContain("buildSharedConversationsMarkdown");
-    expect(pageSrc).toContain("MementoMark");
+    // 1) SSR generateMetadata (both layout.tsx and page.tsx) uses ?peek=1, forwarded origin, and "AI 对话" wording
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith(`/api/share/public/${token}?peek=1`)) {
+        return new Response(
+          JSON.stringify({
+            kind: "conversation",
+            target_id: "conv-1",
+            title: "季度复盘",
+            owner_name: "李四",
+            view_count: 5,
+            directed: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith(`/api/share/public/${token}`)) {
+        return new Response(
+          JSON.stringify({
+            kind: "conversation",
+            target_id: "conv-1",
+            title: "季度复盘",
+            owner_name: "李四",
+            view_count: 6,
+            directed: false,
+            created_at: "2026-12-10T08:00:00Z",
+            expires_at: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith(`/api/share/public/${token}/data`)) {
+        return new Response(
+          JSON.stringify({
+            kind: "conversation",
+            data: {
+              conversations: [
+                {
+                  id: "conv-1",
+                  title: "季度复盘",
+                  created_at: "2026-12-10T08:00:00Z",
+                  turns: [
+                    {
+                      role: "user",
+                      content: "看看这张架构图和附件",
+                      images: ["https://share.example.com/arch.png"],
+                      attachments: [
+                        { name: "spec.pdf", url: "/api/chat-attachments/spec.pdf", size: 2048, kind: "document" },
+                      ],
+                    },
+                    {
+                      role: "assistant",
+                      content: "整体指标达标。",
+                      sources: [{ title: "设计文档", url: "https://share.example.com/design" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
 
-    // SSR metadata uses peek=1 so crawlers never inflate share_views, and resolves real request origin for og:image
-    expect(layoutSrc).toContain("export async function generateMetadata");
-    expect(layoutSrc).toContain("?peek=1");
-    expect(layoutSrc).toContain("openGraph");
-    expect(layoutSrc).toContain("metadataBase");
-    expect(layoutSrc).toContain("x-forwarded-host");
-    expect(layoutSrc).toContain('conversation: "AI 对话"');
-    expect(layoutSrc).not.toContain('conversation: "对话分享"');
+    for (const genMeta of [generateShareLayoutMetadata, generateSharePageMetadata]) {
+      const md = await genMeta({ params: Promise.resolve({ token }) });
+      expect(md.metadataBase?.toString()).toBe("https://share.example.com/");
+      expect(md.title).toBe("季度复盘 · Memento");
+      expect(md.description).toContain("AI 对话");
+      expect(md.description).not.toContain("对话分享");
+      expect(md.openGraph?.title).toBe("季度复盘");
+    }
+    expect(requestedUrls.some((u) => u.includes("?peek=1"))).toBe(true);
+
+    // 2) Render SharedPageClient in happy-dom and verify images, attachments, sources, MementoMark, theme toggle, and clean styles
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(React.createElement(SharedPageClient, { token }));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      expect(host.innerHTML).not.toContain("text-amber-300");
+      expect(host.innerHTML).not.toContain("bg-[var(--aurora-primary-grad)]");
+      expect(host.textContent).toContain("季度复盘");
+      expect(host.textContent).toContain("spec.pdf");
+      expect(host.textContent).toContain("设计文档");
+      expect(host.querySelector('img[src="https://share.example.com/arch.png"]')).not.toBeNull();
+      expect(host.querySelector("svg")).not.toBeNull();
+
+      // Clicking the header theme toggle invokes toggleTheme
+      const themeBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+        /主题|深色|浅色|theme/i.test((b.getAttribute("aria-label") || "") + (b.textContent || "")),
+      );
+      expect(themeBtn).toBeDefined();
+      await act(async () => {
+        themeBtn!.click();
+      });
+      expect(toggleThemeMock).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 interface SidebarContextValue {
   /** Effective collapsed state (either user-collapsed or temporarily yielded for 3-column narrow desktop). */
@@ -40,7 +41,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       const next = typeof v === "function" ? v(prev) : v;
       try {
         localStorage.setItem("memento_sidebar_collapsed", String(next));
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("sidebar-context:SidebarProvider", err); }
       return next;
     });
   }, []);

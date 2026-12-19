@@ -1,4 +1,5 @@
 import type { TokenScope, WechatTicketPayload, WechatTicketPollResponse } from "@memento/core";
+import { logWebDiagIfUnexpected } from "../diag-log";
 import { getApiBase } from "../server-endpoint";
 import type { TokenResponse, UserInfo } from "../api-types";
 import { apiFetch } from "./http";
@@ -7,7 +8,7 @@ export type { TokenScope, WechatTicketPayload, WechatTicketPollResponse };
 
 export const authApi = {
   register: (email: string, password: string, name?: string, inviteCode?: string) =>
-    apiFetch<UserInfo>("/api/auth/register", {
+    apiFetch<UserInfo & { access_token?: string; refresh_token?: string }>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({ email, password, name, invite_code: inviteCode }),
     }),
@@ -46,8 +47,8 @@ export const authApi = {
       try {
         const parsed = JSON.parse(txt);
         if (parsed.detail) msg = parsed.detail;
-      } catch {
-        /* fallback to txt */
+      } catch (err) {
+        logWebDiagIfUnexpected("auth:upload-avatar-parse-err", err, undefined, { ignoreSyntaxError: true });
       }
       throw new Error(msg);
     }
@@ -55,8 +56,12 @@ export const authApi = {
   },
   deleteAvatar: (token: string) =>
     apiFetch<UserInfo>("/api/auth/me/avatar", { method: "DELETE", token }),
-  refreshToken: (token: string) =>
-    apiFetch<TokenResponse>("/api/auth/refresh", { method: "POST", token }),
+  refreshToken: (token?: string, refreshToken?: string) =>
+    apiFetch<TokenResponse>("/api/auth/refresh", {
+      method: "POST",
+      token,
+      ...(refreshToken ? { body: JSON.stringify({ refresh_token: refreshToken }) } : {}),
+    }),
   logout: (token: string) =>
     apiFetch<{ ok: boolean; status?: string; token_version?: number }>("/api/auth/logout", {
       method: "POST",

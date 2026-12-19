@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { desktop } from "@/lib/desktop";
 import { isLocalFilePath, parseVttCues, resolveMediaUrl, safeDecodePath, srtToVtt, type SubtitleCue } from "./media-utils";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseVideoCompanionMediaOptions {
   src: string;
@@ -69,8 +70,8 @@ export function useVideoCompanionMedia({ src, poster, subtitles }: UseVideoCompa
               return;
             }
           }
-        } catch {
-          // try next candidate
+        } catch (err) {
+          logWebDiagIfUnexpected("useVideoCompanionMedia:probeSubtitle", err);
         }
       }
 
@@ -115,8 +116,8 @@ export function useVideoCompanionMedia({ src, poster, subtitles }: UseVideoCompa
             if (!canceled) setAutoPoster(resolvedImg.playUrl);
             return;
           }
-        } catch {
-          // ignore
+        } catch (err) {
+          logWebDiagIfUnexpected("useVideoCompanionMedia:probePoster", err);
         }
       }
     };

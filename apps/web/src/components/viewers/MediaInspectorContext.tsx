@@ -5,6 +5,7 @@ import { desktop } from "@/lib/desktop";
 import { shouldAutoOpenInspector } from "@/lib/ask/layout-budget";
 import { deviceOfCall, rememberFileDevice, setLocalDeviceName, type FileDevice } from "@/lib/file-devices";
 import { detectMediaType, dirOfPath, getFilenameFromUrl, hasWildcard, isLocalFilePath, resolveRelativeLink, safeDecodePath, type MediaType } from "./media-utils";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 /** The device a local path in a chat belongs to, so the workbench opens it from there. */
 function rememberPathDevice(url: string, device: FileDevice | undefined) {
@@ -124,7 +125,7 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
     void d.daemon
       .status()
       .then((s) => setLocalDeviceName(s.status?.deviceName))
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("MediaInspectorContext:MediaInspectorProvider", err); });
     return typeof d.daemon.onStatus === "function" ? d.daemon.onStatus((s) => setLocalDeviceName(s.deviceName)) : undefined;
   }, []);
 

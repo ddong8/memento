@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseVisibilityPollOptions {
   /** Polling cadence in milliseconds. */
@@ -68,8 +69,8 @@ export function useVisibilityPoll(
       activeAbort = ctrl;
       try {
         await fnRef.current(ctrl.signal);
-      } catch {
-        // callers handle their own errors; transient poll failures shouldn't kill the timer
+      } catch (err) {
+        logWebDiagIfUnexpected("useVisibilityPoll:runTick", err);
       } finally {
         if (activeAbort === ctrl) activeAbort = null;
         inFlight = false;
@@ -107,8 +108,8 @@ export function useVisibilityPoll(
       if (activeAbort) {
         try {
           activeAbort.abort();
-        } catch {
-          // ignore
+        } catch (err) {
+          logWebDiagIfUnexpected("useVisibilityPoll:useVisibilityPoll", err);
         }
         activeAbort = null;
       }

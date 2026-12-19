@@ -7,6 +7,7 @@ import { clearRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
 import { setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { supportsPermissionModes } from "@/lib/ask/permission-mode";
 import { api, forgetRunStatus, invalidateApiCache } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import {
@@ -529,7 +530,7 @@ function AskPageContent() {
     ...rt,
     locale,
     errorFallbackText: t.ask.error,
-    attachSyncStepLabel: "正在同步任务进度...",
+    attachSyncStepLabel: t.ask.syncingProgress || "正在同步任务进度...",
     streamingTurnStoreRef,
     getAskCache,
     replaceAskUrl: replaceAskUrlWithRef,
@@ -557,9 +558,9 @@ function AskPageContent() {
       cache: askCache,
       clearSnapshot: clearRunningTurnSnapshot,
       postLiveActivityEnd: (convId) =>
-        postNativeLiveActivity("end", { conversationId: convId, status: "cancelled", currentStep: "已停止" }),
+        postNativeLiveActivity("end", { conversationId: convId, status: "cancelled", currentStep: t.ask.stoppedStep }),
     });
-  }, [postNativeLiveActivity, rt, selection]);
+  }, [postNativeLiveActivity, rt, selection, t.ask.stoppedStep]);
 
   const sendWithText = useCallback(
     async (
@@ -877,8 +878,10 @@ function AskPageContent() {
     window.__memento_stop_task = (convId?: string) => {
       const targetId = convId || selection.activeConversationIdRef.current;
       if (targetId) {
-        postNativeLiveActivity("end", { conversationId: targetId, status: "cancelled", currentStep: "已停止" });
-        api.cancelAskRun(targetId).catch(() => {});
+        postNativeLiveActivity("end", { conversationId: targetId, status: "cancelled", currentStep: t.ask.stoppedStep });
+        api.cancelAskRun(targetId).catch((err) => {
+          logWebDiag("ask.native_stop_cancel_run_failed", err, { targetId });
+        });
         rt.abortActiveRun();
         setStreaming(false);
       }
@@ -887,7 +890,7 @@ function AskPageContent() {
       delete window.__memento_stop_task;
       // Never end Live Activity on effect cleanup: runs outlive the page (R-RUN-OUTLIVES-PAGE)
     };
-  }, [postNativeLiveActivity, rt, selection]);
+  }, [postNativeLiveActivity, rt, selection, t.ask.stoppedStep]);
 
   useDesktopSnapshots({ setAttachedImages: attachments.setAttachedImages, composerRef, isZh });
 
@@ -1069,7 +1072,7 @@ function AskPageContent() {
                             className="inline-flex items-center gap-1 px-2.5 py-[3px] rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] text-[11.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
                           >
                             <Icon name="arrow_right" size={11} />
-                            {isZh ? "移交智能体" : "Handoff"}
+                            {t.ask.handoffAgent}
                           </button>
                         )}
                       </div>

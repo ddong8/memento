@@ -9,6 +9,7 @@ import MarkdownViewer from "./MarkdownViewer";
 import { Icon } from "@/components/aurora/Icon";
 import { stripHallucinatedSystemMessages } from "@/lib/ask/turns";
 import { MediaInspectorProvider, useMediaInspector } from "./MediaInspectorContext";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const MediaInspectorPanel = dynamic(
   () => import("./MediaInspectorPanel").then((m) => m.MediaInspectorPanel),
@@ -403,7 +404,7 @@ export const ChatBubble = memo(function ChatBubble({
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    }).catch(() => {});
+    }).catch((err) => { logWebDiagIfUnexpected("ConversationViewer:handleCopy", err); });
   };
 
   // Legacy fallback: convert old [Result] / [Tool: ...] messages into tool roles
@@ -432,7 +433,7 @@ export const ChatBubble = memo(function ChatBubble({
           displayInput = JSON.stringify(parsed, null, 2);
         }
       }
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("ConversationViewer:op", err, undefined, { ignoreSyntaxError: true }); }
   }
 
   // User — right aligned, violet gradient.

@@ -8,6 +8,7 @@ import { useI18n } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
 import { useTheme } from "@/lib/theme-context";
 import { Icon, ToolGlyph, type IconName } from "@/components/aurora/Icon";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const RECENT_KEY = "dr_recent_searches";
 const MAX_RECENT = 6;
@@ -42,7 +43,7 @@ function pushRecent(q: string) {
   try {
     const next = [q, ...loadRecent().filter((x) => x !== q)].slice(0, MAX_RECENT);
     localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("CommandPalette:pushRecent", err); }
 }
 
 interface PaletteAction {
@@ -192,7 +193,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                 localStorage.removeItem(key);
               }
             }
-          } catch {}
+          } catch (err) { logWebDiagIfUnexpected("CommandPalette:run", err); }
           setCacheClearedTip(true);
           setTimeout(() => setCacheClearedTip(false), 2400);
         },

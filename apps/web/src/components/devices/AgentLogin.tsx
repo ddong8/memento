@@ -5,6 +5,7 @@ import { fmt, useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { Btn, Glass, Skeleton } from "@/components/aurora/primitives";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 type AgentId = "claude" | "codex" | "agy";
 
@@ -87,14 +88,14 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
         .then((s) => {
           if (statesRef.current.codex?.state === "waiting") put(s);
         })
-        .catch(() => {});
+        .catch((err) => { logWebDiagIfUnexpected("AgentLogin:AgentLoginModal", err); });
     }, 3000);
     return () => clearInterval(iv);
   }, [codexWaiting, device.id]);
 
   const close = useCallback(() => {
     for (const a of AGENTS) {
-      if (statesRef.current[a.id]?.state === "waiting") void call(device.id, "cancel", a.id).catch(() => {});
+      if (statesRef.current[a.id]?.state === "waiting") void call(device.id, "cancel", a.id).catch((err) => { logWebDiagIfUnexpected("AgentLogin:AgentLoginModal:L97", err); });
     }
     onClose();
   }, [device.id, onClose]);

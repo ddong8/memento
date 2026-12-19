@@ -1,5 +1,6 @@
 import { stripTransientStatusPrefix } from "@/lib/text-utils";
 import { ToolCallItem } from "@/components/ExecutionCard";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 /** A tool call as older turns and other agents stored it: binary/command sometimes on the call or a nested call. */
 export type LooseToolCall = ToolCallItem & {
@@ -271,8 +272,8 @@ export async function compressImageToDataUrl(file: File, maxDim = 1600, quality 
           reader.readAsDataURL(blob!);
         });
       }
-    } catch {
-      // 降级回退到标准 Image + Canvas
+    } catch (err) {
+      logWebDiagIfUnexpected("turns:compressImageToDataUrl", err);
     }
   }
 
@@ -486,8 +487,8 @@ export function formatExcerpt(raw: string): string {
       } else if (obj.type === "session_meta") {
         return "会话启动信息";
       }
-    } catch {
-      // not a single JSON
+    } catch (err) {
+      logWebDiagIfUnexpected("turns:formatExcerpt", err, undefined, { ignoreSyntaxError: true });
     }
   }
 

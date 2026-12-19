@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, DeviceTask, DeviceSummary, getApiBase, authFetch } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, GhostInput, Skeleton, TopBar } from "@/components/aurora/primitives";
@@ -55,8 +56,8 @@ export default function TasksPage() {
   const refresh = useCallback(async () => {
     try {
       setTasks(await api.listDeviceTasks(undefined, undefined, 30));
-    } catch {
-      /* transient — the next tick retries */
+    } catch (err) {
+      logWebDiag("tasks.refresh_failed", err);
     } finally {
       setLoaded(true);
     }
@@ -69,8 +70,8 @@ export default function TasksPage() {
       .then((list) => {
         if (!cancelled) setTasks(list);
       })
-      .catch(() => {
-        /* transient — the next tick retries */
+      .catch((err) => {
+        logWebDiag("tasks.initial_load_failed", err);
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -115,8 +116,8 @@ export default function TasksPage() {
     try {
       await api.cancelDeviceTask(id);
       await refresh();
-    } catch {
-      /* ignore — refresh will show the real state */
+    } catch (err) {
+      logWebDiag("tasks.cancel_failed", err, { id });
     }
   };
 
@@ -150,8 +151,8 @@ export default function TasksPage() {
               searchable={devices.length > 8}
               maxWidthClass="flex-1 w-full max-w-none"
               className="text-[14px]"
-              ariaLabel="选择目标设备"
-              menuTitle="选择目标设备"
+              ariaLabel={t.tasks.selectTargetDevice}
+              menuTitle={t.tasks.selectTargetDevice}
             />
           </div>
 
@@ -168,8 +169,8 @@ export default function TasksPage() {
                 variant="inline"
                 maxWidthClass="flex-1 w-full max-w-none"
                 className="text-[14px]"
-                ariaLabel="选择执行模式"
-                menuTitle="选择执行模式"
+                ariaLabel={t.tasks.selectExecMode}
+                menuTitle={t.tasks.selectExecMode}
               />
             </div>
 
@@ -180,7 +181,7 @@ export default function TasksPage() {
                 min={0}
                 max={86400}
                 value={timeout}
-                placeholder="0 为不限时"
+                placeholder={t.tasks.timeoutZeroPlaceholder}
                 onChange={(e) => setTimeoutSec(Number(e.target.value) >= 0 ? Number(e.target.value) : 7200)}
                 style={{ width: "100%", background: "transparent", border: "none", outline: "none", color: "var(--aurora-fg1)" }}
               />

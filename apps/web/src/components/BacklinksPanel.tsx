@@ -46,7 +46,9 @@ export default function BacklinksPanel({ docId }: { docId: string }) {
   }, [docId]);
 
   if (loading || !data) return null;
-  if (!data.entities.length && !data.related_documents.length) return null;
+  const entities = Array.isArray(data.entities) ? data.entities : [];
+  const relatedDocuments = Array.isArray(data.related_documents) ? data.related_documents : [];
+  if (!entities.length && !relatedDocuments.length) return null;
 
   return (
     <Glass padding={18} radius={18} style={{ marginTop: 16 }}>
@@ -57,13 +59,13 @@ export default function BacklinksPanel({ docId }: { docId: string }) {
         </span>
       </SectionLabel>
 
-      {data.entities.length > 0 && (
-        <div style={{ marginBottom: data.related_documents.length ? 16 : 0 }}>
+      {entities.length > 0 && (
+        <div style={{ marginBottom: relatedDocuments.length ? 16 : 0 }}>
           <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginBottom: 7 }}>
             {t.backlinks.entities}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {data.entities.map((e) => (
+            {entities.map((e) => (
               <Chip key={e.id} tone="accent">
                 {e.name}
               </Chip>
@@ -72,13 +74,13 @@ export default function BacklinksPanel({ docId }: { docId: string }) {
         </div>
       )}
 
-      {data.related_documents.length > 0 && (
+      {relatedDocuments.length > 0 && (
         <div>
           <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginBottom: 7 }}>
             {t.backlinks.related}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {data.related_documents.map((d) => (
+            {relatedDocuments.map((d) => (
               <Link
                 key={d.id}
                 href={`/documents/${d.id}`}

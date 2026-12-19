@@ -8,6 +8,7 @@ import { useNow } from "@/lib/use-now";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { ExcludedProjectsCard } from "./ProjectExclusion";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const RELEASES = "https://github.com/ddong8/memento/releases/latest";
 const subscribeNoop = () => () => {};
@@ -28,10 +29,10 @@ export function CollectorView({ hideTopBar = false }: { hideTopBar?: boolean }) 
   useEffect(() => {
     const d = bridge;
     if (!d) return;
-    const refresh = () => d.daemon.status().then(setState).catch(() => {});
+    const refresh = () => d.daemon.status().then(setState).catch((err) => { logWebDiagIfUnexpected("CollectorView:refresh", err); });
     refresh();
-    d.daemon.logs().then(setLogs).catch(() => {});
-    d.info().then(setInfo).catch(() => {});
+    d.daemon.logs().then(setLogs).catch((err) => { logWebDiagIfUnexpected("CollectorView:CollectorView", err); });
+    d.info().then(setInfo).catch((err) => { logWebDiagIfUnexpected("CollectorView:CollectorView:L34", err); });
     const offStatus = d.daemon.onStatus((status) => setState((s) => (s ? { ...s, status } : s)));
     const offMode = d.daemon.onMode(() => refresh());
     const offLog = d.daemon.onLog((line) => setLogs((l) => [...l.slice(-299), line]));

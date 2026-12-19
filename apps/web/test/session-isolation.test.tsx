@@ -1,9 +1,71 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { act } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const {
+  clearVideoCacheMock,
+  mockAuthState,
+} = vi.hoisted(() => ({
+  clearVideoCacheMock: vi.fn(async () => {}),
+  mockAuthState: {
+    user: { id: "user-A", email: "a@example.com", name: "User A", role: "owner" } as {
+      id: string;
+      email: string;
+      name: string;
+      role: string;
+    } | null,
+    token: "tok-user-A" as string | null,
+    loading: false,
+  },
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/ask",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
+}));
+
+vi.mock("@/lib/video-cache", () => ({
+  clearVideoCache: () => clearVideoCacheMock(),
+}));
+
+vi.mock("@/lib/plugins-context", () => ({
+  PluginProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/lib/device-context", () => ({
+  DeviceProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/lib/theme-context", () => ({
+  ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/layout/Sidebar", () => ({ default: () => <nav data-testid="sidebar" /> }));
+vi.mock("@/components/layout/Header", () => ({ default: () => <header data-testid="header" /> }));
+vi.mock("@/components/agent/ActiveRunsMonitor", () => ({ default: () => null }));
+vi.mock("@/components/ui/ConfirmDialog", () => ({ GlobalDialogHost: () => null }));
+vi.mock("@/lib/build-update", () => ({
+  watchForNewBuild: () => () => {},
+  reloadIfNewBuild: () => {},
+}));
+
+vi.mock("@/lib/auth-context", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/auth-context")>();
+  return {
+    ...actual,
+    AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+    useAuth: () => ({
+      user: mockAuthState.user,
+      token: mockAuthState.token,
+      loading: mockAuthState.loading,
+      login: vi.fn(),
+      setAccessToken: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+      refreshMe: vi.fn(),
+      setUser: vi.fn(),
+    }),
+  };
+});
+
 import { I18nContext, locales } from "@/lib/i18n";
 import {
   CONVERSATIONS_CACHE_KEY,
@@ -22,8 +84,11 @@ import {
   saveLocalConvSnapshot,
   saveToRecentConvTurnsCache,
 } from "@/lib/ask/cache";
+import { api, invalidateApiCache } from "@/lib/api-client";
+import { resetUserSessionState } from "@/lib/auth-context";
 import { isServerSwitchingInProgress, setServerSwitchingInProgress } from "@/lib/server-endpoint";
 import ServerSwitchModal from "@/components/server/ServerSwitchModal";
+import ClientLayout from "@/app/client-layout";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,6 +112,8 @@ function createStorageMock() {
 describe("multi-account & server-switch session isolation", () => {
   afterEach(() => {
     setServerSwitchingInProgress(false);
+    clearVideoCacheMock.mockClear();
+    invalidateApiCache();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -118,7 +185,9 @@ describe("multi-account & server-switch session isolation", () => {
           reject(new DOMException("aborted", "AbortError"));
           try {
             call.ctrl?.error(new DOMException("aborted", "AbortError"));
-          } catch {}
+          } catch (err) {
+            void err;
+          }
         });
         const body = new ReadableStream<Uint8Array>({ start: (c) => void (call.ctrl = c) });
         resolve(new Response(body, { status: 200 }));
@@ -197,15 +266,75 @@ describe("multi-account & server-switch session isolation", () => {
     }
   });
 
-  it("wires resetUserSessionState in auth-context and binds RouteKeepAlive key to user id in client-layout", () => {
-    const authCtx = readFileSync(join(__dirname, "../src/lib/auth-context.tsx"), "utf8");
-    const layout = readFileSync(join(__dirname, "../src/app/client-layout.tsx"), "utf8");
+  it("wires resetUserSessionState in auth-context and binds RouteKeepAlive key to user id in client-layout", async () => {
+    const { store, storage } = createStorageMock();
+    storage.setItem("dr_token", "tok-a");
+    vi.stubGlobal("localStorage", storage);
 
-    expect(authCtx).toContain("export function resetUserSessionState()");
-    expect(authCtx).toContain("invalidateApiCache()");
-    expect(authCtx).toContain("resetLiveEvents()");
-    expect(authCtx).toContain("clearAllAskCaches()");
-    expect(authCtx).toContain("clearVideoCache()");
-    expect(layout).toContain('<RouteKeepAlive key={user?.id ?? "anon"}>');
+    let fetchCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        fetchCount += 1;
+        return new Response(JSON.stringify([{ id: "d1", device_id: "d1", name: "Mac", online: true }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    // Seed API cache + Ask caches, then invoke resetUserSessionState()
+    await api.getDevices();
+    expect(fetchCount).toBe(1);
+    saveLocalConvSnapshot({ id: "conv-secret", turns: [{ role: "user", content: "private" }] });
+    saveToRecentConvTurnsCache("conv-secret", [{ role: "user", content: "private" }]);
+
+    resetUserSessionState();
+
+    // All user-scoped caches are flushed: API re-fetches, Ask caches empty, video cache cleared
+    expect(conversationTurnsCache.size).toBe(0);
+    expect(store.has(SNAPSHOT_KEY)).toBe(false);
+    expect(clearVideoCacheMock).toHaveBeenCalledTimes(1);
+    await api.getDevices();
+    expect(fetchCount).toBe(2);
+
+    // Verify RouteKeepAlive inside ClientLayout remounts subtree cleanly when user.id changes
+    let mountSeq = 0;
+    function StatefulRouteChild() {
+      const [instanceId] = useState(() => ++mountSeq);
+      return <div data-testid="keepalive-instance">{instanceId}</div>;
+    }
+
+    mockAuthState.user = { id: "user-A", email: "a@example.com", name: "A", role: "owner" };
+    mockAuthState.token = "tok-A";
+    mockAuthState.loading = false;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <ClientLayout>
+            <StatefulRouteChild />
+          </ClientLayout>,
+        );
+      });
+      expect(host.querySelector('[data-testid="keepalive-instance"]')?.textContent).toBe("1");
+
+      // Switch authenticated user -> RouteKeepAlive key={user?.id ?? "anon"} resets all cached route state
+      mockAuthState.user = { id: "user-B", email: "b@example.com", name: "B", role: "owner" };
+      await act(async () => {
+        root.render(
+          <ClientLayout>
+            <StatefulRouteChild />
+          </ClientLayout>,
+        );
+      });
+      expect(host.querySelector('[data-testid="keepalive-instance"]')?.textContent).toBe("2");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });

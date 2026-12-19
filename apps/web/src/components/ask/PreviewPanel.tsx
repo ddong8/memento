@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { formatPickedElementPrompt, type PickedPreviewElement } from "@/lib/ask/git-review";
 import { authFetch, getApiBase } from "@/lib/server-endpoint";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 interface Port {
   port: number;
@@ -124,8 +125,8 @@ export function PreviewPanel({
       // Target iframe is sandboxed without `allow-same-origin` (opaque `"null"` origin), so browsers
       // require `"*"` here; payload contains only a non-sensitive boolean toggle.
       iframeRef.current?.contentWindow?.postMessage({ type: "memento:design-mode", enabled }, "*");
-    } catch {
-      /* iframe not ready */
+    } catch (err) {
+      logWebDiagIfUnexpected("PreviewPanel:PreviewPanel", err);
     }
   }, []);
 

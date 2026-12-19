@@ -1,3 +1,4 @@
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 /**
  * Cross-browser & Chinese Super-App WebView (WeChat iOS WKWebView, Android WeChat XWeb/X5,
  * QQ, DingTalk, Safari, Chrome, Firefox) inline video compatibility helpers.
@@ -52,7 +53,7 @@ export function tryWeixinBridgePlay(el: HTMLVideoElement): boolean {
     bridge.invoke("getNetworkType", {}, () => {
       const p = el.play();
       if (p && typeof p.catch === "function") {
-        p.catch(() => {});
+        p.catch((err) => { logWebDiagIfUnexpected("video-compat:tryWeixinBridgePlay", err); });
       }
     });
     return true;

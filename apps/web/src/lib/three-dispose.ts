@@ -1,4 +1,5 @@
 import type * as THREE from "three";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const MATERIAL_TEXTURE_KEYS = [
   "map",
@@ -24,15 +25,15 @@ function disposeMaterial(material: THREE.Material, disposedTextures: Set<THREE.T
       disposedTextures.add(tex);
       try {
         tex.dispose();
-      } catch {
-        // ignore individual texture dispose errors
+      } catch (err) {
+        logWebDiagIfUnexpected("three-dispose:disposeMaterial", err);
       }
     }
   }
   try {
     material.dispose();
-  } catch {
-    // ignore
+  } catch (err) {
+    logWebDiagIfUnexpected("three-dispose:disposeMaterial:L34", err);
   }
 }
 
@@ -57,8 +58,8 @@ export function disposeThreeScene(
         disposedGeometries.add(withGeo.geometry);
         try {
           withGeo.geometry.dispose();
-        } catch {
-          // ignore
+        } catch (err) {
+          logWebDiagIfUnexpected("three-dispose:disposeThreeScene", err);
         }
       }
 
@@ -78,13 +79,13 @@ export function disposeThreeScene(
   if (renderer) {
     try {
       renderer.dispose();
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("three-dispose:disposeThreeScene:L81", err);
     }
     try {
       renderer.forceContextLoss();
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("three-dispose:disposeThreeScene:L86", err);
     }
   }
 }

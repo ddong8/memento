@@ -1,6 +1,68 @@
+// @vitest-environment happy-dom
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { listAskRunsMock } = vi.hoisted(() => ({
+  listAskRunsMock: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(""),
+  usePathname: () => "/ask",
+}));
+
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/api-client")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      listAskRuns: (...args: unknown[]) => listAskRunsMock(...args),
+      cancelAskRun: vi.fn(async () => ({})),
+      getDevices: vi.fn(async () => []),
+      getDevicesFresh: vi.fn(async () => []),
+      listAskConversations: vi.fn(async () => []),
+      getRecentActiveConversation: vi.fn(async () => null),
+      listProjects: vi.fn(async () => []),
+      getMediaUploadConfig: vi.fn(async () => ({ max_attachment_mb: 500 })),
+    },
+  };
+});
+
+vi.mock("@/lib/live-events", () => ({
+  onLiveEvent: () => () => {},
+  onLiveStatus: () => () => {},
+  useLiveConnected: () => true,
+  isLiveConnected: () => true,
+}));
+vi.mock("@/lib/sidebar-context", () => ({
+  useSidebar: () => ({ collapsed: false, toggleCollapsed: vi.fn(), setYielded: vi.fn() }),
+}));
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "u1" }, token: "tok" }),
+}));
+vi.mock("@/lib/plugins-context", () => ({
+  usePlugins: () => ({ isPluginReady: () => false, getPlugin: () => null }),
+}));
+vi.mock("@/lib/theme-context", () => ({
+  useTheme: () => ({ theme: "light", toggleTheme: vi.fn(), skin: "aurora" }),
+}));
+vi.mock("@/hooks/useClientEnv", () => ({
+  useIsDesktopApp: () => false,
+  useIsMacDesktop: () => false,
+  useIsClient: () => true,
+}));
+vi.mock("@/lib/desktop", () => ({ desktop: () => null }));
+vi.mock("@/lib/native-notify", () => ({
+  showInAppToast: vi.fn(),
+  triggerHapticFeedback: vi.fn(),
+  sendLocalNotification: vi.fn(),
+}));
+
 import {
   formatLiveActivityProgressStep,
   formatLiveActivityTaskEvent,
@@ -9,8 +71,46 @@ import {
   resolveLiveActivityEngine,
   sanitizeLiveActivityStep,
 } from "../src/lib/ask/live-activity";
+import { clearAllAskCaches } from "../src/lib/ask/cache";
+import AskPage from "../src/app/ask/page";
+import ActiveRunsMonitor from "../src/components/agent/ActiveRunsMonitor";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("live-activity helpers", () => {
+  beforeEach(() => {
+    clearAllAskCaches();
+    window.history.replaceState(null, "", "/ask");
+    listAskRunsMock.mockReset().mockResolvedValue([]);
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() {
+        return store.size;
+      },
+    });
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })),
+    );
+  });
+
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).ReactNativeWebView;
+    clearAllAskCaches();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it("rewrites completion words for non-terminal updates while preserving terminal steps", () => {
     expect(
       sanitizeLiveActivityStep("后台任务持续执行中，完成后将自动继续", "executing", "update"),
@@ -82,15 +182,44 @@ describe("live-activity helpers", () => {
     expect(sub?.currentStep).not.toContain("完成");
   });
 
-  it("never sends a bogus done end from ask page effect cleanup", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const askPage = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8");
-    const stopIdx = askPage.indexOf("window.__memento_stop_task");
-    expect(stopIdx).toBeGreaterThan(-1);
-    const effectBlock = askPage.slice(stopIdx, stopIdx + 1200);
-    expect(effectBlock).not.toContain('currentStep: "任务完成"');
-    expect(effectBlock).not.toContain('status: "done"');
+  it("never sends a bogus done end from ask page effect cleanup", async () => {
+    // 1) Mount real AskPage with ReactNativeWebView bridge, verify __memento_stop_task registration & unmount cleanup
+    const sent: Array<Record<string, unknown>> = [];
+    (window as unknown as Record<string, unknown>).ReactNativeWebView = {
+      postMessage: (m: string) => {
+        try {
+          sent.push(JSON.parse(m) as Record<string, unknown>);
+        } catch (err) {
+          void err;
+        }
+      },
+    };
 
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(React.createElement(AskPage));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(typeof (window as unknown as { __memento_stop_task?: unknown }).__memento_stop_task).toBe("function");
+
+      sent.length = 0;
+      await act(async () => {
+        root.unmount();
+      });
+      expect((window as unknown as { __memento_stop_task?: unknown }).__memento_stop_task).toBeUndefined();
+      // Effect cleanup must NEVER send a bogus done/任务完成 live_activity end event
+      expect(sent.some((msg) => msg.type === "live_activity" && (msg.status === "done" || msg.currentStep === "任务完成"))).toBe(false);
+    } finally {
+      host.remove();
+    }
+
+    // 2) Cross-platform native Swift / Expo plugin static guard (outside JS runtime)
+    const repoRoot = path.resolve(__dirname, "../../..");
     const swiftFiles = [
       "apps/mobile/targets/MementoLiveActivity/MementoLiveActivity.swift",
       "apps/mobile/plugins/withLiveActivity.js",
@@ -119,45 +248,68 @@ describe("live-activity helpers", () => {
     expect(resolveLiveActivityEngine("", "")).toBe("AI");
   });
 
-  it("posts sanitized normalized Live Activity messages via ReactNativeWebView bridge and syncs active runs globally", () => {
+  it("posts sanitized normalized Live Activity messages via ReactNativeWebView bridge and syncs active runs globally", async () => {
     const sent: string[] = [];
-    const origWindow = globalThis.window;
-    (globalThis as unknown as { window: Record<string, unknown> }).window = {
-      ReactNativeWebView: { postMessage: (m: string) => sent.push(m) },
+    (window as unknown as Record<string, unknown>).ReactNativeWebView = {
+      postMessage: (m: string) => sent.push(m),
     };
+
+    const ok = postNativeLiveActivityBridge({
+      action: "start",
+      conversationId: "conv-island-1",
+      title: "测试任务",
+      executionMode: "antigravity",
+      deviceName: "Mac",
+      status: "running",
+      currentStep: "等待构建完成...",
+      stepCount: 2,
+      startedAtEpoch: 1797184922,
+    });
+    expect(ok).toBe(true);
+    expect(sent).toHaveLength(1);
+    const parsed = JSON.parse(sent[0]!) as Record<string, unknown>;
+    expect(parsed.type).toBe("live_activity");
+    expect(parsed.action).toBe("start");
+    expect(parsed.engine).toBe("AGY");
+    expect(String(parsed.currentStep)).not.toContain("完成");
+
+    // Mount ActiveRunsMonitor with an active run -> globally syncs normalized live_activity over ReactNativeWebView
+    sent.length = 0;
+    listAskRunsMock.mockResolvedValue([
+      {
+        conversation_id: "conv-global-1",
+        title: "全局活跃任务",
+        question: "排查问题完成后汇报",
+        execution_mode: "claude",
+        device_name: "Mac-mini",
+        started_at: Math.floor(Date.now() / 1000) - 10,
+        elapsed_seconds: 10,
+        done: false,
+        cancelled: false,
+        failed: false,
+      },
+    ]);
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
     try {
-      const ok = postNativeLiveActivityBridge({
-        action: "start",
-        conversationId: "conv-island-1",
-        title: "测试任务",
-        executionMode: "antigravity",
-        deviceName: "Mac",
-        status: "running",
-        currentStep: "等待构建完成...",
-        stepCount: 2,
-        startedAtEpoch: 1797184922,
+      await act(async () => {
+        root.render(React.createElement(ActiveRunsMonitor));
       });
-      expect(ok).toBe(true);
-      expect(sent).toHaveLength(1);
-      const parsed = JSON.parse(sent[0]!) as Record<string, unknown>;
-      expect(parsed.type).toBe("live_activity");
-      expect(parsed.action).toBe("start");
-      expect(parsed.engine).toBe("AGY");
-      expect(String(parsed.currentStep)).not.toContain("完成");
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const liveMsgs = sent
+        .map((s) => JSON.parse(s) as Record<string, unknown>)
+        .filter((m) => m.type === "live_activity");
+      expect(liveMsgs.length).toBeGreaterThanOrEqual(1);
+      expect(liveMsgs[0]!.conversationId).toBe("conv-global-1");
+      expect(liveMsgs[0]!.engine).toBe("Claude");
+      expect(String(liveMsgs[0]!.currentStep || "")).not.toContain("完成");
     } finally {
-      (globalThis as unknown as { window: unknown }).window = origWindow;
+      act(() => root.unmount());
+      host.remove();
     }
-
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const monitorSrc = fs.readFileSync(
-      path.join(repoRoot, "apps/web/src/components/agent/ActiveRunsMonitor.tsx"),
-      "utf8",
-    );
-    expect(monitorSrc).toContain("postNativeLiveActivityBridge");
-    expect(monitorSrc).toContain("syncRunsToNativeLiveActivity");
-
-    const askSrc = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8");
-    expect(askSrc).toContain("正在同步任务进度...");
-    expect(askSrc).toContain("resolveLiveActivityEngine");
   });
 });

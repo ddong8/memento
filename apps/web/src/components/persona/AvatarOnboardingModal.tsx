@@ -7,6 +7,7 @@ import { promptDialog } from "@/components/ui/ConfirmDialog";
 import { api, AvatarSettings } from "@/lib/api-client";
 import { AVATAR_PRESETS, getPresetsByGender, getPresetById, AvatarPreset } from "./avatarPresets";
 import CartoonAvatarGraphic from "./CartoonAvatarGraphic";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 interface AvatarOnboardingModalProps {
   isOpen: boolean;
@@ -95,7 +96,7 @@ export default function AvatarOnboardingModal({
         if (typeof window !== "undefined") {
           try {
             localStorage.setItem("memento_avatar_onboarding_dismissed", "true");
-          } catch {}
+          } catch (err) { logWebDiagIfUnexpected("AvatarOnboardingModal:onKeyDown", err); }
           window.dispatchEvent(
             new CustomEvent("memento:switch-avatar-gender", {
               detail: currentSettings?.gender || "male",
@@ -130,7 +131,7 @@ export default function AvatarOnboardingModal({
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem("memento_avatar_onboarding_dismissed", "true");
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("AvatarOnboardingModal:handleModalClose", err); }
       window.dispatchEvent(
         new CustomEvent("memento:switch-avatar-gender", {
           detail: currentSettings?.gender || "male",
@@ -158,8 +159,8 @@ export default function AvatarOnboardingModal({
           if (res?.settings) {
             onSaved(res.settings);
           }
-        }).catch(() => {});
-      } catch {}
+        }).catch((err) => { logWebDiagIfUnexpected("AvatarOnboardingModal:handleModalClose:L161", err); });
+      } catch (err) { logWebDiagIfUnexpected("AvatarOnboardingModal:handleModalClose:L162", err); }
     }
     onClose();
   };
@@ -233,7 +234,7 @@ export default function AvatarOnboardingModal({
       };
       try {
         localStorage.setItem("memento_avatar_onboarding_dismissed", "true");
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("AvatarOnboardingModal:handleSaveAvatar", err); }
       const res = await api.saveAvatarSettings(payload);
       if (res && res.settings) {
         onSaved(res.settings);
@@ -245,7 +246,7 @@ export default function AvatarOnboardingModal({
       console.error("保存形象失败:", err);
       try {
         localStorage.setItem("memento_avatar_onboarding_dismissed", "true");
-      } catch {}
+      } catch (diagErr) { logWebDiagIfUnexpected("AvatarOnboardingModal:handleSaveAvatar:L248", diagErr); }
       // 本地保底
       onSaved({
         is_initialized: true,

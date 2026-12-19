@@ -8,6 +8,7 @@ import { isConcreteDevice } from "@/lib/ask/devices";
 import type { ExecutionMode, LooseToolCall, Turn } from "@/lib/ask/turns";
 import { onLiveEvent } from "@/lib/live-events";
 import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseAskQuotasParams {
   selectedDevice: string;
@@ -77,10 +78,10 @@ export function useAskQuotas({
           try {
             const k = isConcreteDevice(selectedDevice) ? `${QUOTAS_CACHE_KEY}_${selectedDevice}` : QUOTAS_CACHE_KEY;
             localStorage.setItem(k, JSON.stringify(res));
-          } catch {}
+          } catch (err) { logWebDiagIfUnexpected("useAskQuotas:fetchQuotas", err); }
         }
-      } catch {
-        // ignore transient errors
+      } catch (err) {
+        logWebDiagIfUnexpected("useAskQuotas:fetchQuotas:L82", err);
       }
     };
     refreshQuotasNowRef.current = () => {

@@ -1,7 +1,34 @@
+import { logWebDiag, logWebDiagIfUnexpected } from "./diag-log";
+
 export const DEFAULT_OFFICIAL_SERVER = "https://mem.ihasy.com";
 export const DEFAULT_LOCAL_SERVER = "http://localhost:8001";
+export const REFRESH_TOKEN_STORAGE_KEY = "dr_refresh_token";
 
 const RELAY_TUNNEL_PATH_RE = /^\/api\/relay\/t\/t_[A-Za-z0-9_-]{22}$/;
+
+export type AuthSessionSyncEvent =
+  | { type: "refreshed"; accessToken: string; refreshToken?: string }
+  | { type: "revoked" };
+
+type AuthSessionListener = (event: AuthSessionSyncEvent) => void;
+const authSessionListeners = new Set<AuthSessionListener>();
+
+export function subscribeAuthSessionChange(listener: AuthSessionListener): () => void {
+  authSessionListeners.add(listener);
+  return () => {
+    authSessionListeners.delete(listener);
+  };
+}
+
+function emitAuthSessionChange(event: AuthSessionSyncEvent): void {
+  for (const listener of authSessionListeners) {
+    try {
+      listener(event);
+    } catch (err) {
+      logWebDiag("auth-session:listener", err);
+    }
+  }
+}
 
 /**
  * Validate a standalone mobile relay API URL passed via `/auth/handoff#api=...`.
@@ -58,7 +85,9 @@ export function setCustomServerUrl(url: string | null): void {
       localStorage.setItem("memento_custom_server", clean);
       addServerToHistory(clean);
     }
-  } catch {}
+  } catch (err) {
+    logWebDiagIfUnexpected("server-endpoint:set-custom-server", err);
+  }
 }
 
 export function getServerHistory(): ServerHistoryItem[] {
@@ -80,7 +109,9 @@ export function addServerToHistory(url: string, label?: string): void {
     const history = getServerHistory().filter((item) => item.url !== clean);
     history.unshift({ url: clean, label, lastUsed: Date.now() });
     localStorage.setItem("memento_server_history", JSON.stringify(history.slice(0, 10)));
-  } catch {}
+  } catch (err) {
+    logWebDiagIfUnexpected("server-endpoint:add-history", err);
+  }
 }
 
 export function removeServerFromHistory(url: string): void {
@@ -89,14 +120,18 @@ export function removeServerFromHistory(url: string): void {
     const clean = url.trim().replace(/\/+$/, "");
     const history = getServerHistory().filter((item) => item.url !== clean);
     localStorage.setItem("memento_server_history", JSON.stringify(history));
-  } catch {}
+  } catch (err) {
+    logWebDiagIfUnexpected("server-endpoint:remove-history", err);
+  }
 }
 
 export function clearServerHistory(): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.removeItem("memento_server_history");
-  } catch {}
+  } catch (err) {
+    logWebDiagIfUnexpected("server-endpoint:clear-history", err);
+  }
 }
 
 let _pendingServerSwitchOpen = false;
@@ -192,8 +227,188 @@ export function redirectToLogin(path = "/auth/login"): void {
   }
 }
 
-/** Authenticated fetch — wraps native fetch with JWT from localStorage. */
-export function authFetch(url: string, init?: RequestInit): Promise<Response> {
+const AUTH_BOOTSTRAP_PATHS = [
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/refresh",
+  "/api/auth/logout",
+];
+
+/** True when a URL targets an auth bootstrap/revocation route that must never trigger recursive 401 refresh. */
+export function isAuthBootstrapUrl(urlOrPath: string): boolean {
+  try {
+    const pathname = urlOrPath.startsWith("/")
+      ? urlOrPath.split("?")[0]
+      : new URL(urlOrPath, "https://memento.local").pathname;
+    return AUTH_BOOTSTRAP_PATHS.some((p) => pathname === p || pathname.endsWith(p));
+  } catch (err) {
+    logWebDiagIfUnexpected("server-endpoint:bootstrap-url", err);
+    return false;
+  }
+}
+
+export function getStoredRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return typeof localStorage !== "undefined" && typeof localStorage.getItem === "function"
+      ? localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)
+      : null;
+  } catch (err) {
+    logWebDiagIfUnexpected("auth:read-refresh-token", err);
+    return null;
+  }
+}
+
+export function setStoredRefreshToken(token: string | null | undefined): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (token && token.trim()) {
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token.trim());
+    } else if (typeof localStorage.removeItem === "function") {
+      localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    }
+  } catch (err) {
+    logWebDiagIfUnexpected("auth:write-refresh-token", err);
+  }
+}
+
+export interface SingleFlightRefreshResult {
+  status: "refreshed" | "revoked" | "unavailable" | "transient_error";
+  accessToken?: string;
+  refreshToken?: string;
+}
+
+let inflightRefresh: Promise<SingleFlightRefreshResult> | null = null;
+let refreshEpoch = 0;
+
+export function resetRefreshFlight(): void {
+  refreshEpoch += 1;
+  inflightRefresh = null;
+}
+
+export function clearStoredRefreshToken(): void {
+  resetRefreshFlight();
+  if (typeof window === "undefined") return;
+  try {
+    if (typeof localStorage !== "undefined" && typeof localStorage.removeItem === "function") {
+      localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    }
+  } catch (err) {
+    logWebDiagIfUnexpected("auth:clear-refresh-token", err);
+  }
+}
+
+export function revokeClientAuthSession(): void {
+  resetRefreshFlight();
+  if (typeof window !== "undefined") {
+    try {
+      if (typeof localStorage !== "undefined" && typeof localStorage.removeItem === "function") {
+        localStorage.removeItem("dr_token");
+        localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+      }
+    } catch (err) {
+      logWebDiagIfUnexpected("auth:revoke-storage", err);
+    }
+  }
+  emitAuthSessionChange({ type: "revoked" });
+}
+
+/**
+ * Single-flight sliding refresh using stored `dr_refresh_token` via `POST /api/auth/refresh`.
+ * Concurrent 401 callers share the same in-flight promise so refresh tokens are rotated at most once.
+ */
+export function trySingleFlightRefresh(opts?: {
+  fallbackAccessToken?: string | null;
+}): Promise<SingleFlightRefreshResult> {
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) {
+    return Promise.resolve({ status: "unavailable" });
+  }
+  if (inflightRefresh) {
+    return inflightRefresh;
+  }
+
+  const myEpoch = refreshEpoch;
+  let run: Promise<SingleFlightRefreshResult> | null = null;
+  run = (async (): Promise<SingleFlightRefreshResult> => {
+    try {
+      const base = getApiBase().replace(/\/+$/, "");
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (opts?.fallbackAccessToken) {
+        headers.Authorization = `Bearer ${opts.fallbackAccessToken}`;
+      }
+      const res = await fetch(`${base}/api/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers,
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+
+      if (myEpoch !== refreshEpoch) {
+        return { status: "unavailable" };
+      }
+
+      if (res.status === 401 || res.status === 403) {
+        revokeClientAuthSession();
+        return { status: "revoked" };
+      }
+
+      if (!res.ok) {
+        logWebDiag("auth-refresh:http-error", new Error(`HTTP ${res.status}`), { status: res.status });
+        return { status: "transient_error" };
+      }
+
+      const data = (await res.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+      };
+      if (myEpoch !== refreshEpoch) {
+        return { status: "unavailable" };
+      }
+      if (!data?.access_token || typeof data.access_token !== "string") {
+        logWebDiag("auth-refresh:invalid-payload", new Error("Missing access_token in refresh response"));
+        return { status: "transient_error" };
+      }
+
+      try {
+        if (typeof localStorage !== "undefined" && typeof localStorage.setItem === "function") {
+          localStorage.setItem("dr_token", data.access_token);
+        }
+      } catch (err) {
+        logWebDiagIfUnexpected("auth-refresh:persist-access", err);
+      }
+      if (data.refresh_token && typeof data.refresh_token === "string") {
+        setStoredRefreshToken(data.refresh_token);
+      }
+      emitAuthSessionChange({
+        type: "refreshed",
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+      });
+      return {
+        status: "refreshed",
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+      };
+    } catch (err) {
+      logWebDiagIfUnexpected("auth-refresh:network", err);
+      return { status: "transient_error" };
+    } finally {
+      if (inflightRefresh === run) {
+        inflightRefresh = null;
+      }
+    }
+  })();
+
+  inflightRefresh = run;
+  return run;
+}
+
+/** Authenticated fetch — wraps native fetch with JWT from localStorage and single-flight 401 refresh recovery. */
+export async function authFetch(url: string, init?: RequestInit): Promise<Response> {
   const own = isOwnUrl(url);
   const token = own ? _getToken() : null;
   const headers: Record<string, string> = {
@@ -202,17 +417,29 @@ export function authFetch(url: string, init?: RequestInit): Promise<Response> {
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
-  return fetch(url, { ...init, headers }).then((res) => {
-    if (res.status === 401 && own && typeof window !== "undefined") {
-      if (_serverSwitchingInProgress) return res;
-      const onAuthPage = window.location.pathname.startsWith("/auth/");
-      localStorage.removeItem("dr_token");
-      if (!onAuthPage) {
-        redirectToLogin();
+  let res = await fetch(url, { ...init, headers });
+  if (res.status === 401 && own && typeof window !== "undefined") {
+    if (_serverSwitchingInProgress) return res;
+    if (!isAuthBootstrapUrl(url) && getStoredRefreshToken()) {
+      const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: token });
+      if (refreshed.status === "refreshed" && refreshed.accessToken) {
+        const retryHeaders: Record<string, string> = {
+          ...(init?.headers as Record<string, string>),
+          Authorization: `Bearer ${refreshed.accessToken}`,
+        };
+        res = await fetch(url, { ...init, headers: retryHeaders });
+        if (res.status !== 401) return res;
+      } else if (refreshed.status === "transient_error") {
+        return res;
       }
     }
-    return res;
-  });
+    const onAuthPage = window.location.pathname.startsWith("/auth/");
+    revokeClientAuthSession();
+    if (!onAuthPage) {
+      redirectToLogin();
+    }
+  }
+  return res;
 }
 
 
@@ -222,7 +449,8 @@ export function _getToken(): string | null {
     return typeof localStorage !== "undefined" && typeof localStorage.getItem === "function"
       ? localStorage.getItem("dr_token")
       : null;
-  } catch {
+  } catch (err) {
+    logWebDiagIfUnexpected("auth:read-access-token", err);
     return null;
   }
 }

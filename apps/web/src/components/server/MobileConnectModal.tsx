@@ -10,6 +10,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { MobileConnectPanel } from "@/components/server/MobileConnectPanel";
 import { desktop } from "@/lib/desktop";
 import { openServerSwitchModal } from "@/lib/api-client";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export const OPEN_MOBILE_CONNECT_EVENT = "memento:open-mobile-connect";
 
@@ -27,7 +28,7 @@ export function useStandaloneMobileConnect(enabled = true): boolean {
     bridge
       .status()
       .then((st) => alive && setStandalone(!!st?.isStandalone))
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("MobileConnectModal:useStandaloneMobileConnect", err); });
     return () => {
       alive = false;
     };

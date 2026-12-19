@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const ARTWORK_512_PATH = "/memento-artwork-512.png?v=3";
 const ARTWORK_192_PATH = "/memento-artwork-192.png?v=3";
@@ -45,8 +46,8 @@ export function applyMediaSessionMetadata(
     if (opts.playbackState) {
       navigator.mediaSession.playbackState = opts.playbackState;
     }
-  } catch {
-    // mediaSession metadata setup failed gracefully
+  } catch (err) {
+    logWebDiagIfUnexpected("media-session:applyMediaSessionMetadata", err);
   }
 }
 
@@ -77,8 +78,8 @@ export function useMediaSessionIntegration({
     if (typeof window === "undefined" || !("mediaSession" in navigator)) return;
     try {
       navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("media-session:useMediaSessionIntegration", err);
     }
   }, [isPlaying]);
 
@@ -95,8 +96,8 @@ export function useMediaSessionIntegration({
           position: Math.min(Math.max(currentTime, 0), duration),
         });
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("media-session:useMediaSessionIntegration:L98", err);
     }
   }, [currentTime, duration, playbackRate]);
 
@@ -110,13 +111,13 @@ export function useMediaSessionIntegration({
     const safeSetHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
       try {
         navigator.mediaSession.setActionHandler(action, handler);
-      } catch {
-        // unsupported action ignored
+      } catch (err) {
+        logWebDiagIfUnexpected("media-session:safeSetHandler", err);
       }
     };
 
     safeSetHandler("play", () => {
-      m.play().catch(() => {});
+      m.play().catch((err) => { logWebDiagIfUnexpected("media-session:useMediaSessionIntegration:L119", err); });
     });
     safeSetHandler("pause", () => {
       m.pause();

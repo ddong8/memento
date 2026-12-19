@@ -26,6 +26,7 @@ import { checkForNewBuildNow } from "@/lib/build-update";
 import { prepareMarkdownWithMath } from "@/lib/markdown-math";
 import { createMathMarkerTransformer, renderKatexHtml, type KatexRenderModule } from "@/lib/rehype-katex-local";
 import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash, applyInlineVideoAttributes } from "@/lib/video-compat";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 let videoPlayerChunkLoaded = false;
 const videoPlayerChunkListeners = new Set<() => void>();
@@ -161,7 +162,7 @@ function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
         setCopied(true);
         triggerHapticFeedback(12);
         setTimeout(() => setCopied(false), 2000);
-      }).catch(() => {});
+      }).catch((err) => { logWebDiagIfUnexpected("MarkdownViewer:handleCopy", err); });
     }
   };
 
@@ -175,7 +176,7 @@ function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
       setCopiedApply(true);
       triggerHapticFeedback(12);
       setTimeout(() => setCopiedApply(false), 2000);
-    }).catch(() => {});
+    }).catch((err) => { logWebDiagIfUnexpected("MarkdownViewer:handleCopyApply", err); });
   };
 
   return (

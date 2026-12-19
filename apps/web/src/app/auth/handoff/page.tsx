@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { logWebDiag } from "@/lib/diag-log";
 import { isTrustedRelayApiUrl } from "@/lib/server-endpoint";
 
 // Token hand-off target for the Memento desktop app. The desktop client
@@ -31,7 +32,9 @@ export default function HandoffPage() {
     let savedLastRoute: string | null = null;
     try {
       savedLastRoute = localStorage.getItem("memento_last_route");
-    } catch {}
+    } catch (err) {
+      logWebDiag("auth.handoff_read_last_route_failed", err);
+    }
 
     const hasExplicitNext = next && next !== "/" && next.startsWith("/") && !/^\/[/\\]/.test(next);
     const dest = hasExplicitNext

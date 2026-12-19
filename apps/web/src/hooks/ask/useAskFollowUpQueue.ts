@@ -4,6 +4,7 @@ import { useCallback, useMemo, useRef, useState, type MutableRefObject } from "r
 import { api, authFetch, getApiBase } from "@/lib/api-client";
 import { steerableTaskId, type FollowUp } from "@/lib/ask/followups";
 import type { ChatAttachment, Turn } from "@/lib/ask/turns";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseAskFollowUpQueueParams {
   activeConversationIdRef: MutableRefObject<string | null>;
@@ -55,7 +56,7 @@ export function useAskFollowUpQueue({
                 r?.queued &&
                 updateFollowUps((items) => items.map((f) => (f.id === id ? { ...f, held: true } : f))),
             )
-            .catch(() => {});
+            .catch((err) => { logWebDiagIfUnexpected("useAskFollowUpQueue:useAskFollowUpQueue", err); });
         }
         return;
       }
@@ -83,7 +84,7 @@ export function useAskFollowUpQueue({
       updateFollowUps((items) => items.filter((x) => x.id !== item.id));
       const convId = followUpConvRef.current;
       if (item.held && convId) {
-        void api.withdrawAskFollowUp(convId, item.text).catch(() => {});
+        void api.withdrawAskFollowUp(convId, item.text).catch((err) => { logWebDiagIfUnexpected("useAskFollowUpQueue:useAskFollowUpQueue:L86", err); });
       }
     },
     [updateFollowUps],

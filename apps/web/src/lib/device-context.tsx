@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, R
 import { api } from "./api-client";
 import { subscribeDeviceWakeups } from "./ask/device-polling";
 import { useAuth } from "./auth-context";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 interface Device {
   id: string;
@@ -42,7 +43,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         .then((list) => {
           if (alive) setDevices(Array.isArray(list) ? list : []);
         })
-        .catch(() => {});
+        .catch((err) => { logWebDiagIfUnexpected("device-context:load", err); });
     };
     load(false);
     const off = subscribeDeviceWakeups(() => load(true));

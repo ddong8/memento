@@ -39,6 +39,7 @@ import type { AiContextStats, ChatAttachment, ExecutionMode, Turn } from "@/lib/
 import type { ActiveStreamingTurnStore } from "@/components/ask/ActiveStreamingTurnBubble";
 import { alertDialog, confirmDialog } from "@/components/ui/ConfirmDialog";
 import { showInAppToast } from "@/lib/native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseAskConversationActionsParams {
   conversations: AskConversationSummary[];
@@ -199,7 +200,7 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
         };
         return;
       }
-      api.updateAskConversation(convId, patch).catch(() => {});
+      api.updateAskConversation(convId, patch).catch((err) => { logWebDiagIfUnexpected("useAskConversationActions:useAskConversationActions", err); });
     },
     [activeConversationIdRef, isRestoringRef, setConversations, streamingRef],
   );
@@ -209,7 +210,7 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
     const pending = pendingConfigPatchRef.current;
     if (!pending) return;
     pendingConfigPatchRef.current = null;
-    api.updateAskConversation(pending.convId, pending.patch).catch(() => {});
+    api.updateAskConversation(pending.convId, pending.patch).catch((err) => { logWebDiagIfUnexpected("useAskConversationActions:useAskConversationActions:L212", err); });
   }, [streaming]);
 
   const loadConversations = useCallback(
@@ -297,7 +298,7 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
     if (askShown()) {
       try {
         routerReplace("/ask");
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("useAskConversationActions:useAskConversationActions:L300", err); }
     }
     replaceAskUrl("/ask");
     setLastAskConversationId(null);
@@ -456,7 +457,7 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
   const handleWarmupAsk = useCallback(() => {
     if (!warmedAskRef.current) {
       warmedAskRef.current = true;
-      api.warmupAsk().catch(() => {});
+      api.warmupAsk().catch((err) => { logWebDiagIfUnexpected("useAskConversationActions:useAskConversationActions:L459", err); });
     }
   }, []);
 
@@ -674,7 +675,11 @@ export function reconcileLoadedRunAndFollowUps(params: {
       .then((r) => {
         const { text } = nextMessage([], r.items ?? []);
         if (!text) return;
-        if (lastRestoredIdRef.current !== data.id) return void api.queueAskFollowUp(data.id, text).catch(() => {});
+        if (lastRestoredIdRef.current !== data.id) {
+          return void api.queueAskFollowUp(data.id, text).catch((err) => {
+            logWebDiagIfUnexpected("useAskConversationActions:requeueFollowUp", err);
+          });
+        }
         setInput((cur) => {
           const next = [text, cur].filter(Boolean).join("\n\n");
           const c = getAskCache();
@@ -682,6 +687,6 @@ export function reconcileLoadedRunAndFollowUps(params: {
           return next;
         });
       })
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("useAskConversationActions:reconcileLoadedRunAndFollowUps", err); });
   }
 }

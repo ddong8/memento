@@ -16,6 +16,7 @@ import {
 } from "@/lib/media-share";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "@/components/icons/BrandIcons";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 interface CreatedShare {
   token: string;
@@ -116,7 +117,7 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
           setViewCount(hit.view_count || 0);
         }
       })
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("ShareModal:ShareModal", err); });
     return () => { alive = false; };
   }, [open, kind, targetId]);
 
@@ -243,7 +244,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("ShareModal:copyTextToClipboard", err); }
   }
   if (typeof document !== "undefined") {
     try {
@@ -258,7 +259,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
       const ok = document.execCommand("copy");
       document.body.removeChild(el);
       if (ok) return true;
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("ShareModal:copyTextToClipboard:L261", err); }
   }
   return false;
 }
@@ -267,7 +268,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     if (!publicUrl) return;
     const ok = await copyTextToClipboard(publicUrl);
     if (typeof window !== "undefined" && window.__memento_haptic) {
-      try { window.__memento_haptic("selection"); } catch {}
+      try { window.__memento_haptic("selection"); } catch (err) { logWebDiagIfUnexpected("ShareModal:handleCopy", err); }
     }
     if (ok) {
       setNotice(t.share.copied);

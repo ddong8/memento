@@ -18,6 +18,7 @@ import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
 import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
 import { isTrustedMessageOrigin, resolveSafeInternalUrl } from "@/lib/navigation-security";
+import { logWebDiag } from "@/lib/diag-log";
 import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
@@ -32,7 +33,9 @@ function detectClientLocale(): Locale {
   try {
     const saved = localStorage.getItem("dr_locale") as Locale | null;
     if (saved && saved in locales) return saved;
-  } catch {}
+  } catch (err) {
+    logWebDiag("layout.read_locale_failed", err);
+  }
   // Browser preference. navigator.languages is ordered by priority.
   const prefs = (navigator.languages && navigator.languages.length
     ? navigator.languages
@@ -93,7 +96,9 @@ function publishLocale(next: Locale) {
   cachedClientLocale = next;
   try {
     localStorage.setItem("dr_locale", next);
-  } catch {}
+  } catch (err) {
+    logWebDiag("layout.save_locale_failed", err, { next });
+  }
   notifyLocaleListeners();
 }
 
@@ -129,7 +134,9 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   // Register PWA Service Worker for cache-first static asset delivery
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      navigator.serviceWorker.register("/sw.js").catch((err) => {
+        logWebDiag("layout.sw_register_failed", err);
+      });
     }
   }, []);
 
@@ -270,7 +277,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
       setLastAskConversationId(convId);
       try {
         localStorage.setItem("memento_pending_jump_conv_id", convId);
-      } catch {}
+      } catch (err) {
+        logWebDiag("layout.save_pending_jump_failed", err, { convId });
+      }
       const targetUrl = `/ask?id=${encodeURIComponent(convId)}&scroll=bottom`;
       if (!window.location.pathname.startsWith("/ask")) {
         router.push(targetUrl);
@@ -305,7 +314,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
           return;
         }
         router.push(parsed.pathname + parsed.search + parsed.hash);
-      } catch {}
+      } catch (err) {
+        logWebDiag("layout.navigate_parse_failed", err, { safePath });
+      }
     };
 
     window.__memento_client_push = clientPush;
@@ -324,7 +335,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
           if (!safePath) return;
           window.__memento_navigate?.(safePath);
         }
-      } catch {}
+      } catch (err) {
+        logWebDiag("layout.native_message_parse_failed", err);
+      }
     };
     window.addEventListener("message", handleNativeMessage);
     return () => {
@@ -343,7 +356,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
       try {
         const full = window.location.pathname + window.location.search;
         localStorage.setItem("memento_last_route", full);
-      } catch {}
+      } catch (err) {
+        logWebDiag("layout.save_last_route_failed", err, { pathname });
+      }
     }
   }, [pathname]);
 

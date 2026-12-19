@@ -10,6 +10,7 @@ import { MementoMark } from "@/components/aurora/MementoMark";
 import { Btn, Glass, GhostInput } from "@/components/aurora/primitives";
 import { getApiBase, openServerSwitchModal } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
+import { logWebDiag } from "@/lib/diag-log";
 import { GithubLoginSection, SsoLoginButton, useAuthOptions, useOauthErrorMessage } from "../github-login";
 import { WechatLoginSection, WechatMark } from "../wechat-login";
 
@@ -58,7 +59,9 @@ export default function LoginPage() {
             setCurrentServer(info.current.replace(/\/+$/, ""));
             return;
           }
-        } catch {}
+        } catch (err) {
+          logWebDiag("auth.login_desktop_server_get_failed", err);
+        }
       }
       setCurrentServer(getApiBase().replace(/\/+$/, ""));
     };

@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +9,7 @@ import {
   readLastAskConversationId,
   setLastAskConversationId,
 } from "../src/lib/ask/last-conversation";
-import { forgetConversation } from "../src/lib/ask/cache";
+import { clearAllAskCaches, forgetConversation } from "../src/lib/ask/cache";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,9 +28,16 @@ vi.stubGlobal("localStorage", {
 let currentPathname = "/ask";
 const pushMock = vi.fn();
 const prefetchMock = vi.fn();
+const { getAskConversationMock, listAskConversationsMock, publishToChatMock, studioRouteShownSpy } = vi.hoisted(() => ({
+  getAskConversationMock: vi.fn(),
+  listAskConversationsMock: vi.fn(),
+  publishToChatMock: vi.fn(),
+  studioRouteShownSpy: vi.fn(),
+}));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => currentPathname,
+  useSearchParams: () => new URLSearchParams(""),
   useRouter: () => ({
     push: pushMock,
     prefetch: prefetchMock,
@@ -80,6 +85,7 @@ vi.mock("next/link", () => ({
 vi.mock("@/lib/i18n", async () => {
   const actual = await vi.importActual<typeof import("../src/lib/i18n")>("../src/lib/i18n");
   return {
+    ...actual,
     useI18n: () => ({
       t: actual.locales["zh-CN"].translations,
       locale: "zh-CN",
@@ -88,7 +94,22 @@ vi.mock("@/lib/i18n", async () => {
 });
 
 vi.mock("@/lib/sidebar-context", () => ({
-  useSidebar: () => ({ collapsed: false, toggleCollapsed: vi.fn() }),
+  useSidebar: () => ({ collapsed: false, toggleCollapsed: vi.fn(), setYielded: vi.fn() }),
+}));
+
+vi.mock("@/lib/plugins-context", () => ({
+  usePlugins: () => ({ isPluginReady: () => true, getPlugin: () => null }),
+}));
+
+vi.mock("@/lib/theme-context", () => ({
+  useTheme: () => ({ theme: "light", toggleTheme: vi.fn(), skin: "aurora" }),
+}));
+
+vi.mock("@/lib/live-events", () => ({
+  onLiveEvent: () => () => {},
+  onLiveStatus: () => () => {},
+  useLiveConnected: () => true,
+  isLiveConnected: () => true,
 }));
 
 vi.mock("@/hooks/useClientEnv", () => ({
@@ -105,30 +126,160 @@ vi.mock("@/components/UserMenu", () => ({
   UserMenu: () => <div data-testid="user-menu" />,
 }));
 
-vi.mock("@/lib/api-client", () => ({
-  getApiBase: () => "",
-  authFetch: vi.fn(),
-  api: {
-    getDevicesFresh: vi.fn().mockResolvedValue([]),
-    getTodos: vi.fn().mockResolvedValue({ counts: { open: 0 } }),
-    listProjects: vi.fn().mockResolvedValue([]),
-    getDevices: vi.fn().mockResolvedValue([]),
+vi.mock("@/components/layout/RouteKeepAlive", () => ({
+  useRouteShown: (cb: () => void) => {
+    studioRouteShownSpy(cb);
   },
 }));
 
+vi.mock("@/lib/studio-api", () => ({
+  studioApi: {
+    publishToChat: (...args: unknown[]) => publishToChatMock(...args),
+    getEpisodeStreamStatus: vi.fn(async () => ({ ready: false })),
+  },
+  studioAssetUrl: (u: string) => u,
+  studioEpisodeVideoUrl: (u: string) => u,
+}));
+
+vi.mock("@/components/studio/useStudioWorkspace", async () => {
+  const actualI18n = await vi.importActual<typeof import("../src/lib/i18n")>("../src/lib/i18n");
+  return {
+    useStudioWorkspace: () => ({
+      st: actualI18n.locales["zh-CN"].translations.studio,
+      health: { ok: true, online: true, mode: "local" },
+      projects: [{ id: "sp1", name: "Demo" }],
+      selectedProjectId: "sp1",
+      setSelectedProjectId: vi.fn(),
+      episodes: [{ id: "ep1", title: "Ep1" }],
+      selectedEpisodeId: "ep1",
+      setSelectedEpisodeId: vi.fn(),
+      detail: { episode: { id: "ep1", title: "Ep1", last_task_id: "t1" }, shots: [] },
+      voices: [],
+      bgmList: [],
+      conversations: [{ id: "conv-other", title: "Other" }],
+      setConversations: vi.fn(),
+      compute: null,
+      setCompute: vi.fn(),
+      colabAccount: null,
+      setColabAccount: vi.fn(),
+      activeTab: "screening",
+      setActiveTab: vi.fn(),
+      loading: false,
+      busyAction: "",
+      setBusyAction: vi.fn(),
+      notice: null,
+      setNotice: vi.fn(),
+      presets: [],
+      showNewProject: false,
+      setShowNewProject: vi.fn(),
+      newProjPreset: "",
+      setNewProjPreset: vi.fn(),
+      newProjName: "",
+      setNewProjName: vi.fn(),
+      newProjStyle: "",
+      setNewProjStyle: vi.fn(),
+      storyDraft: "",
+      setStoryDraft: vi.fn(),
+      breakdownCount: 4,
+      setBreakdownCount: vi.fn(),
+      batchState: null,
+      chainFrames: false,
+      setChainFrames: vi.fn(),
+      bgmPrompt: "",
+      setBgmPrompt: vi.fn(),
+      targetConvId: "conv-other",
+      setTargetConvId: vi.fn(),
+      targetConvManuallyPickedRef: { current: false },
+      publishNote: "发到聊天",
+      setPublishNote: vi.fn(),
+      publishedConvId: "",
+      setPublishedConvId: vi.fn(),
+      publishedVideoUrl: "",
+      setPublishedVideoUrl: vi.fn(),
+      renderVersionOverride: null,
+      renderTask: null,
+      notify: vi.fn(),
+      loadEpisode: vi.fn(),
+      loadProject: vi.fn(),
+      bootstrap: vi.fn(),
+    }),
+  };
+});
+
+vi.mock("@/components/studio/StudioScreeningTab", () => ({
+  StudioScreeningTab: ({ onPublishToChat }: { onPublishToChat: () => void }) => (
+    <button type="button" data-testid="studio-publish-to-chat" onClick={onPublishToChat}>
+      publish
+    </button>
+  ),
+}));
+vi.mock("@/components/studio/StudioControlBar", () => ({ StudioControlBar: () => null }));
+vi.mock("@/components/studio/StudioStoryboardTab", () => ({ StudioStoryboardTab: () => null }));
+vi.mock("@/components/studio/StudioCastAudioTab", () => ({ StudioCastAudioTab: () => null }));
+vi.mock("@/components/studio/StudioStatusBanners", () => ({
+  StudioLoadingSkeleton: () => null,
+  StudioNoticeBar: () => null,
+  StudioOfflineBanner: () => null,
+  StudioPluginGate: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/api-client")>();
+  return {
+    ...actual,
+    getApiBase: () => "",
+    authFetch: vi.fn(),
+    api: {
+      ...actual.api,
+      getDevicesFresh: vi.fn().mockResolvedValue([]),
+      getTodos: vi.fn().mockResolvedValue({ counts: { open: 0 } }),
+      listProjects: vi.fn().mockResolvedValue([]),
+      getDevices: vi.fn().mockResolvedValue([]),
+      getAskConversation: (...args: unknown[]) => getAskConversationMock(...args),
+      listAskConversations: (...args: unknown[]) => listAskConversationsMock(...args),
+      listAskRuns: vi.fn().mockResolvedValue([]),
+      getAskRunStatus: vi.fn().mockResolvedValue({ ok: true, run: null }),
+      getRecentActiveConversation: vi.fn().mockResolvedValue(null),
+      getMediaUploadConfig: vi.fn().mockResolvedValue({ max_attachment_mb: 500 }),
+    },
+  };
+});
+
 vi.mock("@/lib/ask/device-polling", () => ({
   subscribeDeviceWakeups: () => () => {},
+  startDevicePolling: () => () => {},
+  createDeviceWarmupGuard: () => () => false,
 }));
 
 import Sidebar from "../src/components/layout/Sidebar";
+import StudioPage from "../src/app/studio/page";
+import AskPage from "../src/app/ask/page";
 
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  clearAllAskCaches();
   localStorage.clear();
   pushMock.mockReset();
   prefetchMock.mockReset();
+  getAskConversationMock.mockReset();
+  listAskConversationsMock.mockReset().mockResolvedValue([]);
+  publishToChatMock.mockReset().mockResolvedValue({
+    conversation_id: "conv-other",
+    conversation_title: "Other",
+    video_url: "/video.mp4",
+  });
+  studioRouteShownSpy.mockReset();
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })),
+  );
   currentPathname = "/ask";
   window.history.replaceState(null, "", "/ask");
   host = document.createElement("div");
@@ -139,6 +290,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  clearAllAskCaches();
 });
 
 function renderSidebar(pathname: string) {
@@ -256,24 +408,64 @@ describe("returning from studio (or another menu) to the exact previous AI 执�
     expect(localStorage.getItem("memento_last_route")).toBe("/studio");
   });
 
-  it("enforces Studio and Ask page contracts against stale conversation hijacking", () => {
-    const studioSrc = readFileSync(join(__dirname, "../src/app/studio/page.tsx"), "utf8");
-    const publishStart = studioSrc.indexOf("const handlePublishToChat = async () =>");
-    const publishEnd = studioSrc.indexOf("const handleComputeAction", publishStart);
-    expect(publishStart).toBeGreaterThan(-1);
-    expect(publishEnd).toBeGreaterThan(publishStart);
-    const publishBody = studioSrc.slice(publishStart, publishEnd);
-    expect(publishBody).not.toContain("memento_last_ask_conv_id");
-    expect(publishBody).not.toContain("memento_switch_chat");
-    expect(publishBody).not.toContain("setLastAskConversationId");
-    expect(studioSrc).toContain("useRouteShown(");
+  it("enforces Studio and Ask page contracts against stale conversation hijacking", async () => {
+    // 1) StudioPage registers useRouteShown and publishing to chat NEVER hijacks memento_last_ask_conv_id or dispatches memento_switch_chat
+    localStorage.setItem(LAST_ASK_CONV_KEY, "conv-active-user");
+    const switchChatSpy = vi.fn();
+    window.addEventListener("memento_switch_chat", switchChatSpy);
 
-    const askSrc = readFileSync(join(__dirname, "../src/app/ask/page.tsx"), "utf8");
-    const loadStart = askSrc.indexOf("const loadConversation = useCallback(");
-    const setBeforeFetchIdx = askSrc.indexOf("setLastAskConversationId(id);", loadStart);
-    const fetchIdx = askSrc.indexOf("await api.getAskConversation(id", loadStart);
-    expect(loadStart).toBeGreaterThan(-1);
-    expect(setBeforeFetchIdx).toBeGreaterThan(loadStart);
-    expect(setBeforeFetchIdx).toBeLessThan(fetchIdx);
+    try {
+      await act(async () => {
+        root.render(<StudioPage />);
+      });
+      expect(studioRouteShownSpy).toHaveBeenCalled();
+
+      const publishBtn = host.querySelector<HTMLButtonElement>('[data-testid="studio-publish-to-chat"]');
+      expect(publishBtn).not.toBeNull();
+      await act(async () => {
+        publishBtn!.click();
+        await Promise.resolve();
+      });
+
+      expect(publishToChatMock).toHaveBeenCalledTimes(1);
+      expect(readLastAskConversationId()).toBe("conv-active-user");
+      expect(switchChatSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("memento_switch_chat", switchChatSpy);
+    }
+
+    // 2) AskPage updates lastAskConversationId BEFORE api.getAskConversation resolves so quick tab switches never snap back
+    let releaseGetConv!: (v: unknown) => void;
+    getAskConversationMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseGetConv = resolve;
+        }),
+    );
+
+    currentPathname = "/ask";
+    window.history.replaceState(null, "", "/ask");
+    await act(async () => {
+      root.render(<AskPage />);
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("memento_switch_chat", { detail: { id: "conv-fresh-target", forceReload: true } }));
+      await Promise.resolve();
+    });
+
+    expect(getAskConversationMock).toHaveBeenCalledWith("conv-fresh-target", expect.any(Number));
+    expect(readLastAskConversationId()).toBe("conv-fresh-target");
+
+    releaseGetConv({
+      id: "conv-fresh-target",
+      title: "新切换会话",
+      active_run: null,
+      turns: [],
+      config: {},
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
   });
 });

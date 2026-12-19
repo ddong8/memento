@@ -5,6 +5,7 @@ import Image from "next/image";
 import type { WechatTicketPayload } from "@memento/core";
 import { api } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { logWebDiag } from "@/lib/diag-log";
 import { Btn } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 
@@ -131,10 +132,14 @@ export function WechatLoginSection() {
     // Synchronously persist token so browser and AuthProvider pick it up immediately
     try {
       localStorage.setItem("dr_token", accessToken);
-    } catch { /* noop */ }
+    } catch (err) {
+      logWebDiag("auth.wechat_persist_token_failed", err);
+    }
 
     // Notify desktop client if running inside desktop iframe
-    void setAccessToken(accessToken).catch(() => {});
+    void setAccessToken(accessToken).catch((err) => {
+      logWebDiag("auth.wechat_set_access_token_failed", err);
+    });
 
     let next: string | null = null;
     if (typeof window !== "undefined") {
@@ -171,8 +176,8 @@ export function WechatLoginSection() {
         setErrorMsg(res.detail || "请使用企业单点登录");
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       }
-    } catch {
-      // network blip — keep polling
+    } catch (err) {
+      logWebDiag("auth.wechat_poll_failed", err);
     }
   }, [ticket, status, handleSuccess]);
 
@@ -217,7 +222,9 @@ export function WechatLoginSection() {
       el.select();
       document.execCommand("copy");
       document.body.removeChild(el);
-    } catch { /* noop */ }
+    } catch (err) {
+      logWebDiag("auth.wechat_legacy_copy_failed", err);
+    }
   };
 
   const copyCode = () => {

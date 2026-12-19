@@ -112,7 +112,9 @@ describe("Studio published video inline playback in chat", () => {
     try {
       const zipUrl = studioPublishBundleUrl("ep_demo_1");
       expect(zipUrl).toContain("/api/studio/episodes/ep_demo_1/publish/bundle.zip");
-      expect(zipUrl).toContain("token=tok_publish_test");
+      // Must never leak long-lived main dr_token into URL query parameters
+      expect(zipUrl).not.toContain("token=tok_publish_test");
+      expect(zipUrl).not.toContain("tok_publish_test");
 
       vi.spyOn(studioApi, "getPublishPlatforms").mockResolvedValue({
         platforms: [

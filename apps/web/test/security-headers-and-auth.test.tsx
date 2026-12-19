@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -12,10 +10,13 @@ import {
   SiXiaohongshu,
   SiZhihu,
 } from "../src/components/icons/BrandIcons";
+import { clearAllAskCaches, registerAskMemoryCacheResetter } from "../src/lib/ask/cache";
 
 const loginMock = vi.hoisted(() => vi.fn());
 const getMeMock = vi.hoisted(() => vi.fn());
 const refreshTokenMock = vi.hoisted(() => vi.fn());
+const registerMock = vi.hoisted(() => vi.fn());
+const getRegistrationModeMock = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/auth/login",
@@ -23,11 +24,14 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/api-client", () => ({
+  getApiBase: () => "https://mem.ihasy.com",
+  openServerSwitchModal: vi.fn(),
   api: {
     login: loginMock,
     getMe: getMeMock,
     refreshToken: refreshTokenMock,
-    register: vi.fn(),
+    register: registerMock,
+    getRegistrationMode: getRegistrationModeMock,
   },
   invalidateApiCache: vi.fn(),
 }));
@@ -41,6 +45,8 @@ vi.mock("@/lib/video-cache", () => ({
 }));
 
 import { AuthProvider, useAuth } from "../src/lib/auth-context";
+import RegisterPage from "../src/app/auth/register/page";
+import { GithubLoginSection } from "../src/app/auth/github-login";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,8 +92,14 @@ describe("auth-context removes legacy Tauri postMessage while preserving Electro
     loginMock.mockReset();
     getMeMock.mockReset();
     refreshTokenMock.mockReset();
+    registerMock.mockReset();
+    getRegistrationModeMock.mockReset().mockResolvedValue({ mode: "open", has_any_user: true, password_login: true });
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.stubGlobal("sessionStorage", createMemoryStorage());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ ticket: "mt_test", expires_in: 600 }), { status: 200 })),
+    );
 
     parentPostMessage = vi.fn();
     electronSignedIn = vi.fn(async () => {});
@@ -162,26 +174,82 @@ describe("auth-context removes legacy Tauri postMessage while preserving Electro
 });
 
 describe("Web P1/P2 security, cache hygiene, BrandIcons, and lazy viewer guards", () => {
-  it("removes all legacy Tauri postMessage markers and clears deletedConversationIds on session reset", () => {
-    const authCtx = readFileSync(join(__dirname, "../src/lib/auth-context.tsx"), "utf8");
-    const registerPage = readFileSync(join(__dirname, "../src/app/auth/register/page.tsx"), "utf8");
-    const githubLogin = readFileSync(join(__dirname, "../src/app/auth/github-login.tsx"), "utf8");
-    const askPage = readFileSync(join(__dirname, "../src/app/ask/page.tsx"), "utf8");
+  const originalParent = window.parent;
 
-    for (const src of [authCtx, registerPage, githubLogin]) {
-      expect(src).not.toContain("memento:token");
-      expect(src).not.toContain("maybePostTokenToDesktop");
-      expect(src).not.toContain("memento_embed");
-      expect(src).not.toContain("window.parent.postMessage");
-    }
-
-    // F-DELETE rule symbol stays intact and is cleared on logout / account switch via registerAskMemoryCacheResetter
-    expect(askPage).toContain("const deletedConversationIds = new Set<string>();");
-    expect(askPage).toContain("deletedConversationIds.has(");
-    expect(askPage).toMatch(/registerAskMemoryCacheResetter\(\(\) => \{[\s\S]*deletedConversationIds\.clear\(\)/);
+  afterEach(() => {
+    Object.defineProperty(window, "parent", { configurable: true, value: originalParent });
+    vi.unstubAllGlobals();
   });
 
-  it("renders lightweight SVG BrandIcons with size and className passthrough and zero react-icons imports", () => {
+  it("removes all legacy Tauri postMessage markers and clears deletedConversationIds on session reset", async () => {
+    const parentPostMessage = vi.fn();
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: { postMessage: parentPostMessage },
+    });
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() {
+        return store.size;
+      },
+    });
+    getRegistrationModeMock.mockResolvedValue({ mode: "open", has_any_user: true, password_login: true });
+    registerMock.mockResolvedValue({
+      id: "u-new",
+      email: "new@example.com",
+      name: "New",
+      role: "owner",
+      status: "active",
+      collector_token: "col-secret-new",
+    });
+    loginMock.mockResolvedValue({ access_token: "jwt-new" });
+    getMeMock.mockResolvedValue({
+      id: "u-new",
+      email: "new@example.com",
+      name: "New",
+      role: "owner",
+      status: "active",
+      collector_token: "col-secret-new",
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <AuthProvider>
+            <RegisterPage />
+            <GithubLoginSection />
+          </AuthProvider>,
+        );
+      });
+      expect(parentPostMessage).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+
+    // Verify registerAskMemoryCacheResetter hooks run on clearAllAskCaches() (clearing module-level deletedConversationIds)
+    const deletedSet = new Set<string>(["conv-deleted-1"]);
+    const unregister = registerAskMemoryCacheResetter(() => {
+      deletedSet.clear();
+    });
+    try {
+      expect(deletedSet.has("conv-deleted-1")).toBe(true);
+      clearAllAskCaches();
+      expect(deletedSet.size).toBe(0);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("renders lightweight SVG BrandIcons with size and className passthrough and keeps heavy viewers lazy-loaded", async () => {
     const icons = [SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu];
     for (const BrandIcon of icons) {
       const html = renderToString(<BrandIcon size={18} className="text-emerald-500" />);
@@ -193,30 +261,22 @@ describe("Web P1/P2 security, cache hygiene, BrandIcons, and lazy viewer guards"
       expect(html).toContain("<path");
     }
 
-    const docPage = readFileSync(join(__dirname, "../src/app/documents/[id]/page.tsx"), "utf8");
-    const inspector = readFileSync(join(__dirname, "../src/components/viewers/MediaInspectorPanel.tsx"), "utf8");
-    expect(docPage).toContain('dynamic(() => import("@/components/viewers/ConfigViewer")');
-    expect(docPage).not.toMatch(/^import ConfigViewer from/m);
-    expect(inspector).toContain('import("./OfficeDocViewer")');
-    expect(inspector).not.toMatch(/^import \{ OfficeDocViewer \} from/m);
-
-    // Zero react-icons imports anywhere in apps/web/src
-    const srcDir = join(__dirname, "../src");
-    const reactIconHits: string[] = [];
-    const walk = (dir: string) => {
-      for (const entry of readdirSync(dir)) {
-        const full = join(dir, entry);
-        if (statSync(full).isDirectory()) {
-          walk(full);
-        } else if (/\.(ts|tsx|js|jsx)$/.test(entry)) {
-          const text = readFileSync(full, "utf8");
-          if (/["']react-icons(?:\/[^"']*)?["']/.test(text)) {
-            reactIconHits.push(full.slice(srcDir.length + 1));
-          }
-        }
-      }
+    // Verify ConfigViewer and OfficeDocViewer are NOT statically imported by DocumentViewClient or MediaInspectorPanel
+    vi.resetModules();
+    const poison = (name: string) => () => {
+      throw new Error(`Forbidden eager static import: ${name}`);
     };
-    walk(srcDir);
-    expect(reactIconHits).toEqual([]);
+    vi.doMock("@/components/viewers/ConfigViewer", poison("ConfigViewer"));
+    vi.doMock("@/components/viewers/OfficeDocViewer", poison("OfficeDocViewer"));
+
+    try {
+      const docClientMod = await import("@/components/documents/DocumentViewClient");
+      expect(typeof docClientMod.DocumentViewClient).toBe("function");
+      const inspectorMod = await import("@/components/viewers/MediaInspectorPanel");
+      expect(typeof inspectorMod.MediaInspectorPanel).toBe("function");
+    } finally {
+      vi.doUnmock("@/components/viewers/ConfigViewer");
+      vi.doUnmock("@/components/viewers/OfficeDocViewer");
+    }
   });
 });

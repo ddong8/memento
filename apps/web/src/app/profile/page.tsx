@@ -5,7 +5,8 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
-import { useI18n } from "@/lib/i18n";
+import { logWebDiag } from "@/lib/diag-log";
+import { fmt, useI18n } from "@/lib/i18n";
 import { api, getApiBase, openServerSwitchModal } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { Btn, Chip, Glass, SectionLabel, GhostInput, Skeleton } from "@/components/aurora/primitives";
@@ -97,21 +98,21 @@ function ProfileContent() {
   }
 
   const TABS: { id: TabKey; label: string; icon: Parameters<typeof Icon>[0]["name"]; adminOnly?: boolean }[] = [
-    { id: "proactive", label: "AI 执事", icon: "sparkles" },
-    { id: "llm", label: "大模型配置", icon: "zap" },
-    { id: "life", label: "作息与时间", icon: "clock" },
-    { id: "account", label: t.profile.tabs?.account || "账号安全", icon: "user" },
-    { id: "devices", label: t.profile.tabs?.devices || "我的设备", icon: "devices" },
-    { id: "collector", label: t.profile.tabs?.collector || "采集配置", icon: "terminal" },
-    { id: "health", label: t.profile.tabs?.health || "系统健康", icon: "activity" },
-    ...(isAdmin ? [{ id: "admin" as TabKey, label: t.profile.tabs?.admin || "管理控制台", icon: "lock" as const }] : []),
+    { id: "proactive", label: t.profile.tabs.proactive, icon: "sparkles" },
+    { id: "llm", label: t.profile.tabs.llm, icon: "zap" },
+    { id: "life", label: t.profile.tabs.life, icon: "clock" },
+    { id: "account", label: t.profile.tabs.account, icon: "user" },
+    { id: "devices", label: t.profile.tabs.devices, icon: "devices" },
+    { id: "collector", label: t.profile.tabs.collector, icon: "terminal" },
+    { id: "health", label: t.profile.tabs.health, icon: "activity" },
+    ...(isAdmin ? [{ id: "admin" as TabKey, label: t.profile.tabs.admin, icon: "lock" as const }] : []),
   ];
 
   return (
     <div className="max-w-6xl mx-auto pb-8 sm:pb-16">
       {/* 顶部仅保留精简副标题说明，避免与固定顶栏出现双重标题 */}
       <p className="text-[12.5px] text-[var(--aurora-fg3)] mb-3 px-0.5 leading-relaxed">
-        {t.profile.subtitle || "全天候智能执事、大模型底座、生活作息与终端运维"}
+        {t.profile.subtitle}
       </p>
 
       {/* Tabs navigation with frosted glass & smooth pill active style */}
@@ -205,7 +206,9 @@ function AccountTab() {
             setCurrentServerUrl(info.current.replace(/\/+$/, ""));
             return;
           }
-        } catch {}
+        } catch (err) {
+          logWebDiag("profile.desktop_server_get_failed", err);
+        }
       }
       setCurrentServerUrl(getApiBase().replace(/\/+$/, ""));
     };
@@ -229,7 +232,7 @@ function AccountTab() {
     const file = e.target.files?.[0];
     if (!file || !token) return;
     if (file.size > 2 * 1024 * 1024) {
-      setProfileMsg({ type: "error", text: "头像文件大小不能超过 2MB" });
+      setProfileMsg({ type: "error", text: t.profile.avatarTooLarge });
       return;
     }
     setProfileMsg(null);
@@ -317,7 +320,7 @@ function AccountTab() {
 
   return (
     <div className="w-full">
-      <SectionLabel>{t.profile.basicInfo || "基本信息"}</SectionLabel>
+      <SectionLabel>{t.profile.basicInfo}</SectionLabel>
       <Glass padding={22} radius={20} style={{ marginBottom: 20 }}>
         {/* Avatar & Photo Actions */}
         <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", paddingBottom: 20, borderBottom: "1px solid var(--aurora-border)" }}>
@@ -435,7 +438,15 @@ function AccountTab() {
         <Row label={t.profile.role} valueNode={<Chip>{roleLabel(user.role)}</Chip>} />
         <Row
           label={t.profile.status}
-          valueNode={<Chip tone={user.status === "active" ? "success" : "warn"}>{({ active: "正常", disabled: "已停用", pending: "待激活" } as Record<string, string>)[user.status] || user.status}</Chip>}
+          valueNode={
+            <Chip tone={user.status === "active" ? "success" : "warn"}>
+              {({
+                active: t.profile.statusActive,
+                disabled: t.profile.statusDisabled,
+                pending: t.profile.statusPending,
+              } as Record<string, string>)[user.status] || user.status}
+            </Chip>
+          }
         />
 
         {profileMsg && (
@@ -458,12 +469,12 @@ function AccountTab() {
         )}
       </Glass>
 
-      <SectionLabel>服务器与网络连接</SectionLabel>
+      <SectionLabel>{t.profile.serverSection}</SectionLabel>
       <Glass padding={20} radius={20} style={{ marginBottom: 20 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14, fontWeight: 600, color: "var(--aurora-fg1)", marginBottom: 3 }}>
-              当前连接服务器节点
+              {t.profile.currentServerNode}
             </div>
             <div style={{ fontSize: 12, color: "var(--aurora-fg3)", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {currentServerUrl || getApiBase()}
@@ -472,11 +483,11 @@ function AccountTab() {
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {standalone && (
               <Btn variant="primary" size="sm" icon="smartphone" onClick={() => openMobileConnect()}>
-                连接手机 App
+                {t.profile.connectMobileApp}
               </Btn>
             )}
             <Btn variant={standalone ? "ghost" : "primary"} size="sm" icon="server" onClick={() => openServerSwitchModal()}>
-              切换服务器
+              {t.profile.switchServer}
             </Btn>
           </div>
         </div>
@@ -523,7 +534,7 @@ function AccountTab() {
             onClick={() => fileInputRef.current?.click()}
             disabled={importing}
           >
-            {importFile ? "重新选择压缩包" : "选择备份文件 (.zip)"}
+            {importFile ? t.profile.reselectArchive : t.profile.chooseBackupZip}
           </Btn>
           {importFile && (
             <span
@@ -540,7 +551,7 @@ function AccountTab() {
               </span>
               <button
                 type="button"
-                aria-label="移除已选备份文件"
+                aria-label={t.profile.removeBackupFileAria}
                 onClick={() => {
                   setImportFile(null);
                   if (fileInputRef.current) fileInputRef.current.value = "";
@@ -620,10 +631,10 @@ function AccountTab() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <div>
             <div style={{ fontSize: 14, fontWeight: 600, color: "#EF4444", marginBottom: 3 }}>
-              注销账号与清除全部数据 (Delete Account)
+              {t.profile.deleteAccountTitle}
             </div>
             <div style={{ fontSize: 12, color: "var(--aurora-fg4)" }}>
-              物理永久删除您的账号及全部记忆、会话、设备绑定与知识图谱数据，此操作不可逆。
+              {t.profile.deleteAccountDesc}
             </div>
           </div>
           <Btn
@@ -636,7 +647,7 @@ function AccountTab() {
               setDeleteError("");
             }}
           >
-            注销账户
+            {t.profile.deleteAccountBtn}
           </Btn>
         </div>
       </div>
@@ -676,12 +687,12 @@ function AccountTab() {
               <div style={{ display: "flex", alignItems: "center", gap: 10, color: "#EF4444" }}>
                 <Icon name="trash" size={22} />
                 <h3 id="delete-account-modal-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-                  永久注销账户确认
+                  {t.profile.deleteModalTitle}
                 </h3>
               </div>
               <button
                 type="button"
-                aria-label="关闭弹窗"
+                aria-label={t.profile.closeModalAria}
                 disabled={isDeletingAccount}
                 onClick={() => setShowDeleteModal(false)}
                 className="w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--aurora-chip)]"
@@ -691,10 +702,16 @@ function AccountTab() {
               </button>
             </div>
             <p style={{ fontSize: 13, color: "var(--aurora-fg2)", lineHeight: 1.6, marginBottom: 16 }}>
-              您即将彻底注销账户 <strong>{user.email}</strong>。注销后，您的所有个人知识图谱、长期记忆规则、大模型配置和设备绑定数据将被<strong>永久物理抹除</strong>，无法恢复。
+              {t.profile.deleteModalBodyPrefix}
+              <strong>{user.email}</strong>
+              {t.profile.deleteModalBodyMid}
+              <strong>{t.profile.deleteModalBodyStrong}</strong>
+              {t.profile.deleteModalBodySuffix}
             </p>
             <p style={{ fontSize: 12, color: "var(--aurora-fg3)", marginBottom: 8 }}>
-              请输入您的账号邮箱 <strong>{user.email}</strong> 以确认操作：
+              {t.profile.deleteModalConfirmPrefix}
+              <strong>{user.email}</strong>
+              {t.profile.deleteModalConfirmSuffix}
             </p>
             <GhostInput
               placeholder={user.email}
@@ -714,14 +731,14 @@ function AccountTab() {
                 onClick={() => setShowDeleteModal(false)}
                 disabled={isDeletingAccount}
               >
-                取消
+                {t.cancel}
               </Btn>
               <Btn
                 variant="danger"
                 size="sm"
                 onClick={async () => {
                   if (deleteConfirmation.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
-                    setDeleteError(`请输入正确的账号邮箱「${user.email}」进行确认`);
+                    setDeleteError(fmt(t.profile.deleteEmailMismatch, { email: user.email }));
                     return;
                   }
                   setIsDeletingAccount(true);
@@ -740,7 +757,7 @@ function AccountTab() {
                 disabled={isDeletingAccount}
                 icon="trash"
               >
-                {isDeletingAccount ? "正在抹除数据..." : "确认永久注销"}
+                {isDeletingAccount ? t.profile.deletingAccount : t.profile.confirmPermanentDelete}
               </Btn>
             </div>
           </div>
@@ -757,6 +774,7 @@ function AccountTab() {
 }
 
 function AdminPanelTab() {
+  const { t } = useI18n();
   return (
     <Glass padding={28} radius={20} style={{ textAlign: "center" }}>
       <div
@@ -775,14 +793,14 @@ function AdminPanelTab() {
         <Icon name="lock" size={26} style={{ color: "var(--aurora-accent)" }} strokeWidth={2} />
       </div>
       <h3 style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600, color: "var(--aurora-fg1)" }}>
-        管理员控制中心
+        {t.profile.adminCenterTitle}
       </h3>
       <p style={{ margin: "0 auto 20px", maxWidth: 440, fontSize: 13.5, color: "var(--aurora-fg3)", lineHeight: 1.6 }}>
-        您拥有管理员权限，可以在管理控制台进行多用户账号审核、全量设备监管、系统同步状态分析与全局资源调配。
+        {t.profile.adminCenterDesc}
       </p>
       <Link href="/admin">
         <Btn icon="external_link" size="md">
-          进入管理控制台 &rarr;
+          {t.profile.enterAdminConsole}
         </Btn>
       </Link>
     </Glass>

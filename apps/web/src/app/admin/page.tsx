@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AUDIT_ACTION_LABELS, auditSummary } from "@/lib/audit-labels";
 import { useAuth } from "@/lib/auth-context";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n, fmt } from "@/lib/i18n";
 import { api, getApiBase, authFetch, type SystemSettingItem, type SystemSettingsPatch } from "@/lib/api-client";
 import { Icon, ToolGlyph, PlatformGlyph } from "@/components/aurora/Icon";
@@ -261,8 +262,8 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
                   variant="field"
                   size="xs"
                   maxWidthClass="w-[96px]"
-                  ariaLabel="选择用户角色"
-                  menuTitle="选择用户角色"
+                  ariaLabel={t.admin.selectUserRole}
+                  menuTitle={t.admin.selectUserRole}
                 />
               )}
 
@@ -763,7 +764,9 @@ function AuditTab({ headers }: { headers: Headers }) {
         setOffset(off);
         setHasMore(rows.length === LIMIT);
       })
-      .catch(() => {})
+      .catch((err) => {
+        logWebDiag("admin.audit_log_load_failed", err, { offset: off });
+      })
       .finally(() => setLoading(false));
   }, [headers, filterUser, filterAction, auditOnly]);
 
@@ -784,7 +787,7 @@ function AuditTab({ headers }: { headers: Headers }) {
                style={fieldInputStyle(140)} />
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--aurora-fg2)", cursor: "pointer" }}>
           <input type="checkbox" checked={auditOnly} onChange={(e) => setAuditOnly(e.target.checked)} />
-          只看管理操作、登录和远程命令
+          {t.admin.auditOnlyFilter}
         </label>
       </div>
 
@@ -813,7 +816,7 @@ function AuditTab({ headers }: { headers: Headers }) {
             </span>
             <span><Chip>{AUDIT_ACTION_LABELS[row.action] || row.action}</Chip></span>
             <span style={{ color: "var(--aurora-fg3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {auditSummary(row.metadata) || (row.document_id ? `文档 ${row.document_id.slice(0, 8)}…` : "—")}
+              {auditSummary(row.metadata) || (row.document_id ? fmt(t.admin.auditDocPrefix, { id: row.document_id.slice(0, 8) }) : "—")}
             </span>
             <span style={{ color: "var(--aurora-fg4)", fontFamily: "var(--font-mono)" }}>{row.ip_address || "—"}</span>
           </div>
@@ -845,7 +848,9 @@ function SyncStatusTab({ headers, flash }: { headers: Headers; flash: Flash }) {
     authFetch(`${getApiBase()}/api/admin/sync/status`, { headers })
       .then((r) => r.json())
       .then(setRows)
-      .catch(() => {})
+      .catch((err) => {
+        logWebDiag("admin.sync_status_load_failed", err);
+      })
       .finally(() => setLoading(false));
   }, [headers]);
 

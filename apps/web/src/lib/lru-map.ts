@@ -1,3 +1,4 @@
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 /**
  * Bounded LRU Map compatible with the native `Map` interface.
  * Refreshes recency on `get` / `set` and evicts the least-recently-used entry
@@ -28,7 +29,7 @@ export class LruMap<K, V> extends Map<K, V> {
       if (prev !== value && this.onEvict) {
         try {
           this.onEvict(prev, key);
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("lru-map:set", err); }
       }
     }
     super.set(key, value);
@@ -39,7 +40,7 @@ export class LruMap<K, V> extends Map<K, V> {
       if (this.onEvict) {
         try {
           this.onEvict(oldestVal, oldestKey);
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("lru-map:set:L42", err); }
       }
     }
     return this;
@@ -51,7 +52,7 @@ export class LruMap<K, V> extends Map<K, V> {
       for (const [k, v] of this.entries()) {
         try {
           this.onEvict(v, k);
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("lru-map:clearAndEvict", err); }
       }
     }
     super.clear();

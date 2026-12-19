@@ -6,6 +6,7 @@
 
 import { desktop } from "../desktop";
 import { onLiveEvent } from "../live-events";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export const FAST_POLL_MS = 5_000;
 export const SLOW_POLL_MS = 30_000;
@@ -88,7 +89,7 @@ export function subscribeDeviceWakeups(
       recordDeviceId(st?.status?.deviceId);
       if (st?.status?.online) lastDaemonOnline = true;
     })
-    .catch(() => {});
+    .catch((err) => { logWebDiagIfUnexpected("device-polling:subscribeDeviceWakeups", err); });
 
   const offMode = d.daemon.onMode((m) => {
     if (m.mode === "running" || m.mode === "external") onWake();
@@ -141,8 +142,8 @@ export function startDevicePolling<D extends PolledDevice>(opts: {
       try {
         const list = await opts.fetch();
         if (!stopped && Array.isArray(list) && devicesSignature(list) !== devicesSignature(opts.current())) opts.apply(list);
-      } catch {
-        /* keep the last list */
+      } catch (err) {
+        logWebDiagIfUnexpected("device-polling:tick", err);
       }
     }
     busy = false;

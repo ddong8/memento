@@ -1,7 +1,5 @@
 // @vitest-environment happy-dom
-import fs from "node:fs";
-import path from "node:path";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WeChatPublishModal } from "../src/components/viewers/WeChatPublishModal";
@@ -10,6 +8,22 @@ import { useLandscapeFullscreen } from "../src/hooks/useLandscapeFullscreen";
 import { stripTransientStatusPrefix } from "../src/lib/text-utils";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const { preloadAvatarModelSpy } = vi.hoisted(() => ({
+  preloadAvatarModelSpy: vi.fn(),
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...props }: { href: string; children: ReactNode }) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
+
+vi.mock("@/components/persona/DigitalTwinAvatar3D", () => ({
+  preloadAvatarModel: (...args: unknown[]) => preloadAvatarModelSpy(...args),
+}));
 
 vi.mock("@/lib/i18n", () => ({
   useI18n: () => ({
@@ -21,11 +35,14 @@ vi.mock("@/lib/i18n", () => ({
   }),
 }));
 
+import CognitiveCompass from "../src/components/memory/CognitiveCompass";
+
 describe("Modal a11y, Blob URL cleanup, landscape hook, and bundle isolation guards", () => {
   let host: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
+    preloadAvatarModelSpy.mockReset();
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -156,17 +173,61 @@ describe("Modal a11y, Blob URL cleanup, landscape hook, and bundle isolation gua
     expect(unlock).toHaveBeenCalled();
   });
 
-  it("keeps heavy viewers and drawers out of lightweight utility / topbar / turns import graphs", () => {
-    const srcRoot = path.resolve(__dirname, "../src");
-    const read = (rel: string) => fs.readFileSync(path.join(srcRoot, rel), "utf8");
-
+  it("keeps heavy viewers and drawers out of lightweight utility / topbar / turns import graphs", async () => {
     expect(stripTransientStatusPrefix("⏳ [模型思考推理中] 真正回答")).toBe("真正回答");
-    expect(read("lib/ask/turns.ts")).not.toContain("MarkdownViewer");
-    expect(read("components/ask/AskTopBar.tsx")).not.toContain("HistoryDrawer");
-    expect(read("components/TaskTimeline.tsx")).not.toContain("MediaPreview");
-    expect(read("components/viewers/MediaInspectorContext.tsx")).not.toContain("MediaPreview");
-    expect(read("components/viewers/ImageViewerModal.tsx")).not.toContain("MediaPreview");
-    expect(read("components/viewers/OfficePreview.tsx")).not.toContain("MediaPreview");
-    expect(read("components/memory/CognitiveCompass.tsx")).not.toContain('preloadAvatarModel?.("male")');
+
+    // Runtime import-graph isolation: poison each forbidden heavy module independently
+    const poison = (name: string) => () => {
+      throw new Error(`Forbidden eager import of heavy module: ${name}`);
+    };
+
+    // 1) turns.ts must not eagerly import MarkdownViewer
+    vi.resetModules();
+    vi.doMock("@/components/viewers/MarkdownViewer", poison("MarkdownViewer"));
+    try {
+      const turnsMod = await import("@/lib/ask/turns");
+      expect(typeof turnsMod.stripHallucinatedSystemMessages).toBe("function");
+    } finally {
+      vi.doUnmock("@/components/viewers/MarkdownViewer");
+    }
+
+    // 2) AskTopBar.tsx must not eagerly import HistoryDrawer
+    vi.resetModules();
+    vi.doMock("@/components/ask/HistoryDrawer", poison("HistoryDrawer"));
+    try {
+      const topBarMod = await import("@/components/ask/AskTopBar");
+      expect(topBarMod.AskTopBar).toBeTruthy();
+    } finally {
+      vi.doUnmock("@/components/ask/HistoryDrawer");
+    }
+
+    // 3) TaskTimeline, MediaInspectorContext, ImageViewerModal, and OfficePreview must not eagerly import MediaPreview
+    vi.resetModules();
+    vi.doMock("@/components/viewers/MediaPreview", poison("MediaPreview"));
+    try {
+      const timelineMod = await import("@/components/TaskTimeline");
+      expect(timelineMod.default).toBeTruthy();
+      const inspectorCtxMod = await import("@/components/viewers/MediaInspectorContext");
+      expect(typeof inspectorCtxMod.MediaInspectorProvider).toBe("function");
+      const imageViewerMod = await import("@/components/viewers/ImageViewerModal");
+      expect(typeof imageViewerMod.ImageViewerModal).toBe("function");
+      const officePreviewMod = await import("@/components/viewers/OfficePreview");
+      expect(typeof officePreviewMod.OfficePreview).toBe("function");
+    } finally {
+      vi.doUnmock("@/components/viewers/MediaPreview");
+    }
+
+    // CognitiveCompass never preloads legacy "male" GLB avatar model on persona hover
+    await act(async () => {
+      root.render(<CognitiveCompass currentTab="memory" avatarGender="male" />);
+    });
+    const personaLink = host.querySelector<HTMLAnchorElement>('a[href="/memory/persona"]');
+    expect(personaLink).not.toBeNull();
+    await act(async () => {
+      personaLink!.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(preloadAvatarModelSpy).not.toHaveBeenCalledWith("male");
   });
 });

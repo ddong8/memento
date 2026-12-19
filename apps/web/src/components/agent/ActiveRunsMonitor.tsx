@@ -11,6 +11,7 @@ import { onLiveEvent, onLiveStatus, useLiveConnected } from "@/lib/live-events";
 import { ACTIVE_CHAT_CHANGE_EVENT, readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { postNativeLiveActivityBridge } from "@/lib/ask/live-activity";
 import { fmt, useI18n } from "@/lib/i18n";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const MAX_TRACKED_RUN_ENTRIES = 200;
 
@@ -311,8 +312,8 @@ export default function ActiveRunsMonitor() {
           })
         );
       }
-    } catch {
-      // Ignore network errors during polling
+    } catch (err) {
+      logWebDiagIfUnexpected("ActiveRunsMonitor:ActiveRunsMonitor", err);
     }
   }, [isWatching, sanitizeRuns, ar.notifyDefaultBody, ar.notifyFailed, ar.notifyCompleted]);
 
@@ -585,7 +586,7 @@ export default function ActiveRunsMonitor() {
             window.__memento_open_chat(convId, { force: true });
           }
         }
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("ActiveRunsMonitor:syncAfterResume", err); }
     };
 
     const onVisibilityChange = () => {
@@ -695,7 +696,7 @@ export default function ActiveRunsMonitor() {
       setLastAskConversationId(convId);
       try {
         localStorage.setItem("memento_pending_jump_conv_id", convId);
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("ActiveRunsMonitor:jumpToChat", err); }
       if (typeof window.__memento_open_chat === "function") {
         window.__memento_open_chat(convId);
       } else {

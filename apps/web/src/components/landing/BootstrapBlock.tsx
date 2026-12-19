@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 
@@ -177,7 +178,9 @@ function CopyBox({ label, body }: { label: string; body: string }) {
       await navigator.clipboard.writeText(body);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {}
+    } catch (err) {
+      logWebDiag("landing.copy_bootstrap_failed", err);
+    }
   };
   return (
     <div

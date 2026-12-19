@@ -10,6 +10,7 @@ import { Btn, Glass, GhostInput } from "@/components/aurora/primitives";
 import { TokenDisplay } from "@/components/TokenDisplay";
 import { api, getApiBase, openServerSwitchModal, type UserInfo } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
+import { logWebDiag } from "@/lib/diag-log";
 import { GithubLoginSection, SsoLoginButton } from "../github-login";
 
 // Defined at module scope — NOT inside RegisterPage. Otherwise every keystroke
@@ -58,7 +59,9 @@ export default function RegisterPage() {
   }, [loading, token, registered]);
 
   useEffect(() => {
-    api.getRegistrationMode().then(setMode).catch(() => {});
+    api.getRegistrationMode().then(setMode).catch((err) => {
+      logWebDiag("auth.register_mode_probe_failed", err);
+    });
     const initServer = async () => {
       const d = desktop();
       if (d?.server?.get) {
@@ -68,7 +71,9 @@ export default function RegisterPage() {
             setCurrentServer(info.current.replace(/\/+$/, ""));
             return;
           }
-        } catch {}
+        } catch (err) {
+          logWebDiag("auth.register_desktop_server_get_failed", err);
+        }
       }
       setCurrentServer(getApiBase().replace(/\/+$/, ""));
     };
@@ -85,8 +90,8 @@ export default function RegisterPage() {
         try {
           await login(email, password);
           setAutoLoggedIn(true);
-        } catch {
-          // fall back to manual goToLogin link below
+        } catch (err) {
+          logWebDiag("auth.register_auto_login_failed", err);
         }
       }
     } catch (err: unknown) {

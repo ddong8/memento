@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useI18n } from "@/lib/i18n";
+import { fmt, useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
 import { onLiveEvent } from "@/lib/live-events";
 import { useNow } from "@/lib/use-now";
@@ -13,11 +13,15 @@ import { MementoMark } from "@/components/aurora/MementoMark";
 import { Glass, Chip, TopBar, SectionLabel, StatCard, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 
-const QUICK_PROMPTS: { icon: Parameters<typeof Icon>[0]["name"]; label: string; prompt: string }[] = [
-  { icon: "calendar", label: "总结昨天开发进展", prompt: "总结一下我昨天在各个设备和工具上的开发工作与对话" },
-  { icon: "devices", label: "检查在线设备状态", prompt: "列出当前所有在线的设备，并检查它们的运行状态与端口" },
-  { icon: "search", label: "检索近期架构讨论", prompt: "回顾一下我最近关于项目架构设计与关键方案的讨论" },
-  { icon: "terminal", label: "排查服务与报错", prompt: "帮我排查一下开发机上的服务运行日志与最新报错" },
+const QUICK_PROMPT_KEYS: {
+  icon: Parameters<typeof Icon>[0]["name"];
+  labelKey: "qpYesterdayLabel" | "qpDevicesLabel" | "qpArchLabel" | "qpDebugLabel";
+  promptKey: "qpYesterdayPrompt" | "qpDevicesPrompt" | "qpArchPrompt" | "qpDebugPrompt";
+}[] = [
+  { icon: "calendar", labelKey: "qpYesterdayLabel", promptKey: "qpYesterdayPrompt" },
+  { icon: "devices", labelKey: "qpDevicesLabel", promptKey: "qpDevicesPrompt" },
+  { icon: "search", labelKey: "qpArchLabel", promptKey: "qpArchPrompt" },
+  { icon: "terminal", labelKey: "qpDebugLabel", promptKey: "qpDebugPrompt" },
 ];
 
 interface DashboardData {
@@ -111,7 +115,11 @@ export default function Dashboard() {
         const tool = cachedDashboardData?.tools.find((x) => x.id === d.tool_id)?.display_name || d.tool_id || "";
         const raw = (d.title || "").trim();
         const meaningless = !raw || /^[0-9a-f]{8}-[0-9a-f-]{20,}/i.test(raw) || /[\\/]/.test(raw) || /\.(jsonl?|md|db|pb)$/i.test(raw);
-        setLastEvent(meaningless ? `${tool} 刚刚同步了新内容` : `${tool} 刚刚同步：${raw}`);
+        setLastEvent(
+          meaningless
+            ? fmt(t.dashboard.syncedNewContent, { tool })
+            : fmt(t.dashboard.syncedWithTitle, { tool, title: raw }),
+        );
         if (sseDebounceTimerRef.current) {
           clearTimeout(sseDebounceTimerRef.current);
         }
@@ -119,7 +127,7 @@ export default function Dashboard() {
           fetchData();
         }, 800);
       }),
-    [fetchData]
+    [fetchData, t.dashboard.syncedNewContent, t.dashboard.syncedWithTitle]
   );
 
   if (loading)
@@ -165,16 +173,16 @@ export default function Dashboard() {
                 <MementoMark size={30} radius={8} />
                 <div>
                   <h2 style={{ fontSize: 15, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.015em", lineHeight: 1.2 }}>
-                    {t.nav.ask || "AI 执事"} · 跨设备调度
+                    {t.nav.ask} · {t.dashboard.crossDeviceDispatch}
                   </h2>
                   <p style={{ fontSize: 12.5, color: "var(--aurora-fg3)", marginTop: 2 }}>
-                    基于全设备沉淀的编程知识问答，或直接向在线物理机派发任务
+                    {t.dashboard.dispatchDesc}
                   </p>
                 </div>
               </div>
               <div className="hidden sm:flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full" style={{ background: "var(--aurora-chip)", color: "var(--aurora-fg2)" }}>
                 <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--aurora-success)" }} />
-                <span style={{ fontSize: 12, fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{devices.length} 台设备就绪</span>
+                <span style={{ fontSize: 12, fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{fmt(t.dashboard.devicesReady, { count: devices.length })}</span>
               </div>
             </div>
 
@@ -196,7 +204,7 @@ export default function Dashboard() {
                   type="text"
                   value={askPrompt}
                   onChange={(e) => setAskPrompt(e.target.value)}
-                  placeholder="向 AI 提问或下发设备指令..."
+                  placeholder={t.dashboard.askPlaceholder}
                   className="flex-1 bg-transparent border-0 outline-none text-[13.5px] px-2 sm:px-2.5 py-1.5 text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] min-w-0"
                 />
 
@@ -215,20 +223,20 @@ export default function Dashboard() {
                       value={askDevice}
                       onChange={setAskDevice}
                       options={[
-                        { value: "auto", label: "自动调度" },
+                        { value: "auto", label: t.dashboard.autoSchedule },
                         ...devices.map((d) => ({
                           value: d.device_id,
                           label: d.name.replace(/ \(\w+\)$/, ""),
                         })),
-                        { value: "ask_only", label: "仅查资料" },
+                        { value: "ask_only", label: t.dashboard.askOnly },
                       ]}
                       variant="inline"
                       searchable={devices.length > 6}
                       maxWidthClass="max-w-[140px]"
                       className="text-xs"
                       style={{ color: "var(--aurora-fg2)" }}
-                      ariaLabel="选择执行设备"
-                      menuTitle="选择执行设备"
+                      ariaLabel={t.dashboard.selectDevice}
+                      menuTitle={t.dashboard.selectDevice}
                     />
                   </div>
                 )}
@@ -238,7 +246,7 @@ export default function Dashboard() {
                   disabled={!askPrompt.trim()}
                   className="aurora-btn aurora-btn-sm disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  <span>发送</span>
+                  <span>{t.dashboard.send}</span>
                   <Icon name="arrow_right" size={12.5} />
                 </button>
               </div>
@@ -246,12 +254,12 @@ export default function Dashboard() {
 
             {/* Quick Prompt Chips */}
             <div className="flex items-center gap-1.5 mt-2.5 flex-wrap">
-              <span style={{ fontSize: 12, color: "var(--aurora-fg4)", marginRight: 2 }}>快捷指令:</span>
-              {QUICK_PROMPTS.map((qp) => (
+              <span style={{ fontSize: 12, color: "var(--aurora-fg4)", marginRight: 2 }}>{t.dashboard.quickActions}</span>
+              {QUICK_PROMPT_KEYS.map((qp) => (
                 <button
-                  key={qp.label}
+                  key={qp.labelKey}
                   type="button"
-                  onClick={() => router.push(`/ask?q=${encodeURIComponent(qp.prompt)}`)}
+                  onClick={() => router.push(`/ask?q=${encodeURIComponent(t.dashboard[qp.promptKey])}`)}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors duration-150 hover:border-[var(--aurora-accent)]"
                   style={{
                     background: "var(--aurora-chip)",
@@ -261,7 +269,7 @@ export default function Dashboard() {
                   }}
                 >
                   <Icon name={qp.icon} size={12} style={{ color: "var(--aurora-accent)" }} />
-                  <span>{qp.label}</span>
+                  <span>{t.dashboard[qp.labelKey]}</span>
                 </button>
               ))}
             </div>
@@ -395,7 +403,7 @@ export default function Dashboard() {
                     key={conv.id}
                     toolId={conv.tool_id}
                     title={conv.title || "Untitled"}
-                    prefixParts={[conv.project_title, `${conv.message_count} 条消息`].filter(Boolean) as string[]}
+                    prefixParts={[conv.project_title, fmt(t.dashboard.messagesCount, { count: conv.message_count })].filter(Boolean) as string[]}
                     syncedAt={conv.synced_at}
                     href={`/conversations/${conv.id}`}
                   />
@@ -481,11 +489,7 @@ export default function Dashboard() {
               overflow: "auto",
             }}
           >
-{`# 方式一：下载桌面客户端（推荐 · 免装环境 · 托盘常驻）
-前往 GitHub Releases 下载 macOS / Windows / Linux 客户端，登录后自动开始采集
-
-# 方式二：命令行守护进程（Node.js ≥ 20）
-node packages/daemon/dist/cli.js install-service`}
+            {t.dashboard.onboardingSnippet}
           </pre>
         </Glass>
       )}

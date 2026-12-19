@@ -1,10 +1,11 @@
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 // A per-tab pointer keeps excerpts out of URLs, history and access logs.
 export function rememberPassage(hit: { id: string; snippet: string; synced_at?: string }) {
   try {
     sessionStorage.setItem("memento.passage", JSON.stringify({
       id: hit.id, synced: hit.synced_at, text: hit.snippet.split("\n\n...\n\n")[0].slice(0, 3000),
     }));
-  } catch { /* disabled storage: opening the document still works */ }
+  } catch (err) { logWebDiagIfUnexpected("passage-anchor:rememberPassage", err); }
 }
 
 export function uniqueMatch(text: string, excerpt: string): [number, number] | undefined {
@@ -39,5 +40,5 @@ export function locatePassage(root: HTMLElement, id: string, synced: string) {
       }
       offset = end;
     }
-  } catch { /* stale tab or storage unavailable */ }
+  } catch (err) { logWebDiagIfUnexpected("passage-anchor:locatePassage", err, undefined, { ignoreSyntaxError: true }); }
 }

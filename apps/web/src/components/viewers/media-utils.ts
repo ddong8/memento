@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { deviceRelayUrl, fileDevice, foreignPathStyle, onThisDevice } from "@/lib/file-devices";
+import { getCachedMediaTicket } from "@/lib/media-ticket";
 import { directMediaUrl, markDirectFailed, viaRelay as isRelayed } from "@/lib/p2p";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export type MediaType =
   | "video"
@@ -86,8 +88,8 @@ export function detectMediaType(url: string | null | undefined): MediaType {
     if (DOCUMENT_EXTS.has(ext)) return "document";
     if (SUBTITLE_EXTS.has(ext)) return "subtitle";
     if (MARKDOWN_EXTS.has(ext) || clean.includes("/documents/") || clean.includes("/artifacts/")) return "markdown";
-  } catch {
-    // fallback
+  } catch (err) {
+    logWebDiagIfUnexpected("media-utils:detectMediaType", err);
   }
   return "unknown";
 }
@@ -260,7 +262,7 @@ export function resolveInternalAppLink(href: string | null | undefined, currentO
       if (currentOrigin) {
         try {
           allowedOrigins.add(new URL(currentOrigin).origin);
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("media-utils:resolveInternalAppLink", err); }
       } else if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
         allowedOrigins.add(window.location.origin);
       }
@@ -269,7 +271,7 @@ export function resolveInternalAppLink(href: string | null | undefined, currentO
         if (apiBase && /^https?:\/\//i.test(apiBase)) {
           allowedOrigins.add(new URL(apiBase).origin);
         }
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("media-utils:resolveInternalAppLink:L273", err); }
 
       if (allowedOrigins.has(parsed.origin) && !parsed.pathname.startsWith("/api/")) {
         if (parsed.pathname === "/" || INTERNAL_APP_ROUTE_RE.test(parsed.pathname)) {
@@ -352,8 +354,7 @@ export function resolveMediaUrl(rawUrl: string | null | undefined): ResolvedMedi
     }
     // From the device the file came from (the task that read or wrote it), through the server relay
     const device = fileDevice(clean);
-    const token = typeof window !== "undefined" ? localStorage.getItem("dr_token") : null;
-    const relayUrl = deviceRelayUrl(clean, filename, device, token);
+    const relayUrl = deviceRelayUrl(clean, filename, device, getCachedMediaTicket());
     const d = desktop();
     if (d && typeof d.toMediaUrl === "function") {
       // In the desktop app this computer's files come straight from disk; another device's through the

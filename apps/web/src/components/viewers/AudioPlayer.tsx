@@ -8,6 +8,7 @@ import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/l
 import { useMediaInspector } from "./MediaInspectorContext";
 import { formatTime, resolveMediaUrl, useDirectSrc } from "./media-utils";
 import { useMediaSessionIntegration } from "./media-session";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface AudioPlayerProps {
   src: string;
@@ -60,8 +61,8 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
           a.pause();
           a.removeAttribute("src");
           a.load();
-        } catch {
-          // ignore
+        } catch (err) {
+          logWebDiagIfUnexpected("AudioPlayer:AudioPlayer", err);
         }
       }
     };
@@ -71,7 +72,7 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
     const a = audioRef.current;
     if (!a) return;
     if (a.paused) {
-      a.play().catch(() => {});
+      a.play().catch((err) => { logWebDiagIfUnexpected("AudioPlayer:togglePlay", err); });
     } else {
       a.pause();
     }
@@ -99,8 +100,8 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
       setCopied(true);
       showInAppToast("已复制", localPath ? "本地路径已复制" : "音频直链已复制");
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("AudioPlayer:handleCopy", err);
     }
   };
 

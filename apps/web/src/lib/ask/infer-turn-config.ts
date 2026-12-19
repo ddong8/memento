@@ -1,4 +1,5 @@
 import type { ExecutionMode, LooseToolCall, Turn } from "./turns";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 /** What a conversation's own turns say it ran with: agent, device, folder, project, session, model, effort. */
 export interface InferredTurnConfig {
@@ -29,14 +30,14 @@ export function inferConfigFromTurns(turnsList: Turn[]): InferredTurnConfig {
       if (typeof call.args === "object" && call.args !== null) {
         args = call.args;
       } else if (typeof call.args === "string") {
-        try { args = JSON.parse(call.args); } catch {}
+        try { args = JSON.parse(call.args); } catch (err) { logWebDiagIfUnexpected("infer-turn-config:inferConfigFromTurns", err, undefined, { ignoreSyntaxError: true }); }
       }
 
       let resObj: Record<string, unknown> = {};
       if (typeof call.result === "object" && call.result !== null) {
         resObj = call.result as Record<string, unknown>;
       } else if (typeof call.result === "string") {
-        try { resObj = JSON.parse(call.result); } catch {}
+        try { resObj = JSON.parse(call.result); } catch (err) { logWebDiagIfUnexpected("infer-turn-config:inferConfigFromTurns:L39", err, undefined, { ignoreSyntaxError: true }); }
       }
 
       const callObj: NonNullable<LooseToolCall["call"]> = call.call && typeof call.call === "object" ? call.call : {};

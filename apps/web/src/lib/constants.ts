@@ -1,3 +1,4 @@
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 /** Shared display helpers used across pages. */
 
 /** Format byte sizes to human-readable strings. */
@@ -18,7 +19,7 @@ export function timeAgo(dateStr: string): string {
   let en = false;
   try {
     en = typeof window !== "undefined" && localStorage.getItem("dr_locale") === "en-US";
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("constants:timeAgo", err); }
   if (mins < 1) return en ? "just now" : "刚刚";
   if (mins < 60) return en ? `${mins}m ago` : `${mins} 分钟前`;
   const hrs = Math.floor(mins / 60);

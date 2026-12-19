@@ -5,6 +5,7 @@ import DOMPurify, { type Config as DOMPurifyConfig } from "dompurify";
 import { useTheme } from "@/lib/theme-context";
 import { triggerHapticFeedback } from "@/lib/native-notify";
 import { Icon } from "@/components/aurora/Icon";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 interface MermaidBlockProps {
   code: string;
@@ -187,7 +188,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
       setCopied(true);
       triggerHapticFeedback(12);
       setTimeout(() => setCopied(false), 2000);
-    }).catch(() => {});
+    }).catch((err) => { logWebDiagIfUnexpected("MermaidBlock:handleCopyCode", err); });
   };
 
   const handleCopySvg = (e: React.MouseEvent) => {
@@ -198,7 +199,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
       setCopied(true);
       triggerHapticFeedback(12);
       setTimeout(() => setCopied(false), 2000);
-    }).catch(() => {});
+    }).catch((err) => { logWebDiagIfUnexpected("MermaidBlock:handleCopySvg", err); });
   };
 
   const handleZoomIn = () => setZoom((z) => Math.min(2.5, +(z + 0.2).toFixed(1)));

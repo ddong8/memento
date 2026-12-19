@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { logWebDiag } from "@/lib/diag-log";
 import {
   studioApi,
   type ColabSessionItem,
@@ -134,7 +135,9 @@ export function StudioComputePanel({
           configLoadedRef.current = true;
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        logWebDiag("studio.compute_panel_account_init_failed", err);
+      });
     return () => {
       alive = false;
     };

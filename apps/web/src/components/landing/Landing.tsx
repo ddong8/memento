@@ -1,5 +1,3 @@
-"use client";
-
 import styles from "./Landing.module.css";
 import { BootstrapBlock } from "./BootstrapBlock";
 import { DesktopBlock } from "./DesktopBlock";

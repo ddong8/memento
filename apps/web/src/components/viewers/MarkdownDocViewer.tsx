@@ -15,6 +15,7 @@ import { useMediaInspector, type MediaItem } from "./MediaInspectorContext";
 import { dirOfPath, getFilenameFromUrl, isLocalFilePath, resolveMediaUrl, safeDecodePath } from "./media-utils";
 import { fetchExternalText } from "./doc-fetch";
 import type { WeChatPluginConfig } from "./WeChatPublishModal";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const WeChatPublishModal = dynamic(
   () => import("./WeChatPublishModal").then((m) => m.WeChatPublishModal),
@@ -143,8 +144,8 @@ export function MarkdownDocViewer({
             showInAppToast("已载入本地草稿", "已为您自动恢复上次编辑的润色版本");
           }
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        logWebDiagIfUnexpected("MarkdownDocViewer:MarkdownDocViewer", err);
       }
     });
     return () => {
@@ -158,8 +159,8 @@ export function MarkdownDocViewer({
     if (isModified && content.trim()) {
       try {
         localStorage.setItem(`memento_draft_${safeDecodePath(item.url)}`, content);
-      } catch {
-        // ignore
+      } catch (err) {
+        logWebDiagIfUnexpected("MarkdownDocViewer:MarkdownDocViewer:L161", err);
       }
     }
   }, [content, isModified, item.url]);
@@ -270,8 +271,8 @@ export function MarkdownDocViewer({
           if (isLocalFilePath(decoded) && clean) {
             try {
               res = await authFetch(relayUrl());
-            } catch {
-              // ignore
+            } catch (err) {
+              logWebDiagIfUnexpected("MarkdownDocViewer:loadDoc", err);
             }
           }
 
@@ -287,8 +288,8 @@ export function MarkdownDocViewer({
               if (relayRes.ok) {
                 res = relayRes;
               }
-            } catch {
-              // ignore
+            } catch (err) {
+              logWebDiagIfUnexpected("MarkdownDocViewer:loadDoc:L290", err);
             }
           }
         }
@@ -346,8 +347,8 @@ export function MarkdownDocViewer({
       setCopied(true);
       showInAppToast("已复制 Markdown 全文", `${wordCount} 字`);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("MarkdownDocViewer:handleCopyContent", err);
     }
   };
 
@@ -397,8 +398,8 @@ export function MarkdownDocViewer({
     if (typeof window !== "undefined") {
       try {
         localStorage.removeItem(`memento_draft_${safeDecodePath(item.url)}`);
-      } catch {
-        // ignore
+      } catch (err) {
+        logWebDiagIfUnexpected("MarkdownDocViewer:handleReset", err);
       }
     }
     showInAppToast("已重置", "已放弃本地草稿并恢复为最初文档内容");

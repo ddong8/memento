@@ -44,6 +44,7 @@ import {
 } from "@/lib/ask/sessions";
 import type { ChatAttachment, ExecutionMode, Turn } from "@/lib/ask/turns";
 import { showInAppToast } from "@/lib/native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export const SESSION_PICKER_LIST = { messagesPerSession: 5, artifacts: false };
 
@@ -380,7 +381,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         .then((st) => {
           if (st.resume && "context_tokens" in st.resume) apply(st.resume as SessionResumeCost);
         })
-        .catch(() => {});
+        .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:fetchCost", err); });
     const listed = sessionCostTick
       ? undefined
       : sessions.find((s) => (s.session_id || s.conversation_id) === sid)?.resume;
@@ -420,7 +421,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
               setSessions(sessList);
               saveCachedSessions(projId, dev, sessList);
             })
-            .catch(() => {});
+            .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade", err); });
         } else if (configLockedRef.current || streamingRef.current || cwdRef.current.trim()) {
           const listDev = folderDev(dev);
           void api
@@ -430,7 +431,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
               setProjects(list);
               saveCachedProjects(toolId, listDev, list);
             })
-            .catch(() => {});
+            .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L433", err); });
         } else {
           void loadProjectsRef.current?.(modeNow, dev);
         }
@@ -555,7 +556,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       selectedDeviceRef.current = newDev;
       try {
         localStorage.setItem("memento_last_device", newDev);
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L558", err); }
       const isMobileViewport = typeof window !== "undefined" && window.innerWidth < 768;
       const prevTitle = projectsRef.current.find((p) => p.id === selectedProjectIdRef.current)?.title;
       setProjects([]);
@@ -655,7 +656,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       executionModeRef.current = mode;
       try {
         localStorage.setItem("memento_last_execution_mode", mode);
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L658", err); }
       let dev = selectedDeviceRef.current;
       if (mode !== "ai" && dev === "ask_only") {
         dev = "auto";
@@ -698,7 +699,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       selectedDeviceRef.current = devId;
       try {
         localStorage.setItem("memento_last_device", devId);
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L701", err); }
       ++sessionsReqRef.current;
       setSelectedProjectId("");
       selectedProjectIdRef.current = "";
@@ -838,7 +839,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
             setSelectedDevice(normalizeDeviceId(detail.device_id));
           }
           if (detail && applySessionConversationDetail(detail)) return;
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L841", err); }
       } else {
         try {
           const ensured = await api.ensureConversationBySession({
@@ -922,7 +923,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         if (run !== sessionPreviewRunRef.current || turnsRef.current.length > 0 || preview.length === 0) return;
         setSessionPreview({ convId, sid, turns: preview });
       })
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L925", err); });
   }, [
     activeConversationId,
     selectedSessionId,
@@ -946,7 +947,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
             .then((list) => {
               if (Array.isArray(list) && list.length > 0) setProjects(list);
             })
-            .catch(() => {});
+            .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L949", err); });
         } else {
           void loadProjectsRef.current?.(executionMode);
         }
@@ -989,7 +990,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
             .then((list) => {
               if (Array.isArray(list) && list.length > 0) setProjects(list);
             })
-            .catch(() => {});
+            .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L992", err); });
         } else if (isCliAgentMode(modeNow)) {
           void loadProjectsRef.current?.(modeNow, selectedDeviceRef.current);
         }

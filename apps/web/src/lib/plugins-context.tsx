@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 async function pluginRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const base = getApiBase().replace(/\/+$/, "");
@@ -18,7 +19,7 @@ async function pluginRequest<T>(path: string, init: RequestInit = {}): Promise<T
     try {
       const err = await res.json();
       if (err && typeof err.detail === "string") msg = err.detail;
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("plugins-context:pluginRequest", err); }
     throw new Error(msg);
   }
   return (await res.json()) as T;
@@ -90,7 +91,7 @@ function readCached(): PluginsResponse | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PluginsResponse;
     if (parsed && Array.isArray(parsed.plugins)) return parsed;
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("plugins-context:readCached", err, undefined, { ignoreSyntaxError: true }); }
   return null;
 }
 
@@ -98,14 +99,14 @@ function writeCached(data: PluginsResponse): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(data));
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("plugins-context:writeCached", err); }
 }
 
 function clearCached(): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.removeItem(CACHE_KEY);
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("plugins-context:clearCached", err); }
 }
 
 const DEFAULT_VALUE: PluginContextValue = {

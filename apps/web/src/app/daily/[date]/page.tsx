@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { getApiBase, authFetch, ConversationMessage } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n, fmt } from "@/lib/i18n";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
@@ -255,7 +256,9 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
       setTotal(data.total || 0);
       setHasMore(currentOffset + newMsgs.length < (data.total || 0));
       setLoaded(true);
-    } catch { }
+    } catch (err) {
+      logWebDiag("daily.load_messages_failed", err, { dateStr, append });
+    }
     finally { setLoading(false); }
   };
 

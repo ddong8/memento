@@ -18,6 +18,7 @@
  *    with zero network download.
  */
 
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 import { getApiBase, isOwnUrl } from "@/lib/server-endpoint";
 
 const CACHE_NAME = "memento-video-cache-v1";
@@ -28,7 +29,7 @@ const MAX_TOTAL_CACHE_BYTES = 400 * 1024 * 1024; // 400 MB total
 const MAX_MEMORY_BLOB_ENTRIES = 3;
 const MAX_MEMORY_BLOB_BYTES = 250 * 1024 * 1024; // 250 MB in-memory Blob URL pool cap
 
-const EPHEMERAL_PARAMS = new Set(["token", "sig", "exp", "_retry", "_t"]);
+const EPHEMERAL_PARAMS = new Set(["token", "ticket", "sig", "exp", "_retry", "_t"]);
 
 interface CacheLruEntry {
   key: string;
@@ -49,8 +50,8 @@ function revokeBlobEntry(entry: BlobPoolEntry | undefined): void {
   if (!entry) return;
   try {
     URL.revokeObjectURL(entry.url);
-  } catch {
-    // ignore
+  } catch (err) {
+    logWebDiagIfUnexpected("video-cache:revoke-blob", err);
   }
 }
 
@@ -156,8 +157,8 @@ function writeLru(entries: CacheLruEntry[]): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(LRU_STORAGE_KEY, JSON.stringify(entries));
-  } catch {
-    // ignore storage quota errors
+  } catch (err) {
+    logWebDiagIfUnexpected("video-cache:write-lru", err);
   }
 }
 
@@ -193,8 +194,8 @@ async function pruneCache(cache: Cache, list: CacheLruEntry[]): Promise<void> {
     }
     try {
       await cache.delete(victim.key);
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("video-cache:prune-delete", err);
     }
   }
 
@@ -286,11 +287,11 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
       if (own) {
         try {
           const tok = localStorage.getItem("dr_token");
-          if (tok && !fetchUrl.includes("token=")) {
+          if (tok) {
             headers.Authorization = `Bearer ${tok}`;
           }
-        } catch {
-          // ignore
+        } catch (err) {
+          logWebDiagIfUnexpected("video-cache:read-token", err);
         }
       }
 
@@ -326,7 +327,9 @@ export function cacheVideoInBackground(rawUrl: string | null | undefined): Promi
       });
       await cache.put(key, storedResponse);
       if (epoch !== cacheEpoch) {
-        await cache.delete(key).catch(() => {});
+        await cache.delete(key).catch((err) => {
+          logWebDiagIfUnexpected("video-cache:epoch-delete", err);
+        });
         return null;
       }
 
@@ -365,8 +368,8 @@ export async function evictCachedVideo(rawUrl: string | null | undefined): Promi
   try {
     const cache = await caches.open(CACHE_NAME);
     await cache.delete(key);
-  } catch {
-    // ignore
+  } catch (err) {
+    logWebDiagIfUnexpected("video-cache:evict", err);
   }
 }
 
@@ -384,8 +387,8 @@ export async function clearVideoCache(): Promise<void> {
   if (typeof window !== "undefined") {
     try {
       localStorage.removeItem(LRU_STORAGE_KEY);
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("video-cache:clear-lru", err);
     }
   }
   if (!hasCacheApi()) return;
@@ -399,8 +402,8 @@ export async function clearVideoCache(): Promise<void> {
         await Promise.all(keys.map((k) => cache.delete(k)));
       }
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    logWebDiagIfUnexpected("video-cache:clear-storage", err);
   }
 }
 

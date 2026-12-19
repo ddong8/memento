@@ -1,4 +1,5 @@
-import { _getToken, authFetch, getApiBase, isOwnUrl, isServerSwitchingInProgress, redirectToLogin } from "../server-endpoint";
+import { logWebDiagIfUnexpected } from "../diag-log";
+import { _getToken, authFetch, getApiBase, isOwnUrl, isServerSwitchingInProgress, redirectToLogin, revokeClientAuthSession } from "../server-endpoint";
 import type { ChatAttachment } from "../ask/turns";
 import { apiFetch } from "./http";
 
@@ -29,8 +30,8 @@ function parseUploadErrorText(status: number, text: string): string {
   try {
     const errBody = JSON.parse(text) as { detail?: unknown };
     if (typeof errBody.detail === "string" && errBody.detail.trim()) return errBody.detail;
-  } catch {
-    /* ignore non-JSON */
+  } catch (err) {
+    logWebDiagIfUnexpected("media:parseUploadErrorText", err, undefined, { ignoreSyntaxError: true });
   }
   return `上传失败 (HTTP ${status})`;
 }
@@ -88,8 +89,8 @@ async function sendUploadRequest(
       cleanup();
       try {
         xhr.abort();
-      } catch {
-        /* ignore */
+      } catch (err) {
+        logWebDiagIfUnexpected("media-upload:xhr-abort", err);
       }
       reject(new DOMException("Aborted", "AbortError"));
     };
@@ -115,7 +116,7 @@ async function sendUploadRequest(
       const status = xhr.status || 0;
       if (status === 401 && own && typeof window !== "undefined" && !isServerSwitchingInProgress()) {
         const onAuthPage = window.location.pathname.startsWith("/auth/");
-        localStorage.removeItem("dr_token");
+        revokeClientAuthSession();
         if (!onAuthPage) redirectToLogin();
       }
       resolve({ ok: status >= 200 && status < 300, status, text: xhr.responseText || "" });
@@ -361,7 +362,7 @@ async function uploadAttachmentChunked(
     // Best-effort abort so incomplete parts don't linger in MinIO / local disk
     void authFetch(`${base}/api/media/upload/${encodeURIComponent(uploadId)}`, {
       method: "DELETE",
-    }).catch(() => {});
+    }).catch((diagErr) => { logWebDiagIfUnexpected("media:uploadAttachmentChunked", diagErr); });
     throw err;
   }
 }

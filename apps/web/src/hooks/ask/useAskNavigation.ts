@@ -2,6 +2,7 @@ import { useEffect, type MutableRefObject } from "react";
 import type { CachedAskState } from "@/lib/ask/cache";
 import { setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { resolveSafeInternalUrl } from "@/lib/navigation-security";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseAskNavigationParams {
   streamingRef: MutableRefObject<boolean>;
@@ -150,7 +151,7 @@ export function useAskNavigation({
             void loadConversation(id, { force: false, preserveScroll: false });
             return;
           }
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("useAskNavigation:askNavigate", err); }
       }
       const pushFn = window.__memento_client_push;
       if (typeof pushFn === "function") {

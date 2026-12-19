@@ -3,6 +3,7 @@
 import React, { Component, type ErrorInfo, type ReactNode, useContext } from "react";
 import { I18nContext } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
+import { logWebDiag } from "@/lib/diag-log";
 
 export type ErrorBoundaryVariant = "page" | "card" | "inline";
 
@@ -29,8 +30,8 @@ function resolveIsEn(ctxLocale?: string): boolean {
       const saved = localStorage.getItem("dr_locale");
       if (saved === "en-US") return true;
       if (saved === "zh-CN") return false;
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiag("ErrorBoundary:resolveIsEn", err);
     }
   }
   return false;

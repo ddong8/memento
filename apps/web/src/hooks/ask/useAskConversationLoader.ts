@@ -28,6 +28,7 @@ import { matchProjectByCwd } from "@/lib/ask/page-helpers";
 import { normalizePermissionMode, type PermissionMode } from "@/lib/ask/permission-mode";
 import { isJunkSessionTitle, type AgentSessionItem } from "@/lib/ask/sessions";
 import { normalizeEpochMs, type AiContextStats, type ChatAttachment, type ExecutionMode, type Turn } from "@/lib/ask/turns";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const SESSION_PICKER_LIST = { messagesPerSession: 5, artifacts: false };
 
@@ -309,7 +310,7 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
               cwd: targetCwd,
               device_id: targetDev,
             })
-            .catch(() => {});
+            .catch((err) => { logWebDiagIfUnexpected("useAskConversationLoader:useAskConversationLoader", err); });
         }
       }
 
@@ -416,7 +417,7 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
                 selectedProjectTitleRef.current = single.title;
               }
             }
-          } catch {}
+          } catch (err) { logWebDiagIfUnexpected("useAskConversationLoader:useAskConversationLoader:L419", err); }
         }
         const projs = projList || [];
         setProjects(projs);
@@ -460,7 +461,7 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
               setCwd(folder);
               setShowCwd(true);
             }
-            api.updateAskConversation(data.id, { device_id: pinned, ...(folder ? { cwd: folder } : {}) }).catch(() => {});
+            api.updateAskConversation(data.id, { device_id: pinned, ...(folder ? { cwd: folder } : {}) }).catch((err) => { logWebDiagIfUnexpected("useAskConversationLoader:useAskConversationLoader:L463", err); });
           }
         } catch (e) {
           if (stale() || sessTicket !== sessionsReqRef.current) return;
@@ -599,7 +600,7 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
             toBottom = true;
             replaceAskUrl(`/ask?id=${idParam}`);
           }
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore", err); }
         if (toBottom) {
           pendingScrollToBottomRef.current = true;
           scrollConversationToBottom(true);
@@ -627,7 +628,7 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
             if (recent && recent.id && recent.active_run) {
               resolvedTargetId = recent.id;
             }
-          } catch {}
+          } catch (err) { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore:L630", err); }
         }
         if (resolvedTargetId && (openedConvIdRef.current === resolvedTargetId || followingRun(resolvedTargetId))) {
           if (userMovedOn()) return;
@@ -717,9 +718,9 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
             baseTurns = data.turns;
           }
           if (gen === cascadeGenRef.current) restoring = restoreCascade(data, baseTurns, gen);
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore:L720", err); }
         if (userMovedOn()) {
-          void restoring.catch(() => {}).finally(() => endRestore(gen));
+          void restoring.catch((err) => { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore:L722", err); }).finally(() => endRestore(gen));
           return;
         }
         void attachRunRef.current?.(
@@ -733,7 +734,7 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
         );
         pendingScrollToBottomRef.current = true;
         scrollConversationToBottom(true);
-        void restoring.catch(() => {}).finally(() => endRestore(gen));
+        void restoring.catch((err) => { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore:L736", err); }).finally(() => endRestore(gen));
         return;
       }
 
@@ -749,7 +750,7 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
           forceJumpToBottom = true;
           replaceAskUrl(`/ask?id=${resolvedTargetId}`);
         }
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore:L752", err); }
 
       if (forceJumpToBottom) {
         initialRestoredFromSnapshotRef.current = false;

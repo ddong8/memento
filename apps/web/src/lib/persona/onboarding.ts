@@ -1,3 +1,4 @@
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 /**
  * 个人画像页的形象引导与舞台默认值（用户规则：首次进入引导设置性别和卡通形象，可上传照片生成，
  * 默认全屏动画；11-16 起默认 3D，和长期记忆、技能进化两个 3D 页面一致，原来的「3D 默认不选中」作废）。抽成纯函数是为了让业务蓝图 R-PERSONA-ONBOARD 有测试守着。
@@ -50,5 +51,5 @@ export const markAvatarOnboardingDismissed = () => {
     const userKey = `memento_avatar_dismissed_${token.slice(-12)}`;
     localStorage.setItem(userKey, "true");
     localStorage.setItem("memento_avatar_onboarding_dismissed", "true");
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("onboarding:markAvatarOnboardingDismissed", err); }
 };

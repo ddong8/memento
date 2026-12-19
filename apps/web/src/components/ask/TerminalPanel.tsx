@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { authFetch, getApiBase } from "@/lib/server-endpoint";
 import "@xterm/xterm/css/xterm.css";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 type Status = "connecting" | "ready" | "exited" | "error";
 
@@ -27,8 +28,8 @@ export function parseSseFrames(buffer: string): { events: unknown[]; rest: strin
     if (!line) continue;
     try {
       events.push(JSON.parse(line.slice(6)));
-    } catch {
-      // half a frame from a cut connection: dropped
+    } catch (err) {
+      logWebDiagIfUnexpected("TerminalPanel:parseSseFrames", err, undefined, { ignoreSyntaxError: true });
     }
   }
   return { events, rest };
@@ -76,8 +77,8 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
       term.open(hostRef.current);
       try {
         fit.fit();
-      } catch {
-        // not laid out yet
+      } catch (err) {
+        logWebDiagIfUnexpected("TerminalPanel:TerminalPanel", err);
       }
 
       const key = terminalStorageKey(deviceId, cwd);

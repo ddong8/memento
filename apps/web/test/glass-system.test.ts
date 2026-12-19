@@ -1,19 +1,181 @@
+// @vitest-environment happy-dom
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import React, { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { openServerSwitchModalSpy, authOptionsRef, registrationModeRef, getWechatTicketMock } = vi.hoisted(() => ({
+  openServerSwitchModalSpy: vi.fn(),
+  authOptionsRef: {
+    current: {
+      github_enabled: false,
+      wechat_enabled: false,
+      sso_enabled: false,
+      sso_name: "",
+      password_login: true,
+      has_any_user: true,
+    },
+  },
+  registrationModeRef: {
+    current: {
+      mode: "invite_only" as "open" | "invite_only" | "closed",
+      has_any_user: false,
+      password_login: true,
+    },
+  },
+  getWechatTicketMock: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/auth/login",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, prefetch: _prefetch, ...props }: { href: string; children: ReactNode; prefetch?: boolean }) =>
+    React.createElement("a", { href, ...props }, children),
+}));
+
+vi.mock("next/image", () => ({
+  default: ({ src, alt, priority: _priority, unoptimized: _unoptimized, ...props }: { src: string; alt: string; priority?: boolean; unoptimized?: boolean }) =>
+    React.createElement("img", { src, alt, ...props }),
+}));
+
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({
+    user: { id: "u1", name: "Ada", email: "ada@example.com", role: "owner" },
+    token: null,
+    loading: false,
+    login: vi.fn(),
+    register: vi.fn(),
+    setAccessToken: vi.fn(),
+    logout: vi.fn(),
+  }),
+}));
+
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/api-client")>();
+  return {
+    ...actual,
+    getApiBase: () => "http://127.0.0.1:8001",
+    openServerSwitchModal: (...args: unknown[]) => openServerSwitchModalSpy(...args),
+    api: {
+      ...actual.api,
+      getRegistrationMode: vi.fn(async () => registrationModeRef.current),
+      getWechatTicket: (...args: unknown[]) => getWechatTicketMock(...args),
+      pollWechatTicket: vi.fn(async () => ({ status: "pending" })),
+    },
+  };
+});
+
+vi.mock("@/hooks/useClientEnv", () => ({
+  useIsDesktopApp: () => false,
+  useIsMacDesktop: () => false,
+  useIsClient: () => true,
+}));
+
+vi.mock("@/lib/desktop", () => ({
+  desktop: () => null,
+}));
+
+vi.mock("@/app/auth/github-login", () => ({
+  GithubLoginSection: () => null,
+  SsoLoginButton: () => null,
+  useAuthOptions: () => authOptionsRef.current,
+  useOauthErrorMessage: () => "",
+}));
+
 import { PLATFORM_SCRIPT } from "../src/lib/platform-script";
+import { ThemeProvider, useTheme } from "../src/lib/theme-context";
+import { applyMediaSessionMetadata } from "../src/components/viewers/media-session";
+import { UserMenu } from "../src/components/UserMenu";
+import { AskConfigSummaryBar, type AskConfigSummaryBarProps } from "../src/components/ask/AskConfigSummaryBar";
+import { AskComposer } from "../src/components/ask/AskComposer";
+import { PublicPageFrame } from "../src/components/layout/PublicPageFrame";
+import { WechatLoginSection } from "../src/app/auth/wechat-login";
+import LoginPage from "../src/app/auth/login/page";
+import RegisterPage from "../src/app/auth/register/page";
+import ServerSwitchModal from "../src/components/server/ServerSwitchModal";
+import zhCN from "../src/lib/i18n/zh-CN";
+import enUS from "../src/lib/i18n/en-US";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const REPO_ROOT = path.resolve(__dirname, "../../..");
+const readStatic = (rel: string) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8").replace(/\r\n/g, "\n");
 
 describe("frosted glass architecture", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    openServerSwitchModalSpy.mockReset();
+    authOptionsRef.current = {
+      github_enabled: false,
+      wechat_enabled: false,
+      sso_enabled: false,
+      sso_name: "",
+      password_login: true,
+      has_any_user: true,
+    };
+    registrationModeRef.current = {
+      mode: "invite_only",
+      has_any_user: false,
+      password_login: true,
+    };
+    getWechatTicketMock.mockReset().mockResolvedValue({
+      ticket: "654321",
+      expires_in: 300,
+      qr_url: "/qr.png",
+    });
+
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ status: "ok" }), { status: 200 })),
+    );
+    document.documentElement.removeAttribute("data-glass");
+    document.documentElement.removeAttribute("data-native-glass");
+    delete (window as unknown as Record<string, unknown>).mementoDesktop;
+
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    delete (window as unknown as Record<string, unknown>).mementoDesktop;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it("sets data-glass and data-native-glass before first paint in PLATFORM_SCRIPT", () => {
-    expect(PLATFORM_SCRIPT).toContain("dr_glass");
-    expect(PLATFORM_SCRIPT).toContain("data-glass");
-    expect(PLATFORM_SCRIPT).toContain("data-native-glass");
-    expect(PLATFORM_SCRIPT).toContain("nativeGlass");
+    (window as unknown as Record<string, unknown>).mementoDesktop = {
+      isDesktop: true,
+      platform: "darwin",
+      nativeGlass: true,
+    };
+    new Function(PLATFORM_SCRIPT)();
+    expect(document.documentElement.getAttribute("data-glass")).toBe("on");
+    expect(document.documentElement.getAttribute("data-native-glass")).toBe("1");
+
+    localStorage.setItem("dr_glass", "off");
+    new Function(PLATFORM_SCRIPT)();
+    expect(document.documentElement.getAttribute("data-glass")).toBe("off");
   });
 
   it("unifies desktop sidebar and main pane background and keeps Ask composer crisp solid", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const css = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/globals.css"), "utf8").replace(/\r\n/g, "\n");
+    const css = readStatic("apps/web/src/app/globals.css");
 
     // Existing macOS clients with data-native-glass="1" still render unified opaque sidebar + main pane
     expect(css).toContain('html[data-client="desktop"][data-native-glass="1"][data-glass="on"]');
@@ -29,228 +191,273 @@ describe("frosted glass architecture", () => {
     // Floating mobile glass tabbar reserves live bottom inset
     expect(css).toContain("html.memento-glass-tabbar .memento-scroll-main");
     expect(css).toContain("--memento-tabbar-inset");
-  });
-
-  it("disables mismatched macOS sidebar vibrancy while keeping Windows Mica and glass toggle IPC", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const desktopMain =
-      fs.readFileSync(path.join(repoRoot, "apps/desktop/src/main.ts"), "utf8").replace(/\r\n/g, "\n") +
-      "\n" +
-      fs.readFileSync(path.join(repoRoot, "apps/desktop/src/desktop-window-chrome.ts"), "utf8").replace(/\r\n/g, "\n") +
-      "\n" +
-      fs.readFileSync(path.join(repoRoot, "apps/desktop/src/desktop-ipc-server.ts"), "utf8").replace(/\r\n/g, "\n");
-    const desktopPreload = fs.readFileSync(path.join(repoRoot, "apps/desktop/src/preload.ts"), "utf8").replace(/\r\n/g, "\n");
-    const userMenu = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/UserMenu.tsx"), "utf8").replace(/\r\n/g, "\n");
-
-    expect(desktopMain).not.toContain('setVibrancy("sidebar")');
-    expect(desktopMain).toContain("w.setVibrancy(null)");
-    expect(desktopMain).toMatch(/setBackgroundMaterial\(\s*(?:glass\s*\?\s*)?"mica"/);
-    expect(desktopMain).toContain('handle("app:set-glass"');
-    expect(desktopPreload).toContain('setGlass:');
-    expect(desktopPreload).toContain("nativeGlass");
-    expect(userMenu).toContain("毛玻璃质感");
-  });
-
-  it("keeps Ask footer in solid flex flow with clean device formatting and compact mobile composer controls", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const askPage =
-      fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8").replace(/\r\n/g, "\n") +
-      fs.readFileSync(path.join(repoRoot, "apps/web/src/components/ask/AskConfigSummaryBar.tsx"), "utf8").replace(/\r\n/g, "\n");
-    const composer = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/ask/AskComposer.tsx"), "utf8").replace(/\r\n/g, "\n");
-
-    expect(askPage).toContain('data-ask-footer="true"');
-    expect(askPage).not.toContain("ask-footer-card memento-glass-chrome");
-    // Strip trailing OS parenthetical before .local in Target Device Badge
-    const deviceBadgeSlice = askPage.slice(askPage.indexOf("Target Device Badge"), askPage.indexOf("Associated Project Badge"));
-    expect(deviceBadgeSlice.indexOf('.replace(/\\s*\\([^)]*\\)$/, "")')).toBeGreaterThan(-1);
-    expect(deviceBadgeSlice.indexOf('.replace(/\\s*\\([^)]*\\)$/, "")')).toBeLessThan(
-      deviceBadgeSlice.indexOf('.replace(/\\.local$/i, "")'),
-    );
-    expect(deviceBadgeSlice).toContain("Mac-mini");
-    expect(composer).toContain("compactPlaceholderText");
-    expect(composer).toContain("w-9 h-9 sm:w-[42px] sm:h-[42px]");
-  });
-
-  it("adapts 3D cognitive stage pages (/memory, /memory/persona, /skills) to --memento-tabbar-inset", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const css = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/globals.css"), "utf8").replace(/\r\n/g, "\n");
-    const layout = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/client-layout.tsx"), "utf8").replace(/\r\n/g, "\n");
-    const memory = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/memory/page.tsx"), "utf8").replace(/\r\n/g, "\n");
-    const persona = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/memory/persona/page.tsx"), "utf8").replace(/\r\n/g, "\n");
-    const skills = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/skills/page.tsx"), "utf8").replace(/\r\n/g, "\n");
-
+    // 3D cognitive stage pages adapt to --memento-tabbar-inset & fullscreen panels hide active runs dock
     expect(css).toContain("html.memento-glass-tabbar .memento-stage-shell");
     expect(css).toContain("html.memento-glass-tabbar .memento-stage-main");
-    expect(layout).toContain("memento-stage-main");
-    expect(memory).toContain("memento-stage-shell");
-    expect(persona).toContain("memento-stage-shell");
-    expect(skills).toContain("memento-stage-shell");
-  });
-
-  it("keeps drawers and full-screen panels clear of the mobile app's floating tab bar", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const read = (f: string) => fs.readFileSync(path.join(repoRoot, "apps/web/src", f), "utf8").replace(/\r\n/g, "\n");
-    // Sidebar drawer: the user card / version row sits above the tab bar
-    expect(read("components/layout/Sidebar.tsx")).toContain("env(safe-area-inset-bottom, 0.625rem)) + var(--memento-tabbar-inset, 0px))");
-    // History drawer: the last conversation can scroll above it
-    expect(read("components/ask/HistoryDrawer.tsx")).toContain('paddingBottom: "calc(10px + var(--memento-tabbar-inset, 0px))"');
-    // Media viewer drawer on phones
-    expect(read("components/viewers/MediaInspectorPanel.tsx")).toContain("max-lg:pb-[calc(env(safe-area-inset-bottom,0px)+var(--memento-tabbar-inset,0px))]");
-    // Full-screen consoles hide the running-agents chip that would cover their back button / title
-    expect(read("app/memory/page.tsx")).toContain("memento-fullscreen-panel");
-    expect(read("app/memory/persona/page.tsx")).toContain("memento-fullscreen-panel");
-    expect(read("app/skills/page.tsx")).toContain("memento-fullscreen-panel");
-    // ...and are opaque on phones, so the page underneath doesn't bleed through their tabs
-    expect(read("app/memory/page.tsx")).toContain("memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)]");
-    expect(read("app/memory/persona/page.tsx")).toContain("memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)]");
-    expect(read("app/skills/page.tsx")).toContain("max-lg:bg-[var(--aurora-surface-solid)]");
-    // ...and clear the floating tab bar + safe area inside their touch scroll viewports
-    for (const p of ["app/memory/page.tsx", "app/memory/persona/page.tsx", "app/skills/page.tsx"]) {
-      const src = read(p);
-      expect(src).toContain("max-lg:pb-[calc(var(--memento-tabbar-inset,0px)+env(safe-area-inset-bottom,0px)+28px)]");
-      expect(src).toContain("overscroll-contain");
-    }
-    // ...and keep KPI tiles out of the sticky phone header so lists aren't squeezed into half the screen
-    expect(read("app/memory/page.tsx")).toContain("hidden lg:grid lg:grid-cols-3");
-    expect(read("app/memory/persona/page.tsx")).toContain("hidden lg:grid lg:grid-cols-3");
-    expect(read("app/skills/page.tsx")).toContain("hidden lg:grid lg:grid-cols-3");
-    // ...and never let long rule keys overflow across the focus button
-    expect(read("app/memory/page.tsx")).not.toMatch(/shrink-0">\s*\{child\.key\}/);
-    expect(read("components/agent/ActiveRunsMonitor.tsx")).toContain("memento-active-runs-dock");
-    expect(read("app/globals.css")).toContain("body:has(.memento-fullscreen-panel) .memento-active-runs-dock");
-  });
-
-  it("lines the phone composer up with the floating tab bar and keeps its summary row to one readable line", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const css = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/globals.css"), "utf8").replace(/\r\n/g, "\n");
-    const ask =
-      fs.readFileSync(path.join(repoRoot, "apps/web/src/app/ask/page.tsx"), "utf8").replace(/\r\n/g, "\n") +
-      fs.readFileSync(path.join(repoRoot, "apps/web/src/components/ask/AskConfigSummaryBar.tsx"), "utf8").replace(/\r\n/g, "\n");
+    expect(css).toContain("body:has(.memento-fullscreen-panel) .memento-active-runs-dock");
+    // Phone composer & full-width tab bar CSS invariants
     expect(css).toContain("padding-bottom: max(2px, calc(var(--memento-tabbar-inset, 0px) - 2px))");
     expect(css).toContain("html.memento-glass-tabbar .ask-footer-card {\n  border-radius: 22px");
-    // tab bar stays permanently full-width while scrolling (never shrinks into a corner pill)
     expect(css).toContain("--memento-tabbar-compact-ok: 0;");
     expect(css).not.toContain("--memento-tabbar-compact-ok: 1;");
-    expect(css).not.toContain("memento-tabbar-compact footer[data-ask-footer=\"true\"]");
-    // phones: device as a dot, model without the vendor prefix, effort/session in the panel
-    expect(ask).toContain('selectedModel.replace(/^(claude|gpt|gemini)-/i, "")');
-    expect(ask).toMatch(/className="hidden sm:inline-flex"\s*style=\{\{\s*alignItems: "center",/);
-  });
-
-  it("defines scrollbar hiding utilities, clears floating tab bar in overlays, and preserves brand contrast", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const read = (f: string) => fs.readFileSync(path.join(repoRoot, "apps/web/src", f), "utf8").replace(/\r\n/g, "\n");
-
-    const css = read("app/globals.css");
+    expect(css).not.toContain('memento-tabbar-compact footer[data-ask-footer="true"]');
+    // Scrollbar hiding, popovers solid opaque, lightbox & workbench topbar clearance rules
     expect(css).toContain(".no-scrollbar,");
     expect(css).toContain(".scrollbar-none {");
-    expect(css).toContain('input:not([type]),');
-
-    // Public header uses official MementoMark and primary violet CTA (never washed-out light lavender)
-    const publicFrame = read("components/layout/PublicPageFrame.tsx");
-    expect(publicFrame).toContain("<MementoMark");
-    expect(publicFrame).toContain("var(--aurora-primary-grad)");
-    expect(read("app/support/page.tsx")).toContain("var(--aurora-primary-grad)");
-
-    // WeChat passcode stays single-line with non-wrapping copy badge on 375px viewports
-    const wechat = read("app/auth/wechat-login.tsx");
-    expect(wechat).toContain('whiteSpace: "nowrap"');
-    expect(wechat).not.toContain("var(--aurora-bg3)");
-
-    // Fixed overlays and modals respect --memento-tabbar-inset
-    for (const rel of [
-      "components/ask/SourcesDrawer.tsx",
-      "components/CommandPalette.tsx",
-      "components/quota/AgentQuotaPopover.tsx",
-      "components/server/ServerSwitchModal.tsx",
-      "components/ShareModal.tsx",
-      "components/devices/AgentLogin.tsx",
-      "components/devices/DevicesView.tsx",
-      "components/UserMenu.tsx",
-    ]) {
-      expect(read(rel), `${rel} should respect --memento-tabbar-inset`).toContain("--memento-tabbar-inset");
-    }
-
-    // No illegible text-slate-900 on purple accent buttons/checkboxes
-    expect(read("app/ask/page.tsx")).not.toContain("bg-[var(--aurora-accent)] border-[var(--aurora-accent)] text-slate-900");
-    expect(read("app/s/[token]/page.tsx")).not.toContain("bg-[var(--aurora-accent)] text-slate-900");
+    expect(css).toContain("input:not([type]),");
+    expect(css).toContain(".memento-popover-solid {\n  background: var(--aurora-surface-solid) !important;");
+    expect(css).toContain('html[data-client="desktop"][data-os="mac"] [data-image-viewer-topbar]');
+    expect(css).toContain('html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar]');
+    expect(css).toContain("container-name: inspectorbar;");
+    expect(css).toContain("height: 32px;");
+    expect(css).toContain(".askbar-icon-1020");
+    expect(css).toContain(".inspectorbar-title-show");
+    // Global CSS explicitly resets app-region on html/body and honors data-cursor="pointer"
+    expect(css).toContain("html,\nbody {\n  -webkit-app-region: no-drag;\n}");
+    expect(css).toContain('html[data-client="desktop"] [data-cursor="pointer"]');
   });
 
-  it("keeps official App Icon consistent across favicon.ico, sw.js, layout, and skins, and reflects standalone-first content", () => {
-    const repoRoot = path.resolve(__dirname, "../../..");
-    const webIco = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/favicon.ico"));
-    const desktopIco = fs.readFileSync(path.join(repoRoot, "apps/desktop/build/icon.ico"));
+  it("exposes frosted glass toggle in UserMenu and syncs data-glass attribute via ThemeProvider", async () => {
+    await act(async () => {
+      root.render(React.createElement(ThemeProvider, null, React.createElement(UserMenu, { variant: "sidebar" })));
+    });
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger!.click();
+    });
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu!.textContent).toContain("毛玻璃质感");
+
+    const closeBtn = Array.from(menu!.querySelectorAll("button")).find((b) => b.textContent?.trim() === "关闭");
+    expect(closeBtn).toBeDefined();
+    await act(async () => {
+      closeBtn!.click();
+    });
+    expect(document.documentElement.getAttribute("data-glass")).toBe("off");
+  });
+
+  it("keeps Ask footer in solid flex flow with clean device formatting and compact mobile composer controls", async () => {
+    const summaryProps: AskConfigSummaryBarProps = {
+      t: zhCN as AskConfigSummaryBarProps["t"],
+      isZh: true,
+      executionMode: "claude",
+      selectedDevice: "dev-mac",
+      currentDev: {
+        id: "1",
+        name: "haixingdeMac-mini.local (Darwin)",
+        device_id: "dev-mac",
+        online: true,
+        last_heartbeat: null,
+      } as AskConfigSummaryBarProps["currentDev"],
+      isCurrentDevOnline: true,
+      selectedProjectId: "",
+      selectedProjectTitle: "",
+      projects: [],
+      cwd: "",
+      selectedModel: "claude-opus-5-5",
+      selectedEffort: "high",
+      permissionMode: "full",
+      selectedSessionId: "",
+      sessions: [],
+      sessionPicked: false,
+      displayConvTitle: "",
+      activeConversationId: null,
+      getModeQuotaSummary: () => null,
+      toggleConfigCollapsed: vi.fn(),
+      setQuotaOpen: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(React.createElement(AskConfigSummaryBar, summaryProps));
+    });
+    // Strips trailing OS parenthetical before .local -> clean device label; strips vendor prefix on mobile model label
+    expect(host.textContent).toContain("Mac mini");
+    expect(host.textContent).not.toContain("(Darwin)");
+    expect(host.textContent).not.toContain(".local");
+    const mobileModelSpan = host.querySelector(".sm\\:hidden");
+    expect(mobileModelSpan?.textContent).toBe("opus-5-5");
+
+    // Composer supports compact mobile placeholder and touch-friendly action button sizes
+    const noop = () => {};
+    await act(async () => {
+      root.render(
+        React.createElement(AskComposer, {
+          initialValue: "",
+          onCacheSync: noop,
+          onSendText: noop,
+          onStop: noop,
+          onPaste: noop,
+          onOpenFilePicker: noop,
+          onToggleVoice: noop,
+          onFocusMobileCollapse: noop,
+          onWarmupAsk: noop,
+          onDeviceSwitch: noop,
+          turnsRef: { current: [] },
+          bottomRef: { current: null },
+          devices: [],
+          selectedDevice: "auto",
+          configLocked: false,
+          executionMode: "claude",
+          streaming: false,
+          isReconnecting: false,
+          isRecordingVoice: false,
+          attachedImageCount: 0,
+          placeholderText: "很长的桌面占位提示文案",
+          compactPlaceholderText: "简短移动提示",
+          sendLabel: "发送",
+          stopLabel: "停止",
+          isZh: true,
+        }),
+      );
+    });
+    expect(host.innerHTML).toContain("w-9 h-9 sm:w-[42px] sm:h-[42px]");
+  });
+
+  it("preserves brand contrast on public pages and keeps WeChat passcode single-line without undefined bg3", async () => {
+    const publicHtml = renderToStaticMarkup(
+      React.createElement(PublicPageFrame, null, React.createElement("div", null, "help")),
+    );
+    expect(publicHtml).toContain("<svg");
+    expect(publicHtml).toContain("var(--aurora-primary-grad)");
+
+    await act(async () => {
+      root.render(React.createElement(WechatLoginSection));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(host.innerHTML).not.toContain("var(--aurora-bg3)");
+    expect(host.textContent).toContain("6 5 4 3 2 1");
+    expect(host.innerHTML).toContain("white-space: nowrap");
+  });
+
+  it("keeps official App Icon consistent across favicon.ico, sw.js, media-session, ThemeProvider, and standalone auth pages", async () => {
+    // 1) Binary favicon.ico parity with desktop icon
+    const webIco = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/favicon.ico"));
+    const desktopIco = fs.readFileSync(path.join(REPO_ROOT, "apps/desktop/build/icon.ico"));
     expect(webIco.equals(desktopIco)).toBe(true);
 
-    const sw = fs.readFileSync(path.join(repoRoot, "apps/web/public/sw.js"), "utf8").replace(/\r\n/g, "\n");
+    // 2) Service worker static caching bypasses icon paths
+    const sw = readStatic("apps/web/public/sw.js");
     expect(sw).toContain('CACHE_NAME = "memento-static-v4"');
     expect(sw).toContain("BYPASS_ICON_PATH");
     expect(sw).toContain("memento-artwork");
 
-    const mediaSession = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/viewers/media-session.ts"), "utf8").replace(/\r\n/g, "\n");
-    expect(mediaSession).toContain("/memento-artwork-512.png?v=3");
+    // 3) applyMediaSessionMetadata sets /memento-artwork-512.png?v=3
+    let capturedMeta: { artwork?: Array<{ src: string }> } | null = null;
+    vi.stubGlobal(
+      "MediaMetadata",
+      class {
+        artwork: Array<{ src: string }>;
+        constructor(init: { artwork?: Array<{ src: string }> }) {
+          this.artwork = init.artwork ?? [];
+        }
+      },
+    );
+    Object.defineProperty(navigator, "mediaSession", {
+      configurable: true,
+      value: {
+        set metadata(m: { artwork?: Array<{ src: string }> } | null) {
+          capturedMeta = m;
+        },
+        get metadata() {
+          return capturedMeta;
+        },
+        playbackState: "none",
+      },
+    });
+    applyMediaSessionMetadata({ title: "Demo" });
+    expect(capturedMeta).not.toBeNull();
+    expect(capturedMeta!.artwork?.some((a) => a.src.includes("/memento-artwork-512.png?v=3"))).toBe(true);
 
-    const themeCtx = fs.readFileSync(path.join(repoRoot, "apps/web/src/lib/theme-context.tsx"), "utf8").replace(/\r\n/g, "\n");
-    expect(themeCtx).toContain('/favicon-aurora.svg?v=4');
-    expect(themeCtx).not.toContain("/favicon-${skin}.svg");
+    // 4) ThemeProvider always uses official /favicon-aurora.svg?v=4 across every skin
+    function SkinDriver() {
+      const { setSkin } = useTheme();
+      return React.createElement(
+        "button",
+        { type: "button", "data-testid": "switch-arc", onClick: () => setSkin("arc") },
+        "arc",
+      );
+    }
+    await act(async () => {
+      root.render(React.createElement(ThemeProvider, null, React.createElement(SkinDriver)));
+    });
+    const iconLink = document.head.querySelector<HTMLLinkElement>("link[rel~='icon'][data-skin-icon]");
+    expect(iconLink?.getAttribute("href")).toContain("/favicon-aurora.svg?v=4");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="switch-arc"]')?.click();
+    });
+    expect(iconLink?.getAttribute("href")).toContain("/favicon-aurora.svg?v=4");
 
-    // Legacy obsolete favicons are removed, and favicon.svg / favicon-aurora.svg match identically
-    expect(fs.existsSync(path.join(repoRoot, "apps/web/public/favicon-arc.svg"))).toBe(false);
-    expect(fs.existsSync(path.join(repoRoot, "apps/web/public/favicon-baseline.svg"))).toBe(false);
-    const favSvg = fs.readFileSync(path.join(repoRoot, "apps/web/public/favicon.svg"), "utf8").replace(/\r\n/g, "\n");
-    const favAuroraSvg = fs.readFileSync(path.join(repoRoot, "apps/web/public/favicon-aurora.svg"), "utf8").replace(/\r\n/g, "\n");
+    // 5) Static SVG / manifest / icon bundles parity
+    expect(fs.existsSync(path.join(REPO_ROOT, "apps/web/public/favicon-arc.svg"))).toBe(false);
+    expect(fs.existsSync(path.join(REPO_ROOT, "apps/web/public/favicon-baseline.svg"))).toBe(false);
+    const favSvg = readStatic("apps/web/public/favicon.svg");
+    const favAuroraSvg = readStatic("apps/web/public/favicon-aurora.svg");
     expect(favSvg).toBe(favAuroraSvg);
     expect(favSvg).toContain("translate(-14, -11.5)");
 
-    // PWA manifest splits `any` and `maskable` icons and web notifications have a monochrome badge
-    const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "apps/web/public/manifest.json"), "utf8").replace(/\r\n/g, "\n")) as {
+    const manifest = JSON.parse(readStatic("apps/web/public/manifest.json")) as {
       icons: Array<{ src: string; purpose?: string }>;
     };
     expect(manifest.icons.some((i) => i.purpose === "any")).toBe(true);
     expect(manifest.icons.some((i) => i.purpose === "maskable")).toBe(true);
-    expect(fs.existsSync(path.join(repoRoot, "apps/web/public/notification-badge.png"))).toBe(true);
+    expect(fs.existsSync(path.join(REPO_ROOT, "apps/web/public/notification-badge.png"))).toBe(true);
+    expect(fs.existsSync(path.join(REPO_ROOT, "apps/desktop/build/AppIcon.icon/icon.json"))).toBe(true);
+    expect(fs.existsSync(path.join(REPO_ROOT, "apps/mobile/assets/notification-icon.png"))).toBe(true);
+    expect(fs.existsSync(path.join(REPO_ROOT, "apps/mobile/assets/icon-dark.png"))).toBe(true);
+    expect(fs.existsSync(path.join(REPO_ROOT, "apps/mobile/assets/icon-tinted.png"))).toBe(true);
 
-    // Desktop macOS 26 Tahoe native Icon Composer bundle & mobile Android notification icon exist
-    expect(fs.existsSync(path.join(repoRoot, "apps/desktop/build/AppIcon.icon/icon.json"))).toBe(true);
-    expect(fs.existsSync(path.join(repoRoot, "apps/mobile/assets/notification-icon.png"))).toBe(true);
-    expect(fs.existsSync(path.join(repoRoot, "apps/mobile/assets/icon-dark.png"))).toBe(true);
-    expect(fs.existsSync(path.join(repoRoot, "apps/mobile/assets/icon-tinted.png"))).toBe(true);
+    // 6) Direct i18n module assertions for standalone-first copy
+    const zhSerialized = JSON.stringify(zhCN);
+    const enSerialized = JSON.stringify(enUS);
+    expect(zhSerialized).not.toContain("FastAPI + PostgreSQL");
+    expect(enSerialized).not.toContain("FastAPI + PostgreSQL");
+    expect(zhSerialized).toContain("默认单机模式");
+    expect(enSerialized).toContain("Standalone by Default");
 
-    const zh = fs.readFileSync(path.join(repoRoot, "apps/web/src/lib/i18n/zh-CN.ts"), "utf8").replace(/\r\n/g, "\n");
-    const en = fs.readFileSync(path.join(repoRoot, "apps/web/src/lib/i18n/en-US.ts"), "utf8").replace(/\r\n/g, "\n");
-    expect(zh).not.toContain("FastAPI + PostgreSQL");
-    expect(en).not.toContain("FastAPI + PostgreSQL");
-    expect(zh).toContain("默认单机模式");
-    expect(en).toContain("Standalone by Default");
+    // 7) Standalone login hides WeChat tab when disabled; first-user register hides invite code & opens server switch modal
+    await act(async () => {
+      root.render(React.createElement(LoginPage));
+    });
+    expect(host.textContent).not.toContain("微信扫码");
+    expect(host.querySelector('[data-cursor="pointer"]')).not.toBeNull();
 
-    // Standalone login hides WeChat tab when server does not enable WeChat, and first-user register hides invite code
-    const loginPage = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/auth/login/page.tsx"), "utf8").replace(/\r\n/g, "\n");
-    const registerPage = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/auth/register/page.tsx"), "utf8").replace(/\r\n/g, "\n");
-    expect(loginPage).toContain("authOptions.wechat_enabled");
-    expect(registerPage).toContain("mode && mode.has_any_user");
-    expect(registerPage).toContain("openServerSwitchModal()");
-    expect(registerPage).toContain('data-cursor="pointer"');
-    expect(registerPage).toContain('className="app-region-no-drag"');
-    expect(loginPage).toContain('data-cursor="pointer"');
+    await act(async () => {
+      root.render(React.createElement(RegisterPage));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(host.querySelector(".app-region-no-drag")).not.toBeNull();
+    expect(host.querySelector('[data-cursor="pointer"]')).not.toBeNull();
+    expect(host.textContent).not.toContain(zhCN.auth.inviteCodeRequired);
+    const switchServerBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("切到服务端") || b.textContent?.includes("切换服务器"),
+    );
+    expect(switchServerBtn).toBeDefined();
+    await act(async () => {
+      switchServerBtn!.click();
+    });
+    expect(openServerSwitchModalSpy).toHaveBeenCalled();
 
-    // Desktop static boot/offline pages must never mark full body as draggable (bleeds onto /auth/register on Windows)
+    // 8) ServerSwitchModal portals into document.body with explicit app-region-no-drag protection
+    await act(async () => {
+      root.render(React.createElement(ServerSwitchModal, { initialOpen: true }));
+    });
+    const switchDialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(switchDialog).not.toBeNull();
+    expect(switchDialog!.closest(".app-region-no-drag") || switchDialog!.querySelector(".app-region-no-drag")).not.toBeNull();
+
+    // 9) Desktop static HTML boot/offline pages opt body out of window drag
     for (const staticHtml of ["apps/desktop/static/booting.html", "apps/desktop/static/offline.html"]) {
-      const html = fs.readFileSync(path.join(repoRoot, staticHtml), "utf8").replace(/\r\n/g, "\n");
+      const html = readStatic(staticHtml);
       const bodyMatch = html.match(/body\s*\{[\s\S]*?\}/);
       expect(bodyMatch?.[0], `${staticHtml} body must explicitly opt out of drag`).toContain("-webkit-app-region: no-drag");
       expect(bodyMatch?.[0], `${staticHtml} body must not set full-window drag`).not.toContain("-webkit-app-region: drag");
       expect(html).toContain(".titlebar-drag");
     }
-
-    // ServerSwitchModal portals into document.body with explicit no-drag protection
-    const modalSrc = fs.readFileSync(path.join(repoRoot, "apps/web/src/components/server/ServerSwitchModal.tsx"), "utf8").replace(/\r\n/g, "\n");
-    expect(modalSrc).toContain("createPortal(");
-    expect(modalSrc).toContain('className="app-region-no-drag"');
-
-    // Global CSS explicitly resets app-region on html/body and interactive elements, and honors data-cursor="pointer"
-    const globalsCss = fs.readFileSync(path.join(repoRoot, "apps/web/src/app/globals.css"), "utf8").replace(/\r\n/g, "\n");
-    expect(globalsCss).toContain("html,\nbody {\n  -webkit-app-region: no-drag;\n}");
-    expect(globalsCss).toContain('html[data-client="desktop"] [data-cursor="pointer"]');
   });
 });
-

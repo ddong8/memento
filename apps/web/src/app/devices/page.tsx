@@ -1,8 +1,12 @@
-"use client";
-
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import { DevicesView } from "@/components/devices/DevicesView";
 import { Glass, Skeleton } from "@/components/aurora/primitives";
+
+export const metadata: Metadata = {
+  title: "我的设备 - Memento",
+  description: "查看已绑定的多平台设备在线状态、智能体登录与实时模型额度",
+};
 
 function DevicesSkeleton() {
   return (
@@ -25,10 +29,10 @@ function DevicesSkeleton() {
 
 export default function DevicesPage() {
   return (
-    <div className="max-w-5xl mx-auto">
+    <section className="max-w-5xl mx-auto">
       <Suspense fallback={<DevicesSkeleton />}>
         <DevicesView />
       </Suspense>
-    </div>
+    </section>
   );
 }

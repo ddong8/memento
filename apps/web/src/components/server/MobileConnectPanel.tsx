@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { desktop, type MobileConnectStatus } from "@/lib/desktop";
 import { encodeQrSvg } from "@/lib/qr-svg";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface MobileConnectPanelProps {
   onClose?: () => void;
@@ -83,7 +84,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
   useEffect(() => {
     if (!bridge || !status || status.relayState !== "connecting") return;
     const t = setInterval(() => {
-      void bridge.status().then((st) => setStatus(st)).catch(() => {});
+      void bridge.status().then((st) => setStatus(st)).catch((err) => { logWebDiagIfUnexpected("MobileConnectPanel:MobileConnectPanel", err); });
     }, 1500);
     return () => clearInterval(t);
   }, [bridge, status]);

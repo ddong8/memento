@@ -4,6 +4,7 @@
  */
 
 import { isConcreteDevice } from "./devices";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export const GIT_DIFF_OPEN_EVENT = "memento_open_git_diff";
 
@@ -216,8 +217,8 @@ export function formatApiError(err: unknown, fallback = "请求失败，请稍�
         const first = msg[0] as { msg?: unknown };
         if (typeof first?.msg === "string" && first.msg.trim()) return first.msg.trim();
       }
-    } catch {
-      // fall through to cleaned string
+    } catch (diagErr) {
+      logWebDiagIfUnexpected("git-review:formatApiError", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   return body || fallback;

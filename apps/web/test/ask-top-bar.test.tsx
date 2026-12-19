@@ -5,6 +5,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AskTopBar } from "../src/components/ask/AskTopBar";
+import { HistoryDrawer } from "../src/components/ask/HistoryDrawer";
+import { SourcesDrawer } from "../src/components/ask/SourcesDrawer";
+import zh from "../src/lib/i18n/zh-CN";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -12,6 +15,17 @@ let root: Root | null = null;
 let host: HTMLElement;
 
 beforeEach(() => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } })),
+  );
   host = document.createElement("div");
   document.body.appendChild(host);
 });
@@ -20,6 +34,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   host?.remove();
+  vi.unstubAllGlobals();
 });
 
 describe("AskTopBar button placement", () => {
@@ -84,31 +99,81 @@ describe("AskTopBar button placement", () => {
     expect(dropdownText).not.toContain("历史对话");
   });
 
-  it("uses @container askbar responsive tiers and Windows titlebar safe clearance so ThemeToggle never overlaps caption buttons", () => {
-    const srcRoot = path.resolve(__dirname, "../src");
-    const css = fs.readFileSync(path.join(srcRoot, "app/globals.css"), "utf-8");
-    const topBarSrc = fs.readFileSync(path.join(srcRoot, "components/ask/AskTopBar.tsx"), "utf-8");
-    const historySrc = fs.readFileSync(path.join(srcRoot, "components/ask/HistoryDrawer.tsx"), "utf-8");
-    const sourcesSrc = fs.readFileSync(path.join(srcRoot, "components/ask/SourcesDrawer.tsx"), "utf-8");
+  it("uses @container askbar responsive tiers and Windows titlebar safe clearance so ThemeToggle never overlaps caption buttons", async () => {
+    root = createRoot(host);
 
-    // 1) AskTopBar wraps its content in .ask-topbar-inner (@container askbar) instead of viewport xl:/2xl: rules
-    //    so a 1280px Windows desktop window (1040px center pane - 148px titleBarOverlay = ~868px usable)
-    //    collapses secondary actions and keeps ThemeToggle clear of Windows minimize "—".
-    expect(topBarSrc).toContain("ask-topbar-inner");
-    expect(topBarSrc).toContain("askbar-show-1160");
-    expect(topBarSrc).toContain("askbar-only-lt-1160");
-    expect(topBarSrc).not.toContain("hidden xl:flex");
-    expect(topBarSrc).not.toContain("block xl:hidden");
+    // 1) Render AskTopBar -> wraps content in .ask-topbar-inner (@container askbar) with container tiers instead of xl: viewport breakpoints
+    await act(async () => {
+      root!.render(
+        <AskTopBar
+          conversationCount={5}
+          turnCount={2}
+          activeConversationId="conv-win-1"
+          title="架构审阅"
+          agent={{ id: "claude_code", name: "Claude Code", brandId: "claude_code" }}
+          agentColor="#D97757"
+          executionMode="claude"
+          selectedDevice="DESKTOP-WIN"
+          quotasData={null}
+          selecting={false}
+          canReviewGit={true}
+          onOpenHistory={vi.fn()}
+          onOpenQuota={vi.fn()}
+          onOpenGitDiff={vi.fn()}
+          onOpenHandoff={vi.fn()}
+          onNewChat={vi.fn()}
+          onToggleSelectTurns={vi.fn()}
+          onExportMarkdown={vi.fn()}
+          onShare={vi.fn()}
+        />,
+      );
+    });
 
-    // 2) globals.css defines @container askbar tiers and enforces >=148px Windows caption-button right clearance
+    expect(host.querySelector(".ask-topbar-inner")).not.toBeNull();
+    expect(host.querySelector(".askbar-show-1160")).not.toBeNull();
+    expect(host.querySelector(".askbar-only-lt-1160")).not.toBeNull();
+    expect(host.innerHTML).not.toContain("hidden xl:flex");
+    expect(host.innerHTML).not.toContain("block xl:hidden");
+
+    // 2) Render HistoryDrawer & SourcesDrawer -> both mark top header with data-window-controls-top for Windows caption clearance
+    await act(async () => {
+      root!.render(
+        <>
+          <HistoryDrawer
+            open={true}
+            onClose={vi.fn()}
+            conversations={[]}
+            activeConversationId={null}
+            selectedDevice="auto"
+            devices={[]}
+            projects={[]}
+            onSelectConversation={vi.fn()}
+            onStartNewChat={vi.fn()}
+            onDeleteConversation={vi.fn()}
+            onRenameConversation={vi.fn()}
+            onTogglePinConversation={vi.fn()}
+            onOpenSingleShare={vi.fn()}
+            onOpenBatchShare={vi.fn()}
+            onPrefetchTurns={vi.fn()}
+            onFilterDeviceChange={vi.fn()}
+            onRefreshConversations={vi.fn()}
+            isZh={true}
+            t={zh as never}
+          />
+          <SourcesDrawer sources={[]} onClose={vi.fn()} />
+        </>,
+      );
+    });
+
+    const clearedDrawers = document.body.querySelectorAll("[data-window-controls-top]");
+    expect(clearedDrawers.length).toBeGreaterThanOrEqual(2);
+
+    // 3) globals.css defines @container askbar tiers and enforces >=148px Windows caption-button right clearance
+    const css = fs.readFileSync(path.resolve(__dirname, "../src/app/globals.css"), "utf-8");
     expect(css).toContain("container-name: askbar;");
     expect(css).toContain("@container askbar (min-width: 860px)");
     expect(css).toContain("@container askbar (min-width: 1160px)");
     expect(css).toContain("max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px)");
-
-    // 3) Fixed right-edge drawers also clear Windows' top-right caption buttons
     expect(css).toContain('html[data-client="desktop"][data-os="windows"] [data-window-controls-top]');
-    expect(historySrc).toContain("data-window-controls-top");
-    expect(sourcesSrc).toContain("data-window-controls-top");
   });
 });

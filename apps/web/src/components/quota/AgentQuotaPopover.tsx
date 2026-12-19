@@ -14,6 +14,7 @@ import { subscribeDeviceWakeups } from "@/lib/ask/device-polling";
 import { onLiveEvent } from "@/lib/live-events";
 import { fmt, useI18n } from "@/lib/i18n";
 import type { Translations } from "@/lib/i18n/zh-CN";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export type QuotaToolKey = "antigravity" | "claude_code" | "codex" | "workbuddy";
 
@@ -223,7 +224,7 @@ export function AgentQuotaPopover({
         try {
           const key = isConcreteDevice(deviceId) ? `${QUOTAS_CACHE_KEY}_${deviceId}` : QUOTAS_CACHE_KEY;
           localStorage.setItem(key, JSON.stringify(res));
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("AgentQuotaPopover:loadQuotas", err); }
       });
       if (forceRefresh) {
         if (res.device_online === false) {
@@ -256,7 +257,7 @@ export function AgentQuotaPopover({
             try {
               const key = isConcreteDevice(deviceId) ? `${QUOTAS_CACHE_KEY}_${deviceId}` : QUOTAS_CACHE_KEY;
               localStorage.setItem(key, JSON.stringify(res));
-            } catch {}
+            } catch (err) { logWebDiagIfUnexpected("AgentQuotaPopover:fetchLatest", err); }
           });
         })
         .catch((e) => {

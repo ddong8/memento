@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 import { onLiveEvent } from "@/lib/live-events";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
@@ -62,7 +63,9 @@ export default function ProjectsPage() {
     authFetch(`${getApiBase()}/api/devices`, { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => setDevices(Array.isArray(d) ? d : []))
-      .catch(() => {});
+      .catch((err) => {
+        logWebDiag("projects.fetch_devices_failed", err);
+      });
   }, []);
 
   const fetchProjectsList = useCallback(() => {

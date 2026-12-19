@@ -7,6 +7,7 @@ import { clearAllRunningTurnSnapshots } from "@/lib/ask/run-snapshot";
 import { ExecutionMode,Turn } from "@/lib/ask/turns";
 import { LruMap } from "@/lib/lru-map";
 import type { ToolCallItem } from "@/components/ExecutionCard";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export const FALLBACK_AGENT_MODELS: Record<string, Array<{ id: string; name: string; desc?: string }>> = {
   codex: [
@@ -245,7 +246,7 @@ export function flushAskCacheWrites() {
   for (const [key, value] of writes) {
     try {
       localStorage.setItem(key, value());
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("cache:flushAskCacheWrites", err); }
   }
 }
 
@@ -263,7 +264,7 @@ export function clearLocalConvSnapshot() {
   try {
     localStorage.removeItem(SNAPSHOT_KEY);
     localStorage.removeItem(LEGACY_SNAPSHOT_KEY);
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:clearLocalConvSnapshot", err); }
 }
 
 const KEPT_OUTPUT_CHARS = 8000;
@@ -328,7 +329,7 @@ export function getLocalConvSnapshot(): LocalConvSnapshot | null {
       }
       return parsed;
     }
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:getLocalConvSnapshot", err, undefined, { ignoreSyntaxError: true }); }
   return null;
 }
 
@@ -389,7 +390,7 @@ export function saveLocalConvSnapshot(data: Partial<LocalConvSnapshot> & { id: s
       },
     });
     writeLater(SNAPSHOT_KEY, () => JSON.stringify({ ...snapshot, turns: compactTurnsForStorage(snapshot.turns) }));
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:saveLocalConvSnapshot", err); }
 }
 
 export interface CachedConversationConfig {
@@ -471,8 +472,8 @@ export function clearAllAskCaches(): void {
   for (const reset of memoryCacheResetters) {
     try {
       reset();
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("cache:clearAllAskCaches", err);
     }
   }
 
@@ -499,8 +500,8 @@ export function clearAllAskCaches(): void {
     for (const k of keysToRemove) {
       localStorage.removeItem(k);
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    logWebDiagIfUnexpected("cache:clearAllAskCaches:L502", err);
   }
 }
 
@@ -524,7 +525,7 @@ function loadRecentConvTurnsIntoMemory() {
         }
       }
     }
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:loadRecentConvTurnsIntoMemory", err, undefined, { ignoreSyntaxError: true }); }
 }
 
 if (typeof window !== "undefined") {
@@ -583,7 +584,7 @@ export function saveToRecentConvTurnsCache(
         }))
       )
     );
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:saveToRecentConvTurnsCache", err); }
 }
 
 /**
@@ -602,7 +603,7 @@ export function forgetConversation(id: string) {
   try {
     const list = JSON.parse(localStorage.getItem(CONVERSATIONS_CACHE_KEY) || "[]");
     if (Array.isArray(list)) localStorage.setItem(CONVERSATIONS_CACHE_KEY, JSON.stringify(list.filter((c: { id?: string }) => c?.id !== id)));
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:forgetConversation", err, undefined, { ignoreSyntaxError: true }); }
   if (readLastAskConversationId() === id) {
     setLastAskConversationId(null);
   }
@@ -630,7 +631,7 @@ export function prefetchConversationTurns(id: string, delayMs = 140) {
       if (data && data.id && Array.isArray(data.turns)) {
         saveToRecentConvTurnsCache(data.id, data.turns, data);
       }
-    } catch {} finally {
+    } catch (err) { logWebDiagIfUnexpected("cache:prefetchConversationTurns", err); } finally {
       pendingPrefetchIds.delete(id);
     }
   }, delayMs);
@@ -665,7 +666,7 @@ export function getCachedProjects(toolId: string, deviceId?: string): ProjectSum
           return parsed;
         }
       }
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("cache:getCachedProjects", err, undefined, { ignoreSyntaxError: true }); }
   }
   return [];
 }
@@ -677,7 +678,7 @@ export function saveCachedProjects(toolId: string, deviceId: string | undefined,
   if (typeof window !== "undefined") {
     try {
       localStorage.setItem(`memento_cached_projs_v2_${cacheKey}`, JSON.stringify(list.slice(0, 50)));
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("cache:saveCachedProjects", err); }
   }
 }
 
@@ -702,7 +703,7 @@ export function getCachedSessions(projectId: string, deviceId?: string): Project
           return parsed;
         }
       }
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("cache:getCachedSessions", err, undefined, { ignoreSyntaxError: true }); }
   }
   return [];
 }
@@ -714,7 +715,7 @@ export function saveCachedSessions(projectId: string, deviceId: string | undefin
   if (typeof window !== "undefined") {
     try {
       localStorage.setItem(`memento_cached_sess_v2_${cacheKey}`, JSON.stringify(list.slice(0, 30)));
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("cache:saveCachedSessions", err); }
   }
 }
 
@@ -726,7 +727,7 @@ export function getCachedConversations(): AskConversationSummary[] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
     }
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:getCachedConversations", err, undefined, { ignoreSyntaxError: true }); }
   return [];
 }
 
@@ -734,7 +735,7 @@ export function saveCachedConversations(list: AskConversationSummary[]) {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(CONVERSATIONS_CACHE_KEY, JSON.stringify(list.slice(0, 500)));
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:saveCachedConversations", err); }
 }
 
 export function getLocalCachedQuotas(deviceId?: string): AgentQuotasResponse | null {
@@ -745,7 +746,7 @@ export function getLocalCachedQuotas(deviceId?: string): AgentQuotasResponse | n
       ? localStorage.getItem(`${QUOTAS_CACHE_KEY}_${deviceId}`)
       : localStorage.getItem(QUOTAS_CACHE_KEY);
     if (raw) return JSON.parse(raw);
-  } catch {}
+  } catch (err) { logWebDiagIfUnexpected("cache:getLocalCachedQuotas", err, undefined, { ignoreSyntaxError: true }); }
   return null;
 }
 
@@ -765,7 +766,7 @@ export function getImmediateCapabilities(mode: ExecutionMode, deviceId?: string)
           return parsed;
         }
       }
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("cache:getImmediateCapabilities", err, undefined, { ignoreSyntaxError: true }); }
   }
   const fallbackModels = FALLBACK_AGENT_MODELS[mode];
   if (fallbackModels && fallbackModels.length > 0) {
@@ -788,6 +789,6 @@ export function saveCapabilitiesCache(mode: ExecutionMode, deviceId: string | un
   if (typeof window !== "undefined") {
     try {
       localStorage.setItem(`memento_caps_v2_${cacheKey}`, JSON.stringify(caps));
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("cache:saveCapabilitiesCache", err); }
   }
 }

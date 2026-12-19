@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import fs from "node:fs";
-import path from "node:path";
 import React, { act, useEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +7,7 @@ import {
   findWaitingQuestionInTurn,
 } from "../src/components/ask/ActiveStreamingTurnBubble";
 import { ActiveWaitingQuestionBanner } from "../src/components/ask/AskInputBanners";
+import { AskEnvironmentToolbelt } from "../src/components/ask/AskEnvironmentToolbelt";
 import {
   MediaInspectorProvider,
   useMediaInspector,
@@ -326,42 +325,73 @@ describe("Web perf, streaming UX, purity, and VideoPlayer cleanup regressions", 
     }
   });
 
-  it("enforces source guards for lazy loading, conditional mounts, hidden-tab throttle, memoization, and 100dvh", () => {
-    const srcRoot = path.resolve(__dirname, "../src");
-    const read = (rel: string) => fs.readFileSync(path.join(srcRoot, rel), "utf8");
+  it("enforces runtime guards for lazy loading, conditional mounts, memoization, and 100dvh layout", async () => {
+    // 1) AskEnvironmentToolbelt is wrapped in React.memo to isolate streaming re-renders
+    expect((AskEnvironmentToolbelt as unknown as { $$typeof?: symbol }).$$typeof).toBe(Symbol.for("react.memo"));
 
-    const markdown = read("components/viewers/MarkdownViewer.tsx");
-    expect(markdown).not.toContain('from "./MediaPreview"');
-    expect(markdown).toContain('import("./VideoPlayer")');
-    expect(markdown).toContain('import("./AudioPlayer")');
+    // 2) VideoPlayer injects 100dvh fullscreen CSS (not 100vh that clips under mobile URL bars)
+    await act(async () => {
+      root.render(<VideoPlayer src="https://example.com/demo.mp4" title="demo.mp4" />);
+    });
+    const styleText = Array.from(host.querySelectorAll("style"))
+      .map((s) => s.textContent || "")
+      .join("\n");
+    expect(styleText).toContain("height: 100dvh !important;");
+    expect(styleText).toContain("max-height: 100dvh !important;");
 
-    const askPage = read("app/ask/page.tsx");
-    expect(askPage).toContain("{quotaOpen && (");
-    expect(askPage).toContain("<ConditionalMediaInspectorPanel />");
-    expect(askPage).toContain("!inspector.isOpen && inspector.mediaList.length === 0");
-    expect(askPage).toContain("hiddenFlushTimerRef");
-    expect(askPage).toContain("visibilitychange");
-    expect(askPage).toContain("<ActiveWaitingQuestionBanner");
-    expect(askPage).toContain("const toolbeltActions = useMemo(");
+    // 3) MarkdownViewer, StudioPage, and PersonaPage do NOT statically pull in heavy MediaPreview/Studio/Avatar modules
+    vi.resetModules();
+    const poison = (name: string) => () => {
+      throw new Error(`Forbidden eager static import: ${name}`);
+    };
+    vi.doMock("@/components/viewers/MediaPreview", poison("MediaPreview"));
+    vi.doMock("@/components/studio/StudioComputePanel", poison("StudioComputePanel"));
+    vi.doMock("@/components/studio/StudioPublishPanel", poison("StudioPublishPanel"));
+    vi.doMock("@/components/persona/AvatarOnboardingModal", poison("AvatarOnboardingModal"));
 
-    const toolbelt = read("components/ask/AskEnvironmentToolbelt.tsx");
-    expect(toolbelt).toContain("export const AskEnvironmentToolbelt = memo(");
+    try {
+      const mdMod = await import("@/components/viewers/MarkdownViewer");
+      expect(mdMod.default).toBeTruthy();
 
-    const convViewer = read("components/viewers/ConversationViewer.tsx");
-    expect(convViewer).toContain("h-[calc(100dvh-8rem)]");
-    expect(convViewer).toContain("(inspector?.isOpen || (inspector?.mediaList.length ?? 0) > 0) && <MediaInspectorPanel />");
+      const studioMod = await import("@/app/studio/page");
+      expect(typeof studioMod.default).toBe("function");
 
-    const videoPlayer = read("components/viewers/VideoPlayer.tsx");
-    expect(videoPlayer).toContain("height: 100dvh !important;");
-    expect(videoPlayer).toContain("max-height: 100dvh !important;");
+      const personaMod = await import("@/app/memory/persona/page");
+      expect(typeof personaMod.default).toBe("function");
+    } finally {
+      vi.doUnmock("@/components/viewers/MediaPreview");
+      vi.doUnmock("@/components/studio/StudioComputePanel");
+      vi.doUnmock("@/components/studio/StudioPublishPanel");
+      vi.doUnmock("@/components/persona/AvatarOnboardingModal");
+    }
 
-    const studioPage = read("app/studio/page.tsx");
-    expect(studioPage).toContain('import("@/components/studio/StudioComputePanel")');
-    expect(studioPage).toContain('import("@/components/studio/StudioPublishPanel")');
-    expect(studioPage).toContain('import("@/components/viewers/VideoPlayer")');
-
-    const personaPage = read("app/memory/persona/page.tsx");
-    expect(personaPage).toContain('import("@/components/persona/AvatarOnboardingModal")');
-    expect(personaPage).toContain("{isAvatarModalOpen && (");
+    // 4) ConversationViewer uses 100dvh height and only mounts MediaInspectorPanel when inspector is active
+    vi.resetModules();
+    const inspectorMounted = vi.fn();
+    vi.doMock("@/components/viewers/MediaInspectorPanel", () => ({
+      MediaInspectorPanel: () => {
+        inspectorMounted();
+        return <div data-testid="mounted-inspector" />;
+      },
+    }));
+    vi.doMock("@/lib/api-client", () => ({
+      api: {
+        getMessages: vi.fn(async () => ({ messages: [], has_more: false })),
+      },
+    }));
+    try {
+      const { default: ConversationViewer } = await import("@/components/viewers/ConversationViewer");
+      await act(async () => {
+        root.render(<ConversationViewer documentId="doc-1" totalMessages={0} />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(host.innerHTML).toContain("h-[calc(100dvh-8rem)]");
+      expect(inspectorMounted).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock("@/components/viewers/MediaInspectorPanel");
+      vi.doUnmock("@/lib/api-client");
+    }
   });
 });

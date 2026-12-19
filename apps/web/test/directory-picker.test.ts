@@ -1,6 +1,33 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+// @vitest-environment happy-dom
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/components/ask/RemoteDirectoryPickerModal", () => ({
+  RemoteDirectoryPickerModal: ({
+    open,
+    deviceId,
+    deviceName,
+    onSelect,
+  }: {
+    open: boolean;
+    deviceId: string;
+    deviceName: string;
+    onSelect: (path: string) => void;
+  }) =>
+    open
+      ? React.createElement(
+          "div",
+          { "data-testid": "remote-dir-picker", "data-device-id": deviceId },
+          deviceName,
+          React.createElement(
+            "button",
+            { type: "button", "data-testid": "pick-remote-confirm", onClick: () => onSelect("/Users/haixingdong/dev/new-folder") },
+            "confirm",
+          ),
+        )
+      : null,
+}));
 
 import type { DeviceSummary } from "@/lib/api-client";
 import {
@@ -9,6 +36,10 @@ import {
   resolveDirectoryPickerMode,
   shouldAutoSelectDefaultProject,
 } from "@/lib/ask/directory-picker";
+import { AskEnvironmentToolbelt, type AskEnvironmentToolbeltProps } from "@/components/ask/AskEnvironmentToolbelt";
+import zh from "@/lib/i18n/zh-CN";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const MAC_DEV: DeviceSummary = {
   id: "uuid-mac",
@@ -41,6 +72,10 @@ const OFFLINE_DEV: DeviceSummary = {
 };
 
 describe("directory-picker cross-device & new-folder safeguards", () => {
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).mementoDesktop;
+  });
+
   it("opens remote picker (never local Electron dialog) when Windows desktop targets a remote Mac", () => {
     expect(
       resolveDirectoryPickerMode({
@@ -175,14 +210,119 @@ describe("directory-picker cross-device & new-folder safeguards", () => {
     ).toBe(true);
   });
 
-  it("regression guard: AskEnvironmentToolbelt and ask/page.tsx wire remote picker and protect new cwd", () => {
-    const toolbeltSrc = readFileSync(resolve(__dirname, "../src/components/ask/AskEnvironmentToolbelt.tsx"), "utf8");
-    const pageSrc = readFileSync(resolve(__dirname, "../src/app/ask/page.tsx"), "utf8");
+  it("regression guard: AskEnvironmentToolbelt wires remote picker, cross-OS mismatch warning, and protects new cwd", async () => {
+    const pickDirectoryMock = vi.fn(async () => "C:\\should-not-be-called");
+    (window as unknown as Record<string, unknown>).mementoDesktop = {
+      isDesktop: true,
+      pickDirectory: pickDirectoryMock,
+    };
 
-    expect(toolbeltSrc).toContain("resolveDirectoryPickerMode");
-    expect(toolbeltSrc).toContain("RemoteDirectoryPickerModal");
-    expect(toolbeltSrc).toContain("detectCrossOsCwdMismatch");
-    expect(pageSrc).toContain("shouldAutoSelectDefaultProject");
-    expect(pageSrc).toContain("if (isRestoringRef.current || configLockedRef.current) return;");
+    const setCwd = vi.fn();
+    const persistCurrentConfig = vi.fn();
+    const takeOverCascade = vi.fn();
+    const noop = () => {};
+    const ref = <T,>(current: T) => ({ current });
+
+    const props: AskEnvironmentToolbeltProps = {
+      deviceState: {
+        devices: [MAC_DEV, WIN_DEV],
+        selectedDevice: MAC_DEV.device_id,
+        codeDevice: "",
+        localDesktopDeviceId: WIN_DEV.device_id,
+        isCurrentDevOnline: true,
+        cwd: "C:\\Users\\Admin\\Downloads\\123",
+        cwdRef: ref("C:\\Users\\Admin\\Downloads\\123"),
+        showCwd: true,
+        worktreeMode: false,
+        folderDev: (d) => d,
+      },
+      projectState: {
+        projects: [],
+        selectedProjectId: "",
+        selectedProjectIdRef: ref(""),
+        selectedProjectTitle: "",
+      },
+      sessionState: {
+        sessions: [],
+        selectedSessionId: "",
+        loadingSessions: false,
+        sessionsReqRef: ref(0),
+        conversations: [],
+        activeConversation: undefined,
+      },
+      modelState: {
+        executionMode: "claude",
+        capabilities: null,
+        quotasData: null,
+        selectedModel: "",
+        selectedEffort: "",
+        isCustomModel: false,
+        isRefreshingCaps: false,
+        permissionMode: "full",
+      },
+      actions: {
+        handleDeviceChange: noop,
+        handleCodeDeviceChange: noop,
+        handleSelectProject: async () => {},
+        handleSelectSession: async () => {},
+        reloadCapabilities: async () => {},
+        persistCurrentConfig,
+        takeOverCascade,
+        setCwd,
+        setShowCwd: noop,
+        pinDeviceForCwd: noop,
+        setWorktreeMode: noop,
+        setSelectedProjectId: noop,
+        setSelectedSessionId: noop,
+        setSessions: noop,
+        setSelectedModel: noop,
+        setSelectedEffort: noop,
+        setIsCustomModel: noop,
+        setPermissionMode: noop,
+      },
+      configLocked: false,
+      configLockedRef: ref(false),
+      isZh: true,
+      t: zh as AskEnvironmentToolbeltProps["t"],
+    };
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(React.createElement(AskEnvironmentToolbelt, props));
+      });
+
+      // Cross-OS mismatch warning renders when Windows path is set while targeting remote Mac
+      expect(host.textContent).toContain("Windows 格式");
+      const browseBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("浏览目标设备"),
+      );
+      expect(browseBtn).toBeDefined();
+
+      // Clicking Browse opens RemoteDirectoryPickerModal instead of local Electron pickDirectory
+      await act(async () => {
+        browseBtn!.click();
+      });
+      expect(pickDirectoryMock).not.toHaveBeenCalled();
+      const modal = host.querySelector('[data-testid="remote-dir-picker"]');
+      expect(modal).not.toBeNull();
+      expect(modal!.getAttribute("data-device-id")).toBe(MAC_DEV.device_id);
+
+      // Selecting a remote directory updates cwd & persists config
+      const confirmBtn = host.querySelector<HTMLButtonElement>('[data-testid="pick-remote-confirm"]');
+      await act(async () => {
+        confirmBtn!.click();
+      });
+      expect(takeOverCascade).toHaveBeenCalled();
+      expect(setCwd).toHaveBeenCalledWith("/Users/haixingdong/dev/new-folder");
+      expect(persistCurrentConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: "/Users/haixingdong/dev/new-folder" }),
+      );
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });

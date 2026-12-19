@@ -18,6 +18,7 @@
 
 import { useSyncExternalStore } from "react";
 import { forgetRunStatus, getApiBase, invalidateApiCache } from "./api-client";
+import { logWebDiag, logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface LiveEvent<T = Record<string, unknown>> {
   type: string;
@@ -110,8 +111,8 @@ export function stopLiveEvents(): void {
   if (active) {
     try {
       active.abort();
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("live-events:stopLiveEvents", err);
     }
   }
   setConnected(false);
@@ -129,8 +130,8 @@ function setConnected(value: boolean): void {
   for (const h of statusHandlers) {
     try {
       h(value);
-    } catch {
-      // a listener's failure is its own
+    } catch (err) {
+      logWebDiag("live-events:setConnected", err);
     }
   }
 }
@@ -176,8 +177,8 @@ function dispatch(event: LiveEvent): void {
   for (const h of set) {
     try {
       h(event);
-    } catch {
-      // a listener's failure is its own
+    } catch (err) {
+      logWebDiag("live-events:dispatch", err);
     }
   }
 }
@@ -331,13 +332,13 @@ async function connect(): Promise<void> {
         try {
           const event = JSON.parse(data) as LiveEvent;
           if (event?.type && event.type !== "keepalive") dispatch(event);
-        } catch {
-          // a malformed frame is skipped
+        } catch (err) {
+          logWebDiagIfUnexpected("live-events:connect", err, undefined, { ignoreSyntaxError: true });
         }
       }
     }
-  } catch {
-    // dropped, refused or timed out: retried below
+  } catch (err) {
+    logWebDiagIfUnexpected("live-events:connect:L339", err, undefined, { ignoreSyntaxError: true });
   } finally {
     clearTimeout(watchdog);
     if (abort === ctrl) {

@@ -2,6 +2,7 @@
 
 import { useI18n } from "@/lib/i18n";
 import { MementoMark } from "@/components/aurora/MementoMark";
+import styles from "./Landing.module.css";
 
 const GITHUB_REPO = "https://github.com/ddong8/memento";
 const GITHUB_DOCS = "https://github.com/ddong8/memento#readme";
@@ -57,13 +58,7 @@ function FooterLink({ href, children }: { href: string; children: React.ReactNod
       href={href}
       target={external ? "_blank" : undefined}
       rel={external ? "noreferrer" : undefined}
-      style={{
-        color: "var(--aurora-fg3)",
-        textDecoration: "none",
-        transition: "color 150ms ease",
-      }}
-      onMouseEnter={(e) => (e.currentTarget.style.color = "var(--aurora-accent)")}
-      onMouseLeave={(e) => (e.currentTarget.style.color = "var(--aurora-fg3)")}
+      className={styles.footerLink}
     >
       {children}
     </a>

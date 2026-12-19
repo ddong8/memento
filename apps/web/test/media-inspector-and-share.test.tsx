@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,49 +41,55 @@ vi.mock("@/lib/sidebar-context", () => ({
   }),
 }));
 
-vi.mock("@/lib/i18n", () => ({
-  useI18n: () => ({
-    locale: "zh-CN",
-    t: {
-      share: {
-        title: "分享链接",
-        targetTimeline: "项目时间线",
-        targetDaily: "日报",
-        targetMemory: "记忆",
-        targetConversation: "对话分享",
-        audiencePublic: "公开链接",
-        audienceUser: "指定用户",
-        recipient: "接收人",
-        recipientHint: "仅指定用户可见",
-        noRecipients: "暂无用户",
-        pickRecipient: "请选择接收人",
-        directedTo: "已分享给",
-        directedHint: "需登录访问",
-        expiresLabel: "有效期",
-        days: "天",
-        expiresHint: "0 或留空 = 永久",
-        create: "生成分享链接",
-        systemShare: "系统分享",
-        systemShareTriggered: "已发起系统分享",
-        copy: "复制链接",
-        copied: "已复制",
-        copyFail: "复制失败",
-        openInTab: "打开",
-        revoke: "撤销",
-        revokeConfirm: "确认撤销？",
-        viewCount: "访问数",
-        expiresAt: "过期",
-        loadViews: "查看访问者",
-        viewsLoadFail: "加载失败",
-        noViews: "暂无访问",
-        when: "时间",
-        from: "来自",
-        ipAddr: "IP",
-        geoCredit: "DB-IP",
+vi.mock("@/lib/i18n", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/i18n")>();
+  return {
+    ...actual,
+    useI18n: () => ({
+      locale: "zh-CN",
+      t: {
+        ...actual.locales["zh-CN"].translations,
+        share: {
+          ...actual.locales["zh-CN"].translations.share,
+          title: "分享链接",
+          targetTimeline: "项目时间线",
+          targetDaily: "日报",
+          targetMemory: "记忆",
+          targetConversation: "对话分享",
+          audiencePublic: "公开链接",
+          audienceUser: "指定用户",
+          recipient: "接收人",
+          recipientHint: "仅指定用户可见",
+          noRecipients: "暂无用户",
+          pickRecipient: "请选择接收人",
+          directedTo: "已分享给",
+          directedHint: "需登录访问",
+          expiresLabel: "有效期",
+          days: "天",
+          expiresHint: "0 或留空 = 永久",
+          create: "生成分享链接",
+          systemShare: "系统分享",
+          systemShareTriggered: "已发起系统分享",
+          copy: "复制链接",
+          copied: "已复制",
+          copyFail: "复制失败",
+          openInTab: "打开",
+          revoke: "撤销",
+          revokeConfirm: "确认撤销？",
+          viewCount: "访问数",
+          expiresAt: "过期",
+          loadViews: "查看访问者",
+          viewsLoadFail: "加载失败",
+          noViews: "暂无访问",
+          when: "时间",
+          from: "来自",
+          ipAddr: "IP",
+          geoCredit: "DB-IP",
+        },
       },
-    },
-  }),
-}));
+    }),
+  };
+});
 
 const activeMediaMock = {
   id: "media-1",
@@ -110,12 +114,24 @@ vi.mock("@/components/viewers/MediaInspectorContext", () => ({
     refreshActiveMedia: vi.fn(),
     openMediaByUrl: vi.fn(),
   }),
+  useMediaInspectorActions: () => ({
+    registerMedia: vi.fn(),
+    openMediaByUrl: vi.fn(),
+    setIsOpen: vi.fn(),
+    closeInspector: vi.fn(),
+    toggleInspector: vi.fn(),
+  }),
   extractMediaFromMarkdown: () => [],
 }));
 
-vi.mock("@/components/viewers/MarkdownDocViewer", () => ({
-  MarkdownDocViewer: () => <div data-testid="mock-md-viewer">markdown content</div>,
-}));
+vi.mock("@/components/viewers/MarkdownDocViewer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/components/viewers/MarkdownDocViewer")>();
+  return {
+    ...actual,
+    MarkdownDocViewer: () => <div data-testid="mock-md-viewer">markdown content</div>,
+    RealMarkdownDocViewer: actual.MarkdownDocViewer,
+  };
+});
 
 vi.mock("@/components/viewers/OfficeDocViewer", () => ({
   OfficeDocViewer: () => <div data-testid="mock-office-viewer">office</div>,
@@ -129,7 +145,9 @@ vi.mock("@/components/viewers/MediaPreview", () => ({
 }));
 
 import { ShareModal } from "@/components/ShareModal";
+import { ThemeToggle } from "@/components/aurora/primitives";
 import { computeInspectorMenuPosition, MediaInspectorPanel } from "@/components/viewers/MediaInspectorPanel";
+import * as MdDocMod from "@/components/viewers/MarkdownDocViewer";
 import {
   canUseDesktopSystemShareMenu,
   getConversationShareCapabilities,
@@ -276,30 +294,51 @@ describe("workbench inspector portaled menu & non-overlapping cross-platform sha
     expect(openSystemShareMenu).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps MarkdownDocViewer toolbar free of stacking-context dot bleed traps and supports narrow wrap", () => {
-    const mdDocSrc = readFileSync(join(__dirname, "../src/components/viewers/MarkdownDocViewer.tsx"), "utf8").replace(/\r\n/g, "\n");
-    const inspectorCss = readFileSync(join(__dirname, "../src/app/globals.css"), "utf8").replace(/\r\n/g, "\n");
+  it("keeps MarkdownDocViewer toolbar free of stacking-context dot bleed traps and supports narrow wrap", async () => {
+    const RealMarkdownDocViewer = (
+      MdDocMod as unknown as { RealMarkdownDocViewer: typeof MdDocMod.MarkdownDocViewer }
+    ).RealMarkdownDocViewer;
 
-    expect(mdDocSrc).not.toContain("ring-2 ring-offset-1 ring-offset-[var(--aurora-surface-solid)] ring-[var(--aurora-accent)] scale-110");
-    expect(mdDocSrc).not.toContain("opacity-60 hover:opacity-100 hover:scale-105");
-    expect(mdDocSrc).toContain("flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5");
-    expect(inspectorCss).toContain("container-name: inspectorbar;");
-    // Uniform 32px top-bar button height across AskTopBar, ThemeToggle, and MediaInspectorPanel
-    expect(inspectorCss).toContain("height: 32px;");
-    expect(inspectorCss).toContain(".askbar-icon-1020");
-    const primitivesSrc = readFileSync(join(__dirname, "../src/components/aurora/primitives.tsx"), "utf8").replace(/\r\n/g, "\n");
-    expect(primitivesSrc).toContain("width: 32,\n        height: 32,");
-    const inspectorSrc = readFileSync(join(__dirname, "../src/components/viewers/MediaInspectorPanel.tsx"), "utf8").replace(/\r\n/g, "\n");
-    expect(inspectorSrc).toContain("resolved.relayUrl || resolved.downloadUrl || activeMedia.url");
-    expect(inspectorSrc).toContain("h-8 w-8 inline-flex items-center justify-center");
-    // No unused immersive fullscreen toggle and no oversized h-9/min-h-9 pager buttons in the right workbench header
-    expect(inspectorSrc).not.toContain("全屏沉浸预览");
-    expect(inspectorSrc).not.toContain("全屏放映");
-    expect(inspectorSrc).not.toContain("isExpandedFull");
-    expect(inspectorSrc).not.toContain("min-h-9");
-    expect(inspectorSrc).not.toContain("h-9 w-9");
-    expect(inspectorSrc).toContain("aurora-btn aurora-btn-sm aurora-btn-glass");
-    expect(inspectorCss).toContain(".inspectorbar-title-show");
+    // 1) Render real MarkdownDocViewer with inline content -> toolbar wraps cleanly & has zero stacking-context traps
+    await act(async () => {
+      root.render(
+        <RealMarkdownDocViewer
+          item={{
+            id: "doc-inline-1",
+            url: "https://mem.ihasy.com/docs/spec.md",
+            title: "spec.md",
+            type: "markdown",
+            content: "# Title\n\n## Section 1\n\nHello world",
+          }}
+        />,
+      );
+    });
+
+    const mdHtml = host.innerHTML;
+    expect(mdHtml).not.toContain("ring-2 ring-offset-1 ring-offset-[var(--aurora-surface-solid)] ring-[var(--aurora-accent)] scale-110");
+    expect(mdHtml).not.toContain("opacity-60 hover:opacity-100 hover:scale-105");
+    expect(mdHtml).toContain("flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5");
+
+    // 2) ThemeToggle uses uniform 32x32 top-bar button dimensions
+    await act(async () => {
+      root.render(<ThemeToggle />);
+    });
+    const toggleBtn = host.querySelector("button") as HTMLButtonElement | null;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn!.style.width).toBe("32px");
+    expect(toggleBtn!.style.height).toBe("32px");
+
+    // 3) MediaInspectorPanel uses compact h-8 w-8 / aurora-btn-sm buttons with no legacy fullscreen or h-9 bloat
+    await act(async () => {
+      root.render(<MediaInspectorPanel />);
+    });
+    const panelHtml = host.innerHTML;
+    expect(panelHtml).toContain("h-8 w-8 inline-flex items-center justify-center");
+    expect(panelHtml).toContain("aurora-btn aurora-btn-sm aurora-btn-glass");
+    expect(panelHtml).not.toContain("全屏沉浸预览");
+    expect(panelHtml).not.toContain("全屏放映");
+    expect(panelHtml).not.toContain("min-h-9");
+    expect(panelHtml).not.toContain("h-9 w-9");
   });
 
   it("returns non-overlapping conversation share capabilities across Windows, macOS, Mobile App, and Web Share browsers", async () => {

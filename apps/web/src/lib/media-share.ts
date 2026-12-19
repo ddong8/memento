@@ -3,6 +3,7 @@
 import { getApiBase } from "./api-client";
 import { desktop } from "./desktop";
 import { showInAppToast, triggerHapticFeedback } from "./native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface ShareMediaFileOptions {
   /** Remote or relative download URL (e.g. `/api/chat-attachments/...` or signed https URL). */
@@ -76,8 +77,8 @@ export function deriveShareFilename(filename?: string, url?: string, localPath?:
       const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : "https://mem.ihasy.com");
       const seg = decodeURIComponent(parsed.pathname.split("/").pop() || "").trim();
       if (seg && seg.includes(".")) return seg;
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("media-share:deriveShareFilename", err);
     }
   }
   return raw || "memento-file";
@@ -183,8 +184,8 @@ async function copyTextFallback(text: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // fallback below
+    } catch (err) {
+      logWebDiagIfUnexpected("media-share:copyTextFallback", err);
     }
   }
   if (typeof document !== "undefined") {
@@ -294,8 +295,8 @@ export async function shareMediaFile(options: ShareMediaFileOptions): Promise<Sh
       );
       showInAppToast("正在准备发送文件…", filename);
       return { ok: true, channel: "mobile-native" };
-    } catch {
-      // fall through
+    } catch (err) {
+      logWebDiagIfUnexpected("media-share:shareMediaFile", err);
     }
   }
 
@@ -461,8 +462,8 @@ export async function shareLinkToWeChat(options: ShareLinkOptions): Promise<Shar
           );
           return { ok: true, channel: "desktop-wechat", wechatOpened: res.wechatOpened };
         }
-      } catch {
-        // Fall through to plain clipboard copy
+      } catch (err) {
+        logWebDiagIfUnexpected("media-share:shareLinkToWeChat", err);
       }
     }
     const copied = await copyTextFallback(buildLinkShareCopyPayload({ url, title, text: options.text }));
@@ -502,8 +503,8 @@ export async function openSystemShareForLink(options: ShareLinkOptions): Promise
         }),
       );
       return { ok: true, channel: "mobile-native" };
-    } catch {
-      // fall through
+    } catch (err) {
+      logWebDiagIfUnexpected("media-share:openSystemShareForLink", err);
     }
   }
 

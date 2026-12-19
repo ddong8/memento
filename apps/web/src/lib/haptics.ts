@@ -1,3 +1,4 @@
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 /**
  * Cross-platform haptic feedback trigger.
  * In Memento mobile app (WebView), it delegates to Expo Haptics (Taptic Engine).
@@ -13,7 +14,7 @@ export function triggerHaptic(
     try {
       fn(style);
       return;
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("haptics:triggerHaptic", err); }
   }
 
   if (typeof navigator !== "undefined" && "vibrate" in navigator) {
@@ -23,6 +24,6 @@ export function triggerHaptic(
       else if (style === "heavy") navigator.vibrate(35);
       else if (style === "success") navigator.vibrate([10, 30, 15]);
       else if (style === "error") navigator.vibrate([20, 40, 20, 40, 20]);
-    } catch {}
+    } catch (err) { logWebDiagIfUnexpected("haptics:triggerHaptic:L26", err); }
   }
 }

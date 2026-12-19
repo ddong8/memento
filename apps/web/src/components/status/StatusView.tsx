@@ -7,6 +7,7 @@ import { fmt, useI18n } from "@/lib/i18n";
 import { Btn, Glass, TopBar, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 /* The health overview is a loose JSON document (see server/services/health_service.py). */
 type Obj = Record<string, unknown>;
@@ -232,7 +233,7 @@ export function StatusView({ hideTopBar = false }: { hideTopBar?: boolean }) {
       try {
         const info = await d.server.get();
         if (info.current) url = info.current.replace(/\/+$/, "");
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("StatusView:StatusView", err); }
     }
     setActiveServerUrl(url);
     const res = await testServerConnection(url);

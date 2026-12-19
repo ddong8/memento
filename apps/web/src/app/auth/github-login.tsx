@@ -8,6 +8,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useI18n } from "@/lib/i18n";
 import { Btn } from "@/components/aurora/primitives";
 import { getApiBase } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 
 /** Inline GitHub mark — not part of the aurora Icon set. */
 export function GithubMark({ size = 16 }: { size?: number }) {
@@ -128,7 +129,9 @@ export function useAuthOptions(): AuthOptions {
           has_any_user: d.has_any_user !== false,
         });
       })
-      .catch(() => {});
+      .catch((err) => {
+        logWebDiag("auth.registration_mode_probe_failed", err);
+      });
   }, []);
   return opts;
 }

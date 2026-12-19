@@ -11,6 +11,7 @@ import {
   type ChatAttachmentKind,
 } from "@/lib/ask/turns";
 import { showInAppToast } from "@/lib/native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export const MAX_ATTACHMENT_BYTES = DEFAULT_MEDIA_UPLOAD_CONFIG.max_attachment_bytes; // 500 MiB default
 export const MAX_FILE_ATTACHMENTS = DEFAULT_MEDIA_UPLOAD_CONFIG.max_attachments_per_message;
@@ -79,7 +80,7 @@ export function useAskAttachments(isShown: () => boolean) {
           mediaConfigRef.current = cfg;
         }
       })
-      .catch(() => {});
+      .catch((err) => { logWebDiagIfUnexpected("useAskAttachments:useAskAttachments", err); });
     return () => {
       mountedRef.current = false;
       for (const ctrl of aborts.values()) ctrl.abort();

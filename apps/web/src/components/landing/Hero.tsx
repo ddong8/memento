@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api, type PublicStats } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { logWebDiag } from "@/lib/diag-log";
 import { useI18n, type Locale } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
-import { SUPPORTED_TOOLS } from "./ToolMatrix";
+import { SUPPORTED_TOOLS } from "./tools-data";
 import styles from "./Landing.module.css";
 
 const featuredIds = ["claude_code", "codex", "cursor", "gemini", "antigravity", "obsidian"];
@@ -127,7 +128,9 @@ function ProductTour() {
   const current = views[view];
 
   useEffect(() => {
-    api.getPublicStats().then(setStats).catch(() => {});
+    api.getPublicStats().then(setStats).catch((err) => {
+      logWebDiag("landing.public_stats_failed", err);
+    });
   }, []);
 
   return (

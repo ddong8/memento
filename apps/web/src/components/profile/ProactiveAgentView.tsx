@@ -7,6 +7,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { SmoothToggle } from "@/components/aurora/SmoothToggle";
 import { alertDialog } from "@/components/ui/ConfirmDialog";
 import { sendLocalNotification } from "@/lib/native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 // Module-level in-memory cache to ensure zero-latency tab switching
 let _cachedSettingsSnapshot: ProactiveSettings | null = null;
@@ -30,7 +31,7 @@ function TimePickerBadge({
         try {
           inputRef.current.showPicker();
           return;
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("ProactiveAgentView:openPicker", err); }
       }
       inputRef.current.focus();
       inputRef.current.click();

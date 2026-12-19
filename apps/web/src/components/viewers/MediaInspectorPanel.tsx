@@ -30,6 +30,7 @@ import { useMediaInspector, type MediaItem } from "./MediaInspectorContext";
 import { AudioPlayer, ImagePreview, MediaAttachmentCard, VideoPlayer } from "./MediaPreview";
 import { getFilenameFromUrl, resolveMediaUrl } from "./media-utils";
 import type { WeChatPluginConfig } from "./WeChatPublishModal";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const OfficeDocViewer = dynamic(
   () => import("./OfficeDocViewer").then((m) => m.OfficeDocViewer),
@@ -242,8 +243,8 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
       setCopied(true);
       showInAppToast("已复制", resolved.localPath ? "本地文件物理路径已复制" : "媒体链接已复制");
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
+    } catch (err) {
+      logWebDiagIfUnexpected("MediaInspectorPanel:handleCopy", err);
     }
   };
 

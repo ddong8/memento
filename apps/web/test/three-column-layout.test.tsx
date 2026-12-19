@@ -1,11 +1,71 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { mockInspectorMedia } = vi.hoisted(() => ({
+  mockInspectorMedia: {
+    current: {
+      id: "img-1",
+      url: "https://example.com/demo.webp",
+      title: "demo.webp",
+      type: "image" as const,
+    },
+  },
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...props }: { href: string; children: ReactNode }) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
+
+vi.mock("@/lib/api-client", () => ({
+  getApiBase: () => "https://mem.ihasy.com",
+  authFetch: vi.fn(),
+  isOwnUrl: () => true,
+  api: {
+    getMessages: vi.fn(async () => ({ messages: [], has_more: false })),
+  },
+}));
+
+vi.mock("@/lib/plugins-context", () => ({
+  usePlugins: () => ({ isPluginReady: () => false, getPlugin: () => null }),
+}));
+
+vi.mock("@/lib/native-notify", () => ({
+  showInAppToast: vi.fn(),
+  triggerHapticFeedback: vi.fn(),
+}));
+
+vi.mock("@/components/viewers/MediaInspectorContext", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/components/viewers/MediaInspectorContext")>();
+  return {
+    ...actual,
+    useMediaInspector: () => ({
+      isOpen: true,
+      activeMedia: mockInspectorMedia.current,
+      mediaList: [mockInspectorMedia.current],
+      refreshKey: 0,
+      closeInspector: vi.fn(),
+      toggleInspector: vi.fn(),
+      selectIndex: vi.fn(),
+      nextMedia: vi.fn(),
+      prevMedia: vi.fn(),
+      refreshActiveMedia: vi.fn(),
+      openMediaByUrl: vi.fn(),
+    }),
+  };
+});
+
 import { ImagePreview } from "../src/components/viewers/MediaPreview";
+import { MediaInspectorPanel } from "../src/components/viewers/MediaInspectorPanel";
+import ConversationViewer from "../src/components/viewers/ConversationViewer";
 import {
   CENTER_MIN_READABLE_WIDTH,
   clampInspectorWidth,
@@ -147,6 +207,27 @@ describe("SidebarProvider non-destructive auto-yield", () => {
 });
 
 describe("3-column CSS & layout structural guards", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  });
+
   it("uses container queries on .ask-center-pane and unified gutter/content helpers", () => {
     const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
     expect(css).toContain("container-name: askpane;");
@@ -156,18 +237,32 @@ describe("3-column CSS & layout structural guards", () => {
     expect(css).toContain(".ask-content-column");
   });
 
-  it("removes hardcoded tablet-breaking inline width on MediaInspectorPanel and fixed marginRight on ConversationViewer", () => {
-    const inspector = readFileSync(resolve(process.cwd(), "src/components/viewers/MediaInspectorPanel.tsx"), "utf8");
-    expect(inspector).toContain("lg:w-[var(--panel-dock-width)]");
-    expect(inspector).toContain("max-lg:sm:w-[460px]");
-    expect(inspector).not.toContain('window.innerWidth < 1024\n            ? { width: "100%" }');
+  it("removes hardcoded tablet-breaking inline width on MediaInspectorPanel and fixed marginRight on ConversationViewer", async () => {
+    Object.defineProperty(window, "innerWidth", { value: 900, configurable: true });
+    await act(async () => {
+      root.render(
+        <SidebarProvider>
+          <MediaInspectorPanel />
+        </SidebarProvider>,
+      );
+    });
+    const aside = host.querySelector("aside");
+    expect(aside).not.toBeNull();
+    expect(aside!.className).toContain("lg:w-[var(--panel-dock-width)]");
+    expect(aside!.className).toContain("max-lg:sm:w-[460px]");
+    expect(aside!.style.width).not.toBe("100%");
 
-    const viewer = readFileSync(resolve(process.cwd(), "src/components/viewers/ConversationViewer.tsx"), "utf8");
-    expect(viewer).toContain("ask-center-pane");
-    expect(viewer).not.toContain('clamp(380px, 32vw, 540px)');
+    await act(async () => {
+      root.render(<ConversationViewer documentId="doc-layout-1" totalMessages={0} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(host.querySelector(".ask-center-pane")).not.toBeNull();
+    expect(host.innerHTML).not.toContain("clamp(380px, 32vw, 540px)");
   });
 
-  it("centers workbench stage images horizontally and vertically in docked and fullscreen modes", () => {
+  it("centers workbench stage images horizontally and vertically in docked and fullscreen modes", async () => {
     const dockedHtml = renderToString(
       createElement(ImagePreview, { src: "https://example.com/demo.webp", alt: "demo", variant: "stage" }),
     );
@@ -181,7 +276,14 @@ describe("3-column CSS & layout structural guards", () => {
     );
     expect(fullHtml).toContain("max-h-[calc(100dvh-56px)]");
 
-    const inspector = readFileSync(resolve(process.cwd(), "src/components/viewers/MediaInspectorPanel.tsx"), "utf8");
-    expect(inspector).toContain('variant="stage"');
+    // Verify MediaInspectorPanel renders active image using ImagePreview variant="stage"
+    await act(async () => {
+      root.render(
+        <SidebarProvider>
+          <MediaInspectorPanel />
+        </SidebarProvider>,
+      );
+    });
+    expect(host.querySelector('[data-workbench-image-stage="true"]')).not.toBeNull();
   });
 });

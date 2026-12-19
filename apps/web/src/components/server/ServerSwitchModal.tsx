@@ -21,6 +21,7 @@ import {
 import { Btn, Chip, GhostInput, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { LocalServerCard } from "@/components/server/LocalServerCard";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface ServerSwitchModalProps {
   open?: boolean;
@@ -101,7 +102,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
             setCurrentServer(info.current.replace(/\/+$/, ""));
             return;
           }
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("ServerSwitchModal:init", err); }
       }
       const custom = getCustomServerUrl();
       if (custom) {
@@ -191,7 +192,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
       if (resetAuth) {
         try {
           localStorage.removeItem("dr_token");
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("ServerSwitchModal:handleSwitch", err); }
       }
       resetUserSessionState();
 
@@ -204,7 +205,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
             window.location.href = clean;
             return;
           }
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("ServerSwitchModal:handleSwitch:L207", err); }
         window.location.reload();
       }, 500);
     } catch (err: unknown) {

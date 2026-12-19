@@ -5,15 +5,28 @@ import { usePathname, useRouter } from "next/navigation";
 import { api, invalidateApiCache, UserInfo } from "./api-client";
 import { clearAllAskCaches } from "./ask/cache";
 import { desktop } from "./desktop";
+import { logWebDiagIfUnexpected } from "./diag-log";
 import { resetLiveEvents, wakeLiveEvents } from "./live-events";
+import { clearMediaTicket, ensureMediaTicket } from "./media-ticket";
 import { startNotificationFeedPoller } from "./native-notify";
+import {
+  _getToken,
+  clearStoredRefreshToken,
+  getStoredRefreshToken,
+  setStoredRefreshToken,
+  subscribeAuthSessionChange,
+  trySingleFlightRefresh,
+} from "./server-endpoint";
 import { clearVideoCache } from "./video-cache";
 
 /**
  * Flush all user-scoped in-memory caches, ETag tables, live SSE connections,
- * Ask local snapshots, and video cache entries when signing out or switching accounts.
+ * Ask local snapshots, refresh tokens, scoped media tickets, and video cache entries
+ * when signing out or switching accounts.
  */
 export function resetUserSessionState(): void {
+  clearStoredRefreshToken();
+  clearMediaTicket();
   invalidateApiCache();
   resetLiveEvents();
   clearAllAskCaches();
@@ -25,7 +38,7 @@ interface AuthState {
   token: string | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  setAccessToken: (token: string) => Promise<UserInfo>;
+  setAccessToken: (token: string, refreshToken?: string | null) => Promise<UserInfo>;
   register: (email: string, password: string, name?: string, inviteCode?: string) => Promise<UserInfo>;
   logout: () => void;
   refreshMe: () => Promise<UserInfo | null>;
@@ -49,17 +62,25 @@ const PUBLIC_PATHS = [
   "/support",
 ];
 
+function isAuth401Error(err: unknown): boolean {
+  const errMsg = err instanceof Error ? err.message : String(err || "");
+  return errMsg === "Unauthorized" || errMsg.includes("401");
+}
+
 /** Notify Electron main right after sign-in so the local daemon starts before /ask mounts. */
 async function notifyDesktopSignedIn(collectorToken: string | null | undefined): Promise<void> {
   const fn = desktop()?.auth?.signedIn;
   if (!fn) return;
   try {
     await Promise.race([
-      fn(collectorToken ?? undefined).catch(() => {}),
+      fn(collectorToken ?? undefined).catch((err) => {
+        logWebDiagIfUnexpected("auth-context:desktop-signed-in", err);
+      }),
       new Promise<void>((resolve) => setTimeout(resolve, 800)),
     ]);
-  } catch {
+  } catch (err) {
     /* fallback: main.ts also watches navigation */
+    logWebDiagIfUnexpected("auth-context:desktop-signed-in-race", err);
   }
 }
 
@@ -87,7 +108,8 @@ function getClientAuthToken(): string | null {
     clientTokenInitialized = true;
     try {
       clientTokenValue = localStorage.getItem("dr_token");
-    } catch {
+    } catch (err) {
+      logWebDiagIfUnexpected("auth-context:read-dr-token", err);
       clientTokenValue = null;
     }
   }
@@ -120,6 +142,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loading = !hydrated || (!isHandoffPath && Boolean(token) && !user && mePending);
   const didVerifyMountRef = useRef(false);
 
+  // Stay in sync when background apiFetch/authFetch silently rotates or revokes tokens on 401.
+  useEffect(() => {
+    return subscribeAuthSessionChange((event) => {
+      if (event.type === "refreshed") {
+        setToken(event.accessToken);
+        wakeLiveEvents();
+        return;
+      }
+      setUser(null);
+      setMePending(false);
+      setToken(null);
+    });
+  }, [setToken]);
+
   useEffect(() => {
     if (!hydrated || didVerifyMountRef.current) return;
     didVerifyMountRef.current = true;
@@ -127,36 +163,93 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // via URL fragment and immediately navigate to their destination.
     if (isHandoffPath) return;
 
-    // Only fetch /me if we have a token carried over from a previous session.
-    if (!token) return;
-    api.getMe(token)
-      .then((me) => {
-        setUser(me);
-        // Sliding window: ask the server for a fresh JWT on every app
-        // mount. With the default 30-day expiry, any user who opens the
-        // app at least once a month stays logged in forever. Best-effort
-        // — a stale token still gets caught by the /me 401 path above.
-        api.refreshToken(token)
-          .then((res) => {
-            if (res.access_token && res.access_token !== token) {
-              localStorage.setItem("dr_token", res.access_token);
-              setToken(res.access_token);
+    const persistRefreshed = (nextAccess: string, nextRefresh?: string | null, prevAccess?: string | null) => {
+      if (nextAccess && nextAccess !== prevAccess) {
+        localStorage.setItem("dr_token", nextAccess);
+        setToken(nextAccess);
+      }
+      if (nextRefresh) {
+        setStoredRefreshToken(nextRefresh);
+      }
+      if (nextAccess) {
+        void ensureMediaTicket(nextAccess);
+      }
+    };
+
+    const verifyMountSession = async () => {
+      try {
+        // Recover from a stored refresh token even if access token is missing.
+        if (!token) {
+          const storedRefresh = getStoredRefreshToken();
+          if (!storedRefresh) return;
+          const refreshed = await trySingleFlightRefresh();
+          if (refreshed.status === "refreshed" && refreshed.accessToken) {
+            const me = await api.getMe(refreshed.accessToken);
+            setUser(me);
+            setToken(refreshed.accessToken);
+            void ensureMediaTicket(refreshed.accessToken);
+          } else if (refreshed.status === "revoked") {
+            resetUserSessionState();
+            setToken(null);
+          }
+          return;
+        }
+
+        try {
+          const me = await api.getMe(token);
+          setUser(me);
+          const activeToken = _getToken() || token;
+          if (activeToken !== token) {
+            setToken(activeToken);
+          }
+          void ensureMediaTicket(activeToken);
+
+          // Sliding window: ask the server for a fresh JWT + refresh token on every app
+          // mount so active users stay logged in indefinitely. Best-effort — /me already succeeded.
+          api.refreshToken(activeToken, getStoredRefreshToken() ?? undefined)
+            .then((res) => {
+              persistRefreshed(res.access_token, res.refresh_token, activeToken);
+            })
+            .catch((err) => {
+              logWebDiagIfUnexpected("auth-context:mount-sliding-refresh", err);
+            });
+        } catch (err) {
+          // Only clear credentials if the server explicitly returned 401 Unauthorized.
+          // Aborted requests (e.g. user clicked reload or page navigated away),
+          // network timeouts, or transient 5xx errors must NEVER log the user out!
+          if (!isAuth401Error(err)) {
+            logWebDiagIfUnexpected("auth-context:mount-me", err);
+            return;
+          }
+
+          const storedRefresh = getStoredRefreshToken();
+          if (storedRefresh) {
+            try {
+              const refreshed = await api.refreshToken(token, storedRefresh);
+              if (refreshed.access_token) {
+                persistRefreshed(refreshed.access_token, refreshed.refresh_token, token);
+                const me = await api.getMe(refreshed.access_token);
+                setUser(me);
+                return;
+              }
+            } catch (refreshErr) {
+              if (!isAuth401Error(refreshErr)) {
+                logWebDiagIfUnexpected("auth-context:mount-401-refresh", refreshErr);
+                return;
+              }
             }
-          })
-          .catch(() => { /* keep the original token; /me already validated it */ });
-      })
-      .catch((err) => {
-        // Only clear credentials if the server explicitly returned 401 Unauthorized.
-        // Aborted requests (e.g. user clicked reload or page navigated away),
-        // network timeouts, or transient 5xx errors must NEVER log the user out!
-        const errMsg = err instanceof Error ? err.message : String(err || "");
-        if (errMsg === "Unauthorized" || errMsg.includes("401")) {
+          }
+
           localStorage.removeItem("dr_token");
           resetUserSessionState();
           setToken(null);
         }
-      })
-      .finally(() => setMePending(false));
+      } finally {
+        setMePending(false);
+      }
+    };
+
+    void verifyMountSession();
   }, [hydrated, isHandoffPath, token, setToken]);
 
   // Periodic refresh while the tab stays open. Keeps long-running web
@@ -166,17 +259,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!token) return;
     const id = setInterval(() => {
-      api.refreshToken(token)
+      const activeToken = _getToken() || token;
+      api.refreshToken(activeToken, getStoredRefreshToken() ?? undefined)
         .then((res) => {
-          if (res.access_token && res.access_token !== token) {
+          if (res.access_token && res.access_token !== activeToken) {
             localStorage.setItem("dr_token", res.access_token);
             setToken(res.access_token);
           }
+          if (res.refresh_token) {
+            setStoredRefreshToken(res.refresh_token);
+          }
+          if (res.access_token) {
+            void ensureMediaTicket(res.access_token);
+          }
         })
-        .catch(() => { /* network blip — try again next tick */ });
+        .catch((err) => {
+          logWebDiagIfUnexpected("auth-context:periodic-refresh", err);
+        });
     }, 12 * 60 * 60 * 1000);
     return () => clearInterval(id);
   }, [token, setToken]);
+
+  // Keep short-lived scoped media ticket & HttpOnly cookie fresh on schedule and window focus/visibility resume.
+  useEffect(() => {
+    if (!token || typeof window === "undefined") return;
+    const renewTicket = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const activeToken = _getToken() || token;
+      if (activeToken) void ensureMediaTicket(activeToken);
+    };
+    const intervalId = setInterval(renewTicket, 4 * 60 * 1000);
+    window.addEventListener("focus", renewTicket);
+    document.addEventListener("visibilitychange", renewTicket);
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener("focus", renewTicket);
+      document.removeEventListener("visibilitychange", renewTicket);
+    };
+  }, [token]);
 
   // Start real-time local native notification feed listener across all pages
   useEffect(() => {
@@ -198,6 +318,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await api.login(email, password);
     resetUserSessionState();
     localStorage.setItem("dr_token", res.access_token);
+    if (res.refresh_token) {
+      setStoredRefreshToken(res.refresh_token);
+    }
+    void ensureMediaTicket(res.access_token);
     wakeLiveEvents();
     const me = await api.getMe(res.access_token);
     // Desktop hand-off: start the local daemon via Electron IPC BEFORE flipping React auth state,
@@ -208,9 +332,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(res.access_token);
   }, [setToken]);
 
-  const setAccessToken = useCallback(async (newToken: string) => {
+  const setAccessToken = useCallback(async (newToken: string, newRefreshToken?: string | null) => {
     resetUserSessionState();
     localStorage.setItem("dr_token", newToken);
+    if (newRefreshToken) {
+      setStoredRefreshToken(newRefreshToken);
+    }
+    void ensureMediaTicket(newToken);
     wakeLiveEvents();
     const me = await api.getMe(newToken);
     await notifyDesktopSignedIn(me.collector_token);
@@ -221,13 +349,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [setToken]);
 
   const register = useCallback(async (email: string, password: string, name?: string, inviteCode?: string) => {
-    return await api.register(email, password, name, inviteCode);
+    const res = await api.register(email, password, name, inviteCode);
+    if (res && "refresh_token" in res && typeof res.refresh_token === "string" && res.refresh_token) {
+      setStoredRefreshToken(res.refresh_token);
+    }
+    return res;
   }, []);
 
   const logout = useCallback(() => {
     const currentToken = token ?? getClientAuthToken();
     if (currentToken) {
-      void api.logout(currentToken).catch(() => {});
+      void api.logout(currentToken).catch((err) => {
+        logWebDiagIfUnexpected("auth-context:logout", err);
+      });
     }
     localStorage.removeItem("dr_token");
     resetUserSessionState();
@@ -243,7 +377,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const me = await api.getMe(token);
       setUser(me);
       return me;
-    } catch {
+    } catch (err) {
+      logWebDiagIfUnexpected("auth-context:refresh-me", err);
       return null;
     }
   }, [token]);

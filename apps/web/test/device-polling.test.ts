@@ -1,6 +1,71 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// @vitest-environment happy-dom
+import React, { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { getDevicesFreshMock, getAgentQuotasMock, authFetchMock, invalidateApiCacheSpy } = vi.hoisted(() => ({
+  getDevicesFreshMock: vi.fn(),
+  getAgentQuotasMock: vi.fn(),
+  authFetchMock: vi.fn(),
+  invalidateApiCacheSpy: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(""),
+  usePathname: () => "/ask",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, prefetch: _prefetch, ...props }: { href: string; children: ReactNode; prefetch?: boolean }) =>
+    React.createElement("a", { href, ...props }, children),
+}));
+
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/api-client")>();
+  return {
+    ...actual,
+    invalidateApiCache: (...args: unknown[]) => {
+      invalidateApiCacheSpy(...args);
+      return actual.invalidateApiCache(...(args as Parameters<typeof actual.invalidateApiCache>));
+    },
+    authFetch: (...args: unknown[]) => authFetchMock(...args),
+    api: {
+      ...actual.api,
+      getDevicesFresh: (...args: unknown[]) => getDevicesFreshMock(...args),
+      getDevices: vi.fn(async () => []),
+      getAgentQuotas: (...args: unknown[]) => getAgentQuotasMock(...args),
+      listAskConversations: vi.fn(async () => []),
+      listAskRuns: vi.fn(async () => []),
+      getRecentActiveConversation: vi.fn(async () => null),
+      listProjects: vi.fn(async () => []),
+      getTodos: vi.fn(async () => ({ counts: { open: 0 } })),
+      getMediaUploadConfig: vi.fn(async () => ({ max_attachment_mb: 500 })),
+    },
+  };
+});
+
+vi.mock("@/lib/sidebar-context", () => ({
+  useSidebar: () => ({ collapsed: false, toggleCollapsed: vi.fn(), setYielded: vi.fn() }),
+}));
+vi.mock("@/lib/plugins-context", () => ({
+  usePlugins: () => ({ isPluginReady: () => false, getPlugin: () => null }),
+}));
+vi.mock("@/lib/theme-context", () => ({
+  useTheme: () => ({ theme: "light", toggleTheme: vi.fn(), skin: "aurora" }),
+}));
+vi.mock("@/hooks/useClientEnv", () => ({
+  useIsDesktopApp: () => false,
+  useIsMacDesktop: () => false,
+  useIsClient: () => true,
+}));
+vi.mock("@/lib/desktop", () => ({ desktop: () => null }));
+vi.mock("@/components/UserMenu", () => ({ UserMenu: () => React.createElement("div", { "data-testid": "user-menu" }) }));
+vi.mock("@/lib/native-notify", () => ({
+  showInAppToast: vi.fn(),
+  triggerHapticFeedback: vi.fn(),
+  sendLocalNotification: vi.fn(),
+}));
 
 import {
   createDeviceWarmupGuard,
@@ -9,6 +74,13 @@ import {
   startDevicePolling,
   type PolledDevice,
 } from "../src/lib/ask/device-polling";
+import { clearAllAskCaches } from "../src/lib/ask/cache";
+import AskPage from "../src/app/ask/page";
+import { DevicesView } from "../src/components/devices/DevicesView";
+import Sidebar from "../src/components/layout/Sidebar";
+import { AgentQuotaPopover } from "../src/components/quota/AgentQuotaPopover";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // "单机版的第一次登录时显示设备离线" (2026-12-03) and
 // "从单机版切换到官方云服务版后，首次登录，本机的设备显示不在线" (2026-12-05):
@@ -16,8 +88,49 @@ import {
 // while the local daemon was still starting; it now reacts immediately to SSE/daemon wakeups and keeps fast
 // polling during post-login warmup until this machine is online.
 describe("ask page device polling", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    clearAllAskCaches();
+    window.history.replaceState(null, "", "/ask");
+    const store = new Map<string, string>([["dr_token", "tok-poll"]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() {
+        return store.size;
+      },
+    });
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    getDevicesFreshMock.mockReset().mockResolvedValue([
+      { id: "d1", device_id: "mac-local", name: "Mac", online: false, last_heartbeat: null, document_count: 0 },
+    ]);
+    getAgentQuotasMock.mockReset().mockResolvedValue({ tools: {}, device_online: true });
+    invalidateApiCacheSpy.mockReset();
+    authFetchMock.mockReset().mockImplementation(async () =>
+      new Response(JSON.stringify([{ id: "d1", device_id: "mac-local", name: "Mac", online: false, tools: [] }]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    clearAllAskCaches();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   const setup = (responses: PolledDevice[][], visible = () => true) => {
     let list: PolledDevice[] = [{ device_id: "win", online: false, last_heartbeat: "2026-11-30T14:10:35Z" }];
@@ -154,24 +267,106 @@ describe("ask page device polling", () => {
     stop();
   });
 
-  it("the ask page uses it, bypassing the 60 s response cache", () => {
-    const page = readFileSync(join(__dirname, "../src/app/ask/page.tsx"), "utf8");
-    expect(page).toMatch(/startDevicePolling\(\{\s*fetch: \(\) => api\.getDevicesFresh\(\)/);
-    expect(page).toContain("createDeviceWarmupGuard(");
-    expect(page).toContain("subscribeDeviceWakeups(");
+  it("the ask page uses it, bypassing the 60 s response cache", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(React.createElement(AskPage));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const initialCalls = getDevicesFreshMock.mock.calls.length;
+
+      // After FAST_POLL_MS (5 s) while device is offline, AskPage polls via api.getDevicesFresh() (not cached getDevices)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FAST_POLL_MS + 50);
+      });
+      expect(getDevicesFreshMock.mock.calls.length).toBeGreaterThan(initialCalls);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 
-  it("wires live device_status & quota invalidation across live-events, DevicesView, Sidebar and quota popover", () => {
-    const live = readFileSync(join(__dirname, "../src/lib/live-events.ts"), "utf8");
-    const devicesView = readFileSync(join(__dirname, "../src/components/devices/DevicesView.tsx"), "utf8");
-    const sidebar = readFileSync(join(__dirname, "../src/components/layout/Sidebar.tsx"), "utf8");
-    const popover = readFileSync(join(__dirname, "../src/components/quota/AgentQuotaPopover.tsx"), "utf8");
-    expect(live).toContain('event.type === "device_status"');
-    expect(live).toContain('invalidateApiCache("/api/devices")');
-    expect(live).toContain('invalidateApiCache("/api/agent/quotas")');
-    expect(devicesView).toContain("startDevicePolling(");
-    expect(devicesView).toContain("useRouteShown(");
-    expect(sidebar).toContain("subscribeDeviceWakeups(");
-    expect(popover).toContain("skipCache: true");
+  it("wires live device_status & quota invalidation across live-events, DevicesView, Sidebar and quota popover", async () => {
+    // 1) live-events.ts invalidates /api/devices and /api/agent/quotas on SSE device_status
+    vi.resetModules();
+    const enc = new TextEncoder();
+    let sseCtrl: ReadableStreamDefaultController<Uint8Array> | null = null;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/events/stream")) {
+        return new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          const body = new ReadableStream<Uint8Array>({ start: (c) => void (sseCtrl = c) });
+          resolve(new Response(body, { status: 200 }));
+        });
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+
+    const realLiveMod = await import("../src/lib/live-events");
+    const offStatus = realLiveMod.onLiveEvent("device_status", () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    invalidateApiCacheSpy.mockClear();
+    sseCtrl!.enqueue(enc.encode('event: device_status\ndata: {"type":"device_status","data":{"device_id":"mac","online":true},"timestamp":1}\n\n'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(invalidateApiCacheSpy).toHaveBeenCalledWith("/api/devices");
+    expect(invalidateApiCacheSpy).toHaveBeenCalledWith("/api/agent/quotas");
+    offStatus();
+    realLiveMod.resetLiveEvents();
+
+    // 2) DevicesView starts fast polling and re-fetches on route shown
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      authFetchMock.mockClear();
+      await act(async () => {
+        root.render(React.createElement(DevicesView));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const initialAuthFetches = authFetchMock.mock.calls.length;
+      expect(initialAuthFetches).toBeGreaterThanOrEqual(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FAST_POLL_MS + 50);
+      });
+      expect(authFetchMock.mock.calls.length).toBeGreaterThan(initialAuthFetches);
+
+      // 3) Sidebar subscribes to device wakeups and refreshes via getDevicesFresh
+      getDevicesFreshMock.mockClear();
+      await act(async () => {
+        root.render(React.createElement(Sidebar, { open: true, onClose: vi.fn() }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const sidebarCallsBefore = getDevicesFreshMock.mock.calls.length;
+      await act(async () => {
+        window.dispatchEvent(new Event("memento_app_active"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(getDevicesFreshMock.mock.calls.length).toBeGreaterThan(sidebarCallsBefore);
+
+      // 4) AgentQuotaPopover calls api.getAgentQuotas with skipCache: true when opened
+      getAgentQuotasMock.mockClear();
+      await act(async () => {
+        root.render(React.createElement(AgentQuotaPopover, { isOpen: true, onClose: vi.fn(), deviceId: "mac-local" }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(getAgentQuotasMock).toHaveBeenCalledWith("mac-local", expect.objectContaining({ skipCache: true }));
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });

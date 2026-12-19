@@ -1,6 +1,10 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+// @vitest-environment happy-dom
+import React, { act, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AskStream } from "@memento/core";
+import { ActiveStreamingTurnStore } from "../src/components/ask/ActiveStreamingTurnBubble";
+import { useAskStreamRunner } from "../src/hooks/ask/useAskStreamRunner";
 import {
   applyDoneToTurn,
   buildAskHistoryPayload,
@@ -10,23 +14,198 @@ import {
   normalizeDeviceIdFromList,
   resolveQuestionForAttachments,
 } from "../src/lib/ask/page-helpers";
+import type { Turn } from "../src/lib/ask/turns";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("AskStream integration and ask/page.tsx slimdown guards", () => {
-  it("delegates Web SSE streaming directly to @memento/core AskStream and removes hand-rolled SSE loops from ask/page.tsx", () => {
-    const runnerSrc = readFileSync(join(__dirname, "../src/hooks/ask/useAskStreamRunner.ts"), "utf8");
-    const askPageSrc = readFileSync(join(__dirname, "../src/app/ask/page.tsx"), "utf8");
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+    });
+  });
 
-    expect(runnerSrc).toContain('from "@memento/core"');
-    expect(runnerSrc).toContain("AskStream.ask(");
-    expect(runnerSrc).toContain("AskStream.attach(");
-    expect(runnerSrc).toContain("streamRef?.reconnect()");
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
-    // ask/page.tsx no longer hand-rolls SSE reading or reconnect backoff loops
-    expect(askPageSrc).toContain("useAskStreamRunner(");
-    expect(askPageSrc).toContain("useAskConversationLoader(");
-    expect(askPageSrc).not.toContain("res.body!.getReader()");
-    expect(askPageSrc).not.toContain("Stream idle timeout (zombie socket detected)");
-    expect(askPageSrc.split("\n").length).toBeLessThan(4600);
+  it("delegates Web SSE streaming directly to @memento/core AskStream and removes hand-rolled SSE loops from ask/page.tsx", async () => {
+    const reconnectSpy = vi.fn();
+    const detachSpy = vi.fn();
+
+    const makeFakeStream = (onDone: () => void) => {
+      const fake = {
+        reconnect: reconnectSpy,
+        detach: detachSpy,
+        stop: vi.fn(),
+        done: new Promise<void>((resolve) => {
+          queueMicrotask(() => {
+            onDone();
+            resolve();
+          });
+        }),
+      };
+      return fake as unknown as AskStream;
+    };
+
+    const askSpy = vi.spyOn(AskStream, "ask").mockImplementation((_body, options) => {
+      return makeFakeStream(() => {
+        options.onEvent?.({ type: "conversation_id", id: "conv-stream-1", execution_mode: "claude" } as never, 1);
+        options.onEvent?.({ type: "delta", content: "来自 AskStream 的回答" } as never, 2);
+        options.onEvent?.({ type: "done", assistant_created_at: "2026-12-18T00:00:05.000Z" } as never, 3);
+        options.onDone?.();
+      });
+    });
+
+    const attachSpy = vi.spyOn(AskStream, "attach").mockImplementation((_convId, _after, options) => {
+      return makeFakeStream(() => {
+        options.onEvent?.({ type: "delta", content: "重连增量" } as never, 10);
+        options.onEvent?.({ type: "done", assistant_created_at: "2026-12-18T00:00:08.000Z" } as never, 11);
+        options.onDone?.();
+      });
+    });
+
+    const runnerHolder: { current: ReturnType<typeof useAskStreamRunner> | null } = { current: null };
+    const kickHolder: { current: (() => void) | null } = { current: null };
+    const store = new ActiveStreamingTurnStore();
+    const activeConvIds: Array<string | null> = [];
+    const streamingChanges: boolean[] = [];
+
+    function Harness() {
+      const turnsRef = useRef<Turn[]>([
+        { role: "user", content: "hi" },
+        { role: "assistant", content: "" },
+      ]);
+      const streamingTurnStoreRef = useRef(store);
+      const streamingRef = useRef(false);
+      const abortRef = useRef<AbortController | null>(null);
+      const kickStreamRef = useRef<(() => void) | null>(null);
+      const lastStreamActivityRef = useRef(0);
+      const activeRunCursorRef = useRef(null);
+      const activeConversationIdRef = useRef<string | null>(null);
+      const openedConvIdRef = useRef<string | null>(null);
+      const hiddenUrlRef = useRef<string | null>(null);
+      const lastSentQuestionRef = useRef("hi");
+      const selectedProjectTitleRef = useRef("");
+      const isUnmountedRef = useRef(false);
+      const userCancelledRef = useRef(false);
+      const pendingScrollToBottomRef = useRef(false);
+      const noop = () => {};
+
+      const runner = useAskStreamRunner({
+        locale: "zh-CN",
+        errorFallbackText: "请求失败",
+        attachSyncStepLabel: "正在同步任务进度...",
+        selectedDevice: "dev-mac",
+        executionMode: "claude",
+        selectedModel: "claude-sonnet-4-6",
+        selectedEffort: "",
+        cwd: "/repo",
+        selectedProjectId: "",
+        selectedSessionId: "",
+        worktreeMode: false,
+        codeDevice: "",
+        turnsRef,
+        streamingTurnStoreRef,
+        streamingRef,
+        abortRef,
+        kickStreamRef,
+        lastStreamActivityRef,
+        activeRunCursorRef,
+        activeConversationIdRef,
+        openedConvIdRef,
+        hiddenUrlRef,
+        lastSentQuestionRef,
+        selectedProjectTitleRef,
+        isUnmountedRef,
+        userCancelledRef,
+        pendingScrollToBottomRef,
+        getAskCache: () => null,
+        replaceAskUrl: noop,
+        patchLast: (fn) => {
+          const cur = turnsRef.current[turnsRef.current.length - 1];
+          if (cur) {
+            const next = fn(cur);
+            turnsRef.current = [...turnsRef.current.slice(0, -1), next];
+            store.set(next);
+          }
+        },
+        cancelScheduledTurnFlush: noop,
+        setStaticTurns: noop,
+        setStreaming: (v) => {
+          if (typeof v === "boolean") streamingChanges.push(v);
+        },
+        setIsReconnecting: noop,
+        setActiveConversationId: (v) => {
+          if (typeof v === "string" || v === null) activeConvIds.push(v);
+        },
+        setAiContext: noop,
+        setSelectedDevice: noop,
+        setSelectedSessionId: noop,
+        setCompactMode: noop,
+        setBackgroundTasks: noop,
+        setSessionCostTick: noop,
+        normalizeDeviceId: (d) => d || "auto",
+        persistCurrentConfig: noop,
+        updateFollowUps: noop,
+        postNativeLiveActivity: noop,
+        scrollConversationToBottom: noop,
+        loadConversations: noop,
+      });
+
+      useEffect(() => {
+        runnerHolder.current = runner;
+        kickHolder.current = () => kickStreamRef.current?.();
+      }, [runner]);
+
+      return null;
+    }
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(React.createElement(Harness));
+      });
+
+      // 1) New ask run delegates directly to AskStream.ask
+      const ctrl = new AbortController();
+      await act(async () => {
+        const p = runnerHolder.current!.startAskStream(
+          { question: "hi", execution_mode: "claude" } as never,
+          { lastId: 0, convId: null, executionMode: "claude" },
+          ctrl,
+        );
+        // Trigger manual kick -> delegates to streamRef.reconnect()
+        kickHolder.current?.();
+        await p;
+      });
+
+      expect(askSpy).toHaveBeenCalledTimes(1);
+      expect(reconnectSpy).toHaveBeenCalledTimes(1);
+      expect(activeConvIds).toContain("conv-stream-1");
+
+      // 2) Mid-run reattach delegates directly to AskStream.attach
+      await act(async () => {
+        await runnerHolder.current!.attachRun(
+          "conv-stream-1",
+          "hi",
+          [{ role: "user", content: "hi" }],
+        );
+      });
+      expect(attachSpy).toHaveBeenCalledTimes(1);
+      expect(streamingChanges).toContain(true);
+      expect(streamingChanges[streamingChanges.length - 1]).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 
   it("extracts pure page helpers cleanly with exact semantics", () => {

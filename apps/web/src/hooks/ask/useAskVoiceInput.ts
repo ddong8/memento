@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { AskComposerHandle } from "@/components/ask/AskComposer";
 import { showInAppToast } from "@/lib/native-notify";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface UseAskVoiceInputParams {
   isZh: boolean;
@@ -58,7 +59,7 @@ export function useAskVoiceInput({
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("useAskVoiceInput:useAskVoiceInput", err); }
         recognitionRef.current = null;
       }
     };
@@ -69,14 +70,14 @@ export function useAskVoiceInput({
     if (typeof window !== "undefined" && window.__memento_haptic) {
       try {
         window.__memento_haptic("medium");
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("useAskVoiceInput:useAskVoiceInput:L72", err); }
     }
 
     if (isRecordingVoice) {
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
-        } catch {}
+        } catch (err) { logWebDiagIfUnexpected("useAskVoiceInput:useAskVoiceInput:L79", err); }
       }
       setIsRecordingVoice(false);
       return;

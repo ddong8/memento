@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "@/components/icons/BrandIcons";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface WeChatPluginConfig {
   api_base_url?: string;
@@ -93,7 +94,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
     if (coverObjectUrlRef.current) {
       try {
         URL.revokeObjectURL(coverObjectUrlRef.current);
-      } catch {}
+      } catch (err) { logWebDiagIfUnexpected("WeChatPublishModal:op", err); }
       coverObjectUrlRef.current = null;
     }
   }, []);

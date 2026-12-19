@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 import { useI18n } from "@/lib/i18n";
 import styles from "./Landing.module.css";
 import { Icon } from "@/components/aurora/Icon";
@@ -32,7 +33,11 @@ export function DesktopBlock() {
           });
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!ac.signal.aborted) {
+          logWebDiagIfUnexpected("landing.update_check_failed", err);
+        }
+      });
     return () => ac.abort();
   }, []);
 
@@ -245,26 +250,13 @@ function DownloadTile({
   hasRightBorder: boolean;
 }) {
   const { t } = useI18n();
-  const [hovered, setHovered] = useState(false);
 
   return (
     <a
       href={RELEASES_LATEST}
       target="_blank"
       rel="noreferrer"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      className={`${styles.download} ${hasRightBorder ? "border-b lg:border-b-0 lg:border-r" : ""}`}
-      style={{
-        textDecoration: "none",
-        borderColor: "rgba(255,255,255,0.08)",
-        background: hovered
-          ? "rgba(139,92,246,0.12)"
-          : featured
-            ? "rgba(255,255,255,0.025)"
-            : "transparent",
-        transition: "background-color 150ms ease",
-      }}
+      className={`${styles.download} ${styles.downloadTile} ${featured ? styles.downloadTileFeatured : ""} ${hasRightBorder ? "border-b lg:border-b-0 lg:border-r" : ""}`}
     >
       <div className={styles.downloadTop}>
         <div
@@ -282,17 +274,7 @@ function DownloadTile({
         >
           <Icon name={icon} size={17} />
         </div>
-        <span
-          style={{
-            color: hovered ? "#C4B5FD" : "rgba(243,242,250,0.74)",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            fontSize: 12,
-            fontWeight: 500,
-            transition: "color 150ms ease",
-          }}
-        >
+        <span className={styles.downloadAction}>
           <span>{t.landing.desktop_btn}</span>
           <Icon name="arrow_right" size={13} />
         </span>

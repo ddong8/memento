@@ -1,4 +1,13 @@
-import { _getToken, getApiBase, isServerSwitchingInProgress, redirectToLogin } from "../server-endpoint";
+import {
+  _getToken,
+  getApiBase,
+  getStoredRefreshToken,
+  isAuthBootstrapUrl,
+  isServerSwitchingInProgress,
+  redirectToLogin,
+  revokeClientAuthSession,
+  trySingleFlightRefresh,
+} from "../server-endpoint";
 import { LruMap } from "../lru-map";
 import { invalidateDedupeKey } from "../request-dedupe";
 import type { Json } from "../api-types";
@@ -111,22 +120,40 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
   }
 
   const run = (async () => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let signal = init.signal;
-    if (timeoutMs && timeoutMs > 0) {
-      const ctrl = new AbortController();
-      if (init.signal) {
-        if (init.signal.aborted) ctrl.abort(init.signal.reason);
-        else init.signal.addEventListener("abort", () => ctrl.abort(init.signal?.reason), { once: true });
+    const fetchOnce = async (reqHeaders: Record<string, string>): Promise<Response> => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let signal = init.signal;
+      if (timeoutMs && timeoutMs > 0) {
+        const ctrl = new AbortController();
+        if (init.signal) {
+          if (init.signal.aborted) ctrl.abort(init.signal.reason);
+          else init.signal.addEventListener("abort", () => ctrl.abort(init.signal?.reason), { once: true });
+        }
+        timer = setTimeout(() => ctrl.abort(new DOMException("Request timed out", "AbortError")), timeoutMs);
+        signal = ctrl.signal;
       }
-      timer = setTimeout(() => ctrl.abort(new DOMException("Request timed out", "AbortError")), timeoutMs);
-      signal = ctrl.signal;
-    }
-    let res: Response;
-    try {
-      res = await fetch(fullUrl, { ...init, headers, signal });
-    } finally {
-      if (timer) clearTimeout(timer);
+      try {
+        return await fetch(fullUrl, { ...init, headers: reqHeaders, signal });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    let res = await fetchOnce(headers);
+    if (res.status === 401 && typeof window !== "undefined" && !isPublic) {
+      if (isServerSwitchingInProgress()) throw new Error("Unauthorized");
+      if (!isAuthBootstrapUrl(path) && getStoredRefreshToken()) {
+        const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: jwt });
+        if (refreshed.status === "refreshed" && refreshed.accessToken) {
+          const retryHeaders: Record<string, string> = {
+            ...headers,
+            Authorization: `Bearer ${refreshed.accessToken}`,
+          };
+          res = await fetchOnce(retryHeaders);
+        } else if (refreshed.status === "transient_error") {
+          throw new Error("Auth refresh temporarily unavailable");
+        }
+      }
     }
     if (res.status === 304 && etagEntry) {
       return etagEntry.data as T;
@@ -136,7 +163,7 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
         if (isServerSwitchingInProgress()) throw new Error("Unauthorized");
         const onAuthPage = window.location.pathname.startsWith("/auth/");
         const onLanding = window.location.pathname === "/";
-        localStorage.removeItem("dr_token");
+        revokeClientAuthSession();
         if (!onAuthPage && !onLanding) redirectToLogin();
         throw new Error("Unauthorized");
       }

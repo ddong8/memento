@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { Glass } from "@/components/aurora/primitives";
 import { api } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 
 /**
  * Desktop OAuth loopback bridge — the tail of the native GitHub sign-in flow.
@@ -53,8 +54,8 @@ export default function AuthDesktopPage() {
     let jwt: string | null = null;
     try {
       jwt = localStorage.getItem("dr_token");
-    } catch {
-      /* storage blocked — treated as missing below */
+    } catch (err) {
+      logWebDiag("auth.desktop_read_jwt_failed", err);
     }
     if (!jwt) {
       queueMicrotask(() => setFailed(true));

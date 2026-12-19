@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
+import { logWebDiag } from "@/lib/diag-log";
 import { Icon, CategoryIcon } from "@/components/aurora/Icon";
 import { Btn, Glass, SectionLabel, TopBar } from "@/components/aurora/primitives";
 
@@ -23,10 +24,14 @@ export default function DeviceToolProjectPage() {
 
   useEffect(() => {
     authFetch(`${getApiBase()}/api/hierarchy/devices/${deviceId}/tools/${toolId}/files?project_id=${projectId}&limit=100`)
-      .then((r) => r.json()).then((d) => { setFiles(d.files); setTotal(d.total); }).catch(() => {});
+      .then((r) => r.json()).then((d) => { setFiles(d.files); setTotal(d.total); }).catch((err) => {
+        logWebDiag("devices.project_files_failed", err, { deviceId, toolId, projectId });
+      });
     if (projectId !== "none") {
       authFetch(`${getApiBase()}/api/projects/${projectId}`)
-        .then((r) => r.json()).then(setProject).catch(() => {});
+        .then((r) => r.json()).then(setProject).catch((err) => {
+          logWebDiag("devices.project_detail_failed", err, { projectId });
+        });
     }
   }, [deviceId, toolId, projectId]);
 

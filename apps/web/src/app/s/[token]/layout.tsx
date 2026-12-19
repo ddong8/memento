@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { logWebDiag } from "@/lib/diag-log";
 
 interface PublicShareMetaPreview {
   kind: "timeline" | "daily" | "memory" | "conversation";
@@ -42,8 +43,9 @@ async function fetchPublicShareMeta(token: string): Promise<PublicShareMetaPrevi
       if (res.ok) {
         return (await res.json()) as PublicShareMetaPreview;
       }
-    } catch {
+    } catch (err) {
       // Try next internal endpoint
+      logWebDiag("share.layout_meta_probe_failed", err, { base });
     }
   }
   return null;
@@ -62,8 +64,9 @@ async function resolveRequestOrigin(): Promise<string> {
       const proto = rawProto === "http" || rawProto === "https" ? rawProto : "http";
       return `${proto}://${rawHost}`;
     }
-  } catch {
+  } catch (err) {
     // ignore outside request context
+    logWebDiag("share.layout_origin_resolve_failed", err);
   }
   return "https://mem.ihasy.com";
 }

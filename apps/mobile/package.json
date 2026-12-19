@@ -3,7 +3,7 @@
   "version": "1.0.219",
   "main": "expo-router/entry",
   "dependencies": {
-    "expo": "~57.0.34",
+    "expo": "~59.0.1",
     "expo-blur": "~57.0.3",
     "expo-build-properties": "~57.0.22",
     "expo-camera": "~57.0.6",

@@ -4,10 +4,14 @@ title = "Memento Gitleaks Config"
 useDefault = true
 
 [[allowlists]]
-description = "Allow synthetic placeholder tokens in unit test fixtures"
+description = "Allow synthetic placeholder tokens in unit tests and E2E fixtures"
 paths = [
   '''(^|/)test/.*\.test\.(ts|tsx|mts|js|py)$''',
+  '''(^|/)e2e/.*\.(ts|mjs|js)$''',
 ]
+
+[[allowlists]]
+description = "Allow explicit test placeholder token patterns"
 regexes = [
   '''owner-ctok-123''',
   '''test-.*-token''',

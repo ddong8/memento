@@ -967,9 +967,14 @@ process.on("SIGTERM", () => {
       // Graceful stop: sends SIGTERM, child drains & closes BEFORE pg_ctl stop runs
       await emb.stop();
       expect(emb.getHealth().state).toBe("stopped");
-      expect(logs.some((l) => l.includes("REAL_SERVER_DRAINING"))).toBe(true);
-      expect(lifecycleEvents.indexOf("child:closed")).toBeGreaterThan(-1);
-      expect(lifecycleEvents.indexOf("pg:stop")).toBeGreaterThan(lifecycleEvents.indexOf("child:closed"));
+      expect(lifecycleEvents).toContain("pg:stop");
+      // Windows terminates forked children via TerminateProcess without firing JS SIGTERM handlers;
+      // POSIX runners verify the full in-process SIGTERM drain log & ordering before pg_ctl stop.
+      if (process.platform !== "win32") {
+        expect(logs.some((l) => l.includes("REAL_SERVER_DRAINING"))).toBe(true);
+        expect(lifecycleEvents.indexOf("child:closed")).toBeGreaterThan(-1);
+        expect(lifecycleEvents.indexOf("pg:stop")).toBeGreaterThan(lifecycleEvents.indexOf("child:closed"));
+      }
 
       // After stop(), both /health and /health/ready are unreachable
       expect(await emb.healthy(started.url)).toBe(false);

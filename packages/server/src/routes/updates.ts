@@ -11,6 +11,7 @@ import type { Redis } from "ioredis";
 import type { Settings } from "../config";
 import type { AppEnv } from "../context";
 import { HttpError, queryRequiredString } from "../http";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const updateRoutes = new Hono<AppEnv>();
 
@@ -199,13 +200,13 @@ async function refreshGithubRelease(settings: Settings, redis?: Redis | null): P
             releaseCache.data = data;
             if (redis) {
               const staleTtl = Math.max(settings.updateCacheTtl * 6, 3600);
-              await redis.set(`${REDIS_RELEASE_PREFIX}${repo}`, JSON.stringify({ time: fetchedAt, data }), "EX", staleTtl).catch(() => {});
+              await redis.set(`${REDIS_RELEASE_PREFIX}${repo}`, JSON.stringify({ time: fetchedAt, data }), "EX", staleTtl).catch((diagErr) => { logServerDiagIfUnexpected("updates.task.L202", diagErr); });
             }
             return data;
           }
         }
-      } catch {
-        /* try next mirror */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("updates.task.L207", diagErr);
       }
     }
     return releaseCache.repo === repo ? releaseCache.data : null;
@@ -246,8 +247,8 @@ export async function fetchLatestGithubRelease(settings: Settings, forceRefresh 
           return parsed.data;
         }
       }
-    } catch {
-      /* ignore Redis read failure */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("updates.fetchLatestGithubRelease.L249", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
 
@@ -501,8 +502,8 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
         const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream<Uint8Array>;
         return new Response(stream, { status: 200, headers });
       }
-    } catch {
-      /* fall through to GitHub */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("updates.handleDownload.L504", diagErr);
     }
   }
 
@@ -549,8 +550,8 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
             return new Response(isHead ? null : new Uint8Array(bytes), { status: 200, headers: yamlHeaders });
           }
         }
-      } catch {
-        /* fall back */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("updates.handleDownload.L552", diagErr);
       }
     }
     const fallbackYaml = await synthesizeFallbackYaml(dir, safeName);
@@ -570,8 +571,8 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
         const loc = resp.headers.get("location");
         if (loc) return c.redirect(loc, 302);
       }
-    } catch {
-      /* fall back */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("updates.handleDownload.L573", diagErr);
     }
   }
 

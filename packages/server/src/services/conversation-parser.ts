@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 
 import { isAgentInjectedMessage, stripMementoContext } from "./injected-context";
 import { stripHallucinatedSystemMessages } from "./reply-sanitize";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export interface NormalizedMessage {
   role: string; // "user" | "assistant" | "system" | "tool"
@@ -575,8 +576,8 @@ export function parseConversationObject(obj: Record<string, unknown>, toolId: st
           try {
             const p = parsePythonLiteral(rawMsg);
             if (p && typeof p === "object" && !Array.isArray(p)) msgDict = p as Record<string, unknown>;
-          } catch {
-            /* ignore */
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("conversation-parser.parseConversationObject.L578", diagErr);
           }
         }
       } else if (rawMsg && typeof rawMsg === "object" && !Array.isArray(rawMsg)) {
@@ -864,8 +865,8 @@ export function* iterJsonObjects(rawContent: string): Generator<string> {
           i = lineEnd + 1;
           continue;
         }
-      } catch {
-        // Fall through to balanced-brace scanner (multi-line or concatenated JSON)
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("conversation-parser.iterJsonObjects.L867", diagErr, undefined, { ignoreSyntaxError: true });
       }
     }
     if (rawContent[i] === "{") {
@@ -879,8 +880,8 @@ export function* iterJsonObjects(rawContent: string): Generator<string> {
             i = end;
             continue;
           }
-        } catch {
-          /* advance to next line */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("conversation-parser.iterJsonObjects.L882", diagErr, undefined, { ignoreSyntaxError: true });
         }
       }
     }
@@ -1005,8 +1006,8 @@ function parseHermesSession(rawContent: string, offset: number, limit: number | 
           hError = String(orec.error ?? "");
           if (hError || (hExitCode !== null && hExitCode !== 0)) hStatus = "failed";
         }
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("conversation-parser.parseHermesSession.L1008", diagErr, undefined, { ignoreSyntaxError: true });
       }
       norm = makeMsg({ role: "tool", content: display, toolName, status: hStatus, exitCode: hExitCode, error: hError, timestamp });
     } else {
@@ -1230,8 +1231,8 @@ function parseGeminiSession(rawContent: string): NormalizedMessage[] {
         if ((msg.role === "user" || msg.role === "assistant") && copies.repeat(msg.role, msg.rawType, msg.timestamp, msg.content)) continue;
         out.push(msg);
       }
-    } catch {
-      // skip non-json
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("conversation-parser.parseGeminiSession.L1233", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   return out;

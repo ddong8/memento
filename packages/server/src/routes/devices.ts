@@ -74,6 +74,7 @@ import { findMachineByIdOrHash, normalizeDeviceName } from "../services/user-fil
 import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
 import { matchesEtag } from "../utils/common";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 // In-memory fallback command queue (when no Redis), bounded by TTL and hard caps
 const localCommandQueue = new Map<string, DeviceCommand[]>();
@@ -100,8 +101,8 @@ export async function enqueueCommand(deviceCollectorId: string, action: string, 
   if (r) {
     try {
       return await redisPushCmd(r, deviceCollectorId, action, payload);
-    } catch {
-      /* fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("devices.enqueueCommand.L103", diagErr);
     }
   }
   const nowSec = Date.now() / 1000;
@@ -130,8 +131,8 @@ async function listPendingCommands(deviceCollectorId: string): Promise<DeviceCom
   if (r) {
     try {
       out.push(...(await redisPendingCmds(r, deviceCollectorId)));
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiag("devices.listPendingCommands.L133", diagErr);
     }
   }
   return out;
@@ -148,8 +149,8 @@ async function ackDeviceCommand(deviceCollectorId: string, cmdId: number): Promi
   if (r) {
     try {
       await redisAckCmd(r, deviceCollectorId, cmdId);
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("devices.ackDeviceCommand.L151", diagErr);
     }
   }
 }
@@ -589,8 +590,8 @@ deviceRoutes.get("", async (c) => {
               if (tid && tid !== "system" && tid !== "workspace" && !list.includes(tid)) list.push(tid);
             }
           }
-        } catch {
-          /* ignore malformed discovery json */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("devices.top.L592", diagErr, undefined, { ignoreSyntaxError: true });
         }
       }
       await cacheSet(c.var.deps.redis(), statsCacheKey, { totals: totalsByName, tools: toolsByName }, 60);
@@ -797,7 +798,7 @@ deviceRoutes.post("/:device_db_id/command", async (c) => {
   }
 
   const cmdId = await enqueueCommand(machine.collectorTokenHash, action);
-  await wsManager.sendJson(machine.collectorTokenHash, { type: "commands_pending" }).catch(() => {});
+  await wsManager.sendJson(machine.collectorTokenHash, { type: "commands_pending" }).catch((diagErr) => { logServerDiagIfUnexpected("devices.top.L800", diagErr); });
   return c.json({ status: "queued", command_id: cmdId, action, device: machine.name });
 });
 
@@ -1172,8 +1173,8 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   const closeSafe = (controller: ReadableStreamDefaultController<Uint8Array>) => {
     try {
       controller.close();
-    } catch {
-      /* already closed */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("devices.closeSafe.L1175", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
     }
   };
 

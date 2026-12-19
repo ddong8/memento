@@ -13,6 +13,7 @@ import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterpri
 import { metrics } from "./metrics";
 import { isStandaloneMode, safeFetch } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const userCustomEmbeddingSettings = new WeakSet<object>();
 
@@ -235,11 +236,11 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
         { allowPrivate, rejectRedirects: userCustom },
       );
       if (resp.status === 429) {
-        await resp.body?.cancel().catch(() => {});
+        await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("embedding.embedBatch.L238", diagErr); });
         throw new EmbeddingRateLimited(resp.headers.get("retry-after") ?? "");
       }
       if (!resp.ok) {
-        await resp.body?.cancel().catch(() => {});
+        await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("embedding.embedBatch.L242", diagErr); });
         throw new Error(`Embedding API HTTP ${resp.status}`);
       }
       const json = (await resp.json()) as { data?: { index?: number; embedding: number[] }[] };
@@ -262,7 +263,7 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       { allowPrivate, rejectRedirects: userCustom },
     );
     if (!resp.ok) {
-      await resp.body?.cancel().catch(() => {});
+      await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("embedding.embedBatch.L265", diagErr); });
       throw new Error(`Embedding server HTTP ${resp.status}`);
     }
     const json = (await resp.json()) as { embeddings?: number[][] };
@@ -625,8 +626,8 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
       userSettingsCache.set(u.id, eff);
       if (isEmbeddingConfigured(eff)) anyUserConfigured = true;
     }
-  } catch {
-    /* fallback to global settings */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("embedding.embedPendingDocuments.L628", diagErr);
   }
 
   if (!globalConfigured && !anyUserConfigured) return { ...stats, unconfigured: true };

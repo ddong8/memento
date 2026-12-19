@@ -17,6 +17,7 @@ import { cleanUserVoice, CORRECTION_RE, SUBAGENT_PATH_REGEX } from "./dreaming-v
 import { recordMemoryFeedback } from "./guidance-service";
 import { getDraftProfile, getPublishedProfile, sanitizeProfileContent } from "./profile-read";
 import { cleanDeviceName, joinProfileScopes, normScopeName, PROFILE_MAX_CHARS, SCOPED_MAX_CHARS, splitProfileScopes } from "./profile-scopes";
+import { logServerDiag } from "../diag-log";
 
 export type CorrectionTopicRow = typeof correctionTopics.$inferSelect;
 export type CorrectionEventQuote = { quote: string; saidAt: string };
@@ -318,8 +319,8 @@ export async function sweepAutoAcceptablePendingTopics(
     try {
       const accepted = await acceptTopic(db, user, topic, null, false, { auto: true });
       promoted.push(accepted);
-    } catch {
-      /* keep pending if unexpected error */
+    } catch (diagErr) {
+      logServerDiag("correction-service.sweepAutoAcceptablePendingTopics.L321", diagErr);
     }
   }
   return promoted;
@@ -639,8 +640,8 @@ export async function learnFromCorrections(
           const accepted = await acceptTopic(db, user, topic, null, false, { auto: true });
           Object.assign(topic, accepted);
           autoAccepted.push(topic);
-        } catch {
-          /* unexpected error -> stay pending */
+        } catch (diagErr) {
+          logServerDiag("correction-service.learnFromCorrections.L642", diagErr);
         }
       }
 

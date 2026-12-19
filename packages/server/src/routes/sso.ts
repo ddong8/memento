@@ -7,7 +7,7 @@ import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 
 import { record as recordAudit } from "../audit";
 import type { UserRow } from "../auth/current-user";
-import { createAccessToken } from "../auth/jwt";
+import { createAccessToken, createRefreshToken } from "../auth/jwt";
 import type { Settings } from "../config";
 import { auditRequest, type AppEnv } from "../context";
 import type { Db } from "../db/client";
@@ -282,9 +282,17 @@ ssoRoutes.get("/callback", async (c) => {
   }
   await recordAudit(db, user, "auth.sso.login", auditRequest(c));
   const tv = typeof user.tokenVersion === "number" && Number.isInteger(user.tokenVersion) && user.tokenVersion >= 1 ? user.tokenVersion : 1;
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
-    tokenVersion: tv,
-  });
+  const [token, refreshToken] = await Promise.all([
+    createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+      tokenVersion: tv,
+    }),
+    createRefreshToken(user.id, user.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+      tokenVersion: tv,
+    }),
+  ]);
   const nextPath = sanitizeNext(data.next);
-  return c.redirect(`${frontendBase(settings)}/auth/callback#token=${token}&next=${encodeURIComponent(nextPath)}`, 302);
+  return c.redirect(
+    `${frontendBase(settings)}/auth/callback#token=${token}&refresh_token=${encodeURIComponent(refreshToken)}&next=${encodeURIComponent(nextPath)}`,
+    302,
+  );
 });

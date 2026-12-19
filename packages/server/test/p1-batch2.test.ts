@@ -93,9 +93,16 @@ describe.skipIf(!TEST_DB)("P1 batch 2 routes (against Postgres)", () => {
     const refl = await app.request("/api/proactive/test-evening-reflection", { method: "POST", headers: auth });
     expect(await refl.json()).toMatchObject({ status: "empty" });
 
-    // SSE stream yields keepalive and published event
+    // SSE stream yields keepalive and published event (using short-lived stream ticket)
+    const ticketRes = await app.request("/api/auth/media-ticket", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...auth },
+      body: JSON.stringify({ scope: "stream_ticket" }),
+    });
+    expect(ticketRes.status).toBe(200);
+    const { ticket: streamTicket } = (await ticketRes.json()) as { ticket: string };
     const ac = new AbortController();
-    const sseRes = await app.request(`/api/events/stream?token=${encodeURIComponent(tok)}`, { signal: ac.signal });
+    const sseRes = await app.request(`/api/events/stream?ticket=${encodeURIComponent(streamTicket)}`, { signal: ac.signal });
     expect(sseRes.status).toBe(200);
     expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
     const reader = sseRes.body!.getReader();

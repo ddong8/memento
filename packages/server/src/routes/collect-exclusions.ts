@@ -10,6 +10,7 @@ import { users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, queryRequiredString } from "../http";
 import { cluster } from "../services/cluster";
 import * as px from "../services/project-exclusion";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const collectExclusionRoutes = new Hono<AppEnv>();
 
@@ -38,8 +39,8 @@ function spawnPurge(db: Db, redis: Redis | null, userId: string, key: string): v
     } catch (err) {
       try {
         await px.updateExclusionEntry(db, userId, key, { state: "failed", error: String(err).slice(0, 300) });
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("collect-exclusions.spawnPurge.L41", diagErr);
       }
     } finally {
       await lock.release();

@@ -3,6 +3,7 @@
 import type { Redis } from "ioredis";
 
 import { HttpError } from "./http";
+import { logServerDiagIfUnexpected } from "./diag-log";
 
 const PREFIX = "rl:";
 const LOCAL_MAX_KEYS = 10_000;
@@ -25,8 +26,8 @@ async function count(redis: Redis | null, key: string): Promise<[number, number]
         const ttl = Number(res[1]?.[1] ?? 0);
         return [Number(value || 0), Math.max(ttl, 0)];
       }
-    } catch {
-      /* fall back */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("rate-limit.count.L28", diagErr);
     }
   }
   return localCount(key);
@@ -46,8 +47,8 @@ export async function hit(redis: Redis | null, key: string, window: number): Pro
       // SET NX EX + INCR together: the counter never exists without an expiry
       await redis.multi().set(PREFIX + key, "0", "EX", window, "NX").incr(PREFIX + key).exec();
       return;
-    } catch {
-      /* fall back */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("rate-limit.hit.L49", diagErr);
     }
   }
   const t = now();
@@ -69,8 +70,8 @@ export async function reset(redis: Redis | null, key: string): Promise<void> {
   if (redis) {
     try {
       await redis.del(PREFIX + key);
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("rate-limit.reset.L72", diagErr);
     }
   }
   local.delete(key);

@@ -72,7 +72,13 @@ describe("settings", () => {
     expect(s.passwordLogin).toBe(false);
     expect(s.port).toBe(9000);
     expect(s.registrationMode).toBe("open");
-    expect(s.accessTokenExpireMinutes).toBe(60 * 24 * 365 * 10);
+    expect(s.accessTokenExpireMinutes).toBe(60 * 24 * 7);
+    expect(s.refreshTokenExpireMinutes).toBe(60 * 24 * 365);
+    expect(s.mediaTicketTtlSeconds).toBe(900);
+    expect(s.allowLegacyQueryJwt).toBe(false);
+    expect(loadSettings({ MEMENTO_MEDIA_TICKET_TTL_SECONDS: "10" }).mediaTicketTtlSeconds).toBe(60);
+    expect(loadSettings({ MEMENTO_MEDIA_TICKET_TTL_SECONDS: "99999" }).mediaTicketTtlSeconds).toBe(3600);
+    expect(loadSettings({ MEMENTO_ALLOW_LEGACY_QUERY_JWT: "1" }).allowLegacyQueryJwt).toBe(true);
     expect(s.oidcDisplayName).toBe("企业账号");
     expect(plainDatabaseUrl("postgresql://a@b/c")).toBe("postgres://a@b/c");
     expect(parseBool("on", false)).toBe(true);

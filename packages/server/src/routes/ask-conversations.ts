@@ -42,6 +42,7 @@ import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
 import { matchesEtag } from "../utils/common";
 import { restoreCheckpointOnDevice } from "./git-review";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const CHECKPOINT_CONFIG_KEY = "_ai_compact";
 
@@ -76,7 +77,7 @@ function convEtag(
 export const etagMatches = matchesEtag;
 
 export async function bustConvList(deps: Deps, userId: string): Promise<void> {
-  await cacheDeletePrefix(deps.redis(), `ask_conv_list:${userId}:`).catch(() => {});
+  await cacheDeletePrefix(deps.redis(), `ask_conv_list:${userId}:`).catch((diagErr) => { logServerDiagIfUnexpected("ask-conversations.bustConvList.L79", diagErr); });
 }
 
 function cleanSourcePath(raw: string | null | undefined): string {
@@ -184,7 +185,7 @@ async function getProjectAndMachineMaps(deps: Deps, user: UserRow) {
       mach_rows_summary: machRowsSummary,
     },
     30,
-  ).catch(() => {});
+  ).catch((diagErr) => { logServerDiagIfUnexpected("ask-conversations.getProjectAndMachineMaps.L175", diagErr); });
 
   return { projIdMap, projSlugMap, projSlugToId, projPathMap, machMap, machRowsSummary };
 }
@@ -410,7 +411,7 @@ askConversationRoutes.get("/conversations", async (c) => {
     return bt - at;
   });
 
-  await cacheSet(deps.redis(), cacheKey, outItems, 60).catch(() => {});
+  await cacheSet(deps.redis(), cacheKey, outItems, 60).catch((diagErr) => { logServerDiagIfUnexpected("ask-conversations.top.L413", diagErr); });
   return c.json(outItems);
 });
 
@@ -850,11 +851,11 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
             })
             .catch(() => false);
           if (!sent) {
-            await enqueueCommand(targetMachine.collectorTokenHash, "session_rename", renamePayload).catch(() => {});
+            await enqueueCommand(targetMachine.collectorTokenHash, "session_rename", renamePayload).catch((diagErr) => { logServerDiagIfUnexpected("ask-conversations.top.L853", diagErr); });
           }
         }
-      } catch {
-        // non-critical: DB conversation title is already updated
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ask-conversations.top.L856", diagErr);
       }
     }
   }
@@ -871,8 +872,8 @@ askConversationRoutes.post("/conversations/:conv_id/compact", async (c) => {
   try {
     const body = await parseJsonObject(c);
     if (typeof body.keep_recent === "number") keepRecent = Math.max(2, Math.min(Math.trunc(body.keep_recent), 12));
-  } catch {
-    /* optional body */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ask-conversations.top.L874", diagErr);
   }
 
   const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));

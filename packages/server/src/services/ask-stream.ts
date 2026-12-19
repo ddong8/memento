@@ -2,6 +2,7 @@
 // and runResponse helper (server/server/services/ask_stream.py).
 import { randomUUID } from "node:crypto";
 
+import type { AskStreamEvent } from "@memento/core";
 import { eq } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
@@ -53,6 +54,7 @@ import { displayDeviceName } from "./task-alerts";
 import { findMachineByIdOrHash } from "./user-filter";
 import { userMachineIds } from "./visibility";
 import { wsManager } from "./ws-manager";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const SSE_HEADERS: Record<string, string> = {
   "Content-Type": "text/event-stream; charset=utf-8",
@@ -60,6 +62,13 @@ export const SSE_HEADERS: Record<string, string> = {
   Connection: "keep-alive",
   "X-Accel-Buffering": "no",
 };
+
+/** Formats a contract-checked `@memento/core` `AskStreamEvent` as a single SSE data frame. */
+export function formatAskSseFrame(event: AskStreamEvent): string {
+  return `data: ${JSON.stringify(event)}\n\n`;
+}
+
+export type { AskStreamEvent };
 
 const SESSION_GONE = ["No conversation found", "session not found", "not found", "expired", "does not exist"];
 const CHUNK_COALESCE_MS = 20;
@@ -392,8 +401,8 @@ export async function* directAgentStream(
     if (opts.sourceDeviceId && opts.cwd) {
       try {
         workspace = await workspaceSpec(deps, user, machine, opts.sourceDeviceId, opts.cwd);
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ask-stream.directAgentStream.L403", diagErr);
       }
     }
     if (effectiveCompact === null && sessionId && !opts.fork && machine) {
@@ -412,8 +421,8 @@ export async function* directAgentStream(
             }
           }
         }
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiag("ask-stream.directAgentStream.L423", diagErr);
       }
     }
     if (effectiveCompact === true && sessionId) {
@@ -427,8 +436,8 @@ export async function* directAgentStream(
           agentPrompt = `${injected}\n\n当前用户指令：\n${opts.question}`;
           sessionId = null;
         }
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ask-stream.directAgentStream.L438", diagErr);
       }
     }
   }
@@ -441,8 +450,8 @@ export async function* directAgentStream(
     try {
       orphans = await stopOrphanedAgentTasks(deps, user.id, opts.convId);
       if (orphans.length) await recordStoppedOrphans(db, opts.convId, orphans.map((o) => o.id), ORPHAN_STOPPED);
-    } catch {
-      /* never in the way of the question itself */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-stream.directAgentStream.L452", diagErr);
     }
     for (const old of orphans) {
       const setOut = String(((old.payload ?? {}) as Record<string, unknown>).session_id ?? "");
@@ -527,7 +536,7 @@ export async function* directAgentStream(
     persisted = true;
     durationMsFinal = Math.max(0, Date.now() - startedAt);
     const finalSid = nextSession(resultDict, sessionId, origSessionId, binary);
-    if (finalSid) await reconcileSession(db, opts.convId, finalSid, binary).catch(() => {});
+    if (finalSid) await reconcileSession(db, opts.convId, finalSid, binary).catch((diagErr) => { logServerDiagIfUnexpected("ask-stream.persist.L538", diagErr); });
 
     const answer =
       summaryTextFinal ||
@@ -722,10 +731,10 @@ export async function* directAgentStream(
             });
           }
           if (redis) {
-            await redis.set(sigKey, JSON.stringify({ sig, proj: projSig }), "EX", 6 * 3600).catch(() => {});
+            await redis.set(sigKey, JSON.stringify({ sig, proj: projSig }), "EX", 6 * 3600).catch((diagErr) => { logServerDiagIfUnexpected("ask-stream.directAgentStream.L733", diagErr); });
           }
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("ask-stream.directAgentStream.L735", diagErr, undefined, { ignoreSyntaxError: true });
         }
       }
 
@@ -1269,7 +1278,7 @@ export async function* directAgentStream(
                 }
                 if (signal?.aborted) {
                   cancelled = true;
-                  await wsManager.sendCancel(deviceId, verifyTaskId).catch(() => {});
+                  await wsManager.sendCancel(deviceId, verifyTaskId).catch((diagErr) => { logServerDiagIfUnexpected("ask-stream.directAgentStream.L1280", diagErr); });
                   break;
                 }
                 const ev = await verifyQ.get(1000);
@@ -1279,7 +1288,7 @@ export async function* directAgentStream(
                     return;
                   }
                   cancelled = true;
-                  await wsManager.sendCancel(deviceId, verifyTaskId).catch(() => {});
+                  await wsManager.sendCancel(deviceId, verifyTaskId).catch((diagErr) => { logServerDiagIfUnexpected("ask-stream.directAgentStream.L1290", diagErr); });
                   break;
                 }
                 if (!ev) {
@@ -1474,8 +1483,8 @@ export async function runResponse(
           timer = setTimeout(() => r(images), opts.storeImagesTimeoutMs ?? 5000);
         }),
       ]);
-    } catch {
-      /* keep original */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-stream.runResponse.L1485", diagErr);
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -1506,13 +1515,13 @@ export async function runResponse(
         for await (const frame of run.stream(0, opts.signal)) {
           controller.enqueue(encoder.encode(frame));
         }
-      } catch {
-        /* client disconnected — background run keeps going */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ask-stream.start.L1517", diagErr);
       } finally {
         try {
           controller.close();
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("ask-stream.start.L1522", diagErr);
         }
       }
     },

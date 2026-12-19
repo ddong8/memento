@@ -19,6 +19,7 @@ import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
 import { safeFetch, SsrfBlockedError } from "../services/safe-fetch";
 import { reveal } from "../services/secret-box";
 import { asObj } from "../utils/common";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const pluginRoutes = new Hono<AppEnv>();
 
@@ -151,7 +152,7 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     try {
       const r = await safeFetch(`${base}/health`, { headers, signal: AbortSignal.timeout(8000) }, { allowPrivate: trustedDefault });
-      await r.body?.cancel().catch(() => {});
+      await r.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("plugins.top.L154", diagErr); });
       const ms = Math.floor(performance.now() - t0);
       if (r.status === 200) return c.json({ ok: true, latency_ms: ms, message: `演播台引擎连接正常 (${ms} ms)` });
       if (r.status >= 300 && r.status < 400) {
@@ -177,10 +178,10 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
     try {
       let r = await safeFetch(`${base}/health`, { headers, signal: AbortSignal.timeout(8000) }, { allowPrivate: false });
       if (r.status === 404) {
-        await r.body?.cancel().catch(() => {});
+        await r.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("plugins.top.L180", diagErr); });
         r = await safeFetch(`${base}/`, { headers, signal: AbortSignal.timeout(8000) }, { allowPrivate: false });
       }
-      await r.body?.cancel().catch(() => {});
+      await r.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("plugins.top.L183", diagErr); });
       const ms = Math.floor(performance.now() - t0);
       if (r.status >= 300 && r.status < 400) {
         return c.json({ ok: false, latency_ms: ms, message: `推送服务返回重定向 (HTTP ${r.status})，已禁止跟随` });

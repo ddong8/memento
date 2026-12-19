@@ -3,6 +3,7 @@
 import { Redis } from "ioredis";
 
 import { formatErr, logWarnThrottled } from "./lib/throttled-log";
+import { logServerDiagIfUnexpected } from "./diag-log";
 
 let client: Redis | null | undefined;
 
@@ -30,6 +31,6 @@ export function setRedisClientForTests(c: Redis | null): void {
 }
 
 export async function closeRedis(): Promise<void> {
-  if (client) await client.quit().catch(() => {});
+  if (client) await client.quit().catch((diagErr) => { logServerDiagIfUnexpected("redis.closeRedis.L33", diagErr); });
   client = undefined;
 }

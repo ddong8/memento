@@ -15,6 +15,7 @@ import { metrics } from "./metrics";
 import { normalizeLiveActivityEngine, notifyUser, pushLiveActivityEvent, sanitizeLiveActivityStep } from "./notify";
 import { publishEvent } from "./sse";
 import { wsManager } from "./ws-manager";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const MAX_FRAMES = 4000;
 export const RETENTION_MS = 10 * 60 * 1000;
@@ -621,8 +622,8 @@ export async function* replayFramesFromRedis(
         }
       }
     }
-  } catch {
-    /* ignore Redis replay failure; proceed with local frames */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ask-run-remote.replayFramesFromRedis.L624", diagErr);
   }
 }
 
@@ -700,7 +701,7 @@ export async function cancelDeviceTasksInDb(deps: Deps, convId: string, userId: 
     if (!sent) wsManager.cancelWhenBack(task.deviceId, task.id);
   }
   if (cancelledIds.length) {
-    await recordStoppedOrphans(db, convId, cancelledIds).catch(() => {});
+    await recordStoppedOrphans(db, convId, cancelledIds).catch((diagErr) => { logServerDiagIfUnexpected("ask-run-remote.cancelDeviceTasksInDb.L703", diagErr); });
   }
   return cancelledIds;
 }
@@ -815,7 +816,7 @@ export async function writeHandoverToRedis(r: Redis, payload: HandoverPayload): 
     metrics.recordHandoverFailure();
     logWarnThrottled("ask-runs:drain-handover", "Failed to write handover payload to Redis", { run_id: payload.run_id, err: formatErr(err) });
   });
-  await r.sadd(K_HANDOVERS, payload.run_id).catch(() => {});
+  await r.sadd(K_HANDOVERS, payload.run_id).catch((diagErr) => { logServerDiagIfUnexpected("ask-run-remote.writeHandoverToRedis.L818", diagErr); });
   const pipe = r.pipeline();
   pipe.expire(K_META + payload.run_id, MIRROR_TTL_S);
   pipe.expire(K_FRAMES + payload.run_id, MIRROR_TTL_S);
@@ -865,8 +866,8 @@ export async function loadAdoptContext(
     const anchorRaw = metaVals?.[1] ?? null;
     if (prevSummaryRaw) prevSummary = JSON.parse(prevSummaryRaw) as Partial<RunSummary>;
     if (anchorRaw) anchorToolCallFrame = stripFrameIdPrefix(anchorRaw);
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ask-run-remote.loadAdoptContext.L868", diagErr, undefined, { ignoreSyntaxError: true });
   }
   const frameOffset = Math.max(Math.floor(h.frame_offset ?? 0), redisLastSeq);
   const mergedCheckpoint: Record<string, unknown> = { ...(h.checkpoint ?? {}) };
@@ -911,7 +912,7 @@ export async function commitAdoptedMeta(
   });
   adoptPipe.expire(K_META + meta.runId, MIRROR_TTL_S);
   adoptPipe.set(K_CUR + meta.conversationId, meta.runId, "EX", MIRROR_TTL_S);
-  await adoptPipe.exec().catch(() => {});
+  await adoptPipe.exec().catch((diagErr) => { logServerDiagIfUnexpected("ask-run-remote.commitAdoptedMeta.L914", diagErr); });
 }
 
 export async function loadRemoteRunsForUser(
@@ -944,12 +945,12 @@ export async function loadRemoteRunsForUser(
         else remote.markLost();
       }
       out.push(remote);
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiag("ask-run-remote.loadRemoteRunsForUser.L947", diagErr);
     }
   }
   if (expired.length) {
-    await r.zrem(K_USER + userId, ...expired).catch(() => {});
+    await r.zrem(K_USER + userId, ...expired).catch((diagErr) => { logServerDiagIfUnexpected("ask-run-remote.loadRemoteRunsForUser.L952", diagErr); });
   }
   return out;
 }
@@ -1067,8 +1068,8 @@ export class RemoteRun {
             try {
               const m = JSON.parse(meta.summary) as RunSummary;
               if (m.done) return;
-            } catch {
-              /* ignore */
+            } catch (diagErr) {
+              logServerDiagIfUnexpected("ask-run-remote.readFrames.L1070", diagErr, undefined, { ignoreSyntaxError: true });
             }
           } else if (idleLoops >= 3) {
             return;

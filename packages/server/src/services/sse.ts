@@ -1,6 +1,7 @@
 // SSE real-time event bus, cross-replica compatible with server/server/services/sse_service.py.
 import { cluster, PREFIX } from "./cluster";
 import { metrics } from "./metrics";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export interface SseEvent {
   type: string;
@@ -275,8 +276,8 @@ export function subscribeStream(userId: string, since: number | null, signal?: A
         }
         try {
           controller.close();
-        } catch {
-          /* already closed */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("sse.start.L278", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
         }
       } finally {
         cleanup();

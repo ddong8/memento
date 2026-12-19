@@ -16,6 +16,7 @@ import { normScopeName, splitProfileScopes } from "./profile-scopes";
 import { excludedKeys, matchAnyExclusion as matchAny } from "./project-exclusion";
 import { machineFilter } from "./visibility";
 import { wsManager } from "./ws-manager";
+import { logServerDiag } from "../diag-log";
 
 export const BUSINESS_FILE = "BUSINESS_BLUEPRINT.md";
 const ENTRY_RE = /^###\s+([TFRS]-[A-Z0-9][A-Z0-9-]*)\s+(.+?)\s*$/;
@@ -229,8 +230,8 @@ export async function codebaseBlueprintCopy(
         : {};
       return [best.content, best.machineId, md];
     }
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiag("business-blueprint.codebaseBlueprintCopy.L232", diagErr);
   }
   return null;
 }
@@ -335,8 +336,8 @@ export async function autoGenerateBusinessBlueprints(deps: Deps, user: UserRow, 
     try {
       await dispatchGeneration(deps, user, project, own);
       sent.push(project.title);
-    } catch {
-      /* continue */
+    } catch (diagErr) {
+      logServerDiag("business-blueprint.autoGenerateBusinessBlueprints.L338", diagErr);
     }
   }
   return sent;

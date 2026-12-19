@@ -38,6 +38,7 @@ import { touchRecalled } from "../services/guidance-service";
 import { renderMindResonanceMarkdown, senseResonance } from "../services/mind-resonance-service";
 import { isRerankConfigured, resolveUserRerankSettings } from "../services/rerank";
 import { seesAll } from "../services/visibility";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const memoryRoutes = new Hono<AppEnv>();
 
@@ -627,7 +628,7 @@ memoryRoutes.get("/core", async (c) => {
     await touchRecalled(
       db,
       memories.filter((m) => !m.isFolder).map((m) => m.id),
-    ).catch(() => {});
+    ).catch((diagErr) => { logServerDiagIfUnexpected("memory.top.L627", diagErr); });
   }
 
   const payload = memories.map((m) => ({
@@ -707,8 +708,8 @@ memoryRoutes.post("/core", async (c) => {
   try {
     const embeds = await callEmbeddingServer(resolveUserEmbeddingSettings(settings, user), redis, [content], 3);
     if (embeds?.[0]?.length) vec = embeds[0];
-  } catch {
-    /* optional */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("memory.top.L710", diagErr);
   }
 
   const [existing] = await db
@@ -724,7 +725,7 @@ memoryRoutes.post("/core", async (c) => {
       .set(withoutNul({ content, confidence, source: "manual", parentId, treePath, isFolder, updatedAt: nowIso }))
       .where(eq(userMemories.id, existing.id));
     if (vec) {
-      await db.execute(sql`UPDATE user_memories SET embedding = ${toVectorLiteral(vec)}::vector WHERE id = ${existing.id}::uuid`).catch(() => {});
+      await db.execute(sql`UPDATE user_memories SET embedding = ${toVectorLiteral(vec)}::vector WHERE id = ${existing.id}::uuid`).catch((diagErr) => { logServerDiag("memory.top.L727", diagErr); });
     }
     await bustUserMemoryCache(deps, user.id);
     return c.json({ status: "updated", id: existing.id });
@@ -750,7 +751,7 @@ memoryRoutes.post("/core", async (c) => {
     }),
   );
   if (vec) {
-    await db.execute(sql`UPDATE user_memories SET embedding = ${toVectorLiteral(vec)}::vector WHERE id = ${id}::uuid`).catch(() => {});
+    await db.execute(sql`UPDATE user_memories SET embedding = ${toVectorLiteral(vec)}::vector WHERE id = ${id}::uuid`).catch((diagErr) => { logServerDiag("memory.top.L753", diagErr); });
   }
   await bustUserMemoryCache(deps, user.id);
   return c.json({ status: "created", id });
@@ -781,8 +782,8 @@ memoryRoutes.put("/core/:memory_id", async (c) => {
     try {
       const embeds = await callEmbeddingServer(resolveUserEmbeddingSettings(settings, user), redis, [patch.content], 3);
       if (embeds?.[0]?.length) vec = embeds[0];
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("memory.top.L784", diagErr);
     }
   }
   if (typeof body.confidence === "number") patch.confidence = body.confidence;
@@ -792,7 +793,7 @@ memoryRoutes.put("/core/:memory_id", async (c) => {
 
   await db.update(userMemories).set(withoutNul(patch)).where(eq(userMemories.id, mid));
   if (vec) {
-    await db.execute(sql`UPDATE user_memories SET embedding = ${toVectorLiteral(vec)}::vector WHERE id = ${mid}::uuid`).catch(() => {});
+    await db.execute(sql`UPDATE user_memories SET embedding = ${toVectorLiteral(vec)}::vector WHERE id = ${mid}::uuid`).catch((diagErr) => { logServerDiag("memory.top.L795", diagErr); });
   }
   await bustUserMemoryCache(deps, user.id);
   return c.json({ status: "updated", id: mid });

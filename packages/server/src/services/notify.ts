@@ -12,6 +12,7 @@ import { users } from "../db/pulled/schema";
 import { hostForCheck, isLocalOrPrivateHostname, isPublicIp } from "./public-address";
 import { safeFetch } from "./safe-fetch";
 import { publishEvent } from "./sse";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 const RISKY_PUSHES_PER_TASK = 5;
 const RISKY_KEY = "risky-pushes:";
@@ -89,7 +90,7 @@ export async function sendBark(
         },
         fetchOpts,
       );
-      await resp.body?.cancel().catch(() => {});
+      await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("notify.sendBark.L92", diagErr); });
       return resp.status === 200 || resp.status === 201;
     } catch {
       return false;
@@ -109,7 +110,7 @@ export async function sendBark(
       },
       fetchOpts,
     );
-    await resp.body?.cancel().catch(() => {});
+    await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("notify.sendBark.L112", diagErr); });
     return resp.status === 200;
   } catch {
     return false;
@@ -128,8 +129,8 @@ async function getApnsJwt(settings: Settings): Promise<string | null> {
   if (!pem.startsWith("-----BEGIN")) {
     try {
       pem = Buffer.from(pem, "base64").toString("utf8");
-    } catch {
-      /* keep raw */
+    } catch (diagErr) {
+      logServerDiag("notify.getApnsJwt.L131", diagErr);
     }
   }
   try {
@@ -241,8 +242,8 @@ export async function sendApnsPush(
           break;
         }
         if (res.status === 400 && res.text.includes("BadDeviceToken")) continue;
-      } catch {
-        /* try fallback host */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("notify.sendApnsPush.L244", diagErr);
       }
     }
   }
@@ -438,7 +439,7 @@ export async function updateUserNotifySettings(
   };
 
   const prev = notifySettingsChains.get(userId) ?? Promise.resolve();
-  const nextPromise = prev.catch(() => {}).then(run);
+  const nextPromise = prev.catch((diagErr) => { logServerDiag("notify.nextPromise.L441", diagErr); }).then(run);
   notifySettingsChains.set(userId, nextPromise);
   try {
     return await nextPromise;
@@ -470,8 +471,8 @@ async function pruneDeadTokens(db: Db, userId: string, dead: Set<string>) {
       }
       return changed ? { set } : null;
     });
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiag("notify.pruneDeadTokens.L473", diagErr);
   }
 }
 
@@ -537,8 +538,8 @@ export async function isDuplicatePush(redis: Redis | null, userId: string, title
       const digest = createHash("sha1").update(coreKey, "utf8").digest("hex");
       const ok = await redis.set(DEDUP_KEY + digest, "1", "EX", DEDUP_WINDOW_SECONDS, "NX");
       return !ok;
-    } catch {
-      /* fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("notify.isDuplicatePush.L540", diagErr);
     }
   }
   const now = Date.now() / 1000;
@@ -597,7 +598,7 @@ export async function notifyUser(
       const feed = Array.isArray(current.recent_notifications) ? [...(current.recent_notifications as unknown[])] : [];
       feed.unshift(item);
       return { set: { recent_notifications: feed.slice(0, 30) } };
-    }).catch(() => {});
+    }).catch((diagErr) => { logServerDiag("notify.notifyUser.L596", diagErr); });
   }
   publishEvent("notification", item, userId);
 
@@ -623,8 +624,8 @@ export async function allowRiskyPush(redis: Redis | null, taskId: string): Promi
       const res = await pipe.exec();
       const count = Number(res?.[0]?.[1] ?? 0);
       return count <= RISKY_PUSHES_PER_TASK;
-    } catch {
-      /* fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("notify.allowRiskyPush.L626", diagErr);
     }
   }
   const nowMs = Date.now();
@@ -754,8 +755,8 @@ export async function pushLiveActivityEvent(
             delete fm[conversationId];
             return { set: { live_activity_tokens: fm } };
           });
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("notify.pushLiveActivityEvent.L757", diagErr);
         }
       }
       return res;
@@ -773,5 +774,5 @@ export async function pushLiveActivityEvent(
 
 export async function forgetTask(redis: Redis | null, taskId: string): Promise<void> {
   riskyPushCounts.delete(taskId);
-  if (redis) await redis.del(RISKY_KEY + taskId).catch(() => {});
+  if (redis) await redis.del(RISKY_KEY + taskId).catch((diagErr) => { logServerDiagIfUnexpected("notify.forgetTask.L776", diagErr); });
 }

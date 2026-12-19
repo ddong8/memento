@@ -7,7 +7,7 @@ import type { Redis } from "ioredis";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../src/app";
-import { createAccessToken } from "../src/auth/jwt";
+import { createAccessToken, createScopedTicket } from "../src/auth/jwt";
 import { loadSettings } from "../src/config";
 import type { Db } from "../src/db/client";
 import * as rateLimit from "../src/rate-limit";
@@ -374,14 +374,42 @@ describe("P0/P1 Server Security, Streaming, Concurrency, Multi-Replica & Storage
     expect(await rangeRes.text()).toBe("ABCDEFGHIJ");
     expect(getBytesSpy.mock.calls.every(([, key]) => key.endsWith(".ref"))).toBe(true);
 
-    // 4) GET /files/stream with non-JWT collector token in Authorization: Bearer + valid JWT in ?token= -> 200
-    //    (heals older desktop shells that forwarded collector token alongside a valid query JWT)
-    const appFallback = createApp({
+    // 4) GET /files/stream rejects main JWT in ?token= by default (401), accepts short-lived ?ticket= even
+    //    when Authorization carries a non-JWT collector token, and preserves ?token= only when allowLegacyQueryJwt=true.
+    const appRejectMainQuery = createApp({
       settings,
+      db: makeQueueDb([[]]),
+      redis: () => null,
+    });
+    const rejectedMainRes = await appRejectMainQuery.request(
+      `/api/devices/dev-alice/files/stream?path=${encodeURIComponent(localPath)}&token=${encodeURIComponent(jwt)}`,
+      {
+        headers: { authorization: "Bearer mc_legacy_collector_token_not_jwt" },
+      },
+    );
+    expect(rejectedMainRes.status).toBe(401);
+
+    const mediaTicket = await createScopedTicket(alice.id, alice.role, settings.secretKey, 900, "media_ticket");
+    const appTicketFallback = createApp({
+      settings,
+      db: makeQueueDb([[alice], [aliceMachine], [{ id: aliceMachine.id }]]),
+      redis: () => null,
+    });
+    const ticketRes = await appTicketFallback.request(
+      `/api/devices/dev-alice/files/stream?path=${encodeURIComponent(localPath)}&ticket=${encodeURIComponent(mediaTicket)}`,
+      {
+        headers: { authorization: "Bearer mc_legacy_collector_token_not_jwt" },
+      },
+    );
+    expect(ticketRes.status).toBe(200);
+    expect(await ticketRes.text()).toBe(payload.toString("utf8"));
+
+    const appLegacyFallback = createApp({
+      settings: { ...settings, allowLegacyQueryJwt: true },
       db: makeQueueDb([[], [alice], [aliceMachine], [{ id: aliceMachine.id }]]),
       redis: () => null,
     });
-    const fallbackRes = await appFallback.request(
+    const fallbackRes = await appLegacyFallback.request(
       `/api/devices/dev-alice/files/stream?path=${encodeURIComponent(localPath)}&token=${encodeURIComponent(jwt)}`,
       {
         headers: { authorization: "Bearer mc_legacy_collector_token_not_jwt" },

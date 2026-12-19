@@ -16,6 +16,7 @@ import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
 import { isRerankConfigured, markUserCustomRerank, rerankPassages, resolveRerankApiKey, resolveRerankEndpoint } from "../services/rerank";
 import { isStandaloneMode, safeFetch, SsrfBlockedError, summarizeUpstreamStatus } from "../services/safe-fetch";
 import { revealLlmSettings, sealLlmSettings } from "../services/secret-box";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const llmRoutes = new Hono<AppEnv>();
 
@@ -469,7 +470,7 @@ llmRoutes.post("/test", async (c) => {
     );
     const latencyMs = Math.floor(performance.now() - start);
     if (resp.status !== 200) {
-      await resp.body?.cancel().catch(() => {});
+      await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("llm.top.L472", diagErr); });
       return c.json({
         ok: false,
         success: false,
@@ -662,7 +663,7 @@ llmRoutes.put("/retrieval", async (c) => {
           .where(and(inArray(documents.machineId, mids), eq(documents.embeddingStatus, "failed")));
       }
       await embedPendingDocuments(db, settings, 20);
-    })().catch(() => {});
+    })().catch((diagErr) => { logServerDiag("llm.top.L655", diagErr); });
   }
 
   return c.json({

@@ -17,6 +17,7 @@ import { CHAT_MESSAGE_SQL } from "../pulse";
 import { tokenizeForIndex } from "../tokenize";
 import { userMachineIds } from "../visibility";
 import { activeUsers, type SchedulerDeps } from "./types";
+import { logServerDiagIfUnexpected } from "../../diag-log";
 
 // 1 & 2) daily-digest (23:30) and daily-digest-late (03:30, offsetDays=-1)
 export async function runDailyDigest(deps: SchedulerDeps, offsetDays = 0): Promise<Record<string, unknown>> {
@@ -127,8 +128,8 @@ export async function runKnowledgeRetry(deps: SchedulerDeps): Promise<Record<str
       const n = await extractKnowledgeFromDocument(deps.db, deps.settings, deps.redis(), doc);
       retried++;
       if (n > 0) recovered++;
-    } catch {
-      /* continue */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("scheduler.digest-jobs.runKnowledgeRetry.L130", diagErr);
     }
   }
   return { scanned: docs.length, retried, recovered };

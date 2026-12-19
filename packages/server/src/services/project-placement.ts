@@ -11,6 +11,7 @@ import { pgToIso } from "../pytime";
 import type { MachineRow } from "./device-merge";
 import { cleanSourcePath, isInvalidProjectName, isJunkProject, prettifyProjectName } from "./ingest-service";
 import { seesAll } from "./visibility";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export interface Placement {
   machineId: string | null;
@@ -318,8 +319,8 @@ export async function deviceProjects(
   try {
     const cached = await cacheGet(redis, cacheKey);
     if (cached && typeof cached === "object" && !Array.isArray(cached)) return cached as Record<string, string>;
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("project-placement.deviceProjects.L321", diagErr);
   }
 
   const sinceIso = new Date(Date.now() - days * 86400_000).toISOString();
@@ -355,6 +356,6 @@ export async function deviceProjects(
     const p = pickProjectPath(pls, title, title);
     if (p) found[title] = p;
   }
-  await cacheSet(redis, cacheKey, found, 300).catch(() => {});
+  await cacheSet(redis, cacheKey, found, 300).catch((diagErr) => { logServerDiagIfUnexpected("project-placement.deviceProjects.L358", diagErr); });
   return found;
 }

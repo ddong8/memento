@@ -1,6 +1,7 @@
 // Enterprise policy helpers (server/server/services/enterprise_policy.py).
 import type { Settings } from "../config";
 import { hostForCheck } from "./public-address";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 function allowedHosts(settings: Pick<Settings, "allowedModelHosts">): string[] {
   return (settings.allowedModelHosts || "")
@@ -63,8 +64,8 @@ export function modelEndpointViolation(
       let host = url;
       try {
         host = new URL(url.includes("://") ? url : `http://${url.replace(/^\/\//, "")}`).hostname || url;
-      } catch {
-        /* keep url */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("enterprise-policy.modelEndpointViolation.L66", diagErr);
       }
       return `管理员只允许使用指定的模型服务，${host} 不在允许范围内`;
     }

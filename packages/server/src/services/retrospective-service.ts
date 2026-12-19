@@ -19,6 +19,7 @@ import { getSessionInjection, recordMemoryFeedback } from "./guidance-service";
 import { recordOnlineGraphObservation } from "./mind-resonance-service";
 import { recordSkillOutcome, slugify, uniqueSlug, upsertMinedSkill, type SkillRow } from "./skills";
 import { addTodo, cleanTitle, closeTodo, openTodos, parseDue, type TodoRow } from "./todos";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const SETTLE_MS = 20 * 60_000;
 const WINDOW_MS = 3 * 86400_000;
@@ -152,9 +153,9 @@ export async function savePitfall(
     display || "工程实践",
     `${item.title}：原因【${item.cause ?? ""}】，解决【${item.fix}】`,
     { entityType: display ? "project" : "concept", summary: `避坑指南: ${item.title}` },
-  ).catch(() => {});
-  await cacheDeletePrefix(redis, `memory:resonance:${user.id}`).catch(() => {});
-  await cacheDeletePrefix(redis, `learning:check:${user.id}`).catch(() => {});
+  ).catch((diagErr) => { logServerDiagIfUnexpected("retrospective-service.savePitfall.L148", diagErr); });
+  await cacheDeletePrefix(redis, `memory:resonance:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("retrospective-service.savePitfall.L156", diagErr); });
+  await cacheDeletePrefix(redis, `learning:check:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("retrospective-service.savePitfall.L157", diagErr); });
   return mem ?? null;
 }
 
@@ -170,8 +171,8 @@ function toolSummary(name: string, raw: string): string {
         for (const k of TOOL_ARG_KEYS) if (lower[k]) return `${name}: ${String(lower[k]).slice(0, 200)}`;
         return `${name}: ${JSON.stringify(lower).slice(0, 160)}`;
       }
-    } catch {
-      /* fall through */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("retrospective-service.toolSummary.L173", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   return `${name}: ${trimmed.slice(0, 160)}`;
@@ -1015,8 +1016,8 @@ export async function devicePitfalls(
     if (cached && typeof cached === "object" && !Array.isArray(cached)) {
       return cached as Record<string, { id: string; content: string; hits: number; last: string }[]>;
     }
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("retrospective-service.devicePitfalls.L1018", diagErr);
   }
 
   const sinceIso = new Date(Date.now() - days * 86400_000).toISOString();
@@ -1073,6 +1074,6 @@ export async function devicePitfalls(
     found[mid]!.sort((a, b) => b.hits - a.hits || b.last.localeCompare(a.last));
     found[mid] = found[mid]!.slice(0, DEVICE_PITFALL_LIMIT);
   }
-  await cacheSet(redis, cacheKey, found, 600).catch(() => {});
+  await cacheSet(redis, cacheKey, found, 600).catch((diagErr) => { logServerDiagIfUnexpected("retrospective-service.devicePitfalls.L1076", diagErr); });
   return found;
 }

@@ -2,19 +2,35 @@
 // (server/server/api/auth.py).
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
 
+import {
+  isScopedMediaTokenScope,
+  type MediaTicketPayload,
+  type RefreshTokenPayload,
+  type ScopedMediaTokenScope,
+} from "@memento/core";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
 import { record } from "../audit";
-import { bumpUserTokenVersion, currentUser, noteTokenVersionBump, requireFullAuth, type UserRow } from "../auth/current-user";
-import { createAccessToken, type TokenScope } from "../auth/jwt";
+import {
+  bumpUserTokenVersion,
+  currentUser,
+  MEDIA_TICKET_COOKIE,
+  noteTokenVersionBump,
+  readCookieValue,
+  requireFullAuth,
+  userFromToken,
+  type UserRow,
+} from "../auth/current-user";
+import { createAccessToken, createRefreshToken, createScopedTicket, type TokenScope } from "../auth/jwt";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { cacheGet, cacheSet } from "../cache";
 import type { Settings } from "../config";
 import { auditRequest, requestIp, type AppEnv } from "../context";
 import { withoutNul } from "../db/client";
 import { inviteCodes, users } from "../db/pulled/schema";
-import { HttpError, jsonBody } from "../http";
+import { logServerDiagIfUnexpected } from "../diag-log";
+import { HttpError, jsonBody, parseOptionalJsonObject } from "../http";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
 import { resolveEffectiveRegistrationMode } from "../services/system-settings";
@@ -41,23 +57,28 @@ const FIRST_USER_LOCK_KEY = 728391041;
 const WECHAT_MAX_SKEW_SECONDS = 300;
 const WECHAT_CHALLENGE_COOKIE = "memento_wx_challenge";
 
-function readCookie(cookieHeader: string | undefined, name: string): string | null {
-  if (!cookieHeader) return null;
-  for (const part of cookieHeader.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx < 0) continue;
-    if (part.slice(0, idx).trim() === name) {
-      const val = part.slice(idx + 1).trim();
-      return val || null;
-    }
-  }
-  return null;
-}
-
 function isHttpsRequest(c: Context<AppEnv>): boolean {
   const proto = (c.req.header("x-forwarded-proto") ?? "").split(",", 1)[0]?.trim().toLowerCase();
   if (proto === "https") return true;
   return c.req.url.startsWith("https://");
+}
+
+function setMediaTicketCookie(c: Context<AppEnv>, ticket: string, ttlSeconds: number): void {
+  const secureFlag = isHttpsRequest(c) ? "; Secure" : "";
+  c.header(
+    "Set-Cookie",
+    `${MEDIA_TICKET_COOKIE}=${ticket}; HttpOnly; SameSite=Lax; Path=/api/; Max-Age=${ttlSeconds}${secureFlag}`,
+    { append: true },
+  );
+}
+
+function clearMediaTicketCookie(c: Context<AppEnv>): void {
+  const secureFlag = isHttpsRequest(c) ? "; Secure" : "";
+  c.header(
+    "Set-Cookie",
+    `${MEDIA_TICKET_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/; Max-Age=0${secureFlag}`,
+    { append: true },
+  );
 }
 
 function normalizeTokenVersion(raw: unknown): number {
@@ -170,8 +191,8 @@ async function storePairCode(c: Context<AppEnv>, code: string, rec: PairCodeReco
   if (redis) {
     try {
       await redis.set(`memento:pair:${code}`, JSON.stringify(rec), "EX", PAIR_CODE_TTL_SECONDS);
-    } catch {
-      /* fallback to memory when redis is unavailable */
+    } catch (err) {
+      logServerDiagIfUnexpected("auth.storePairCode.redis", err);
     }
   }
 }
@@ -194,8 +215,8 @@ async function consumePairCode(c: Context<AppEnv>, code: string): Promise<PairCo
         return parsed.expires_at > Date.now() ? parsed : null;
       }
       return null;
-    } catch {
-      /* fall through to in-memory store */
+    } catch (err) {
+      logServerDiagIfUnexpected("auth.consumePairCode.redis", err);
     }
   }
   const local = pairCodes.get(code) ?? null;
@@ -265,8 +286,8 @@ async function consumeSuccessTicket(c: Context<AppEnv>, code: string): Promise<W
       if (!parsed || parsed.status !== "success" || !parsed.openid) return null;
       if (Date.now() / 1000 - (parsed.created_at || 0) > 300) return null;
       return parsed;
-    } catch {
-      /* fall through to in-memory store */
+    } catch (err) {
+      logServerDiagIfUnexpected("auth.consumeSuccessTicket.redis", err);
     }
   }
   const local = wechatTickets.get(code) ?? null;
@@ -386,7 +407,22 @@ authRoutes.post("/register", async (c) => {
       .returning();
     return row!;
   });
-  return c.json(userResponse(created));
+  const tokenVersion = normalizeTokenVersion(created.tokenVersion);
+  const [accessToken, refreshToken] = await Promise.all([
+    createAccessToken(created.id, created.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+      tokenVersion,
+    }),
+    createRefreshToken(created.id, created.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+      tokenVersion,
+    }),
+  ]);
+  return c.json({
+    ...userResponse(created),
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    token_type: "bearer",
+    expires_in: settings.accessTokenExpireMinutes * 60,
+  });
 });
 
 authRoutes.post("/login", async (c) => {
@@ -421,22 +457,113 @@ authRoutes.post("/login", async (c) => {
 
   await rateLimit.reset(redis, accountKey);
   await record(db, user, "auth.login", auditRequest(c));
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
-    tokenVersion: normalizeTokenVersion(user.tokenVersion),
-  });
-  return c.json({ access_token: token, token_type: "bearer", user_id: user.id, role: user.role });
+  const tokenVersion = normalizeTokenVersion(user.tokenVersion);
+  const [token, refreshToken] = await Promise.all([
+    createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+      tokenVersion,
+    }),
+    createRefreshToken(user.id, user.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+      tokenVersion,
+    }),
+  ]);
+  const payload: RefreshTokenPayload = {
+    access_token: token,
+    refresh_token: refreshToken,
+    token_type: "bearer",
+    expires_in: settings.accessTokenExpireMinutes * 60,
+    user_id: user.id,
+    role: user.role,
+  };
+  return c.json(payload);
 });
 
-authRoutes.post("/refresh", async (c) => {
+authRoutes.post("/media-ticket", async (c) => {
+  c.header("Cache-Control", "no-cache, no-store, must-revalidate");
   const { settings } = c.var.deps;
   const user = await currentUser(c);
   if (user.status !== "active") throw new HttpError(403, "Account not active");
+  const body = await parseOptionalJsonObject(c);
+  let scope: ScopedMediaTokenScope = "media_ticket";
+  if (body && body.scope !== undefined && body.scope !== null && body.scope !== "") {
+    if (!isScopedMediaTokenScope(body.scope)) {
+      throw new HttpError(400, "Invalid media ticket scope");
+    }
+    scope = body.scope;
+  }
+  const ttl = settings.mediaTicketTtlSeconds;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ticket = await createScopedTicket(
+    user.id,
+    user.role,
+    settings.secretKey,
+    ttl,
+    scope,
+    settings.algorithm,
+    { tokenVersion: normalizeTokenVersion(user.tokenVersion) },
+  );
+  setMediaTicketCookie(c, ticket, ttl);
+  const payload: MediaTicketPayload = {
+    ticket,
+    scope,
+    expires_in: ttl,
+    expires_at: nowSec + ttl,
+  };
+  return c.json(payload);
+});
+
+authRoutes.post("/refresh", async (c) => {
+  c.header("Cache-Control", "no-cache, no-store, must-revalidate");
+  const { settings } = c.var.deps;
+  const body = await parseOptionalJsonObject(c);
+  const rawRefresh = typeof body?.refresh_token === "string" ? body.refresh_token.trim() : "";
+
+  if (rawRefresh) {
+    const user = await userFromToken(c, rawRefresh, { allowedScopes: ["refresh"] });
+    if (user.status !== "active") throw new HttpError(403, "Account not active");
+    const tokenVersion = normalizeTokenVersion(user.tokenVersion);
+    const [token, nextRefresh] = await Promise.all([
+      createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+        tokenVersion,
+        scope: "full",
+      }),
+      createRefreshToken(user.id, user.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+        tokenVersion,
+      }),
+    ]);
+    const payload: RefreshTokenPayload = {
+      access_token: token,
+      refresh_token: nextRefresh,
+      token_type: "bearer",
+      expires_in: settings.accessTokenExpireMinutes * 60,
+      user_id: user.id,
+      role: user.role,
+    };
+    return c.json(payload);
+  }
+
+  const user = await currentUser(c);
+  if (user.status !== "active") throw new HttpError(403, "Account not active");
   const scope = c.get("tokenScope") ?? "full";
+  const tokenVersion = normalizeTokenVersion(user.tokenVersion);
   const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
-    tokenVersion: normalizeTokenVersion(user.tokenVersion),
+    tokenVersion,
     scope,
   });
-  return c.json({ access_token: token, token_type: "bearer", user_id: user.id, role: user.role });
+  const refreshToken =
+    scope === "full"
+      ? await createRefreshToken(user.id, user.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+          tokenVersion,
+        })
+      : undefined;
+  const payload: RefreshTokenPayload = {
+    access_token: token,
+    ...(refreshToken ? { refresh_token: refreshToken } : {}),
+    token_type: "bearer",
+    expires_in: settings.accessTokenExpireMinutes * 60,
+    user_id: user.id,
+    role: user.role,
+  };
+  return c.json(payload);
 });
 
 authRoutes.post("/logout", async (c) => {
@@ -444,6 +571,7 @@ authRoutes.post("/logout", async (c) => {
   const user = await currentUser(c);
   const nextVersion = await bumpUserTokenVersion(db, user.id);
   await record(db, user, "auth.logout", auditRequest(c), { detail: { token_version: nextVersion } });
+  clearMediaTicketCookie(c);
   return c.json({ status: "logged_out", token_version: nextVersion });
 });
 
@@ -480,10 +608,22 @@ async function handleChangePassword(c: Context<AppEnv>) {
   const nextVersion = normalizeTokenVersion(updated?.tokenVersion ?? normalizeTokenVersion(existing.tokenVersion) + 1);
   noteTokenVersionBump(user.id, nextVersion);
   await record(db, user, "auth.password_change", auditRequest(c), { detail: { token_version: nextVersion } });
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
-    tokenVersion: nextVersion,
+  const [token, refreshToken] = await Promise.all([
+    createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+      tokenVersion: nextVersion,
+    }),
+    createRefreshToken(user.id, user.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+      tokenVersion: nextVersion,
+    }),
+  ]);
+  return c.json({
+    status: "updated",
+    access_token: token,
+    refresh_token: refreshToken,
+    token_type: "bearer",
+    expires_in: settings.accessTokenExpireMinutes * 60,
+    token_version: nextVersion,
   });
-  return c.json({ status: "updated", access_token: token, token_type: "bearer", token_version: nextVersion });
 }
 
 authRoutes.post("/me/password", handleChangePassword);
@@ -576,13 +716,23 @@ authRoutes.post("/pair/claim", async (c) => {
   }
 
   await record(db, user, "auth.pair_claim", auditRequest(c));
+  const claimScope = rec.scope ?? "full";
+  const tokenVersion = normalizeTokenVersion(user.tokenVersion);
   const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
-    tokenVersion: normalizeTokenVersion(user.tokenVersion),
-    scope: rec.scope ?? "full",
+    tokenVersion,
+    scope: claimScope,
   });
+  const refreshToken =
+    claimScope === "full"
+      ? await createRefreshToken(user.id, user.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+          tokenVersion,
+        })
+      : undefined;
   return c.json({
     access_token: token,
+    ...(refreshToken ? { refresh_token: refreshToken } : {}),
     token_type: "bearer",
+    expires_in: settings.accessTokenExpireMinutes * 60,
     user_id: user.id,
     role: user.role,
     user: userResponse(user),
@@ -695,10 +845,19 @@ authRoutes.get("/github/callback", async (c) => {
   if (!settings.passwordLogin && user.role !== "owner") return fail("sso_required");
 
   await record(db, user, "auth.github.login", auditRequest(c));
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
-    tokenVersion: normalizeTokenVersion(user.tokenVersion),
-  });
-  return c.redirect(`${frontend}/auth/callback#token=${token}&next=${encodeURIComponent(nextPath)}`, 302);
+  const tokenVersion = normalizeTokenVersion(user.tokenVersion);
+  const [token, refreshToken] = await Promise.all([
+    createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+      tokenVersion,
+    }),
+    createRefreshToken(user.id, user.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+      tokenVersion,
+    }),
+  ]);
+  return c.redirect(
+    `${frontend}/auth/callback#token=${token}&refresh_token=${encodeURIComponent(refreshToken)}&next=${encodeURIComponent(nextPath)}`,
+    302,
+  );
 });
 
 // ---- Current user profile & avatar ----
@@ -834,8 +993,8 @@ authRoutes.post("/wechat/webhook", async (c) => {
     if (msgType === "event" && extractXmlTag(xml, "Event").toLowerCase() === "subscribe") {
       return c.body(xmlReply(fromUser, toUser, "欢迎关注！\n在登录 Memento 时，请直接发送登录屏幕上显示的 6 位数字口令即可自动登录。"), 200, { "content-type": "application/xml" });
     }
-  } catch {
-    /* fall through */
+  } catch (err) {
+    logServerDiagIfUnexpected("auth.wechat.webhook", err);
   }
   return c.text("success", 200);
 });
@@ -889,7 +1048,7 @@ authRoutes.get("/wechat/poll", async (c) => {
       c.req.query("nonce") ||
       c.req.header("x-wechat-challenge") ||
       c.req.header("x-wechat-nonce") ||
-      readCookie(c.req.header("cookie"), WECHAT_CHALLENGE_COOKIE);
+      readCookieValue(c.req.header("cookie"), WECHAT_CHALLENGE_COOKIE);
     if (!providedChallenge || !safeEqual(providedChallenge, data.challenge)) {
       await rateLimit.hit(redis, failKey, WECHAT_POLL_WINDOW);
       throw new HttpError(403, "Invalid or missing ticket challenge");
@@ -946,8 +1105,21 @@ authRoutes.get("/wechat/poll", async (c) => {
 
   const secureFlag = isHttpsRequest(c) ? "; Secure" : "";
   c.header("Set-Cookie", `${WECHAT_CHALLENGE_COOKIE}=; Path=/api/auth/wechat; Max-Age=0; HttpOnly; SameSite=Lax${secureFlag}`);
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
-    tokenVersion: normalizeTokenVersion(user.tokenVersion),
+  const tokenVersion = normalizeTokenVersion(user.tokenVersion);
+  const [token, refreshToken] = await Promise.all([
+    createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+      tokenVersion,
+    }),
+    createRefreshToken(user.id, user.role, settings.secretKey, settings.refreshTokenExpireMinutes, settings.algorithm, {
+      tokenVersion,
+    }),
+  ]);
+  return c.json({
+    status: "success",
+    access_token: token,
+    refresh_token: refreshToken,
+    expires_in: settings.accessTokenExpireMinutes * 60,
+    user_id: user.id,
+    role: user.role,
   });
-  return c.json({ status: "success", access_token: token, user_id: user.id, role: user.role });
 });

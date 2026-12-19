@@ -23,6 +23,7 @@ import { getRuntimeSystemSettings } from "./system-settings";
 import { modelFamily } from "./model-family";
 import { findMachineByIdOrHash } from "./user-filter";
 import { wsManager } from "./ws-manager";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export type AgentPlanRow = typeof agentPlans.$inferSelect;
 
@@ -463,8 +464,8 @@ export async function refreshQuotas(deps: Deps, deviceIds: string[], user: UserR
     quotaAsked.set(dev, nowSec);
     try {
       if (await wsManager.sendJson(dev, { type: "get_agent_quotas" })) asked.push([dev, rep.updated_at]);
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("plan-service.refreshQuotas.L466", diagErr);
     }
   }
   const deadline = Date.now() + QUOTA_WAIT_MS;
@@ -961,8 +962,8 @@ export async function makePlan(deps: Deps, planId: string): Promise<void> {
       note = String(data.note ?? "").trim();
       steps = normalizeSteps(data.steps, snapshot, { sourceDeviceId: plan.sourceDeviceId, code: Boolean(plan.cwd), review });
     }
-  } catch {
-    /* fallback */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("plan-service.makePlan.L964", diagErr);
   }
   if (!steps.length) {
     note = note || "没能拆分，整个任务交给一个智能体完成";
@@ -1189,8 +1190,8 @@ async function finalizePlan(deps: Deps, planId: string): Promise<void> {
       ],
       { temperature: 0.2, maxTokens: 1500, timeoutSec: 180, user: user ?? null },
     );
-  } catch {
-    /* fallback */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("plan-service.finalizePlan.L1192", diagErr);
   }
   if (!summary) {
     summary = steps.map((s, i) => `${i + 1}) ${s.title}：${s.status === "succeeded" ? "完成" : s.error || s.status}`).join("\n");
@@ -1213,7 +1214,7 @@ async function finalizePlan(deps: Deps, planId: string): Promise<void> {
       `协作任务${allOk ? "完成" : "结束（有子任务没完成）"}：${plan.title || plan.goal.slice(0, 40)}`,
       tail(summary, 300),
       { url: `/plans/${planId}` },
-    ).catch(() => {});
+    ).catch((diagErr) => { logServerDiag("plan-service.finalizePlan.L1209", diagErr); });
   }
 }
 
@@ -1411,8 +1412,8 @@ function scheduleNextPlanTick(deps: Deps, delayMs: number): void {
       if (await cluster.holdLease("plans", 60)) {
         hadOpen = await tickPlans(deps);
       }
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiag("plan-service.scheduleNextPlanTick.L1414", diagErr);
     } finally {
       if (runnerActive) {
         if (hadOpen) {
@@ -1442,8 +1443,8 @@ export async function tickPlans(deps: Deps): Promise<boolean> {
       } else {
         await advancePlan(deps, r.id);
       }
-    } catch {
-      /* isolate plan error */
+    } catch (diagErr) {
+      logServerDiag("plan-service.tickPlans.L1445", diagErr);
     }
   }
   return rows.length > 0;
@@ -1475,7 +1476,7 @@ export async function stopPlanRunner(): Promise<void> {
   // Stop following, not the work: the steps' device tasks keep running and the replica that takes over follows them
   for (const ac of activeLocal.values()) ac.abort(DETACH_DEVICE_TASK);
   activeLocal.clear();
-  await cluster.releaseLease("plans", 0).catch(() => {});
+  await cluster.releaseLease("plans", 0).catch((diagErr) => { logServerDiag("plan-service.stopPlanRunner.L1478", diagErr); });
 }
 
 // ---- User actions ----

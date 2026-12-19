@@ -43,6 +43,7 @@ import { hostForCheck, isPublicIp } from "./public-address";
 import { safeFetch } from "./safe-fetch";
 import { addTodo, openTodos, parseDue } from "./todos";
 import { seesAll } from "./visibility";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const READ_ONLY_TOOL_NAMES = new Set([
   "search_knowledge",
@@ -749,7 +750,7 @@ export async function executeKnowledgeTool(
       );
       if (resp.status >= 300 && resp.status < 400) {
         const loc = resp.headers.get("location");
-        await resp.body?.cancel().catch(() => {});
+        await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("orchestrator-tools.executeKnowledgeTool.L752", diagErr); });
         if (loc) {
           const resolved = new URL(loc, rawUrl).toString();
           const [locOk, locReason] = await isPublicUrl(resolved);

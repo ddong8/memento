@@ -40,6 +40,7 @@ import { wsManager } from "../services/ws-manager";
 import { modelFamily } from "../services/model-family";
 import { askConversationRoutes, bustConvList, CHECKPOINT_CONFIG_KEY } from "./ask-conversations";
 import { extractAttachmentContextForAi, normalizeTurnAttachments, resolveMaxAttachmentBytes } from "../services/chat-attachments";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const BUILTIN_DIRECT_AGENT_MODES = new Set([
   "claude",
@@ -270,7 +271,7 @@ export async function resolveAgentCapabilities(
 ): Promise<Record<string, unknown>> {
   const toolKey = (tool || "codex").toLowerCase().trim();
   if (fresh && ["1", "true", "yes"].includes(fresh.toLowerCase()) && wsManager.hasOnlineDevices()) {
-    await wsManager.broadcast({ type: "get_agent_capabilities" }).catch(() => {});
+    await wsManager.broadcast({ type: "get_agent_capabilities" }).catch((diagErr) => { logServerDiagIfUnexpected("ask.resolveAgentCapabilities.L273", diagErr); });
     await new Promise((r) => setTimeout(r, 350));
   }
 
@@ -394,13 +395,13 @@ askRoutes.get("/conversations/:conv_id/stream", async (c) => {
         for await (const frame of run.stream(after, c.req.raw.signal)) {
           controller.enqueue(encoder.encode(frame));
         }
-      } catch {
-        /* client disconnected */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ask.start.L397", diagErr);
       } finally {
         try {
           controller.close();
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("ask.start.L402", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
         }
       }
     },
@@ -535,8 +536,8 @@ askRoutes.post("/", async (c) => {
           prevRewoundAt = pCfg._rewound_at;
         }
       }
-    } catch {
-      /* invalid uuid or missing conv handled by getOrCreateConversation */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask.top.L538", diagErr);
     }
   }
 

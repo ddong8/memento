@@ -11,6 +11,7 @@ import { Readable } from "node:stream";
 import type { Settings } from "../config";
 import { isExplicitlyAllowedModelHost } from "./enterprise-policy";
 import { verifyPublicUrl, type PublicUrlCheck } from "./public-address";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export class SsrfBlockedError extends Error {
   constructor(readonly reason: string) {
@@ -43,7 +44,7 @@ export function summarizeUpstreamStatus(status: number): string {
  */
 export async function safeUpstreamErrorSummary(resp: Response, opts: { stripBody?: boolean; maxBodyChars?: number } = {}): Promise<string> {
   if (opts.stripBody !== false) {
-    await resp.body?.cancel().catch(() => {});
+    await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("safe-fetch.safeUpstreamErrorSummary.L46", diagErr); });
     return `HTTP ${resp.status}: ${summarizeUpstreamStatus(resp.status)}`;
   }
   const maxChars = Math.max(32, opts.maxBodyChars ?? 200);
@@ -286,7 +287,7 @@ export async function safeFetch(url: string, init: RequestInit = {}, opts: SafeF
   }
 
   if (opts.rejectRedirects && resp.status >= 300 && resp.status < 400) {
-    await resp.body?.cancel().catch(() => {});
+    await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("safe-fetch.safeFetch.L289", diagErr); });
     throw new SsrfBlockedError(`目标服务返回重定向 (HTTP ${resp.status})，已拒绝自动跟随`);
   }
 

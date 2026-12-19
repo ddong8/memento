@@ -59,6 +59,7 @@ import { publicRoutes, toolRoutes } from "./routes/tools";
 import { updateRoutes } from "./routes/updates";
 import { accessLogEnabled, logLine, shouldLogRequest } from "./access-log";
 import { metrics } from "./services/metrics";
+import { logServerDiagIfUnexpected } from "./diag-log";
 
 function skipStreamMiddleware(path: string): boolean {
   return (
@@ -238,8 +239,8 @@ export function createApp(deps: Deps) {
             if ((u.protocol === "http:" || u.protocol === "https:") && u.host.toLowerCase() === reqHost.toLowerCase()) {
               return origin;
             }
-          } catch {
-            /* ignore malformed origin */
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("app.origin.L241", diagErr);
           }
         }
         return null;

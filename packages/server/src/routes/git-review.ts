@@ -19,6 +19,7 @@ import { notifyUser } from "../services/notify";
 import { findMachineByIdOrHash } from "../services/user-filter";
 import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const SAFE_REF_RE = /^(?:HEAD|refs\/memento\/checkpoints\/[A-Za-z0-9._/-]+|[0-9a-fA-F]{7,40})$/;
 export const SAFE_CHECKPOINT_REF_RE = /^refs\/memento\/checkpoints\/[A-Za-z0-9._/-]+$/;
@@ -574,8 +575,8 @@ export function parseSuggestion(raw: string): { message: string; pr_title: strin
           pr_body: String(data.pr_body ?? "").trim(),
         };
       }
-    } catch {
-      /* fall through */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("git-review.parseSuggestion.L577", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   const first = text.replace(/^`+|`+$/g, "").trim();
@@ -990,8 +991,8 @@ gitReviewRoutes.post("/suggest-message", async (c) => {
       .orderBy(desc(userMemories.updatedAt))
       .limit(40);
     guidance = ruleRows.map((r) => r.content).join("\n");
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("git-review.top.L993", diagErr);
   }
   const rules = commitRulesFromGuidance(guidance);
 
@@ -1084,8 +1085,8 @@ gitReviewRoutes.post("/pr", async (c) => {
         created_at: String(rc.created_at ?? ""),
       }));
     }
-  } catch {
-    /* optional: older gh or non-GitHub remote */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("git-review.top.L1087", diagErr, undefined, { ignoreSyntaxError: true });
   }
   pr.review_comments = reviewComments;
   return c.json(pr);
@@ -1116,8 +1117,8 @@ gitReviewRoutes.post("/pr/check-logs", async (c) => {
       if (Array.isArray(list) && list[0]?.databaseId) {
         runId = String(list[0].databaseId);
       }
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("git-review.top.L1119", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   if (!runId) {
@@ -1152,7 +1153,7 @@ async function clearConversationWorktreeConfig(deps: Deps, user: UserRow, convId
   cfg.worktree = false;
   await deps.db.update(askConversations).set({ config: withoutNul(cfg), updatedAt: new Date().toISOString() }).where(eq(askConversations.id, cid));
   const redis = deps.redis();
-  await cacheDeletePrefix(redis, `ask_conv_list:${user.id}:`).catch(() => {});
+  await cacheDeletePrefix(redis, `ask_conv_list:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("git-review.clearConversationWorktreeConfig.L1155", diagErr); });
 }
 
 gitReviewRoutes.post("/worktree/status", async (c) => {
@@ -1195,7 +1196,7 @@ gitReviewRoutes.post("/worktree/merge", async (c) => {
   if (resp.code === "timeout") throw new HttpError(504, "合并 Worktree 超时");
   if (!resp.ok) throw new HttpError(400, String(resp.error || "合并 Worktree 失败"));
   if (cleanup && resp.cleaned) {
-    await clearConversationWorktreeConfig(c.var.deps, user, body.conversation_id).catch(() => {});
+    await clearConversationWorktreeConfig(c.var.deps, user, body.conversation_id).catch((diagErr) => { logServerDiagIfUnexpected("git-review.top.L1198", diagErr); });
   }
   return c.json(resp);
 });
@@ -1221,7 +1222,7 @@ gitReviewRoutes.post("/worktree/cleanup", async (c) => {
   if (resp.code === "offline") throw new HttpError(503, "目标设备当前不在线");
   if (resp.code === "timeout") throw new HttpError(504, "清理 Worktree 超时");
   if (!resp.ok) throw new HttpError(400, String(resp.error || "清理 Worktree 失败"));
-  await clearConversationWorktreeConfig(c.var.deps, user, body.conversation_id).catch(() => {});
+  await clearConversationWorktreeConfig(c.var.deps, user, body.conversation_id).catch((diagErr) => { logServerDiagIfUnexpected("git-review.top.L1224", diagErr); });
   return c.json(resp);
 });
 

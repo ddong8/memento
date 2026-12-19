@@ -12,6 +12,7 @@ import { getCachedDeviceQuotas } from "../services/device-reports";
 import { normalizeDeviceName } from "../services/user-filter";
 import { seesAll } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 /** Daemon probes every ~5 min (25s heartbeat × 12); >15 min without a fresh report is marked stale. */
 export const QUOTA_STALE_MS = 15 * 60_000;
@@ -207,7 +208,7 @@ quotaRoutes.get("", async (c) => {
     const decorated = decorateQuotaReport(cached, { online });
     // Online device with stale cache: kick a background probe so the next poll is fresh
     if (online && decorated.stale) {
-      void askForQuotas(deps, user, deviceId, machine, specific).catch(() => {});
+      void askForQuotas(deps, user, deviceId, machine, specific).catch((diagErr) => { logServerDiagIfUnexpected("quotas.top.L210", diagErr); });
     }
     return c.json(decorated);
   }
@@ -230,8 +231,8 @@ quotaRoutes.get("", async (c) => {
         }
       }
     }
-  } catch {
-    /* fallback */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("quotas.top.L233", diagErr);
   }
   return c.json(makeFallbackReport(deviceId, machineName, online));
 });
@@ -250,8 +251,8 @@ quotaRoutes.post("/refresh", async (c) => {
   let dispatched = false;
   try {
     dispatched = await askForQuotas(deps, user, deviceId, machine, specific);
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("quotas.top.L253", diagErr);
   }
 
   if (dispatched) {

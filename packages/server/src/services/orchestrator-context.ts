@@ -5,6 +5,7 @@ import type { Redis } from "ioredis";
 import type { Settings } from "../config";
 import { callPlainChat } from "./ai-provider";
 import { cleanText, estimateTokens } from "./session-compactor";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const AI_CONTEXT_WINDOW_TOKENS = 128_000;
 export const AI_HISTORY_BUDGET_TOKENS = 48_000;
@@ -85,8 +86,8 @@ export function estimateMessageTokens(msg: Record<string, unknown>): number {
         if (c.args) {
           try {
             tokens += estimateTokens(pyJson(c.args).slice(0, 1200));
-          } catch {
-            /* ignore */
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("orchestrator-context.estimateMessageTokens.L88", diagErr);
           }
         }
         const res = c.result;
@@ -264,8 +265,8 @@ export async function prepareAiHistory(
       const compacted = await compactAiConversation(settings, redis, turns, { user: opts.user, existingState: state });
       state = { ...compacted.state, auto: true };
       autoCompacted = true;
-    } catch {
-      /* fallback to trim */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("orchestrator-context.prepareAiHistory.L267", diagErr);
     }
   }
 

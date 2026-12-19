@@ -16,6 +16,7 @@ import { callPlainChat } from "./ai-provider";
 import { fetchAskUserTurnsSince } from "./ask-store";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const TITLE_MAX = 200;
 export const OPEN_LIMIT = 60;
@@ -366,7 +367,7 @@ export async function learnTodos(
     opened = opened.filter((t) => t.status === "open");
   }
 
-  if (created.length || closed) await cacheDeletePrefix(redis, `todos:${user.id}:`).catch(() => {});
+  if (created.length || closed) await cacheDeletePrefix(redis, `todos:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("todos.learnTodos.L369", diagErr); });
   await aiHealth.putJson(redis, cursorKey, nextCursor, 90 * 86400);
   return { scanned: found.length, created: created.map((t) => t.title), closed };
 }

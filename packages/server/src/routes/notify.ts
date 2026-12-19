@@ -8,6 +8,7 @@ import type { Db } from "../db/client";
 import { users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject } from "../http";
 import { maskPushUrl, notifyUser, parsePushUrl, sendApnsLiveActivity, updateUserNotifySettings } from "../services/notify";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const notifyRoutes = new Hono<AppEnv>();
 
@@ -180,7 +181,7 @@ notifyRoutes.post("/live-activity/clear", async (c) => {
         "end",
         { status: "done", currentStep: "已完成", stepCount: 1 },
         { dismissalDate: 0, priority: "10", userId: user.id },
-      ).catch(() => {});
+      ).catch((diagErr) => { logServerDiagIfUnexpected("notify.top.L176", diagErr); });
     }
     await updateUserNotifySettings(db, user.id, () => ({ set: { live_activity_tokens: {} } }));
   }

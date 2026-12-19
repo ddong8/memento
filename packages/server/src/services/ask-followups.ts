@@ -5,6 +5,7 @@ import type { Db } from "../db/client";
 import { deviceTasks } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { cluster, PREFIX } from "./cluster";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const TTL_SECONDS = 24 * 3600;
 const MAX_ITEMS = 50;
@@ -49,8 +50,8 @@ function parseItem(raw: string): FollowupItem | null {
     if (v && typeof v === "object" && typeof v.text === "string" && v.text) {
       return { text: v.text, at: typeof v.at === "number" ? v.at : 0 };
     }
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ask-followups.parseItem.L52", diagErr, undefined, { ignoreSyntaxError: true });
   }
   return null;
 }
@@ -154,7 +155,7 @@ export async function noteSteer(db: Db, taskId: string, event: Record<string, un
   try {
     const owner = await taskOwner(db, taskId);
     if (owner) await addFollowup(owner[0], owner[1], text);
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ask-followups.noteSteer.L157", diagErr);
   }
 }

@@ -9,6 +9,7 @@ import { cacheDeletePrefix } from "../cache";
 import { withoutNul, type Db } from "../db/client";
 import { userMemories } from "../db/pulled/schema";
 import { recordOnlineGraphObservation } from "./mind-resonance-service";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export function safeJsonLoads(raw: string | null | undefined): Record<string, unknown> {
   if (!raw) return {};
@@ -211,8 +212,8 @@ export async function savePitfall(
     display || "工程实践",
     `${item.title}：原因【${item.cause ?? ""}】，解决【${item.fix}】`,
     { entityType: display ? "project" : "concept", summary: `避坑指南: ${item.title}` },
-  ).catch(() => {});
-  await cacheDeletePrefix(redis, `memory:resonance:${user.id}`).catch(() => {});
-  await cacheDeletePrefix(redis, `learning:check:${user.id}`).catch(() => {});
+  ).catch((diagErr) => { logServerDiagIfUnexpected("dreaming-core.savePitfall.L207", diagErr); });
+  await cacheDeletePrefix(redis, `memory:resonance:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("dreaming-core.savePitfall.L215", diagErr); });
+  await cacheDeletePrefix(redis, `learning:check:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("dreaming-core.savePitfall.L216", diagErr); });
   return mem ?? null;
 }

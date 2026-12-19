@@ -20,6 +20,7 @@ import { DETACH_DEVICE_TASK } from "./detach";
 import { metrics } from "./metrics";
 import { normalizeLiveActivityEngine, pushLiveActivityEvent } from "./notify";
 import { signMediaUrl } from "./storage";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export { isPingFrame, parseSseData, reconstructHandoverState, RemoteRun, shouldDeferSiblingAdopt } from "./ask-run-remote";
 export type { AskRunInit, AskRunResumeSpec, AskRunStartOpts, HandoverPayload, ReconstructedHandoverState, RemoteRunState, RunResumer, RunStreamFactory, RunSummary, SiblingAdoptCheck } from "./ask-run-remote";
@@ -352,7 +353,7 @@ export class AskRun {
     this.stallTimer = null;
     this.finishedAt = nowSec();
     if (this.status !== "handed_over" && this.claimValue) {
-      void cluster.disown(`${rm.CLAIM_PREFIX}${this.conversationId}`, this.claimValue).catch(() => {});
+      void cluster.disown(`${rm.CLAIM_PREFIX}${this.conversationId}`, this.claimValue).catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.finalize.L355", diagErr); });
     }
     if (this.status !== "handed_over") {
       this.mirrorMeta();
@@ -396,7 +397,7 @@ export class AskRun {
     this.stepType = "error";
     this.currentStep = STALLED;
     this.abortController.abort();
-    void this.registry.cancelConversationDeviceTasks(this.conversationId, this.userId).catch(() => {});
+    void this.registry.cancelConversationDeviceTasks(this.conversationId, this.userId).catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.checkStall.L399", diagErr); });
     this.finalize();
     return true;
   }
@@ -541,8 +542,8 @@ export class AskRunRegistry {
     if (!merged) return;
     try {
       await this.followupRunner(this.depsRef, convId, userId, merged);
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-runs.drainFollowupsIfAny.L544", diagErr);
     }
   }
 
@@ -609,8 +610,8 @@ export class AskRunRegistry {
         const runId = slash >= 0 ? holder.slice(slash + 1) : "";
         if (runId) return runId;
       }
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-runs.resolveRemoteRunId.L612", diagErr);
     }
     return null;
   }
@@ -626,7 +627,7 @@ export class AskRunRegistry {
         if (await r.exists(rm.K_HANDOVER + runId)) remote.markHandingOver();
         else remote.markLost();
       } else if (!remote.done && remote.conversationId) {
-        void r.set(rm.K_CUR + remote.conversationId, remote.runId, "EX", rm.MIRROR_TTL_S, "NX").catch(() => {});
+        void r.set(rm.K_CUR + remote.conversationId, remote.runId, "EX", rm.MIRROR_TTL_S, "NX").catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.readRemoteMeta.L629", diagErr); });
       }
       return remote;
     } catch {
@@ -651,8 +652,8 @@ export class AskRunRegistry {
             const remote = await this.readRemoteMeta(remoteRunId);
             if (remote && remote.userId === user.id) return remote;
           }
-        } catch {
-          /* ignore redis lookup failure and fall through */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("ask-runs.start.L654", diagErr);
         }
       }
     }
@@ -688,7 +689,7 @@ export class AskRunRegistry {
     if (!(await this.claimConversation(convId, claimValue))) throw new RunConflict();
     const raced = this.byConv.get(convId);
     if (raced && !raced.done) {
-      await cluster.disown(`${rm.CLAIM_PREFIX}${convId}`, claimValue).catch(() => {});
+      await cluster.disown(`${rm.CLAIM_PREFIX}${convId}`, claimValue).catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.start.L691", diagErr); });
       throw new RunConflict();
     }
     run.claimValue = claimValue;
@@ -741,8 +742,8 @@ export class AskRunRegistry {
           const remote = await this.readRemoteMeta(curId);
           if (remote) return remote;
         }
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ask-runs.getForConversation.L744", diagErr);
       }
     }
     return local ?? null;
@@ -849,10 +850,10 @@ export class AskRunRegistry {
         run.status = "handed_over";
         run.abortController.abort(DETACH_DEVICE_TASK);
       } else {
-        await run.cancel("服务重启，任务已中断").catch(() => {});
+        await run.cancel("服务重启，任务已中断").catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.drain.L852", diagErr); });
       }
     }
-    await cluster.flush().catch(() => {});
+    await cluster.flush().catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.drain.L855", diagErr); });
     await Promise.allSettled(running.map((item) => item.waitDone(4000)));
   }
 

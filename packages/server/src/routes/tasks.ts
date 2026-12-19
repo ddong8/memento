@@ -34,6 +34,7 @@ import { normalizeDeviceName } from "../services/user-filter";
 import { seesAll } from "../services/visibility";
 import { handleWorkspaceRelay } from "../services/workspace-relay";
 import { wsManager } from "../services/ws-manager";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const EXEC_ACTIONS = new Set(["shell", "agent"]);
 export const MAX_OUTPUT_CHARS = 200_000;
@@ -263,7 +264,7 @@ export async function cancelDescendantTasks(db: Db, user: UserRow, settings: Set
       const cid = String(ch.id);
       if (seen.has(cid)) continue;
       seen.add(cid);
-      await wsManager.sendCancel(ch.deviceId, cid).catch(() => {});
+      await wsManager.sendCancel(ch.deviceId, cid).catch((diagErr) => { logServerDiagIfUnexpected("tasks.cancelDescendantTasks.L266", diagErr); });
       await db
         .update(deviceTasks)
         .set({ status: "cancelled", error: "Parent task cancelled", finishedAt: nowIso })
@@ -284,8 +285,8 @@ async function noteTaskSession(db: Db, taskId: string, sessionId: string): Promi
       .update(deviceTasks)
       .set({ sessionId: sessionId.slice(0, 128) })
       .where(and(eq(deviceTasks.id, tid), isNull(deviceTasks.finishedAt)));
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiag("tasks.noteTaskSession.L287", diagErr);
   }
 }
 
@@ -389,7 +390,7 @@ export async function settleLostTasks(deps: Deps, deviceId: string, data: Record
     const watched = await wsManager.isWatched(tidStr);
     wsManager.pushFinished(tidStr, result);
     if (await saveFinishedTask(deps.db, tidStr, result)) {
-      for (const hook of taskFinishedHooks) void hook(deps, tidStr, watched).catch(() => {});
+      for (const hook of taskFinishedHooks) void hook(deps, tidStr, watched).catch((diagErr) => { logServerDiagIfUnexpected("tasks.settleLostTasks.L392", diagErr); });
     }
     ended.push(tidStr);
   }
@@ -478,10 +479,10 @@ export async function handleDeviceWsConnection(
   try {
     await deps.db.update(machines).set({ lastHeartbeat: new Date().toISOString() }).where(eq(machines.id, machine.id));
     lastWsHeartbeat.set(machine.id, performance.now());
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiag("tasks.handleDeviceWsConnection.L481", diagErr);
   }
-  await notifyDeviceStatusChange(deps, machine, { online: true, ws: true }).catch(() => {});
+  await notifyDeviceStatusChange(deps, machine, { online: true, ws: true }).catch((diagErr) => { logServerDiagIfUnexpected("tasks.handleDeviceWsConnection.L484", diagErr); });
 
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "connected", device_id: realDeviceId, device_name: machine.name }));
@@ -513,7 +514,7 @@ export async function handleDeviceWsConnection(
             .update(machines)
             .set({ lastHeartbeat: nowIso })
             .where(and(eq(machines.id, machine.id), or(isNull(machines.lastHeartbeat), lt(machines.lastHeartbeat, cutoffIso))))
-            .catch(() => {});
+            .catch((diagErr) => { logServerDiag("tasks.handleDeviceWsConnection.L512", diagErr); });
         }
       } else if (msgType === "agent_capabilities") {
         const caps = data.capabilities && typeof data.capabilities === "object" ? (data.capabilities as Record<string, unknown>) : {};
@@ -619,7 +620,7 @@ export async function handleDeviceWsConnection(
         return notifyDeviceStatusChange(deps, machine, { online: false, ws: false });
       }
       return undefined;
-    }).catch(() => {});
+    }).catch((diagErr) => { logServerDiagIfUnexpected("tasks.cleanup.L617", diagErr); });
   };
 
   pingTimer = setInterval(() => {
@@ -630,8 +631,8 @@ export async function handleDeviceWsConnection(
       } catch {
         try {
           ws.close(4008, "ping timeout");
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("tasks.handleDeviceWsConnection.L633", diagErr);
         }
       }
       cleanup();
@@ -639,8 +640,8 @@ export async function handleDeviceWsConnection(
     }
     try {
       (ws as unknown as { ping?: () => void }).ping?.();
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("tasks.handleDeviceWsConnection.L642", diagErr);
     }
   }, DEVICE_WS_PING_INTERVAL_MS);
   pingTimer.unref?.();
@@ -735,8 +736,8 @@ taskRoutes.post("/dispatch/:device_id", async (c) => {
           taskPayload.system_prompt_append = curAppend ? `${curAppend}\n\n${mindMd}` : mindMd;
         }
       }
-    } catch {
-      /* optional enrichment */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("tasks.top.L738", diagErr);
     }
   }
 

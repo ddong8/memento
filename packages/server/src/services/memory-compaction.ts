@@ -10,6 +10,7 @@ import { loadSettings, type Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { knowledgeEntities, knowledgeObservations, knowledgeRelations, users } from "../db/pulled/schema";
 import { callPlainChat, getAiProviders } from "./ai-provider";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const COMPACTION_AGE_DAYS = loadSettings().compactionAgeDays;
 const MIN_OBSERVATIONS_TO_COMPACT = 5;
@@ -39,8 +40,8 @@ async function callCompactionLlm(
     if (start >= 0 && end > start) {
       return JSON.parse(text.slice(start, end)) as { summary?: unknown; compacted_observations?: unknown };
     }
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("memory-compaction.callCompactionLlm.L42", diagErr, undefined, { ignoreSyntaxError: true });
   }
   return null;
 }

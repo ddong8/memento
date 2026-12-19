@@ -17,6 +17,7 @@ import { formatErr, logWarnThrottled } from "../lib/throttled-log";
 import { localMultipartDir, localVideoRoot, safeResolveUnder, writeBufferToStream } from "./storage-local";
 import { ensureBucket, getS3Client, STREAM_PART_BYTES, uploadBytes } from "./storage-s3";
 import { MEDIA_VIDEO_PREFIX } from "./storage-signing";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export type MultipartBackend = "s3" | "local";
 
@@ -133,15 +134,15 @@ export async function completeMultipartUpload(
         await wsFinished;
       } catch (err) {
         ws.destroy();
-        await rm(tmpDest, { force: true }).catch(() => {});
+        await rm(tmpDest, { force: true }).catch((diagErr) => { logServerDiagIfUnexpected("storage-multipart.completeMultipartUpload.L136", diagErr); });
         throw err;
       }
       await rename(tmpDest, dest);
-      await writeFile(`${dest}.ctype`, contentType, "utf8").catch(() => {});
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      await writeFile(`${dest}.ctype`, contentType, "utf8").catch((diagErr) => { logServerDiag("storage-multipart.completeMultipartUpload.L140", diagErr); });
+      await rm(dir, { recursive: true, force: true }).catch((diagErr) => { logServerDiagIfUnexpected("storage-multipart.completeMultipartUpload.L141", diagErr); });
       return true;
     } catch {
-      await rm(tmpDest, { force: true }).catch(() => {});
+      await rm(tmpDest, { force: true }).catch((diagErr) => { logServerDiagIfUnexpected("storage-multipart.completeMultipartUpload.L144", diagErr); });
       return false;
     }
   }
@@ -172,14 +173,14 @@ export async function abortMultipartUpload(
 ): Promise<void> {
   if (backend === "local") {
     const dir = localMultipartDir(settings, uploadId);
-    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (dir) await rm(dir, { recursive: true, force: true }).catch((diagErr) => { logServerDiagIfUnexpected("storage-multipart.abortMultipartUpload.L175", diagErr); });
     return;
   }
   const client = getS3Client(settings);
   if (!client) return;
   await client
     .send(new AbortMultipartUploadCommand({ Bucket: settings.s3Bucket, Key: key, UploadId: uploadId }))
-    .catch(() => {});
+    .catch((diagErr) => { logServerDiag("storage-multipart.abortMultipartUpload.L180", diagErr); });
 }
 
 /** Abort abandoned S3/MinIO multipart uploads older than `maxAgeMs` so uncommitted parts don't leak storage. */
@@ -213,8 +214,8 @@ export async function abortStaleS3MultipartUploads(settings: Settings, maxAgeMs 
         try {
           await client.send(new AbortMultipartUploadCommand({ Bucket: settings.s3Bucket, Key: u.Key, UploadId: u.UploadId }));
           aborted += 1;
-        } catch {
-          /* ignore per-upload error */
+        } catch (diagErr) {
+          logServerDiag("storage-multipart.abortStaleS3MultipartUploads.L216", diagErr);
         }
       }
     }
@@ -334,7 +335,7 @@ export async function storeVideoStream(
       if (mpUploadId) await abortMultipartUpload(settings, "s3", key, mpUploadId);
       if (localSink.ws) {
         localSink.ws.destroy();
-        if (localSink.tmpPath) await rm(localSink.tmpPath, { force: true }).catch(() => {});
+        if (localSink.tmpPath) await rm(localSink.tmpPath, { force: true }).catch((diagErr) => { logServerDiagIfUnexpected("storage-multipart.storeVideoStream.L337", diagErr); });
       }
       return null;
     }
@@ -372,14 +373,14 @@ export async function storeVideoStream(
       localSink.ws.end();
       await localSink.finished;
       await rename(localSink.tmpPath, localSink.finalPath);
-      await writeFile(`${localSink.finalPath}.ctype`, contentType, "utf8").catch(() => {});
+      await writeFile(`${localSink.finalPath}.ctype`, contentType, "utf8").catch((diagErr) => { logServerDiag("storage-multipart.storeVideoStream.L375", diagErr); });
       return { canonicalUrl: `${MEDIA_VIDEO_PREFIX}${key}`, key, sizeBytes: totalBytes };
     }
     return null;
   } catch (err) {
-    if (mpUploadId) await abortMultipartUpload(settings, "s3", key, mpUploadId).catch(() => {});
+    if (mpUploadId) await abortMultipartUpload(settings, "s3", key, mpUploadId).catch((diagErr) => { logServerDiag("storage-multipart.storeVideoStream.L380", diagErr); });
     if (localSink.ws) localSink.ws.destroy();
-    if (localSink.tmpPath) await rm(localSink.tmpPath, { force: true }).catch(() => {});
+    if (localSink.tmpPath) await rm(localSink.tmpPath, { force: true }).catch((diagErr) => { logServerDiagIfUnexpected("storage-multipart.storeVideoStream.L382", diagErr); });
     logWarnThrottled("storage:video-stream-upload", "storeVideoStream failed", { key, err: formatErr(err) });
     throw err;
   }

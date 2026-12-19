@@ -3,10 +3,19 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
-import { currentUser, currentUserOrCollector, userFromToken, verifyCollectorTokenValue, type UserRow } from "../auth/current-user";
+import {
+  currentUser,
+  currentUserMedia,
+  currentUserOrCollector,
+  MEDIA_TICKET_COOKIE,
+  readCookieValue,
+  verifyCollectorTokenValue,
+  type UserRow,
+} from "../auth/current-user";
 import { cacheDeletePrefix } from "../cache";
 import type { Settings } from "../config";
 import type { AppEnv } from "../context";
+import { logServerDiagIfUnexpected } from "../diag-log";
 import { HttpError, parseJsonObject } from "../http";
 import { appendConversationTurns, getOrCreateConversation } from "../services/ask-store";
 import { isPluginReady, resolveStudioConnection } from "../services/plugins";
@@ -61,17 +70,15 @@ async function requireAgentDevice(c: Context<AppEnv>): Promise<{ user: UserRow; 
 
 async function requireMediaUser(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string; trustedDefault: boolean }> {
   const auth = c.req.header("authorization");
-  const qToken = c.req.query("token")?.trim();
+  const hasBearer = Boolean(auth && auth.length > 7 && auth.slice(0, 7).toLowerCase() === "bearer ");
+  const hasCookie = Boolean(readCookieValue(c.req.header("cookie"), MEDIA_TICKET_COOKIE));
+  const hasQuery = Boolean(c.req.query("ticket") || c.req.query("token") || c.req.query("access_token"));
   const collector = c.req.header("x-collector-token");
   let user: UserRow;
-  if (auth && auth.startsWith("Bearer ")) {
-    user = await userFromToken(c, auth.slice(7));
-  } else if (qToken) {
-    user = await userFromToken(c, qToken);
-  } else if (collector) {
+  if (!hasBearer && !hasCookie && !hasQuery && collector) {
     user = await verifyCollectorTokenValue(c, collector);
   } else {
-    throw new HttpError(401, "Missing authorization");
+    user = await currentUserMedia(c);
   }
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
   const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
@@ -123,11 +130,11 @@ async function proxyJson(
   }
 
   if (resp.status >= 300 && resp.status < 400) {
-    await resp.body?.cancel().catch(() => {});
+    await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("studio.proxyJson.L133", diagErr); });
     throw new HttpError(502, `演播台引擎返回重定向 (HTTP ${resp.status})，已禁止自动跟随`);
   }
   if (resp.status >= 400 && !opts.trustedDefault) {
-    await resp.body?.cancel().catch(() => {});
+    await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("studio.proxyJson.L137", diagErr); });
     throw new HttpError(resp.status as ContentfulStatusCode, `HTTP ${resp.status}: ${summarizeUpstreamStatus(resp.status)}`);
   }
   const text = await resp.text();
@@ -136,8 +143,8 @@ async function proxyJson(
     try {
       const parsed = JSON.parse(text) as Record<string, unknown>;
       if (parsed && typeof parsed === "object" && "detail" in parsed) detail = parsed.detail;
-    } catch {
-      /* keep raw */
+    } catch (err) {
+      logServerDiagIfUnexpected("studio.proxyJson.errorDetailParse", err, { path }, { ignoreSyntaxError: true });
     }
     throw new HttpError(resp.status as ContentfulStatusCode, detail);
   }
@@ -188,16 +195,16 @@ studioRoutes.get("/health", async (c) => {
   try {
     const r = await safeFetch(`${base}/health`, { headers: filmkitHeaders(token), signal: AbortSignal.timeout(5000) }, { allowPrivate: trustedDefault, rejectRedirects: true });
     if (r.status !== 200) {
-      await r.body?.cancel().catch(() => {});
+      await r.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("studio.top.L198", diagErr); });
       return c.json({ online: false, installed: true, configured: true, filmkit_url: base, error: `HTTP ${r.status}` });
     }
     let compute: unknown = null;
     try {
       const rc = await safeFetch(`${base}/api/studio/compute/status`, { headers: filmkitHeaders(token), signal: AbortSignal.timeout(5000) }, { allowPrivate: trustedDefault, rejectRedirects: true });
       if (rc.status === 200) compute = ((await rc.json()) as { compute?: unknown })?.compute ?? null;
-      else await rc.body?.cancel().catch(() => {});
-    } catch {
-      /* ignore */
+      else await rc.body?.cancel().catch((err) => logServerDiagIfUnexpected("studio.health.computeCancel", err));
+    } catch (err) {
+      logServerDiagIfUnexpected("studio.health.computeStatus", err);
     }
     return c.json({ online: true, installed: true, configured: true, filmkit_url: base, compute, error: "" });
   } catch (e) {
@@ -436,7 +443,7 @@ studioRoutes.get("/assets", async (c) => {
     throw new HttpError(502, `演播台素材拉取失败: ${(e as Error).message}`);
   }
   if (resp.status >= 400) {
-    await resp.body?.cancel().catch(() => {});
+    await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("studio.top.L446", diagErr); });
     throw new HttpError(resp.status as ContentfulStatusCode, "素材不存在或不可访问");
   }
   const outHeaders = new Headers();
@@ -468,7 +475,7 @@ studioRoutes.get("/tasks/:task_id/video", async (c) => {
     throw new HttpError(502, `视频流拉取失败: ${(e as Error).message}`);
   }
   if (resp.status >= 400) {
-    await resp.body?.cancel().catch(() => {});
+    await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("studio.top.L478", diagErr); });
     throw new HttpError(resp.status as ContentfulStatusCode, "成片视频尚未就绪");
   }
   const outHeaders = new Headers();
@@ -590,7 +597,7 @@ studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
           }
         }
       } else {
-        await r.body?.cancel().catch(() => {});
+        await r.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("studio.top.L600", diagErr); });
       }
     } catch (err) {
       if (err instanceof SsrfBlockedError) throw new HttpError(403, err.message);
@@ -624,7 +631,7 @@ studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
     question: userPrompt,
     answer: assistantMd,
   });
-  await cacheDeletePrefix(redis, `ask_conv_list:${user.id}:`).catch(() => {});
+  await cacheDeletePrefix(redis, `ask_conv_list:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("studio.top.L634", diagErr); });
 
   return c.json({
     ok: true,
@@ -762,7 +769,7 @@ studioRoutes.get("/episodes/:eid/publish/bundle.zip", async (c) => {
     throw new HttpError(502, `拉取多平台分发包失败: ${(e as Error).message}`);
   }
   if (resp.status >= 400) {
-    await resp.body?.cancel().catch(() => {});
+    await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("studio.top.L772", diagErr); });
     throw new HttpError(resp.status as ContentfulStatusCode, "尚未生成多平台发布包");
   }
   const outHeaders = new Headers();

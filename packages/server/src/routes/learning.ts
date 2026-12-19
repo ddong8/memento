@@ -37,6 +37,7 @@ import { reconcile, reconcileInBackground } from "../services/memory-lifecycle";
 import { enrichCheckRulesResult, senseResonance } from "../services/mind-resonance-service";
 import { PROFILE_MAX_CHARS, SCOPED_MAX_CHARS } from "../services/profile-scopes";
 import { learnFromTasks, reviewSessions, reviewStats, savePitfall } from "../services/retrospective-service";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const AcceptSchema = z.object({
   statement: z.string().nullable().optional(),
@@ -163,8 +164,8 @@ learningRoutes.post("/corrections/:topic_id/accept", async (c) => {
     cluster.spawn(() => reconcileInBackground(deps.db, deps.settings, deps.redis(), user.id, memId));
   }
   const r = deps.redis();
-  await cacheDeletePrefix(r, `learning:corrections:${user.id}`).catch(() => {});
-  await cacheDeletePrefix(r, `learning:check:${user.id}`).catch(() => {});
+  await cacheDeletePrefix(r, `learning:corrections:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("learning.top.L166", diagErr); });
+  await cacheDeletePrefix(r, `learning:check:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("learning.top.L167", diagErr); });
   return c.json({ topic: topicOut(accepted) });
 });
 
@@ -178,8 +179,8 @@ learningRoutes.post("/corrections/:topic_id/dismiss", async (c) => {
     .where(eq(correctionTopics.id, topic.id))
     .returning();
   const r = deps.redis();
-  await cacheDeletePrefix(r, `learning:corrections:${user.id}`).catch(() => {});
-  await cacheDeletePrefix(r, `learning:check:${user.id}`).catch(() => {});
+  await cacheDeletePrefix(r, `learning:corrections:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("learning.top.L181", diagErr); });
+  await cacheDeletePrefix(r, `learning:check:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("learning.top.L182", diagErr); });
   return c.json({ topic: topicOut(updated ?? { ...topic, status: "dismissed" }) });
 });
 
@@ -232,8 +233,8 @@ learningRoutes.post("/corrections/batch", async (c) => {
   }
 
   const r = deps.redis();
-  await cacheDeletePrefix(r, `learning:corrections:${user.id}`).catch(() => {});
-  await cacheDeletePrefix(r, `learning:check:${user.id}`).catch(() => {});
+  await cacheDeletePrefix(r, `learning:corrections:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("learning.top.L235", diagErr); });
+  await cacheDeletePrefix(r, `learning:check:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("learning.top.L236", diagErr); });
   return c.json({ action: body.action, processed, skipped_full: skippedFull, stats: await correctionStats(deps.db, user) });
 });
 
@@ -402,7 +403,7 @@ learningRoutes.put("/guard", async (c) => {
     .update(users)
     .set({ proactiveSettings: nextSettings })
     .where(eq(users.id, user.id));
-  await cacheDeletePrefix(deps.redis(), `profile_injection:${user.id}`).catch(() => {});
+  await cacheDeletePrefix(deps.redis(), `profile_injection:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("learning.top.L405", diagErr); });
   return c.json({
     enabled: body.enabled,
     ...(typeof body.auto_verify === "boolean"

@@ -25,6 +25,7 @@ import { advanceUserMissions } from "./mission-service";
 import { notifyUser } from "./notify";
 import { CHAT_MESSAGE_SQL, eveningSummaryText, getProactiveSettings as getUserProactiveSettings, isInQuietHours } from "./pulse";
 import { userMachineIds } from "./visibility";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
@@ -166,7 +167,7 @@ export async function checkDeviceAlerts(deps: Deps, user: UserRow, nowMs: number
       "⚠️ 设备离线提醒",
       `终端设备「${m.name}」已超过 5 分钟未上报心跳，部分后台任务可能挂起。`,
       { url: pub ? `${pub}/profile?tab=devices` : "/profile?tab=devices" },
-    ).catch(() => {});
+    ).catch((diagErr) => { logServerDiagIfUnexpected("pulse-runner.checkDeviceAlerts.L162", diagErr); });
   }
 }
 
@@ -185,8 +186,8 @@ export async function pulseUser(deps: Deps, user: UserRow, nowMs: number): Promi
     if (await aiHealth.claimAlert(deps.redis(), `business-blueprint-auto-pass:${user.id}`, 3600)) {
       await autoGenerateBusinessBlueprints(deps, user);
     }
-  } catch {
-    /* non-blocking */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("pulse-runner.pulseUser.L188", diagErr);
   }
 
   if (isInQuietHours(localDate, String(prefs.quiet_hours_start || "23:30"), String(prefs.quiet_hours_end || "07:30"))) {
@@ -199,7 +200,7 @@ export async function pulseUser(deps: Deps, user: UserRow, nowMs: number): Promi
       const key = `proactive:morning:${user.id}:${dateStr}`;
       if (!(await aiHealth.getJson(deps.redis(), key))) {
         await aiHealth.putJson(deps.redis(), key, { sent_at: new Date(nowMs).toISOString() });
-        await sendMorningBrief(deps, user, localDate).catch(() => {});
+        await sendMorningBrief(deps, user, localDate).catch((diagErr) => { logServerDiagIfUnexpected("pulse-runner.pulseUser.L202", diagErr); });
       }
     }
   }
@@ -210,7 +211,7 @@ export async function pulseUser(deps: Deps, user: UserRow, nowMs: number): Promi
       const key = `proactive:evening:${user.id}:${dateStr}`;
       if (!(await aiHealth.getJson(deps.redis(), key))) {
         await aiHealth.putJson(deps.redis(), key, { sent_at: new Date(nowMs).toISOString() });
-        await sendEveningReflection(deps, user, localDate).catch(() => {});
+        await sendEveningReflection(deps, user, localDate).catch((diagErr) => { logServerDiagIfUnexpected("pulse-runner.pulseUser.L213", diagErr); });
       }
     }
   }
@@ -227,8 +228,8 @@ async function executePulseCycle(deps: Deps): Promise<void> {
   for (const user of userRows) {
     try {
       await pulseUser(deps, user, nowMs);
-    } catch {
-      /* user isolation */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("pulse-runner.executePulseCycle.L230", diagErr);
     }
   }
 }
@@ -243,8 +244,8 @@ export function startProactivePulse(deps: Deps): void {
         if (await cluster.holdLease("pulse", 120)) {
           await executePulseCycle(deps);
         }
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("pulse-runner.schedule.L246", diagErr);
       } finally {
         schedule(60_000);
       }
@@ -260,5 +261,5 @@ export async function stopProactivePulse(): Promise<void> {
     clearTimeout(timer);
     timer = null;
   }
-  await cluster.releaseLease("pulse", 0).catch(() => {});
+  await cluster.releaseLease("pulse", 0).catch((diagErr) => { logServerDiagIfUnexpected("pulse-runner.stopProactivePulse.L263", diagErr); });
 }

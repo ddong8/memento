@@ -14,6 +14,7 @@ import { GENERATED_PROMPT_SQL_RE, SUBAGENT_IMAGE_SQL_RE, SUBAGENT_PATH_REGEX } f
 import { guardStats } from "./guard-service";
 import { truncateAtSentenceBoundary } from "./guidance-service";
 import { getPublishedProfile } from "./profile-read";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export type LearningEvalRow = typeof learningEvals.$inferSelect;
 
@@ -460,8 +461,8 @@ export async function remediateStubbornRules(
       if (candidate && candidate.length >= 10 && candidate.length <= 160) {
         rewritten = candidate;
       }
-    } catch {
-      /* keep normalized original when background LLM is unavailable */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("learning-eval-service.remediateStubbornRules.L463", diagErr);
     }
 
     // Reinforce in `user_memories` as a high-confidence correction rule so Mind Resonance surfaces it immediately
@@ -506,8 +507,8 @@ export async function remediateStubbornRules(
           .returning({ id: userMemories.id });
         memoryId = ins?.id ?? null;
       }
-    } catch {
-      /* non-fatal */
+    } catch (diagErr) {
+      logServerDiag("learning-eval-service.remediateStubbornRules.L509", diagErr);
     }
 
     applied.push({

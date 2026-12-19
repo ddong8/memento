@@ -24,6 +24,7 @@ import { extractClientIpFromNodeHeaders, isTrustedProxyIp } from "../client-ip";
 import { loadSettings, type Settings } from "../config";
 import { readBoundedBody } from "../gzip-request";
 import { cluster, OWN_TTL, PREFIX } from "./cluster";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const RELAY_PREFIX = "relay:";
 export const RELAY_MAX_REQ_BYTES = 16 * 1024 * 1024;
@@ -411,8 +412,8 @@ export class RelayTunnelManager {
           } catch {
             try {
               conn.ws.close(4008, "ping timeout");
-            } catch {
-              /* ignore */
+            } catch (diagErr) {
+              logServerDiagIfUnexpected("relay-tunnel.ensureHeartbeat.L414", diagErr);
             }
           }
           void this.unregisterTunnel(tunnelId, conn.ws);
@@ -420,8 +421,8 @@ export class RelayTunnelManager {
         }
         try {
           conn.ws.ping?.();
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("relay-tunnel.ensureHeartbeat.L423", diagErr);
         }
       }
     }, RELAY_PING_INTERVAL_MS);
@@ -439,8 +440,8 @@ export class RelayTunnelManager {
       this.failActiveRequests(existing, 502, "Desktop tunnel reconnected");
       try {
         existing.ws.close(4001, "replaced");
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("relay-tunnel.registerTunnel.L442", diagErr);
       }
     }
     const conn: TunnelConn = {
@@ -542,8 +543,8 @@ export class RelayTunnelManager {
           if (!k || RES_STRIP_HEADERS.has(k.toLowerCase())) continue;
           try {
             outHeaders.append(k, v);
-          } catch {
-            /* skip invalid header */
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("relay-tunnel.handleResponseFrame.L545", diagErr);
           }
         }
       } else if (frame.headers && typeof frame.headers === "object") {
@@ -553,15 +554,15 @@ export class RelayTunnelManager {
             for (const item of v) {
               try {
                 outHeaders.append(k, String(item));
-              } catch {
-                /* skip */
+              } catch (diagErr) {
+                logServerDiagIfUnexpected("relay-tunnel.handleResponseFrame.L556", diagErr);
               }
             }
           } else if (v !== undefined && v !== null) {
             try {
               outHeaders.set(k, String(v));
-            } catch {
-              /* skip */
+            } catch (diagErr) {
+              logServerDiagIfUnexpected("relay-tunnel.handleResponseFrame.L563", diagErr);
             }
           }
         }
@@ -611,8 +612,8 @@ export class RelayTunnelManager {
       if (!b64) return;
       try {
         entry.controller.enqueue(new Uint8Array(Buffer.from(b64, "base64")));
-      } catch {
-        /* consumer closed */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("relay-tunnel.handleResponseFrame.L614", diagErr);
       }
       return;
     }
@@ -629,8 +630,8 @@ export class RelayTunnelManager {
       } else {
         try {
           entry.controller?.close();
-        } catch {
-          /* already closed */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("relay-tunnel.handleResponseFrame.L632", diagErr);
         }
       }
       return;
@@ -655,8 +656,8 @@ export class RelayTunnelManager {
       } else {
         try {
           entry.controller?.error(new Error(message));
-        } catch {
-          /* already errored/closed */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("relay-tunnel.handleResponseFrame.L658", diagErr);
         }
       }
     }
@@ -671,7 +672,7 @@ export class RelayTunnelManager {
       }
       return;
     }
-    void this.cl.call(ownerPod, "relay.abort", { tunnelId, reqId }, 5000).catch(() => {});
+    void this.cl.call(ownerPod, "relay.abort", { tunnelId, reqId }, 5000).catch((diagErr) => { logServerDiagIfUnexpected("relay-tunnel.sendAbort.L674", diagErr); });
   }
 
   /** Forward an incoming HTTP/SSE request to the connected desktop (local pod or peer replica). */
@@ -746,8 +747,8 @@ export class RelayTunnelManager {
         releaseSlot();
         try {
           cur.controller?.close();
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("relay-tunnel.onClientAbort.L749", diagErr);
         }
         this.sendAbort(tunnelId, targetOwner, reqId);
         if (!cur.settledHead) {
@@ -893,8 +894,8 @@ export class RelayTunnelManager {
       if (!this.allowConnectFromIp(clientIp)) {
         try {
           socket.write("HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nToo many relay connect attempts");
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("relay-tunnel.attachWebSocket.L896", diagErr);
         }
         socket.destroy();
         return;
@@ -912,8 +913,8 @@ export class RelayTunnelManager {
       if (!authedTunnelId) {
         try {
           ws.close(4003, "auth timeout");
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("relay-tunnel.authTimer.L915", diagErr);
         }
       }
     }, RELAY_AUTH_TIMEOUT_MS);
@@ -953,8 +954,8 @@ export class RelayTunnelManager {
             sendJson(ws, { type: "error", message: msg });
             try {
               ws.close(4008, msg);
-            } catch {
-              /* ignore */
+            } catch (diagErr) {
+              logServerDiagIfUnexpected("relay-tunnel.handleWsConnection.L956", diagErr);
             }
           });
         return;
@@ -985,11 +986,11 @@ export class RelayTunnelManager {
       this.failActiveRequests(conn, 503, "Relay server shutting down");
       try {
         conn.ws.close(1001, "shutting down");
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("relay-tunnel.close.L988", diagErr);
       }
       this.tunnels.delete(tunnelId);
-      void this.cl.disown(`${RELAY_PREFIX}${tunnelId}`).catch(() => {});
+      void this.cl.disown(`${RELAY_PREFIX}${tunnelId}`).catch((diagErr) => { logServerDiagIfUnexpected("relay-tunnel.close.L992", diagErr); });
     }
   }
 }

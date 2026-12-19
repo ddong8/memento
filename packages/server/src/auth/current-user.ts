@@ -1,16 +1,32 @@
-// Auth dependencies matching server/server/middleware/auth.py.
+// Auth dependencies matching server/server/middleware/auth.py, hardened with
+// scoped short-lived media/SSE tickets, HttpOnly cookie auth, and sliding refresh tokens.
+import {
+  isScopedMediaTokenScope,
+  isTokenScope,
+  SCOPED_MEDIA_TOKEN_SCOPES,
+  type AccountRole,
+  type ScopedMediaTokenScope,
+  type TokenScope,
+} from "@memento/core";
 import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { users } from "../db/pulled/schema";
+import { logServerDiagIfUnexpected } from "../diag-log";
 import { HttpError, normalizeUuid, requiredHeader } from "../http";
 import { cluster, PREFIX } from "../services/cluster";
 import { safeEqual } from "../utils/common";
-import { decodeToken, type TokenScope } from "./jwt";
+import { decodeToken } from "./jwt";
 
 export type UserRow = typeof users.$inferSelect;
+
+export const MEDIA_TICKET_COOKIE = "memento_media_ticket";
+export const MAIN_JWT_QUERY_REJECTED_MSG =
+  "Main JWT is not allowed in URL query; use Authorization header or short-lived media ticket";
+
+const DEFAULT_API_TOKEN_SCOPES: readonly TokenScope[] = ["full", "collector_exchange"];
 
 const TOKEN_VERSION_CHANNEL = `${PREFIX}auth-token-version`;
 const TOKEN_VERSION_CACHE_TTL_MS = 30_000;
@@ -23,6 +39,45 @@ interface TokenVersionEntry {
 
 // Short-TTL local cache of revoked/bumped minimum token_version per user, synchronized across replicas via Redis pub/sub.
 const tokenVersionFloorCache = new Map<string, TokenVersionEntry>();
+
+/** Parses a named cookie from an HTTP `Cookie` header. */
+export function readCookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      const raw = part.slice(idx + 1).trim();
+      if (!raw) return null;
+      try {
+        return decodeURIComponent(raw);
+      } catch (err) {
+        logServerDiagIfUnexpected("auth.readCookieValue", err, { cookie: name });
+        return raw;
+      }
+    }
+  }
+  return null;
+}
+
+function extractBearerToken(header: string | undefined): string | null {
+  if (!header) return null;
+  if (header.length > 7 && header.slice(0, 7).toLowerCase() === "bearer ") {
+    const tok = header.slice(7).trim();
+    return tok || null;
+  }
+  return null;
+}
+
+function resolveTokenScope(rawScope: unknown): TokenScope {
+  if (rawScope === undefined || rawScope === null || rawScope === "") {
+    return "full";
+  }
+  if (isTokenScope(rawScope)) {
+    return rawScope;
+  }
+  throw new HttpError(401, "Invalid token scope");
+}
 
 function recordTokenVersionFloor(userId: string, version: number): void {
   if (!userId || !Number.isInteger(version) || version < 1) return;
@@ -151,14 +206,32 @@ export function hydrateAuthUser(row: AuthUserRow): UserRow {
   };
 }
 
-export async function userFromToken(c: Context<AppEnv>, token: string): Promise<UserRow> {
+export interface UserFromTokenOptions {
+  /** Permitted JWT scopes; defaults to `["full", "collector_exchange"]` (refusing media/stream/refresh tokens). */
+  allowedScopes?: readonly TokenScope[];
+}
+
+export async function userFromToken(
+  c: Context<AppEnv>,
+  token: string,
+  opts?: UserFromTokenOptions,
+): Promise<UserRow> {
+  const allowedScopes = opts?.allowedScopes ?? DEFAULT_API_TOKEN_SCOPES;
   const cachedAuth = c.get("authCache");
   if (cachedAuth && cachedAuth.token === token) {
+    if (!allowedScopes.includes(cachedAuth.scope)) {
+      throw new HttpError(401, "Token scope is not permitted for this endpoint");
+    }
     c.set("tokenScope", cachedAuth.scope);
     return cachedAuth.user;
   }
   const { settings, db } = c.var.deps;
   const payload = await decodeToken(token, settings.secretKey, settings.algorithm);
+  const scope = resolveTokenScope(payload.scope);
+  if (!allowedScopes.includes(scope)) {
+    throw new HttpError(401, "Token scope is not permitted for this endpoint");
+  }
+
   const userId = normalizeUuid(payload.sub);
   if (!userId) throw new HttpError(401, "Invalid token payload");
 
@@ -175,48 +248,100 @@ export async function userFromToken(c: Context<AppEnv>, token: string): Promise<
     throw new HttpError(401, "Token has been revoked");
   }
 
-  const scope: TokenScope = payload.scope === "collector_exchange" ? "collector_exchange" : "full";
   c.set("tokenScope", scope);
   c.set("authCache", { token, user: hydrated, scope });
   return hydrated;
 }
 
 export function requireFullAuth(c: Context<AppEnv>): void {
-  if (c.get("tokenScope") === "collector_exchange") {
+  const scope = c.get("tokenScope");
+  if (scope && scope !== "full") {
     throw new HttpError(403, "Collector-exchanged tokens cannot access privileged endpoints");
   }
 }
 
 export async function currentUser(c: Context<AppEnv>): Promise<UserRow> {
-  const auth = c.req.header("authorization");
-  if (!auth || !auth.startsWith("Bearer ")) throw new HttpError(401, "Missing authorization");
-  return userFromToken(c, auth.slice(7));
+  const bearer = extractBearerToken(c.req.header("authorization"));
+  if (!bearer) throw new HttpError(401, "Missing authorization");
+  return userFromToken(c, bearer);
+}
+
+/**
+ * Authenticates media, file-stream, and SSE requests:
+ * 1) `Authorization: Bearer <token>` (full, collector_exchange, media_ticket, stream_ticket)
+ * 2) `Cookie: memento_media_ticket=<ticket>` (scoped media/stream ticket only)
+ * 3) URL query `?ticket=<ticket>` (scoped media/stream ticket only)
+ * 4) Legacy URL query `?token=` / `?access_token=`: allowed if scoped ticket; main JWT rejected with 401
+ *    unless `settings.allowLegacyQueryJwt === true`.
+ */
+export async function currentUserMedia(
+  c: Context<AppEnv>,
+  allowedTicketScopes: readonly ScopedMediaTokenScope[] = SCOPED_MEDIA_TOKEN_SCOPES,
+): Promise<UserRow> {
+  const bearer = extractBearerToken(c.req.header("authorization"));
+  const cookieTicket = readCookieValue(c.req.header("cookie"), MEDIA_TICKET_COOKIE);
+  const queryTicket = (c.req.query("ticket") ?? "").trim() || null;
+  const legacyQueryToken = (c.req.query("token") || c.req.query("access_token") || "").trim() || null;
+  const bearerAllowed: readonly TokenScope[] = ["full", "collector_exchange", ...allowedTicketScopes];
+
+  // a) Prefer Authorization: Bearer <token>
+  if (bearer) {
+    try {
+      return await userFromToken(c, bearer, { allowedScopes: bearerAllowed });
+    } catch (err) {
+      // Backwards-compat: older desktop shells sent a non-JWT collector token in Authorization: Bearer
+      // alongside a valid ticket cookie / query credential; fall back cleanly when another credential exists.
+      if (!(err instanceof HttpError && err.status === 401 && (cookieTicket || queryTicket || legacyQueryToken))) {
+        throw err;
+      }
+    }
+  }
+
+  // b) HttpOnly media ticket cookie
+  if (cookieTicket) {
+    try {
+      return await userFromToken(c, cookieTicket, { allowedScopes: allowedTicketScopes });
+    } catch (err) {
+      if (!(err instanceof HttpError && err.status === 401 && (queryTicket || legacyQueryToken))) {
+        throw err;
+      }
+    }
+  }
+
+  // c) Short-lived scoped ticket in ?ticket=
+  if (queryTicket) {
+    return userFromToken(c, queryTicket, { allowedScopes: allowedTicketScopes });
+  }
+
+  // d) Legacy ?token= / ?access_token=
+  if (legacyQueryToken) {
+    const { settings } = c.var.deps;
+    const payload = await decodeToken(legacyQueryToken, settings.secretKey, settings.algorithm);
+    const scope = resolveTokenScope(payload.scope);
+    if (isScopedMediaTokenScope(scope) && allowedTicketScopes.includes(scope)) {
+      return userFromToken(c, legacyQueryToken, { allowedScopes: allowedTicketScopes });
+    }
+    if (scope === "full" || scope === "collector_exchange") {
+      if (settings.allowLegacyQueryJwt) {
+        return userFromToken(c, legacyQueryToken, { allowedScopes: bearerAllowed });
+      }
+      throw new HttpError(401, MAIN_JWT_QUERY_REJECTED_MSG);
+    }
+    throw new HttpError(401, "Token scope is not permitted for this endpoint");
+  }
+
+  throw new HttpError(401, "Missing authorization");
 }
 
 export async function currentUserFlexible(c: Context<AppEnv>): Promise<UserRow> {
-  const auth = c.req.header("authorization");
-  const queryToken = c.req.query("token") || c.req.query("access_token") || null;
-  if (auth && auth.startsWith("Bearer ")) {
-    try {
-      return await userFromToken(c, auth.slice(7));
-    } catch (err) {
-      // Backwards-compat: older desktop shells (v1.0.206-v1.0.209) sent the collector token
-      // in Authorization: Bearer alongside a valid JWT in `?token=`; fall back cleanly to query JWT.
-      if (queryToken && err instanceof HttpError && err.status === 401) {
-        return userFromToken(c, queryToken);
-      }
-      throw err;
-    }
-  }
-  if (!queryToken) throw new HttpError(401, "Missing authorization");
-  return userFromToken(c, queryToken);
+  return currentUserMedia(c, SCOPED_MEDIA_TOKEN_SCOPES);
 }
 
 export async function optionalUser(c: Context<AppEnv>): Promise<UserRow | null> {
-  const auth = c.req.header("authorization");
-  if (!auth || !auth.startsWith("Bearer ")) return null;
+  const bearer = extractBearerToken(c.req.header("authorization"));
+  if (!bearer) return null;
   try {
-    return await currentUser(c);
+    return await userFromToken(c, bearer);
   } catch (e) {
     if (e instanceof HttpError) return null;
     throw e;
@@ -247,13 +372,13 @@ export async function verifyCollectorToken(c: Context<AppEnv>): Promise<UserRow>
 }
 
 export async function currentUserOrCollector(c: Context<AppEnv>): Promise<UserRow> {
-  const auth = c.req.header("authorization");
-  if (auth && auth.startsWith("Bearer ")) return currentUser(c);
+  const bearer = extractBearerToken(c.req.header("authorization"));
+  if (bearer) return userFromToken(c, bearer);
   const collector = c.req.header("x-collector-token");
   if (collector) return verifyCollectorTokenValue(c, collector);
   throw new HttpError(401, "Missing authorization");
 }
 
-export function requireRole(user: UserRow, ...roles: string[]): void {
+export function requireRole(user: UserRow, ...roles: (AccountRole | (string & {}))[]): void {
   if (!roles.includes(user.role)) throw new HttpError(403, "Insufficient permissions");
 }

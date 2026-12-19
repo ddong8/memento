@@ -17,6 +17,7 @@ import { learnFromTasks, reviewSessions } from "../retrospective-service";
 import { autoPromoteSkills } from "../skills";
 import { dueNow, learnTodos, reminderText } from "../todos";
 import { activeUsers, type SchedulerDeps } from "./types";
+import { logServerDiagIfUnexpected } from "../../diag-log";
 
 const PUSH_COOLDOWN = 3600;
 const EVAL_EVERY_MS = (6 * 24 + 12) * 3600_000;
@@ -48,8 +49,8 @@ export async function runLearnCorrections(deps: SchedulerDeps) {
           `${summarizeNewTopics(res.new_topics)}。到「个人设置 → 常驻画像」确认后，各个 AI 工具下次同步就会用上。`,
         );
       }
-    } catch {
-      /* per-user isolate */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("scheduler.learning-jobs.runLearnCorrections.L51", diagErr);
     }
   }
   return totals;
@@ -64,8 +65,8 @@ export async function runLearnTodos(deps: SchedulerDeps) {
       const res = await learnTodos(deps.db, deps.settings, deps.redis(), user);
       totals.created += res.created.length;
       totals.closed += res.closed;
-    } catch {
-      /* isolate */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("scheduler.learning-jobs.runLearnTodos.L67", diagErr);
     }
   }
   return totals;
@@ -93,7 +94,7 @@ export async function runReviewSessions(deps: SchedulerDeps) {
     try {
       const promo = await autoPromoteSkills(deps.db, user);
       if (promo.auto_published.length || promo.auto_merged.length || promo.retired_stale > 0) {
-        await cacheDeletePrefix(deps.redis(), `skills:${user.id}`).catch(() => {});
+        await cacheDeletePrefix(deps.redis(), `skills:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("scheduler.learning-jobs.runReviewSessions.L96", diagErr); });
       }
       autoPromote = promo;
     } catch (e) {

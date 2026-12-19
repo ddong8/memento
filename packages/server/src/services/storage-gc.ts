@@ -23,6 +23,7 @@ import {
   VIDEO_LINK_RE,
   videoMediaKey,
 } from "./storage-signing";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 const CHAT_IMG_PATH_RE = /(?:\/tmp\/memento_images|\/data2\/memento\/images)\/([A-Za-z0-9_-]{1,80})\/(image_[A-Za-z0-9_]{1,40}\.(?:png|jpe?g|webp|gif|bmp|avif))/gi;
 const CHAT_ATT_PATH_RE = /(?:\/tmp\/memento_attachments|\/data2\/memento\/attachments)\/([A-Za-z0-9_-]{1,80})\/(att_[A-Za-z0-9_.-]{1,96})/gi;
@@ -61,8 +62,8 @@ export function extractStorageKeysFromValue(value: unknown, userId?: string | nu
         try {
           const k = videoMediaKey(path.slice(MEDIA_VIDEO_PREFIX.length));
           if (k.startsWith("videos/u/")) keys.add(k);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("storage-gc.scanString.L64", diagErr);
         }
       }
     }
@@ -72,8 +73,8 @@ export function extractStorageKeysFromValue(value: unknown, userId?: string | nu
         try {
           const k = mediaKey(path.slice(MEDIA_IMAGE_PREFIX.length));
           if (k.startsWith("images/")) keys.add(k);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("storage-gc.scanString.L75", diagErr);
         }
       }
     }
@@ -83,8 +84,8 @@ export function extractStorageKeysFromValue(value: unknown, userId?: string | nu
         try {
           const k = fileMediaKey(path.slice(MEDIA_FILE_PREFIX.length));
           if (k.startsWith("files/u/")) keys.add(k);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("storage-gc.scanString.L86", diagErr);
         }
       }
     }
@@ -148,8 +149,8 @@ export function extractConversationMediaKeys(turns: unknown, userId?: string | n
           const k = videoMediaKey(path.slice(MEDIA_VIDEO_PREFIX.length));
           // Only auto-delete user-scoped videos belonging to this user when userId is known.
           if (!safeUid || k.startsWith(`videos/u/${safeUid}/`)) keys.add(k);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("storage-gc.scanText.L151", diagErr);
         }
       }
     }
@@ -159,8 +160,8 @@ export function extractConversationMediaKeys(turns: unknown, userId?: string | n
         try {
           const k = mediaKey(path.slice(MEDIA_IMAGE_PREFIX.length));
           if (safeUid && k.startsWith(`images/u/${safeUid}/`)) keys.add(k);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("storage-gc.scanText.L162", diagErr);
         }
       }
     }
@@ -170,8 +171,8 @@ export function extractConversationMediaKeys(turns: unknown, userId?: string | n
         try {
           const k = fileMediaKey(path.slice(MEDIA_FILE_PREFIX.length));
           if (safeUid && k.startsWith(`files/u/${safeUid}/`)) keys.add(k);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("storage-gc.scanText.L173", diagErr);
         }
       }
     }
@@ -219,8 +220,8 @@ export function extractContentAddressedImageKeys(turns: unknown): string[] {
       try {
         const k = mediaKey(path.slice(MEDIA_IMAGE_PREFIX.length));
         if (CONTENT_ADDRESSED_IMG_RE.test(k)) keys.add(k);
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiag("storage-gc.scanText.L222", diagErr);
       }
     }
   };
@@ -489,8 +490,8 @@ export async function cleanupConversationMedia(
         }
         if (deletedKeys.length) await deleteStorageObjectRefs(db, deletedKeys);
       }
-    } catch {
-      /* best effort: never delete content-addressed images if reference verification failed */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("storage-gc.cleanupConversationMedia.L492", diagErr);
     }
   }
 
@@ -567,7 +568,7 @@ async function listStaleS3UploadedFiles(
         if (token) {
           // Stale or invalid ContinuationToken: clear cursor and restart prefix once.
           token = undefined;
-          if (redis) await redis.del(cursorKey).catch(() => {});
+          if (redis) await redis.del(cursorKey).catch((diagErr) => { logServerDiagIfUnexpected("storage-gc.listStaleS3UploadedFiles.L570", diagErr); });
           continue;
         }
         logWarnThrottled("storage:s3-list-gc", "S3 ListObjectsV2 during orphan GC failed", { prefix, err: formatErr(err) });
@@ -591,9 +592,9 @@ async function listStaleS3UploadedFiles(
 
     if (redis) {
       if (exhaustedPrefix) {
-        await redis.del(cursorKey).catch(() => {});
+        await redis.del(cursorKey).catch((diagErr) => { logServerDiagIfUnexpected("storage-gc.listStaleS3UploadedFiles.L594", diagErr); });
       } else if (lastNextToken) {
-        await redis.set(cursorKey, lastNextToken, "EX", GC_CURSOR_TTL_SECONDS).catch(() => {});
+        await redis.set(cursorKey, lastNextToken, "EX", GC_CURSOR_TTL_SECONDS).catch((diagErr) => { logServerDiagIfUnexpected("storage-gc.listStaleS3UploadedFiles.L596", diagErr); });
       }
     }
   }
@@ -738,7 +739,7 @@ export async function backfillStorageObjectRefs(
     }
 
     if (redis) {
-      await redis.set(STORAGE_REFS_BACKFILLED_KEY, "1").catch(() => {});
+      await redis.set(STORAGE_REFS_BACKFILLED_KEY, "1").catch((diagErr) => { logServerDiagIfUnexpected("storage-gc.backfillStorageObjectRefs.L741", diagErr); });
     }
     return { scannedTurns, insertedRefs, batches, skipped: false };
   } catch (err) {
@@ -765,7 +766,7 @@ export async function cleanupOrphanUploadedFiles(
   opts?: { redis?: Redis | null; client?: S3Client | null; legacyFallbackBudget?: number; skipBackfill?: boolean },
 ): Promise<{ scanned: number; deleted: number; skippedByRefTable: number; legacyChecked: number }> {
   if (!opts?.skipBackfill) {
-    await backfillStorageObjectRefs(db, { redis: opts?.redis }).catch(() => {});
+    await backfillStorageObjectRefs(db, { redis: opts?.redis }).catch((diagErr) => { logServerDiagIfUnexpected("storage-gc.cleanupOrphanUploadedFiles.L768", diagErr); });
   }
   const cutoffMs = Date.now() - maxAgeMs;
   const candidates =

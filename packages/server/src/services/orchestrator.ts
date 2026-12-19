@@ -36,6 +36,7 @@ import { getPublishedProfileContent } from "./profile-read";
 import { normalizeDeviceName } from "./user-filter";
 import { seesAll } from "./visibility";
 import { wsManager } from "./ws-manager";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const MAX_AGENT_ITERATIONS = 24;
 const REPEAT_TOOL_LIMIT = 4;
@@ -1038,8 +1039,8 @@ export async function* runAgentLoop(
     const res = await senseResonance(db, redis, user, { query: opts.question, project: opts.project ?? null, action: "agent", settings });
     const md = renderMindResonanceMarkdown(res, opts.liveRules);
     if (md) sysParts.push(`\n${md}`);
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("orchestrator.runAgentLoop.L1041", diagErr);
   }
   sysParts.push(`\n当前 UTC 时间：${new Date().toISOString()}`);
 
@@ -1195,8 +1196,8 @@ export async function* runAgentLoop(
       try {
         const parsed = typeof fn.arguments === "string" ? JSON.parse(fn.arguments) : fn.arguments;
         if (parsed && typeof parsed === "object") args = parsed as Record<string, unknown>;
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("orchestrator.parsedCalls.L1198", diagErr, undefined, { ignoreSyntaxError: true });
       }
       return { id: String(tc.id ?? randomUUID()), name, args };
     });

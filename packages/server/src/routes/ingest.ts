@@ -31,6 +31,7 @@ import {
 import { droppedSlice, ProjectExcluded } from "../services/project-exclusion";
 import { syncNativeSessionTitle } from "../services/session-timeline";
 import { publishEvent } from "../services/sse";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const ingestRoutes = new Hono<AppEnv>();
 
@@ -302,8 +303,8 @@ ingestRoutes.post("/discovery", async (c) => {
       if (tId && tId !== "system") {
         try {
           await ensureTool(db, tId);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("ingest.top.L305", diagErr);
         }
       }
       const toolInfo = info as Record<string, unknown>;
@@ -311,8 +312,8 @@ ingestRoutes.post("/discovery", async (c) => {
         let r = toolInfo.root;
         try {
           r = decodeURIComponent(r);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("ingest.top.L314", diagErr);
         }
         toolInfo.root = r.replace(/^\\\\?\?\\/, "");
       }
@@ -324,8 +325,8 @@ ingestRoutes.post("/discovery", async (c) => {
             let p = pr.path;
             try {
               p = decodeURIComponent(p);
-            } catch {
-              /* ignore */
+            } catch (diagErr) {
+              logServerDiagIfUnexpected("ingest.top.L327", diagErr);
             }
             pr.path = p.replace(/^\\\\?\?\\/, "");
           }
@@ -336,8 +337,8 @@ ingestRoutes.post("/discovery", async (c) => {
             if (cleanName && !isInvalidProjectName(cleanName)) {
               try {
                 await ensureProject(db, tId, cleanName, pPath);
-              } catch {
-                /* ignore */
+              } catch (diagErr) {
+                logServerDiag("ingest.top.L339", diagErr);
               }
             }
           }
@@ -513,9 +514,9 @@ ingestRoutes.post("/sync-titles", async (c) => {
     convsUpdated += res.convsUpdated;
   }
   if (docsUpdated > 0 && user.id) {
-    await cacheDeletePrefix(r, `project:conv:${user.id}:`).catch(() => {});
-    await cacheDeletePrefix(r, `project:conv:v2:${user.id}:`).catch(() => {});
-    await cacheDeletePrefix(r, `project:conv:v3:${user.id}:`).catch(() => {});
+    await cacheDeletePrefix(r, `project:conv:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("ingest.top.L516", diagErr); });
+    await cacheDeletePrefix(r, `project:conv:v2:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("ingest.top.L517", diagErr); });
+    await cacheDeletePrefix(r, `project:conv:v3:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("ingest.top.L518", diagErr); });
   }
   return c.json({ ok: true, docs_updated: docsUpdated, convs_updated: convsUpdated });
 });

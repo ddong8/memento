@@ -10,6 +10,7 @@ import { messagesToStore } from "./conversation-parser";
 import { pushCommand } from "./device-commands";
 import { sliceLockKey } from "./ingest-service";
 import * as messageStore from "./message-store";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const QUIET_MINUTES = 10;
 export const TOO_BIG_CHARS = MAX_CONTENT_CHARS - 200_000;
@@ -243,8 +244,8 @@ export async function auditDue(
             content_hash: string | null;
           }[];
           await recordAudit(db, docId, hRows[0]?.content_hash ?? null, "error", { detail: { error: ((e as Error).message || String(e)).slice(0, 300) } });
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiag("message-audit.auditDue.L246", diagErr);
         }
       }
     }
@@ -253,8 +254,8 @@ export async function auditDue(
       try {
         const asked = await requestResyncs(db, redis);
         if (asked) stats.resync_requested = asked;
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("message-audit.auditDue.L256", diagErr);
       }
     }
   } finally {

@@ -28,6 +28,7 @@ import {
   uploadMultipartPart,
   type MultipartBackend,
 } from "./storage";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export type ChatAttachmentKind = "image" | "audio" | "video" | "document" | "text" | "archive" | "file";
 
@@ -416,8 +417,8 @@ async function loadUploadPartReceipts(
         if (parsed && typeof parsed.etag === "string" && typeof parsed.size === "number") {
           out.set(num, parsed);
         }
-      } catch {
-        /* ignore malformed receipt */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("chat-attachments.loadUploadPartReceipts.L419", diagErr, undefined, { ignoreSyntaxError: true });
       }
     }
     return out;
@@ -436,12 +437,12 @@ async function loadUploadPartReceipts(
           if (parsed && typeof parsed.etag === "string" && typeof parsed.size === "number") {
             out.set(num, parsed);
           }
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("chat-attachments.loadUploadPartReceipts.L439", diagErr, undefined, { ignoreSyntaxError: true });
         }
       }
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("chat-attachments.loadUploadPartReceipts.L443", diagErr, undefined, { ignoreSyntaxError: true });
     }
     return out;
   }
@@ -458,22 +459,22 @@ async function deleteUploadSessionMeta(
   sessionId: string,
 ): Promise<void> {
   if (redis) {
-    await redis.del(redisSessionKey(sessionId), redisPartsKey(sessionId)).catch(() => {});
+    await redis.del(redisSessionKey(sessionId), redisPartsKey(sessionId)).catch((diagErr) => { logServerDiagIfUnexpected("chat-attachments.deleteUploadSessionMeta.L461", diagErr); });
     return;
   }
   const dir = localSessionDir(settings);
   if (dir) {
-    await rm(resolve(dir, `${sessionId}.json`), { force: true }).catch(() => {});
+    await rm(resolve(dir, `${sessionId}.json`), { force: true }).catch((diagErr) => { logServerDiagIfUnexpected("chat-attachments.deleteUploadSessionMeta.L466", diagErr); });
     try {
       const prefix = `${sessionId}.part-`;
       const entries = await readdir(dir);
       await Promise.all(
         entries
           .filter((name) => name.startsWith(prefix) && name.endsWith(".json"))
-          .map((name) => rm(resolve(dir, name), { force: true }).catch(() => {})),
+          .map((name) => rm(resolve(dir, name), { force: true }).catch((diagErr) => { logServerDiagIfUnexpected("chat-attachments.deleteUploadSessionMeta.L473", diagErr); })),
       );
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("chat-attachments.deleteUploadSessionMeta.L475", diagErr);
     }
     return;
   }
@@ -499,7 +500,7 @@ export async function initChunkedAttachmentUpload(
 }> {
   if (settings.storageDir && Date.now() - lastMultipartSweepAt > 30 * 60_000) {
     lastMultipartSweepAt = Date.now();
-    void cleanupStaleLocalMultipartDirs(settings).catch(() => {});
+    void cleanupStaleLocalMultipartDirs(settings).catch((diagErr) => { logServerDiagIfUnexpected("chat-attachments.initChunkedAttachmentUpload.L502", diagErr); });
   }
   const size = Math.floor(Number(opts.size));
   if (!Number.isFinite(size) || size <= 0) {

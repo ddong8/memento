@@ -11,6 +11,7 @@ import { withoutNul, type Db } from "../db/client";
 import { conversationMessages, documents, todos, userLifeRhythms } from "../db/pulled/schema";
 import { callChatCompletion, callPlainChat } from "./ai-provider";
 import { userMachineIds } from "./visibility";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export type RhythmRow = typeof userLifeRhythms.$inferSelect;
 
@@ -340,7 +341,7 @@ export async function getRecentRhythms(
   if (syncCollector) {
     const cooldownKey = `life:sync_cooldown:${user.id}:${days}`;
     if ((await cacheGet(redis, cooldownKey)) == null) {
-      await syncRhythmsFromCollector(db, settings, redis, user, days, tzOffset).catch(() => {});
+      await syncRhythmsFromCollector(db, settings, redis, user, days, tzOffset).catch((diagErr) => { logServerDiagIfUnexpected("life.getRecentRhythms.L343", diagErr); });
       await cacheSet(redis, cooldownKey, "1", 300);
     }
   }

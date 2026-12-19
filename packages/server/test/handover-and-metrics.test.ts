@@ -314,7 +314,7 @@ describe("Zero-drop single-hop rolling handover helpers", () => {
     expect(typeof askRunsMod.reconstructHandoverState).toBe("function");
     expect(typeof askRunsMod.shouldDeferSiblingAdopt).toBe("function");
 
-    const drainIdx = mainSrc.indexOf("await askRuns.drain().catch(() => {});");
+    const drainIdx = mainSrc.indexOf("await askRuns.drain().catch(");
     const wssCloseIdx = mainSrc.indexOf("wss.close();");
     const sseCloseIdx = mainSrc.indexOf("closeAllSseStreams();");
     const httpDrainIdx = mainSrc.indexOf("await closeHttpServerWithTimeout(");

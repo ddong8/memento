@@ -27,6 +27,7 @@ import { sealExisting } from "./services/secret-box";
 import { closeAllSseStreams } from "./services/sse";
 import { backfillStorageObjectRefs, ensureBucketLifecycle } from "./services/storage";
 import { getRuntimeSystemSettings } from "./services/system-settings";
+import { logServerDiagIfUnexpected } from "./diag-log";
 
 const settings = loadSettings();
 validateProduction(settings);
@@ -74,14 +75,14 @@ if (settings.skipDdlMigrations) {
   const ver = await runAllMigrations(sql);
   console.log(`[db] migrations ready (${ver})`);
 }
-await sealExisting(db, settings).catch(() => {});
+await sealExisting(db, settings).catch((diagErr) => { logServerDiagIfUnexpected("main.top.L77", diagErr); });
 // Best-effort idempotent S3/MinIO bucket lifecycle init (backups/ 90d + incomplete multipart 1d ONLY).
-void ensureBucketLifecycle(settings).catch(() => {});
+void ensureBucketLifecycle(settings).catch((diagErr) => { logServerDiagIfUnexpected("main.top.L79", diagErr); });
 const deps = { settings, db, redis: () => redisClient(settings.redisUrl) };
 askRuns.bindDeps(deps);
 registerTaskFinishedHook(async (d, taskId, watched) => {
   await recoverFinishedTaskHook(d.db, taskId, watched);
-  await wakeForTask(d, taskId).catch(() => {});
+  await wakeForTask(d, taskId).catch((diagErr) => { logServerDiagIfUnexpected("main.top.L84", diagErr); });
 });
 registerMindResonanceInjector(async (d, user, query, project) => {
   const res = await senseResonance(d, deps.redis(), user, { query, project, action: "agent", settings: deps.settings });
@@ -128,7 +129,7 @@ const relayWss = attachRelayWebSocket(httpServer, settings);
 // Hydrate runtime relay_max_tunnels override from system_settings (best-effort non-blocking).
 void getRuntimeSystemSettings(db, settings, deps.redis())
   .then((rt) => relayTunnels.configure({ maxTunnels: rt.relay_max_tunnels }))
-  .catch(() => {});
+  .catch((diagErr) => { logServerDiagIfUnexpected("main.top.L129", diagErr); });
 // One-shot idempotent backfill of historical ask_conversation_turns -> storage_object_refs (15s after boot, single replica).
 if (settings.enableScheduler) {
   storageRefsBackfillTimer = setTimeout(() => {
@@ -143,7 +144,7 @@ if (settings.enableScheduler) {
       } catch (err) {
         console.warn("[storage] storage_object_refs backfill skipped:", (err as Error).message);
       } finally {
-        await lock.release(60).catch(() => {});
+        await lock.release(60).catch((diagErr) => { logServerDiagIfUnexpected("main.top.L146", diagErr); });
       }
     })();
   }, 15_000);
@@ -164,8 +165,8 @@ function closeHttpServerWithTimeout(srv: HttpServer, timeoutMs: number): Promise
     const timer = setTimeout(() => {
       try {
         srv.closeIdleConnections?.();
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("main.timer.L167", diagErr);
       }
       finish();
     }, timeoutMs);
@@ -173,8 +174,8 @@ function closeHttpServerWithTimeout(srv: HttpServer, timeoutMs: number): Promise
     srv.close(() => finish());
     try {
       srv.closeIdleConnections?.();
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("main.closeHttpServerWithTimeout.L176", diagErr);
     }
   });
 }
@@ -196,7 +197,7 @@ async function shutdown(signal: string, exitCode = 0) {
   relayWss.close();
   // Runs are handed over (and announced) while Redis, the database, and device WebSockets are still alive;
   // closing wss first could drop in-flight device chunks before the adopting replica takes over.
-  await askRuns.drain().catch(() => {});
+  await askRuns.drain().catch((diagErr) => { logServerDiagIfUnexpected("main.shutdown.L199", diagErr); });
   wss.close();
   // End long-lived /api/events/stream SSE sockets cleanly so httpServer drains short requests immediately instead of hanging 30s.
   closeAllSseStreams();

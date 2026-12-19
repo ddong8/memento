@@ -9,6 +9,7 @@ import { classifyCatastrophic, classifyFileChange, classifyShellCommand, type Ri
 import { displayDeviceName, raiseAlert } from "./task-alerts";
 import { findMachineByIdOrHash } from "./user-filter";
 import { wsManager } from "./ws-manager";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const TOKEN_TTL = 1800;
 const TOKEN_KEY = "memento:ws:bundle:";
@@ -117,8 +118,8 @@ async function tellRisky(deps: Deps, taskId: string, risk: RiskFinding, sourceId
     const name = m?.name ?? null;
     if (taskId && (await raiseAlert(deps, taskId, risk, "memento-source", name, { userId }))) return;
     if (userId) await notifyUser(deps, userId, "risky", `⚠️ ${risk.label}`, `${displayDeviceName(name)}：${risk.detail}`);
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("workspace-relay.tellRisky.L120", diagErr);
   }
 }
 

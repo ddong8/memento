@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 
 import type { Settings } from "../config";
 import { formatErr, logWarnThrottled } from "../lib/throttled-log";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const SAFE_LOCAL_UPLOAD_ID_RE = /^[A-Za-z0-9_-]{8,96}$/;
 
@@ -164,15 +165,15 @@ export function localFileRangeWebStream(localPath: string, start: number, end: n
       rs.on("end", () => {
         try {
           controller.close();
-        } catch {
-          /* already closed */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("storage-local.start.L167", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
         }
       });
       rs.on("error", (err) => {
         try {
           controller.error(err);
-        } catch {
-          /* already closed */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("storage-local.start.L174", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
         }
       });
     },
@@ -197,7 +198,7 @@ export async function localUploadBytes(
   try {
     await mkdir(dirname(dest), { recursive: true });
     await writeFile(dest, data);
-    await writeFile(`${dest}.ctype`, contentType, "utf8").catch(() => {});
+    await writeFile(`${dest}.ctype`, contentType, "utf8").catch((diagErr) => { logServerDiagIfUnexpected("storage-local.localUploadBytes.L200", diagErr); });
     return key;
   } catch (err) {
     logWarnThrottled("storage:local-upload", "local uploadBytes failed", { key, err: formatErr(err) });
@@ -230,7 +231,7 @@ export async function localDeleteFile(root: string, cleanKey: string, includeSid
     }
   }
   if (includeSidecar) {
-    await unlink(`${dest}.ctype`).catch(() => {});
+    await unlink(`${dest}.ctype`).catch((diagErr) => { logServerDiagIfUnexpected("storage-local.localDeleteFile.L233", diagErr); });
   }
   return removed;
 }
@@ -271,7 +272,7 @@ export async function cleanupStaleLocalMultipartDirs(settings: Settings, maxAgeM
           if (!sfPath) continue;
           const st = await stat(sfPath).catch(() => null);
           if (st && st.mtimeMs < cutoff) {
-            await rm(sfPath, { recursive: true, force: true }).catch(() => {});
+            await rm(sfPath, { recursive: true, force: true }).catch((diagErr) => { logServerDiagIfUnexpected("storage-local.cleanupStaleLocalMultipartDirs.L274", diagErr); });
             removed += 1;
           }
         }
@@ -279,12 +280,12 @@ export async function cleanupStaleLocalMultipartDirs(settings: Settings, maxAgeM
       }
       const st = await stat(full).catch(() => null);
       if (st && st.mtimeMs < cutoff) {
-        await rm(full, { recursive: true, force: true }).catch(() => {});
+        await rm(full, { recursive: true, force: true }).catch((diagErr) => { logServerDiagIfUnexpected("storage-local.cleanupStaleLocalMultipartDirs.L282", diagErr); });
         removed += 1;
       }
     }
-  } catch {
-    /* ignore missing .multipart */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("storage-local.cleanupStaleLocalMultipartDirs.L286", diagErr);
   }
   return removed;
 }

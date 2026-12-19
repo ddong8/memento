@@ -21,6 +21,7 @@ import {
   type SkillEdits,
   type SkillRow,
 } from "../services/skills";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const skillRoutes = new Hono<AppEnv>();
 
@@ -52,8 +53,8 @@ async function ownSkill(db: Db, user: UserRow, skillId: string): Promise<SkillRo
 
 async function bustSkillsCache(c: Parameters<typeof currentUser>[0], userId: string) {
   const redis = c.var.deps.redis();
-  await cacheDeletePrefix(redis, `skills:list:${userId}`).catch(() => {});
-  await cacheDeletePrefix(redis, `skills_injection:${userId}`).catch(() => {});
+  await cacheDeletePrefix(redis, `skills:list:${userId}`).catch((diagErr) => { logServerDiagIfUnexpected("skills.bustSkillsCache.L55", diagErr); });
+  await cacheDeletePrefix(redis, `skills_injection:${userId}`).catch((diagErr) => { logServerDiagIfUnexpected("skills.bustSkillsCache.L56", diagErr); });
 }
 
 async function ownMachine(db: Db, user: UserRow, deviceId: string) {
@@ -135,7 +136,7 @@ skillRoutes.get("/injection", async (c) => {
 
   const machine = await ownMachine(db, user, deviceId);
   const res = await injectionFor(db, user, machine);
-  await cacheSet(redis, cacheKey, res, 60).catch(() => {});
+  await cacheSet(redis, cacheKey, res, 60).catch((diagErr) => { logServerDiagIfUnexpected("skills.top.L138", diagErr); });
   return c.json(res);
 });
 

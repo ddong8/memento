@@ -5,6 +5,7 @@ import { WebSocket } from "ws";
 
 import { Cluster, cluster, OWN_TTL, PREFIX } from "./cluster";
 import { metrics } from "./metrics";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const DEVICE = "device:";
 export const TASK_WAITER = "taskwait:";
@@ -146,7 +147,7 @@ export class DeviceConnectionManager {
 
   private async start(): Promise<void> {
     await this.refreshRemote();
-    this.refresher = setInterval(() => void this.refreshRemote().catch(() => {}), REFRESH_SECONDS * 1000);
+    this.refresher = setInterval(() => void this.refreshRemote().catch((diagErr) => { logServerDiagIfUnexpected("ws-manager.start.L149", diagErr); }), REFRESH_SECONDS * 1000);
     this.refresher.unref?.();
   }
 
@@ -402,8 +403,8 @@ export class DeviceConnectionManager {
     try {
       await r.sadd(CANCEL_LATER + deviceId, String(taskId));
       await r.expire(CANCEL_LATER + deviceId, CANCEL_LATER_TTL);
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ws-manager.cancelWhenBack.L405", diagErr);
     }
     return false;
   }
@@ -699,7 +700,7 @@ export class DeviceConnectionManager {
     const pod = sepIdx > 0 ? reqId.slice(0, sepIdx) : "";
     if (pod && pod !== this.cl.podId) {
       this.cl.spawn(async () => {
-        await this.cl.call(pod, "ws.reply", data, 30_000).catch(() => {});
+        await this.cl.call(pod, "ws.reply", data, 30_000).catch((diagErr) => { logServerDiagIfUnexpected("ws-manager.handleFileResponse.L702", diagErr); });
       });
     }
   }

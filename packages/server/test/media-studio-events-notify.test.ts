@@ -238,8 +238,9 @@ describe.skipIf(!TEST_DB)("media 206 Range, device file stream, live events, not
     expect(await getRes.text()).toBe("中文内容测试");
   });
 
-  it("GET /api/events/stream rejects missing token (401) and accepts header or query token", async () => {
+  it("GET /api/events/stream rejects missing token & main query JWT (401) and accepts header or short-lived ticket", async () => {
     expect((await ctx.app.request("/api/events/stream")).status).toBe(401);
+    expect((await ctx.app.request(`/api/events/stream?token=${encodeURIComponent(viewerToken)}`)).status).toBe(401);
 
     const ac1 = new AbortController();
     const resHeader = await ctx.app.request("/api/events/stream", { headers: ownerAuth, signal: ac1.signal });
@@ -247,8 +248,16 @@ describe.skipIf(!TEST_DB)("media 206 Range, device file stream, live events, not
     expect(resHeader.headers.get("content-type")).toContain("text/event-stream");
     ac1.abort();
 
+    const ticketRes = await ctx.app.request("/api/auth/media-ticket", {
+      method: "POST",
+      headers: { authorization: `Bearer ${viewerToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ scope: "stream_ticket" }),
+    });
+    expect(ticketRes.status).toBe(200);
+    const { ticket: streamTicket } = (await ticketRes.json()) as { ticket: string };
+
     const ac2 = new AbortController();
-    const resQuery = await ctx.app.request(`/api/events/stream?token=${encodeURIComponent(viewerToken)}`, { signal: ac2.signal });
+    const resQuery = await ctx.app.request(`/api/events/stream?ticket=${encodeURIComponent(streamTicket)}`, { signal: ac2.signal });
     expect(resQuery.status).toBe(200);
     ac2.abort();
   });

@@ -14,6 +14,7 @@ import { cluster, PREFIX } from "./cluster";
 import { appendPartChunk, fileMatchesSize } from "./device-files";
 import { headRawObject, isS3Configured, openRawRangeStream, uploadFileToS3 } from "./storage";
 import { wsManager } from "./ws-manager";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const FILE_STAT_CACHE_TTL = 600;
 const MAX_KNOWN_CACHE_ENTRIES = 2000;
@@ -342,8 +343,8 @@ export async function makeRoomFor(cacheDir: string, size: number, settings?: Pic
         const st = await stat(full);
         files.push([full, st.size, st.mtimeMs]);
         used += st.size;
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("device-media-cache.makeRoomFor.L345", diagErr);
       }
     }
   } catch {
@@ -532,7 +533,7 @@ export async function backgroundPrefetchMedia(params: {
       curr = st.size;
       if (curr > params.totalSize) {
         curr = 0;
-        await unlink(partPath).catch(() => {});
+        await unlink(partPath).catch((diagErr) => { logServerDiagIfUnexpected("device-media-cache.backgroundPrefetchMedia.L535", diagErr); });
       }
     } catch {
       curr = 0;
@@ -558,8 +559,8 @@ export async function backgroundPrefetchMedia(params: {
       rememberKnownCache(params.userScope, params.devToken, params.cleanPath, params.totalSize, params.cachedPath);
       await mirrorToSharedCache();
     }
-  } catch {
-    /* ignore background prefetch failure */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("device-media-cache.backgroundPrefetchMedia.L561", diagErr);
   } finally {
     activePrefetchTasks.delete(params.cacheKey);
     prefetchReserved.delete(params.cacheKey);

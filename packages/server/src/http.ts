@@ -1,8 +1,19 @@
 // FastAPI's error shape, so clients can't tell which server answered: {"detail": "..."} with the status.
 import { randomUUID } from "node:crypto";
 
+import {
+  clampPagination,
+  DEFAULT_PAGINATION_MAX_OFFSET,
+  type ApiValidationErrorItem,
+  type PaginationClampOptions,
+  type PaginationParams,
+  type ResolvedPagination,
+} from "@memento/core";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+
+export { clampPagination };
+export type { PaginationClampOptions, PaginationParams, ResolvedPagination };
 
 export class HttpError extends Error {
   constructor(
@@ -49,13 +60,7 @@ export function errorResponse(c: Context, err: unknown) {
 }
 
 /** A missing or wrongly typed body field, as pydantic reports it (422). */
-export interface FieldError {
-  type: string;
-  loc: (string | number)[];
-  msg: string;
-  input?: unknown;
-  ctx?: Record<string, unknown>;
-}
+export type FieldError = ApiValidationErrorItem;
 
 const UUID_RE = /^([0-9a-f]{8})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{12})$/i;
 
@@ -142,7 +147,12 @@ export async function jsonBody<R extends string, O extends string>(
 }
 
 /** An integer query parameter with FastAPI's Query(default, ge=, le=) checks and 422s. */
-export const MAX_PAGINATION_OFFSET = 100_000;
+export const MAX_PAGINATION_OFFSET = DEFAULT_PAGINATION_MAX_OFFSET;
+
+/** Fault-tolerant pagination query reader backed by `@memento/core`'s `clampPagination`. */
+export function queryClampedPagination(c: Context, opts?: PaginationClampOptions): ResolvedPagination {
+  return clampPagination({ limit: c.req.query("limit"), offset: c.req.query("offset") }, opts);
+}
 
 export function queryInt(c: Context, name: string, fallback: number, bounds: { ge?: number; le?: number } = {}): number {
   const raw = c.req.query(name);

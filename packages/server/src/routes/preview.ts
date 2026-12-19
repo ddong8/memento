@@ -12,6 +12,7 @@ import { cluster } from "../services/cluster";
 import { deviceHasFeature } from "../services/device-reports";
 import { wsManager } from "../services/ws-manager";
 import { resolveDevice } from "./git-review";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const TOKEN_KEY = "memento:preview:";
 const TOKEN_TTL = 2 * 3600;
@@ -304,8 +305,8 @@ async function handleProxy(token: string, tailPath: string, req: Request): Promi
       let rewritten = rewritePaths(text, ctype, prefix);
       if (ctypeLow.includes("html")) rewritten = injectDesignPicker(rewritten);
       content = Buffer.from(rewritten, "utf8");
-    } catch {
-      /* binary / non-utf8 */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("preview.handleProxy.L307", diagErr);
     }
   }
   if (locationVal !== null) outHeaders.set("location", rewriteLocation(locationVal, port, prefix));

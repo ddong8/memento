@@ -11,6 +11,7 @@ import { pgToIso, pgMs } from "../pytime";
 import { callPlainChat, getAiProviders } from "./ai-provider";
 import { resumeCost, sessionActivity } from "./claude-session";
 import { parseConversation } from "./conversation-parser";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const BASE64_DATA_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{60,}/gi;
 const RAW_BASE64_BLOB_RE = /[A-Za-z0-9+/]{120,}={0,2}/g;
@@ -349,8 +350,8 @@ ${sections.join("\n\n")}
         { user, temperature: 0.2, maxTokens: 2000, timeoutSec: 90 },
       );
       if (summary && summary.trim()) return summary.trim();
-    } catch {
-      /* heuristic fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("session-compactor.generateCheckpointSummary.L352", diagErr);
     }
   }
 

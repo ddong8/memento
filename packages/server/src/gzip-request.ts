@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 
 import type { MiddlewareHandler } from "hono";
+import { logServerDiagIfUnexpected } from "./diag-log";
 
 const gunzipAsync = promisify(gunzip);
 
@@ -35,7 +36,7 @@ export async function readBoundedBody(req: Request, maxBytes: number): Promise<U
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
+        await reader.cancel().catch((diagErr) => { logServerDiagIfUnexpected("gzip-request.readBoundedBody.L38", diagErr); });
         return null;
       }
       chunks.push(value);

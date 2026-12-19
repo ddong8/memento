@@ -16,6 +16,7 @@ import { stripHallucinatedSystemMessages } from "./reply-sanitize";
 import { cleanText, isCompactSummaryText } from "./session-compactor";
 import { slimOlderTurnsForStorage } from "./turn-slim";
 import { publishEvent } from "./sse";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const MERGE_MATCH_WINDOW_MS = 10 * 60 * 1000;
 const MERGE_TEXT_SLICE = 80;
@@ -159,8 +160,8 @@ export function parsePyDict(text: string): Record<string, unknown> | null {
       try {
         const inner = JSON.parse(value) as unknown;
         if (typeof inner === "string") value = inner;
-      } catch {
-        /* keep as written */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("session-timeline.parsePyDict.L162", diagErr, undefined, { ignoreSyntaxError: true });
       }
     }
     out[key] = value;
@@ -881,8 +882,8 @@ function firstTurnDiffIndex(prev: TimelineTurn[], next: TimelineTurn[]): number 
     if (prev[i] === next[i]) continue;
     try {
       if (JSON.stringify(prev[i]) === JSON.stringify(next[i])) continue;
-    } catch {
-      /* treat non-serializable mismatch as changed */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("session-timeline.firstTurnDiffIndex.L884", diagErr);
     }
     return i;
   }
@@ -1107,7 +1108,7 @@ export async function syncConversation(
 
   if ((outcome.changed || outcome.titleUpdated) && outcome.userId) {
     if (opts.redis) {
-      await cacheDeletePrefix(opts.redis, `ask_conv_list:${outcome.userId}:`).catch(() => {});
+      await cacheDeletePrefix(opts.redis, `ask_conv_list:${outcome.userId}:`).catch((diagErr) => { logServerDiagIfUnexpected("session-timeline.syncConversation.L1110", diagErr); });
     }
     publishEvent("ask_conversation_synced", { conversation_id: convId, ...(outcome.titleUpdated ? { title: outcome.title } : {}) }, outcome.userId);
   }
@@ -1170,7 +1171,7 @@ export async function syncNativeSessionTitle(
       publishEvent("ask_conversation_synced", { conversation_id: conv.id, title: cleanTitle }, opts.userId);
     }
     if (convsUpdated > 0 && redis) {
-      await cacheDeletePrefix(redis, `ask_conv_list:${opts.userId}:`).catch(() => {});
+      await cacheDeletePrefix(redis, `ask_conv_list:${opts.userId}:`).catch((diagErr) => { logServerDiagIfUnexpected("session-timeline.syncNativeSessionTitle.L1173", diagErr); });
     }
   }
   return { docsUpdated: updatedDocs.length, convsUpdated };
@@ -1223,8 +1224,8 @@ export function scheduleForDocument(db: Db, docId: string, sessionId?: string | 
         for (const c of convs) {
           await syncQuietly(db, c.id, { docId, sessionId, redis });
         }
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("session-timeline.timer.L1226", diagErr);
       }
     })();
   }, SYNC_DEBOUNCE_MS);

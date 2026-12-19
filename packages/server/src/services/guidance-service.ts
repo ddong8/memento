@@ -14,6 +14,7 @@ import { nearestMemories } from "./memory-vectors";
 import { isRerankConfigured, rerankPassages, resolveUserRerankSettings } from "./rerank";
 import { readSkillOutcomes, skillEffectivenessMultiplier, type SkillOutcomeStat } from "./skills";
 import { segment } from "./tokenize";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 /**
  * Truncate text cleanly at a sentence or clause boundary so injected rules/skills/summaries
@@ -146,8 +147,8 @@ export async function trackInjectedMemories(
       await redis.set(key, JSON.stringify(merged), "EX", INJECTED_TTL_SEC);
       INJECTED_FALLBACK.delete(key);
       return;
-    } catch {
-      /* fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("guidance-service.trackInjectedMemories.L149", diagErr);
     }
   }
   INJECTED_FALLBACK.set(key, { ids: merged, expiresAt: Date.now() + INJECTED_TTL_SEC * 1000 });
@@ -164,8 +165,8 @@ export async function getRecentlyInjectedMemoryIds(redis: Redis | null, userId: 
         if (Array.isArray(parsed)) return parsed.map(String).filter(Boolean);
       }
       return [];
-    } catch {
-      /* fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("guidance-service.getRecentlyInjectedMemoryIds.L167", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   const hit = INJECTED_FALLBACK.get(key);
@@ -200,8 +201,8 @@ async function readSessionKey(redis: Redis | null, key: string): Promise<Session
         };
       }
       return null;
-    } catch {
-      /* fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("guidance-service.readSessionKey.L203", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   const hit = SESSION_INJECTED_FALLBACK.get(key);
@@ -247,8 +248,8 @@ export async function trackSessionInjection(
         await redis.set(key, JSON.stringify(rec), "EX", INJECTED_TTL_SEC);
         SESSION_INJECTED_FALLBACK.delete(key);
         continue;
-      } catch {
-        /* fallback */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("guidance-service.trackSessionInjection.L250", diagErr);
       }
     }
     SESSION_INJECTED_FALLBACK.delete(key);
@@ -316,8 +317,8 @@ export async function touchRecalled(db: Db, ids: Iterable<string>): Promise<void
         updatedAt: sql`${userMemories.updatedAt}`,
       })
       .where(inArray(userMemories.id, list));
-  } catch {
-    /* best effort */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("guidance-service.touchRecalled.L319", diagErr);
   }
 }
 
@@ -435,8 +436,8 @@ async function resolveSkillVectors(
           }),
         );
       }
-    } catch {
-      /* semantic skill matching degrades cleanly to lexical */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("guidance-service.resolveSkillVectors.L438", diagErr);
     }
   }
   return out;
@@ -471,8 +472,8 @@ export async function matchPublishedSkills(
       if (qVec?.length) {
         skillVecs = await resolveSkillVectors(pubSkills, effEmbedSettings, semanticOpts?.redis ?? null);
       }
-    } catch {
-      /* degrade gracefully */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("guidance-service.matchPublishedSkills.L474", diagErr);
     }
   }
 
@@ -555,8 +556,8 @@ export async function guidanceFor(
           if (sim >= 0.45) semanticSimById.set(n.id, sim);
         }
       }
-    } catch {
-      /* degrade gracefully to lexical matching */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("guidance-service.guidanceFor.L558", diagErr);
     }
   }
 

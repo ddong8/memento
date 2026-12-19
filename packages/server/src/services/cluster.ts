@@ -7,6 +7,7 @@ import { hostname } from "node:os";
 import { Redis } from "ioredis";
 
 import { formatErr, logWarnThrottled } from "../lib/throttled-log";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const PREFIX = "memento:cl:";
 export const HEARTBEAT_SECONDS = 20;
@@ -126,12 +127,12 @@ export class Cluster {
 
   on(channel: string, handler: ChannelHandler): void {
     this.channels.set(channel, handler);
-    if (this.sub && this.available) void this.sub.subscribe(channel).catch(() => {});
+    if (this.sub && this.available) void this.sub.subscribe(channel).catch((diagErr) => { logServerDiagIfUnexpected("cluster.on.L129", diagErr); });
   }
 
   onPattern(pattern: string, handler: ChannelHandler): void {
     this.patterns.set(pattern, handler);
-    if (this.sub && this.available) void this.sub.psubscribe(pattern).catch(() => {});
+    if (this.sub && this.available) void this.sub.psubscribe(pattern).catch((diagErr) => { logServerDiagIfUnexpected("cluster.onPattern.L134", diagErr); });
   }
 
   onStart(fn: () => Promise<void>): void {
@@ -177,9 +178,9 @@ export class Cluster {
       sub.on("pmessage", (pattern, channel, raw) => this.dispatch("pmessage", channel, pattern, raw));
       sub.on("ready", () => {
         const chs = [this.podChannel, ...this.channels.keys()];
-        if (chs.length) void sub.subscribe(...chs).catch(() => {});
+        if (chs.length) void sub.subscribe(...chs).catch((diagErr) => { logServerDiagIfUnexpected("cluster.start.L180", diagErr); });
         const pats = [...this.patterns.keys()];
-        if (pats.length) void sub.psubscribe(...pats).catch(() => {});
+        if (pats.length) void sub.psubscribe(...pats).catch((diagErr) => { logServerDiagIfUnexpected("cluster.start.L182", diagErr); });
       });
 
       const chs = [this.podChannel, ...this.channels.keys()];
@@ -211,10 +212,10 @@ export class Cluster {
       this.hbTimer = null;
     }
     if (this.available) {
-      for (const fn of this.onStopHooks) await fn().catch(() => {});
+      for (const fn of this.onStopHooks) await fn().catch((diagErr) => { logServerDiagIfUnexpected("cluster.stop.L214", diagErr); });
       await this.flush();
       for (const [key, [, value]] of [...this.owned.entries()]) {
-        await this.delIfMine(key, value).catch(() => {});
+        await this.delIfMine(key, value).catch((diagErr) => { logServerDiagIfUnexpected("cluster.stop.L217", diagErr); });
       }
     }
     this.owned.clear();
@@ -241,11 +242,11 @@ export class Cluster {
         if (!this.available) return;
         await fn(r);
       })
-      .catch(() => {});
+      .catch((diagErr) => { logServerDiagIfUnexpected("cluster.write.L239", diagErr); });
   }
 
   async flush(): Promise<void> {
-    await this.writeChain.catch(() => {});
+    await this.writeChain.catch((diagErr) => { logServerDiagIfUnexpected("cluster.flush.L248", diagErr); });
   }
 
   private dispatch(type: "message" | "pmessage", channel: string, pattern: string, raw: string) {
@@ -274,9 +275,9 @@ export class Cluster {
     if (!handler) return;
     try {
       const res = handler(channel, data);
-      if (res && typeof (res as Promise<void>).catch === "function") (res as Promise<void>).catch(() => {});
-    } catch {
-      /* isolate handler errors */
+      if (res && typeof (res as Promise<void>).catch === "function") (res as Promise<void>).catch((diagErr) => { logServerDiagIfUnexpected("cluster.dispatch.L277", diagErr); });
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("cluster.dispatch.L278", diagErr);
     }
   }
 
@@ -292,7 +293,7 @@ export class Cluster {
       reply.error = (e as Error).message || String(e);
     }
     if (this.cmd && data.reply_to) {
-      await this.cmd.publish(`${PREFIX}pod:${String(data.reply_to)}`, JSON.stringify(reply)).catch(() => {});
+      await this.cmd.publish(`${PREFIX}pod:${String(data.reply_to)}`, JSON.stringify(reply)).catch((diagErr) => { logServerDiagIfUnexpected("cluster.serve.L295", diagErr); });
     }
   }
 
@@ -340,7 +341,7 @@ export class Cluster {
     const val = value || this.podId;
     this.owned.set(key, [ttl, val]);
     if (this.available && this.cmd) {
-      await this.cmd.set(PREFIX + key, val, "EX", ttl).catch(() => {});
+      await this.cmd.set(PREFIX + key, val, "EX", ttl).catch((diagErr) => { logServerDiagIfUnexpected("cluster.own.L343", diagErr); });
     }
   }
 
@@ -376,7 +377,7 @@ export class Cluster {
     const held = this.owned.get(key);
     if (held && held[1] === val) this.owned.delete(key);
     if (this.available && this.cmd) {
-      await this.delIfMine(key, val).catch(() => {});
+      await this.delIfMine(key, val).catch((diagErr) => { logServerDiagIfUnexpected("cluster.disown.L379", diagErr); });
     }
   }
 
@@ -433,8 +434,8 @@ export class Cluster {
         const [key, snapshot] = entries[i]!;
         if (!error && renewed === 0 && this.owned.get(key) === snapshot) this.owned.delete(key);
       });
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("cluster.heartbeat.L436", diagErr);
     }
   }
 
@@ -476,7 +477,7 @@ export class Cluster {
   async unlock(name: string, token: string): Promise<void> {
     const held = this.localLocks.get(name);
     if (held && held[0] === token) this.localLocks.delete(name);
-    if (this.available && this.cmd) await this.delIfMine(`lock:${name}`, token).catch(() => {});
+    if (this.available && this.cmd) await this.delIfMine(`lock:${name}`, token).catch((diagErr) => { logServerDiagIfUnexpected("cluster.unlock.L479", diagErr); });
   }
 
   async shortenLock(name: string, token: string, windowSeconds: number): Promise<void> {
@@ -549,10 +550,10 @@ export class Cluster {
     if (minWindowSeconds > 0) {
       await this.cmd
         .eval(LUA_SHORTEN_LEASE, 1, `${PREFIX}lease:${name}`, this.podId, String(Math.round(minWindowSeconds * 1000)))
-        .catch(() => {});
+        .catch((diagErr) => { logServerDiagIfUnexpected("cluster.releaseLease.L550", diagErr); });
       return;
     }
-    await this.delIfMine(`lease:${name}`, this.podId).catch(() => {});
+    await this.delIfMine(`lease:${name}`, this.podId).catch((diagErr) => { logServerDiagIfUnexpected("cluster.releaseLease.L555", diagErr); });
   }
 }
 
@@ -584,7 +585,7 @@ export class SharedDict<T = unknown> {
       const r = cl.redis;
       if (!r) return;
       const nowMs = Date.now();
-      await this.pruneRedis(r, nowMs).catch(() => {});
+      await this.pruneRedis(r, nowMs).catch((diagErr) => { logServerDiagIfUnexpected("cluster.top.L587", diagErr); });
       const all = await r.hgetall(this.key);
       const entries = Object.entries(all);
       const keepStart = entries.length > this.maxEntries ? entries.length - this.maxEntries : 0;
@@ -598,13 +599,13 @@ export class SharedDict<T = unknown> {
         if (this.data.has(k)) continue;
         try {
           this.putLocal(k, JSON.parse(blob) as T, nowMs);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("cluster.top.L601", diagErr, undefined, { ignoreSyntaxError: true });
         }
       }
       if (droppedKeys.length && typeof r.hdel === "function") {
         for (let i = 0; i < droppedKeys.length; i += SHARED_DICT_PRUNE_BATCH) {
-          await r.hdel(this.key, ...droppedKeys.slice(i, i + SHARED_DICT_PRUNE_BATCH)).catch(() => {});
+          await r.hdel(this.key, ...droppedKeys.slice(i, i + SHARED_DICT_PRUNE_BATCH)).catch((diagErr) => { logServerDiagIfUnexpected("cluster.top.L607", diagErr); });
         }
       }
     });
@@ -711,7 +712,7 @@ export class SharedDict<T = unknown> {
         }
         await pipe.exec();
         if (shouldPrune) {
-          await this.pruneRedis(r, nowMs).catch(() => {});
+          await this.pruneRedis(r, nowMs).catch((diagErr) => { logServerDiagIfUnexpected("cluster.set.L714", diagErr); });
         }
       });
     }

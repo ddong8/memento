@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 
 import { formatErr, logWarnThrottled } from "./lib/throttled-log";
+import { logServerDiagIfUnexpected } from "./diag-log";
 
 export const L1_BUST_CHANNEL = "memento:cl:cache-l1-bust";
 /** This process as an origin on cluster channels ("ts-" so peer replicas can identify sender). */
@@ -220,7 +221,7 @@ async function bumpRedisPrefixEpoch(redis: Redis, normPrefix: string): Promise<n
   if (typeof redis.incr === "function") {
     const next = Number(await redis.incr(epKey));
     if (typeof redis.expire === "function") {
-      await redis.expire(epKey, EPOCH_TTL_SECONDS).catch(() => {});
+      await redis.expire(epKey, EPOCH_TTL_SECONDS).catch((diagErr) => { logServerDiagIfUnexpected("cache.bumpRedisPrefixEpoch.L223", diagErr); });
     }
     return Number.isFinite(next) && next > 0 ? Math.floor(next) : (getLocalPrefixEpoch(normPrefix) + 1);
   }
@@ -251,7 +252,7 @@ export async function cacheDeletePrefix(redis: Redis | null, prefix: string): Pr
     }
     // Also remove unversioned exact key if caller passed a full key (e.g. `{ l1: false }` entries)
     if (!prefix.endsWith(":") && typeof redis.del === "function") {
-      await redis.del(prefix).catch(() => {});
+      await redis.del(prefix).catch((diagErr) => { logServerDiagIfUnexpected("cache.cacheDeletePrefix.L254", diagErr); });
     }
   } catch (err) {
     if (normPrefix) setLocalPrefixEpoch(normPrefix, nextEpoch);
@@ -304,7 +305,7 @@ export function listenForBusts(url: string): Redis | null {
   if (!url) return null;
   const sub = new Redis(url, { maxRetriesPerRequest: null, connectTimeout: 3000 });
   sub.on("error", () => {});
-  sub.on("ready", () => void sub.subscribe(L1_BUST_CHANNEL).catch(() => {}));
+  sub.on("ready", () => void sub.subscribe(L1_BUST_CHANNEL).catch((diagErr) => { logServerDiagIfUnexpected("cache.listenForBusts.L307", diagErr); }));
   sub.on("message", (_channel: string, raw: string) => {
     handleBustMessage(raw);
   });

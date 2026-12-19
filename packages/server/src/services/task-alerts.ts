@@ -11,6 +11,7 @@ import { allowRiskyPush, forgetTask, notifyUser, taskLink } from "./notify";
 import { classifyToolUse, findingAsAlert, type RiskFinding } from "./risk-policy";
 import { onScheduledTaskFinished } from "./scheduled-tasks";
 import { wsManager } from "./ws-manager";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const MAX_ALERTS_PER_TASK = 50;
 
@@ -70,8 +71,8 @@ export async function raiseAlert(
           targetUrl = base ? `${base}/ask?id=${cid}&scroll=bottom` : `/ask?id=${cid}&scroll=bottom`;
         }
       }
-    } catch {
-      /* keep default link */
+    } catch (diagErr) {
+      logServerDiag("task-alerts.raiseAlert.L73", diagErr);
     }
     await notifyUser(deps, opts.userId || owner, "risky", `⚠️ ${finding.label}`, `${displayDeviceName(deviceName)}：${finding.detail}`, {
       url: targetUrl,
@@ -169,8 +170,8 @@ export async function handleTaskFinished(
           .orderBy(desc(askConversations.updatedAt))
           .limit(1);
         if (recent?.id) convId = recent.id;
-      } catch {
-        /* ignore */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("task-alerts.handleTaskFinished.L172", diagErr);
       }
     }
     const base = (deps.settings.publicUrl || "").replace(/\/+$/, "");

@@ -1,6 +1,8 @@
 // Settings from the environment, the same MEMENTO_* variables and defaults as server/server/config.py
 // (both servers run side by side during the migration and must agree on secrets, URLs and policies).
 
+import { logServerDiagIfUnexpected } from "./diag-log";
+
 type Env = Record<string, string | undefined>;
 
 /** pydantic's bool parsing: 1/0, true/false, yes/no, on/off, t/f, y/n, any case. */
@@ -44,8 +46,8 @@ function extractOriginsFromCsv(raw: string): string[] {
     try {
       const u = new URL(trimmed);
       if (u.protocol === "http:" || u.protocol === "https:") out.push(u.origin);
-    } catch {
-      /* ignore malformed entry */
+    } catch (err) {
+      logServerDiagIfUnexpected("config.extractOriginsFromCsv", err, { entry: trimmed });
     }
   }
   return out;
@@ -122,7 +124,16 @@ export function loadSettings(env: Env = process.env) {
     // Auth
     secretKey: s("secret_key", "change-me-in-production"),
     algorithm: s("algorithm", "HS256"),
-    accessTokenExpireMinutes: parseIntStrict(s("access_token_expire_minutes"), 60 * 24 * 365 * 10, "ACCESS_TOKEN_EXPIRE_MINUTES"),
+    accessTokenExpireMinutes: parseIntStrict(s("access_token_expire_minutes"), 60 * 24 * 7, "ACCESS_TOKEN_EXPIRE_MINUTES"),
+    refreshTokenExpireMinutes: Math.max(
+      60,
+      parseIntStrict(s("refresh_token_expire_minutes"), 60 * 24 * 365, "REFRESH_TOKEN_EXPIRE_MINUTES"),
+    ),
+    mediaTicketTtlSeconds: Math.max(
+      60,
+      Math.min(3600, parseIntStrict(s("media_ticket_ttl_seconds"), 900, "MEDIA_TICKET_TTL_SECONDS")),
+    ),
+    allowLegacyQueryJwt: parseBool(s("allow_legacy_query_jwt"), false),
     dataKey: s("data_key"),
     collectorToken: s("collector_token", "collector-dev-token"),
     // Server

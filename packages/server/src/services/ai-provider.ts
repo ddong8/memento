@@ -7,6 +7,7 @@ import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterpri
 import { metrics } from "./metrics";
 import { isStandaloneMode, safeFetch, safeUpstreamErrorSummary, SsrfBlockedError } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export interface AIProviderConfig {
   name: string;
@@ -120,8 +121,8 @@ export function getAiProviders(
           }
         });
       }
-    } catch {
-      /* ignore invalid JSON */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ai-provider.getAiProviders.L123", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   return providers;
@@ -246,7 +247,7 @@ export async function callChatCompletion(
       }
 
       if ((resp.status === 400 || resp.status === 422) && switchOffThinking && cut === null) {
-        await resp.body?.cancel().catch(() => {});
+        await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("ai-provider.callChatCompletion.L249", diagErr); });
         metrics.recordAiRetry(p.name);
         switchOffThinking = false;
         retriedWithoutSwitch = true;
@@ -257,7 +258,7 @@ export async function callChatCompletion(
         retriedWithoutSwitch = false;
       }
       if ((resp.status === 429 || resp.status === 503) && rateRetries < 2) {
-        await resp.body?.cancel().catch(() => {});
+        await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("ai-provider.callChatCompletion.L260", diagErr); });
         metrics.recordAiRetry(p.name);
         rateRetries++;
         await sleep(1500 * rateRetries);
@@ -367,7 +368,7 @@ export async function* streamChatCompletion(
         );
 
         if ((resp.status === 429 || resp.status === 503) && streamRetries < 2) {
-          await resp.body?.cancel().catch(() => {});
+          await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("ai-provider.streamChatCompletion.L370", diagErr); });
           metrics.recordAiRetry(p.name);
           streamRetries++;
           await sleep(1500 * streamRetries);

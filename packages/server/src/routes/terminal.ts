@@ -10,6 +10,7 @@ import { cluster } from "../services/cluster";
 import { deviceHasFeature } from "../services/device-reports";
 import { wsManager } from "../services/ws-manager";
 import { resolveDevice } from "./git-review";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const TERM_ID_RE = /^term-[A-Za-z0-9_-]{6,64}$/;
 const OWNER_KEY = "memento:term:";
@@ -57,7 +58,7 @@ async function kvGet(key: string): Promise<string | null> {
     return hit.value;
   }
   const raw = await r.get(key);
-  if (raw !== null) await r.expire(key, OWNER_TTL).catch(() => {});
+  if (raw !== null) await r.expire(key, OWNER_TTL).catch((diagErr) => { logServerDiagIfUnexpected("terminal.kvGet.L60", diagErr); });
   return raw;
 }
 
@@ -173,8 +174,8 @@ terminalRoutes.get("/:term_id/stream", async (c) => {
         }
         try {
           controller.close();
-        } catch {
-          /* already closed */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("terminal.start.L176", diagErr);
         }
       } finally {
         closed = true;

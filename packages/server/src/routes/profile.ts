@@ -51,6 +51,7 @@ import { INJECTION_TARGETS, profileTargets, targetsOff } from "../services/profi
 import { deviceProjects } from "../services/project-placement";
 import { devicePitfalls } from "../services/retrospective-service";
 import { buildUserBlueprint } from "../services/user-blueprint-service";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const profileRoutes = new Hono<AppEnv>();
 
@@ -302,7 +303,7 @@ profileRoutes.get("/injection", async (c) => {
     blueprint: { auto: blueprintAutoEnabled(user) },
     blueprint_generator: bpBundle ? { version: bpBundle.version, hash: bpBundle.hash, sha256: bpBundle.sha256 } : null,
   };
-  await cacheSet(redis, cacheKey, res, 60).catch(() => {});
+  await cacheSet(redis, cacheKey, res, 60).catch((diagErr) => { logServerDiagIfUnexpected("profile.top.L305", diagErr); });
   return c.json(res);
 });
 
@@ -728,7 +729,7 @@ profileRoutes.delete("/account", async (c) => {
   await db.delete(users).where(eq(users.id, uid));
 
   if (userConvTurns.length) {
-    void Promise.allSettled(userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch(() => {});
+    void Promise.allSettled(userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch((diagErr) => { logServerDiagIfUnexpected("profile.top.L731", diagErr); });
   }
 
   return c.json({

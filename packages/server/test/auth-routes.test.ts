@@ -31,8 +31,16 @@ describe.skipIf(!TEST_DB)("/api/auth (against Postgres)", () => {
     const u = await addUser(ctx.db, { email: "a@example.com", role: "owner" });
     const r = await ctx.app.request("/api/auth/login", json({ email: "a@example.com", password: "pass-123456" }, { "x-real-ip": "1.2.3.4", "user-agent": "vitest" }));
     expect(r.status).toBe(200);
-    const body = (await r.json()) as { access_token: string; token_type: string; user_id: string; role: string };
-    expect(Object.keys(body)).toEqual(["access_token", "token_type", "user_id", "role"]);
+    const body = (await r.json()) as {
+      access_token: string;
+      refresh_token?: string;
+      token_type: string;
+      expires_in?: number;
+      user_id: string;
+      role: string;
+    };
+    expect(Object.keys(body)).toEqual(["access_token", "refresh_token", "token_type", "expires_in", "user_id", "role"]);
+    expect(body.refresh_token).toBeTruthy();
     expect(body).toMatchObject({ token_type: "bearer", user_id: u.id, role: "owner" });
     const me = await ctx.app.request("/api/auth/me", { headers: { authorization: `Bearer ${body.access_token}` } });
     expect((await me.json()) as Record<string, unknown>).toEqual({ id: u.id, email: "a@example.com", name: null, role: "owner", status: "active", collector_token: u.collectorToken, avatar_url: null });

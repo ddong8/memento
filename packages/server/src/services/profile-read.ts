@@ -15,6 +15,7 @@ import {
   SCOPED_MAX_CHARS,
   splitProfileScopes,
 } from "./profile-scopes";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export type UserProfileRow = typeof userProfiles.$inferSelect;
 
@@ -325,12 +326,12 @@ export async function getPublishedProfileContent(db: Db, redis: Redis | null, us
       const c = (cached as { content?: string }).content;
       return c ? c : null;
     }
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("profile-read.getPublishedProfileContent.L328", diagErr);
   }
   const prof = await getPublishedProfile(db, user);
   const content = prof?.content?.trim() ? prof.content.trim() : "";
-  await cacheSet(redis, cacheKey, { content }, 3600).catch(() => {});
+  await cacheSet(redis, cacheKey, { content }, 3600).catch((diagErr) => { logServerDiagIfUnexpected("profile-read.getPublishedProfileContent.L333", diagErr); });
   return content || null;
 }
 

@@ -20,6 +20,7 @@ import {
 } from "../services/project-overview";
 import { getProjectConversationsData, getProjectTimelineData } from "../services/project-timeline";
 import { seesAll, userMachineIds } from "../services/visibility";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export { businessBlueprintFields, getProjectConversationsData };
 
@@ -48,8 +49,8 @@ async function bustProjectCache(deps: Deps, projectId?: string | null, userId?: 
       }
     }
     if (projectId) await cacheDeletePrefix(redis, "project:blueprint:");
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("projects.bustProjectCache.L51", diagErr);
   }
 }
 

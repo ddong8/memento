@@ -31,6 +31,7 @@ import {
   safeResolveUnder,
 } from "./storage-local";
 import { fileMediaKey, MEDIA_IMAGE_PREFIX, MEDIA_VIDEO_PREFIX, videoMediaKey } from "./storage-signing";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const STREAM_PART_BYTES = 8 * 1024 * 1024; // 8 MiB rolling buffer (>= S3 5 MiB minimum part size)
 
@@ -279,8 +280,8 @@ export async function deleteObject(
       try {
         await unlink(localVideo);
         removed = true;
-      } catch {
-        /* ignore missing local fallback */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("storage-s3.deleteObject.L282", diagErr);
       }
     }
   }
@@ -310,8 +311,8 @@ export async function storeImageB64(settings: Settings, dataUri: string): Promis
     const key = `images/${h.slice(0, 2)}/${h}.${ext}`;
     const stored = await uploadBytes(settings, key, rawBytes, contentType);
     if (stored) return `${MEDIA_IMAGE_PREFIX}${key}`;
-  } catch {
-    /* keep original data URI */
+  } catch (diagErr) {
+    logServerDiag("storage-s3.storeImageB64.L313", diagErr);
   }
   return dataUri;
 }
@@ -479,8 +480,8 @@ export async function headVideoObject(settings: Settings, key: string): Promise<
       const resp = await client.send(new HeadObjectCommand({ Bucket: settings.s3Bucket, Key: normalized }));
       const size = Number(resp.ContentLength ?? 0);
       if (size > 0) return [size, resp.ContentType || "video/mp4"];
-    } catch {
-      /* fall back to local */
+    } catch (diagErr) {
+      logServerDiag("storage-s3.headVideoObject.L482", diagErr);
     }
   }
   const root = await localVideoRoot(settings);
@@ -502,8 +503,8 @@ export async function readVideoRange(settings: Settings, key: string, start: num
     try {
       const resp = await client.send(new GetObjectCommand({ Bucket: settings.s3Bucket, Key: normalized, Range: `bytes=${start}-${end}` }));
       return await streamToBuffer(resp.Body);
-    } catch {
-      /* fall back to local */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("storage-s3.readVideoRange.L505", diagErr);
     }
   }
   const root = await localVideoRoot(settings);
@@ -532,8 +533,8 @@ export async function headFileObject(settings: Settings, key: string): Promise<[
     const resp = await client.send(new HeadObjectCommand({ Bucket: settings.s3Bucket, Key: normalized }));
     const size = Number(resp.ContentLength ?? 0);
     if (size >= 0) return [size, resp.ContentType || guessMimeFromExt(normalized, "application/octet-stream")];
-  } catch {
-    /* not found */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("storage-s3.headFileObject.L535", diagErr);
   }
   return [null, ""];
 }

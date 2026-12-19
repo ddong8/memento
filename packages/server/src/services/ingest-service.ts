@@ -20,6 +20,7 @@ import { publishEventThrottled } from "./sse";
 import { scheduleForDocument } from "./session-timeline";
 import { MAX_INPUT_CHARS, tokenizeForIndex } from "./tokenize";
 import { stripMementoContext } from "./injected-context";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export { isAgentInjectedMessage, stripMementoContext } from "./injected-context";
 
@@ -199,8 +200,8 @@ export function parentSessionIdFromContent(content: string | null | undefined): 
         }
         if (parentTid && parentTid !== ownId) return parentTid;
       }
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ingest-service.parentSessionIdFromContent.L202", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   const gm = /Reviewed Codex session id:\s*([0-9a-fA-F-]{36})/.exec(content);
@@ -318,8 +319,8 @@ export function cleanSourcePath(path: string | null | undefined): string | null 
   s = s.replace(/^[a-zA-Z0-9_-]+:\/\//, "").replace(/^["'\\` ]+|["'\\` ]+$/g, "");
   try {
     s = decodeURIComponent(s);
-  } catch {
-    /* keep raw */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ingest-service.cleanSourcePath.L321", diagErr);
   }
   s = s.replaceAll("\\", "/").replace(/^\/\/\?\//, "").replace(/^\\\\?\?\\/, "");
   if (/^\/[a-zA-Z]:/.test(s)) s = s.slice(1);

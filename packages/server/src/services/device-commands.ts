@@ -2,6 +2,7 @@
 import type { Redis } from "ioredis";
 
 import { PREFIX } from "./cluster";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const CMD_KEY = `${PREFIX}devcmd:`;
 export const CMD_SEQ = `${PREFIX}devcmd-seq`;
@@ -34,8 +35,8 @@ export async function pushCommand(
         ) {
           await redis.lrem(key, 0, raw);
         }
-      } catch {
-        /* ignore malformed entry */
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("device-commands.pushCommand.L37", diagErr, undefined, { ignoreSyntaxError: true });
       }
     }
   }
@@ -60,8 +61,8 @@ export async function ackCommand(redis: Redis, deviceCollectorId: string, cmdId:
     try {
       const parsed = JSON.parse(raw) as { id?: number };
       if (parsed.id === cmdId) await redis.lrem(CMD_KEY + deviceCollectorId, 0, raw);
-    } catch {
-      /* ignore malformed entry */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("device-commands.ackCommand.L63", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
 }

@@ -12,6 +12,7 @@ import { callPlainChat } from "./ai-provider";
 import { safeJsonLoads } from "./dreaming-core";
 import { embedMemories, nearestMemories, type UserMemoryRow } from "./memory-vectors";
 import { getDraftProfile, getPublishedProfile, isNearDuplicateRule, ruleLineSimilarity, sanitizeProfileContent } from "./profile-read";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const ACTIVE = "active";
 export const DORMANT = "dormant";
@@ -364,8 +365,8 @@ export async function reconcile(
 
   try {
     await embedMemories(db, settings, redis, batches.flatMap(([n]) => n));
-  } catch {
-    /* proceed without vectors */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("memory-lifecycle.reconcile.L367", diagErr);
   }
 
   for (const [newList, others] of batches) {
@@ -394,8 +395,8 @@ export async function reconcileOne(
   const key = groupKey(memory);
   try {
     await embedMemories(db, settings, redis, [memory]);
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("memory-lifecycle.reconcileOne.L397", diagErr);
   }
   const all = await activeMemories(db, user);
   const others = all.filter((m) => m.id !== memory.id && groupKey(m) === key).sort((a, b) => touchedMs(b) - touchedMs(a));

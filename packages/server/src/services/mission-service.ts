@@ -17,6 +17,7 @@ import type { MachineRow } from "./device-merge";
 import { notifyUser } from "./notify";
 import { classifyShellCommand } from "./risk-policy";
 import { normalizeDeviceName } from "./user-filter";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export type AgentMissionRow = typeof agentMissions.$inferSelect;
 
@@ -144,7 +145,7 @@ async function failMission(deps: Deps, mission: AgentMissionRow, error: string):
   });
   await notifyUser(deps, mission.userId, "task_done", `任务未完成: ${mission.title}`, error.slice(0, 200), {
     url: missionsUrl(deps),
-  }).catch(() => {});
+  }).catch((diagErr) => { logServerDiag("mission-service.failMission.L145", diagErr); });
 }
 
 async function askApproval(
@@ -184,7 +185,7 @@ async function askApproval(
     `🚨 任务需要授权: ${mission.title}`,
     `${what}\n原因: ${String(pending.reason || "继续执行任务")}`,
     { url: pub ? `${pub}${path}` : path },
-  ).catch(() => {});
+  ).catch((diagErr) => { logServerDiag("mission-service.askApproval.L180", diagErr); });
   return true;
 }
 
@@ -390,8 +391,8 @@ ${JSON.stringify(steps.slice(-5), null, 2)}
   try {
     const reply = await callPlainChat(settings, redis, [{ role: "user", content: prompt }], { user, background: true });
     if (reply) decision = parseDecision(reply);
-  } catch {
-    /* handled below */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("mission-service.stepMission.L393", diagErr);
   }
 
   const action = String(decision?.action ?? "");
@@ -421,7 +422,7 @@ ${JSON.stringify(steps.slice(-5), null, 2)}
     await saveMission(db, mission, { status: "succeeded", summary, currentStep: curStep, steps, updatedAt: nowIso });
     await notifyUser(deps, mission.userId, "task_done", `✅ 任务完成: ${mission.title}`, summary.slice(0, 200), {
       url: missionsUrl(deps),
-    }).catch(() => {});
+    }).catch((diagErr) => { logServerDiag("mission-service.stepMission.L422", diagErr); });
     return true;
   }
 
@@ -494,8 +495,8 @@ export async function wakeForTask(deps: Deps, taskId: string): Promise<void> {
     if (mission && mission.status === "running" && asObj(mission.context).active_device_task_id === taskId) {
       await stepMissionLocked(deps, mission);
     }
-  } catch {
-    /* non-blocking */
+  } catch (diagErr) {
+    logServerDiag("mission-service.wakeForTask.L497", diagErr);
   }
 }
 
@@ -586,8 +587,8 @@ export async function advanceUserMissions(deps: Deps, userId: string): Promise<v
   for (const m of rows) {
     try {
       await stepMissionLocked(deps, m);
-    } catch {
-      /* per-mission isolation */
+    } catch (diagErr) {
+      logServerDiag("mission-service.advanceUserMissions.L589", diagErr);
     }
   }
 }

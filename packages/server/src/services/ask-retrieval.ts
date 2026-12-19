@@ -27,6 +27,7 @@ import { isJunkOrUuidTitle } from "./ingest-service";
 import { isRerankConfigured, rerankPassages, resolveUserRerankSettings } from "./rerank";
 import { queryTerms } from "./tokenize";
 import { machineFilter, userMachineIds } from "./visibility";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const RRF_K = 60;
 export const TOP_K = 6;
@@ -178,8 +179,8 @@ export async function hybridRank(
           return { docs: sorted.slice(0, k), kwOrder, semOrder, semSnippets, semSimilarities };
         }
       }
-    } catch {
-      /* recompute */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-retrieval.hybridRank.L181", diagErr);
     }
   }
 
@@ -1048,8 +1049,8 @@ export async function retrieveDocuments(
         if (list.length < 4 && r.content?.trim()) list.push([r.role, r.content.trim()]);
         cachedMsgs.set(docId, list);
       }
-    } catch {
-      /* best effort */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-retrieval.retrieveDocuments.L1051", diagErr);
     }
   }
 
@@ -1157,8 +1158,8 @@ export async function touchRecalled(db: Db, ids: string[]): Promise<void> {
         updatedAt: userMemories.updatedAt,
       })
       .where(inArray(userMemories.id, unique));
-  } catch {
-    /* non-fatal */
+  } catch (diagErr) {
+    logServerDiag("ask-retrieval.touchRecalled.L1160", diagErr);
   }
 }
 
@@ -1200,8 +1201,8 @@ export async function retrieveCoreMemories(
     try {
       const embeds = await callEmbeddingServer(embSettings, redis, [cleanQ], 5);
       if (embeds?.[0]) qvec = embeds[0];
-    } catch {
-      /* fallback to lexical */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-retrieval.retrieveCoreMemories.L1203", diagErr);
     }
   }
 
@@ -1223,8 +1224,8 @@ export async function retrieveCoreMemories(
           seenIds.add(m.id);
         }
       }
-    } catch {
-      /* fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-retrieval.retrieveCoreMemories.L1226", diagErr);
     }
   }
 

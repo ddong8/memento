@@ -8,6 +8,7 @@ import { withoutNul } from "../db/client";
 import { users } from "../db/pulled/schema";
 import { parseJsonObject } from "../http";
 import { DEFAULT_PROACTIVE_SETTINGS, getProactiveSettings, sendEveningReflection, sendMorningBrief } from "../services/pulse";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const proactiveRoutes = new Hono<AppEnv>();
 
@@ -65,7 +66,7 @@ proactiveRoutes.post("/test-morning-brief", async (c) => {
   const prefs = getProactiveSettings(user);
   const offsetHours = Number(prefs.timezone_offset_hours ?? 8);
   const userNow = new Date(Date.now() + offsetHours * 3600_000);
-  void sendMorningBrief(c.var.deps, user, userNow).catch(() => {});
+  void sendMorningBrief(c.var.deps, user, userNow).catch((diagErr) => { logServerDiagIfUnexpected("proactive.top.L68", diagErr); });
   return c.json({ status: "ok", message: "Morning brief triggered" });
 });
 

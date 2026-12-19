@@ -24,6 +24,7 @@ import { BUSINESS_FILE, checkSummary, parseEntries } from "./business-blueprint"
 import { cluster } from "./cluster";
 import { getPublishedProfile } from "./profile-read";
 import { splitProfileScopes } from "./profile-scopes";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const CACHE_PREFIX = "user:blueprint:v4:";
 export const CACHE_TTL_SECONDS = 3600;
@@ -564,7 +565,7 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
     mermaid_topology: mermaidTopology,
     markdown,
   };
-  await cacheSet(redis, key, result, CACHE_TTL_SECONDS).catch(() => {});
+  await cacheSet(redis, key, result, CACHE_TTL_SECONDS).catch((diagErr) => { logServerDiagIfUnexpected("user-blueprint-service.buildUserBlueprint.L567", diagErr); });
   return result;
 }
 
@@ -574,8 +575,8 @@ export async function cachedUserBlueprint(redis: Redis | null, userId: string): 
     if (cached && typeof cached === "object" && (cached as Record<string, unknown>).markdown) {
       return cached as Record<string, unknown>;
     }
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("user-blueprint-service.cachedUserBlueprint.L577", diagErr);
   }
   return null;
 }
@@ -588,8 +589,8 @@ export function warmUserBlueprint(db: Db, redis: () => Redis | null, user: Pick<
     try {
       const [fresh] = await db.select().from(users).where(eq(users.id, user.id)).limit(1);
       if (fresh) await buildUserBlueprint(db, redis(), fresh);
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("user-blueprint-service.warmUserBlueprint.L591", diagErr);
     } finally {
       warming.delete(user.id);
     }

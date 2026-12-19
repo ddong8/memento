@@ -12,6 +12,7 @@ import { normalizeUuid } from "../http";
 import { cluster } from "./cluster";
 import { deliverTask, type DeviceTaskRow } from "./device-dispatch";
 import { notifyUser } from "./notify";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export type ScheduledTaskRow = typeof scheduledTasks.$inferSelect;
 
@@ -218,8 +219,8 @@ export function startScheduledTaskRunner(
     try {
       const mine = await cluster.holdLease("scheduled-tasks", 90);
       if (mine) await runDueScheduledTasks(db, new Date(), { remoteExec: settings ? settings.remoteExec : undefined });
-    } catch {
-      /* ignore tick error */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("scheduled-tasks.tick.L221", diagErr);
     }
   };
   schedulerTimer = setInterval(() => void tick(), 60_000);

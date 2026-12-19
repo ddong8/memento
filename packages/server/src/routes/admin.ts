@@ -1,6 +1,7 @@
 // /api/admin: user management, invites, permissions, sync status & audit log (server/server/api/admin.py).
 import { randomBytes, randomUUID } from "node:crypto";
 
+import { USER_ROLES } from "@memento/core";
 import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 
@@ -36,8 +37,9 @@ import { formatPrometheusMetrics, metrics, queryMetricsHistory } from "../servic
 import { wsManager } from "../services/ws-manager";
 import { cleanupConversationMedia } from "../services/storage";
 import { getSystemSettingsView, updateSystemSettings } from "../services/system-settings";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
-const VALID_ROLES = new Set(["pending", "viewer", "admin", "owner"]);
+const VALID_ROLES = new Set<string>(["pending", ...USER_ROLES]);
 const VALID_STATUSES = new Set(["pending", "active", "disabled"]);
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -343,7 +345,7 @@ adminRoutes.delete("/users/:user_id", async (c) => {
   noteTokenVersionBump(uid, deleted.tokenVersion + 1);
 
   if (deleted.userConvTurns.length) {
-    void Promise.allSettled(deleted.userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch(() => {});
+    void Promise.allSettled(deleted.userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch((diagErr) => { logServerDiagIfUnexpected("admin.top.L347", diagErr); });
   }
 
   return c.json({

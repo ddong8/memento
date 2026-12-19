@@ -21,6 +21,7 @@ import { findEntity, markStaleEntities, mergeDuplicateEntities } from "./entity-
 import { getAllScenarios, loadDynamicScenariosFromDb, registerScenario } from "./mind-resonance-service";
 import { notifyUser } from "./notify";
 import { buildProfileDraft } from "./profile-draft";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export type DreamJournalRow = typeof dreamJournals.$inferSelect;
 
@@ -476,8 +477,8 @@ export async function runDreamingPipeline(
       } else {
         await db.insert(knowledgeRelations).values({ id: randomUUID(), sourceId: sEnt.id, targetId: tEnt.id, relationType: relType, strength: 0.9 });
       }
-    } catch {
-      /* non-blocking */
+    } catch (diagErr) {
+      logServerDiag("dreaming-service.runDreamingPipeline.L479", diagErr);
     }
   }
 
@@ -549,8 +550,8 @@ export async function runDreamingPipeline(
       remNotes += `\n- 🧠 场景自进化：提炼并注册 ${learnedScenariosCount} 个新兴业务心智场景。`;
       deepNotes += `\n- 心智共鸣：已将 ${learnedScenariosCount} 个自主演化场景固化至 L3 Core Memory 并激活动态匹配。`;
     }
-  } catch {
-    /* non-blocking */
+  } catch (diagErr) {
+    logServerDiag("dreaming-service.runDreamingPipeline.L552", diagErr);
   }
 
   if (touchedIds.length) {
@@ -564,8 +565,8 @@ export async function runDreamingPipeline(
           }
         }
       }
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("dreaming-service.runDreamingPipeline.L567", diagErr);
     }
   }
 
@@ -666,8 +667,8 @@ export async function getBackfillStatus(
           fromRedis = true;
         }
       }
-    } catch {
-      /* ignore */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("dreaming-service.getBackfillStatus.L669", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
   if (!status) return { status: "idle" };
@@ -862,7 +863,7 @@ export async function runAllUsersNightlyDreaming(
         `🧠 Memento 心智晨报 · ${todayStr}`,
         `昨夜心智深度做梦提炼完成：固化沉淀了 ${run.promoted} 条高价值业务记忆，个人画像已自进化更新。`,
         { url: "/memory?tab=dreams" },
-      ).catch(() => {});
+      ).catch((diagErr) => { logServerDiag("dreaming-service.runAllUsersNightlyDreaming.L858", diagErr); });
     }
   }
   return { processed, errors };
@@ -926,8 +927,8 @@ export async function bootstrapMemoriesFromKnowledgeGraph(
           if (content && confidence >= 0.7) memoriesToPersist.push({ category: cat, key, content, confidence, tree_path: treePath });
         }
       }
-    } catch {
-      /* heuristic fallback */
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("dreaming-service.bootstrapMemoriesFromKnowledgeGraph.L929", diagErr);
     }
   }
 

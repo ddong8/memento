@@ -11,6 +11,7 @@ import { formatErr, logWarnThrottled } from "../lib/throttled-log";
 import { pgToIso } from "../pytime";
 import { cluster, PREFIX as CLUSTER_PREFIX } from "./cluster";
 import { relayTunnels } from "./relay-tunnel";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const SYSTEM_SETTINGS_L1_TTL_MS = 30_000;
 export const SYSTEM_SETTINGS_L2_TTL_S = 300;
@@ -335,7 +336,7 @@ async function loadOverrides(
       l1ByDb.set(db, { overrides, expiresAt: nowMs + SYSTEM_SETTINGS_L1_TTL_MS });
     }
     if (redis) {
-      await redis.set(SYSTEM_SETTINGS_REDIS_KEY, JSON.stringify(overrides), "EX", SYSTEM_SETTINGS_L2_TTL_S).catch(() => {});
+      await redis.set(SYSTEM_SETTINGS_REDIS_KEY, JSON.stringify(overrides), "EX", SYSTEM_SETTINGS_L2_TTL_S).catch((diagErr) => { logServerDiagIfUnexpected("system-settings.loadOverrides.L338", diagErr); });
     }
   }
   return overrides;
@@ -483,13 +484,13 @@ export async function updateSystemSettings(
   relayTunnels.configure({ maxTunnels: nextView.values.relay_max_tunnels });
 
   if (redis) {
-    await redis.set(SYSTEM_SETTINGS_REDIS_KEY, JSON.stringify(nextOverrides), "EX", SYSTEM_SETTINGS_L2_TTL_S).catch(() => {});
+    await redis.set(SYSTEM_SETTINGS_REDIS_KEY, JSON.stringify(nextOverrides), "EX", SYSTEM_SETTINGS_L2_TTL_S).catch((diagErr) => { logServerDiagIfUnexpected("system-settings.updateSystemSettings.L486", diagErr); });
     const bustPayload = JSON.stringify({
       origin: cluster.podId,
       updated,
       relay_max_tunnels: nextView.values.relay_max_tunnels,
     });
-    await redis.publish(SYSTEM_SETTINGS_BUST_CHANNEL, bustPayload).catch(() => {});
+    await redis.publish(SYSTEM_SETTINGS_BUST_CHANNEL, bustPayload).catch((diagErr) => { logServerDiagIfUnexpected("system-settings.updateSystemSettings.L492", diagErr); });
   }
   if (cluster.available && cluster.redis && cluster.redis !== redis) {
     cluster.publish(SYSTEM_SETTINGS_BUST_CHANNEL, {

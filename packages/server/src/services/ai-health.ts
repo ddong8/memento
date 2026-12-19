@@ -1,6 +1,7 @@
 // AI call health hourly counters & small Redis JSON records (server/server/services/ai_health.py).
 // Shares exact Redis keys with Python so health page and proactive pulse stay consistent across replicas.
 import type { Redis } from "ioredis";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const PREFIX = "memento:ai_health";
 const BUCKET_TTL = 3 * 24 * 3600;
@@ -151,8 +152,8 @@ export async function recordCall(
     pipe.ltrim(RECENT_KEY, 0, RECENT_KEEP - 1);
     pipe.expire(key, BUCKET_TTL);
     await pipe.exec();
-  } catch {
-    /* best-effort bookkeeping */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ai-health.recordCall.L154", diagErr);
   }
 }
 
@@ -204,8 +205,8 @@ export async function putJson(redis: Redis | null, name: string, value: unknown,
   }
   try {
     await redis.set(`${PREFIX}:${name}`, JSON.stringify(value), "EX", ttlSeconds);
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ai-health.putJson.L207", diagErr);
   }
 }
 
@@ -353,8 +354,8 @@ export async function summary(redis: Redis | null, hours = 24): Promise<AiHealth
           const reason = String(item.reason ?? "");
           item.label = REASON_LABELS[reason] ?? reason;
           recent.push(item);
-        } catch {
-          /* ignore */
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("ai-health.summary.L356", diagErr, undefined, { ignoreSyntaxError: true });
         }
       }
     }

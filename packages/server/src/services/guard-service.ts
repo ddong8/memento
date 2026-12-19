@@ -6,6 +6,7 @@ import { withoutNul, type Db } from "../db/client";
 import { guardEvents, machines } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
 import { profileTargets } from "./profile-targets";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export const CLI_GUARD_TOOLS = ["claude_code", "codex"] as const;
 export const GUARD_TOOLS = [
@@ -116,7 +117,7 @@ function deploymentEvidence(command: string, output: string, claim: string) {
     try {
       const body = JSON.parse(output);
       if (body.status != null ? /^(ok|healthy|ready)$/i.test(String(body.status)) : body.ok === true || body.healthy === true) return "health";
-    } catch { /* ignore malformed or incomplete health responses */ }
+    } catch (diagErr) { logServerDiagIfUnexpected("guard-service.deploymentEvidence.L119", diagErr, undefined, { ignoreSyntaxError: true }); }
     return null;
   }
   try {
@@ -128,7 +129,7 @@ function deploymentEvidence(command: string, output: string, claim: string) {
     if (metadata.name && metadata.generation > 0 && metadata.generation === status.observedGeneration &&
       Number.isInteger(count) && count > 0 && [status.replicas, status.updatedReplicas, status.availableReplicas, status.readyReplicas].every(n => n === count) &&
       spec.template.spec.containers.some((c: { image: string }) => target(c.image))) return "ready";
-  } catch { /* incomplete or non-JSON response */ }
+  } catch (diagErr) { logServerDiagIfUnexpected("guard-service.deploymentEvidence.L131", diagErr, undefined, { ignoreSyntaxError: true }); }
   return null;
 }
 
@@ -319,8 +320,8 @@ export async function recordServerGuardEvent(
         saidAt: new Date().toISOString(),
       }),
     );
-  } catch {
-    /* non-blocking */
+  } catch (diagErr) {
+    logServerDiag("guard-service.recordServerGuardEvent.L322", diagErr);
   }
 }
 

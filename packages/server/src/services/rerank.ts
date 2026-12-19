@@ -5,6 +5,7 @@ import type { Settings } from "../config";
 import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterprise-policy";
 import { isStandaloneMode, safeFetch } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 const userCustomRerankSettings = new WeakSet<object>();
 
@@ -194,12 +195,12 @@ export async function rerankPassages<T extends RerankItem>(
       { allowPrivate, rejectRedirects: userCustom, fetchImpl: fetchFn },
     );
     if (resp.status === 429) {
-      await resp.body?.cancel().catch(() => {});
+      await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("rerank.rerankPassages.L197", diagErr); });
       setEndpointCooldown(endpoint, Date.now() + parseRetryAfterSec(resp.headers.get("retry-after")) * 1000);
       return { items, scores: new Map(), used: false, degraded: true };
     }
     if (!resp.ok) {
-      await resp.body?.cancel().catch(() => {});
+      await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("rerank.rerankPassages.L202", diagErr); });
       if (resp.status >= 500) setEndpointCooldown(endpoint, Date.now() + RERANK_COOLDOWN_SEC * 1000);
       return { items, scores: new Map(), used: false, degraded: true };
     }

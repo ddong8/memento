@@ -5,6 +5,7 @@ import { getPublishedProfileContent } from "./profile-read";
 import { renderMindResonanceMarkdown, senseResonance } from "./mind-resonance-service";
 import type { Db } from "../db/client";
 import type { Redis } from "ioredis";
+import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const SYSTEM_PROMPT = `你是用户的 AI 个人记忆助手（Memento）。你的知识库里保存了用户在多个 AI 编程/办公工具（Claude Code、Codex、OpenClaw、Obsidian 等）上的全部历史对话、笔记、工作流、方案与记忆。
 
@@ -325,8 +326,8 @@ export async function buildMessages(
     if (prof) {
       sysParts.push(`\n## 关于当前用户（常驻画像，请始终遵守）\n${prof}`);
     }
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ask-prompt.buildMessages.L328", diagErr);
   }
 
   let resonanceMd = "";
@@ -338,8 +339,8 @@ export async function buildMessages(
     });
     resonanceMd = renderMindResonanceMarkdown(res, opts.liveRules);
     if (resonanceMd) sysParts.push(`\n${resonanceMd}`);
-  } catch {
-    /* ignore */
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ask-prompt.buildMessages.L341", diagErr);
   }
 
   if (opts.systemExtra?.trim()) {

@@ -53,34 +53,37 @@ export default function ProjectTimelinePage() {
 
   const [data, setData] = useState<ProjectConversationsResponse | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(true);
   const [order, setOrder] = useState<"asc" | "desc">("asc");
   const [shareOpen, setShareOpen] = useState(false);
   const offsetRef = useRef(0);
 
+  const [prevProjectId, setPrevProjectId] = useState(projectId);
+  if (projectId !== prevProjectId) {
+    setPrevProjectId(projectId);
+    setData(null);
+    setSessions([]);
+    setHasMore(true);
+    setLoading(true);
+  }
+
   const onWhole = useCallback((conversationId: string, messages: SessionMessage[]) => {
     setSessions((prev) => prev.map((s) => (s.conversation_id === conversationId ? { ...s, messages, truncated: false } : s)));
   }, []);
 
-  const loadMore = async (reset = false) => {
+  const loadMore = async () => {
     setLoading(true);
     try {
-      const off = reset ? 0 : offsetRef.current;
+      const off = offsetRef.current;
       // 每个会话先带最近（正序时是最早）的一段，「展开全部」再取这个会话的全部消息：内容一条不丢，
       // 首屏不再被一个几千条的长会话拖住（原来一页 880 KB，其中一个会话 840 KB）。
       const res: ProjectConversationsResponse = await authFetch(sessionsUrl(projectId, off, order)).then((r) => r.json());
 
-      if (reset) {
-        setData(res);
-        setSessions(res.sessions);
-        offsetRef.current = res.sessions.length;
-      } else {
-        if (!data) setData(res);
-        setSessions((prev) => [...prev, ...res.sessions]);
-        offsetRef.current += res.sessions.length;
-      }
-      setHasMore((reset ? res.sessions.length : offsetRef.current) < res.total_sessions);
+      if (!data) setData(res);
+      setSessions((prev) => [...prev, ...res.sessions]);
+      offsetRef.current += res.sessions.length;
+      setHasMore(offsetRef.current < res.total_sessions);
     } catch (e) {
       console.error(e);
     } finally {
@@ -89,11 +92,34 @@ export default function ProjectTimelinePage() {
   };
 
   useEffect(() => {
+    let cancelled = false;
     offsetRef.current = 0;
-    setHasMore(true);
+    authFetch(sessionsUrl(projectId, 0, order))
+      .then((r) => r.json() as Promise<ProjectConversationsResponse>)
+      .then((res) => {
+        if (cancelled) return;
+        setData(res);
+        setSessions(res.sessions);
+        offsetRef.current = res.sessions.length;
+        setHasMore(res.sessions.length < res.total_sessions);
+      })
+      .catch((e) => {
+        if (!cancelled) console.error(e);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, order]);
+
+  const toggleOrder = () => {
+    setOrder((prev) => (prev === "asc" ? "desc" : "asc"));
     setSessions([]);
-    loadMore(true);
-  }, [projectId, order]); // eslint-disable-line react-hooks/exhaustive-deps
+    setHasMore(true);
+    setLoading(true);
+  };
 
   if (!data && loading) {
     return <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 80 }}>{t.loading}</div>;
@@ -119,7 +145,7 @@ export default function ProjectTimelinePage() {
               {t.share.shared}
             </Btn>
             <Btn variant="glass" size="sm" icon={order === "asc" ? "arrow_up" : "arrow_down"}
-                 onClick={() => setOrder(order === "asc" ? "desc" : "asc")}>
+                 onClick={toggleOrder}>
               {order === "asc" ? t.timeline?.oldToNew || "Oldest first" : t.timeline?.newToOld || "Newest first"}
             </Btn>
           </div>

@@ -1,10 +1,11 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import React, { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
-import { SiWechat } from "react-icons/si";
+import { SiWechat } from "@/components/icons/BrandIcons";
 import {
   canUseDesktopSystemShareMenu,
   getShareToWeChatLabel,
@@ -28,8 +29,19 @@ import { MarkdownDocViewer } from "./MarkdownDocViewer";
 import { useMediaInspector, type MediaItem } from "./MediaInspectorContext";
 import { AudioPlayer, ImagePreview, MediaAttachmentCard, VideoPlayer } from "./MediaPreview";
 import { getFilenameFromUrl, resolveMediaUrl } from "./media-utils";
-import { OfficeDocViewer } from "./OfficeDocViewer";
 import type { WeChatPluginConfig } from "./WeChatPublishModal";
+
+const OfficeDocViewer = dynamic(
+  () => import("./OfficeDocViewer").then((m) => m.OfficeDocViewer),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-48 flex items-center justify-center text-xs text-[var(--aurora-fg3)]">
+        ...
+      </div>
+    ),
+  },
+);
 
 export interface InspectorMenuPosition {
   top: number;

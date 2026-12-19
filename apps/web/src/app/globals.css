@@ -13,7 +13,12 @@
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", "Cascadia Code", Consolas, "Adwaita Mono", "Ubuntu Sans Mono", "Ubuntu Mono", "JetBrains Mono", "Roboto Mono", "Droid Sans Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace;
 }
 
-html, body {
+/* =========================================================================
+   1. Base Reset, Native Feel & Accessibility
+   ========================================================================= */
+
+html,
+body {
   font-family: var(--font-sans);
   font-optical-sizing: auto;
   -webkit-text-size-adjust: 100%;
@@ -22,31 +27,44 @@ html, body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: auto;
   touch-action: manipulation;
+  overflow-x: hidden;
+  max-width: 100vw;
+  width: 100%;
+}
+
+html {
+  accent-color: var(--aurora-accent);
+  color-scheme: light;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+body {
+  color: var(--aurora-fg1);
+  background: var(--aurora-bg);
+  font-feature-settings: "ss01", "cv01";
+  letter-spacing: -0.005em;
 }
 
 button, a, input, textarea, select, [role="button"] {
   touch-action: manipulation;
 }
 
-/* ── Native feel (<html data-client data-os> is set before the first paint, see app/layout.tsx) ── */
-/* System controls (checkboxes, radios, ranges, progress) and selected text in the theme's color */
-html { accent-color: var(--aurora-accent); }
-::selection { background: color-mix(in srgb, var(--aurora-accent) 24%, transparent); }
-/* A clear focus ring when moving with the keyboard, as system controls show (mouse clicks don't get one) */
+::selection {
+  background: color-mix(in srgb, var(--aurora-accent) 24%, transparent);
+}
+
 :is(button, a, [role="button"], [role="tab"], [role="menuitem"], summary):focus-visible {
   outline: 2px solid var(--aurora-accent);
   outline-offset: 2px;
 }
-/* Loading placeholders (Skeleton): calm flat opacity pulse (zero gradients) */
-.aurora-skeleton {
-  background: var(--aurora-chip);
-  animation: aurora-skeleton-pulse 1.5s ease-in-out infinite;
+
+code, kbd, samp, pre, .font-mono {
+  font-family: var(--font-mono);
 }
-@keyframes aurora-skeleton-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.48; }
-}
-/* The system's "reduce motion" setting turns animations off (loading spinners keep turning) */
+
+/* System "reduce motion" accessibility override (spinners keep turning) */
 @media (prefers-reduced-motion: reduce) {
   *:not(.animate-spin):not(.animate-pulse), *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -55,8 +73,8 @@ html { accent-color: var(--aurora-accent); }
     scroll-behavior: auto !important;
   }
 }
-/* Desktop app: the arrow cursor on controls as native apps use (links keep the hand), and the app's chrome
-   (buttons, tabs, menus, navigation) isn't selected or dragged out like web page text */
+
+/* Native client chrome feel (<html data-client data-os> set before first paint in app/layout.tsx) */
 html[data-client="desktop"] :is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], summary, select):not([data-cursor="pointer"]) {
   cursor: default !important;
 }
@@ -75,22 +93,18 @@ html[data-client] :is(input, textarea, [contenteditable="true"]) {
 html[data-client="desktop"] :is(button, nav, aside, header) :is(img, svg, a) {
   -webkit-user-drag: none;
 }
-/* Mobile app: no grey flash on taps, no copy/share sheet when holding a button */
-html[data-client="mobile"] * { -webkit-tap-highlight-color: transparent; }
-html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) { -webkit-touch-callout: none; }
-
-code, kbd, samp, pre, .font-mono {
-  font-family: var(--font-mono);
+html[data-client="mobile"] * {
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) {
+  -webkit-touch-callout: none;
 }
 
 /* =========================================================================
-   DESIGN SYSTEM — three skins × light/dark
-   skins: aurora (glass + violet) | arc (paper + electric blue) | baseline (tailwind)
-   Variables are abstract so components work across all skins.
+   2. Design System — Three Skins × Light/Dark
+   skins: aurora (glass + violet) | arc (paper + terracotta) | baseline (tailwind)
    ========================================================================= */
 
-/* Status colors: one set for every skin, so success / warning / failure / info read the same everywhere
-   (they were hard-coded hex values per component, several greens and reds side by side). */
 :root {
   --aurora-success: #059669;
   --aurora-success-soft: rgba(5, 150, 105, 0.10);
@@ -112,7 +126,7 @@ code, kbd, samp, pre, .font-mono {
   --aurora-info-soft: rgba(96, 165, 250, 0.14);
 }
 
-/* Default light (aurora — macOS frosted glass harmonized with Memento App Icon violet) */
+/* Aurora Light (default) */
 :root,
 :root[data-skin="aurora"][data-theme="light"] {
   --aurora-bg: #F7F9FC;
@@ -177,6 +191,7 @@ code, kbd, samp, pre, .font-mono {
   --text-sm: 12.5px;
 }
 
+/* Aurora Dark */
 :root[data-skin="aurora"][data-theme="dark"] {
   --aurora-bg: #10121B;
   --aurora-bg1: #191D2A;
@@ -232,7 +247,7 @@ code, kbd, samp, pre, .font-mono {
     0 6px 20px -4px rgba(139, 92, 246, 0.52);
 }
 
-/* ---------- ARC (paper minimalist) ---------- */
+/* Arc Light (paper minimalist) */
 :root[data-skin="arc"][data-theme="light"] {
   --aurora-bg: #FAFAF7;
   --aurora-bg1: #FFFFFF;
@@ -277,6 +292,7 @@ code, kbd, samp, pre, .font-mono {
   --aurora-btn-shadow-hover: 0 2px 8px -2px rgba(194, 65, 12, 0.3);
 }
 
+/* Arc Dark */
 :root[data-skin="arc"][data-theme="dark"] {
   --aurora-bg: #0B0B0A;
   --aurora-bg1: #141413;
@@ -321,7 +337,7 @@ code, kbd, samp, pre, .font-mono {
   --aurora-btn-shadow-hover: 0 2px 8px -2px rgba(249, 115, 22, 0.4);
 }
 
-/* ---------- BASELINE (original Tailwind aesthetic) ---------- */
+/* Baseline Light */
 :root[data-skin="baseline"][data-theme="light"] {
   --aurora-bg: #f9fafb;
   --aurora-bg1: #ffffff;
@@ -366,6 +382,7 @@ code, kbd, samp, pre, .font-mono {
   --aurora-btn-shadow-hover: 0 2px 8px -2px rgba(37, 99, 235, 0.3);
 }
 
+/* Baseline Dark */
 :root[data-skin="baseline"][data-theme="dark"] {
   --aurora-bg: #0f172a;
   --aurora-bg1: #1e293b;
@@ -411,23 +428,18 @@ code, kbd, samp, pre, .font-mono {
 }
 
 /* =========================================================================
-   Base shell
+   3. Animations, Primitives & Scrollbar Utilities
    ========================================================================= */
 
-html, body { overflow-x: hidden; }
-html { color-scheme: light; }
-html[data-theme="dark"] { color-scheme: dark; }
-
-body {
-  color: var(--aurora-fg1);
-  background: var(--aurora-bg);
-  font-feature-settings: "ss01", "cv01";
-  letter-spacing: -0.005em;
+@keyframes aurora-skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.48; }
+}
+.aurora-skeleton {
+  background: var(--aurora-chip);
+  animation: aurora-skeleton-pulse 1.5s ease-in-out infinite;
 }
 
-/* Clean solid surface canvas (no decorative gradient blobs) */
-
-/* stagger entry animation (Arc) */
 @keyframes drFadeIn {
   from { transform: translateY(4px); }
   to   { transform: translateY(0); }
@@ -448,11 +460,24 @@ body {
 }
 .dr-pulse { animation: drPulse 1.8s ease-in-out infinite; }
 
-.overflow-wrap-anywhere { overflow-wrap: anywhere; word-break: break-word; }
+@keyframes breathingGlow {
+  0%, 100% { transform: scale(1); opacity: 0.75; }
+  50%      { transform: scale(1.12); opacity: 1; }
+}
+.breathing-glow-emerald {
+  box-shadow: 0 0 6px 1px rgba(16, 185, 129, 0.45);
+  animation: breathingGlow 2.5s infinite ease-in-out;
+}
 
-/* =========================================================================
-   Primitive utility classes
-   ========================================================================= */
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+.overflow-wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 
 .aurora-bevel {
   box-shadow: var(--aurora-bubble-bevel);
@@ -479,16 +504,29 @@ html[data-glass="off"] .aurora-card {
   box-shadow: var(--aurora-card-shadow-hover);
 }
 @media (hover: none) {
-  .aurora-card-hover:hover {
-    transform: none;
-  }
+  .aurora-card-hover:hover { transform: none; }
 }
-.aurora-glass {
+
+.aurora-glass,
+.aurora-glass-panel {
   background: var(--aurora-surface);
   backdrop-filter: var(--aurora-blur);
   -webkit-backdrop-filter: var(--aurora-blur);
   border: 1px solid var(--aurora-border);
   border-radius: var(--aurora-radius-card);
+}
+.aurora-glass-panel {
+  backdrop-filter: var(--aurora-blur-heavy);
+  -webkit-backdrop-filter: var(--aurora-blur-heavy);
+  box-shadow: var(--aurora-card-shadow);
+}
+
+.aurora-gradient-text {
+  color: var(--aurora-accent);
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
 }
 
 .aurora-chip {
@@ -611,15 +649,9 @@ html[data-theme="dark"] .aurora-btn-glass {
   resize: none;
 }
 
-/* =========================================================================
-   Scrollbar
-   ========================================================================= */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: var(--aurora-border-strong);
-  border-radius: 3px;
-}
+::-webkit-scrollbar-thumb { background: var(--aurora-border-strong); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--aurora-fg5); }
 .no-scrollbar,
 .scrollbar-none {
@@ -632,132 +664,30 @@ html[data-theme="dark"] .aurora-btn-glass {
 }
 
 /* =========================================================================
-   Markdown Typography System
+   4. Markdown, KaTeX & Table Typography
    ========================================================================= */
-.prose {
-  color: var(--aurora-fg1);
-  font-size: 13.5px;
-  line-height: 1.65;
-}
-.prose h1 {
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: var(--aurora-fg1);
-  margin-top: 1rem;
-  margin-bottom: 0.5rem;
-  letter-spacing: -0.015em;
-  line-height: 1.35;
-}
-.prose h2 {
-  font-size: 1.125rem;
-  font-weight: 600;
-  color: var(--aurora-fg1);
-  margin-top: 0.875rem;
-  margin-bottom: 0.375rem;
-  letter-spacing: -0.01em;
-  line-height: 1.4;
-}
-.prose h3 {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--aurora-fg1);
-  margin-top: 0.75rem;
-  margin-bottom: 0.25rem;
-  line-height: 1.45;
-}
-.prose h4,
-.prose h5,
-.prose h6 {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--aurora-fg2);
-  margin-top: 0.625rem;
-  margin-bottom: 0.25rem;
-  line-height: 1.5;
-}
-.prose p {
-  margin-top: 0.375rem;
-  margin-bottom: 0.375rem;
-}
-.prose p:first-child,
-.prose h1:first-child,
-.prose h2:first-child,
-.prose h3:first-child {
-  margin-top: 0;
-}
-.prose p:last-child {
-  margin-bottom: 0;
-}
-.prose ul,
-.prose ol {
-  padding-left: 1.25rem;
-  margin-top: 0.375rem;
-  margin-bottom: 0.375rem;
-}
-.prose li {
-  margin-top: 0.15rem;
-  margin-bottom: 0.15rem;
-}
 
-/* Compact prose mode for terminal execution cards & debug views */
-.prose-compact {
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--aurora-fg1);
-}
-.prose-compact h1 {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--aurora-fg1);
-  margin-top: 0.5rem;
-  margin-bottom: 0.25rem;
-  line-height: 1.35;
-}
-.prose-compact h2 {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--aurora-fg1);
-  margin-top: 0.4rem;
-  margin-bottom: 0.2rem;
-  line-height: 1.4;
-}
-.prose-compact h3,
-.prose-compact h4,
-.prose-compact h5,
-.prose-compact h6 {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--aurora-fg2);
-  margin-top: 0.35rem;
-  margin-bottom: 0.15rem;
-  line-height: 1.45;
-}
-.prose-compact p {
-  margin-top: 0.25rem;
-  margin-bottom: 0.25rem;
-}
-.prose-compact p:first-child,
-.prose-compact h1:first-child,
-.prose-compact h2:first-child,
-.prose-compact h3:first-child {
-  margin-top: 0;
-}
-.prose-compact p:last-child {
-  margin-bottom: 0;
-}
-.prose-compact ul,
-.prose-compact ol {
-  padding-left: 1.1rem;
-  margin-top: 0.25rem;
-  margin-bottom: 0.25rem;
-}
-.prose-compact li {
-  margin-top: 0.1rem;
-  margin-bottom: 0.1rem;
-}
+.prose { color: var(--aurora-fg1); font-size: 13.5px; line-height: 1.65; }
+.prose h1 { font-size: 1.25rem; font-weight: 600; color: var(--aurora-fg1); margin: 1rem 0 0.5rem; letter-spacing: -0.015em; line-height: 1.35; }
+.prose h2 { font-size: 1.125rem; font-weight: 600; color: var(--aurora-fg1); margin: 0.875rem 0 0.375rem; letter-spacing: -0.01em; line-height: 1.4; }
+.prose h3 { font-size: 1rem; font-weight: 600; color: var(--aurora-fg1); margin: 0.75rem 0 0.25rem; line-height: 1.45; }
+.prose h4, .prose h5, .prose h6 { font-size: 0.875rem; font-weight: 600; color: var(--aurora-fg2); margin: 0.625rem 0 0.25rem; line-height: 1.5; }
+.prose p { margin: 0.375rem 0; }
+.prose ul, .prose ol { padding-left: 1.25rem; margin: 0.375rem 0; }
+.prose li { margin: 0.15rem 0; }
 
-.prose pre,
-.prose-compact pre {
+.prose-compact { font-size: 12px; line-height: 1.55; color: var(--aurora-fg1); }
+.prose-compact h1 { font-size: 13.5px; font-weight: 600; color: var(--aurora-fg1); margin: 0.5rem 0 0.25rem; line-height: 1.35; }
+.prose-compact h2 { font-size: 13px; font-weight: 600; color: var(--aurora-fg1); margin: 0.4rem 0 0.2rem; line-height: 1.4; }
+.prose-compact h3, .prose-compact h4, .prose-compact h5, .prose-compact h6 { font-size: 12.5px; font-weight: 600; color: var(--aurora-fg2); margin: 0.35rem 0 0.15rem; line-height: 1.45; }
+.prose-compact p { margin: 0.25rem 0; }
+.prose-compact ul, .prose-compact ol { padding-left: 1.1rem; margin: 0.25rem 0; }
+.prose-compact li { margin: 0.1rem 0; }
+
+:is(.prose, .prose-compact) :is(p, h1, h2, h3):first-child { margin-top: 0; }
+:is(.prose, .prose-compact) p:last-child { margin-bottom: 0; }
+
+:is(.prose, .prose-compact) pre {
   background: var(--aurora-code-bg, #191D2A);
   color: var(--aurora-code-fg, #ECEAF5);
   border-radius: 0.75rem;
@@ -772,29 +702,20 @@ html[data-theme="dark"] .aurora-btn-glass {
 .prose-compact pre {
   padding: 0.625rem 0.75rem;
   border-radius: 0.625rem;
-  margin-top: 0.35rem;
-  margin-bottom: 0.35rem;
+  margin: 0.35rem 0;
 }
-.prose pre code,
-.prose-compact pre code {
-  background: transparent !important;
-  color: inherit !important;
-  padding: 0 !important;
-  border: 0 !important;
+:is(.prose, .prose-compact) pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  border: 0;
   font-size: 0.8125rem;
   line-height: 1.6;
 }
-.prose-compact pre code {
-  font-size: 0.75rem;
-  line-height: 1.5;
-}
-.prose code,
-.prose-compact code {
-  font-size: 0.85em;
-  font-family: var(--font-mono);
-}
+.prose-compact pre code { font-size: 0.75rem; line-height: 1.5; }
+:is(.prose, .prose-compact) code { font-size: 0.85em; font-family: var(--font-mono); }
 
-/* KaTeX math typography, theme inheritance, and responsive horizontal scrolling */
+/* KaTeX math typography & horizontal overflow scroll */
 .prose .katex,
 .prose-compact .katex {
   font-size: 1.08em;
@@ -815,23 +736,20 @@ html[data-theme="dark"] .aurora-btn-glass {
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
-.prose .katex-display > .katex,
-.prose-compact .katex-display > .katex {
+:is(.prose, .prose-compact) .katex-display > .katex {
   display: inline-block;
   min-width: 100%;
   text-align: center;
 }
-.prose .katex-error,
-.prose-compact .katex-error {
+:is(.prose, .prose-compact) .katex-error {
   font-family: var(--font-mono);
   font-size: 0.88em;
   color: var(--aurora-danger, #DC2626);
   word-break: break-word;
 }
 
-/* Fallback & universal styles for markdown tables (prose + prose-compact) */
-.prose .prose-table-wrap,
-.prose-compact .prose-table-wrap {
+/* Markdown tables */
+:is(.prose, .prose-compact) .prose-table-wrap {
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
@@ -839,15 +757,13 @@ html[data-theme="dark"] .aurora-btn-glass {
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
-.prose .prose-table-wrap table,
-.prose-compact .prose-table-wrap table {
+:is(.prose, .prose-compact) .prose-table-wrap table {
   margin: 0;
   border: 0;
   border-radius: 0;
   width: 100%;
 }
-.prose table,
-.prose-compact table {
+:is(.prose, .prose-compact) table {
   width: 100%;
   max-width: 100%;
   border-collapse: collapse;
@@ -858,18 +774,12 @@ html[data-theme="dark"] .aurora-btn-glass {
   overflow: hidden;
   -webkit-overflow-scrolling: touch;
 }
-.prose-compact table {
-  margin: 0.5rem 0;
-  font-size: 0.75rem;
-  border-radius: 0.625rem;
-}
-.prose thead,
-.prose-compact thead {
+.prose-compact table { margin: 0.5rem 0; font-size: 0.75rem; border-radius: 0.625rem; }
+:is(.prose, .prose-compact) thead {
   background: var(--aurora-chip);
   border-bottom: 1px solid var(--aurora-border-strong);
 }
-.prose th,
-.prose-compact th {
+:is(.prose, .prose-compact) th {
   padding: 0.625rem 1rem;
   font-weight: 600;
   color: var(--aurora-fg1);
@@ -877,44 +787,26 @@ html[data-theme="dark"] .aurora-btn-glass {
   text-align: left;
   white-space: nowrap;
 }
-.prose-compact th {
-  padding: 0.4rem 0.65rem;
-}
-.prose th:last-child,
-.prose-compact th:last-child {
-  border-right: none;
-}
-.prose tbody tr,
-.prose-compact tbody tr {
+.prose-compact th { padding: 0.4rem 0.65rem; }
+:is(.prose, .prose-compact) tbody tr {
   border-bottom: 1px solid var(--aurora-border);
   transition: background-color 0.15s ease;
 }
-.prose tbody tr:last-child,
-.prose-compact tbody tr:last-child {
-  border-bottom: none;
-}
-.prose tbody tr:hover,
-.prose-compact tbody tr:hover {
-  background: var(--aurora-chip);
-}
-.prose td,
-.prose-compact td {
+:is(.prose, .prose-compact) tbody tr:last-child { border-bottom: none; }
+:is(.prose, .prose-compact) tbody tr:hover { background: var(--aurora-chip); }
+:is(.prose, .prose-compact) td {
   padding: 0.5rem 1rem;
   color: var(--aurora-fg2);
   border-right: 1px solid var(--aurora-border);
   vertical-align: top;
 }
-.prose-compact td {
-  padding: 0.35rem 0.65rem;
-}
-.prose td:last-child,
-.prose-compact td:last-child {
-  border-right: none;
-}
+.prose-compact td { padding: 0.35rem 0.65rem; }
+:is(.prose, .prose-compact) :is(th, td):last-child { border-right: none; }
 
 /* =========================================================================
-   iPhone safe area
+   5. Safe Area, Native Mobile Shell & Floating TabBar
    ========================================================================= */
+
 @supports (padding: env(safe-area-inset-bottom)) {
   body {
     padding-left: env(safe-area-inset-left);
@@ -923,357 +815,122 @@ html[data-theme="dark"] .aurora-btn-glass {
   }
 }
 
-/* When inside native Memento Mobile shell, bottom safe area is already handled by native wrapper */
-html.memento-native-shell body {
-  padding-bottom: 0 !important;
-  /* Mobile apps up to v1.0.108 inject overscroll-behavior-y: none on html and body. body is a scroll
-     container too (overflow-x: hidden), and on Android a vertical swipe stopped there instead of
-     scrolling the page: overview, profile and every other whole-page view couldn't be scrolled.
-     Overrides theirs (more specific); the page itself keeps none, so there's still no bounce. */
-  overscroll-behavior-y: auto !important;
-}
-html.memento-native-shell [data-ask-footer] {
-  padding-bottom: calc(2px + var(--ask-kb-offset, 0px)) !important;
-}
 html.memento-native-shell,
 html.memento-native-shell body {
-  background-color: var(--aurora-bg) !important;
-  color: var(--aurora-fg1) !important;
+  background-color: var(--aurora-bg);
+  color: var(--aurora-fg1);
+}
+html.memento-native-shell body {
+  padding-bottom: 0;
+  /* Overrides legacy mobile apps (<= v1.0.108) injecting overscroll-behavior-y: none on body */
+  overscroll-behavior-y: auto !important;
 }
 html.memento-native-shell .memento-shell-hide {
-  display: none !important;
+  display: none;
 }
+html.memento-native-shell [data-ask-footer],
 html.memento-native-shell footer[data-ask-footer="true"] {
+  padding-top: 2px;
   padding-bottom: calc(2px + var(--ask-kb-offset, 0px)) !important;
-  padding-top: 2px !important;
 }
-/* New mobile native shell (>= v1.0.156) overlays a floating Liquid Glass / BlurView TabBar
-   on top of a full-bleed WebView and exposes its live height via --memento-tabbar-inset. */
+
+/* Native floating glass TabBar (>= v1.0.156): reserves --memento-tabbar-inset */
+html.memento-glass-tabbar {
+  --memento-tabbar-compact-ok: 0;
+}
 html.memento-glass-tabbar .memento-scroll-main {
-  padding-bottom: calc(var(--memento-tabbar-inset, 0px) + 16px) !important;
+  padding-bottom: calc(var(--memento-tabbar-inset, 0px) + 16px);
 }
 html.memento-glass-tabbar .memento-stage-main {
-  padding-bottom: 0 !important;
-  overflow: hidden !important;
+  padding-bottom: 0;
+  overflow: hidden;
 }
 html.memento-glass-tabbar .memento-stage-shell {
-  height: calc(100dvh - 3.5rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px) !important;
-  max-height: calc(100dvh - 3.5rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px) !important;
+  height: calc(100dvh - 3.5rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px);
+  max-height: calc(100dvh - 3.5rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px);
 }
 @media (min-width: 640px) {
   html.memento-glass-tabbar .memento-stage-shell {
-    height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px) !important;
-    max-height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px) !important;
+    height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px);
+    max-height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - var(--memento-tabbar-inset, 0px) - 8px);
   }
 }
 html.memento-glass-tabbar footer[data-ask-footer="true"] {
-  /* Same side margins as the native tab bar (left/right 10) and a 6px gap above it (tab bar top = inset - 8px) */
-  padding-left: 10px !important;
-  padding-right: 10px !important;
+  padding-left: 10px;
+  padding-right: 10px;
   padding-bottom: max(2px, calc(var(--memento-tabbar-inset, 0px) - 2px)) !important;
   padding-bottom: calc(max(2px, calc(var(--memento-tabbar-inset, 0px) - 2px)) + var(--ask-kb-offset, 0px)) !important;
 }
 html.memento-glass-tabbar .ask-footer-card {
-  border-radius: 22px !important;
+  border-radius: 22px;
 }
-/* Crisp solid composer card across desktop, web and mobile (never translucent over smeared chat text) */
-.ask-footer-card {
-  background: var(--aurora-surface-solid) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-/* Keep the mobile floating tab bar permanently full-width while scrolling (never shrink to a corner pill).
-   Explicitly publishing 0 also disables the legacy compact-pill trigger on already-installed mobile apps. */
-html.memento-glass-tabbar {
-  --memento-tabbar-compact-ok: 0;
-}
-/* Phones: a full-screen panel (memory/skills console, media viewer) owns the top bar; the running-agents chip
-   that normally sits there would cover the panel's back button and title. */
+
 @media (max-width: 1023.98px) {
   body:has(.memento-fullscreen-panel) .memento-active-runs-dock {
-    display: none !important;
-  }
-}
-
-/* Mobile Ask View: Maximize width & vertical real estate for dialogue bubbles */
-@media (max-width: 640px) {
-  .ask-assistant-bubble-card {
-    padding: var(--ask-bubble-pad-y, 8px) var(--ask-bubble-pad-x, 10px) !important;
-    border-radius: 11px !important;
-  }
-  .thinking-scroll-content {
-    padding: 6px 8px !important;
-  }
-  .prose ol,
-  .prose ul,
-  .prose-ask-mobile ol,
-  .prose-ask-mobile ul {
-    padding-left: 1.05rem !important;
-  }
-  .prose li,
-  .prose-ask-mobile li {
-    margin-top: 0.15rem !important;
-    margin-bottom: 0.15rem !important;
-  }
-  .prose p,
-  .prose-ask-mobile p {
-    margin-top: 0.28rem !important;
-    margin-bottom: 0.28rem !important;
-  }
-  .prose h1,
-  .prose h2,
-  .prose h3,
-  .prose h4 {
-    margin-top: 0.55rem !important;
-    margin-bottom: 0.25rem !important;
-    font-size: 1.05em !important;
-  }
-  .prose pre,
-  .prose-ask-mobile pre {
-    padding: 0.5rem 0.65rem !important;
-    margin-top: 0.35rem !important;
-    margin-bottom: 0.35rem !important;
-    border-radius: 8px !important;
-  }
-  .prose table,
-  .prose-compact table {
-    font-size: 11.5px !important;
-  }
-  .prose > table,
-  .prose-compact > table {
-    display: block !important;
-    width: 100% !important;
-    overflow-x: auto !important;
-    -webkit-overflow-scrolling: touch;
-  }
-  .prose th,
-  .prose td,
-  .prose-compact th,
-  .prose-compact td {
-    padding: 4px 7px !important;
-  }
-  .prose .katex,
-  .prose-ask-mobile .katex {
-    font-size: 1.02em;
-  }
-  .prose .katex-display,
-  .prose-ask-mobile .katex-display {
-    margin: 0.55rem 0;
-    padding: 0.25rem 0.15rem;
+    display: none;
   }
 }
 
 /* =========================================================================
-   Dark-mode overrides for bare Tailwind classes used in legacy spots.
-   These run only when skin is not "baseline" AND dark — so baseline dark
-   keeps Tailwind's actual dark colors via the vars. We remap bg-white etc.
+   6. Dark-Mode Remapping for Legacy Tailwind Classes & Desktop Chrome
    ========================================================================= */
-html[data-theme="dark"] .bg-white { background: var(--aurora-surface-solid) !important; color: var(--aurora-fg1); }
-html[data-theme="dark"] .bg-gray-50 { background: var(--aurora-surface-mute) !important; }
-html[data-theme="dark"] .bg-gray-100 { background: var(--aurora-chip) !important; }
-html[data-theme="dark"] .border-gray-100 { border-color: var(--aurora-border) !important; }
-html[data-theme="dark"] .border-gray-200 { border-color: var(--aurora-border) !important; }
-html[data-theme="dark"] .border-gray-300 { border-color: var(--aurora-border-strong) !important; }
-html[data-theme="dark"] .text-gray-900 { color: var(--aurora-fg1) !important; }
-html[data-theme="dark"] .text-gray-700 { color: var(--aurora-fg2) !important; }
-html[data-theme="dark"] .text-gray-600 { color: var(--aurora-fg2) !important; }
-html[data-theme="dark"] .text-gray-500 { color: var(--aurora-fg3) !important; }
-html[data-theme="dark"] .text-gray-400 { color: var(--aurora-fg4) !important; }
-html[data-theme="dark"] .text-gray-300 { color: var(--aurora-fg4) !important; }
 
-/* =========================================================================
-   Arc-specific overrides — no glass blur on sidebar, sharper sections
-   ========================================================================= */
-html[data-skin="arc"] aside,
-html[data-skin="baseline"] aside {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
+/* Unlayered author styles naturally outrank Tailwind v4 @layer utilities */
+html[data-theme="dark"] .bg-white { background: var(--aurora-surface-solid); color: var(--aurora-fg1); }
+html[data-theme="dark"] .bg-gray-50 { background: var(--aurora-surface-mute); }
+html[data-theme="dark"] .bg-gray-100 { background: var(--aurora-chip); }
+html[data-theme="dark"] .border-gray-100,
+html[data-theme="dark"] .border-gray-200 { border-color: var(--aurora-border); }
+html[data-theme="dark"] .border-gray-300 { border-color: var(--aurora-border-strong); }
+html[data-theme="dark"] .text-gray-900 { color: var(--aurora-fg1); }
+html[data-theme="dark"] .text-gray-700,
+html[data-theme="dark"] .text-gray-600 { color: var(--aurora-fg2); }
+html[data-theme="dark"] .text-gray-500 { color: var(--aurora-fg3); }
+html[data-theme="dark"] .text-gray-400,
+html[data-theme="dark"] .text-gray-300 { color: var(--aurora-fg4); }
 
-/* Baseline light: a white sidebar like the other skins, set off by a hairline. */
-html[data-skin="baseline"][data-theme="light"] aside {
-  border-right-color: var(--aurora-border-strong) !important;
-}
-
-/* =========================================================================
-   Desktop window dragging helpers
-   ========================================================================= */
-/* Explicitly declare no-drag on root/body so navigating from booting.html / offline.html
-   on Windows frameless titleBarOverlay always flushes any stale OS draggable region. */
+/* Desktop window dragging helpers */
 html,
 body {
   -webkit-app-region: no-drag;
 }
-.app-region-drag {
-  -webkit-app-region: drag;
-}
-.app-region-no-drag {
-  -webkit-app-region: no-drag;
-}
+.app-region-drag { -webkit-app-region: drag; }
+.app-region-no-drag { -webkit-app-region: no-drag; }
 
-/* Windows desktop app: the system's minimize / maximize / close buttons are drawn over the right end of the
-   top bar (the window has no title bar of its own); the bar's content keeps clear of them. env() is the area
-   left of the buttons, 0 in a browser and in a client with the system title bar. Windows only: macOS keeps its
-   traffic lights at the left (see Sidebar), Linux has the system title bar above the page, so nothing overlaps. */
-html[data-client="desktop"][data-os="windows"] header,
-html[data-client="desktop"][data-os="windows"] [data-window-controls] {
-  /* Keep clear of Windows native titleBarOverlay (3 caption buttons × ~46px = 138px on Win11) + 10px breathing room,
-     with a 148px floor so transient env() fallback during resize/DPI change never lets icons touch "—". */
-  padding-right: max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px) !important;
-}
-/* With the workbench docked as the third column, its bar is the one at the window's right end (it keeps clear
-   of the buttons above); the center column's header stops short of them and needs no extra gap. */
-html[data-client="desktop"][data-os="windows"][data-inspector="docked"] header {
-  padding-right: var(--ask-gutter, 1.25rem) !important;
-}
-/* Fixed right-edge drawers (HistoryDrawer / SourcesDrawer) sit under Windows' always-on-top titleBarOverlay:
-   push their header below the 48px caption buttons so drawer close/action buttons never overlap "— □ ×". */
-html[data-client="desktop"][data-os="windows"] [data-window-controls-top] {
-  padding-top: calc(max(env(titlebar-area-height, 48px), 48px) + 8px) !important;
-}
-/* Fullscreen image lightbox top bar: clear macOS traffic lights on the left and Windows caption buttons on the right. */
-html[data-client="desktop"][data-os="mac"] [data-image-viewer-topbar] {
-  padding-left: 72px !important;
-}
-html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar] {
-  padding-right: max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px) !important;
-}
-
-button,
-a,
-input,
-textarea,
-select,
-label,
-[role="button"],
-header button,
-header a,
-header select,
-header input,
-header [role="button"],
-aside button,
-aside a,
-aside select,
-aside input,
+button, a, input, textarea, select, label, [role="button"],
+header :is(button, a, select, input, [role="button"]),
+aside :is(button, a, select, input),
 [data-no-drag] {
   -webkit-app-region: no-drag;
 }
 
-/* =========================================================================
-   Cognitive Brain & Luxury Aurora UI Utilities
-   ========================================================================= */
-.aurora-glass-panel {
-  background: var(--aurora-surface);
-  backdrop-filter: var(--aurora-blur-heavy);
-  -webkit-backdrop-filter: var(--aurora-blur-heavy);
-  border: 1px solid var(--aurora-border);
-  box-shadow: var(--aurora-card-shadow);
-  border-radius: var(--aurora-radius-card);
+/* Windows titleBarOverlay & macOS traffic-light clearance */
+html[data-client="desktop"][data-os="windows"] header,
+html[data-client="desktop"][data-os="windows"] [data-window-controls] {
+  padding-right: max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px);
 }
-
-.aurora-gradient-text {
-  color: var(--aurora-accent);
-  background: none;
-  -webkit-background-clip: border-box;
-  background-clip: border-box;
-  -webkit-text-fill-color: currentColor;
+html[data-client="desktop"][data-os="windows"][data-inspector="docked"] header {
+  padding-right: var(--ask-gutter, 1.25rem);
 }
-
-@keyframes breathingGlow {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.75;
-  }
-  50% {
-    transform: scale(1.12);
-    opacity: 1;
-  }
+html[data-client="desktop"][data-os="windows"] [data-window-controls-top] {
+  padding-top: calc(max(env(titlebar-area-height, 48px), 48px) + 8px) !important;
 }
-
-.breathing-glow-emerald {
-  box-shadow: 0 0 6px 1px rgba(16, 185, 129, 0.45);
-  animation: breathingGlow 2.5s infinite ease-in-out;
+html[data-client="desktop"][data-os="mac"] [data-image-viewer-topbar] {
+  padding-left: 72px;
 }
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar] {
+  padding-right: max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px);
 }
 
 /* =========================================================================
-   Mobile Viewport & Keyboard Containment + Thermal / GPU Optimization
-   Prevents iOS WebKit keyboard focus from auto-zooming and eliminates
-   nested CABackdropLayer Gaussian blur passes on mobile GPUs.
+   7. Frosted Glass System, Composer Card & Popovers
    ========================================================================= */
-html, body {
-  overflow-x: hidden !important;
-  max-width: 100vw !important;
-  width: 100% !important;
-  -webkit-text-size-adjust: 100% !important;
-}
 
-@media screen and (max-width: 768px) {
-  :root,
-  :root[data-skin="aurora"][data-theme="light"] {
-    --aurora-surface: rgba(255, 255, 255, 0.94);
-    --aurora-sidebar: #F7F9FC;
-    --aurora-blur: none;
-    --aurora-blur-heavy: none;
-  }
-  :root[data-skin="aurora"][data-theme="dark"] {
-    --aurora-surface: rgba(21, 19, 31, 0.94);
-    --aurora-sidebar: #10121B;
-    --aurora-blur: none;
-    --aurora-blur-heavy: none;
-  }
-  .aurora-card,
-  .aurora-glass,
-  .aurora-glass-panel,
-  .aurora-btn-glass,
-  .aurora-input,
-  [class*="backdrop-blur"] {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-  }
-  /* Selective mobile frosted chrome: high-opacity clean surface matching active skin --aurora-surface-solid */
-  html[data-glass="on"] .memento-glass-chrome {
-    background: var(--aurora-surface-solid) !important;
-    background: color-mix(in srgb, var(--aurora-surface-solid) 95%, transparent) !important;
-    backdrop-filter: blur(18px) saturate(160%) !important;
-    -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
-  }
-  html[data-glass="on"][data-theme="dark"] .memento-glass-chrome {
-    background: var(--aurora-surface-solid) !important;
-    background: color-mix(in srgb, var(--aurora-surface-solid) 95%, transparent) !important;
-    backdrop-filter: blur(18px) saturate(160%) !important;
-    -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
-  }
-  /* 移动端关闭常驻装饰性无限动画，释放 iPhone ProMotion / Android LTPO 屏幕在静置时降频至 1Hz */
-  .breathing-glow-emerald,
-  .animate-ping {
-    animation: none !important;
-  }
-  .aurora-input input,
-  .aurora-input select,
-  input:not([type]),
-  input[type="text"],
-  input[type="search"],
-  input[type="password"],
-  input[type="email"],
-  input[type="url"],
-  input[type="number"],
-  select,
-  textarea {
-    font-size: 16px !important; /* Critical: iOS WebKit auto-zooms if < 16px */
-  }
-}
-
-/* Ask footer card focus state handled via CSS :focus-within (zero AskPage re-renders on focus/blur) */
+/* Crisp solid composer card across desktop, web and mobile */
 .ask-footer-card {
+  background: var(--aurora-surface-solid) !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--aurora-border-strong);
   box-shadow: var(--aurora-card-shadow);
 }
@@ -1282,43 +939,14 @@ html, body {
   box-shadow: var(--aurora-card-shadow), 0 0 0 3px var(--aurora-accent-soft);
 }
 
-/* =========================================================================
-   Unified Desktop Surface & Clean Frosted Chrome System
-   -------------------------------------------------------------------------
-   1) Desktop (including already-installed macOS apps reporting data-native-glass="1"):
-      - Keep root, left sidebar (<aside>) and right main pane (.memento-main-pane) on the
-        exact same unified opaque --aurora-bg surface so macOS vibrancy grey never clashes
-        with the right canvas.
-   2) Floating chrome surfaces (.memento-glass-chrome: top bars, popovers):
-      - Crisp high-opacity surface (0.94) so readability stays sharp everywhere.
-   3) User toggle data-glass="off":
-      - Immediately disables all blur everywhere and restores solid opaque surfaces.
-   ========================================================================= */
-@media screen and (min-width: 769px) {
-  html[data-glass="on"] .memento-glass-chrome {
-    background: var(--aurora-surface-solid) !important;
-    background: color-mix(in srgb, var(--aurora-surface-solid) 92%, transparent) !important;
-    backdrop-filter: blur(22px) saturate(165%) !important;
-    -webkit-backdrop-filter: blur(22px) saturate(165%) !important;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 12px 32px -18px rgba(24, 18, 48, 0.14);
-  }
-  html[data-glass="on"][data-theme="dark"] .memento-glass-chrome {
-    background: var(--aurora-surface-solid) !important;
-    background: color-mix(in srgb, var(--aurora-surface-solid) 90%, transparent) !important;
-    backdrop-filter: blur(22px) saturate(165%) !important;
-    -webkit-backdrop-filter: blur(22px) saturate(165%) !important;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 14px 36px -18px rgba(0, 0, 0, 0.56);
-  }
-}
-
-/* Crisp opaque floating menus & popovers: never bleed underlying sidebar/page text through */
+/* Crisp opaque floating menus & popovers */
 .memento-popover-solid {
   background: var(--aurora-surface-solid) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 html[data-theme="dark"] .memento-popover-solid {
-  box-shadow: 0 24px 56px -14px rgba(0, 0, 0, 0.68), 0 4px 16px -4px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 24px 56px -14px rgba(0, 0, 0, 0.68), 0 4px 16px -4px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 html[data-glass="on"] .memento-glass-bar {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
@@ -1327,17 +955,31 @@ html[data-glass="on"][data-theme="dark"] .memento-glass-bar {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Unified desktop background: clean solid root canvas prevents macOS native vibrancy grey clash while
-   keeping sidebar and floating chrome under clean solid/translucent control */
+@media screen and (min-width: 769px) {
+  html[data-glass="on"] .memento-glass-chrome {
+    background: var(--aurora-surface-solid);
+    background: color-mix(in srgb, var(--aurora-surface-solid) 92%, transparent);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 12px 32px -18px rgba(24, 18, 48, 0.14);
+  }
+  html[data-glass="on"][data-theme="dark"] .memento-glass-chrome {
+    background: var(--aurora-surface-solid);
+    background: color-mix(in srgb, var(--aurora-surface-solid) 90%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 14px 36px -18px rgba(0, 0, 0, 0.56);
+  }
+}
+
+/* Unified desktop background for macOS clients reporting data-native-glass="1" */
 html[data-client="desktop"][data-native-glass="1"][data-glass="on"],
 html[data-client="desktop"][data-native-glass="1"][data-glass="on"] body {
-  background: var(--aurora-bg) !important;
+  background: var(--aurora-bg);
 }
 html[data-client="desktop"][data-native-glass="1"][data-glass="on"] aside {
   background: var(--aurora-sidebar) !important;
-  border-right: 1px solid var(--aurora-border) !important;
-  backdrop-filter: var(--aurora-blur) !important;
-  -webkit-backdrop-filter: var(--aurora-blur) !important;
+  border-right: 1px solid var(--aurora-border);
+  backdrop-filter: var(--aurora-blur);
+  -webkit-backdrop-filter: var(--aurora-blur);
   box-shadow: none;
 }
 html[data-client="desktop"][data-native-glass="1"][data-glass="on"] .memento-main-pane {
@@ -1346,21 +988,26 @@ html[data-client="desktop"][data-native-glass="1"][data-glass="on"] .memento-mai
   box-shadow: none;
 }
 
-/* Solid fallback when user turns frosted glass OFF */
-html[data-glass="off"] .memento-glass-chrome,
-html[data-glass="off"] .aurora-glass,
-html[data-glass="off"] .aurora-glass-panel,
-html[data-glass="off"] aside,
-html[data-glass="off"] header {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+/* Arc & Baseline sidebar refinements */
+html[data-skin="arc"] aside,
+html[data-skin="baseline"] aside {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
-html[data-glass="off"] .memento-glass-chrome {
-  background: var(--aurora-surface-solid) !important;
+html[data-skin="baseline"][data-theme="light"] aside {
+  border-right-color: var(--aurora-border-strong);
 }
 
-/* Native zero-reflow textarea auto-sizing on Chrome/Electron/Safari 18+
-   Scoped to :not(:placeholder-shown) so an empty narrow mobile box never expands to wrap placeholder text. */
+/* Solid fallback when user turns frosted glass OFF */
+html[data-glass="off"] :is(.memento-glass-chrome, .aurora-glass, .aurora-glass-panel, aside, header) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html[data-glass="off"] .memento-glass-chrome {
+  background: var(--aurora-surface-solid);
+}
+
+/* Native zero-reflow textarea auto-sizing on Chrome/Electron/Safari 18+ */
 .ask-composer-textarea {
   white-space: pre-wrap;
 }
@@ -1377,187 +1024,89 @@ html[data-glass="off"] .memento-glass-chrome {
   }
 }
 
-/* Ask footer configuration panel: prevent horizontal scroll clipping and keep compact 12px controls */
 .ask-footer-extras {
-  overflow-x: hidden !important;
+  overflow-x: hidden;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
 }
-
 .ask-footer-extras select,
 .ask-footer-extras input[type="text"] {
-  line-height: 1.35 !important;
-  min-width: 0 !important;
+  line-height: 1.35;
+  min-width: 0;
 }
 @media (min-width: 768px) {
   .ask-footer-extras select,
   .ask-footer-extras input[type="text"] {
-    font-size: 12px !important;
+    font-size: 12px;
   }
 }
 
 /* =========================================================================
-   Quota Badges — high-contrast & razor-sharp in both light and dark themes
+   8. Quota Badges & Container-Query Adaptive Layouts
    ========================================================================= */
 
-.quota-badge-teal {
-  background: rgba(13, 148, 136, 0.12);
-  color: #0F766E;
-  border: 1px solid rgba(13, 148, 136, 0.28);
-}
-html[data-theme="dark"] .quota-badge-teal {
-  background: rgba(45, 212, 191, 0.16);
-  color: #2DD4BF;
-  border: 1px solid rgba(45, 212, 191, 0.35);
-}
+.quota-badge-teal { background: rgba(13, 148, 136, 0.12); color: #0F766E; border: 1px solid rgba(13, 148, 136, 0.28); }
+html[data-theme="dark"] .quota-badge-teal { background: rgba(45, 212, 191, 0.16); color: #2DD4BF; border-color: rgba(45, 212, 191, 0.35); }
 
-.quota-badge-emerald {
-  background: rgba(5, 150, 105, 0.12);
-  color: #047857;
-  border: 1px solid rgba(5, 150, 105, 0.28);
-}
-html[data-theme="dark"] .quota-badge-emerald {
-  background: rgba(52, 211, 153, 0.16);
-  color: #34D399;
-  border: 1px solid rgba(52, 211, 153, 0.35);
-}
+.quota-badge-emerald { background: rgba(5, 150, 105, 0.12); color: #047857; border: 1px solid rgba(5, 150, 105, 0.28); }
+html[data-theme="dark"] .quota-badge-emerald { background: rgba(52, 211, 153, 0.16); color: #34D399; border-color: rgba(52, 211, 153, 0.35); }
 
-.quota-badge-amber {
-  background: rgba(217, 119, 6, 0.12);
-  color: #B45309;
-  border: 1px solid rgba(217, 119, 6, 0.28);
-}
-html[data-theme="dark"] .quota-badge-amber {
-  background: rgba(251, 191, 36, 0.16);
-  color: #FBBF24;
-  border: 1px solid rgba(251, 191, 36, 0.35);
-}
+.quota-badge-amber { background: rgba(217, 119, 6, 0.12); color: #B45309; border: 1px solid rgba(217, 119, 6, 0.28); }
+html[data-theme="dark"] .quota-badge-amber { background: rgba(251, 191, 36, 0.16); color: #FBBF24; border-color: rgba(251, 191, 36, 0.35); }
 
-.quota-badge-blue {
-  background: rgba(37, 99, 235, 0.12);
-  color: #1D4ED8;
-  border: 1px solid rgba(37, 99, 235, 0.28);
-}
-html[data-theme="dark"] .quota-badge-blue {
-  background: rgba(96, 165, 250, 0.16);
-  color: #60A5FA;
-  border: 1px solid rgba(96, 165, 250, 0.35);
-}
+.quota-badge-blue { background: rgba(37, 99, 235, 0.12); color: #1D4ED8; border: 1px solid rgba(37, 99, 235, 0.28); }
+html[data-theme="dark"] .quota-badge-blue { background: rgba(96, 165, 250, 0.16); color: #60A5FA; border-color: rgba(96, 165, 250, 0.35); }
 
-.quota-badge-neutral {
-  background: var(--aurora-chip);
-  color: var(--aurora-fg2);
-  border: 1px solid var(--aurora-border-strong);
-}
+.quota-badge-neutral { background: var(--aurora-chip); color: var(--aurora-fg2); border: 1px solid var(--aurora-border-strong); }
 
-/* =========================================================================
-   Ask Assistant Bubble — Adaptive Responsive Footer Toolbar
-   Optimized for 3-column desktop layout (inspector panel open), split screen & mobile
-   ========================================================================= */
-
+/* Ask Assistant Bubble Footer (@container askbubble) */
 .ask-assistant-bubble-footer {
   container-type: inline-size;
   container-name: askbubble;
 }
-
-/* 默认在宽容器 (> 640px) 下的展示状态 */
-.ask-bar-reply-prefix {
-  display: inline;
-}
+.ask-bar-reply-prefix,
 .ask-bar-btn-text {
   display: inline;
 }
-
-/* 当气泡底栏容器宽度受限 (<= 640px)，例如三栏布局展开右侧媒体独立视窗、窄窗口、半屏分屏等场景 */
 @container askbubble (max-width: 640px) {
-  /* 隐藏“回复于 ”前缀，仅显示时间数值（如 19:53:58），节省空间 */
-  .ask-bar-reply-prefix {
-    display: none !important;
-  }
-  /* 动作按钮折叠为纯图标模式，配备完整 hover tooltip 和无缝触觉反馈，节省约 120px 空间 */
+  .ask-bar-reply-prefix,
   .ask-bar-btn-text {
-    display: none !important;
+    display: none;
   }
 }
 
-/* 极窄容器（<= 420px，小屏手机、超窄分屏）不再给模型徽章限宽：左侧一组会换行，模型名始终完整显示 */
-
-/* =========================================================================
-   Ask 3-Column Adaptive Spacing — Container-Query Driven
-   Horizontal breathing room tracks the CENTER PANE's own inline width
-   rather than the global viewport, keeping 3-column gaps symmetric across
-   375px phones, 768px tablets, 1024-1440px laptops, and 2560px+ ultrawides.
-   ========================================================================= */
-
+/* Ask 3-Column Adaptive Spacing (@container askpane) */
 .ask-center-pane {
   container-type: inline-size;
   container-name: askpane;
 }
-
 .ask-center-pane > * {
   --ask-gutter: 10px;
   --ask-content-max: 100%;
   --ask-bubble-pad-x: 10px;
   --ask-bubble-pad-y: 8px;
 }
-
 @container askpane (min-width: 400px) {
-  .ask-center-pane > * {
-    --ask-gutter: 12px;
-    --ask-bubble-pad-x: 12px;
-    --ask-bubble-pad-y: 10px;
-  }
+  .ask-center-pane > * { --ask-gutter: 12px; --ask-bubble-pad-x: 12px; --ask-bubble-pad-y: 10px; }
 }
-
-/* 3-column laptops (1024-1440px) & tablets: 16px center gutter pairs with 14px side panes (~31px symmetric gap) */
 @container askpane (min-width: 520px) {
-  .ask-center-pane > * {
-    --ask-gutter: 16px;
-    --ask-bubble-pad-x: 15px;
-    --ask-bubble-pad-y: 13px;
-  }
+  .ask-center-pane > * { --ask-gutter: 16px; --ask-bubble-pad-x: 15px; --ask-bubble-pad-y: 13px; }
 }
-
-/* MacBook Pro 14"/16" (1512-1728px 3-col) & 2-column laptops */
 @container askpane (min-width: 820px) {
-  .ask-center-pane > * {
-    --ask-gutter: 24px;
-    --ask-content-max: 900px;
-    --ask-bubble-pad-x: 18px;
-    --ask-bubble-pad-y: 16px;
-  }
+  .ask-center-pane > * { --ask-gutter: 24px; --ask-content-max: 900px; --ask-bubble-pad-x: 18px; --ask-bubble-pad-y: 16px; }
 }
-
-/* Full HD / 2K desktop */
 @container askpane (min-width: 1120px) {
-  .ask-center-pane > * {
-    --ask-gutter: 32px;
-    --ask-content-max: 1024px;
-  }
+  .ask-center-pane > * { --ask-gutter: 32px; --ask-content-max: 1024px; }
 }
-
-/* Ultrawide 2K+ / 4K: moderate widening prevents 400px+ stranded dead voids between columns */
 @container askpane (min-width: 1480px) {
-  .ask-center-pane > * {
-    --ask-gutter: 36px;
-    --ask-content-max: 1140px;
-  }
-}
-
-/* Native mobile shell with floating glass tab bar (10px side inset): lock TopBar, messages,
-   and composer to the exact same 10px vertical rail on phone viewports */
-@media (max-width: 639.98px) {
-  html.memento-glass-tabbar .ask-center-pane > * {
-    --ask-gutter: 10px;
-  }
+  .ask-center-pane > * { --ask-gutter: 36px; --ask-content-max: 1140px; }
 }
 
 .ask-gutter-x {
   padding-left: var(--ask-gutter, 16px);
   padding-right: var(--ask-gutter, 16px);
 }
-
 .ask-content-column {
   width: 100%;
   max-width: var(--ask-content-max, 100%);
@@ -1565,124 +1114,58 @@ html[data-theme="dark"] .quota-badge-blue {
   margin-right: auto;
 }
 
-/* =========================================================================
-   AskTopBar — Container-Query Driven Responsive Action Strip (@container askbar)
-   Measures the header's actual usable inner width AFTER subtracting left sidebar,
-   docked workbench, and Windows titleBarOverlay padding-right, so the title always
-   remains readable and right-side buttons NEVER spill into Windows "— □ ×".
-   ========================================================================= */
+/* AskTopBar Responsive Strip (@container askbar) */
 .ask-topbar-inner {
   container-type: inline-size;
   container-name: askbar;
 }
-
-.askbar-show-520 { display: none; }
-.askbar-show-680 { display: none; }
-.askbar-show-860 { display: none; }
-.askbar-show-1020 { display: none; }
-.askbar-show-1160 { display: none; }
-.askbar-show-1380 { display: none; }
-.askbar-show-1380-block { display: none; }
-.askbar-wb-short { display: none; }
-.askbar-wb-full { display: none; }
-.askbar-only-lt-520 { display: flex; }
-.askbar-only-lt-680 { display: flex; }
-.askbar-only-lt-1160 { display: block; }
-.askbar-sep-lt-520 { display: block; }
-.askbar-icon-1020 { width: 32px; padding-left: 0; padding-right: 0; }
-.askbar-icon-1380 { width: 32px; padding-left: 0; padding-right: 0; }
+.askbar-show-520, .askbar-show-680, .askbar-show-860, .askbar-show-1020,
+.askbar-show-1160, .askbar-show-1380, .askbar-show-1380-block,
+.askbar-wb-short, .askbar-wb-full { display: none; }
+.askbar-only-lt-520, .askbar-only-lt-680 { display: flex; }
+.askbar-only-lt-1160, .askbar-sep-lt-520 { display: block; }
+.askbar-icon-1020, .askbar-icon-1380 { width: 32px; padding-left: 0; padding-right: 0; }
 
 @container askbar (min-width: 520px) {
   .askbar-show-520 { display: inline-flex; }
-  .askbar-only-lt-520 { display: none; }
-  .askbar-sep-lt-520 { display: none; }
+  .askbar-only-lt-520, .askbar-sep-lt-520 { display: none; }
 }
-
 @container askbar (min-width: 680px) {
   .askbar-show-680 { display: inline-flex; }
   .askbar-only-lt-680 { display: none; }
 }
-
 @container askbar (min-width: 860px) {
-  .askbar-show-860 { display: inline; }
-  .askbar-wb-short { display: inline; }
+  .askbar-show-860, .askbar-wb-short { display: inline; }
 }
-
 @container askbar (min-width: 1020px) {
-  .askbar-show-1020 { display: inline; }
+  .askbar-show-1020, .askbar-wb-full { display: inline; }
   .askbar-icon-1020 { width: auto; padding-left: 10px; padding-right: 10px; }
   .askbar-wb-short { display: none; }
-  .askbar-wb-full { display: inline; }
 }
-
 @container askbar (min-width: 1160px) {
   .askbar-show-1160 { display: flex; }
   .askbar-only-lt-1160 { display: none; }
 }
-
 @container askbar (min-width: 1380px) {
   .askbar-show-1380 { display: inline; }
   .askbar-show-1380-block { display: inline-block; }
   .askbar-icon-1380 { width: auto; padding-left: 10px; padding-right: 10px; }
 }
 
-/* =========================================================================
-   Workbench Inspector Header Container Queries (@container inspectorbar)
-   Measures usable inner width AFTER subtracting Windows titleBarOverlay
-   padding-right (148px), so the active file name stays clearly readable
-   even on narrow docked Windows panels instead of getting crushed to 0px.
-   ========================================================================= */
+/* Workbench Inspector Header (@container inspectorbar) */
 .inspector-topbar-inner {
   container-type: inline-size;
   container-name: inspectorbar;
 }
-
-.inspectorbar-title-show { display: none; }
-.inspectorbar-show-340 { display: none; }
-.inspectorbar-show-420 { display: none; }
-
-@container inspectorbar (min-width: 210px) {
-  .inspectorbar-title-show { display: flex; }
-}
-
-@container inspectorbar (min-width: 340px) {
-  .inspectorbar-show-340 { display: inline-flex; }
-}
-
-@container inspectorbar (min-width: 420px) {
-  .inspectorbar-show-420 { display: inline-flex; }
-}
+.inspectorbar-title-show, .inspectorbar-show-340, .inspectorbar-show-420 { display: none; }
+@container inspectorbar (min-width: 210px) { .inspectorbar-title-show { display: flex; } }
+@container inspectorbar (min-width: 340px) { .inspectorbar-show-340 { display: inline-flex; } }
+@container inspectorbar (min-width: 420px) { .inspectorbar-show-420 { display: inline-flex; } }
 
 /* =========================================================================
-   Mobile Touch Target Expansion (@media (pointer: coarse))
-   Expands hit area of compact icon/action buttons to >= 44x44px on touch
-   devices without inflating visual layout or altering desktop appearance.
+   9. Workspace Start Screen, Compose Row & Sign-in Layout
    ========================================================================= */
-@media (pointer: coarse) {
-  .memento-touch-target {
-    position: relative;
-  }
-  .memento-touch-target::after {
-    content: "";
-    position: absolute;
-    inset: 50% auto auto 50%;
-    transform: translate(-50%, -50%);
-    min-width: 44px;
-    min-height: 44px;
-    width: max(100%, 44px);
-    height: max(100%, 44px);
-    background: transparent;
-  }
-  .memento-touch-min {
-    min-width: 44px;
-    min-height: 44px;
-  }
-}
 
-
-
-
-/* Shared workspace chrome and fluid, panel-aware start screen. */
 .ask-topbar-inner .memento-touch-target { box-shadow: none; }
 .workspace-nav a {
   min-height: 37px;
@@ -1787,11 +1270,12 @@ html[data-theme="dark"] .quota-badge-blue {
 .ask-shortcuts button:nth-child(3) .ask-shortcut-icon { color: var(--aurora-success); }
 .ask-shortcuts button:nth-child(4) .ask-shortcut-icon { color: var(--aurora-warn); }
 .ask-shortcut-arrow { color: var(--aurora-fg4); }
-.ask-shortcuts button:is(:hover,:focus-visible) {
+.ask-shortcuts button:is(:hover, :focus-visible) {
   border-color: color-mix(in srgb, var(--aurora-accent) 50%, transparent);
   box-shadow: 0 3px 10px var(--aurora-accent-soft);
 }
-.ask-shortcuts button:is(:hover,:focus-visible) .ask-shortcut-arrow { color: var(--aurora-accent); }
+.ask-shortcuts button:is(:hover, :focus-visible) .ask-shortcut-arrow { color: var(--aurora-accent); }
+
 .ask-compose-row {
   padding-top: 9px;
   border-top: 1px solid var(--aurora-border);
@@ -1800,29 +1284,13 @@ html[data-theme="dark"] .quota-badge-blue {
 .ask-compose-row .aurora-input > span { display: none; }
 .ask-footer-card .ask-compose-row button { min-width: 40px; min-height: 40px; }
 .ask-footer-card button[aria-pressed="false"]:hover { background: var(--aurora-chip) !important; }
+
 @container (max-width: 595px) {
   .ask-shortcuts { grid-template-columns: 1fr; gap: 8px; margin-top: 20px; }
   .ask-shortcuts button { padding: 11px 12px; gap: 10px; border-radius: 13px; }
   .ask-shortcuts strong + span { margin-top: 1px; }
 }
-@media (max-width: 639px) {
-  .workspace-nav a { min-height: 44px; }
-  .ask-topbar-inner .memento-touch-target { min-width: 38px; min-height: 38px; }
-  .ask-mode-chip { min-height: 32px; }
-  .ask-start { padding: 10px 4px 20px; }
-  .ask-compose-row { padding-top: 2px; border: 0; }
-  .ask-compose-row .ask-composer-textarea { font-size: 16px !important; }
-  .ask-compose-row > label { align-self: center; }
-  .ask-footer-card button[aria-pressed] { min-height: 38px !important; }
-}
-@media (max-width: 380px) {
-  .ask-send-caption { display: none; }
-}
-@media (max-height: 650px) {
-  .workspace-mark { display: none; }
-  .ask-start { padding-block: 5px; }
-  .ask-shortcuts { margin-top: 14px; }
-}
+
 .signin-layout {
   width: min(100%, 920px);
   display: grid;
@@ -1841,11 +1309,129 @@ html[data-theme="dark"] .quota-badge-blue {
 .signin-form h1 { font-size: 23px; margin-bottom: 24px; }
 .signin-form .aurora-input, .signin-form form button { min-height: 46px; }
 .signin-form [aria-pressed] { min-height: 40px; }
+
+/* =========================================================================
+   10. Consolidated Responsive Breakpoints & Touch Targets
+   ========================================================================= */
+
 @media (max-width: 849px) {
   .signin-layout { max-width: 420px; grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .signin-logo { justify-content: center; }
   .signin-brand h2, .signin-features { display: none; }
   .signin-form h1 { font-size: 20px; margin-bottom: 18px; }
+}
+
+/* Tablet & Mobile GPU / iOS Keyboard Optimization */
+@media screen and (max-width: 768px) {
+  :root,
+  :root[data-skin="aurora"][data-theme="light"] {
+    --aurora-surface: rgba(255, 255, 255, 0.94);
+    --aurora-sidebar: #F7F9FC;
+    --aurora-blur: none;
+    --aurora-blur-heavy: none;
+  }
+  :root[data-skin="aurora"][data-theme="dark"] {
+    --aurora-surface: rgba(21, 19, 31, 0.94);
+    --aurora-sidebar: #10121B;
+    --aurora-blur: none;
+    --aurora-blur-heavy: none;
+  }
+  .aurora-card,
+  .aurora-glass,
+  .aurora-glass-panel,
+  .aurora-btn-glass,
+  .aurora-input,
+  [class*="backdrop-blur"] {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  html[data-glass="on"] .memento-glass-chrome {
+    background: var(--aurora-surface-solid);
+    background: color-mix(in srgb, var(--aurora-surface-solid) 95%, transparent);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+  }
+  /* 移动端关闭常驻装饰性无限动画，释放高刷屏静置功耗 */
+  .breathing-glow-emerald,
+  .animate-ping {
+    animation: none;
+  }
+  .aurora-input input,
+  .aurora-input select,
+  input:not([type]),
+  input[type="text"],
+  input[type="search"],
+  input[type="password"],
+  input[type="email"],
+  input[type="url"],
+  input[type="number"],
+  select,
+  textarea {
+    font-size: 16px !important; /* Critical: prevents iOS WebKit auto-zoom on focus */
+  }
+}
+
+/* Unified Phone Viewport Breakpoint (consolidates former 640px / 639.98px / 639px blocks) */
+@media (max-width: 639.98px) {
+  html.memento-glass-tabbar .ask-center-pane > * {
+    --ask-gutter: 10px;
+  }
+  .ask-assistant-bubble-card {
+    border-radius: 11px !important;
+  }
+  .thinking-scroll-content {
+    padding: 6px 8px !important;
+  }
+  :is(.prose, .prose-ask-mobile) :is(ol, ul) { padding-left: 1.05rem; }
+  :is(.prose, .prose-ask-mobile) li { margin: 0.15rem 0; }
+  :is(.prose, .prose-ask-mobile) p { margin: 0.28rem 0; }
+  .prose :is(h1, h2, h3, h4) { margin: 0.55rem 0 0.25rem; font-size: 1.05em; }
+  :is(.prose, .prose-ask-mobile) pre { padding: 0.5rem 0.65rem; margin: 0.35rem 0; border-radius: 8px; }
+  :is(.prose, .prose-compact) table { font-size: 11.5px; }
+  :is(.prose, .prose-compact) > table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  :is(.prose, .prose-compact) :is(th, td) { padding: 4px 7px; }
+  :is(.prose, .prose-ask-mobile) .katex { font-size: 1.02em; }
+  :is(.prose, .prose-ask-mobile) .katex-display { margin: 0.55rem 0; padding: 0.25rem 0.15rem; }
+
+  .workspace-nav a { min-height: 44px; }
+  .ask-topbar-inner .memento-touch-target { min-width: 38px; min-height: 38px; }
+  .ask-mode-chip { min-height: 32px; }
+  .ask-start { padding: 10px 4px 20px; }
+  .ask-compose-row { padding-top: 2px; border: 0; }
+  .ask-compose-row > label { align-self: center; }
+  .ask-footer-card button[aria-pressed] { min-height: 38px; }
+}
+
+@media (max-width: 380px) {
+  .ask-send-caption { display: none; }
+}
+
+@media (max-height: 650px) {
+  .workspace-mark { display: none; }
+  .ask-start { padding-block: 5px; }
+  .ask-shortcuts { margin-top: 14px; }
+}
+
+/* Mobile Touch Target Expansion (>= 44x44px hit area on touch screens) */
+@media (pointer: coarse) {
+  .memento-touch-target { position: relative; }
+  .memento-touch-target::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    min-width: 44px;
+    min-height: 44px;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    background: transparent;
+  }
+  .memento-touch-min { min-width: 44px; min-height: 44px; }
 }
 
 /* Native tabs sit above the WebView. Keep the backdrop full bleed and fit the

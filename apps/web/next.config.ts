@@ -19,14 +19,24 @@ const nextConfig: NextConfig = {
   // The same id for the page itself and /build-id: open windows reload when they differ (src/lib/build-update.ts)
   env: { MEMENTO_BUILD_ID: process.env.GIT_SHA || "" },
   experimental: {
-    optimizePackageImports: ["react-icons", "three", "highlight.js"],
+    optimizePackageImports: ["three", "highlight.js"],
   },
   async headers() {
+    // Baseline security headers applied to every route: block clickjacking/framing,
+    // MIME sniffing, overly broad referrer leaks, and unsolicited sensor access.
+    const securityHeaders = [
+      { key: "X-Frame-Options", value: "DENY" },
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" },
+    ];
     // Prevent iOS WKWebView (NSURLCache) and Electron HTTP caches from serving stale HTML
     // referencing deleted chunk hashes after a web rollout, while leaving `/_next/static/*`
     // content-hashed chunks immutable.
     const noCache = [{ key: "Cache-Control", value: "no-cache, must-revalidate" }];
     return [
+      { source: "/:path*", headers: securityHeaders },
       { source: "/", headers: noCache },
       { source: "/ask", headers: noCache },
       { source: "/auth/:path*", headers: noCache },

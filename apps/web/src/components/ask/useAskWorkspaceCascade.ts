@@ -210,6 +210,12 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
   } = params;
 
   const [isRefreshingCaps, setIsRefreshingCaps] = useState(false);
+  const [heartbeatNow, setHeartbeatNow] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setHeartbeatNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const reloadCapabilities = useCallback(
     async (manual = false) => {
@@ -267,12 +273,42 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
   }, [reloadCapabilities]);
 
   useEffect(() => {
+    let cancelled = false;
+    if (executionMode === "ai" || executionMode === "shell") {
+      queueMicrotask(() => {
+        if (!cancelled) setCapabilities(null);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     const imm = getImmediateCapabilities(executionMode, selectedDevice);
     if (imm) {
-      setCapabilities(imm);
+      queueMicrotask(() => {
+        if (!cancelled) setCapabilities(imm);
+      });
     }
-    void reloadCapabilities(false);
-  }, [executionMode, selectedDevice, reloadCapabilities, setCapabilities]);
+    const ticket = ++capsReqRef.current;
+    api
+      .getAgentCapabilities(executionMode, selectedDevice, false)
+      .then((data) => {
+        if (cancelled || ticket !== capsReqRef.current || !data) return;
+        saveCapabilitiesCache(executionMode, selectedDevice, data);
+        setCapabilities(data);
+        if (!isCustomModel) {
+          const hasModel = (data.models || []).some((m) => m.id === selectedModel);
+          if (!hasModel && selectedModel !== "") {
+            setSelectedModel("");
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn("Failed to load agent capabilities:", err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [capsReqRef, executionMode, isCustomModel, selectedDevice, selectedModel, setCapabilities, setSelectedModel]);
 
   // Fetch initial registered/online devices fresh on mount
   useEffect(() => {
@@ -281,6 +317,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       .then((d: DeviceSummary[]) => {
         const list = Array.isArray(d) ? d : [];
         devicesRef.current = list;
+        setHeartbeatNow(Date.now());
         setDevices(list);
         return list;
       })
@@ -929,7 +966,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     : Array.from(new Set(devices.filter((d) => d.online).flatMap((d) => d.acp_agents ?? [])));
   const isCurrentDevOnline = currentDev
     ? (currentDev.online ??
-      (currentDev.last_heartbeat ? Date.now() - new Date(currentDev.last_heartbeat).getTime() < 180_000 : false))
+      (currentDev.last_heartbeat ? heartbeatNow - new Date(currentDev.last_heartbeat).getTime() < 180_000 : false))
     : true;
   const onlineDeviceCount = devices.filter((d) => isDeviceOnline(d)).length;
   const prevCurrentDevOnlineRef = useRef<boolean>(isCurrentDevOnline);

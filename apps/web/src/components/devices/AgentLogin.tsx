@@ -48,7 +48,9 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
   const [copied, setCopied] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const statesRef = useRef(states);
-  statesRef.current = states;
+  useEffect(() => {
+    statesRef.current = states;
+  }, [states]);
 
   const put = (s: LoginState) => setStates((m) => ({ ...m, [s.agent]: s }));
 

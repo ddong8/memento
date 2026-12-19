@@ -67,7 +67,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [semanticUsed, setSemanticUsed] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [settledKey, setSettledKey] = useState("");
   const [active, setActive] = useState(0);
   const [recent, setRecent] = useState<string[]>([]);
   const [cacheClearedTip, setCacheClearedTip] = useState(false);
@@ -75,6 +75,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const seqRef = useRef(0);
+  const openRef = useRef(open);
 
   const router = useRouter();
   const { t, locale } = useI18n();
@@ -82,47 +83,66 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
   const { theme, toggleTheme } = useTheme();
   const isZh = locale === "zh-CN";
 
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+
+  const openPalette = useCallback(() => {
+    setRecent(loadRecent());
+    setActive(0);
+    setOpen(true);
+  }, []);
+
+  const closePalette = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+    setHits([]);
+    setSettledKey("");
+    setActive(0);
+    setSemanticUsed(false);
+    setCacheClearedTip(false);
+  }, []);
+
   /* ── open/close on Cmd+K ─────────────────────────────────────────────── */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setOpen((v) => !v);
-      } else if (e.key === "Escape") {
-        setOpen(false);
+        if (openRef.current) {
+          closePalette();
+        } else {
+          openPalette();
+        }
+      } else if (e.key === "Escape" && openRef.current) {
+        closePalette();
       }
     };
-    const onCustomOpen = () => setOpen(true);
+    const onCustomOpen = () => openPalette();
     window.addEventListener("keydown", onKey);
     window.addEventListener("memento:open-search", onCustomOpen);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("memento:open-search", onCustomOpen);
     };
-  }, []);
+  }, [openPalette, closePalette]);
 
   useEffect(() => {
-    if (open) {
-      setRecent(loadRecent());
-      setActive(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    } else {
-      setQuery("");
-      setHits([]);
-      setActive(0);
-      setSemanticUsed(false);
-      setCacheClearedTip(false);
-    }
-  }, [open]);
+    if (!open) return;
+    const raf = requestAnimationFrame(() => {
+      if (initialOpen) setRecent(loadRecent());
+      inputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open, initialOpen]);
 
   const go = useCallback(
     (href: string) => {
       const q = query.trim();
       if (q) pushRecent(q);
-      setOpen(false);
+      closePalette();
       router.push(href);
     },
-    [query, router]
+    [query, router, closePalette]
   );
 
   /* ── Tier 1 Actions & Tier 2 Jump-to Definitions ──────────────────────── */
@@ -151,7 +171,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         badge: "Node",
         keywords: ["server", "device", "node", "切换", "设备", "服务器", "节点", "集群"],
         run: () => {
-          setOpen(false);
+          closePalette();
           openServerSwitchModal();
         },
       },
@@ -242,7 +262,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         run: () => go("/memory"),
       },
     ];
-  }, [isZh, theme, toggleTheme, go]);
+  }, [isZh, theme, toggleTheme, go, closePalette]);
 
   /* ── Filter actions & jump items based on query ───────────────────────── */
   const cleanQ = query.trim().toLowerCase();
@@ -271,15 +291,20 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
       );
   }, [cleanQ, staticActions]);
 
+  const trimmedQuery = query.trim();
+  const searchKey = trimmedQuery ? `${selectedDeviceId ?? ""}::${trimmedQuery}` : "";
+  const visibleHits = useMemo(() => (trimmedQuery ? hits : []), [trimmedQuery, hits]);
+  const visibleSemanticUsed = Boolean(trimmedQuery) && semanticUsed;
+  const loading = Boolean(searchKey) && settledKey !== searchKey;
+
   /* ── debounced search for Tier 3 ─────────────────────────────────────── */
   useEffect(() => {
     const q = query.trim();
     if (!q) {
-      setHits([]);
-      setLoading(false);
+      seqRef.current += 1;
       return;
     }
-    setLoading(true);
+    const key = `${selectedDeviceId ?? ""}::${q}`;
     const seq = ++seqRef.current;
     const timer = setTimeout(async () => {
       try {
@@ -294,7 +319,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
       } catch {
         if (seq === seqRef.current) setHits([]);
       } finally {
-        if (seq === seqRef.current) setLoading(false);
+        if (seq === seqRef.current) setSettledKey(key);
       }
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
@@ -328,7 +353,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
     }
 
     // 4. Hits
-    for (const h of hits) {
+    for (const h of visibleHits) {
       items.push({
         id: `hit_${h.id}`,
         onExecute: () => go(`/documents/${h.id}`),
@@ -336,7 +361,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
     }
 
     // 5. View all footer
-    if (cleanQ && (hits.length > 0 || matchingActions.length + matchingJumps.length > 0)) {
+    if (cleanQ && (visibleHits.length > 0 || matchingActions.length + matchingJumps.length > 0)) {
       items.push({
         id: "view_all_footer",
         onExecute: () => go(`/ask?q=${encodeURIComponent(query.trim())}`),
@@ -344,7 +369,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
     }
 
     return items;
-  }, [matchingActions, matchingJumps, cleanQ, hits, go, query]);
+  }, [matchingActions, matchingJumps, cleanQ, visibleHits, go, query]);
 
   /* ── keyboard nav within the flattened list ──────────────────────────── */
   const onInputKey = (e: React.KeyboardEvent) => {
@@ -379,7 +404,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
 
   return (
     <div
-      onClick={() => setOpen(false)}
+      onClick={closePalette}
       style={{
         position: "fixed",
         inset: 0,
@@ -463,7 +488,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           {loading && (
             <span style={{ fontSize: 11, color: "var(--aurora-fg4)" }}>{t.palette.searching}</span>
           )}
-          {!loading && semanticUsed && (
+          {!loading && visibleSemanticUsed && (
             <span
               className="hidden sm:inline-flex"
               style={{
@@ -483,7 +508,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           )}
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={closePalette}
             aria-label={isZh ? "关闭命令面板" : "Close command palette"}
             className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
             style={{ background: "transparent", border: "none" }}
@@ -752,7 +777,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           )}
 
           {/* Tier 3: 语义与文档历史搜索 Hits */}
-          {hits.length > 0 && (
+          {visibleHits.length > 0 && (
             <div style={{ marginBottom: 6 }}>
               <div
                 style={{
@@ -766,7 +791,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
               >
                 {isZh ? "文档与会话记忆 · Search Results" : "Documents & Memories"}
               </div>
-              {hits.map((h) => {
+              {visibleHits.map((h) => {
                 const idx = runningFlatIndex++;
                 const isSelected = active === idx;
                 return (
@@ -837,14 +862,14 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           )}
 
           {/* No results banner */}
-          {cleanQ && !loading && hits.length === 0 && matchingActions.length === 0 && matchingJumps.length === 0 && (
+          {cleanQ && !loading && visibleHits.length === 0 && matchingActions.length === 0 && matchingJumps.length === 0 && (
             <div style={{ padding: "28px 18px", textAlign: "center", fontSize: 13, color: "var(--aurora-fg4)" }}>
               {t.palette.noResults}
             </div>
           )}
 
           {/* View all search results footer */}
-          {cleanQ && (hits.length > 0 || matchingActions.length + matchingJumps.length > 0) && (
+          {cleanQ && (visibleHits.length > 0 || matchingActions.length + matchingJumps.length > 0) && (
             (() => {
               const idx = runningFlatIndex++;
               const isSelected = active === idx;
@@ -890,7 +915,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           <span className="hidden sm:inline shrink-0" style={{ opacity: 0.75 }}>分层指令中心 · Esc 关闭</span>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={closePalette}
             className="sm:hidden shrink-0 px-2.5 py-1 rounded-lg text-[11.5px] font-medium"
             style={{
               background: "var(--aurora-chip)",

@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
-import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "react-icons/si";
+import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "@/components/icons/BrandIcons";
 
 export interface WeChatPluginConfig {
   api_base_url?: string;

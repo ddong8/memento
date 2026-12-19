@@ -139,33 +139,37 @@ export default function SkillsPage() {
   const job = reviews.job ? obj(reviews.job) : null;
   const reviewRunning = job?.status === "running";
 
+  const applySkillsSnapshot = useCallback((skills: Obj, rev: Obj) => {
+    setData((prev) => {
+      if (prev && JSON.stringify(prev) === JSON.stringify(skills)) {
+        return prev;
+      }
+      return skills;
+    });
+    setReviews((prev) => {
+      if (prev && JSON.stringify(prev) === JSON.stringify(rev)) {
+        return prev;
+      }
+      return rev;
+    });
+    cachedSkillsData = {
+      data: skills,
+      reviews: rev,
+    };
+    setError(null);
+    return obj(obj(rev).job).status === "running";
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const [skills, rev] = await Promise.all([api.getSkills(), api.getReviews().catch(() => ({}))]);
-      setData((prev) => {
-        if (prev && JSON.stringify(prev) === JSON.stringify(skills)) {
-          return prev;
-        }
-        return skills;
-      });
-      setReviews((prev) => {
-        if (prev && JSON.stringify(prev) === JSON.stringify(rev)) {
-          return prev;
-        }
-        return rev;
-      });
-      cachedSkillsData = {
-        data: skills,
-        reviews: rev,
-      };
-      setError(null);
-      return obj(obj(rev).job).status === "running";
+      return applySkillsSnapshot(skills, rev);
     } catch (e) {
       const msg = (e as Error).message;
       setError(msg.includes("404") ? s.tooOld : msg);
       return false;
     }
-  }, [s]);
+  }, [applySkillsSnapshot, s]);
 
   const jobSummary = useCallback(
     (j: Obj) => {
@@ -196,10 +200,22 @@ export default function SkillsPage() {
   );
 
   useEffect(() => {
-    void load().then((running) => {
-      if (running) setPollingReview(true);
-    });
-  }, [load]);
+    let cancelled = false;
+    Promise.all([api.getSkills(), api.getReviews().catch(() => ({}))])
+      .then(([skills, rev]) => {
+        if (cancelled) return;
+        const running = applySkillsSnapshot(skills, rev);
+        if (running) setPollingReview(true);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        const msg = (e as Error).message;
+        setError(msg.includes("404") ? s.tooOld : msg);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [applySkillsSnapshot, s]);
 
   const act = async (id: string, action: () => Promise<unknown>, done?: string) => {
     setBusy(id);

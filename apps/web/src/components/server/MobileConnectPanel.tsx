@@ -42,8 +42,33 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
   }, [bridge]);
 
   useEffect(() => {
-    void generatePair();
-  }, [generatePair]);
+    if (!bridge) return;
+    let alive = true;
+    bridge
+      .createPair()
+      .then((res) => {
+        if (!alive) return;
+        if (res.status) setStatus(res.status);
+        if (!res.ok || !res.pairUrl) {
+          setPairUrl("");
+          setCountdown(0);
+          setError(res.error || "生成配对二维码失败");
+          return;
+        }
+        setPairUrl(res.pairUrl);
+        setCountdown(res.expiresIn ?? 90);
+        setError("");
+      })
+      .catch((e) => {
+        if (alive) setError(e instanceof Error ? e.message : "生成配对二维码失败");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [bridge]);
 
   // Countdown timer for the 90s one-time pairing code
   useEffect(() => {

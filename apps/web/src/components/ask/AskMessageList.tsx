@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,6 +10,7 @@ import {
   useState,
   type Dispatch,
   type MutableRefObject,
+  type ReactNode,
   type RefObject,
   type SetStateAction,
   type TouchEventHandler,
@@ -18,6 +20,15 @@ import type { ConversationHandoffOrigin } from "@/lib/api-client";
 import type { CachedAskState } from "@/lib/ask/cache";
 import { handoffModeLabel } from "@/lib/ask/git-review";
 import type { Source, Turn } from "@/lib/ask/turns";
+import {
+  computeVirtualWindow,
+  DEFAULT_KEEP_ALIVE_TAIL,
+  DEFAULT_OVERSCAN_PX,
+  estimateTurnHeight,
+  hasPendingQuestionInTurn,
+  resolveTurnScrollOffset,
+  VIRTUALIZE_TURN_THRESHOLD,
+} from "@/lib/ask/virtual-window";
 import type { Translations } from "@/lib/i18n/zh-CN";
 import { Icon } from "@/components/aurora/Icon";
 import { AskTurnRow, ConnectedAskTurnRow, TurnSelectionStore } from "@/components/ask/AskTurnRow";
@@ -28,10 +39,65 @@ import {
 } from "@/components/ask/ActiveStreamingTurnBubble";
 
 const NO_OP = () => {};
+const SCROLL_METRIC_STEP_PX = 48;
 
 function initialTailWindow(): number {
   return typeof window !== "undefined" && window.innerWidth < 768 ? 8 : 10;
 }
+
+function readListGapPx(): number {
+  return typeof window !== "undefined" && window.innerWidth < 640 ? 8 : 16;
+}
+
+interface MeasuredTurnSlotProps {
+  turnKey: string;
+  turnIndex: number;
+  onMeasure: (key: string, index: number, height: number, el: HTMLDivElement) => void;
+  children: ReactNode;
+}
+
+const MeasuredTurnSlot = memo(function MeasuredTurnSlot({
+  turnKey,
+  turnIndex,
+  onMeasure,
+  children,
+}: MeasuredTurnSlotProps) {
+  const slotRef = useRef<HTMLDivElement | null>(null);
+  const onMeasureRef = useRef(onMeasure);
+  useLayoutEffect(() => {
+    onMeasureRef.current = onMeasure;
+  });
+
+  useLayoutEffect(() => {
+    const el = slotRef.current;
+    if (!el) return;
+    const initial = Math.round(el.getBoundingClientRect().height || el.offsetHeight || 0);
+    if (initial > 0) {
+      onMeasureRef.current(turnKey, turnIndex, initial, el);
+    }
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const raw =
+        entry?.borderBoxSize?.[0]?.blockSize ??
+        entry?.contentRect?.height ??
+        el.getBoundingClientRect().height ??
+        0;
+      const rounded = Math.round(raw);
+      if (rounded > 0) {
+        onMeasureRef.current(turnKey, turnIndex, rounded, el);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [turnKey, turnIndex]);
+
+  return (
+    <div ref={slotRef} data-turn-index={turnIndex} data-virtual-mounted="true" className="min-w-0 max-w-full">
+      {children}
+    </div>
+  );
+});
 
 export interface AskMessageListProps {
   chatScrollRef: RefObject<HTMLDivElement | null>;
@@ -58,6 +124,15 @@ export interface AskMessageListProps {
   sentFollowUpTexts: string[];
   handoffOrigin: ConversationHandoffOrigin | null;
   initialConvId: string | null;
+
+  /** Optional target turn index to jump to and keep alive off-screen. */
+  targetTurnIndex?: number | null;
+  /** Optional extra global turn indices that must stay mounted off-screen. */
+  pinnedTurnIndices?: readonly number[];
+  /** Extra vertical buffer above/below the viewport kept mounted (default 900px). */
+  overscanPx?: number;
+  /** Trailing turns pinned alive at the bottom of the list (default 4). */
+  keepAliveTailCount?: number;
 
   onTouchStart: TouchEventHandler<HTMLDivElement>;
   onTouchEnd: TouchEventHandler<HTMLDivElement>;
@@ -100,6 +175,10 @@ export function AskMessageList({
   sentFollowUpTexts,
   handoffOrigin,
   initialConvId,
+  targetTurnIndex = null,
+  pinnedTurnIndices,
+  overscanPx = DEFAULT_OVERSCAN_PX,
+  keepAliveTailCount = DEFAULT_KEEP_ALIVE_TAIL,
   onTouchStart,
   onTouchEnd,
   onTouchCancel,
@@ -120,17 +199,282 @@ export function AskMessageList({
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
   const showScrollBottomRef = useRef<boolean>(false);
 
-  // Reset reverse-progressive window whenever switching to a different conversation
+  const turnsContainerRef = useRef<HTMLDivElement | null>(null);
+  const measuredHeightsRef = useRef<Map<string, number>>(new Map());
+  const [measuredState, setMeasuredState] = useState<{
+    convId: string | null;
+    heights: ReadonlyMap<string, number>;
+  }>(() => ({ convId: initialConvId, heights: new Map() }));
+  const measuredHeights = useMemo(
+    () => (measuredState.convId === activeConversationId ? measuredState.heights : new Map<string, number>()),
+    [measuredState, activeConversationId],
+  );
+  const heightRevisionRafRef = useRef<number>(0);
+  const heightRevisionPendingRef = useRef<boolean>(false);
+  const scrollMetricsRafRef = useRef<number>(0);
+  const scrollMetricsPendingRef = useRef<boolean>(false);
+  const [viewportMetrics, setViewportMetrics] = useState<{
+    scrollTop: number;
+    viewportHeight: number;
+    listOffsetTop: number;
+  }>({ scrollTop: 0, viewportHeight: 0, listOffsetTop: 0 });
+  const viewportMetricsRef = useRef(viewportMetrics);
+
+  // Reset reverse-progressive window & height cache whenever switching to a different conversation
   useEffect(() => {
     if (prevTurnsConvIdRef.current !== activeConversationId) {
       prevTurnsConvIdRef.current = activeConversationId;
       pendingPrependAnchorRef.current = null;
+      measuredHeightsRef.current.clear();
       setVisibleTailCount(initialTailWindow());
     }
   }, [activeConversationId, pendingPrependAnchorRef, setVisibleTailCount]);
 
+  useEffect(() => {
+    return () => {
+      if (heightRevisionPendingRef.current && heightRevisionRafRef.current) {
+        cancelAnimationFrame(heightRevisionRafRef.current);
+      }
+      heightRevisionPendingRef.current = false;
+      if (scrollMetricsPendingRef.current && scrollMetricsRafRef.current) {
+        cancelAnimationFrame(scrollMetricsRafRef.current);
+      }
+      scrollMetricsPendingRef.current = false;
+    };
+  }, []);
+
+  // Ensure a jumped-to target turn is included inside the active slice.
+  useEffect(() => {
+    if (targetTurnIndex === null || targetTurnIndex === undefined) return;
+    if (targetTurnIndex < 0 || targetTurnIndex >= turns.length) return;
+    const requiredTail = turns.length - targetTurnIndex + 4;
+    if (visibleTailCount < requiredTail) {
+      setVisibleTailCount(requiredTail);
+    }
+  }, [targetTurnIndex, turns.length, visibleTailCount, setVisibleTailCount]);
+
   const visibleTurnStart = selectTurnsMode ? 0 : Math.max(0, turns.length - visibleTailCount);
   const hiddenEarlierCount = visibleTurnStart;
+  const visibleSlice = useMemo(
+    () => (visibleTurnStart > 0 ? turns.slice(visibleTurnStart) : turns),
+    [turns, visibleTurnStart],
+  );
+  const convKeyPrefix = activeConversationId || "new";
+
+  const stableKeys = useMemo(
+    () =>
+      visibleSlice.map((turn, offset) => {
+        const i = visibleTurnStart + offset;
+        return `${convKeyPrefix}-${
+          turn.id || (turn.created_at ? `${turn.role}-${turn.created_at}-${i}` : `turn-${i}`)
+        }`;
+      }),
+    [convKeyPrefix, visibleSlice, visibleTurnStart],
+  );
+
+  const readScrollMetrics = useCallback(() => {
+    const scrollEl = chatScrollRef.current;
+    if (!scrollEl) return null;
+    const listEl = turnsContainerRef.current;
+    let listOffsetTop = 0;
+    if (listEl) {
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const listRect = listEl.getBoundingClientRect();
+      // In environments where layout rects are real, compute exact offset relative to scroll content top
+      if (scrollRect.height > 0 || listRect.top !== 0 || scrollRect.top !== 0) {
+        listOffsetTop = Math.max(0, Math.round(listRect.top - scrollRect.top + scrollEl.scrollTop));
+      } else {
+        listOffsetTop = listEl.offsetTop || 0;
+      }
+    }
+    return {
+      scrollTop: Math.max(0, scrollEl.scrollTop),
+      viewportHeight: Math.max(0, scrollEl.clientHeight),
+      listOffsetTop,
+    };
+  }, [chatScrollRef]);
+
+  const commitViewportMetrics = useCallback(
+    (force = false) => {
+      const next = readScrollMetrics();
+      if (!next) return;
+      const prev = viewportMetricsRef.current;
+      const topBoundaryCrossed = (next.scrollTop <= SCROLL_METRIC_STEP_PX) !== (prev.scrollTop <= SCROLL_METRIC_STEP_PX);
+      const changed =
+        force ||
+        topBoundaryCrossed ||
+        Math.abs(next.scrollTop - prev.scrollTop) >= SCROLL_METRIC_STEP_PX ||
+        Math.abs(next.viewportHeight - prev.viewportHeight) >= 16 ||
+        Math.abs(next.listOffsetTop - prev.listOffsetTop) >= 16;
+      if (changed) {
+        viewportMetricsRef.current = next;
+        setViewportMetrics(next);
+      }
+    },
+    [readScrollMetrics],
+  );
+
+  // Measure viewport on mount and when the scroll container resizes
+  useLayoutEffect(() => {
+    const raf = requestAnimationFrame(() => commitViewportMetrics(true));
+    const scrollEl = chatScrollRef.current;
+    if (!scrollEl || typeof ResizeObserver === "undefined") {
+      return () => cancelAnimationFrame(raf);
+    }
+    const ro = new ResizeObserver(() => {
+      commitViewportMetrics(false);
+    });
+    ro.observe(scrollEl);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [chatScrollRef, commitViewportMetrics, activeConversationId, visibleSlice.length]);
+
+  const turnHeights = useMemo(() => {
+    return visibleSlice.map((turn, offset) => {
+      const key = stableKeys[offset]!;
+      const measured = measuredHeights.get(key);
+      return measured !== undefined ? measured : estimateTurnHeight(turn);
+    });
+  }, [visibleSlice, stableKeys, measuredHeights]);
+
+  const pinnedLocalIndices = useMemo(() => {
+    const pinned: number[] = [];
+    if (targetTurnIndex !== null && targetTurnIndex !== undefined) {
+      const local = targetTurnIndex - visibleTurnStart;
+      if (local >= 0 && local < visibleSlice.length) pinned.push(local);
+    }
+    if (pinnedTurnIndices?.length) {
+      for (const globalIdx of pinnedTurnIndices) {
+        const local = globalIdx - visibleTurnStart;
+        if (local >= 0 && local < visibleSlice.length) pinned.push(local);
+      }
+    }
+    if (streaming && visibleSlice.length > 0) {
+      pinned.push(visibleSlice.length - 1);
+    }
+    for (let offset = 0; offset < visibleSlice.length; offset++) {
+      if (hasPendingQuestionInTurn(visibleSlice[offset]!)) {
+        pinned.push(offset);
+      }
+    }
+    return pinned;
+  }, [targetTurnIndex, pinnedTurnIndices, streaming, visibleSlice, visibleTurnStart]);
+
+  const gapPx = readListGapPx();
+
+  const virtualWindow = useMemo(
+    () =>
+      computeVirtualWindow({
+        heights: turnHeights,
+        gapPx,
+        scrollTop: viewportMetrics.scrollTop,
+        viewportHeight: viewportMetrics.viewportHeight,
+        listOffsetTop: viewportMetrics.listOffsetTop,
+        overscanPx,
+        keepAliveTailCount,
+        pinnedLocalIndices,
+        virtualizeThreshold: VIRTUALIZE_TURN_THRESHOLD,
+      }),
+    [
+      turnHeights,
+      gapPx,
+      viewportMetrics.scrollTop,
+      viewportMetrics.viewportHeight,
+      viewportMetrics.listOffsetTop,
+      overscanPx,
+      keepAliveTailCount,
+      pinnedLocalIndices,
+    ],
+  );
+
+  // Scroll smoothly/precisely to a requested target turn anchor once it is in the active slice
+  const lastScrolledTargetRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (targetTurnIndex === null || targetTurnIndex === undefined) {
+      lastScrolledTargetRef.current = null;
+      return;
+    }
+    if (lastScrolledTargetRef.current === targetTurnIndex) return;
+    const local = targetTurnIndex - visibleTurnStart;
+    if (local < 0 || local >= visibleSlice.length) return;
+    const scrollEl = chatScrollRef.current;
+    if (!scrollEl) return;
+    lastScrolledTargetRef.current = targetTurnIndex;
+
+    const targetScrollTop = resolveTurnScrollOffset(
+      virtualWindow.offsets,
+      turnHeights,
+      local,
+      viewportMetricsRef.current.listOffsetTop,
+      scrollEl.clientHeight || viewportMetricsRef.current.viewportHeight,
+    );
+    userScrolledAwayRef.current = true;
+    scrollEl.scrollTop = targetScrollTop;
+    const raf = requestAnimationFrame(() => commitViewportMetrics(true));
+    return () => cancelAnimationFrame(raf);
+  }, [
+    targetTurnIndex,
+    visibleTurnStart,
+    visibleSlice.length,
+    virtualWindow.offsets,
+    turnHeights,
+    chatScrollRef,
+    userScrolledAwayRef,
+    commitViewportMetrics,
+  ]);
+
+  const handleTurnMeasure = useCallback(
+    (key: string, globalIndex: number, measuredHeight: number, el: HTMLDivElement) => {
+      const cache = measuredHeightsRef.current;
+      const prevMeasured = cache.get(key);
+      if (prevMeasured !== undefined && Math.abs(prevMeasured - measuredHeight) < 1) return;
+
+      const localIdx = globalIndex - visibleTurnStart;
+      const prevHeight =
+        prevMeasured ??
+        (localIdx >= 0 && localIdx < visibleSlice.length
+          ? estimateTurnHeight(visibleSlice[localIdx]!)
+          : measuredHeight);
+      const delta = measuredHeight - prevHeight;
+      cache.set(key, measuredHeight);
+
+      // Anchor scrollTop when a row above the viewport grows/shrinks while user is scrolled up
+      const scrollEl = chatScrollRef.current;
+      if (
+        scrollEl &&
+        Math.abs(delta) >= 2 &&
+        userScrolledAwayRef.current &&
+        !pendingPrependAnchorRef.current &&
+        !isUserInteractingRef.current
+      ) {
+        const scrollTopRect = scrollEl.getBoundingClientRect().top;
+        const rowTopRect = el.getBoundingClientRect().top;
+        if (rowTopRect < scrollTopRect) {
+          scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + delta);
+        }
+      }
+
+      if (visibleSlice.length >= VIRTUALIZE_TURN_THRESHOLD && !heightRevisionPendingRef.current) {
+        heightRevisionPendingRef.current = true;
+        heightRevisionRafRef.current = requestAnimationFrame(() => {
+          heightRevisionPendingRef.current = false;
+          heightRevisionRafRef.current = 0;
+          setMeasuredState({ convId: activeConversationId, heights: new Map(measuredHeightsRef.current) });
+        });
+      }
+    },
+    [
+      activeConversationId,
+      visibleTurnStart,
+      visibleSlice,
+      chatScrollRef,
+      userScrolledAwayRef,
+      pendingPrependAnchorRef,
+      isUserInteractingRef,
+    ],
+  );
 
   const expandEarlierLocalTurns = useCallback(
     (step = 12) => {
@@ -154,7 +498,9 @@ export function AskMessageList({
     if (delta > 0) {
       el.scrollTop = anchor.scrollTop + delta;
     }
-  }, [visibleTurnStart, chatScrollRef, pendingPrependAnchorRef]);
+    const raf = requestAnimationFrame(() => commitViewportMetrics(true));
+    return () => cancelAnimationFrame(raf);
+  }, [visibleTurnStart, chatScrollRef, pendingPrependAnchorRef, commitViewportMetrics]);
 
   // If the initial tail turns are very short and don't fill the viewport yet, automatically reveal more
   useEffect(() => {
@@ -202,25 +548,40 @@ export function AskMessageList({
   );
 
   const renderedTurns = useMemo(() => {
-    const slice = visibleTurnStart > 0 ? turns.slice(visibleTurnStart) : turns;
-    const convKeyPrefix = activeConversationId || "new";
-    return slice.map((turn, offset) => {
+    const { virtualized, mountedIndices } = virtualWindow;
+    return visibleSlice.map((turn, offset) => {
       const i = visibleTurnStart + offset;
+      const stableKey = stableKeys[offset]!;
+      const isMounted = !virtualized || mountedIndices.has(offset);
+
+      if (!isMounted) {
+        const placeholderHeight = Math.max(56, Math.round(turnHeights[offset] || estimateTurnHeight(turn)));
+        return (
+          <div
+            key={stableKey}
+            data-turn-index={i}
+            data-virtual-placeholder="true"
+            aria-hidden="true"
+            style={{
+              height: `${placeholderHeight}px`,
+              minHeight: `${placeholderHeight}px`,
+              contain: "strict",
+            }}
+          />
+        );
+      }
+
       const prevUser =
         turn.role === "assistant" && i > 0 && turns[i - 1]?.role === "user" ? turns[i - 1] : undefined;
-      const stableKey = `${convKeyPrefix}-${
-        turn.id || (turn.created_at ? `${turn.role}-${turn.created_at}-${i}` : `turn-${i}`)
-      }`;
       const isLast = i === turns.length - 1;
-      return (
+      const row = (
         <ConnectedAskTurnRow
-          key={stableKey}
           selectionStore={turnSelectionStore}
           turn={turn}
           index={i}
           prevUser={prevUser}
           isLast={isLast}
-          isNearEnd={i >= turns.length - 3}
+          isNearEnd={i >= turns.length - 3 || virtualized}
           streaming={isLast && streaming}
           isReconnecting={isLast && isReconnecting}
           onToggleSelect={onToggleSelectTurn}
@@ -231,11 +592,20 @@ export function AskMessageList({
           t={t}
         />
       );
+
+      return (
+        <MeasuredTurnSlot key={stableKey} turnKey={stableKey} turnIndex={i} onMeasure={handleTurnMeasure}>
+          {row}
+        </MeasuredTurnSlot>
+      );
     });
   }, [
-    activeConversationId,
-    turns,
+    virtualWindow,
+    visibleSlice,
     visibleTurnStart,
+    stableKeys,
+    turnHeights,
+    turns,
     streaming,
     isReconnecting,
     turnSelectionStore,
@@ -244,6 +614,7 @@ export function AskMessageList({
     onRetryLastTurn,
     onToggleSelectTurn,
     onShareAssistantTurn,
+    handleTurnMeasure,
     t,
   ]);
 
@@ -272,6 +643,15 @@ export function AskMessageList({
             userScrolledAwayRef.current = false;
           } else if (dist > 80 && (isUserInteractingRef.current || st < prevTop - 2)) {
             userScrolledAwayRef.current = true;
+          }
+          // Update bidirectional virtualization window (coalesced per animation frame)
+          if (visibleSlice.length >= VIRTUALIZE_TURN_THRESHOLD && !scrollMetricsPendingRef.current) {
+            scrollMetricsPendingRef.current = true;
+            scrollMetricsRafRef.current = requestAnimationFrame(() => {
+              scrollMetricsPendingRef.current = false;
+              scrollMetricsRafRef.current = 0;
+              commitViewportMetrics(false);
+            });
           }
           // Reveal earlier already-fetched turns seamlessly as the user scrolls toward the top
           if (
@@ -338,8 +718,14 @@ export function AskMessageList({
             </div>
           )}
 
-          {/* Conversation turns list */}
-          <div className="flex flex-col gap-2 sm:gap-4 max-w-full min-w-0">
+          {/* Conversation turns list (bidirectionally virtualized when long) */}
+          <div
+            ref={turnsContainerRef}
+            data-virtualized={virtualWindow.virtualized ? "true" : "false"}
+            data-mounted-turns={virtualWindow.mountedIndices.size}
+            data-total-slice-turns={visibleSlice.length}
+            className="flex flex-col gap-2 sm:gap-4 max-w-full min-w-0"
+          >
             {hiddenEarlierCount > 0 && (
               <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}>
                 <button

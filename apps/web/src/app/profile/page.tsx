@@ -168,6 +168,13 @@ function AccountTab() {
   const { t } = useI18n();
 
   const [name, setName] = useState(user?.name || "");
+  const [prevUserName, setPrevUserName] = useState(user?.name);
+  if (user?.name !== prevUserName) {
+    setPrevUserName(user?.name);
+    if (user?.name !== undefined) {
+      setName(user?.name || "");
+    }
+  }
   const [savingName, setSavingName] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -204,12 +211,6 @@ function AccountTab() {
     };
     void initServer();
   }, []);
-
-  useEffect(() => {
-    if (user?.name !== undefined) {
-      setName(user?.name || "");
-    }
-  }, [user?.name]);
 
   useEffect(() => {
     if (!showDeleteModal) return;

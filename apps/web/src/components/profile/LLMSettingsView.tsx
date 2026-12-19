@@ -47,44 +47,49 @@ export function LLMSettingsView() {
   const [testResult, setTestResult] = useState<LLMTestResponse | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      // Older servers answered with the settings themselves, not wrapped in {settings}
-      const res = (await api.getLLMSettings()) as Partial<LLMProfileResponse> & Partial<LLMSettingsData> & { model?: string; system_defaults?: LLMProfileResponse["system_default"] };
-      const s: Partial<LLMSettingsData> & { model?: string } = res?.settings || res || {};
-      setEnabled(Boolean(s.custom_enabled));
-      setProvider(s.provider || "custom");
-      setBaseUrl(s.base_url || "");
-      setMaskedKey(s.api_key_masked || "");
-      setApiKey(s.api_key_masked ? s.api_key_masked : "");
-      setPrimaryModel(s.primary_model || s.model || "");
-      setBackgroundModel(s.background_model || "");
-      setFallbackModel(s.fallback_model || "");
-      setTemperature(s.temperature ?? 0.7);
-      setMaxTokens(s.max_tokens ?? 4096);
-
-      const presetList: LLMPreset[] = res.presets || [];
-      setPresets(presetList);
-      setSystemDefault(res.system_default || res.system_defaults || null);
-
-      // 如果未配置 Base URL 且有预设，自动推荐第一个预设
-      if (!s.base_url && presetList.length > 0) {
-        const first = presetList[0];
-        setProvider(first.id);
-        setBaseUrl(first.base_url);
-        setPrimaryModel(first.default_model);
-        setBackgroundModel(first.default_background_model);
-      }
-    } catch (e) {
-      console.error("Failed to load LLM settings:", e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadData();
+    let alive = true;
+    // Older servers answered with the settings themselves, not wrapped in {settings}
+    api
+      .getLLMSettings()
+      .then((raw) => {
+        if (!alive) return;
+        const res = raw as Partial<LLMProfileResponse> &
+          Partial<LLMSettingsData> & { model?: string; system_defaults?: LLMProfileResponse["system_default"] };
+        const s: Partial<LLMSettingsData> & { model?: string } = res?.settings || res || {};
+        setEnabled(Boolean(s.custom_enabled));
+        setProvider(s.provider || "custom");
+        setBaseUrl(s.base_url || "");
+        setMaskedKey(s.api_key_masked || "");
+        setApiKey(s.api_key_masked ? s.api_key_masked : "");
+        setPrimaryModel(s.primary_model || s.model || "");
+        setBackgroundModel(s.background_model || "");
+        setFallbackModel(s.fallback_model || "");
+        setTemperature(s.temperature ?? 0.7);
+        setMaxTokens(s.max_tokens ?? 4096);
+
+        const presetList: LLMPreset[] = res.presets || [];
+        setPresets(presetList);
+        setSystemDefault(res.system_default || res.system_defaults || null);
+
+        // 如果未配置 Base URL 且有预设，自动推荐第一个预设
+        if (!s.base_url && presetList.length > 0) {
+          const first = presetList[0];
+          setProvider(first.id);
+          setBaseUrl(first.base_url);
+          setPrimaryModel(first.default_model);
+          setBackgroundModel(first.default_background_model);
+        }
+      })
+      .catch((e) => {
+        console.error("Failed to load LLM settings:", e);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const handleSelectPreset = (p: LLMPreset) => {

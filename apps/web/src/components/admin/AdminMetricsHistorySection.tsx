@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   api,
   type AdminMetricsHistoryPoint,
@@ -94,55 +94,49 @@ export function AdminMetricsHistorySection({
   const [hours, setHours] = useState<RangeHours>(24);
   const [metricKey, setMetricKey] = useState<ChartMetricKey>("http_p95_ms");
   const [history, setHistory] = useState<AdminMetricsHistoryResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const fetchKey = `${hours}:${refreshNonce}`;
+  const [settledKey, setSettledKey] = useState<string>("");
+  const loading = settledKey !== fetchKey;
   const [unavailable, setUnavailable] = useState(false);
-  const mountedRef = useRef(true);
-  const reqIdRef = useRef(0);
 
   const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const loadHistory = useCallback(async (targetHours: RangeHours) => {
-    const reqId = ++reqIdRef.current;
-    setLoading(true);
-    setUnavailable(false);
-    try {
-      const data = await api.getAdminMetricsHistory(targetHours, "timeline");
-      if (!mountedRef.current || reqId !== reqIdRef.current) return;
-      const validSeries = Array.isArray(data?.series) ? data.series : [];
-      const validVersions = Array.isArray(data?.by_version) ? data.by_version : [];
-      if (!data || (!Array.isArray(data.series) && !Array.isArray(data.by_version))) {
+    let cancelled = false;
+    api
+      .getAdminMetricsHistory(hours, "timeline")
+      .then((data) => {
+        if (cancelled) return;
+        const validSeries = Array.isArray(data?.series) ? data.series : [];
+        const validVersions = Array.isArray(data?.by_version) ? data.by_version : [];
+        if (!data || (!Array.isArray(data.series) && !Array.isArray(data.by_version))) {
+          setHistory(null);
+          setUnavailable(true);
+        } else {
+          setUnavailable(false);
+          setHistory({
+            hours: typeof data.hours === "number" ? data.hours : hours,
+            group_by: data.group_by === "version" ? "version" : "timeline",
+            series: validSeries,
+            by_version: validVersions,
+          });
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        // Graceful degradation on 404 or transient errors without disrupting live snapshot
         setHistory(null);
-        setUnavailable(true);
-      } else {
-        setHistory({
-          hours: typeof data.hours === "number" ? data.hours : targetHours,
-          group_by: data.group_by === "version" ? "version" : "timeline",
-          series: validSeries,
-          by_version: validVersions,
-        });
-      }
-    } catch (err) {
-      if (!mountedRef.current || reqId !== reqIdRef.current) return;
-      // Graceful degradation on 404 or transient errors without disrupting live snapshot
-      setHistory(null);
-      setUnavailable(isUnsupportedStatus(err) || true);
-    } finally {
-      if (mountedRef.current && reqId === reqIdRef.current) {
-        setLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadHistory(hours);
-  }, [hours, refreshNonce, loadHistory]);
+        setUnavailable(isUnsupportedStatus(err) || true);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSettledKey(fetchKey);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hours, fetchKey]);
 
   const bars = useMemo(() => bucketSeries(history?.series ?? [], 36), [history]);
   const versions = useMemo<AdminMetricsVersionSummary[]>(() => {

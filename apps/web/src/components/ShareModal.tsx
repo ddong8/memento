@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/lib/i18n";
 import { authFetch, getApiBase } from "@/lib/api-client";
@@ -15,7 +15,7 @@ import {
   shareLinkToWeChat,
 } from "@/lib/media-share";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
-import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "react-icons/si";
+import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "@/components/icons/BrandIcons";
 
 interface CreatedShare {
   token: string;
@@ -58,21 +58,13 @@ type Audience = "public" | "user";
 export function ShareModal({ open, onClose, kind, targetId, title, content, initialTab }: ShareModalProps) {
   const { t } = useI18n();
   const inspector = useMediaInspector?.() || null;
-  const [activeTab, setActiveTab] = useState<"publish" | "link">("link");
+  const defaultTab: "publish" | "link" = initialTab || (content && content.length > 50 ? "publish" : "link");
+  const [activeTab, setActiveTab] = useState<"publish" | "link">(defaultTab);
   const [copiedPlatform, setCopiedPlatform] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setActiveTab(initialTab || (content && content.length > 50 ? "publish" : "link"));
-      setCopiedPlatform(null);
-    }
-  }, [open, initialTab, content]);
-
   const [existing, setExisting] = useState<CreatedShare | null>(null);
   const [expiresDays, setExpiresDays] = useState<number | "">(7);
   const [audience, setAudience] = useState<Audience>("public");
   const [recipients, setRecipients] = useState<Recipient[]>([]);
-  const [recipientsTried, setRecipientsTried] = useState(false);
   const [recipientsAvailable, setRecipientsAvailable] = useState(true);
   const [targetUserId, setTargetUserId] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -81,15 +73,33 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
   const [showViews, setShowViews] = useState(false);
   const [notice, setNotice] = useState("");
 
+  const openSig = open ? `${defaultTab}:${content ?? ""}` : "";
+  const [prevOpenSig, setPrevOpenSig] = useState(openSig);
+  if (openSig !== prevOpenSig) {
+    setPrevOpenSig(openSig);
+    if (open) {
+      setActiveTab(defaultTab);
+      setCopiedPlatform(null);
+    }
+  }
+
+  const targetSig = open ? `${kind}:${targetId}` : "";
+  const [prevTargetSig, setPrevTargetSig] = useState(targetSig);
+  if (targetSig !== prevTargetSig) {
+    setPrevTargetSig(targetSig);
+    if (open) {
+      setExisting(null);
+      setViewCount(0);
+      setViews([]);
+      setShowViews(false);
+      setNotice("");
+    }
+  }
+
   // Look for an existing share on this target when modal opens (reset stale share when target changes).
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    setExisting(null);
-    setViewCount(0);
-    setViews([]);
-    setShowViews(false);
-    setNotice("");
     authFetch(`${getApiBase()}/api/share`)
       .then((r) => r.json())
       .then((rows: Array<CreatedShare & { kind: string; target_id: string; revoked_at: string | null; view_count: number }>) => {
@@ -110,28 +120,40 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
     return () => { alive = false; };
   }, [open, kind, targetId]);
 
+  const recipientsFetchedRef = useRef(false);
+  const targetUserIdRef = useRef(targetUserId);
+  useEffect(() => {
+    targetUserIdRef.current = targetUserId;
+  }, [targetUserId]);
+
   // Lazy-load recipients the first time the user picks "user" audience.
   // /api/share/recipients is admin/owner-only — for other roles we silently
   // hide the user-mode option.
   useEffect(() => {
-    if (!open || audience !== "user" || recipientsTried) return;
+    if (!open || audience !== "user" || recipientsFetchedRef.current) return;
     let alive = true;
-    setRecipientsTried(true);
     authFetch(`${getApiBase()}/api/share/recipients`)
       .then(async (r) => {
         if (!alive) return;
+        recipientsFetchedRef.current = true;
         if (!r.ok) {
           setRecipientsAvailable(false);
           setAudience("public");
           return;
         }
         const data: Recipient[] = await r.json();
+        if (!alive) return;
         setRecipients(data);
-        if (data.length > 0 && !targetUserId) setTargetUserId(data[0].id);
+        if (data.length > 0 && !targetUserIdRef.current) setTargetUserId(data[0].id);
       })
-      .catch(() => { setRecipientsAvailable(false); setAudience("public"); });
+      .catch(() => {
+        if (!alive) return;
+        recipientsFetchedRef.current = true;
+        setRecipientsAvailable(false);
+        setAudience("public");
+      });
     return () => { alive = false; };
-  }, [open, audience, recipientsTried, targetUserId]);
+  }, [open, audience]);
 
   useEffect(() => {
     if (!open) return;

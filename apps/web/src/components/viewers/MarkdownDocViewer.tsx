@@ -49,7 +49,7 @@ export function MarkdownDocViewer({
   const wechatApiBase = (wechatConfig.api_base_url || "").trim().replace(/\/+$/, "");
   const [content, setContent] = useState<string>(item.content || "");
   const [originalContent, setOriginalContent] = useState<string>(item.content || "");
-  const [loading, setLoading] = useState<boolean>(!item.content);
+  const [settledLoadSig, setSettledLoadSig] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"preview" | "mobile" | "edit">("preview");
   const [themeId, setThemeId] = useState<string>("tech");
@@ -64,9 +64,30 @@ export function MarkdownDocViewer({
   const docDir = isLocal ? dirOfPath(item.url) : null;
   const isModified = content !== originalContent;
   const isModifiedRef = useRef(false);
+  const contentRef = useRef(content);
   /** The last load: when it finished, and whether the file wasn't there (404) — coming back to the window doesn't retry that. */
   const lastLoadRef = useRef<{ at: number; missing: boolean }>({ at: 0, missing: false });
-  isModifiedRef.current = isModified;
+
+  useEffect(() => {
+    isModifiedRef.current = isModified;
+  }, [isModified]);
+
+  useEffect(() => {
+    contentRef.current = content;
+  }, [content]);
+
+  const isVirtualStatic = Boolean(item.content && !isLocal && reloadTick === 0);
+  const loadSig = `${item.url}\0${isLocal ? 1 : 0}\0${inspector?.refreshKey ?? 0}\0${reloadTick}\0${isVirtualStatic ? (item.content ?? "") : ""}`;
+  const [prevLoadSig, setPrevLoadSig] = useState(loadSig);
+  if (loadSig !== prevLoadSig) {
+    setPrevLoadSig(loadSig);
+    setError(null);
+    if (isVirtualStatic && item.content) {
+      setContent(item.content);
+      setOriginalContent(item.content);
+    }
+  }
+  const loading = !isVirtualStatic && settledLoadSig !== loadSig;
 
   // 章节目录快速索引提取
   const headings = useMemo(() => {
@@ -105,25 +126,30 @@ export function MarkdownDocViewer({
   // 1. 初始化时尝试载入本地草稿缓存；若缓存缺少高清插图，一律判定为落后过期草稿直接彻底清除，防止无图旧草稿覆盖真件
   useEffect(() => {
     if (typeof window === "undefined") return;
-    try {
-      const key = `memento_draft_${safeDecodePath(item.url)}`;
-      const saved = localStorage.getItem(key);
-      if (saved) {
-        const hasIllustrations = /https?:\/\/[^\s)]+\/article\/memento_|!\[.*?\]\(.*?(?:memento_|article\/)/i.test(saved);
-        if (!hasIllustrations) {
-          localStorage.removeItem(key);
-          return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const key = `memento_draft_${safeDecodePath(item.url)}`;
+        const saved = localStorage.getItem(key);
+        if (saved) {
+          const hasIllustrations = /https?:\/\/[^\s)]+\/article\/memento_|!\[.*?\]\(.*?(?:memento_|article\/)/i.test(saved);
+          if (!hasIllustrations) {
+            localStorage.removeItem(key);
+            return;
+          }
+          if (saved !== contentRef.current && saved.length > 20) {
+            setContent(saved);
+            showInAppToast("已载入本地草稿", "已为您自动恢复上次编辑的润色版本");
+          }
         }
-        if (saved !== content && saved.length > 20) {
-          setContent(saved);
-          showInAppToast("已载入本地草稿", "已为您自动恢复上次编辑的润色版本");
-        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
-    // Restores the draft when another file opens (or on reload), not on every edit of content
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    });
+    return () => {
+      active = false;
+    };
   }, [item.url, reloadTick]);
 
   // 2. 润色编辑发生变动时自动持久化到 localStorage
@@ -140,17 +166,9 @@ export function MarkdownDocViewer({
 
   useEffect(() => {
     // 纯文本虚拟稿件且非本地文件时，若外部有 content 则直接使用
-    if (item.content && !isLocal && reloadTick === 0) {
-      setContent(item.content);
-      setOriginalContent(item.content);
-      setLoading(false);
-      setError(null);
-      return;
-    }
+    if (isVirtualStatic) return;
 
     let active = true;
-    setLoading(true);
-    setError(null);
 
     const loadDoc = async () => {
       try {
@@ -166,7 +184,6 @@ export function MarkdownDocViewer({
             const docText = data.content || data.title || "";
             setContent(docText);
             setOriginalContent(docText);
-            setLoading(false);
           }
           return;
         }
@@ -192,7 +209,6 @@ export function MarkdownDocViewer({
                 if (active) {
                   setContent(ipcRes.content);
                   setOriginalContent(ipcRes.content);
-                  setLoading(false);
                 }
                 return;
               }
@@ -216,7 +232,6 @@ export function MarkdownDocViewer({
           if (active) {
             setContent(text);
             setOriginalContent(text);
-            setLoading(false);
           }
           return;
         }
@@ -236,7 +251,6 @@ export function MarkdownDocViewer({
               if (active) {
                 setContent(text);
                 setOriginalContent(text);
-                setLoading(false);
               }
               return;
             }
@@ -288,23 +302,25 @@ export function MarkdownDocViewer({
         if (active) {
           setContent(text);
           setOriginalContent(text);
-          setLoading(false);
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : "";
         lastLoadRef.current = { at: Date.now(), missing: /\b404\b/.test(message) };
         if (active) {
           setError(message || "无法加载文档内容");
-          setLoading(false);
+        }
+      } finally {
+        if (active) {
+          setSettledLoadSig(loadSig);
         }
       }
     };
 
-    loadDoc();
+    void loadDoc();
     return () => {
       active = false;
     };
-  }, [item.url, item.content, isLocal, inspector?.refreshKey, reloadTick]);
+  }, [item.url, isVirtualStatic, loadSig]);
 
   useEffect(() => {
     const handleFocus = () => {

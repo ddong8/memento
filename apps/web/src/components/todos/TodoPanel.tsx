@@ -83,6 +83,12 @@ export default function TodoPanel() {
   const [title, setTitle] = useState("");
   const [project, setProject] = useState("");
   const [due, setDue] = useState("");
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const reload = useCallback(async () => {
     try {
@@ -102,8 +108,29 @@ export default function TodoPanel() {
   }, [d]);
 
   useEffect(() => {
-    reload();
-  }, [reload]);
+    let alive = true;
+    api
+      .getTodos()
+      .then((data) => {
+        if (!alive) return;
+        setOpen(Array.isArray(data.open) ? (data.open as Todo[]) : []);
+        setClosed(Array.isArray(data.closed) ? (data.closed as Todo[]) : []);
+        setState("ready");
+        setError(null);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        const msg = (e as Error).message;
+        if (msg.includes("404")) setState("unsupported");
+        else {
+          setState("ready");
+          setError(fmt(d.loadFailed, { error: msg }));
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [d]);
 
   const update = async (todo: Todo, fields: Record<string, unknown>) => {
     setBusy(str(todo.id));
@@ -135,13 +162,14 @@ export default function TodoPanel() {
   };
 
   if (state !== "ready") return null;
-  const overdue = open.filter((x) => dueState(str(x.due) || null) === "overdue").length;
+  const today = new Date(nowMs);
+  const overdue = open.filter((x) => dueState(str(x.due) || null, today) === "overdue").length;
   const sources: Record<string, string> = { voice: d.sourceVoice, session: d.sourceSession, agent: d.sourceAgent, mcp: d.sourceAgent, manual: d.sourceManual };
 
   const dueText = (due: string) => {
-    const s = dueState(due);
+    const s = dueState(due, today);
     if (s === "overdue") {
-      const days = Math.round((Date.now() - new Date(`${due}T00:00:00`).getTime()) / 86_400_000);
+      const days = Math.round((nowMs - new Date(`${due}T00:00:00`).getTime()) / 86_400_000);
       return fmt(d.overdueDays, { n: Math.max(1, days) });
     }
     if (s === "today") return d.dueToday;
@@ -152,7 +180,7 @@ export default function TodoPanel() {
   const item = (todo: Todo, isClosed: boolean) => {
     const id = str(todo.id);
     const dueValue = str(todo.due) || null;
-    const ds = dueState(dueValue);
+    const ds = dueState(dueValue, today);
     const meta = [
       sources[str(todo.source)] ?? str(todo.source),
       str(todo.project),

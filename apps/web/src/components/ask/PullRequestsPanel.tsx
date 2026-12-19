@@ -73,30 +73,43 @@ export function PullRequestsPanel({
   const [state, setState] = useState<PrState>("open");
   const [prs, setPrs] = useState<PullRequestSummary[] | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  const [settledSig, setSettledSig] = useState("");
   const [open, setOpen] = useState<PullRequestDetail | null>(null);
   const [opening, setOpening] = useState<number | null>(null);
   const [busy, setBusy] = useState<"" | "merge" | "watch" | "fix_ci">("");
   const [fixingCheck, setFixingCheck] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!deviceId || !cwd) return;
-    setLoading(true);
-    setError("");
-    try {
-      const res = await api.listPullRequests({ device_id: deviceId, cwd, state });
-      setPrs(res.prs);
-    } catch (e) {
-      setError(formatApiError(e, isZh ? "读取 PR 失败" : "Failed to load pull requests"));
-      setPrs(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [cwd, deviceId, isZh, state]);
+  const reqSig = deviceId && cwd ? `${deviceId}\0${cwd}\0${state}\0${refreshSeq}` : "";
+  const loading = Boolean(reqSig) && settledSig !== reqSig;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!deviceId || !cwd) return;
+    let cancelled = false;
+    api
+      .listPullRequests({ device_id: deviceId, cwd, state })
+      .then((res) => {
+        if (cancelled) return;
+        setPrs(res.prs);
+        setError("");
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(formatApiError(e, isZh ? "读取 PR 失败" : "Failed to load pull requests"));
+        setPrs(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSettledSig(reqSig);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd, deviceId, isZh, reqSig, state]);
+
+  const load = useCallback(() => {
+    setError("");
+    setRefreshSeq((n) => n + 1);
+  }, []);
 
   const openPr = async (n: number) => {
     setOpening(n);

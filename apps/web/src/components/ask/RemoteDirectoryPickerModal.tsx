@@ -48,7 +48,8 @@ export function RemoteDirectoryPickerModal({
   const [roots, setRoots] = useState<RemoteDirectoryRoot[]>([]);
   const [entries, setEntries] = useState<RemoteDirectoryEntry[]>([]);
   const [truncated, setTruncated] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [manualLoading, setManualLoading] = useState(false);
+  const [settledOpenKey, setSettledOpenKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [showHidden, setShowHidden] = useState(false);
@@ -68,7 +69,7 @@ export function RemoteDirectoryPickerModal({
   const loadDir = useCallback(
     async (targetPath: string, hiddenFlag: boolean, fallbackToHomeOnMissing = false) => {
       const seq = ++reqSeqRef.current;
-      setLoading(true);
+      setManualLoading(true);
       setError(null);
       try {
         const res = await api.listDeviceDirectories(deviceId, targetPath, hiddenFlag);
@@ -110,25 +111,82 @@ export function RemoteDirectoryPickerModal({
         if (seq !== reqSeqRef.current) return;
         setError(e instanceof Error ? e.message : isZh ? "无法读取目标设备目录" : "Failed to list remote directory");
       } finally {
-        if (seq === reqSeqRef.current) setLoading(false);
+        if (seq === reqSeqRef.current) setManualLoading(false);
       }
     },
     [deviceId, deviceOs, isZh],
   );
 
+  const openKey = open ? `${deviceId}\0${initialPath}\0${showHidden ? 1 : 0}` : "";
+  const [prevOpenKey, setPrevOpenKey] = useState(openKey);
+  if (openKey !== prevOpenKey) {
+    setPrevOpenKey(openKey);
+    if (open) {
+      setCreating(false);
+      setNewDirName("");
+      setCreateError(null);
+      setEditingPath(false);
+      setFilter("");
+      setEntries([]);
+      setRoots([]);
+      setCurrentPath("");
+      setParentPath(null);
+      setError(null);
+    }
+  }
+
+  const loading = manualLoading || (Boolean(openKey) && settledOpenKey !== openKey);
+
   useEffect(() => {
     if (!open) return;
-    setCreating(false);
-    setNewDirName("");
-    setCreateError(null);
-    setEditingPath(false);
-    setFilter("");
-    setEntries([]);
-    setRoots([]);
-    setCurrentPath("");
-    setParentPath(null);
-    void loadDir(initialPath, showHidden, true);
-  }, [open, deviceId, initialPath, showHidden, loadDir]);
+    let cancelled = false;
+    const seq = ++reqSeqRef.current;
+    (async () => {
+      try {
+        const res = await api.listDeviceDirectories(deviceId, initialPath, showHidden);
+        if (cancelled || seq !== reqSeqRef.current) return;
+        if (res.home) setHomePath(res.home);
+        if (res.platform) setPlatform(res.platform);
+        if (res.sep) setSep(res.sep);
+        if (Array.isArray(res.roots) && res.roots.length > 0) setRoots(res.roots);
+
+        if (!res.ok) {
+          if (initialPath.trim()) {
+            const homeRes = await api.listDeviceDirectories(deviceId, "", showHidden);
+            if (cancelled || seq !== reqSeqRef.current) return;
+            if (homeRes.ok) {
+              setCurrentPath(homeRes.path || "");
+              setParentPath(homeRes.parent ?? null);
+              setHomePath(homeRes.home || "");
+              setPlatform(homeRes.platform || "");
+              setSep(homeRes.sep || (deviceOs === "windows" ? "\\" : "/"));
+              setRoots(homeRes.roots || []);
+              setEntries(homeRes.entries || []);
+              setTruncated(Boolean(homeRes.truncated));
+              setFilter("");
+              return;
+            }
+          }
+          setError(res.error || (isZh ? "无法读取目标设备目录" : "Failed to list remote directory"));
+          return;
+        }
+
+        setCurrentPath(res.path || "");
+        setParentPath(res.parent ?? null);
+        setEntries(res.entries || []);
+        setTruncated(Boolean(res.truncated));
+        setFilter("");
+      } catch (e) {
+        if (cancelled || seq !== reqSeqRef.current) return;
+        setError(e instanceof Error ? e.message : isZh ? "无法读取目标设备目录" : "Failed to list remote directory");
+      } finally {
+        if (!cancelled && seq === reqSeqRef.current) setSettledOpenKey(openKey);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, deviceId, deviceOs, initialPath, showHidden, isZh, openKey]);
 
   useEffect(() => {
     if (!open) return;

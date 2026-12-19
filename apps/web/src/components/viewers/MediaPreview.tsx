@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
-import { SiWechat } from "react-icons/si";
+import { SiWechat } from "@/components/icons/BrandIcons";
 import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/lib/media-share";
 import { useMediaInspector } from "./MediaInspectorContext";
 import { ImageViewerModal } from "./ImageViewerModal";
 import { ImagePreview, type ImagePreviewProps } from "./ImagePreview";
-import { detectMediaType, resolveMediaUrl, type ResolvedMedia } from "./media-utils";
+import { detectMediaType, resolveMediaUrl } from "./media-utils";
 import { VideoPlayer } from "./VideoPlayer";
 import { AudioPlayer } from "./AudioPlayer";
 
@@ -48,11 +48,8 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
   const type = detectMediaType(url);
   const [expanded, setExpanded] = useState<boolean>(true);
 
-  const [resolved, setResolved] = useState<ResolvedMedia>(() => resolveMediaUrl(url));
+  const resolved = useMemo(() => resolveMediaUrl(url), [url]);
   const inspector = useMediaInspector();
-  useEffect(() => {
-    setResolved(resolveMediaUrl(url));
-  }, [url]);
 
   const displayTitle = (title && title.includes(".") ? title : "") || resolved.filename || title || "media-file";
   const finalDownloadUrl = resolved.downloadUrl || url;

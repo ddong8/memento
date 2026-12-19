@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { SiWechat } from "react-icons/si";
+import { SiWechat } from "@/components/icons/BrandIcons";
 import { getApiBase } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash, applyInlineVideoAttributes } from "@/lib/video-compat";

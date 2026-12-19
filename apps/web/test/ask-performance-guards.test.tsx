@@ -176,9 +176,10 @@ describe("Ask & Markdown performance guards", () => {
     const extras = await loadRehypeExtras();
     expect(extras.highlight()).toBe(extras.highlight());
     expect(extras.raw()).toBe(extras.raw());
+    expect(extras.sanitize()).toBe(extras.sanitize());
     expect(extras.pluginsHighlight).toHaveLength(1);
-    expect(extras.pluginsRaw).toHaveLength(1);
-    expect(extras.pluginsBoth).toHaveLength(2);
+    expect(extras.pluginsRaw).toHaveLength(2);
+    expect(extras.pluginsBoth).toHaveLength(3);
     vi.restoreAllMocks();
   });
 

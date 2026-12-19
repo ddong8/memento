@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { desktop, mcpSnippets, type CollectStats, type DaemonState, type DesktopInfo, type MementoDesktop } from "@/lib/desktop";
 import { fmt, useI18n } from "@/lib/i18n";
 import { formatBytes } from "@/lib/constants";
@@ -10,11 +10,13 @@ import { BrandMark } from "@/components/aurora/BrandMark";
 import { ExcludedProjectsCard } from "./ProjectExclusion";
 
 const RELEASES = "https://github.com/ddong8/memento/releases/latest";
+const subscribeNoop = () => () => {};
+const getServerBridge = () => undefined as MementoDesktop | null | undefined;
 
 export function CollectorView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const { t } = useI18n();
   const c = t.collector;
-  const [bridge, setBridge] = useState<MementoDesktop | null | undefined>(undefined);
+  const bridge = useSyncExternalStore<MementoDesktop | null | undefined>(subscribeNoop, desktop, getServerBridge);
   const [state, setState] = useState<DaemonState | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [info, setInfo] = useState<DesktopInfo | null>(null);
@@ -24,8 +26,7 @@ export function CollectorView({ hideTopBar = false }: { hideTopBar?: boolean }) 
   const logRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
-    const d = desktop();
-    setBridge(d);
+    const d = bridge;
     if (!d) return;
     const refresh = () => d.daemon.status().then(setState).catch(() => {});
     refresh();
@@ -41,7 +42,7 @@ export function CollectorView({ hideTopBar = false }: { hideTopBar?: boolean }) 
       offLog();
       clearInterval(timer);
     };
-  }, []);
+  }, [bridge]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });

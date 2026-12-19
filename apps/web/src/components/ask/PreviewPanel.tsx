@@ -28,6 +28,47 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+const PREVIEW_IFRAME_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+
+function parseHttpOrigin(rawUrl: string, baseHref?: string): string | null {
+  try {
+    const parsed = baseHref ? new URL(rawUrl, baseHref) : new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin && parsed.origin !== "null" ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validates that an incoming postMessage event strictly originates from our mounted preview iframe
+ * and carries an expected origin (the preview relay origin, same-origin, or the browser-mandated
+ * opaque `"null"` origin when the iframe is sandboxed without `allow-same-origin`).
+ */
+export function isTrustedPreviewMessage(
+  event: Pick<MessageEvent, "origin" | "source">,
+  frameWindow: Window | null | undefined,
+  previewUrl: string,
+  currentOrigin: string,
+  sandboxAttr: string = PREVIEW_IFRAME_SANDBOX,
+): boolean {
+  if (!frameWindow || event.source !== frameWindow) return false;
+  if (!event.origin) return false;
+
+  const expectedOrigin = parseHttpOrigin(previewUrl, currentOrigin || undefined);
+  const safeCurrentOrigin = currentOrigin && currentOrigin !== "null" ? currentOrigin : null;
+
+  if (expectedOrigin && event.origin === expectedOrigin) return true;
+  if (safeCurrentOrigin && event.origin === safeCurrentOrigin) return true;
+
+  // A sandboxed iframe without `allow-same-origin` always posts with opaque origin `"null"`.
+  // Only accept `"null"` when `event.source === frameWindow` already matched our sandboxed frame.
+  const isOpaqueSandboxed = !sandboxAttr.split(/\s+/).includes("allow-same-origin");
+  if (isOpaqueSandboxed && event.origin === "null") return true;
+
+  return false;
+}
+
 export function PreviewPanel({
   deviceId,
   isZh,
@@ -39,7 +80,8 @@ export function PreviewPanel({
 }) {
   const [ports, setPorts] = useState<Port[] | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  const [settledSig, setSettledSig] = useState("");
   const [open, setOpen] = useState<{ port: number; url: string } | null>(null);
   const [frameKey, setFrameKey] = useState(0);
   const [viewport, setViewport] = useState<ViewportPreset>("desktop");
@@ -48,25 +90,39 @@ export function PreviewPanel({
   const [pickedNote, setPickedNote] = useState("");
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      setPorts((await call<{ ports: Port[] }>(`/api/preview/ports?device_id=${encodeURIComponent(deviceId)}`)).ports);
-    } catch (e) {
-      setError((e as Error).message);
-      setPorts(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [deviceId]);
+  const reqSig = `${deviceId}\0${refreshSeq}`;
+  const loading = settledSig !== reqSig;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    call<{ ports: Port[] }>(`/api/preview/ports?device_id=${encodeURIComponent(deviceId)}`)
+      .then((res) => {
+        if (cancelled) return;
+        setPorts(res.ports);
+        setError("");
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError((e as Error).message);
+        setPorts(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSettledSig(reqSig);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceId, reqSig]);
+
+  const load = useCallback(() => {
+    setError("");
+    setRefreshSeq((n) => n + 1);
+  }, []);
 
   const syncDesignModeToFrame = useCallback((enabled: boolean) => {
     try {
+      // Target iframe is sandboxed without `allow-same-origin` (opaque `"null"` origin), so browsers
+      // require `"*"` here; payload contains only a non-sensitive boolean toggle.
       iframeRef.current?.contentWindow?.postMessage({ type: "memento:design-mode", enabled }, "*");
     } catch {
       /* iframe not ready */
@@ -82,7 +138,19 @@ export function PreviewPanel({
     const onMessage = (e: MessageEvent) => {
       const data = e.data;
       if (!data || typeof data !== "object" || data.type !== "memento:element-picked") return;
-      if (iframeRef.current && e.source && e.source !== iframeRef.current.contentWindow) return;
+      const frame = iframeRef.current;
+      const sandboxAttr = frame?.getAttribute("sandbox") ?? PREVIEW_IFRAME_SANDBOX;
+      if (
+        !isTrustedPreviewMessage(
+          e,
+          frame?.contentWindow,
+          open.url,
+          typeof window !== "undefined" ? window.location.origin : "",
+          sandboxAttr,
+        )
+      ) {
+        return;
+      }
       setPicked({
         selector: String(data.selector || ""),
         tag: String(data.tag || ""),
@@ -205,7 +273,7 @@ export function PreviewPanel({
             onLoad={() => syncDesignModeToFrame(designMode)}
             style={{ width: VIEWPORT_WIDTHS[viewport], maxWidth: "100%" }}
             className="h-full min-h-[320px] bg-white border-0 shadow-sm transition-[width] duration-200"
-            sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+            sandbox={PREVIEW_IFRAME_SANDBOX}
           />
         </div>
 

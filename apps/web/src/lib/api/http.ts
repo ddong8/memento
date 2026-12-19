@@ -1,0 +1,199 @@
+import { _getToken, getApiBase, isServerSwitchingInProgress, redirectToLogin } from "../server-endpoint";
+import { LruMap } from "../lru-map";
+import { invalidateDedupeKey } from "../request-dedupe";
+import type { Json } from "../api-types";
+
+export interface FetchOptions extends RequestInit {
+  token?: string;
+  skipCache?: boolean;
+  /** Coalesce simultaneous in-flight GETs even when skipCache is true (used by fresh() / quotas mount bursts). */
+  dedupInflight?: boolean;
+  timeoutMs?: number;
+}
+
+// In-flight GET deduplication: if the same URL is requested while a previous
+// request is still pending, return the same Promise. Cleared on completion.
+const _inflight = new Map<string, Promise<unknown>>();
+// Separate in-flight deduplication for skipCache/fresh GETs so simultaneous mount or wakeup
+// refreshes (e.g. DeviceProvider + Sidebar + AskPage all calling getDevicesFresh) collapse into
+// a single HTTP request — crucial on HTTP/1.1 standalone's 6-connection origin limit.
+const _freshInflight = new Map<string, Promise<unknown>>();
+
+// Short-lived response cache for idempotent GETs (60s), lives for the tab session.
+const MAX_CACHE_ENTRIES = 300;
+const _cache = new LruMap<string, { ts: number; data: unknown }>(MAX_CACHE_ENTRIES);
+const CACHE_TTL_MS = 60_000;
+
+// HTTP ETag cache for conditional GET requests (HTTP 304 Not Modified)
+const MAX_ETAG_ENTRIES = 300;
+const _etagCache = new LruMap<string, { etag: string; data: unknown }>(MAX_ETAG_ENTRIES);
+
+function pruneExpiredCacheEntries(now: number) {
+  for (const [k, entry] of _cache.entries()) {
+    if (now - entry.ts >= CACHE_TTL_MS) {
+      _cache.delete(k);
+    } else {
+      // LruMap preserves insertion/access order; break once non-expired entries are reached
+      break;
+    }
+  }
+}
+
+// Monotonic invalidation epoch: any in-flight GET started before a mutation invalidates
+// the cache must not write its pre-mutation response back into _cache / _etagCache.
+let _cacheEpoch = 0;
+
+export function seedApiEtagCache<T>(path: string, etag: string, data: T) {
+  const base = getApiBase();
+  const urlKey = `${base}${path}`;
+  _etagCache.set(urlKey, { etag, data });
+}
+
+export function invalidateApiCache(prefix?: string) {
+  _cacheEpoch += 1;
+  invalidateDedupeKey(prefix);
+  if (!prefix) {
+    _cache.clear();
+    _etagCache.clear();
+    _inflight.clear();
+    _freshInflight.clear();
+    return;
+  }
+  for (const k of _cache.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _cache.delete(k);
+  for (const k of _etagCache.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _etagCache.delete(k);
+  for (const k of _inflight.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _inflight.delete(k);
+  for (const k of _freshInflight.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _freshInflight.delete(k);
+}
+
+export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
+  const { token, skipCache, dedupInflight, timeoutMs, ...init } = opts;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init.headers as Record<string, string>),
+  };
+  // Public endpoints never attach Authorization and never redirect on 401.
+  // Landing page + install bootstrap probes live here.
+  const isPublic = path.startsWith("/api/public/");
+
+  // Auto-attach JWT from localStorage (explicit token param takes priority,
+  // except for public endpoints which never carry credentials).
+  const jwt = isPublic ? undefined : (token || _getToken());
+  if (jwt) {
+    headers["Authorization"] = `Bearer ${jwt}`;
+  }
+
+  const base = getApiBase();
+  const method = (init.method || "GET").toUpperCase();
+  const fullUrl = `${base}${path}`;
+  const isGet = method === "GET";
+  const cacheKey = isGet && !skipCache ? fullUrl : null;
+  const freshKey = isGet && skipCache && dedupInflight && !init.signal ? fullUrl : null;
+
+  if (cacheKey) {
+    const hit = _cache.get(cacheKey);
+    if (hit) {
+      if (Date.now() - hit.ts < CACHE_TTL_MS) return hit.data as T;
+      _cache.delete(cacheKey);
+    }
+    const pendingFresh = _freshInflight.get(cacheKey) as Promise<T> | undefined;
+    if (pendingFresh) return pendingFresh;
+    const pending = _inflight.get(cacheKey) as Promise<T> | undefined;
+    if (pending) return pending;
+  } else if (freshKey) {
+    const pendingFresh = _freshInflight.get(freshKey) as Promise<T> | undefined;
+    if (pendingFresh) return pendingFresh;
+  }
+
+  const reqEpoch = _cacheEpoch;
+  const etagEntry = isGet && !skipCache ? _etagCache.get(fullUrl) : undefined;
+  if (etagEntry?.etag && !headers["If-None-Match"]) {
+    headers["If-None-Match"] = etagEntry.etag;
+  }
+
+  const run = (async () => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let signal = init.signal;
+    if (timeoutMs && timeoutMs > 0) {
+      const ctrl = new AbortController();
+      if (init.signal) {
+        if (init.signal.aborted) ctrl.abort(init.signal.reason);
+        else init.signal.addEventListener("abort", () => ctrl.abort(init.signal?.reason), { once: true });
+      }
+      timer = setTimeout(() => ctrl.abort(new DOMException("Request timed out", "AbortError")), timeoutMs);
+      signal = ctrl.signal;
+    }
+    let res: Response;
+    try {
+      res = await fetch(fullUrl, { ...init, headers, signal });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (res.status === 304 && etagEntry) {
+      return etagEntry.data as T;
+    }
+    if (!res.ok) {
+      if (res.status === 401 && typeof window !== "undefined" && !isPublic) {
+        if (isServerSwitchingInProgress()) throw new Error("Unauthorized");
+        const onAuthPage = window.location.pathname.startsWith("/auth/");
+        const onLanding = window.location.pathname === "/";
+        localStorage.removeItem("dr_token");
+        if (!onAuthPage && !onLanding) redirectToLogin();
+        throw new Error("Unauthorized");
+      }
+      const text = await res.text().catch(() => "");
+      throw new Error(`API ${res.status}: ${text}`);
+    }
+    const data = (await res.json()) as T;
+    const resEtag = res.headers.get("etag") || res.headers.get("ETag");
+    if (isGet && reqEpoch === _cacheEpoch) {
+      if (cacheKey || freshKey) {
+        const now = Date.now();
+        pruneExpiredCacheEntries(now);
+        _cache.set(fullUrl, { ts: now, data });
+      }
+      if (resEtag) {
+        if (data && typeof data === "object") {
+          (data as { _etag?: string })._etag = resEtag;
+        }
+        _etagCache.set(fullUrl, { etag: resEtag, data });
+      }
+    }
+    return data;
+  })();
+
+  if (cacheKey) {
+    _inflight.set(cacheKey, run);
+    const cleanup = () => {
+      if (_inflight.get(cacheKey) === run) _inflight.delete(cacheKey);
+    };
+    run.then(cleanup, cleanup);
+  } else if (freshKey) {
+    _freshInflight.set(freshKey, run);
+    const cleanup = () => {
+      if (_freshInflight.get(freshKey) === run) _freshInflight.delete(freshKey);
+    };
+    run.then(cleanup, cleanup);
+  }
+  return run;
+}
+
+export function invalidateProfileCache() {
+  invalidateApiCache(`${getApiBase()}/api/profile`);
+}
+
+export function fresh<T>(path: string, opts: FetchOptions = {}): Promise<T> {
+  const fullUrl = `${getApiBase()}${path}`;
+  // Reuse an already in-flight fresh GET for the same URL instead of aborting/duplicating it;
+  // only drop stale cached entries when starting a brand-new network refresh.
+  if (!_freshInflight.has(fullUrl)) {
+    _cache.delete(fullUrl);
+    _etagCache.delete(fullUrl);
+  }
+  return apiFetch<T>(path, { skipCache: true, dedupInflight: true, ...opts });
+}
+
+export const post = <T = Json>(path: string, body?: unknown) =>
+  apiFetch<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const put = <T = Json>(path: string, body: unknown) =>
+  apiFetch<T>(path, { method: "PUT", body: JSON.stringify(body) });

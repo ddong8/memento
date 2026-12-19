@@ -32,6 +32,7 @@ const statusHandlers = new Set<(connected: boolean) => void>();
 let connected = false;
 let started = false;
 let stopped = false;
+let authFailedToken: string | null = null;
 let sessionEpoch = 0;
 let abort: AbortController | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -118,6 +119,7 @@ export function stopLiveEvents(): void {
 
 /** Alias for {@link stopLiveEvents} — full session reset on logout / account switch. */
 export function resetLiveEvents(): void {
+  authFailedToken = null;
   stopLiveEvents();
 }
 
@@ -139,7 +141,10 @@ function setConnected(value: boolean): void {
  */
 export function wakeLiveEvents(): void {
   if (typeof window === "undefined") return;
-  if (!localStorage.getItem("dr_token")) return;
+  const currentToken = localStorage.getItem("dr_token");
+  if (!currentToken) return;
+  if (authFailedToken !== null && currentToken === authFailedToken) return;
+  authFailedToken = null;
   stopped = false;
   if (!started) return;
   if (connected || abort) return;
@@ -180,7 +185,9 @@ function dispatch(event: LiveEvent): void {
 function ensureStarted(): void {
   if (typeof window === "undefined") return;
   if (started) {
-    if (stopped && localStorage.getItem("dr_token")) {
+    const currentToken = localStorage.getItem("dr_token");
+    if (stopped && currentToken && currentToken !== authFailedToken) {
+      authFailedToken = null;
       stopped = false;
       retryDelay = 2_000;
       reconnectSoon(0);
@@ -286,6 +293,12 @@ async function connect(): Promise<void> {
       signal: ctrl.signal,
     });
     if (myEpoch !== sessionEpoch || stopped) return;
+    if (res.status === 401 || res.status === 403) {
+      // Credentials expired or revoked — stop reconnecting immediately until a new token wakes the stream.
+      authFailedToken = token;
+      stopLiveEvents();
+      return;
+    }
     if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

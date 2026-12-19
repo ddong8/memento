@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type GuardOverview } from "@/lib/api-client";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { Chip } from "@/components/aurora/primitives";
@@ -59,18 +59,22 @@ export default function CompletionGuard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setData(await api.getGuard());
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, []);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let alive = true;
+    api
+      .getGuard()
+      .then((res) => {
+        if (!alive) return;
+        setData(res);
+        setError(null);
+      })
+      .catch((e) => {
+        if (alive) setError((e as Error).message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const toggle = async () => {
     if (!data) return;

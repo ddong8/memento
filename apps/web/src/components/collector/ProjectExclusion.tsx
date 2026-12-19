@@ -81,11 +81,19 @@ export function ExcludeProjectDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const reqKey = open && name.trim() ? name : "";
+  const [prevReqKey, setPrevReqKey] = useState(reqKey);
+  if (reqKey !== prevReqKey) {
+    setPrevReqKey(reqKey);
+    if (reqKey) {
+      setPreview(null);
+      setError(null);
+    }
+  }
+
   useEffect(() => {
     if (!open || !name.trim()) return;
     let alive = true;
-    setPreview(null);
-    setError(null);
     exclusionsApi.preview(name).then((p) => alive && setPreview(p)).catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;
@@ -217,8 +225,19 @@ export function ExcludedProjectsCard() {
     }
   }, []);
   useEffect(() => {
-    void load();
-  }, [load]);
+    let alive = true;
+    exclusionsApi
+      .list()
+      .then((list) => {
+        if (alive) setItems(list);
+      })
+      .catch((e) => {
+        if (alive) setError((e as Error).message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
   // While a cleanup runs, look again every few seconds (pauses when tab is hidden)
   const isPurging = Boolean(items?.some((e) => e.state === "purging"));
   useVisibilityPoll(

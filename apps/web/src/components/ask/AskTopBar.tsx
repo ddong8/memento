@@ -74,8 +74,8 @@ export const AskTopBar = memo(function AskTopBar({
   const openStudio = () => {
     if (typeof window.__memento_navigate === "function") {
       window.__memento_navigate("/studio");
-    } else {
-      window.location.assign("/studio");
+    } else if (typeof window !== "undefined") {
+      window.location.assign(new URL("/studio", window.location.origin).toString());
     }
   };
   const { theme, toggleTheme } = useTheme();

@@ -49,9 +49,11 @@ export function LocalServerCard({
   const [remotePassword, setRemotePassword] = useState("");
   const [migrateMsg, setMigrateMsg] = useState("");
 
-  useEffect(() => {
+  const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpenMobileConnect);
+  if (defaultOpenMobileConnect !== prevDefaultOpen) {
+    setPrevDefaultOpen(defaultOpenMobileConnect);
     if (defaultOpenMobileConnect) setShowMobileConnect(true);
-  }, [defaultOpenMobileConnect]);
+  }
 
   const refresh = useCallback(async () => {
     if (!bridge) return;
@@ -63,8 +65,20 @@ export function LocalServerCard({
   }, [bridge]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (!bridge) return;
+    let alive = true;
+    bridge
+      .status()
+      .then((next) => {
+        if (alive) setSt(next);
+      })
+      .catch(() => {
+        if (alive) setSt(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [bridge]);
 
   useEffect(() => {
     if (!bridge) return;

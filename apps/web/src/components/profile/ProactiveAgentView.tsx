@@ -110,8 +110,31 @@ export function ProactiveAgentView() {
   };
 
   useEffect(() => {
-    loadData(Boolean(_cachedSettingsSnapshot));
+    let alive = true;
+    Promise.allSettled([api.getProactiveSettings(), api.getMissions()])
+      .then(([settingsRes, missionsRes]) => {
+        if (!alive) return;
+        if (settingsRes.status === "fulfilled") {
+          setSettings(settingsRes.value);
+          _cachedSettingsSnapshot = settingsRes.value;
+        } else {
+          console.error("Failed to load proactive settings", settingsRes.reason);
+        }
+        if (missionsRes.status === "fulfilled") {
+          setMissions(missionsRes.value);
+          _cachedMissionsSnapshot = missionsRes.value;
+        } else {
+          console.error("Failed to load missions", missionsRes.reason);
+        }
+      })
+      .finally(() => {
+        if (alive) {
+          setLoading(false);
+          setMissionsLoading(false);
+        }
+      });
     return () => {
+      alive = false;
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     };
   }, []);

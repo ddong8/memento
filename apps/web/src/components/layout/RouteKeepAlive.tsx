@@ -148,19 +148,15 @@ interface RouteKeepAliveProps {
  */
 const WEBGL_HEAVY_ROUTES = new Set(["/memory", "/memory/persona", "/skills"]);
 
+interface KeptEntry {
+  children: React.ReactNode;
+  router: RouterView;
+  keptView: KeptView;
+}
+
 export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
   const pathname = usePathname();
   const currentKey = getRouteKeepAliveKey(pathname);
-
-  // Managed list of mounted route keys to ensure safe React reconciliation
-  const [mountedKeys, setMountedKeys] = useState<string[]>(() => (currentKey ? [currentKey] : []));
-  const viewsCacheRef = useRef<Record<string, React.ReactNode>>({});
-  const routerViewsRef = useRef<Record<string, RouterView>>({});
-  const keptViewsRef = useRef<Record<string, KeptView>>({});
-  const lruOrderRef = useRef<string[]>(currentKey ? [currentKey] : []);
-  const scrollMapRef = useRef<Record<string, number>>({});
-  const activeKeyRef = useRef<string | null>(currentKey);
-  const shownKeysRef = useRef<Set<string>>(new Set());
 
   const liveRouter: RouterView = {
     layout: useContext(LayoutRouterContext),
@@ -170,20 +166,64 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
     navigation: useContext(NavigationPromisesContext),
   };
 
-  // Always update the cached view of the current active route with latest children
-  if (currentKey) {
-    viewsCacheRef.current[currentKey] = children;
-    routerViewsRef.current[currentKey] = liveRouter;
-    keptViewsRef.current[currentKey] ??= { shownListeners: new Set() };
+  // Managed map of mounted route keys and their preserved snapshots/contexts (render-driving state)
+  const [keptEntries, setKeptEntries] = useState<Record<string, KeptEntry>>(() =>
+    currentKey
+      ? {
+          [currentKey]: {
+            children,
+            router: liveRouter,
+            keptView: { shownListeners: new Set() },
+          },
+        }
+      : {},
+  );
+  const keptEntriesRef = useRef(keptEntries);
+  const lruOrderRef = useRef<string[]>(currentKey ? [currentKey] : []);
+  const scrollMapRef = useRef<Record<string, number>>({});
+  const activeKeyRef = useRef<string | null>(currentKey);
+  const shownKeysRef = useRef<Set<string>>(new Set());
+
+  // Sync current active route snapshot into render state immediately (zero blank frame, no ref access during render)
+  const currentEntry = currentKey ? keptEntries[currentKey] : undefined;
+  const needsEntrySync = Boolean(
+    currentKey &&
+      (!currentEntry ||
+        currentEntry.children !== children ||
+        currentEntry.router.layout !== liveRouter.layout ||
+        currentEntry.router.pathname !== liveRouter.pathname ||
+        currentEntry.router.searchParams !== liveRouter.searchParams ||
+        currentEntry.router.params !== liveRouter.params ||
+        currentEntry.router.navigation !== liveRouter.navigation),
+  );
+  if (currentKey && needsEntrySync) {
+    setKeptEntries((prev) => {
+      const cur = prev[currentKey];
+      if (
+        cur &&
+        cur.children === children &&
+        cur.router.layout === liveRouter.layout &&
+        cur.router.pathname === liveRouter.pathname &&
+        cur.router.searchParams === liveRouter.searchParams &&
+        cur.router.params === liveRouter.params &&
+        cur.router.navigation === liveRouter.navigation
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [currentKey]: {
+          children,
+          router: liveRouter,
+          keptView: cur?.keptView ?? { shownListeners: new Set() },
+        },
+      };
+    });
   }
 
-  // Ensure currentKey is tracked immediately during render phase (zero blank frame)
-  if (currentKey && !mountedKeys.includes(currentKey)) {
-    setMountedKeys((prev) => (prev.includes(currentKey) ? prev : [...prev, currentKey]));
-  }
-
-  const effectiveMountedKeys =
-    currentKey && !mountedKeys.includes(currentKey) ? [...mountedKeys, currentKey] : mountedKeys;
+  useIsomorphicLayoutEffect(() => {
+    keptEntriesRef.current = keptEntries;
+  });
 
   // Safely update LRU order on route change
   useIsomorphicLayoutEffect(() => {
@@ -198,6 +238,7 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
   // Safely manage WebGL isolation and memory bounds in lifecycle commit phase (not during render)
   useEffect(() => {
     if (!currentKey) return;
+    let cancelled = false;
 
     const isMobile =
       typeof window !== "undefined" &&
@@ -224,31 +265,40 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
 
     lruOrderRef.current = updatedKeys;
 
-    // Clean up cache objects for evicted routes
-    for (const key of Object.keys(viewsCacheRef.current)) {
+    // Clean up non-render metadata for evicted routes and trim dormant entries asynchronously
+    for (const key of Object.keys(keptEntriesRef.current)) {
       if (!updatedKeys.includes(key) && key !== currentKey) {
-        delete viewsCacheRef.current[key];
-        delete routerViewsRef.current[key];
-        delete keptViewsRef.current[key];
         shownKeysRef.current.delete(key);
         delete scrollMapRef.current[key];
       }
     }
 
-    setMountedKeys((prev) => {
-      const next = prev.filter((k) => updatedKeys.includes(k) || k === currentKey);
-      if (next.length === prev.length && next.every((k, i) => k === prev[i])) {
-        return prev;
-      }
-      return next;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setKeptEntries((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = prevKeys.filter((k) => updatedKeys.includes(k) || k === currentKey);
+        if (nextKeys.length === prevKeys.length) return prev;
+        const next: Record<string, KeptEntry> = {};
+        for (const k of nextKeys) next[k] = prev[k]!;
+        return next;
+      });
     });
 
     // 3. Gentle idle WebGL release when away from 3D heavy routes:
     // Preserves instant switching on quick back-and-forth navigation, but releases dormant
     // WebGL contexts after an idle window (45s on mobile, 5m on desktop) or when mobile enters background.
-    if (WEBGL_HEAVY_ROUTES.has(currentKey)) return;
+    if (WEBGL_HEAVY_ROUTES.has(currentKey)) {
+      return () => {
+        cancelled = true;
+      };
+    }
     const hasDormantWebGL = updatedKeys.some((k) => k !== currentKey && WEBGL_HEAVY_ROUTES.has(k));
-    if (!hasDormantWebGL) return;
+    if (!hasDormantWebGL) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const evictDormantWebGL = () => {
       if (activeKeyRef.current && WEBGL_HEAVY_ROUTES.has(activeKeyRef.current)) return;
@@ -257,18 +307,19 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
       );
       if (keep.length === lruOrderRef.current.length) return;
       lruOrderRef.current = keep;
-      for (const key of Object.keys(viewsCacheRef.current)) {
+      for (const key of Object.keys(keptEntriesRef.current)) {
         if (key !== activeKeyRef.current && WEBGL_HEAVY_ROUTES.has(key)) {
-          delete viewsCacheRef.current[key];
-          delete routerViewsRef.current[key];
-          delete keptViewsRef.current[key];
           shownKeysRef.current.delete(key);
           delete scrollMapRef.current[key];
         }
       }
-      setMountedKeys((prev) => {
-        const next = prev.filter((k) => k === activeKeyRef.current || !WEBGL_HEAVY_ROUTES.has(k));
-        return next.length === prev.length ? prev : next;
+      setKeptEntries((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = prevKeys.filter((k) => k === activeKeyRef.current || !WEBGL_HEAVY_ROUTES.has(k));
+        if (nextKeys.length === prevKeys.length) return prev;
+        const next: Record<string, KeptEntry> = {};
+        for (const k of nextKeys) next[k] = prev[k]!;
+        return next;
       });
     };
 
@@ -281,6 +332,7 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
     };
     document.addEventListener("visibilitychange", onVisChange);
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisChange);
     };
@@ -302,7 +354,7 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
 
     // A view shown before, hidden since, is back (not one just opened for the first time)
     if (currentKey && currentKey !== prevKey && shownKeysRef.current.has(currentKey)) {
-      for (const listener of keptViewsRef.current[currentKey]?.shownListeners ?? []) {
+      for (const listener of keptEntriesRef.current[currentKey]?.keptView.shownListeners ?? []) {
         try {
           listener();
         } catch (err) {
@@ -313,13 +365,16 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
     if (currentKey) shownKeysRef.current.add(currentKey);
   }, [currentKey]);
 
+  const mountedKeys = Object.keys(keptEntries);
+
   return (
     <>
-      {effectiveMountedKeys.map((key) => {
+      {mountedKeys.map((key) => {
+        const entry = keptEntries[key]!;
         const isCurrent = key === currentKey;
         // Current route always receives latest live children; dormant routes display their preserved cache
-        const content = isCurrent ? children : viewsCacheRef.current[key];
-        const router = isCurrent ? liveRouter : (routerViewsRef.current[key] ?? liveRouter);
+        const content = isCurrent ? children : entry.children;
+        const router = isCurrent ? liveRouter : entry.router;
         return (
           <div
             key={key}
@@ -335,7 +390,7 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
               pointerEvents: isCurrent ? "auto" : "none",
             }}
           >
-            <KeptViewContext.Provider value={keptViewsRef.current[key] ?? null}>
+            <KeptViewContext.Provider value={entry.keptView}>
               <RouterViewProvider view={router}>
                 <ErrorBoundary variant="page" label={key}>
                   <Activity mode={isCurrent || LIVE_WHILE_HIDDEN.has(key) ? "visible" : "hidden"}>{content}</Activity>

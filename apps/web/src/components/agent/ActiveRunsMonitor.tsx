@@ -78,9 +78,11 @@ export default function ActiveRunsMonitor() {
   // Read by the polling and event handlers, so switching conversations does not rebuild them (each
   // rebuild fetched the run list again)
   const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
   const currentConvIdRef = useRef(currentConvId);
-  currentConvIdRef.current = currentConvId;
+  useEffect(() => {
+    pathnameRef.current = pathname;
+    currentConvIdRef.current = currentConvId;
+  }, [pathname, currentConvId]);
   // The user is looking at this conversation right now. A new chat being written is not looking at
   // any run: one ending elsewhere then still notifies.
   const isWatching = useCallback((convId: string) => {
@@ -100,6 +102,7 @@ export default function ActiveRunsMonitor() {
   const [isWide, setIsWide] = useState<boolean>(false);
   const { collapsed: sidebarCollapsed } = useSidebar();
   const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(new Set());
+  const [notifyingConvIds, setNotifyingConvIds] = useState<Set<string>>(new Set());
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -220,7 +223,6 @@ export default function ActiveRunsMonitor() {
   // Local ticker every 1000ms for smooth elapsed seconds updates (only active when needed and visible)
   useEffect(() => {
     if (!hasActiveRuns && !hasVisibleNotifications) return;
-    setNow(Date.now());
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       setNow(Date.now());
@@ -282,8 +284,15 @@ export default function ActiveRunsMonitor() {
             );
             if (!completedNoticeTimerRef.current.has(r.conversation_id)) {
               const cid = r.conversation_id;
+              setNotifyingConvIds((prev) => addBoundedDismissed(prev, cid));
               const noticeTimer = setTimeout(() => {
                 completedNoticeTimerRef.current.delete(cid);
+                setNotifyingConvIds((prev) => {
+                  if (!prev.has(cid)) return prev;
+                  const next = new Set(prev);
+                  next.delete(cid);
+                  return next;
+                });
                 setDismissedNotificationIds((prev) => addBoundedDismissed(prev, cid));
               }, 6000);
               setBoundedMap(completedNoticeTimerRef.current, cid, noticeTimer);
@@ -293,6 +302,7 @@ export default function ActiveRunsMonitor() {
       });
 
       activeIdsRef.current = currentActiveIds;
+      setNow(Date.now());
       setRuns(sanitizedData);
       if (typeof window !== "undefined") {
         window.dispatchEvent(
@@ -346,6 +356,7 @@ export default function ActiveRunsMonitor() {
         const alreadyNotified = notifiedConvIdsRef.current.has(convId);
         addBoundedSet(notifiedConvIdsRef.current, convId);
         const isActivelyWatching = isWatching(convId);
+        setNow(Date.now());
         setRuns((prev) => {
           const target = prev.find((r) => r.conversation_id === convId);
           if (target && !isActivelyWatching && !alreadyNotified) {
@@ -385,11 +396,23 @@ export default function ActiveRunsMonitor() {
         }
         notifiedConvIdsRef.current.delete(convId);
         seenFinishedWhileVisibleRef.current.delete(convId);
+        const existingTimer = completedNoticeTimerRef.current.get(convId);
+        if (existingTimer) {
+          clearTimeout(existingTimer);
+          completedNoticeTimerRef.current.delete(convId);
+        }
+        setNotifyingConvIds((prev) => {
+          if (!prev.has(convId)) return prev;
+          const next = new Set(prev);
+          next.delete(convId);
+          return next;
+        });
         setDismissedNotificationIds((prev) => {
           const next = new Set(prev);
           next.delete(convId);
           return next;
         });
+        setNow(Date.now());
       }
       scheduleFetchRuns(fetchRuns, 150);
     };
@@ -523,6 +546,7 @@ export default function ActiveRunsMonitor() {
           if (!r.done) nextActiveIds.add(r.conversation_id);
         });
         activeIdsRef.current = nextActiveIds;
+        setNow(Date.now());
         setRuns(sanitizedRecent);
         if (typeof window !== "undefined") {
           window.dispatchEvent(
@@ -607,7 +631,7 @@ export default function ActiveRunsMonitor() {
     .filter(
       (r) =>
         r.done &&
-        completedNoticeTimerRef.current.has(r.conversation_id) &&
+        notifyingConvIds.has(r.conversation_id) &&
         !dismissedNotificationIds.has(r.conversation_id) &&
         now / 1000 - (r.finished_at || 0) < 20,
     )
@@ -657,6 +681,12 @@ export default function ActiveRunsMonitor() {
       clearTimeout(timer);
       completedNoticeTimerRef.current.delete(convId);
     }
+    setNotifyingConvIds((prev) => {
+      if (!prev.has(convId)) return prev;
+      const next = new Set(prev);
+      next.delete(convId);
+      return next;
+    });
     setDismissedNotificationIds((prev) => addBoundedDismissed(prev, convId));
   };
 

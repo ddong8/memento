@@ -49,34 +49,6 @@ const PUBLIC_PATHS = [
   "/support",
 ];
 
-/// Post the user's collector token to the parent window (the Memento
-/// desktop app) so it can configure + start the collector daemon. Only
-/// fires when we know we're embedded by the desktop client: the URL
-/// carries `?embed=memento` on first arrival, persisted via
-/// sessionStorage so it survives the login redirect chain.
-function maybePostTokenToDesktop(collectorToken: string | null | undefined) {
-  if (typeof window === "undefined" || !collectorToken) return;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("embed") === "memento") {
-      sessionStorage.setItem("memento_embed", "1");
-    }
-    if (sessionStorage.getItem("memento_embed") !== "1") return;
-    if (window.parent && window.parent !== window) {
-      // targetOrigin "*": the parent is the desktop's tauri:// custom
-      // protocol whose origin we can't reliably know — token also lives
-      // in this iframe's localStorage so this hand-off doesn't widen
-      // exposure beyond what the iframe itself already has.
-      window.parent.postMessage(
-        { type: "memento:token", collector_token: collectorToken },
-        "*",
-      );
-    }
-  } catch {
-    /* sessionStorage / postMessage unavailable — silent */
-  }
-}
-
 /** Notify Electron main right after sign-in so the local daemon starts before /ask mounts. */
 async function notifyDesktopSignedIn(collectorToken: string | null | undefined): Promise<void> {
   const fn = desktop()?.auth?.signedIn;
@@ -147,18 +119,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isHandoffPath = pathname === "/auth/handoff" || pathname === "/auth/desktop";
   const loading = !hydrated || (!isHandoffPath && Boolean(token) && !user && mePending);
   const didVerifyMountRef = useRef(false);
-
-  // Sticky embed marker: the desktop loads the iframe with ?embed=memento
-  // on the first request, but AuthProvider's redirect to /auth/login
-  // strips query params. Stash it in sessionStorage on mount so login /
-  // register success can still tell whether to post the token back.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("embed") === "memento") {
-      try { sessionStorage.setItem("memento_embed", "1"); } catch { /* noop */ }
-    }
-  }, []);
 
   useEffect(() => {
     if (!hydrated || didVerifyMountRef.current) return;
@@ -242,7 +202,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const me = await api.getMe(res.access_token);
     // Desktop hand-off: start the local daemon via Electron IPC BEFORE flipping React auth state,
     // so auto-redirect effects on /auth/* never abort the IPC handoff or race ahead of daemon boot.
-    maybePostTokenToDesktop(me.collector_token);
     await notifyDesktopSignedIn(me.collector_token);
     setUser(me);
     setMePending(false);
@@ -254,7 +213,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("dr_token", newToken);
     wakeLiveEvents();
     const me = await api.getMe(newToken);
-    maybePostTokenToDesktop(me.collector_token);
     await notifyDesktopSignedIn(me.collector_token);
     setUser(me);
     setMePending(false);
@@ -267,13 +225,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    const currentToken = token ?? getClientAuthToken();
+    if (currentToken) {
+      void api.logout(currentToken).catch(() => {});
+    }
     localStorage.removeItem("dr_token");
     resetUserSessionState();
     setUser(null);
     setMePending(false);
     setToken(null);
     router.replace("/auth/login");
-  }, [router, setToken]);
+  }, [router, setToken, token]);
 
   const refreshMe = useCallback(async () => {
     if (!token) return null;

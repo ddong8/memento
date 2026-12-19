@@ -7,9 +7,14 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, DocumentDetail } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
+import dynamic from "next/dynamic";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
-import ConfigViewer from "@/components/viewers/ConfigViewer";
 import { VideoPlayer, AudioPlayer } from "@/components/viewers/MediaPreview";
+
+const ConfigViewer = dynamic(() => import("@/components/viewers/ConfigViewer"), {
+  ssr: false,
+  loading: () => <div className="p-4 text-xs text-[var(--aurora-fg3)]">...</div>,
+});
 import { detectMediaType } from "@/components/viewers/media-utils";
 import { ToolGlyph, CategoryIcon } from "@/components/aurora/Icon";
 import { Chip, Glass } from "@/components/aurora/primitives";

@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
-import { SiWechat } from "react-icons/si";
+import { SiWechat } from "@/components/icons/BrandIcons";
 import { showInAppToast } from "@/lib/native-notify";
 import { getShareToWeChatLabel, shareMediaFile, startDesktopFileDrag } from "@/lib/media-share";
 import { useMediaInspector } from "./MediaInspectorContext";
-import { formatTime, resolveMediaUrl, useDirectSrc, type ResolvedMedia } from "./media-utils";
+import { formatTime, resolveMediaUrl, useDirectSrc } from "./media-utils";
 import { useMediaSessionIntegration } from "./media-session";
 
 export interface AudioPlayerProps {
@@ -25,10 +25,7 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
   const [copied, setCopied] = useState<boolean>(false);
   const inspector = useMediaInspector();
 
-  const [resolved, setResolved] = useState<ResolvedMedia>(() => resolveMediaUrl(src));
-  useEffect(() => {
-    setResolved(resolveMediaUrl(src));
-  }, [src]);
+  const resolved = useMemo(() => resolveMediaUrl(src), [src]);
 
   const { downloadUrl: resolvedDownload, localPath, filename: resolvedFilename } = resolved;
   // Straight from its device when it can be (lib/p2p), else through the server

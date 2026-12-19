@@ -120,15 +120,25 @@ export default function PersonaPage() {
     }
   };
 
-  const load = useCallback(async () => {
-    try {
-      const [profile, corrections, daily, avatar, uBlueprint] = await Promise.all([
-        api.getProfile(),
-        api.getCorrections().catch(() => ({}) as Record<string, unknown>),
-        api.getDailyDates(30).catch(() => [] as DailyDate[]),
-        api.getAvatarSettings().catch(() => null),
-        api.getUserBlueprint(false).catch(() => null),
-      ]);
+  const fetchPersonaSnapshot = useCallback(async () => {
+    const [profile, corrections, daily, avatar, uBlueprint] = await Promise.all([
+      api.getProfile(),
+      api.getCorrections().catch(() => ({}) as Record<string, unknown>),
+      api.getDailyDates(30).catch(() => [] as DailyDate[]),
+      api.getAvatarSettings().catch(() => null),
+      api.getUserBlueprint(false).catch(() => null),
+    ]);
+    return { profile, corrections, daily, avatar, uBlueprint };
+  }, []);
+
+  const applyPersonaSnapshot = useCallback(
+    ({
+      profile,
+      corrections,
+      daily,
+      avatar,
+      uBlueprint,
+    }: Awaited<ReturnType<typeof fetchPersonaSnapshot>>) => {
       if (uBlueprint) {
         setUserBlueprint(uBlueprint);
       }
@@ -195,14 +205,31 @@ export default function PersonaPage() {
       };
 
       setError(null);
+    },
+    [],
+  );
+
+  const load = useCallback(async () => {
+    try {
+      applyPersonaSnapshot(await fetchPersonaSnapshot());
     } catch (e) {
       setError((e as Error).message);
     }
-  }, []);
+  }, [applyPersonaSnapshot, fetchPersonaSnapshot]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let cancelled = false;
+    fetchPersonaSnapshot()
+      .then((snapshot) => {
+        if (!cancelled) applyPersonaSnapshot(snapshot);
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchPersonaSnapshot, applyPersonaSnapshot]);
 
   const run = async (kind: NonNullable<typeof busy>, fn: () => Promise<unknown>) => {
     setBusy(kind);

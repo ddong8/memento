@@ -63,8 +63,22 @@ export default function TasksPage() {
   }, []);
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    let cancelled = false;
+    api
+      .listDeviceTasks(undefined, undefined, 30)
+      .then((list) => {
+        if (!cancelled) setTasks(list);
+      })
+      .catch(() => {
+        /* transient — the next tick retries */
+      })
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Re-poll only while something is unfinished; stop once everything settles
   // so an idle page isn't hitting the API forever.

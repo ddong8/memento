@@ -184,8 +184,23 @@ export default function PlanPage() {
       router.replace(`/auth/login?next=${encodeURIComponent(`/plans/${planId}`)}`);
       return;
     }
-    load();
-  }, [load, router, planId]);
+    let cancelled = false;
+    api
+      .getPlan(planId)
+      .then((next) => {
+        if (cancelled) return;
+        setPlan(next);
+        setError(null);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        const msg = (e as Error).message;
+        setError(msg.includes("404") ? "协作任务不存在，或不属于当前账号" : msg);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [router, planId]);
 
   const open = !!plan && OPEN_PLAN.has(plan.status);
   useVisibilityPoll(

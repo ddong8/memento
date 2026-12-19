@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   studioApi,
   type ColabSessionItem,
@@ -90,7 +90,7 @@ export function StudioComputePanel({
   onNotify,
 }: Props) {
   const [config, setConfig] = useState<StudioComputeConfig>(DEFAULT_CONFIG);
-  const [configLoaded, setConfigLoaded] = useState(false);
+  const configLoadedRef = useRef(false);
   const [busy, setBusy] = useState("");
   const [copiedUrl, setCopiedUrl] = useState("");
   const [showBind, setShowBind] = useState(false);
@@ -105,9 +105,9 @@ export function StudioComputePanel({
         const res = await studioApi.computeAccount(refresh);
         onAccountChange(res.account);
         onComputeChange(res.compute);
-        if (res.config && (!configLoaded || refresh)) {
+        if (res.config && (!configLoadedRef.current || refresh)) {
           setConfig(res.config);
-          setConfigLoaded(true);
+          configLoadedRef.current = true;
         }
         if (refresh) {
           onNotify(true, "已从 Google Colab 实时同步最新额度与实例状态");
@@ -118,12 +118,27 @@ export function StudioComputePanel({
         if (refresh) setBusy("");
       }
     },
-    [configLoaded, onAccountChange, onComputeChange, onNotify]
+    [onAccountChange, onComputeChange, onNotify]
   );
 
   useEffect(() => {
-    void fetchAccount(false);
-  }, [fetchAccount]);
+    let alive = true;
+    studioApi
+      .computeAccount(false)
+      .then((res) => {
+        if (!alive) return;
+        onAccountChange(res.account);
+        onComputeChange(res.compute);
+        if (res.config && !configLoadedRef.current) {
+          setConfig(res.config);
+          configLoadedRef.current = true;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [onAccountChange, onComputeChange]);
 
   const st = compute?.status || "offline";
   const isReady = st === "ready";

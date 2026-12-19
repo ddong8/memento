@@ -70,25 +70,59 @@ function ConversationViewerContent({
 }) {
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const inspector = useMediaInspector();
-  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [settledDocId, setSettledDocId] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
   const offsetRef = useRef(0);
   const loadingRef = useRef(false);
-  const measuredHeightsRef = useRef<Map<number, number>>(new Map());
+  const [measuredHeights, setMeasuredHeights] = useState<ReadonlyMap<number, number>>(() => new Map());
+  const pendingHeightsRef = useRef<Map<number, number>>(new Map());
   const heightFlushRafRef = useRef<number>(0);
-  const [layoutVersion, setLayoutVersion] = useState(0);
   const [viewport, setViewport] = useState<{ scrollTop: number; height: number }>({ scrollTop: 0, height: 720 });
   const { t, locale } = useI18n();
 
+  const [prevDocId, setPrevDocId] = useState(documentId);
+  if (documentId !== prevDocId) {
+    setPrevDocId(documentId);
+    setMessages([]);
+    setMeasuredHeights(new Map());
+    setHasMore(true);
+    setViewport((prev) => ({ ...prev, scrollTop: 0 }));
+  }
+
+  const loading = loadingMore || settledDocId !== documentId;
+
   const reportRowHeight = useCallback((index: number, height: number) => {
-    const prev = measuredHeightsRef.current.get(index);
-    if (prev !== undefined && Math.abs(prev - height) < 4) return;
-    measuredHeightsRef.current.set(index, height);
+    const queued = pendingHeightsRef.current.get(index);
+    if (queued !== undefined && Math.abs(queued - height) < 4) return;
+    pendingHeightsRef.current.set(index, height);
     if (!heightFlushRafRef.current) {
       heightFlushRafRef.current = requestAnimationFrame(() => {
         heightFlushRafRef.current = 0;
-        setLayoutVersion((v) => v + 1);
+        const batch = pendingHeightsRef.current;
+        if (batch.size === 0) return;
+        const updates = Array.from(batch.entries());
+        batch.clear();
+        setMeasuredHeights((prev) => {
+          let changed = false;
+          for (const [idx, h] of updates) {
+            const cur = prev.get(idx);
+            if (cur === undefined || Math.abs(cur - h) >= 4) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
+          const next = new Map(prev);
+          for (const [idx, h] of updates) {
+            const cur = next.get(idx);
+            if (cur === undefined || Math.abs(cur - h) >= 4) {
+              next.set(idx, h);
+            }
+          }
+          return next;
+        });
       });
     }
   }, []);
@@ -116,7 +150,7 @@ function ConversationViewerContent({
   const loadMore = async () => {
     if (loadingRef.current || !hasMore) return;
     loadingRef.current = true;
-    setLoading(true);
+    setLoadingMore(true);
     try {
       const res = await api.getMessages(documentId, offsetRef.current, 50);
       if (res.messages.length > 0) {
@@ -131,20 +165,35 @@ function ConversationViewerContent({
     } catch (e) {
       console.error("Failed to load messages:", e);
     } finally {
-      setLoading(false);
+      setLoadingMore(false);
       loadingRef.current = false;
     }
   };
 
   useEffect(() => {
-    setMessages([]);
-    measuredHeightsRef.current.clear();
+    let alive = true;
+    pendingHeightsRef.current.clear();
     offsetRef.current = 0;
-    loadingRef.current = false;
-    setHasMore(true);
-    setViewport((prev) => ({ ...prev, scrollTop: 0 }));
-    loadMore();
-  }, [documentId]); // eslint-disable-line react-hooks/exhaustive-deps
+    loadingRef.current = true;
+    api
+      .getMessages(documentId, 0, 50)
+      .then((res) => {
+        if (!alive) return;
+        setMessages(res.messages);
+        offsetRef.current = res.messages.length;
+        setHasMore(res.messages.length < res.total);
+      })
+      .catch((e) => {
+        if (alive) console.error("Failed to load messages:", e);
+      })
+      .finally(() => {
+        loadingRef.current = false;
+        if (alive) setSettledDocId(documentId);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [documentId]);
 
   const handleScroll = () => {
     const el = containerRef.current;
@@ -187,13 +236,12 @@ function ConversationViewerContent({
 
   const virtualWindow = useMemo(() => {
     if (messages.length <= MSG_VIRTUALIZE_THRESHOLD) return null;
-    void layoutVersion;
     const offsets: number[] = new Array(messages.length);
     const heights: number[] = new Array(messages.length);
     let y = 0;
     for (let i = 0; i < messages.length; i++) {
       offsets[i] = y;
-      const h = measuredHeightsRef.current.get(i) ?? estimateMessageHeight(messages[i]!);
+      const h = measuredHeights.get(i) ?? estimateMessageHeight(messages[i]!);
       heights[i] = h;
       y += h + MSG_GAP_PX;
     }
@@ -216,7 +264,7 @@ function ConversationViewerContent({
     const bottomSpacer =
       lastIdx >= 0 ? Math.max(0, totalHeight - (offsets[lastIdx]! + heights[lastIdx]! + MSG_GAP_PX)) : 0;
     return { startIdx, endIdx, topSpacer, bottomSpacer };
-  }, [messages, layoutVersion, viewport.scrollTop, viewport.height]);
+  }, [messages, measuredHeights, viewport.scrollTop, viewport.height]);
 
   return (
     <div className="flex h-[calc(100dvh-8rem)] sm:h-[calc(100dvh-10rem)] md:h-[calc(100dvh-12rem)] min-w-0 overflow-hidden">

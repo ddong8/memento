@@ -66,8 +66,33 @@ export default function TaskPage() {
       router.replace(`/auth/login?next=${encodeURIComponent(`/tasks/${taskId}`)}`);
       return;
     }
-    load();
-  }, [load, router, taskId]);
+    let cancelled = false;
+    invalidateApiCache(`${getApiBase()}/api/tasks/${taskId}`);
+    api
+      .getDeviceTask(taskId)
+      .then((loaded) => {
+        if (cancelled) return;
+        const convId = String((loaded?.payload as Record<string, unknown> | undefined)?.conversation_id || "").trim();
+        if (convId) {
+          if (typeof window !== "undefined" && typeof window.__memento_navigate === "function") {
+            window.__memento_navigate(`/ask?id=${encodeURIComponent(convId)}&scroll=bottom`);
+          } else {
+            router.replace(`/ask?id=${encodeURIComponent(convId)}&scroll=bottom`);
+          }
+          return;
+        }
+        setTask(loaded);
+        setError(null);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        const msg = (e as Error).message;
+        setError(msg.includes("404") ? "任务不存在，或不属于当前账号" : msg);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [router, taskId]);
 
   const isPolling = Boolean(task && !TERMINAL.has(task.status));
   useVisibilityPoll(

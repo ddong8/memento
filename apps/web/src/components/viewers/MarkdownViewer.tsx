@@ -492,13 +492,124 @@ function VideoInspectorCard({
 // createLowlight(common) (37x registerLanguage) on every single message render (40 messages = 1480 registrations).
 type PluginList = NonNullable<MarkdownOptions["rehypePlugins"]>;
 type RemarkPluginList = NonNullable<MarkdownOptions["remarkPlugins"]>;
+type SanitizeSchema = import("rehype-sanitize").Options;
 type RehypeExtras = {
   raw: () => ReturnType<typeof import("rehype-raw").default>;
+  sanitize: () => ReturnType<typeof import("rehype-sanitize").default>;
   highlight: () => ReturnType<typeof import("rehype-highlight").default>;
   pluginsRaw: PluginList;
   pluginsHighlight: PluginList;
   pluginsBoth: PluginList;
 };
+
+const FORBIDDEN_MARKDOWN_TAGS = new Set([
+  "iframe",
+  "script",
+  "object",
+  "embed",
+  "applet",
+  "style",
+  "form",
+  "input",
+  "textarea",
+  "select",
+  "button",
+  "meta",
+  "base",
+  "link",
+  "svg",
+  "math",
+  "noscript",
+  "template",
+  "frame",
+  "frameset",
+  "audio",
+  "video",
+  "canvas",
+]);
+
+const STRIP_MARKDOWN_TAGS = [
+  "script",
+  "style",
+  "iframe",
+  "object",
+  "embed",
+  "applet",
+  "svg",
+  "form",
+  "textarea",
+  "select",
+  "button",
+  "meta",
+  "base",
+  "link",
+  "noscript",
+  "template",
+];
+
+const EXTRA_SAFE_MARKDOWN_TAGS = ["mark", "abbr", "u"];
+const FORBIDDEN_GLOBAL_ATTRS = new Set(["action", "encType", "method", "srcDoc", "srcdoc", "formAction", "formaction", "style"]);
+const UNSAFE_URI_PROTOCOL_RE = /^\s*(?:javascript|vbscript|data):/i;
+const UNSAFE_MEDIA_PROTOCOL_RE = /^\s*(?:javascript|vbscript|data\s*:\s*(?:text\/html|image\/svg\+xml))/i;
+
+/**
+ * Builds a strict rehype-sanitize schema for rendered Markdown:
+ * - Blocks all active/form/embed/SVG elements, event handlers, srcdoc, and dangerous URI schemes.
+ * - Preserves normal Markdown/GFM typography (<details>, <summary>, <sup>, <sub>, <kbd>, <table>, <mark>),
+ *   code language/highlight classes, and remark-math classes before math.katex & rehype-highlight execute.
+ */
+export function buildMarkdownSanitizeSchema(base: SanitizeSchema): SanitizeSchema {
+  const baseTags = (base.tagNames ?? []).filter((tag) => !FORBIDDEN_MARKDOWN_TAGS.has(tag));
+  const tagNames = Array.from(new Set([...baseTags, ...EXTRA_SAFE_MARKDOWN_TAGS]));
+
+  const nextAttributes: NonNullable<SanitizeSchema["attributes"]> = {};
+  for (const [key, value] of Object.entries(base.attributes ?? {})) {
+    if (key === "input" || FORBIDDEN_MARKDOWN_TAGS.has(key)) continue;
+    if (key === "*") {
+      nextAttributes[key] = (value ?? []).filter((entry) => {
+        const attrName = Array.isArray(entry) ? entry[0] : entry;
+        if (typeof attrName !== "string") return false;
+        if (FORBIDDEN_GLOBAL_ATTRS.has(attrName) || /^on/i.test(attrName)) return false;
+        return true;
+      });
+    } else {
+      nextAttributes[key] = [...(value ?? [])];
+    }
+  }
+
+  nextAttributes.code = [
+    ["className", /^(?:language-[\w-]+|hljs(?:-[\w-]+)?|math-inline|math-display)$/],
+  ];
+  nextAttributes.span = [
+    ...(nextAttributes.span ?? []),
+    ["className", /^(?:math-inline|math-display|language-math|hljs(?:-[\w-]+)?)$/],
+  ];
+  nextAttributes.div = [
+    ...(nextAttributes.div ?? []),
+    ["className", /^(?:math-inline|math-display|language-math|hljs(?:-[\w-]+)?)$/],
+  ];
+
+  const nextRequired: NonNullable<SanitizeSchema["required"]> = {};
+  for (const [key, value] of Object.entries(base.required ?? {})) {
+    if (key === "input" || FORBIDDEN_MARKDOWN_TAGS.has(key)) continue;
+    nextRequired[key] = { ...value };
+  }
+
+  return {
+    ...base,
+    tagNames,
+    strip: STRIP_MARKDOWN_TAGS,
+    attributes: nextAttributes,
+    required: nextRequired,
+    protocols: {
+      cite: ["http", "https"],
+      href: ["http", "https", "mailto"],
+      longDesc: ["http", "https"],
+      src: ["http", "https"],
+    },
+  };
+}
+
 type MathPlugins = {
   remarkMath: typeof import("remark-math").default;
   katex: () => ReturnType<typeof createMathMarkerTransformer>;
@@ -520,20 +631,24 @@ const loadOptionalStyle = (loader: () => Promise<unknown>): Promise<unknown> =>
 export function loadRehypeExtras(): Promise<RehypeExtras> {
   rehypeExtrasLoading ??= Promise.all([
     import("rehype-raw"),
+    import("rehype-sanitize"),
     import("rehype-highlight"),
     loadOptionalStyle(() => import("highlight.js/styles/github-dark.min.css")),
   ]).then(
-    ([rawMod, highlightMod]) => {
+    ([rawMod, sanitizeMod, highlightMod]) => {
       const rawTransformer = rawMod.default();
+      const sanitizeTransformer = sanitizeMod.default(buildMarkdownSanitizeSchema(sanitizeMod.defaultSchema));
       const highlightTransformer = highlightMod.default();
       const raw = () => rawTransformer;
+      const sanitize = () => sanitizeTransformer;
       const highlight = () => highlightTransformer;
       rehypeExtras = {
         raw,
+        sanitize,
         highlight,
-        pluginsRaw: [raw],
+        pluginsRaw: [raw, sanitize],
         pluginsHighlight: [highlight],
-        pluginsBoth: [raw, highlight],
+        pluginsBoth: [raw, sanitize, highlight],
       };
       return rehypeExtras;
     },
@@ -789,7 +904,8 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
   const math = useMathPlugins(needsMath);
   const remarkPlugins = needsMath && math ? math.remarkPlugins : REMARK_PLUGINS;
   const rehypePlugins = useMemo<PluginList>(() => {
-    // Order matters: raw parses HTML first, katex renders language-math before highlight can touch it.
+    // Order matters: raw parses HTML first, sanitize immediately scrubs the parsed HAST before
+    // math.katex marks formulas and rehype-highlight emits hljs classes.
     if (!needsMath || !math) {
       if (!extras) return EMPTY_REHYPE_PLUGINS;
       if (needsRaw && needsHighlight) return extras.pluginsBoth;
@@ -798,7 +914,7 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
       return EMPTY_REHYPE_PLUGINS;
     }
     const list: PluginList = [];
-    if (needsRaw && extras) list.push(extras.raw);
+    if (needsRaw && extras) list.push(extras.raw, extras.sanitize);
     list.push(math.katex);
     if (needsHighlight && extras) list.push(extras.highlight);
     return list;
@@ -818,8 +934,9 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
             </div>
           ),
           img: ({ src: rawSrc, alt }) => {
+            if (rawSrc && UNSAFE_MEDIA_PROTOCOL_RE.test(String(rawSrc))) return null;
             const src = rawSrc ? resolveRelativeLink(String(rawSrc), baseDir) : null;
-            if (!src) return null;
+            if (!src || UNSAFE_MEDIA_PROTOCOL_RE.test(src)) return null;
             const type = detectMediaType(src);
             if (type === "video") {
               const cleanHref = safeDecodePath(src);
@@ -848,8 +965,9 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
           a: ({ node, children, href: rawHref, ...props }) => {
             // A relative link with nothing to resolve it against opens no file: plain text, not a link
             // that would open the site's 404 (or the system browser)
+            if (rawHref && UNSAFE_URI_PROTOCOL_RE.test(String(rawHref))) return <span {...props}>{children}</span>;
             const href = rawHref ? resolveRelativeLink(String(rawHref), baseDir) : null;
-            if (!href) return <span {...props}>{children}</span>;
+            if (!href || UNSAFE_URI_PROTOCOL_RE.test(href)) return <span {...props}>{children}</span>;
             const type = detectMediaType(href);
 
             // If the link directly points to video/audio/pdf media, render an inline preview

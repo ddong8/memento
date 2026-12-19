@@ -76,9 +76,23 @@ function SearchPageInner() {
   // Deep link: /search?q=... — the command palette's "view all results" lands
   // here, so run the query on arrival instead of showing an empty form.
   useEffect(() => {
-    if (initialQ.trim()) runSearch(initialQ, "");
-    // Only on mount / when the URL query itself changes.
-  }, [initialQ, runSearch]);
+    const q = initialQ.trim();
+    if (!q) return;
+    let cancelled = false;
+    const params = new URLSearchParams({ q, offset: "0", limit: "20" });
+    if (selectedDeviceId) params.set("device_id", selectedDeviceId);
+    authFetch(`${getApiBase()}/api/search?${params}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!cancelled) setResult(data);
+      })
+      .catch((err) => {
+        if (!cancelled) console.error(err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialQ, selectedDeviceId]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();

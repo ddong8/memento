@@ -178,6 +178,20 @@ export function isOwnUrl(url: string): boolean {
   }
 }
 
+/**
+ * Hard-navigate to the login page on 401 outside React router context so all
+ * in-memory caches and state are cleanly reset.
+ */
+export function redirectToLogin(path = "/auth/login"): void {
+  if (typeof window === "undefined") return;
+  const loc = window.location;
+  if (typeof loc.assign === "function") {
+    loc.assign(new URL(path, loc.origin).toString());
+  } else {
+    loc.href = path;
+  }
+}
+
 /** Authenticated fetch — wraps native fetch with JWT from localStorage. */
 export function authFetch(url: string, init?: RequestInit): Promise<Response> {
   const own = isOwnUrl(url);
@@ -194,7 +208,7 @@ export function authFetch(url: string, init?: RequestInit): Promise<Response> {
       const onAuthPage = window.location.pathname.startsWith("/auth/");
       localStorage.removeItem("dr_token");
       if (!onAuthPage) {
-        window.location.href = "/auth/login";
+        redirectToLogin();
       }
     }
     return res;

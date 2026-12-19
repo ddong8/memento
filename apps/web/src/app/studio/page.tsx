@@ -30,7 +30,7 @@ import {
   StudioVoiceOption,
 } from "@/lib/studio-api";
 import { Icon } from "@/components/aurora/Icon";
-import { SiWechat } from "react-icons/si";
+import { SiWechat } from "@/components/icons/BrandIcons";
 import { getShareToWeChatLabel, shareMediaFile } from "@/lib/media-share";
 import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -282,73 +282,83 @@ function StudioInner() {
     }
   }, [loadEpisode, notify, st.loadProjectFailed]);
 
-  const bootstrap = useCallback(async () => {
+  const [bootstrapTick, setBootstrapTick] = useState(0);
+  const bootstrap = useCallback(() => {
     setLoading(true);
-    try {
-      const [h, convs] = await Promise.all([
-        studioApi.health(),
-        api.listAskConversations(undefined, 30).catch(() => [] as AskConversationSummary[]),
-      ]);
-      setHealth(h);
-      setCompute(h.compute || null);
-      setConversations(Array.isArray(convs) ? convs : []);
-      if (typeof window !== "undefined" && !targetConvManuallyPickedRef.current) {
-        const lastConv = readLastAskConversationId() || "";
-        if (lastConv && convs.some((c) => c.id === lastConv)) {
-          setTargetConvId(lastConv);
-        }
-      }
-      if (!h.online) {
-        setLoading(false);
-        return;
-      }
-      const [projRes, voiceRes, bgmRes, presetRes] = await Promise.all([
-        studioApi.listProjects(),
-        studioApi.listVoices().catch(() => ({ voices: [] })),
-        studioApi.listBgm().catch(() => ({ items: [] })),
-        studioApi.listPresets().catch(() => ({ presets: buildFallbackPresets(st) })),
-      ]);
-      // 非阻塞同步真实 Colab 计算单元余额与云端在线实例
-      void studioApi
-        .computeAccount(false)
-        .then((res) => {
-          setColabAccount(res.account);
-          setCompute(res.compute);
-        })
-        .catch(() => {});
-      const list = projRes.projects || [];
-      setProjects(list);
-      setVoices(voiceRes.voices || []);
-      setBgmList(bgmRes.items || []);
-      if (presetRes.presets && Object.keys(presetRes.presets).length > 0) {
-        setPresets(presetRes.presets);
-        if (presetRes.presets.chinese_viral_skit?.style) {
-          setNewProjStyle((prev) =>
-            prev === FALLBACK_PRESET_STYLES.chinese_viral_skit.style
-              ? presetRes.presets.chinese_viral_skit.style
-              : prev
-          );
-        }
-      }
-
-      const targetProj =
-        (initialProjectParam && list.find((p) => p.id === initialProjectParam)?.id) ||
-        list[0]?.id ||
-        "";
-      setSelectedProjectId(targetProj);
-      if (targetProj) {
-        await loadProject(targetProj, initialEpisodeParam);
-      }
-    } catch (e) {
-      notify(false, (e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [initialEpisodeParam, initialProjectParam, loadProject, notify, st]);
+    setBootstrapTick((n) => n + 1);
+  }, []);
 
   useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
+    let cancelled = false;
+    const run = async () => {
+      try {
+        const [h, convs] = await Promise.all([
+          studioApi.health(),
+          api.listAskConversations(undefined, 30).catch(() => [] as AskConversationSummary[]),
+        ]);
+        if (cancelled) return;
+        setHealth(h);
+        setCompute(h.compute || null);
+        setConversations(Array.isArray(convs) ? convs : []);
+        if (typeof window !== "undefined" && !targetConvManuallyPickedRef.current) {
+          const lastConv = readLastAskConversationId() || "";
+          if (lastConv && convs.some((c) => c.id === lastConv)) {
+            setTargetConvId(lastConv);
+          }
+        }
+        if (!h.online) {
+          return;
+        }
+        const [projRes, voiceRes, bgmRes, presetRes] = await Promise.all([
+          studioApi.listProjects(),
+          studioApi.listVoices().catch(() => ({ voices: [] })),
+          studioApi.listBgm().catch(() => ({ items: [] })),
+          studioApi.listPresets().catch(() => ({ presets: buildFallbackPresets(st) })),
+        ]);
+        if (cancelled) return;
+        // 非阻塞同步真实 Colab 计算单元余额与云端在线实例
+        void studioApi
+          .computeAccount(false)
+          .then((res) => {
+            if (cancelled) return;
+            setColabAccount(res.account);
+            setCompute(res.compute);
+          })
+          .catch(() => {});
+        const list = projRes.projects || [];
+        setProjects(list);
+        setVoices(voiceRes.voices || []);
+        setBgmList(bgmRes.items || []);
+        if (presetRes.presets && Object.keys(presetRes.presets).length > 0) {
+          setPresets(presetRes.presets);
+          if (presetRes.presets.chinese_viral_skit?.style) {
+            setNewProjStyle((prev) =>
+              prev === FALLBACK_PRESET_STYLES.chinese_viral_skit.style
+                ? presetRes.presets.chinese_viral_skit.style
+                : prev
+            );
+          }
+        }
+
+        const targetProj =
+          (initialProjectParam && list.find((p) => p.id === initialProjectParam)?.id) ||
+          list[0]?.id ||
+          "";
+        setSelectedProjectId(targetProj);
+        if (targetProj) {
+          await loadProject(targetProj, initialEpisodeParam);
+        }
+      } catch (e) {
+        if (!cancelled) notify(false, (e as Error).message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrapTick, initialEpisodeParam, initialProjectParam, loadProject, notify, st]);
 
   // Studio is kept alive by RouteKeepAlive: when returning from AI 执事, refresh conversation list
   // and follow the latest active conversation as publish target unless the user manually picked one.

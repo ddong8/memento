@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
@@ -57,6 +57,10 @@ function isTextFetchExt(ext: string): boolean {
   return ext === "csv" || ext === "tsv" || isPlainTextPreviewExt(ext);
 }
 
+const subscribeNoop = () => () => {};
+const getClientMounted = () => true;
+const getServerMounted = () => false;
+
 export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const resolved = resolveMediaUrl(item.url);
   const displayTitle = item.title || resolved.filename || "办公文档";
@@ -68,13 +72,13 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const officeOnline = /^https?:\/\//.test(item.url) && !isOwnUrl(item.url);
 
   const [textData, setTextData] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(isTextFetchExt(ext));
+  const [settledTextSig, setSettledTextSig] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState<string>("");
   const [copied, setCopied] = useState<boolean>(false);
   const [viewEngine, setViewEngine] = useState<"embed" | "office" | "meta">("embed");
   const [isDocFullscreen, setIsDocFullscreen] = useState<boolean>(false);
-  const [mounted, setMounted] = useState<boolean>(false);
+  const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
 
   const {
     isLandscape: isDocLandscape,
@@ -88,10 +92,6 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   });
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
     if (isDocFullscreen) {
       const orig = document.body.style.overflow;
       document.body.style.overflow = "hidden";
@@ -101,11 +101,20 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
     }
   }, [isDocFullscreen]);
 
-  useEffect(() => {
-    if (!isTextFetchExt(ext)) return;
-    let active = true;
-    setLoading(true);
+  const resolvedPlayUrl = resolved.playUrl;
+  const resolvedRelayUrl = resolved.relayUrl;
+  const shouldUseRelay = viaRelay(resolved);
+  const textFetchSig = isTextFetchExt(ext) ? `${item.url}\0${ext}\0${isLocal ? 1 : 0}\0${resolvedPlayUrl}` : "";
+  const [prevTextFetchSig, setPrevTextFetchSig] = useState(textFetchSig);
+  if (textFetchSig !== prevTextFetchSig) {
+    setPrevTextFetchSig(textFetchSig);
     setError(null);
+  }
+  const loading = Boolean(textFetchSig) && settledTextSig !== textFetchSig;
+
+  useEffect(() => {
+    if (!textFetchSig) return;
+    let active = true;
 
     const loadText = async () => {
       try {
@@ -118,51 +127,40 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
         if (d && typeof d.readFile === "function" && isLocal && onThisDevice(fileDevice(clean)) !== false) {
           const res = await d.readFile(clean);
           if (res && typeof res.content === "string") {
-            if (active) {
-              setTextData(res.content);
-              setLoading(false);
-            }
+            if (active) setTextData(res.content);
             return;
           }
         }
-        if (viaRelay(resolved)) {
-          const direct = await directFetch(resolved.relayUrl, 64 * 1024 * 1024);
+        if (shouldUseRelay && resolvedRelayUrl) {
+          const direct = await directFetch(resolvedRelayUrl, 64 * 1024 * 1024);
           if (direct) {
-            if (active) {
-              setTextData(new TextDecoder("utf-8").decode(direct));
-              setLoading(false);
-            }
+            if (active) setTextData(new TextDecoder("utf-8").decode(direct));
             return;
           }
         }
-        const fetchUrl = resolved.playUrl;
-        let res = await authFetch(fetchUrl).catch(() => null);
-        if ((!res || !res.ok) && resolved.relayUrl && fetchUrl !== resolved.relayUrl) {
+        let res = await authFetch(resolvedPlayUrl).catch(() => null);
+        if ((!res || !res.ok) && resolvedRelayUrl && resolvedPlayUrl !== resolvedRelayUrl) {
           // not on this computer: from its device through the relay
-          res = await authFetch(resolved.relayUrl);
+          res = await authFetch(resolvedRelayUrl);
         }
         if (!res) throw new Error("无法读取文本内容");
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const txt = await res.text();
-        if (active) {
-          setTextData(txt);
-          setLoading(false);
-        }
+        if (active) setTextData(txt);
       } catch (e) {
         if (active) {
           setError((e instanceof Error && e.message) || "无法读取文本内容");
-          setLoading(false);
         }
+      } finally {
+        if (active) setSettledTextSig(textFetchSig);
       }
     };
 
-    loadText();
+    void loadText();
     return () => {
       active = false;
     };
-    // resolved is a new object each render; its playUrl is what decides where the text comes from
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.url, ext, isLocal, resolved.playUrl]);
+  }, [item.url, isLocal, resolvedPlayUrl, resolvedRelayUrl, shouldUseRelay, textFetchSig]);
 
   const handleOpenNative = async () => {
     const d = desktop();
@@ -246,9 +244,11 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const PAGE_SIZE = 100;
 
   // 搜索关键字或数据源发生变动时重置回第一页
-  useEffect(() => {
+  const [prevPageReset, setPrevPageReset] = useState<{ search: string; textData: string | null }>({ search, textData });
+  if (prevPageReset.search !== search || prevPageReset.textData !== textData) {
+    setPrevPageReset({ search, textData });
     setPage(1);
-  }, [search, textData]);
+  }
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const currentPage = Math.min(Math.max(1, page), totalPages);

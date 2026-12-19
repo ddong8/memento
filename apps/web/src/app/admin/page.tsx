@@ -125,16 +125,23 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const reload = useCallback(() => {
-    setLoading(true);
+  useEffect(() => {
+    let cancelled = false;
     authFetch(`${getApiBase()}/api/admin/users`, { headers })
       .then((r) => r.json())
-      .then(setUsers)
-      .catch((e) => flash("err", e.message))
-      .finally(() => setLoading(false));
+      .then((data) => {
+        if (!cancelled) setUsers(data);
+      })
+      .catch((e) => {
+        if (!cancelled) flash("err", e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [headers, flash]);
-
-  useEffect(() => { reload(); }, [reload]);
 
   const approve = async (u: AdminUser) => {
     const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}/approve`, { method: "POST", headers });
@@ -441,7 +448,24 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
       .catch((e) => flash("err", e.message))
       .finally(() => setLoading(false));
   }, [headers, flash]);
-  useEffect(() => { reload(); }, [reload]);
+
+  useEffect(() => {
+    let cancelled = false;
+    authFetch(`${getApiBase()}/api/admin/invites`, { headers })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!cancelled) setInvites(data);
+      })
+      .catch((e) => {
+        if (!cancelled) flash("err", e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [headers, flash]);
 
   const create = async () => {
     const body: Record<string, unknown> = {
@@ -581,7 +605,24 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
       .catch((e) => flash("err", e.message))
       .finally(() => setLoading(false));
   }, [headers, flash]);
-  useEffect(() => { reload(); }, [reload]);
+
+  useEffect(() => {
+    let cancelled = false;
+    authFetch(`${getApiBase()}/api/admin/permissions`, { headers })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!cancelled) setPerms(data);
+      })
+      .catch((e) => {
+        if (!cancelled) flash("err", e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [headers, flash]);
 
   const grant = async () => {
     try {
@@ -925,8 +966,32 @@ function SystemSettingsTab({ flash }: { flash: Flash }) {
   }, [flash, hydrateItems, t.admin.settingsLoadError]);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    let cancelled = false;
+    api
+      .getSystemSettings()
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.supported) {
+          setUnsupported(true);
+          setItems([]);
+          setDrafts({});
+          return;
+        }
+        setUnsupported(false);
+        hydrateItems(res.data.items);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          flash("err", fmt(t.admin.settingsLoadError, { msg: e instanceof Error ? e.message : String(e) }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [flash, hydrateItems, t.admin.settingsLoadError]);
 
   const settingMeta = useCallback(
     (key: string): { label: string; desc: string; unit?: string } => {

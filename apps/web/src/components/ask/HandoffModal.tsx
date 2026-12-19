@@ -79,23 +79,22 @@ export function HandoffModal({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [caps, setCaps] = useState<AgentCapabilities | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setTargetMode(defaultTarget());
-    setTargetDevice(currentDeviceId);
-    setTargetModel("");
-    setTargetEffort("");
-    setInstruction("");
-    setAutoSend(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, currentMode, currentDeviceId]);
+  const openKey = open ? `${currentMode}\0${currentDeviceId}` : "";
+  const [prevOpenKey, setPrevOpenKey] = useState(openKey);
+  if (openKey !== prevOpenKey) {
+    setPrevOpenKey(openKey);
+    if (open) {
+      setTargetMode(defaultTarget());
+      setTargetDevice(currentDeviceId);
+      setTargetModel("");
+      setTargetEffort("");
+      setInstruction("");
+      setAutoSend(true);
+    }
+  }
 
   useEffect(() => {
-    if (!open) return;
-    if (targetMode === "ai") {
-      setCaps(null);
-      return;
-    }
+    if (!open || targetMode === "ai") return;
     let cancelled = false;
     api
       .getAgentCapabilities(targetMode, targetDevice)
@@ -161,8 +160,9 @@ export function HandoffModal({
   if (!open || !conversationId) return null;
 
   const presets = isZh ? PRESET_INSTRUCTIONS_ZH : PRESET_INSTRUCTIONS_EN;
-  const models = caps?.models || [];
-  const efforts = caps?.effort_options || [];
+  const activeCaps = targetMode === "ai" ? null : caps;
+  const models = activeCaps?.models || [];
+  const efforts = activeCaps?.effort_options || [];
 
   const modalNode = (
     <div

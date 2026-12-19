@@ -105,8 +105,38 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
   );
 
   useEffect(() => {
-    void loadMetrics();
-  }, [loadMetrics]);
+    let active = true;
+    api
+      .getAdminMetrics()
+      .then((data) => {
+        if (!active) return;
+        setSnapshot(data);
+        setLoadError(null);
+        setUnsupported(false);
+      })
+      .catch((e) => {
+        if (!active) return;
+        if (isNotFoundError(e)) {
+          setUnsupported(true);
+          setSnapshot(null);
+          setLoadError(null);
+        } else {
+          const msg = e instanceof Error ? e.message : String(e);
+          setLoadError(msg);
+          setUnsupported(false);
+          flash("err", fmt(t.admin.metricsLoadError, { msg }));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [flash, t.admin.metricsLoadError]);
 
   useEffect(() => {
     if (!autoRefresh || unsupported) return;

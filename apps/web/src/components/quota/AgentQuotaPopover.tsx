@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition, useMemo } from "react";
+import { useEffect, useRef, useState, useTransition, useMemo } from "react";
 import { api, type AgentQuotasResponse } from "@/lib/api-client";
 import { Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
@@ -138,7 +138,7 @@ export function AgentQuotaPopover({
   const { t, locale } = useI18n();
   const qt = t.quota;
   const [data, setData] = useState<AgentQuotasResponse | null>(() => initialData || getLocalCachedQuotas(deviceId));
-  const [loading, setLoading] = useState(false);
+  const [settledKey, setSettledKey] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [expandedMap, setExpandedMap] = useState<Record<QuotaToolKey, boolean>>({
     antigravity: true,
@@ -147,6 +147,10 @@ export function AgentQuotaPopover({
     workbuddy: false,
   });
   const [, startTransition] = useTransition();
+  const onDataChangeRef = useRef(onDataChange);
+  useEffect(() => {
+    onDataChangeRef.current = onDataChange;
+  }, [onDataChange]);
 
   const normalizedActive = normalizeToolKey(activeTool);
   const toolsOrder = useMemo(
@@ -155,23 +159,24 @@ export function AgentQuotaPopover({
   );
 
   // Auto-expand current active tool when popover opens or active tool changes
-  useEffect(() => {
+  const expandKey = isOpen && normalizedActive ? normalizedActive : "";
+  const [prevExpandKey, setPrevExpandKey] = useState(expandKey);
+  if (expandKey !== prevExpandKey) {
+    setPrevExpandKey(expandKey);
     if (isOpen && normalizedActive) {
-      setExpandedMap((prev) => ({
-        ...prev,
-        [normalizedActive]: true,
-      }));
+      setExpandedMap((prev) => (prev[normalizedActive] ? prev : { ...prev, [normalizedActive]: true }));
     }
-  }, [isOpen, normalizedActive]);
+  }
 
   // Sync initialData if provided from parent, or reset to the selected device's own cache on device switch
-  useEffect(() => {
-    if (initialData) {
-      setData(initialData);
-    } else {
-      setData(getLocalCachedQuotas(deviceId));
-    }
-  }, [initialData, deviceId]);
+  const [prevDataSource, setPrevDataSource] = useState<{
+    initialData: AgentQuotasResponse | null | undefined;
+    deviceId: string | undefined;
+  }>({ initialData, deviceId });
+  if (prevDataSource.initialData !== initialData || prevDataSource.deviceId !== deviceId) {
+    setPrevDataSource({ initialData, deviceId });
+    setData(initialData || getLocalCachedQuotas(deviceId));
+  }
 
   // Support closing dialog via ESC key
   useEffect(() => {
@@ -198,13 +203,14 @@ export function AgentQuotaPopover({
     });
   };
 
+  const openFetchKey = isOpen ? (deviceId ?? "") : "";
+  const loading = isOpen && !data && settledKey !== openFetchKey;
+
   const loadQuotas = async (forceRefresh = false) => {
     try {
       if (forceRefresh) {
         setRefreshing(true);
         showInAppToast(qt.toastProbingTitle, qt.toastProbingBody);
-      } else if (!data) {
-        setLoading(true);
       }
 
       const res = forceRefresh
@@ -213,7 +219,7 @@ export function AgentQuotaPopover({
 
       startTransition(() => {
         setData(res);
-        onDataChange?.(res);
+        onDataChangeRef.current?.(res);
         try {
           const key = isConcreteDevice(deviceId) ? `${QUOTAS_CACHE_KEY}_${deviceId}` : QUOTAS_CACHE_KEY;
           localStorage.setItem(key, JSON.stringify(res));
@@ -231,23 +237,44 @@ export function AgentQuotaPopover({
     } catch (e) {
       console.error("Failed to load agent quotas:", e);
     } finally {
-      setLoading(false);
+      setSettledKey(openFetchKey);
       setRefreshing(false);
     }
   };
 
   useEffect(() => {
     if (!isOpen) return;
-    void loadQuotas(false);
-    const offDevice = subscribeDeviceWakeups(() => void loadQuotas(false));
-    const offQuotas = onLiveEvent("device_quotas", () => void loadQuotas(false));
+    let alive = true;
+    const fetchLatest = () => {
+      api
+        .getAgentQuotas(deviceId, { skipCache: true })
+        .then((res) => {
+          if (!alive) return;
+          startTransition(() => {
+            setData(res);
+            onDataChangeRef.current?.(res);
+            try {
+              const key = isConcreteDevice(deviceId) ? `${QUOTAS_CACHE_KEY}_${deviceId}` : QUOTAS_CACHE_KEY;
+              localStorage.setItem(key, JSON.stringify(res));
+            } catch {}
+          });
+        })
+        .catch((e) => {
+          console.error("Failed to load agent quotas:", e);
+        })
+        .finally(() => {
+          if (alive) setSettledKey(openFetchKey);
+        });
+    };
+    fetchLatest();
+    const offDevice = subscribeDeviceWakeups(fetchLatest);
+    const offQuotas = onLiveEvent("device_quotas", fetchLatest);
     return () => {
+      alive = false;
       offDevice();
       offQuotas();
     };
-    // loadQuotas reads deviceId; it reloads when the popover opens, the device changes, or presence/quotas update
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, deviceId]);
+  }, [isOpen, deviceId, openFetchKey]);
 
   if (!isOpen) return null;
 

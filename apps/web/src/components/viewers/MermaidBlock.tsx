@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import DOMPurify, { type Config as DOMPurifyConfig } from "dompurify";
 import { useTheme } from "@/lib/theme-context";
 import { triggerHapticFeedback } from "@/lib/native-notify";
 import { Icon } from "@/components/aurora/Icon";
@@ -10,26 +11,95 @@ interface MermaidBlockProps {
   className?: string;
 }
 
-/** Defense-in-depth sanitizer for rendered Mermaid SVG before injecting into the DOM. */
+/**
+ * Strict DOMPurify configuration for Mermaid SVG output:
+ * - Restricts to SVG + SVG filter profiles plus safe text-formatting tags inside `<foreignObject>`
+ *   so Mermaid HTML node/edge labels remain intact.
+ * - Explicitly forbids executable, embedding, animation-scripting, and interactive form tags/attrs.
+ */
+export const MERMAID_DOMPURIFY_CONFIG: DOMPurifyConfig = {
+  USE_PROFILES: { svg: true, svgFilters: true },
+  ADD_TAGS: [
+    "foreignObject",
+    "div",
+    "span",
+    "p",
+    "br",
+    "b",
+    "strong",
+    "em",
+    "i",
+    "u",
+    "s",
+    "code",
+    "pre",
+    "small",
+    "sub",
+    "sup",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+  ],
+  ADD_ATTR: ["dominant-baseline", "xmlns", "class", "style", "dir"],
+  FORBID_TAGS: [
+    "script",
+    "iframe",
+    "object",
+    "embed",
+    "applet",
+    "form",
+    "input",
+    "textarea",
+    "select",
+    "button",
+    "meta",
+    "base",
+    "link",
+    "animate",
+    "set",
+    "animateColor",
+    "animateMotion",
+    "animateTransform",
+    "use",
+    "audio",
+    "video",
+    "img",
+  ],
+  FORBID_ATTR: [
+    "srcdoc",
+    "formaction",
+    "xlink:actuate",
+    "autofocus",
+    "onbegin",
+    "onend",
+    "onrepeat",
+  ],
+  HTML_INTEGRATION_POINTS: { foreignobject: true },
+};
+
+/** Defense-in-depth DOMPurify sanitizer for rendered Mermaid SVG before injecting into the DOM. */
 export function sanitizeMermaidSvg(rawSvg: string): string {
   if (!rawSvg) return "";
-  return rawSvg
-    // Strip executable tags completely
-    .replace(/<\s*(script|iframe|object|embed|applet)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
-    .replace(/<\s*(script|iframe|object|embed|applet)\b[^>]*\/?\s*>/gi, "")
-    // Strip inline event handlers (onload=, onclick=, onerror=, etc.)
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    // Neutralize javascript: / vbscript: / data:text/html URIs in href/xlink:href/src
-    .replace(
-      /(\s(?:xlink:)?(?:href|src)\s*=\s*["'])\s*(?:javascript|vbscript|data\s*:\s*text\/html)\s*:[^"']*(["'])/gi,
-      "$1#$2"
-    );
+  const purifier =
+    DOMPurify.isSupported
+      ? DOMPurify
+      : typeof window !== "undefined"
+        ? DOMPurify(window)
+        : null;
+  if (!purifier || !purifier.isSupported) return "";
+  return String(purifier.sanitize(rawSvg, MERMAID_DOMPURIFY_CONFIG));
 }
 
 export function MermaidBlock({ code, className }: MermaidBlockProps) {
   const { theme } = useTheme();
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const diagramId = `mermaid_${rawId || Math.random().toString(36).slice(2, 9)}`;
+  const diagramId = `mermaid_${rawId || "diagram"}`;
 
   const [svgHtml, setSvgHtml] = useState<string>("");
   const [error, setError] = useState<string | null>(null);

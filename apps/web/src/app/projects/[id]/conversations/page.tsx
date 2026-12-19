@@ -58,7 +58,7 @@ export default function ProjectConversationsPage() {
 
   const [data, setData] = useState<ProjectConversationsResponse | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(true);
   const [order, setOrder] = useState<"asc" | "desc">("asc");
   const offsetRef = useRef(0);
@@ -68,27 +68,31 @@ export default function ProjectConversationsPage() {
   const loadedMessages = useMemo(() => sessions.reduce((n, s) => n + s.messages.length, 0), [sessions]);
   const { count: budget, done: allRendered, sentinelRef, reset: resetBudget } = useProgressiveCount(loadedMessages);
 
+  const [prevProjectId, setPrevProjectId] = useState(projectId);
+  if (projectId !== prevProjectId) {
+    setPrevProjectId(projectId);
+    setData(null);
+    setSessions([]);
+    setHasMore(true);
+    setLoading(true);
+    resetBudget();
+  }
+
   // A preview's 「展开全部」: the whole session replaces it in place
   const onWhole = useCallback((conversationId: string, messages: Message[]) => {
     setSessions((prev) => prev.map((s) => (s.conversation_id === conversationId ? { ...s, messages, truncated: false } : s)));
   }, []);
 
-  const loadMore = async (reset = false) => {
+  const loadMore = async () => {
     setLoading(true);
     try {
-      const off = reset ? 0 : offsetRef.current;
+      const off = offsetRef.current;
       const res = await authFetch(sessionsUrl(projectId, off, order)).then((r) => r.json()) as ProjectConversationsResponse;
 
-      if (reset) {
-        setData(res);
-        setSessions(res.sessions);
-        offsetRef.current = res.sessions.length;
-      } else {
-        if (!data) setData(res);
-        setSessions((prev) => [...prev, ...res.sessions]);
-        offsetRef.current += res.sessions.length;
-      }
-      setHasMore((reset ? res.sessions.length : offsetRef.current) < res.total_sessions);
+      if (!data) setData(res);
+      setSessions((prev) => [...prev, ...res.sessions]);
+      offsetRef.current += res.sessions.length;
+      setHasMore(offsetRef.current < res.total_sessions);
     } catch (e) {
       console.error(e);
     } finally {
@@ -97,12 +101,48 @@ export default function ProjectConversationsPage() {
   };
 
   useEffect(() => {
+    let cancelled = false;
     offsetRef.current = 0;
-    setHasMore(true);
+    authFetch(sessionsUrl(projectId, 0, order))
+      .then((r) => r.json() as Promise<ProjectConversationsResponse>)
+      .then((res) => {
+        if (cancelled) return;
+        setData(res);
+        setSessions(res.sessions);
+        offsetRef.current = res.sessions.length;
+        setHasMore(res.sessions.length < res.total_sessions);
+      })
+      .catch((e) => {
+        if (!cancelled) console.error(e);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, order]);
+
+  const toggleOrder = () => {
+    setOrder((prev) => (prev === "asc" ? "desc" : "asc"));
     setSessions([]);
+    setHasMore(true);
+    setLoading(true);
     resetBudget();
-    loadMore(true);
-  }, [projectId, order]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+
+  const visibleSessions = useMemo(() => {
+    const out: Array<{ session: Session; index: number; limit: number }> = [];
+    let left = budget;
+    for (let sIdx = 0; sIdx < sessions.length; sIdx++) {
+      if (left <= 0 && sIdx > 0) break;
+      const session = sessions[sIdx];
+      const limit = Math.min(session.messages.length, Math.max(left, 0));
+      left -= session.messages.length;
+      out.push({ session, index: sIdx, limit });
+    }
+    return out;
+  }, [sessions, budget]);
 
   if (!data && loading) {
     return <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 80 }}>{t.loading}</div>;
@@ -126,7 +166,7 @@ export default function ProjectConversationsPage() {
         subtitle={`${data?.project?.source_path || ""} · ${locale === "zh-CN" ? `${data?.total_sessions || 0} 个会话` : `${data?.total_sessions || 0} sessions`}`}
         right={
           <Btn variant="glass" size="sm" icon={order === "asc" ? "arrow_up" : "arrow_down"}
-               onClick={() => setOrder(order === "asc" ? "desc" : "asc")}>
+               onClick={toggleOrder}>
             {order === "asc" ? t.timeline.oldToNew : t.timeline.newToOld}
           </Btn>
         }
@@ -134,21 +174,13 @@ export default function ProjectConversationsPage() {
 
       {/* Continuous conversation flow */}
       <div className="space-y-0">
-        {(() => {
-          let left = budget;
-          return sessions.map((session, sIdx) => {
-            if (left <= 0 && sIdx > 0) return null;
-            const limit = Math.min(session.messages.length, Math.max(left, 0));
-            left -= session.messages.length;
-            return (
-              <SessionBlock
-                key={session.session_id || sIdx} session={session} limit={limit} dateFmt={dateFmt} locale={locale} t={t}
-                projectId={projectId} order={order}
-                onWhole={onWhole}
-              />
-            );
-          });
-        })()}
+        {visibleSessions.map(({ session, index: sIdx, limit }) => (
+          <SessionBlock
+            key={session.session_id || sIdx} session={session} limit={limit} dateFmt={dateFmt} locale={locale} t={t}
+            projectId={projectId} order={order}
+            onWhole={onWhole}
+          />
+        ))}
       </div>
 
       {!allRendered && (

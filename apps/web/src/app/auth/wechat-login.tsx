@@ -1,11 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
+import type { WechatTicketPayload } from "@memento/core";
 import { api } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { Btn } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
+
+const noopSubscribe = () => () => {};
+const getClientUa = () => (typeof window !== "undefined" ? window.navigator.userAgent.toLowerCase() : "");
+const getServerUa = () => "";
 
 /** WeChat logo mark SVG */
 export function WechatMark({ size = 18 }: { size?: number }) {
@@ -23,23 +28,23 @@ export function WechatLoginSection() {
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [countdown, setCountdown] = useState<number>(300);
   const [copied, setCopied] = useState<boolean>(false);
-  const [isMobile, setIsMobile] = useState<boolean>(false);
-  const [isWeChat, setIsWeChat] = useState<boolean>(false);
+  const ua = useSyncExternalStore(noopSubscribe, getClientUa, getServerUa);
+  const isMobile = /iphone|ipad|ipod|android/i.test(ua);
+  const isWeChat = /micromessenger/i.test(ua);
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
   const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
   const fetchingRef = useRef<boolean>(false);
   const completedRef = useRef<boolean>(false);
+  const challengeRef = useRef<string>("");
   const { setAccessToken } = useAuth();
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const ua = window.navigator.userAgent.toLowerCase();
-      setIsMobile(/iphone|ipad|ipod|android/i.test(ua));
-      setIsWeChat(/micromessenger/i.test(ua));
-    }
+  const applyTicket = useCallback((res: WechatTicketPayload) => {
+    challengeRef.current = res.challenge ?? res.nonce ?? "";
+    setTicket(res.ticket);
+    setCountdown(res.expires_in > 0 ? Math.round(res.expires_in) : 300);
   }, []);
 
-  // Fetch a new ticket
+  // Fetch a new ticket on user refresh click
   const fetchNewTicket = useCallback(async () => {
     if (fetchingRef.current) return;
     fetchingRef.current = true;
@@ -48,24 +53,44 @@ export function WechatLoginSection() {
       setErrorMsg("");
       setStatus("pending");
       setCountdown(300);
+      challengeRef.current = "";
       completedRef.current = false;
       const res = await api.getWechatTicket();
-      setTicket(res.ticket);
+      applyTicket(res);
     } catch {
       setErrorMsg("获取登录口令失败，请点击刷新");
     } finally {
       setLoading(false);
       fetchingRef.current = false;
     }
-  }, []);
+  }, [applyTicket]);
 
+  // Initial mount ticket fetch: state updates occur only inside async callbacks
   useEffect(() => {
-    fetchNewTicket();
+    let cancelled = false;
+    fetchingRef.current = true;
+    completedRef.current = false;
+    api
+      .getWechatTicket()
+      .then((res) => {
+        if (cancelled) return;
+        applyTicket(res);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setErrorMsg("获取登录口令失败，请点击刷新");
+      })
+      .finally(() => {
+        fetchingRef.current = false;
+        if (!cancelled) setLoading(false);
+      });
     return () => {
+      cancelled = true;
+      fetchingRef.current = false;
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
     };
-  }, [fetchNewTicket]);
+  }, [applyTicket]);
 
   // Countdown timer
   useEffect(() => {
@@ -127,7 +152,7 @@ export function WechatLoginSection() {
   const checkPoll = useCallback(async () => {
     if (!ticket || status !== "pending" || completedRef.current) return;
     try {
-      const res = await api.pollWechatTicket(ticket);
+      const res = await api.pollWechatTicket(ticket, challengeRef.current);
       if (res.status === "success" && res.access_token) {
         handleSuccess(res.access_token);
       } else if (res.status === "expired" || res.status === "not_found") {
@@ -140,6 +165,10 @@ export function WechatLoginSection() {
       } else if (res.status === "registration_closed") {
         setStatus("error");
         setErrorMsg(res.detail || "系统暂未开放注册");
+        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      } else if (res.status === "sso_required") {
+        setStatus("error");
+        setErrorMsg(res.detail || "请使用企业单点登录");
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       }
     } catch {

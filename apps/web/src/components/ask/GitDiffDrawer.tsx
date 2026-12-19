@@ -116,7 +116,8 @@ export function GitDiffDrawer({
   const [diffSearch, setDiffSearch] = useState("");
   const [baseRef, setBaseRef] = useState<string>("");
   const [targetRef, setTargetRef] = useState<string>("");
-  const [loading, setLoading] = useState(false);
+  const [manualLoading, setManualLoading] = useState(false);
+  const [settledEffectSig, setSettledEffectSig] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [diffData, setDiffData] = useState<GitDiffResponse | null>(null);
   const [selectedPath, setSelectedPath] = useState<string>("");
@@ -172,11 +173,15 @@ export function GitDiffDrawer({
     } catch {}
   };
 
+  const wtKey = open && deviceId && worktreePath ? `${deviceId}\0${worktreePath}` : "";
+  const [prevWtKey, setPrevWtKey] = useState(wtKey);
+  if (wtKey !== prevWtKey) {
+    setPrevWtKey(wtKey);
+    if (!wtKey) setWtStatus(null);
+  }
+
   useEffect(() => {
-    if (!open || !deviceId || !worktreePath) {
-      setWtStatus(null);
-      return;
-    }
+    if (!open || !deviceId || !worktreePath) return;
     let cancelled = false;
     api
       .getWorktreeStatus({ device_id: deviceId, worktree_path: worktreePath })
@@ -254,10 +259,16 @@ export function GitDiffDrawer({
     }
   };
 
+  const reposKey = open && deviceId && cwd && !initialScope?.repoRoot ? `${deviceId}\0${cwd}` : "";
+  const [prevReposKey, setPrevReposKey] = useState(reposKey);
+  if (reposKey !== prevReposKey) {
+    setPrevReposKey(reposKey);
+    if (reposKey) setRepoPick("");
+  }
+
   useEffect(() => {
     if (!open || !deviceId || !cwd || initialScope?.repoRoot) return;
     let cancelled = false;
-    setRepoPick("");
     api
       .listGitRepos({ device_id: deviceId, cwd })
       .then((r) => {
@@ -279,7 +290,7 @@ export function GitDiffDrawer({
         setDiffData(null);
         return;
       }
-      setLoading(true);
+      setManualLoading(true);
       setError(null);
       try {
         const res = await api.getGitDiff({
@@ -296,26 +307,71 @@ export function GitDiffDrawer({
         setError(formatApiError(e, gd.fetchFailed));
         setDiffData(null);
       } finally {
-        setLoading(false);
+        setManualLoading(false);
       }
     },
     [deviceId, effectiveCwd, gd.fetchFailed, gd.selectDeviceFirst],
   );
 
-  // Reset scope when drawer opens
+  const initBase = initialScope?.baseRef || "";
+  const initTarget = initialScope?.targetRef || "";
+  const openScopeSig = open
+    ? `${initBase}\0${initTarget}\0${initialScope?.tab ?? "diff"}\0${initialScope?.mode ?? ""}\0${initialScope?.repoRoot ?? ""}`
+    : "";
+  const [prevOpenScopeSig, setPrevOpenScopeSig] = useState(openScopeSig);
+  if (openScopeSig !== prevOpenScopeSig) {
+    setPrevOpenScopeSig(openScopeSig);
+    if (open) {
+      setBaseRef(initBase);
+      setTargetRef(initTarget);
+      setActiveTab(initialScope?.tab ?? "diff");
+      setConfirmRestore(initialScope?.mode === "restore" && Boolean(initBase));
+      setDeliverResult(null);
+      setDraftAnchor(null);
+      setDraftText("");
+      if (!deviceId || !effectiveCwd) {
+        setError(gd.selectDeviceFirst);
+        setDiffData(null);
+      } else {
+        setError(null);
+      }
+    }
+  }
+
+  const effectSig = open && deviceId && effectiveCwd ? `${deviceId}\0${effectiveCwd}\0${openScopeSig}` : "";
+  const loading = manualLoading || (Boolean(effectSig) && settledEffectSig !== effectSig);
+
+  // Fetch diff when drawer opens or scope / target repository changes
   useEffect(() => {
-    if (!open) return;
-    const initBase = initialScope?.baseRef || "";
-    const initTarget = initialScope?.targetRef || "";
-    setBaseRef(initBase);
-    setTargetRef(initTarget);
-    setActiveTab(initialScope?.tab ?? "diff");
-    setConfirmRestore(initialScope?.mode === "restore" && Boolean(initBase));
-    setDeliverResult(null);
-    setDraftAnchor(null);
-    setDraftText("");
-    void fetchDiff(initBase, initTarget);
-  }, [open, initialScope, fetchDiff]);
+    if (!open || !deviceId || !effectiveCwd) return;
+    let cancelled = false;
+    api
+      .getGitDiff({
+        device_id: deviceId,
+        cwd: effectiveCwd,
+        ...(initBase ? { base_ref: initBase } : {}),
+        ...(initTarget ? { target_ref: initTarget } : {}),
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setDiffData(res);
+        setError(null);
+        const nextFiles = res.files || [];
+        setSelectedPath((prev) => (prev && nextFiles.some((f) => f.path === prev) ? prev : nextFiles[0]?.path || ""));
+        setSelectedDeliverFiles(new Set(nextFiles.map((f) => f.path)));
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setError(formatApiError(e, gd.fetchFailed));
+        setDiffData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSettledEffectSig(effectSig);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, deviceId, effectiveCwd, initBase, initTarget, effectSig, gd.fetchFailed]);
 
   // Close on Escape
   useEffect(() => {

@@ -50,7 +50,21 @@ export function LifeRhythmView() {
   };
 
   useEffect(() => {
-    loadData();
+    let alive = true;
+    api
+      .getLifeRhythm(7)
+      .then((data) => {
+        if (alive) setRhythms(data);
+      })
+      .catch((e) => {
+        console.error("Failed to load life rhythms", e);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const handleGenerateAdvice = async (dateStr?: string) => {

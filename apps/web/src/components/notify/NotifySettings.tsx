@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { Btn, Glass } from "@/components/aurora/primitives";
@@ -14,6 +14,9 @@ import {
 
 type Settings = Record<string, unknown>;
 
+const subscribeNoop = () => () => {};
+const getServerPermission = (): NotificationPermissionState => "default";
+
 export default function NotifySettings() {
   const { t } = useI18n();
   const n = t.notify;
@@ -23,7 +26,13 @@ export default function NotifySettings() {
   const [showFallback, setShowFallback] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
-  const [localPermission, setLocalPermission] = useState<NotificationPermissionState>("default");
+  const initialPermission = useSyncExternalStore<NotificationPermissionState>(
+    subscribeNoop,
+    getLocalNotificationPermission,
+    getServerPermission,
+  );
+  const [permissionOverride, setPermissionOverride] = useState<NotificationPermissionState | null>(null);
+  const localPermission = permissionOverride ?? initialPermission;
   const [requestingPerm, setRequestingPerm] = useState(false);
 
   // 1. 自动智能识别当前运行环境与设备类型
@@ -67,7 +76,6 @@ export default function NotifySettings() {
     : "Web 浏览器";
 
   useEffect(() => {
-    setLocalPermission(getLocalNotificationPermission());
     const stopPoller = startNotificationFeedPoller();
 
     // 在移动端客户端环境下，自动激活登记设备状态
@@ -101,7 +109,7 @@ export default function NotifySettings() {
     try {
       setRequestingPerm(true);
       const granted = await requestLocalNotificationPermission();
-      setLocalPermission(getLocalNotificationPermission());
+      setPermissionOverride(getLocalNotificationPermission());
       if (granted) {
         await sendLocalNotification(
           "系统通知已就绪",
@@ -142,7 +150,7 @@ export default function NotifySettings() {
           "系统通知通道通畅，任务完成、健康睡眠分析与重要简报将直接在此弹出。",
           "/profile?tab=account"
         );
-        setLocalPermission(getLocalNotificationPermission());
+        setPermissionOverride(getLocalNotificationPermission());
       }
 
       // 触发服务端测试下发（移动端通过系统通知接收，各端同步）

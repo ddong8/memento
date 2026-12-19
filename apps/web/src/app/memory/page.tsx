@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { getApiBase, authFetch, api, type ProfileState } from "@/lib/api-client";
@@ -112,12 +112,12 @@ export default function MemoryPage() {
   });
   const [treeFilter, setTreeFilter] = useState("");
   const [selectedDimension, setSelectedDimension] = useState<string | null>(null);
-  const [isTreeLoading, setIsTreeLoading] = useState(false);
+  const [isTreeLoading, setIsTreeLoading] = useState(() => !cachedMemoryData?.memoryTree?.length);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
   // Markdown Document State
   const [markdownContent, setMarkdownContent] = useState<string>(() => cachedMemoryData?.markdownContent ?? "");
-  const [isMarkdownLoading, setIsMarkdownLoading] = useState(false);
+  const [isMarkdownLoading, setIsMarkdownLoading] = useState(() => !cachedMemoryData?.markdownContent);
 
   // Search State
   const [entitySearchQuery, setEntitySearchQuery] = useState("");
@@ -157,143 +157,135 @@ export default function MemoryPage() {
     }
   };
 
-  // 1. Load Tree Data
-  const loadMemoryTree = useCallback(async () => {
-    if (!cachedMemoryData?.memoryTree?.length) {
-      setIsTreeLoading(true);
-    }
-    try {
-      const param = selectedDimension ? `?category=${selectedDimension}` : "";
-      const res = await authFetch(`${getApiBase()}/api/memory/core/tree${param}`);
-      const data = await res.json();
-      const tree: MemoryTreeNode[] = data.tree || [];
-      setMemoryTree((prev) => {
-        if (JSON.stringify(prev) === JSON.stringify(tree)) return prev;
-        return tree;
-      });
-      const paths = new Set<string>();
-      tree.forEach((r) => {
-        if (r.tree_path) paths.add(r.tree_path);
-        r.children?.forEach((c) => {
-          if (c.tree_path) paths.add(c.tree_path);
+  // 1. Load Tree Data when selectedDimension changes
+  useEffect(() => {
+    let cancelled = false;
+    const param = selectedDimension ? `?category=${selectedDimension}` : "";
+    authFetch(`${getApiBase()}/api/memory/core/tree${param}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        const tree: MemoryTreeNode[] = data.tree || [];
+        setMemoryTree((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(tree)) return prev;
+          return tree;
         });
-      });
-      setExpandedPaths(paths);
-      if (!selectedDimension) {
-        if (cachedMemoryData) {
-          cachedMemoryData.memoryTree = tree;
-        } else {
-          cachedMemoryData = {
-            nodes: [],
-            edges: [],
-            stats: null,
-            profileState: null,
-            memoryTree: tree,
-            markdownContent: "",
-          };
+        const paths = new Set<string>();
+        tree.forEach((r) => {
+          if (r.tree_path) paths.add(r.tree_path);
+          r.children?.forEach((c) => {
+            if (c.tree_path) paths.add(c.tree_path);
+          });
+        });
+        setExpandedPaths(paths);
+        if (!selectedDimension) {
+          if (cachedMemoryData) {
+            cachedMemoryData.memoryTree = tree;
+          } else {
+            cachedMemoryData = {
+              nodes: [],
+              edges: [],
+              stats: null,
+              profileState: null,
+              memoryTree: tree,
+              markdownContent: "",
+            };
+          }
         }
-      }
-    } catch {
-      // ignore
-    } finally {
-      setIsTreeLoading(false);
-    }
+      })
+      .catch(() => {
+        // ignore
+      })
+      .finally(() => {
+        if (!cancelled) setIsTreeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedDimension]);
 
   // 2. Load Graph Data (with Shallow Diffing to Avoid Recreating WebGL Scene)
-  const loadGraph = useCallback(async () => {
-    try {
-      const params = filterType ? `?entity_type=${filterType}&limit=200` : "?limit=200";
-      const res = await authFetch(`${getApiBase()}/api/memory/graph${params}`);
-      const data = await res.json();
-      const graphNodes: GalaxyNode[] = (data.nodes || []).map((n: GalaxyNode) => ({
-        id: String(n.id),
-        name: n.name || "未命名节点",
-        type: n.type || "default",
-        summary: n.summary || null,
-      }));
-      const graphEdges: GalaxyEdge[] = (data.edges || []).map((e: GalaxyEdge) => ({
-        source: String(e.source),
-        target: String(e.target),
-        type: e.type || "relates_to",
-        strength: typeof e.strength === "number" ? e.strength : 1,
-      }));
+  useEffect(() => {
+    let cancelled = false;
+    const params = filterType ? `?entity_type=${filterType}&limit=200` : "?limit=200";
+    authFetch(`${getApiBase()}/api/memory/graph${params}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        const graphNodes: GalaxyNode[] = (data.nodes || []).map((n: GalaxyNode) => ({
+          id: String(n.id),
+          name: n.name || "未命名节点",
+          type: n.type || "default",
+          summary: n.summary || null,
+        }));
+        const graphEdges: GalaxyEdge[] = (data.edges || []).map((e: GalaxyEdge) => ({
+          source: String(e.source),
+          target: String(e.target),
+          type: e.type || "relates_to",
+          strength: typeof e.strength === "number" ? e.strength : 1,
+        }));
 
-      // Diff check to preserve object references and prevent WebGL scene re-mount
-      setNodes((prev) => {
-        if (
-          prev.length === graphNodes.length &&
-          prev.every(
-            (p, i) =>
-              p.id === graphNodes[i]?.id &&
-              p.name === graphNodes[i]?.name &&
-              p.type === graphNodes[i]?.type
-          )
-        ) {
-          return prev;
+        // Diff check to preserve object references and prevent WebGL scene re-mount
+        setNodes((prev) => {
+          if (
+            prev.length === graphNodes.length &&
+            prev.every(
+              (p, i) =>
+                p.id === graphNodes[i]?.id &&
+                p.name === graphNodes[i]?.name &&
+                p.type === graphNodes[i]?.type
+            )
+          ) {
+            return prev;
+          }
+          return graphNodes;
+        });
+
+        setEdges((prev) => {
+          if (
+            prev.length === graphEdges.length &&
+            prev.every(
+              (p, i) =>
+                p.source === graphEdges[i]?.source &&
+                p.target === graphEdges[i]?.target
+            )
+          ) {
+            return prev;
+          }
+          return graphEdges;
+        });
+
+        if (!filterType) {
+          if (cachedMemoryData) {
+            cachedMemoryData.nodes = graphNodes;
+            cachedMemoryData.edges = graphEdges;
+          } else {
+            cachedMemoryData = {
+              nodes: graphNodes,
+              edges: graphEdges,
+              stats: null,
+              profileState: null,
+              memoryTree: [],
+              markdownContent: "",
+            };
+          }
         }
-        return graphNodes;
+      })
+      .catch(() => {
+        // ignore
       });
-
-      setEdges((prev) => {
-        if (
-          prev.length === graphEdges.length &&
-          prev.every(
-            (p, i) =>
-              p.source === graphEdges[i]?.source &&
-              p.target === graphEdges[i]?.target
-          )
-        ) {
-          return prev;
-        }
-        return graphEdges;
-      });
-
-      if (!filterType) {
-        if (cachedMemoryData) {
-          cachedMemoryData.nodes = graphNodes;
-          cachedMemoryData.edges = graphEdges;
-        } else {
-          cachedMemoryData = {
-            nodes: graphNodes,
-            edges: graphEdges,
-            stats: null,
-            profileState: null,
-            memoryTree: [],
-            markdownContent: "",
-          };
-        }
-      }
-    } catch {
-      // ignore
-    }
+    return () => {
+      cancelled = true;
+    };
   }, [filterType]);
 
-  // 3. Load Markdown
-  const loadMemoryMarkdown = useCallback(async () => {
-    if (!cachedMemoryData?.markdownContent) {
-      setIsMarkdownLoading(true);
-    }
-    try {
-      const res = await authFetch(`${getApiBase()}/api/memory/core/markdown`);
-      const data = await res.json();
-      const md = data.markdown || data || "";
-      setMarkdownContent(md);
-      if (cachedMemoryData) {
-        cachedMemoryData.markdownContent = md;
-      }
-    } catch {
-      setMarkdownContent("未能获取 MEMORY.md 全文");
-    } finally {
-      setIsMarkdownLoading(false);
-    }
-  }, []);
-
-  // 4. Initial Mount
+  // 3. Initial Mount: stats, profile, and MEMORY.md
   useEffect(() => {
+    let cancelled = false;
     authFetch(`${getApiBase()}/api/memory/stats`)
       .then((r) => r.json())
       .then((s) => {
+        if (cancelled) return;
         setStats(s);
         if (cachedMemoryData) cachedMemoryData.stats = s;
       })
@@ -301,14 +293,31 @@ export default function MemoryPage() {
     api
       .getProfile()
       .then((p) => {
+        if (cancelled) return;
         setProfileState(p);
         if (cachedMemoryData) cachedMemoryData.profileState = p;
       })
       .catch(() => {});
-    loadMemoryTree();
-    loadGraph();
-    loadMemoryMarkdown();
-  }, [loadGraph, loadMemoryTree, loadMemoryMarkdown]);
+    authFetch(`${getApiBase()}/api/memory/core/markdown`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        const md = data.markdown || data || "";
+        setMarkdownContent(md);
+        if (cachedMemoryData) {
+          cachedMemoryData.markdownContent = md;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMarkdownContent("未能获取 MEMORY.md 全文");
+      })
+      .finally(() => {
+        if (!cancelled) setIsMarkdownLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 5. Select & Fetch Entity Detail
   const handleSelectNode = async (node: GalaxyNode | null) => {
@@ -912,7 +921,10 @@ export default function MemoryPage() {
                       <button
                         key={dim.id ?? "all"}
                         type="button"
-                        onClick={() => setSelectedDimension(selected ? null : dim.id)}
+                        onClick={() => {
+                          setSelectedDimension(selected ? null : dim.id);
+                          if (!cachedMemoryData?.memoryTree?.length) setIsTreeLoading(true);
+                        }}
                         style={{
                           borderColor: selected ? dim.color : "var(--aurora-border)",
                           backgroundColor: selected ? `${dim.color}22` : "var(--aurora-surface-solid)",

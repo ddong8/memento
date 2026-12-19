@@ -90,7 +90,9 @@ export default function GlobalError({
             <button
               type="button"
               onClick={() => {
-                if (typeof window !== "undefined") window.location.assign("/ask");
+                if (typeof window !== "undefined") {
+                  window.location.assign(new URL("/ask", window.location.origin).toString());
+                }
               }}
               style={{
                 border: "1px solid var(--aurora-border-strong, rgba(24, 18, 42, 0.14))",

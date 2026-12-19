@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -117,14 +117,18 @@ function PluginsContent() {
     setNotice(null);
   };
 
-  useEffect(() => {
-    if (!highlightId || plugins.length === 0) return;
+  const [appliedHighlight, setAppliedHighlight] = useState<string>("");
+  if (highlightId && highlightId !== appliedHighlight && plugins.length > 0) {
     const found = plugins.find((p) => p.id === highlightId);
-    if (found && editingId !== found.id) {
-      openConfig(found);
+    if (found) {
+      setAppliedHighlight(highlightId);
+      setEditingId(found.id);
+      setFormState(buildInitialForm(found));
+      setEnabledDraft(found.installed ? found.enabled : true);
+      setTestResult(null);
+      setNotice(null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [highlightId, plugins.length]);
+  }
 
   const filteredPlugins = useMemo(() => {
     if (filter === "all") return plugins;

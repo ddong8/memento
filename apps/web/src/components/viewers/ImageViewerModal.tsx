@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
-import { SiWechat } from "react-icons/si";
+import { SiWechat } from "@/components/icons/BrandIcons";
 import { resolveMediaUrl, getFilenameFromUrl } from "./media-utils";
 import { markDirectFailed } from "@/lib/p2p";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
@@ -28,35 +28,61 @@ export interface ImageViewerModalProps {
   onClose: () => void;
 }
 
+const subscribeNoop = () => () => {};
+const getClientMounted = () => true;
+const getServerMounted = () => false;
+
 export function ImageViewerModal({
   images,
   initialIndex = 0,
   isOpen,
   onClose,
 }: ImageViewerModalProps) {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  const [zoomBadge, setZoomBadge] = useState<number | null>(null);
+  const [zoomBadgeVisible, setZoomBadgeVisible] = useState(false);
   const [loadError, setLoadError] = useState<boolean>(false);
   const [useFallback, setUseFallback] = useState<boolean>(false);
   const zoomTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Sync zoom badge indicator
+  // Sync index when initialIndex changes or modal opens
+  const openSyncKey = isOpen ? `${initialIndex}:${images.length}` : "";
+  const [prevOpenSyncKey, setPrevOpenSyncKey] = useState(openSyncKey);
+  if (openSyncKey !== prevOpenSyncKey) {
+    setPrevOpenSyncKey(openSyncKey);
+    if (isOpen) {
+      setCurrentIndex(Math.max(0, Math.min(initialIndex, Math.max(0, images.length - 1))));
+      setZoom(1);
+      setRotation(0);
+      setPan({ x: 0, y: 0 });
+      setLoadError(false);
+      setUseFallback(false);
+    }
+  }
+
+  // Sync zoom badge indicator when zoom or open state changes
+  const [prevZoomState, setPrevZoomState] = useState<{ isOpen: boolean; zoom: number }>({ isOpen, zoom });
+  if (prevZoomState.isOpen !== isOpen || prevZoomState.zoom !== zoom) {
+    setPrevZoomState({ isOpen, zoom });
+    setZoomBadgeVisible(isOpen);
+  }
+
   useEffect(() => {
     if (!isOpen) return;
-    setZoomBadge(Math.round(zoom * 100));
     if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current);
     zoomTimerRef.current = setTimeout(() => {
-      setZoomBadge(null);
+      setZoomBadgeVisible(false);
     }, 1100);
     return () => {
       if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current);
     };
   }, [zoom, isOpen]);
+
+  const zoomBadge = isOpen && zoomBadgeVisible ? Math.round(zoom * 100) : null;
 
   // Dragging and touch tracking
   const dragStartRef = useRef<{ x: number; y: number; startPanX: number; startPanY: number }>({
@@ -73,22 +99,6 @@ export function ImageViewerModal({
     initialZoom: number;
   }>({ x: 0, y: 0, time: 0, dist: 0, initialZoom: 1 });
   const lastTapRef = useRef<number>(0);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // Sync index when initialIndex changes or modal opens
-  useEffect(() => {
-    if (isOpen) {
-      setCurrentIndex(Math.max(0, Math.min(initialIndex, images.length - 1)));
-      setZoom(1);
-      setRotation(0);
-      setPan({ x: 0, y: 0 });
-      setLoadError(false);
-      setUseFallback(false);
-    }
-  }, [isOpen, initialIndex, images.length]);
 
   // Lock body scroll when modal is active
   useEffect(() => {

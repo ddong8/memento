@@ -164,7 +164,9 @@ export function ErrorFallbackView({
               type="button"
               onClick={() => {
                 if (onGoHome) onGoHome();
-                else if (typeof window !== "undefined") window.location.assign("/ask");
+                else if (typeof window !== "undefined") {
+                  window.location.assign(new URL("/ask", window.location.origin).toString());
+                }
               }}
               data-cursor="pointer"
               className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] px-3.5 py-2 text-sm font-medium text-[var(--aurora-fg1)] transition-colors hover:border-[var(--aurora-accent)]"

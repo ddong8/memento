@@ -39,9 +39,27 @@ export default function PlansPage() {
   }, []);
 
   useEffect(() => {
-    load();
-    api.getDevices().then(setDevices).catch(() => {});
-  }, [load]);
+    let cancelled = false;
+    api
+      .listPlans()
+      .then((list) => {
+        if (cancelled) return;
+        setPlans(list);
+        setError(null);
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      });
+    api
+      .getDevices()
+      .then((list) => {
+        if (!cancelled) setDevices(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const anyOpen = (plans || []).some((p) => OPEN_PLAN.has(p.status));
   useVisibilityPoll(

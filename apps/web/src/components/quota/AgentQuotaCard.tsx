@@ -70,15 +70,34 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
   };
 
   useEffect(() => {
-    void loadQuotas(false);
-    const offDevice = subscribeDeviceWakeups(() => void loadQuotas(false));
-    const offQuotas = onLiveEvent("device_quotas", () => void loadQuotas(false));
+    let alive = true;
+    const fetchLatest = () => {
+      api
+        .getAgentQuotas(deviceId, { skipCache: true })
+        .then((res) => {
+          if (!alive) return;
+          startTransition(() => {
+            setData(res);
+          });
+        })
+        .catch((e) => {
+          console.error("Failed to load agent quotas:", e);
+        })
+        .finally(() => {
+          if (alive) {
+            setLoading(false);
+            setRefreshing(false);
+          }
+        });
+    };
+    fetchLatest();
+    const offDevice = subscribeDeviceWakeups(fetchLatest);
+    const offQuotas = onLiveEvent("device_quotas", fetchLatest);
     return () => {
+      alive = false;
       offDevice();
       offQuotas();
     };
-    // loadQuotas reads deviceId, the only thing that should reload it
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId]);
 
   const tools = data?.tools || {};

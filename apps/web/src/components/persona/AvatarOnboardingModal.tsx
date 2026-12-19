@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { promptDialog } from "@/components/ui/ConfirmDialog";
@@ -26,6 +26,10 @@ const THEME_COLORS = [
   { name: "曜石黑金", color: "#F59E0B" },
 ];
 
+const subscribeNoop = () => () => {};
+const getClientMounted = () => true;
+const getServerMounted = () => false;
+
 export default function AvatarOnboardingModal({
   isOpen,
   onClose,
@@ -37,27 +41,51 @@ export default function AvatarOnboardingModal({
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   // 状态字段
-  const [gender, setGender] = useState<"male" | "female" | "agent">("male");
+  const [gender, setGender] = useState<"male" | "female" | "agent">(() => currentSettings?.gender || "male");
   const [activeTab, setActiveTab] = useState<"preset" | "photo">("preset");
-  const [selectedPresetId, setSelectedPresetId] = useState<string>("geek_male");
-  const [customPhotoUrl, setCustomPhotoUrl] = useState<string>("");
-  const [nickname, setNickname] = useState<string>("极客孪生");
-  const [themeColor, setThemeColor] = useState<string>("#8B5CF6");
-  const [outfitColor, setOutfitColor] = useState<string>("#4F46E5");
-  const [features, setFeatures] = useState<string[]>(["黑框眼镜", "连帽卫衣", "代码全息环"]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(
+    () => currentSettings?.preset_id || (currentSettings?.gender === "female" ? "cyber_female" : "geek_male"),
+  );
+  const [customPhotoUrl, setCustomPhotoUrl] = useState<string>(() => currentSettings?.custom_photo_url || "");
+  const [nickname, setNickname] = useState<string>(() => currentSettings?.nickname || "极客孪生");
+  const [themeColor, setThemeColor] = useState<string>(() => currentSettings?.theme_color || "#8B5CF6");
+  const [outfitColor, setOutfitColor] = useState<string>(() => currentSettings?.outfit_color || "#4F46E5");
+  const [features, setFeatures] = useState<string[]>(
+    () => currentSettings?.features || ["黑框眼镜", "连帽卫衣", "代码全息环"],
+  );
 
   // 照片上传与 AI 处理状态
   const [, setPhotoFile] = useState<File | null>(null);
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState<boolean>(false);
   const [analysisSummary, setAnalysisSummary] = useState<string>("");
   const [isSaving, setIsSaving] = useState<boolean>(false);
-  const [avatarMode, setAvatarMode] = useState<"preset" | "custom_photo">("preset");
-  const [mounted, setMounted] = useState<boolean>(false);
+  const [avatarMode, setAvatarMode] = useState<"preset" | "custom_photo">(() =>
+    currentSettings?.custom_photo_url ? "custom_photo" : "preset",
+  );
+  const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const [prevSyncDeps, setPrevSyncDeps] = useState<{
+    settings: AvatarSettings | null | undefined;
+    open: boolean;
+  }>({ settings: currentSettings, open: isOpen });
+  if (prevSyncDeps.settings !== currentSettings || prevSyncDeps.open !== isOpen) {
+    setPrevSyncDeps({ settings: currentSettings, open: isOpen });
+    if (currentSettings) {
+      setGender(currentSettings.gender || "male");
+      setSelectedPresetId(
+        currentSettings.preset_id || (currentSettings.gender === "female" ? "cyber_female" : "geek_male"),
+      );
+      setNickname(currentSettings.nickname || "极客孪生");
+      setThemeColor(currentSettings.theme_color || "#8B5CF6");
+      setOutfitColor(currentSettings.outfit_color || "#4F46E5");
+      setFeatures(currentSettings.features || ["全栈极客", "黑框眼镜", "代码全息环"]);
+      if (currentSettings.custom_photo_url) {
+        setCustomPhotoUrl(currentSettings.custom_photo_url);
+        setAvatarMode("custom_photo");
+      }
+    }
+  }
 
   useEffect(() => {
     if (!isOpen) return;
@@ -80,22 +108,6 @@ export default function AvatarOnboardingModal({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, isSaving, currentSettings?.gender, onClose]);
-
-  // 初始化设置同步
-  useEffect(() => {
-    if (currentSettings) {
-      setGender(currentSettings.gender || "male");
-      setSelectedPresetId(currentSettings.preset_id || (currentSettings.gender === "female" ? "cyber_female" : "geek_male"));
-      setNickname(currentSettings.nickname || "极客孪生");
-      setThemeColor(currentSettings.theme_color || "#8B5CF6");
-      setOutfitColor(currentSettings.outfit_color || "#4F46E5");
-      setFeatures(currentSettings.features || ["全栈极客", "黑框眼镜", "代码全息环"]);
-      if (currentSettings.custom_photo_url) {
-        setCustomPhotoUrl(currentSettings.custom_photo_url);
-        setAvatarMode("custom_photo");
-      }
-    }
-  }, [currentSettings, isOpen]);
 
   // 当性别改变时，更新推荐预设并即时实时切换 3D 舞台角色
   const handleGenderChange = (nextGender: "male" | "female" | "agent") => {

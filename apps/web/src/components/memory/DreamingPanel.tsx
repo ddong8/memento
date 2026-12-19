@@ -56,11 +56,28 @@ export default function DreamingPanel({
 
   useEffect(() => {
     alive.current = true;
-    load();
+    let active = true;
+    Promise.all([
+      api.getMemoryTiers(),
+      api.getDreamJournals(20),
+      api.getCoreMemories().catch(() => [] as Obj[]),
+    ])
+      .then(([tierData, journalData, memories]) => {
+        if (!active) return;
+        setTiers(tierData);
+        setJournals(list(journalData.journals));
+        setInactive((memories as Obj[]).filter((m) => !m.is_folder && m.status && m.status !== "active"));
+        setError(null);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(fmt(d.loadFailed, { error: (e as Error).message }));
+      });
     return () => {
+      active = false;
       alive.current = false;
     };
-  }, [load]);
+  }, [d]);
 
   const dream = async (daysBack: number) => {
     setShowScopes(false);
@@ -150,14 +167,23 @@ export default function DreamingPanel({
     }
   };
 
-  const scopes: { label: string; hint: string; run: () => void }[] = [
-    { label: d.scopeToday, hint: d.scopeTodayHint, run: () => dream(1) },
-    { label: d.scopeWeek, hint: d.scopeWeekHint, run: () => dream(7) },
-    { label: d.scopeMonth, hint: d.scopeMonthHint, run: () => dream(30) },
-    { label: d.scopeAll, hint: d.scopeAllHint, run: () => dream(0) },
-    { label: d.scopeBackfill, hint: d.scopeBackfillHint, run: backfill },
-    { label: d.scopeBootstrap, hint: d.scopeBootstrapHint, run: bootstrap },
+  type ScopeId = "today" | "week" | "month" | "all" | "backfill" | "bootstrap";
+  const scopes: { id: ScopeId; label: string; hint: string }[] = [
+    { id: "today", label: d.scopeToday, hint: d.scopeTodayHint },
+    { id: "week", label: d.scopeWeek, hint: d.scopeWeekHint },
+    { id: "month", label: d.scopeMonth, hint: d.scopeMonthHint },
+    { id: "all", label: d.scopeAll, hint: d.scopeAllHint },
+    { id: "backfill", label: d.scopeBackfill, hint: d.scopeBackfillHint },
+    { id: "bootstrap", label: d.scopeBootstrap, hint: d.scopeBootstrapHint },
   ];
+  const runScope = (id: ScopeId) => {
+    if (id === "today") void dream(1);
+    else if (id === "week") void dream(7);
+    else if (id === "month") void dream(30);
+    else if (id === "all") void dream(0);
+    else if (id === "backfill") void backfill();
+    else void bootstrap();
+  };
 
   const tierCards = tiers
     ? [
@@ -183,10 +209,10 @@ export default function DreamingPanel({
           <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
             {scopes.map((s) => (
               <button
-                key={s.label}
+                key={s.id}
                 type="button"
                 disabled={running}
-                onClick={s.run}
+                onClick={() => runScope(s.id)}
                 style={{
                   textAlign: "left",
                   padding: "10px 12px",

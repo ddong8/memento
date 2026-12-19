@@ -98,7 +98,7 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
   ]);
   const [defaultMode, setDefaultMode] = useState<"draft" | "publish">("draft");
   const [busy, setBusy] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [settledEpisodeId, setSettledEpisodeId] = useState<string | null>(null);
   const [draftEdits, setDraftEdits] = useState<Record<string, JobDraft>>({});
 
   // 本机 Mac 分发代理内联配置
@@ -144,18 +144,70 @@ export function StudioPublishPanel({ episode, onNotify, onGoScreening }: Props) 
           setDefaultMode(s.publish_default_mode);
         }
       }
+      setSettledEpisodeId(episode.id);
     } catch (e) {
       onNotify(false, `加载多平台分发状态失败：${(e as Error).message}`);
     } finally {
-      setLoading(false);
+      setSettledEpisodeId(episode.id);
     }
   }, [episode.id, onNotify]);
 
-  useEffect(() => {
-    setLoading(true);
+  const [prevEpisodeId, setPrevEpisodeId] = useState(episode.id);
+  if (episode.id !== prevEpisodeId) {
+    setPrevEpisodeId(episode.id);
     setDraftEdits({});
-    void loadAll();
-  }, [loadAll]);
+  }
+
+  const loading = settledEpisodeId !== episode.id;
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      studioApi.getPublishPlatforms(),
+      studioApi.getEpisodePublish(episode.id),
+      studioApi.getSettings().catch(() => null),
+    ])
+      .then(([platRes, ovRes, stRes]) => {
+        if (!alive) return;
+        setPlatforms(platRes.platforms || []);
+        setAgent(platRes.agent || null);
+        setOverview(ovRes);
+        setDraftEdits((prev) => {
+          const next = { ...prev };
+          for (const j of ovRes.jobs || []) {
+            if (!next[j.id]) {
+              next[j.id] = {
+                title: j.title,
+                description: j.description,
+                tagsText: (j.tags || []).join(" "),
+                scheduled_at: j.scheduled_at || "",
+                mode: j.mode === "publish" ? "publish" : "draft",
+              };
+            }
+          }
+          return next;
+        });
+        if (stRes?.settings) {
+          const s = stRes.settings;
+          const savedUrl = String(s.publish_agent_url || "");
+          setAgentUrl((cur) => (cur ? cur : savedUrl));
+          setAgentTokenSet(Boolean(s.publish_agent_token_set));
+          setDedupRemux(s.publish_dedup_remux !== false);
+          if (s.publish_default_mode === "publish" || s.publish_default_mode === "draft") {
+            setDefaultMode(s.publish_default_mode);
+          }
+        }
+      })
+      .catch((e) => {
+        if (alive) onNotify(false, `加载多平台分发状态失败：${(e as Error).message}`);
+      })
+      .finally(() => {
+        if (alive) setSettledEpisodeId(episode.id);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [episode.id, onNotify]);
 
   // 有进行中的分发任务时自动轮询本机代理状态（后台标签页或切离 /studio 自动暂停）
   const runningJobs = useMemo(

@@ -33,7 +33,7 @@ import { useMediaInspector, useMediaInspectorOpen } from "@/components/viewers/M
 import { detectMediaType } from "@/components/viewers/media-utils";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 import { shareMediaFile } from "@/lib/media-share";
-import { SiWechat } from "react-icons/si";
+import { SiWechat } from "@/components/icons/BrandIcons";
 
 /** Formats thinking elapsed seconds concisely (`11.8s`, `12m 05s`, `1h 02m 05s`). */
 export function formatThinkingElapsed(seconds: number): string {

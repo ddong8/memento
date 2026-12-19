@@ -17,7 +17,8 @@ interface WorkspaceFilesPanelProps {
 export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: WorkspaceFilesPanelProps) {
   const [files, setFiles] = useState<string[] | null>(null);
   const [truncated, setTruncated] = useState(false);
-  const [loadingList, setLoadingList] = useState(false);
+  const [listRefreshSeq, setListRefreshSeq] = useState(0);
+  const [settledListSig, setSettledListSig] = useState("");
   const [listError, setListError] = useState("");
   const [query, setQuery] = useState("");
 
@@ -36,28 +37,46 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
   const [visibleFilesLimit, setVisibleFilesLimit] = useState(120);
   const [visibleLinesLimit, setVisibleLinesLimit] = useState(500);
 
-  const loadList = useCallback(async () => {
-    if (!deviceId || !cwd) return;
-    setLoadingList(true);
-    setListError("");
-    try {
-      const res = await api.listWorkspaceFiles({ device_id: deviceId, cwd });
-      setFiles(res.files || []);
-      setTruncated(Boolean(res.truncated));
-    } catch (e) {
-      setListError(formatApiError(e, isZh ? "读取文件列表失败" : "Failed to list files"));
-      setFiles(null);
-    } finally {
-      setLoadingList(false);
-    }
-  }, [cwd, deviceId, isZh]);
-
-  useEffect(() => {
+  const scopeKey = `${deviceId}\0${cwd}`;
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
+  if (scopeKey !== prevScopeKey) {
+    setPrevScopeKey(scopeKey);
     setSelectedPath("");
     setFileContent("");
     setEditing(false);
-    void loadList();
-  }, [loadList]);
+  }
+
+  const listSig = deviceId && cwd ? `${scopeKey}\0${listRefreshSeq}` : "";
+  const loadingList = Boolean(listSig) && settledListSig !== listSig;
+
+  useEffect(() => {
+    if (!deviceId || !cwd) return;
+    let cancelled = false;
+    api
+      .listWorkspaceFiles({ device_id: deviceId, cwd })
+      .then((res) => {
+        if (cancelled) return;
+        setFiles(res.files || []);
+        setTruncated(Boolean(res.truncated));
+        setListError("");
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setListError(formatApiError(e, isZh ? "读取文件列表失败" : "Failed to list files"));
+        setFiles(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSettledListSig(listSig);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd, deviceId, isZh, listSig]);
+
+  const loadList = useCallback(() => {
+    setListError("");
+    setListRefreshSeq((n) => n + 1);
+  }, []);
 
   const openFile = useCallback(
     async (relPath: string) => {

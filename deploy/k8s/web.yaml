@@ -10,6 +10,7 @@ spec:
   template:
     metadata: { labels: { app: web } }
     spec:
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       securityContext:
         fsGroup: 1000
@@ -30,11 +31,17 @@ spec:
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
+            readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
           ports:
             - containerPort: 3000
+          startupProbe:
+            httpGet: { path: /, port: 3000 }
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 20
           # 启动不到 1 秒就绪;容忍时间不变(连续失败 30 秒才摘流量)
           readinessProbe:
             httpGet: { path: /, port: 3000 }
@@ -55,6 +62,18 @@ spec:
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - name: next-cache
+              mountPath: /app/apps/web/.next/cache
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: next-cache
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
 ---
 apiVersion: v1
 kind: Service
@@ -74,3 +93,22 @@ spec:
   minAvailable: 1
   selector:
     matchLabels: { app: web }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 75

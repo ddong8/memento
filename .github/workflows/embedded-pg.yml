@@ -33,9 +33,9 @@ jobs:
           - { platform: linux-arm64, os: ubuntu-24.04-arm }
           - { platform: win32-x64, os: windows-2022 }
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           package-manager-cache: false
@@ -71,7 +71,7 @@ jobs:
           npm i --no-audit --no-fund "embedded-postgres@${EMBEDDED_PG}"
           node "$GITHUB_WORKSPACE/packages/server/embedded/verify.mjs" "$GITHUB_WORKSPACE/packages/server/embedded/out/${{ matrix.platform }}"
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: pgvector-${{ matrix.platform }}
           path: packages/server/embedded/out/${{ matrix.platform }}

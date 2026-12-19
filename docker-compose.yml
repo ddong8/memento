@@ -7,23 +7,21 @@ name: memento
 # still come from `.env` first.
 x-server-env: &server-env
   MEMENTO_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/memento
-  MEMENTO_REDIS_URL: redis://redis:6379/0
+  MEMENTO_REDIS_URL: redis://:${REDIS_PASSWORD:-memento-local-redis}@redis:6379/0
   MEMENTO_S3_ENDPOINT: http://minio:9000
   MEMENTO_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
   MEMENTO_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
   MEMENTO_COLLECTOR_TOKEN: ${MEMENTO_COLLECTOR_TOKEN:-collector-dev-token}
   MEMENTO_SECRET_KEY: ${MEMENTO_SECRET_KEY:-change-me-in-production}
   MEMENTO_ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-  MEMENTO_AI_BASE_URL: ${MEMENTO_AI_BASE_URL:-https://coding.dashscope.aliyuncs.com/v1}
+  MEMENTO_AI_BASE_URL: ${MEMENTO_AI_BASE_URL:-https://api.deepseek.com}
   MEMENTO_AI_API_KEY: ${MEMENTO_AI_API_KEY:-}
-  MEMENTO_AI_MODEL: ${MEMENTO_AI_MODEL:-kimi-k2.5}
-  MEMENTO_AI_FALLBACK_BASE_URL: ${MEMENTO_AI_FALLBACK_BASE_URL:-https://oneapi.aiphacas.com/v1}
+  MEMENTO_AI_MODEL: ${MEMENTO_AI_MODEL:-deepseek-flash}
+  MEMENTO_AI_BACKGROUND_MODEL: ${MEMENTO_AI_BACKGROUND_MODEL:-deepseek-flash}
+  MEMENTO_AI_FALLBACK_BASE_URL: ${MEMENTO_AI_FALLBACK_BASE_URL:-}
   MEMENTO_AI_FALLBACK_API_KEY: ${MEMENTO_AI_FALLBACK_API_KEY:-}
-  MEMENTO_AI_FALLBACK_MODEL: ${MEMENTO_AI_FALLBACK_MODEL:-qwen3.8-27b}
+  MEMENTO_AI_FALLBACK_MODEL: ${MEMENTO_AI_FALLBACK_MODEL:-}
   MEMENTO_AI_PROVIDERS: ${MEMENTO_AI_PROVIDERS:-}
-  # Default points at the in-compose embedding container (`embedding`
-  # service, activated via `--profile embedding`). `./install.sh embedding
-  # --native` writes `http://host.docker.internal:8002` into .env instead.
   MEMENTO_EMBEDDING_SERVER_URL: ${MEMENTO_EMBEDDING_SERVER_URL:-http://embedding:8002}
 
 # Optional: a missing .env is skipped (needs Docker Compose 2.24+).
@@ -53,7 +51,7 @@ services:
       -c statement_timeout=120000
       -c log_lock_waits=on
     ports:
-      - "5433:5432"
+      - "${MEMENTO_BIND_HOST:-127.0.0.1}:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -62,32 +60,33 @@ services:
       timeout: 5s
       retries: 5
 
-  # Redis (for Celery broker + cache)
+  # Redis (cache, streams, and multi-replica coordination)
   redis:
     image: redis:7-alpine
     container_name: memento_redis
     restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-memento-local-redis}"]
     ports:
-      - "6380:6379"
+      - "${MEMENTO_BIND_HOST:-127.0.0.1}:6380:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"${REDIS_PASSWORD:-memento-local-redis}\" redis-cli ping"]
       interval: 5s
       timeout: 5s
       retries: 5
 
   # MinIO (S3-compatible storage for large files)
-  # minio/minio is gone from Docker Hub (MinIO stopped free images in 2025-10): Chainguard's free build
+  # Chainguard's non-root build (override MINIO_USER=0:0 only when migrating legacy root-owned volumes)
   minio:
     image: cgr.dev/chainguard/minio:latest
-    user: "0:0"
+    user: "${MINIO_USER:-65532:65532}"
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "${MEMENTO_BIND_HOST:-127.0.0.1}:9000:9000"
+      - "${MEMENTO_BIND_HOST:-127.0.0.1}:9001:9001"
     volumes:
       - miniodata:/data
 
@@ -131,7 +130,7 @@ services:
     # MEMENTO_EMBEDDING_HOST_PORT, or set it empty-safe if you don't
     # need host access.
     ports:
-      - "${MEMENTO_EMBEDDING_HOST_PORT:-18002}:8002"
+      - "${MEMENTO_BIND_HOST:-127.0.0.1}:${MEMENTO_EMBEDDING_HOST_PORT:-18002}:8002"
     healthcheck:
       # timeout stays generous: requests are now handled on threads (only
       # encode() is serialized), but under a backfill wave the host pegs
@@ -145,10 +144,8 @@ services:
       start_period: 120s
       retries: 5
 
-  # FastAPI server
   # TypeScript server (packages/server): REST / SSE / device WebSocket plus the
-  # in-process scheduler (daily digest, nightly review, embedding retry, ...),
-  # which replaced the old Celery worker + beat containers.
+  # in-process scheduler (daily digest, nightly review, embedding retry, ...).
   api:
     build:
       context: .
@@ -157,7 +154,7 @@ services:
     # Auto-restart on OOM / crash.
     restart: unless-stopped
     ports:
-      - "8001:8000"
+      - "${MEMENTO_BIND_HOST:-127.0.0.1}:8001:8000"
     env_file: *env-file
     environment:
       <<: *server-env
@@ -197,7 +194,7 @@ services:
     container_name: memento_web
     restart: unless-stopped
     ports:
-      - "3001:3000"
+      - "${MEMENTO_BIND_HOST:-127.0.0.1}:3001:3000"
     depends_on:
       - api
 

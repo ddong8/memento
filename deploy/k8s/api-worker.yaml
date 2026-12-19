@@ -14,6 +14,7 @@ spec:
   template:
     metadata: { labels: { app: api-worker } }
     spec:
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 180
       securityContext:
         fsGroup: 1000
@@ -26,6 +27,7 @@ spec:
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
+            readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
@@ -36,6 +38,9 @@ spec:
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
       containers:
         - name: api-worker
           image: ghcr.io/ddong8/memento-server:latest
@@ -43,6 +48,7 @@ spec:
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
+            readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
@@ -72,6 +78,11 @@ spec:
               valueFrom: { secretKeyRef: { name: memento-studio, key: filmkit_token, optional: true } }
           ports:
             - containerPort: 8000
+          startupProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
           livenessProbe:
             httpGet: { path: /health, port: 8000 }
             initialDelaySeconds: 15
@@ -84,7 +95,12 @@ spec:
           volumeMounts:
             - name: media-cache
               mountPath: /data2
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: media-cache
           emptyDir:
             sizeLimit: 10Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi

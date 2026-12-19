@@ -29,11 +29,9 @@ graph TB
         direction TB
         Nginx["反向代理 / Ingress (HTTPS)"]
         Web["Memento Web UI (Next.js 16) :3001"]
-        API["FastAPI 核心服务 :8001"]
-        Worker["Celery Worker (异步任务 / AI 总结)"]
-        Beat["Celery Beat (定时任务 / 每日简报)"]
+        API["TypeScript API & 调度服务 (Hono/Node 22) :8001"]
         PG[("PostgreSQL 16 + pgvector")]
-        Redis[("Redis 7 (Broker & 缓存)")]
+        Redis[("Redis 7 (缓存 / Stream / 多副本协调)")]
         MinIO[("MinIO (S3 兼容存储)")]
         Emb["BGE-M3 嵌入模型服务 :8002"]
 
@@ -43,10 +41,6 @@ graph TB
         API <--> Redis
         API <--> MinIO
         API <--> Emb
-        Worker <--> Redis
-        Worker <--> PG
-        Worker <--> MinIO
-        Beat --> Redis
     end
 
     Desktop -->|"脱敏同步 (HTTP / WebSocket)"| API
@@ -92,7 +86,7 @@ chmod +x install.sh
 安装向导将全自动完成：
 1. **配置文件生成**：自动生成包含强随机密钥的 `.env`；
 2. **环境预检**：检查 Docker、端口占用与系统环境；
-3. **编排启动**：自动拉起 Postgres、Redis、MinIO、API、Worker、Beat 与 Web 容器；
+3. **编排启动**：自动拉起 Postgres、Redis、MinIO、TypeScript API（内置异步与定时调度）与 Web 容器；
 4. **健康探测**：等待核心接口 `/health` 准备就绪；
 5. **初始化管理员**：引导设置首个管理员账号与凭据 Token。
 
@@ -119,9 +113,9 @@ MEMENTO_COLLECTOR_TOKEN=your_device_collector_token
 # ------------------------------
 # 大模型配置（用于会话反思、知识抽取与每日总结）
 # ------------------------------
-MEMENTO_AI_BASE_URL=https://api.openai.com/v1     # 兼容通义千问、Kimi、DeepSeek 等 OpenAI 格式接口
+MEMENTO_AI_BASE_URL=https://api.deepseek.com      # 兼容 DeepSeek、通义千问、Kimi 等 OpenAI 格式接口
 MEMENTO_AI_API_KEY=sk-xxxxxx
-MEMENTO_AI_MODEL=kimi-k2.5                       # 推荐 qwen-plus / kimi-k2.5 / glm-4-plus / gpt-4o
+MEMENTO_AI_MODEL=deepseek-flash                   # 推荐 deepseek-flash / qwen-plus / gpt-4o
 
 # ------------------------------
 # 语义向量模型端点
@@ -160,7 +154,7 @@ docker compose --profile embedding up -d --build embedding
 
 各项组件正常运行时，即可打开浏览器访问：
 - 🌐 **Web 控制台**：`http://localhost:3001`
-- 🔌 **API 文档 (Swagger)**：`http://localhost:8001/docs`
+- ❤️ **API 健康检查**：`http://localhost:8001/health`（就绪探针 `http://localhost:8001/health/ready`）
 - 🗄️ **MinIO 管理后台**：`http://localhost:9001`
 
 ---
@@ -207,8 +201,8 @@ kubectl -n memento create secret generic memento-secret \
   --from-literal=MINIO_ROOT_USER="minioadmin" \
   --from-literal=MINIO_ROOT_PASSWORD="your_minio_password" \
   --from-literal=MEMENTO_AI_API_KEY="sk-xxxxxx" \
-  --from-literal=MEMENTO_DATABASE_URL="postgresql+asyncpg://postgres:your_db_password@memento-postgres:5432/memento" \
-  --from-literal=MEMENTO_REDIS_URL="redis://memento-redis:6379/0"
+  --from-literal=MEMENTO_DATABASE_URL="postgres://postgres:your_db_password@postgres:5432/memento" \
+  --from-literal=MEMENTO_REDIS_URL="redis://redis:6379/0"
 
 # 3. (可选) 配置 GitHub OAuth 登录支持
 kubectl -n memento patch secret memento-secret --type merge -p \
@@ -239,7 +233,7 @@ spec:
 kubectl apply -f fleet-repo.yaml
 ```
 
-集群内的 Fleet 会自动部署并管理 `deploy/k8s/` 目录下的所有资源（API、Celery、Web、Ingress）。
+集群内的 Fleet 会自动部署并管理 `deploy/k8s/` 目录下的所有资源（api-ts、Web、Ingress、NetworkPolicy、HPA、fleet-watchdog）。
 
 ---
 
@@ -394,11 +388,11 @@ claude mcp add memento-memory -s user -e ELECTRON_RUN_AS_NODE=1 -- \
 ```
 
 ### 2. 容器异常自动拉起
-为关键容器（`api`、`celery-worker`、`web`）显式添加 `restart: unless-stopped`，防止大批量日志解析发生 OOM（Exit 137）时服务意外停机。
+为关键容器（`api`、`web`）显式添加 `restart: unless-stopped`，防止大批量日志解析或峰值负载下发生 OOM（Exit 137）时服务意外停机。
 
 ### 3. 自动化冷备归档
-- **PostgreSQL 数据库**：通过 `docker exec memento_postgres pg_dump` 导出冷备；
-- **MinIO 对象存储**：每日通过 Celery 计划任务将全量快照自动加密归档至外部 S3 存储桶。
+- **PostgreSQL 数据库**：通过 `docker exec memento_postgres pg_dump` 或集群异地备份任务导出冷备并演练 `pg_restore`；
+- **MinIO 对象存储**：定期通过内置调度或对象存储同步工具归档至外部冷备存储桶。
 
 ---
 

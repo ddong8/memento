@@ -56,7 +56,7 @@
 ### 测试
 - 服务端测试:`npm test -w @memento/server`。依赖数据库/Redis 的用例要 `MEMENTO_TEST_DATABASE_URL` / `MEMENTO_TEST_REDIS_URL`,本机起一个 `pgvector/pgvector:pg16` 容器即可(brew 的 PG 没有 pgvector),CI 已配好。
 - `test/python-parity*.test.ts` 用 `test/fixtures/python-parity*.json` 对照 Python 版纯函数的输入输出(录制脚本在 scripts/python-parity/,要先把 05e94ed6^ 的 Python 代码解出来),是迁移防回归用的,改行为时同步更新夹具并说明原因。
-- 网页、桌面、手机、daemon、mcp、core 的 lint 都是 `--max-warnings 0`。eslint-config-next 固定在 16.2.2(配套 eslint-plugin-react-hooks 7.0.1):7.1 起 set-state-in-effect 规则多报 69 处写法建议,升级前要先把这些改掉。
+- 网页、桌面、手机、daemon、mcp、core 的 lint 都是 `--max-warnings 0`。`eslint-config-next` 与 `next` 同步保持在 16.5.1（已清零全部 React 19 Hooks 规则告警）。
 
 ### 查状态 / 排障
 - 构建:`gh run list --workflow=deploy.yml`

@@ -4,18 +4,21 @@ The Docker image (embedding/Dockerfile) and the native host service
 (scripts/install/embedding-host.mts) both run this file.
 
 Usage:
-  python embedding/embedding_server.py [--port 8002] [--model BAAI/bge-m3]
+  python embedding/embedding_server.py [--host 127.0.0.1] [--port 8002] [--model BAAI/bge-m3]
 
-Provides a single endpoint:
-  POST /embed  {"texts": ["hello", "world"]}  →  {"embeddings": [[...], [...]]}
+Provides two endpoints:
+  GET  /health
+  POST /embed  {"texts": ["hello", "world"]}  ->  {"embeddings": [[...], [...]]}
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import logging
 import os
+import signal
 import socket
 import threading
 from contextlib import contextmanager
@@ -29,6 +32,43 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 URGENT_MAX_TEXTS = 2
 URGENT_MAX_CHARS = 2000
 BULK_SLICE = 1
+
+# BGE-M3 supports up to 8192 tokens. Roughly cap text at 32000 chars (~8k tokens).
+MAX_TEXT_CHARS = 32000
+
+DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024  # 4 MiB
+DEFAULT_MAX_TEXTS = 256
+DEFAULT_MAX_QUEUE = 64
+
+
+class QueueFullError(RuntimeError):
+    """Raised when pending embed requests exceed the configured queue cap."""
+
+
+def _int_env(name: str, default: int, minimum: int = 1) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
+def max_body_bytes() -> int:
+    return _int_env("MEMENTO_EMBEDDING_MAX_BODY_BYTES", DEFAULT_MAX_BODY_BYTES, 1024)
+
+
+def max_texts_per_request() -> int:
+    return _int_env("MEMENTO_EMBEDDING_MAX_TEXTS", DEFAULT_MAX_TEXTS, 1)
+
+
+def max_queue_depth() -> int:
+    return _int_env("MEMENTO_EMBEDDING_MAX_QUEUE", DEFAULT_MAX_QUEUE, 1)
+
+
+def auth_token() -> str:
+    return os.environ.get("MEMENTO_EMBEDDING_AUTH_TOKEN", "").strip()
 
 
 class _Gate:
@@ -85,8 +125,31 @@ class _Turns:
                 self._cond.notify_all()
 
 
+class _InflightLimiter:
+    """Bounds concurrent + queued embed requests so traffic spikes return 503 instead of OOM."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._inflight = 0
+
+    @contextmanager
+    def acquire(self, limit: int | None = None):
+        cap = limit if limit is not None else max_queue_depth()
+        with self._lock:
+            if self._inflight >= cap:
+                raise QueueFullError("embedding queue is full")
+            self._inflight += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._inflight -= 1
+
+
 _gate = _Gate()
 _turns = _Turns()
+_inflight = _InflightLimiter()
+_shutting_down = threading.Event()
 
 
 def is_urgent(texts: list[str]) -> bool:
@@ -94,11 +157,13 @@ def is_urgent(texts: list[str]) -> bool:
 
 
 def _encode_slices(texts: list[str], step: int, urgent: bool) -> list[list[float]]:
+    if _model is None:
+        raise RuntimeError("embedding model is not loaded")
     out: list[list[float]] = []
     for i in range(0, len(texts), step):
         with _gate.hold(urgent):
             vectors = _model.encode(texts[i:i + step], normalize_embeddings=True, show_progress_bar=False)
-        out.extend(v.tolist() for v in vectors)
+        out.extend(v.tolist() if hasattr(v, "tolist") else list(v) for v in vectors)
     return out
 
 
@@ -110,39 +175,35 @@ def encode(texts: list[str]) -> list[list[float]]:
 
 
 class DualStackHTTPServer(ThreadingHTTPServer):
-    """Listen on both IPv4 and IPv6. Without this, the default HTTPServer
-    binds AF_INET only, but docker DNS for a service alias returns AAAA
-    records first — clients that follow RFC 6555 happy-eyeballs spend
-    seconds timing out the IPv6 attempt before falling back to IPv4.
-    Binding to `::` with IPV6_V6ONLY=0 means the same socket accepts
-    both v4 and v6 traffic, no client-side workaround needed."""
+    """Listen on both IPv4 and IPv6 when binding `::`."""
     address_family = socket.AF_INET6
     daemon_threads = True
+    allow_reuse_address = True
 
     def server_bind(self):
         self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
         super().server_bind()
+
+
+class IPv4HTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def create_server(host: str, port: int) -> ThreadingHTTPServer:
+    if ":" in host:
+        return DualStackHTTPServer((host, port), Handler)
+    return IPv4HTTPServer((host, port), Handler)
+
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 logger = logging.getLogger("embedding_server")
 
 _model = None
 
-# BGE-M3 supports up to 8192 tokens. Roughly cap text at 32000 chars (~8k tokens).
-MAX_TEXT_CHARS = 32000
-
 
 def _load_model(model_name: str):
     global _model
-    # Device selection:
-    # - CUDA: real GPU, use it.
-    # - MPS (Apple Silicon): reachable but hangs the process in STAT=U
-    #   uninterruptible sleep within ~10min of idle inference, because the
-    #   OS compresses BGE-M3 tensors into the unified-memory swap pool and
-    #   the next Metal command buffer dispatch deadlocks waking them up.
-    #   Confirmed empirically. Fall back to CPU until we move to ONNX/int8.
-    # - CPU on M-series: ~200ms for 50 chunks via AMX/AVX, fully stable.
-    # Override with MEMENTO_EMBEDDING_DEVICE if you want to gamble on MPS.
     import torch
     forced = os.environ.get("MEMENTO_EMBEDDING_DEVICE", "").strip().lower()
     if forced in ("cpu", "cuda", "mps"):
@@ -157,38 +218,99 @@ def _load_model(model_name: str):
     logger.info("Model loaded: %s (dim=%d, device=%s)", model_name, _model.get_sentence_embedding_dimension(), device)
 
 
+def _is_authorized(header_value: str | None) -> bool:
+    expected = auth_token()
+    if not expected:
+        return True
+    if not header_value:
+        return False
+    prefix = "Bearer "
+    if not header_value.startswith(prefix):
+        return False
+    provided = header_value[len(prefix):].strip()
+    return hmac.compare_digest(provided, expected)
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/embed":
-            self.send_error(404)
+            self._json_response({"error": "not found"}, status=404)
             return
+        if _shutting_down.is_set():
+            self._json_response({"error": "server shutting down"}, status=503)
+            return
+        if not _is_authorized(self.headers.get("Authorization")):
+            self._json_response({"error": "unauthorized"}, status=401)
+            return
+
+        raw_length = self.headers.get("Content-Length")
         try:
-            length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(length))
-            texts = body.get("texts", [])
-            if not texts:
-                self._json_response({"embeddings": []})
-                return
+            length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            self._json_response({"error": "invalid content-length"}, status=400)
+            return
+        if length < 0:
+            self._json_response({"error": "content-length required"}, status=411)
+            return
+        limit_bytes = max_body_bytes()
+        if length > limit_bytes:
+            self._json_response({"error": "payload too large"}, status=413)
+            return
 
-            # Defensive: clip oversized inputs to avoid tokenizer / MPS crashes
-            texts = [(t or "")[:MAX_TEXT_CHARS] for t in texts]
+        try:
+            raw_body = self.rfile.read(length)
+            body = json.loads(raw_body)
+        except Exception:
+            self._json_response({"error": "invalid json body"}, status=400)
+            return
 
-            self._json_response({"embeddings": encode(texts)})
-        except Exception as e:
-            logger.error("Error: %s", e)
-            self.send_error(500, str(e))
+        if not isinstance(body, dict):
+            self._json_response({"error": "body must be a JSON object"}, status=400)
+            return
+
+        texts = body.get("texts", [])
+        if not isinstance(texts, list):
+            self._json_response({"error": "texts must be a list"}, status=400)
+            return
+        if not texts:
+            self._json_response({"embeddings": []})
+            return
+        if len(texts) > max_texts_per_request():
+            self._json_response({"error": "too many texts"}, status=400)
+            return
+        if any(t is not None and not isinstance(t, str) for t in texts):
+            self._json_response({"error": "each text must be a string"}, status=400)
+            return
+
+        # Defensive: clip oversized inputs to avoid tokenizer / MPS crashes
+        clipped = [(t or "")[:MAX_TEXT_CHARS] for t in texts]
+
+        try:
+            with _inflight.acquire():
+                embeddings = encode(clipped)
+            self._json_response({"embeddings": embeddings})
+        except QueueFullError:
+            self._json_response({"error": "embedding queue full"}, status=503)
+        except Exception as exc:
+            logger.exception("Embedding request failed: %s", exc)
+            self._json_response({"error": "internal server error"}, status=500)
 
     def do_GET(self):
         if self.path == "/health":
-            self._json_response({"status": "ok", "model": _model is not None})
+            status = 503 if _shutting_down.is_set() else 200
+            self._json_response(
+                {"status": "draining" if _shutting_down.is_set() else "ok", "model": _model is not None},
+                status=status,
+            )
         else:
-            self.send_error(404)
+            self._json_response({"error": "not found"}, status=404)
 
-    def _json_response(self, data):
-        body = json.dumps(data).encode()
-        self.send_response(200)
+    def _json_response(self, data, status: int = 200):
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", len(body))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -196,18 +318,43 @@ class Handler(BaseHTTPRequestHandler):
         logger.info(format, *args)
 
 
+def install_signal_handlers(server: ThreadingHTTPServer) -> None:
+    def _handle_stop(signum, _frame):
+        if _shutting_down.is_set():
+            return
+        _shutting_down.set()
+        logger.info("Received signal %s, shutting down embedding server gracefully...", signum)
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _handle_stop)
+        except ValueError:
+            # Raised when called outside the main thread (e.g. unit tests)
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description="Embedding HTTP Server")
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("MEMENTO_EMBEDDING_HOST", "127.0.0.1"),
+        help="Bind host (defaults to 127.0.0.1; Docker image sets MEMENTO_EMBEDDING_HOST=::)",
+    )
     parser.add_argument("--port", type=int, default=int(os.environ.get("MEMENTO_EMBEDDING_PORT", "8002")))
     parser.add_argument("--model", default=os.environ.get("MEMENTO_EMBEDDING_MODEL_NAME", "BAAI/bge-m3"))
     args = parser.parse_args()
 
     _load_model(args.model)
 
-    DualStackHTTPServer.allow_reuse_address = True
-    server = DualStackHTTPServer(("::", args.port), Handler)
-    logger.info("Embedding server running on port %d (dual-stack)", args.port)
-    server.serve_forever()
+    server = create_server(args.host, args.port)
+    install_signal_handlers(server)
+    logger.info("Embedding server running on %s:%d", args.host, args.port)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+        logger.info("Embedding server stopped")
 
 
 if __name__ == "__main__":

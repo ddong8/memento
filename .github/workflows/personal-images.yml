@@ -18,7 +18,6 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
@@ -33,7 +32,7 @@ jobs:
       server: ${{ steps.read.outputs.server }}
       web: ${{ steps.read.outputs.web }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: main
       - id: read
@@ -51,6 +50,9 @@ jobs:
     needs: tags
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +67,7 @@ jobs:
       - id: tag
         run: echo "tag=${{ matrix.name == 'server' && needs.tags.outputs.server || needs.tags.outputs.web }}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.repository_owner }}
@@ -81,25 +83,26 @@ jobs:
 
       # The commit the live image was built from (the tag is its first 12 characters)
       - if: steps.have.outputs.exists == 'false'
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
       - if: steps.have.outputs.exists == 'false'
         run: git checkout --detach "${{ steps.tag.outputs.tag }}"
 
       - if: steps.have.outputs.exists == 'false'
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - if: steps.have.outputs.exists == 'false'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ${{ matrix.file }}
           platforms: linux/arm64
           push: true
           provenance: false
-          cache-from: type=gha,scope=${{ matrix.image }}-arm64
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-arm64
+          # web 镜像不用 GitHub Actions 缓存（遵循 CLAUDE.md）
+          cache-from: ${{ matrix.name != 'web' && format('type=gha,scope={0}-arm64', matrix.image) || '' }}
+          cache-to: ${{ matrix.name != 'web' && format('type=gha,mode=max,scope={0}-arm64', matrix.image) || '' }}
           build-args: |
             GIT_SHA=${{ steps.tag.outputs.tag }}
           tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}:${{ steps.tag.outputs.tag }}-arm64
@@ -108,13 +111,15 @@ jobs:
     needs: [tags, arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      packages: write
     steps:
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Point stable at amd64 + arm64
         env:
           SERVER: ${{ needs.tags.outputs.server }}

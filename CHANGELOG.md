@@ -4,9 +4,29 @@
 
 ---
 
-## 未发布 (main 分支最新成果)
+## 未发布 (2026-12-19 全维度安全加固与架构升级)
 
-### 心智系统与感知引擎 (Resonance & Memory Mind System)
+### 安全与供应链加固
+1) 后端认证与权限边界：堵死普通 admin 读取/轮换 owner 采集令牌及降级 owner 漏洞；将 `collector_token` 换取令牌与管理权限解耦；为 JWT 引入 `token_version` 吊销机制；微信登录轮询绑定会话 nonce 并限流；第三方镜像回落自动剥离 `GITHUB_TOKEN`。
+2) 后端数据与网络纵深防护：修复 `devices/auto/files/stream` 跨用户本地文件读取与粘贴图路径归属校验；全量补齐 `studio` 代理 `trustedDefault` 与脱敏错误响应；`safeFetch`/`notify` 统一 IP 钉死防 DNS Rebinding；修复 `MEMENTO_ALLOWED_MODEL_HOSTS` 精确主机匹配；迁移器不再静默吞错并在建索引前自动清理僵尸无效索引。
+3) 多端与守护进程安全：Web Markdown 渲染接入 `rehype-sanitize`、Mermaid 接入 `DOMPurify`，移除废弃 Tauri iframe `postMessage` 并配置全站安全头；桌面端统一 `fs:*`/`share:*`/`shell:*` 本地文件守卫并升级 Electron 至 44.13.3；移动端强制配对深链确认与 `ui` 白名单并收紧 WebView 权限；守护进程彻底禁用目标仓库自动脚本执行、补齐 OTA 哈希校验、修复 4 处 MDM 策略绕过、配置文件强制 0600 并修复 Windows BatBadBut 命令转义。
+4) CI 与容器基线：全量 GitHub Actions 工作流收紧 job 级最小权限并锁定外部 Action commit SHA，新增 Dependabot、CodeQL、Trivy 与密钥扫描门禁；加固 K8s 安全上下文、NetworkPolicy、HPA、Traefik 安全头与限流、Embedding 非 root 限流服务及 Docker Compose 本地绑定。
+
+---
+
+## v1.0.70 — v1.0.218 (2026-10 至 2026-12 核心演进汇总)
+
+### 后端全面 TypeScript 化与多副本高可用
+1) 完成服务端从 Python FastAPI/Celery 到 `@memento/server`（Hono + Drizzle + postgres.js + 内置调度器）的全量迁移，实现单容器多副本无状态部署与 600s 优雅排空交接。
+2) 数据库深度调优：引入 `document_search` 拆表降 17 倍 WAL、`ask_conversation_turns` 渐进分表、日历统计部分索引与 `halfvec` 向量索引；建立 PostgreSQL 异地每日自动备份与 `pg_restore` 恢复演练闭环。
+3) 活文档与业务蓝图门禁：推出 `CODE_BLUEPRINT.md` 与 `BUSINESS_BLUEPRINT.md`（129 条业务规则绑定源码与单测并由 CI 强制拦截）。
+
+### 多智能体执行、跨设备工作区与协作规划
+1) 升级 Antigravity 通道至官方 `agy acp --stdio`（JSON-RPC 2.0），完整支持流式输出、运行中追问 steer、交互式提问与子智能体嵌套日志，并实现 Claude Code / Codex 跨设备会话原样续接。
+2) 上线跨设备工作区（`memento-source`）与多机并行协作任务（`/plans`），规划阶段按各设备实时额度自动分配智能体与模型。
+3) 桌面端内置单机模式与三平台原地自动更新闭环（含 `version.json` 三位一体校验与 Windows 内置 PostgreSQL 冒烟测试）。
+
+### 心智系统、多媒体与体验优化
 1) 工具调用切面守门与心智资源注入：向每个内部执行工具与 MCP 外部工具注入心智上下文与前置合规守门，杜绝工具越界与高危行为；`/api/learning/check` 接口实时注入多轮纠偏强化铁律与场景心智。
 2) 知识图谱在线反哺与闭环学习：实现问答、工具执行产物到知识图谱的双向反哺与离线快照，支持时间衰减机制。
 3) 实体同义消歧与深度睡眠自愈：在 Dreaming 深度睡眠 Stage 3 增加实体同义聚类与级联自愈合并，消除图谱碎片化冗余。

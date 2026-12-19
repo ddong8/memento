@@ -1,6 +1,6 @@
 # memento 企业私有化部署指南
 
-本文说明如何在企业内部部署 memento，以及部署后怎么做账号、权限、审计、数据合规和员工电脑的管控。所有设置都通过环境变量配置，服务端变量见 `server/server/config.py`，部署模板见 `deploy/enterprise/.env.example`。
+本文说明如何在企业内部部署 memento，以及部署后怎么做账号、权限、审计、数据合规和员工电脑的管控。所有设置都通过环境变量配置，服务端变量见 `packages/server/src/config.ts`，部署模板见 `deploy/enterprise/.env.example`。
 
 ## 1. 部署形态
 
@@ -11,9 +11,8 @@
 | postgres（含 pgvector） | 账号、对话、记忆、审计日志、向量 | 卷 `pgdata` |
 | minio | 大文件、图片、附件 | 卷 `miniodata` |
 | redis | 缓存、任务队列、多副本协调 | 卷 `redisdata` |
-| api | 接口服务 | 无 |
-| celery-worker / celery-beat | 后台整理、定时任务（含审计日志清理） | 无 |
-| web | 网页端 | 无 |
+| api | TypeScript 接口服务（含 REST / SSE / WebSocket 与内置调度器） | 无 |
+| web | 网页端（Next.js） | 无 |
 | proxy（Caddy） | 统一入口与 HTTPS：`/api`、`/health`、`/install` 转给接口，其余转给网页 | 证书在卷 `caddydata` |
 
 规模参考：几十人的团队用 4 核 8G 内存、100G 磁盘的服务器即可；人数更多时，可以把数据库换成企业已有的 PostgreSQL（需要 pgvector 扩展），也可以改用 `deploy/k8s` 里的 Kubernetes 清单部署多副本。

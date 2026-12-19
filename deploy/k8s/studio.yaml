@@ -27,6 +27,7 @@ spec:
       labels:
         app: filmkit
     spec:
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
       securityContext:
         seccompProfile:
@@ -45,7 +46,11 @@ spec:
             - name: FILMKIT_ROOT
               value: /data/filmkit
             - name: FILMKIT_COLAB_PROXY
-              value: http://fleet-proxy.cattle-fleet-system.svc.cluster.local:10809
+              valueFrom:
+                secretKeyRef:
+                  name: memento-studio
+                  key: colab_proxy
+                  optional: true
             - name: GEMINI_API_BASE
               valueFrom:
                 secretKeyRef:
@@ -72,6 +77,12 @@ spec:
                   optional: true
           ports:
             - containerPort: 8765
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8765
+            periodSeconds: 5
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /health

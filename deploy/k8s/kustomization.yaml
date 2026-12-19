@@ -9,6 +9,7 @@ resources:
 - web.yaml
 - studio.yaml
 - ingress.yaml
+- network-policy.yaml
 - fleet-watchdog.yaml
 
 # memento-config 用 generator:内容变化时名字带新 hash → 自动滚动 api/worker/beat,

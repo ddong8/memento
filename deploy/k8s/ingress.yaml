@@ -1,7 +1,36 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: memento-security-headers
+spec:
+  headers:
+    customFrameOptionsValue: SAMEORIGIN
+    contentTypeNosniff: true
+    referrerPolicy: strict-origin-when-cross-origin
+    permissionsPolicy: camera=(self), microphone=(self), geolocation=()
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    customResponseHeaders:
+      X-Permitted-Cross-Domain-Policies: none
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: memento-ratelimit
+spec:
+  rateLimit:
+    average: 120
+    burst: 240
+    period: 1s
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: memento
+  annotations:
+    # TLS is terminated by the upstream edge gateway before Traefik receives HTTP on :80;
+    # Traefik enforces security response headers and baseline flood protection at cluster ingress.
+    traefik.ingress.kubernetes.io/router.middlewares: memento-memento-security-headers@kubernetescrd,memento-memento-ratelimit@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:

@@ -1,49 +1,42 @@
 # Embedding server image (BGE-M3 by default).
 #
-# Why Docker is now the default install path (vs. a host-side venv):
-#   - No host Python version sniffing — image pins python:3.12-slim.
-#   - torch>=2.6 + sentence-transformers wheels resolve once at build
-#     time; no flaky pip dependency resolution on the user's machine.
-#   - Model is baked into the image, so first start is fast and the
-#     1.3 GB download fails fast at build time (visible) instead of
-#     silently mid-run.
-#   - Restart policy + healthcheck replace launchd / systemd plumbing.
-#
-# Trade-off: CPU only (Docker Desktop on macOS can't expose MPS; GPU
-# users wanting CUDA should run the host install via
-# `./install.sh embedding --native`).
+# Hardened container build:
+#   - Pinned Python base image & pinned ML package versions
+#   - Pre-baked model cache owned by non-root user (appuser, uid 1000)
+#   - Container explicitly binds dual-stack `::` via MEMENTO_EMBEDDING_HOST
+#   - Graceful SIGTERM shutdown + optional Bearer auth (MEMENTO_EMBEDDING_AUTH_TOKEN)
 
-FROM python:3.12-slim
+FROM python:3.12.10-slim
 
 ARG MODEL_NAME=BAAI/bge-m3
 ARG PIP_INDEX_URL=
 ENV MODEL_NAME=${MODEL_NAME} \
     PIP_DEFAULT_TIMEOUT=300 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/app/cache/huggingface \
+    MODELSCOPE_CACHE=/app/cache/modelscope \
+    MEMENTO_EMBEDDING_HOST=::
 
 WORKDIR /app
 
+# Create dedicated unprivileged runtime user and writable cache directories.
+RUN groupadd --gid 1000 appuser \
+ && useradd --uid 1000 --gid 1000 --home-dir /app --shell /usr/sbin/nologin appuser \
+ && mkdir -p /app/cache/huggingface /app/cache/modelscope \
+ && chown -R appuser:appuser /app
+
 # curl: container healthcheck via /health.
-# build-essential intentionally absent — torch CPU wheels are
-# precompiled and sentence-transformers is pure Python.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
-# torch>=2.6 closes CVE-2025-32434 (the deserialization gadget that
-# bypassed torch.load(weights_only=True)). transformers 5.x refuses
-# to load BGE-M3's .bin weights on anything older. Default PyPI ships
-# CPU wheels for >=2.6, so no special index URL needed.
+# Pin exact vetted versions (torch>=2.6 closes CVE-2025-32434).
 RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} \
     --extra-index-url https://download.pytorch.org/whl/cpu \
-    "torch>=2.6" "sentence-transformers>=3.0" "modelscope>=1.20"
+    "torch==2.6.0" "sentence-transformers==3.4.1" "modelscope==1.23.2"
 
 # Multi-source model fetch — mirrors scripts/install/embedding-host.mts
 # so users on either side of the GFW get a working source.
-#   1. ModelScope — best from inside CN, no HF rate limits
-#   2. HuggingFace direct
-#   3. hf-mirror.com — HK-based HF proxy, last resort
-# Writes the resolved load path to /app/.model_path; runtime reads it.
 RUN python - <<'PY'
 import os, sys
 model = os.environ['MODEL_NAME']
@@ -80,15 +73,15 @@ with open('/app/.model_path', 'w') as f:
 PY
 
 # Copied after the model download so a code change doesn't re-download 1.3 GB.
-COPY embedding_server.py .
+COPY --chown=appuser:appuser embedding_server.py .
+RUN chown -R appuser:appuser /app
+
+USER appuser
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=4 \
   CMD curl -fsS http://localhost:8002/health || exit 1
 
 EXPOSE 8002
 
-# Server reads the absolute model path that the build step settled on.
-# MEMENTO_EMBEDDING_MODEL_NAME at runtime overrides for users wanting
-# a different model (triggers a re-download on first start).
-CMD ["sh", "-c", "exec python embedding_server.py --port 8002 \
+CMD ["sh", "-c", "exec python embedding_server.py --host \"${MEMENTO_EMBEDDING_HOST:-::}\" --port 8002 \
     --model \"${MEMENTO_EMBEDDING_MODEL_NAME:-$(cat /app/.model_path)}\""]

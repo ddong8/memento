@@ -11,6 +11,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   ts-server:
     name: ts · server (typecheck + tests + empty-db migrate)
@@ -30,9 +33,9 @@ jobs:
         image: redis:7-alpine
         ports: ["6379:6379"]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           cache: npm
@@ -46,13 +49,85 @@ jobs:
           npm run lint -w @memento/server
           npm run build -w @memento/server
 
-      - name: standalone migrate CLI on empty database
+      - name: standalone migrate CLI & full table/index integrity on empty database
         env:
           MEMENTO_DATABASE_URL: postgres://postgres:test@localhost:5432/memento
           MEMENTO_SECRET_KEY: ci-migrate-secret-0123456789abcdef
         run: |
           node packages/server/dist/migrate.mjs
           node packages/server/dist/migrate.mjs --check
+          node packages/server/dist/migrate.mjs --force
+          node --input-type=module - <<'EOF'
+          import postgres from "postgres";
+          import {
+            CURRENT_SCHEMA_VERSION,
+            IDEMPOTENT_INDEXES,
+            IDEMPOTENT_TABLES,
+            REDUNDANT_INDEX_DROPS,
+          } from "./packages/server/src/db/migrate.ts";
+
+          const sql = postgres(process.env.MEMENTO_DATABASE_URL, { max: 1, onnotice: () => {} });
+          try {
+            const exts = new Set((await sql`SELECT extname FROM pg_extension`).map((r) => r.extname));
+            for (const ext of ["vector", "pg_trgm"]) {
+              if (!exts.has(ext)) throw new Error(`Missing required extension after runAllMigrations: ${ext}`);
+            }
+
+            const [mig] = await sql`SELECT version FROM schema_migrations WHERE version = ${CURRENT_SCHEMA_VERSION}`;
+            if (!mig) throw new Error(`schema_migrations missing version ${CURRENT_SCHEMA_VERSION}`);
+
+            const tables = new Set(
+              (await sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`).map((r) => r.tablename),
+            );
+            const expectedTables = [
+              "users",
+              "machines",
+              "projects",
+              "documents",
+              "document_search",
+              "document_embeddings",
+              "conversation_messages",
+              "ask_conversations",
+              "device_tasks",
+              "knowledge_entities",
+              "knowledge_observations",
+              "user_memories",
+              "daily_summaries",
+              "share_links",
+              "access_logs",
+              "schema_migrations",
+              ...IDEMPOTENT_TABLES.map((ddl) => ddl.match(/CREATE TABLE IF NOT EXISTS\s+(\w+)/i)?.[1]).filter(Boolean),
+            ];
+            for (const tbl of expectedTables) {
+              if (!tables.has(tbl)) throw new Error(`Missing table after runAllMigrations: ${tbl}`);
+            }
+
+            const idxRows = await sql`
+              SELECT c.relname AS name, i.indisvalid AS valid
+              FROM pg_index i
+              JOIN pg_class c ON c.oid = i.indexrelid
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public'
+            `;
+            const invalid = idxRows.filter((r) => !r.valid).map((r) => r.name);
+            if (invalid.length) throw new Error(`Invalid indexes after runAllMigrations: ${invalid.join(", ")}`);
+
+            const validIdxNames = new Set(idxRows.filter((r) => r.valid).map((r) => r.name));
+            const expectedIndexes = IDEMPOTENT_INDEXES.map((st) => st.match(/IF NOT EXISTS\s+(\w+)\s+ON/i)?.[1]).filter(Boolean);
+            const missingIdx = expectedIndexes.filter((name) => !validIdxNames.has(name));
+            if (missingIdx.length) throw new Error(`Missing IDEMPOTENT_INDEXES after runAllMigrations: ${missingIdx.join(", ")}`);
+
+            const droppedIndexes = REDUNDANT_INDEX_DROPS.map((st) => st.match(/IF EXISTS\s+(\w+)/i)?.[1]).filter(Boolean);
+            const leftover = droppedIndexes.filter((name) => validIdxNames.has(name));
+            if (leftover.length) throw new Error(`Redundant indexes still present: ${leftover.join(", ")}`);
+
+            console.log(
+              `[migrate-verify] OK: version=${CURRENT_SCHEMA_VERSION}, tables=${tables.size}, valid_indexes=${validIdxNames.size} (all ${expectedIndexes.length} IDEMPOTENT_INDEXES verified)`,
+            );
+          } finally {
+            await sql.end({ timeout: 5 });
+          }
+          EOF
 
       - name: tests
         env:
@@ -66,9 +141,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           cache: npm
@@ -128,9 +203,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           cache: npm
@@ -158,9 +233,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           cache: npm
@@ -175,7 +250,7 @@ jobs:
         run: npm run build -w @memento/core
 
       - name: Next.js cache
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ github.workspace }}/apps/web/.next/cache
           key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('apps/web/**.[jt]s', 'apps/web/**.[jt]sx') }}
@@ -204,9 +279,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           cache: npm
@@ -224,22 +299,79 @@ jobs:
       - name: daemon · typecheck & windows unit tests
         run: |
           npm run typecheck -w @memento/daemon
+          # Excluded Windows daemon tests: Class A pure POSIX shell/shebang tests only (6).
           npm test -w @memento/daemon -- \
             --exclude test/hook-bridge.test.ts \
             --exclude test/codex-rate-limits-epipe.test.ts \
+            --exclude test/codex-rate-limits.test.ts \
             --exclude test/workspace.test.ts \
             --exclude test/blueprint-generator.test.ts \
-            --exclude test/blueprint-auto.test.ts \
-            --exclude test/codex-rate-limits.test.ts \
-            --exclude test/guard-inject.test.ts \
-            --exclude test/managed-policy.test.ts \
-            --exclude test/session-project.test.ts \
-            --exclude test/source-exec.test.ts \
-            --exclude test/whole-files.test.ts \
-            --exclude test/workbuddy-gateway.test.ts \
-            --exclude test/worktree.test.ts
+            --exclude test/source-exec.test.ts
 
       - name: desktop · typecheck & windows unit tests
         run: |
           npm run typecheck -w @memento/desktop
           npm test -w @memento/desktop
+
+  embedding-check:
+    name: py · embedding (syntax + smoke check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: syntax, import & unit tests
+        run: |
+          python -m py_compile embedding/*.py
+          if compgen -G "embedding/test_*.py" >/dev/null || compgen -G "embedding/tests/test_*.py" >/dev/null; then
+            PYTHONPATH=embedding python -m unittest discover -s embedding -p "test_*.py" -v
+          else
+            python - <<'PY'
+          import ast, importlib.util, pathlib, threading, time
+
+          src = pathlib.Path("embedding/embedding_server.py").read_text(encoding="utf-8")
+          ast.parse(src, filename="embedding/embedding_server.py")
+
+          spec = importlib.util.spec_from_file_location("embedding_server", "embedding/embedding_server.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+
+          assert mod.is_urgent(["hello"]) is True
+          assert mod.is_urgent(["a", "b"]) is True
+          assert mod.is_urgent(["a", "b", "c"]) is False
+          assert mod.is_urgent(["x" * (mod.URGENT_MAX_CHARS + 1)]) is False
+          assert mod.MAX_TEXT_CHARS >= 8000
+          assert hasattr(mod, "DualStackHTTPServer") and hasattr(mod, "Handler")
+
+          gate = mod._Gate()
+          order = []
+          def worker(urgent, tag, started):
+              started.set()
+              with gate.hold(urgent=urgent):
+                  order.append(tag)
+          e1, e2 = threading.Event(), threading.Event()
+          with gate.hold(urgent=False):
+              t1 = threading.Thread(target=worker, args=(False, "bulk", e1))
+              t2 = threading.Thread(target=worker, args=(True, "urgent", e2))
+              t1.start(); e1.wait()
+              t2.start(); e2.wait()
+              time.sleep(0.05)
+          t1.join(timeout=5); t2.join(timeout=5)
+          assert order == ["urgent", "bulk"], f"unexpected gate order: {order}"
+
+          class _MockVec:
+              def __init__(self, vals): self._vals = vals
+              def tolist(self): return self._vals
+          class _MockModel:
+              def encode(self, texts, normalize_embeddings=True, show_progress_bar=False):
+                  return [_MockVec([float(len(t)), 1.0]) for t in texts]
+          mod._model = _MockModel()
+          assert mod.encode(["hi", "abc"]) == [[2.0, 1.0], [3.0, 1.0]]
+          assert mod.encode(["a", "bb", "ccc"]) == [[1.0, 1.0], [2.0, 1.0], [3.0, 1.0]]
+          print("embedding-check: py_compile + AST + import + pure-function smoke OK")
+          PY
+          fi

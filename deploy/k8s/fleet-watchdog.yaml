@@ -68,11 +68,25 @@ spec:
       template:
         spec:
           serviceAccountName: fleet-watchdog
+          automountServiceAccountToken: true
           restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
           containers:
           - name: watchdog
             image: ghcr.io/ddong8/memento-server:latest
             imagePullPolicy: IfNotPresent
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
             resources:
               requests: {cpu: 10m, memory: 32Mi}
               limits: {cpu: 200m, memory: 128Mi}

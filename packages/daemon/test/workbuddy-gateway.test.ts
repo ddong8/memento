@@ -60,7 +60,10 @@ afterEach(async () => {
     }
   }
   for (const s of servers.splice(0)) s.close();
-  for (const d of temps.splice(0)) await rm(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) {
+    // Windows holds the child process cwd handle briefly after SIGTERM; retry before giving up on temp cleanup.
+    await rm(d, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 }).catch(() => {});
+  }
 });
 
 const body = (req: IncomingMessage) =>

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `cc5ca13c` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `07c16a01` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 405 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 361 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `cc5ca13c` (2026-12-19): fix(web): 接入 Markdown/Mermaid XSS 净化、双向虚拟化并清零全部 React 19 Hooks 告警
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`
+- 最近改动 (Latest): `07c16a01` (2026-12-19): chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L741-L758 |
 | 9. Recent Architectural Evolutions | L760-L767 |
 | 10. Key Environment Variables & Configuration | L769-L781 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L783-L796 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L783-L797 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -729,13 +729,13 @@ flowchart TD
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (20 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (8 commits)
-- [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (7 commits)
 - [`packages/server/test/backend-hardening-20261218.test.ts`](packages/server/test/backend-hardening-20261218.test.ts) (7 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
-- [`apps/web/src/lib/i18n/en-US.ts`](apps/web/src/lib/i18n/en-US.ts) (6 commits)
+- [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (6 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (5 commits)
+- [`apps/web/src/lib/i18n/en-US.ts`](apps/web/src/lib/i18n/en-US.ts) (5 commits)
 - [`packages/core/src/events.ts`](packages/core/src/events.ts) (5 commits)
 
 ## 8. Development & Verification Commands
@@ -759,12 +759,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `07c16a01` (2026-12-19): chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明
 - `cc5ca13c` (2026-12-19): fix(web): 接入 Markdown/Mermaid XSS 净化、双向虚拟化并清零全部 React 19 Hooks 告警
 - `647ef2ba` (2026-12-19): fix(server): 修复后端 P0 安全与迁移缺陷并治理多副本一致性、索引对齐与可观测性
 - `2b1f3983` (2026-12-19): fix(daemon): 根除蓝图克隆 RCE、堵死 MDM 绕过、消除内存峰值并适配 Windows 安全测试
 - `05bb87c3` (2026-12-19): feat(mcp): 支持工具分组启停与幂等重试，并在 @memento/core 沉淀共享契约
 - `4af4958d` (2026-12-19): fix(client): 加固桌面端与移动端安全边界、自动更新器及内置服务健壮性
-- `f1d0173a` (2026-12-19): ci(security): 收紧工作流权限并锁定 Action SHA，加固容器部署与同步架构文档
 
 ## 10. Key Environment Variables & Configuration
 
@@ -787,6 +787,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `07c16a01` chore(release): 升级客户端至 v1.0.219 并刷新代码蓝图与发布说明 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 - `cc5ca13c` fix(web): 接入 Markdown/Mermaid XSS 净化、双向虚拟化并清零全部 React 19 Hooks 告警 → `T-RESUME`, `F-ASK`, `F-RESUME`, `F-FOLLOWUP`, `F-STOP`, `F-DELETE`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`, `R-PROJECT-EXCLUDE`, `R-QUOTA-PER-MODEL`, `R-QUOTA-PANEL-TRUE`, `R-RESUME-LABEL`, `R-PREVIEW-ONLY-EMPTY`, `R-RESTORE-CONFIG`, `R-DELETE-GONE-EVERYWHERE`, `R-FOLLOWUP-NOT-LOST`, `R-REPLY-VISIBLE`, `R-NEWCHAT-WORKS`, `R-MOBILE-DEVICE-SCOPED`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-LLM-IN-PROFILE`, `R-PERSONA-ONBOARD`, `R-ASK-INSTANT`, `R-SESSION-PREVIEW-WHOLE`, `R-WECHAT-DRAFT`, `R-STUDIO-PUBLISH-PULL`, `R-CONV-PIN-INSTANT`, `R-FULLSTACK-HARDENING-20261213`, `R-ASK-ESC-NO-STOP`, `S-CONV-LIST`, `S-RUN-STATE`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-FOLLOWUPS`
 - `647ef2ba` fix(server): 修复后端 P0 安全与迁移缺陷并治理多副本一致性、索引对齐与可观测性 → `T-RUN`, `F-ASK`, `F-STOP`, `F-DELETE`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`, `R-ENT-SSO`, `R-ENT-AUDIT`, `R-WS-EXEC-REMIND`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-DELETE-GONE-EVERYWHERE`, `R-REPLICA-STATE`, `R-TURN-SLIM`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-NOT-COPIED-MIDWAY`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-DOCS-WRITE-LIGHT`, `R-SELF-EVOLVE`, `R-ASK-ANY-ATTACHMENT`, `R-STUDIO-PUBLISH-PULL`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `R-STREAM-REPLAY-ANCHOR`, `S-CONV-LIST`, `S-RUN-STATE`, `S-LOGIN-TICKET`
 - `2b1f3983` fix(daemon): 根除蓝图克隆 RCE、堵死 MDM 绕过、消除内存峰值并适配 Windows 安全测试 → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-AGY-GROUPS`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-STANDALONE-DISCOVERY-SYNC`, `R-WIN-NO-CONSOLE-FLASH`

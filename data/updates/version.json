@@ -1,7 +1,7 @@
 {
   "version": "1.0.218",
   "title": "Memento v1.0.218",
-  "release_notes": "1) 快捷任务支持编辑后发送，保留已有草稿。\n2) 记忆检索可定位原文，加载失败时提供重试与返回。\n3) 优化断网恢复、升级结果提示和多端按钮配色。\n4) 加强任务完成验证与更新说明版本校验。",
+  "release_notes": "1) 全面加固全栈安全防线：修复 RBAC、IDOR、SSRF、Markdown/Mermaid XSS、蓝图自动扫描与 MDM 策略边界。\n2) 升级桌面端运行时至 Electron 44.13.3，统一本地文件与分享安全守卫，优化 macOS 提权更新签名与内置服务恢复。\n3) 优化长对话双向虚拟化与大文件流式同步，降低内存峰值并支持 MCP 工具分组启停。\n4) 增强多副本一致性、数据库索引对齐、移动端配对确认与安全响应头保护。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.218-win-x64.zip",
@@ -21,5 +21,6 @@
       "sha256": "5342297be36391734cdf82778c2fbf1cb8cfee816574fd1a130caf29eac6b9d6",
       "sha512": "z8EArcOudv/roNMkH2OFekKd/kAeEYCIz4aGK1U8C8DQTVjU2JDivakgu+DqqZwRLyNfZ2HWqiVkoXoOvGW3Hw=="
     }
-  }
+  },
+  "release_notes_version": "1.0.219"
 }

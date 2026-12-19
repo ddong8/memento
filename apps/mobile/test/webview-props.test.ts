@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { NATIVE_SHELL_CSS, VIEWPORT_META_CONTENT } from "../src/lib/injected-client-helpers";
 
 // On Android, react-native-webview passes props to the native (C++) props parser unconverted, so a
 // string given to a prop the native spec types as a number or an array crashes the app as soon as the
@@ -28,8 +29,16 @@ describe("web view props", () => {
     expect(bad).toEqual([]);
   });
 
-  it("injected mobile CSS avoids optimizeLegibility and wildcard overflow-scrolling", () => {
+  it("injected mobile CSS avoids optimizeLegibility and wildcard overflow-scrolling and does not disable user pinch-zoom", () => {
     expect(shell).not.toContain("optimizeLegibility");
     expect(shell).not.toContain("-webkit-overflow-scrolling");
+    expect(NATIVE_SHELL_CSS).not.toContain("optimizeLegibility");
+    expect(NATIVE_SHELL_CSS).not.toContain("-webkit-overflow-scrolling");
+    expect(NATIVE_SHELL_CSS).toContain("overflow-x: hidden !important");
+    expect(NATIVE_SHELL_CSS).toContain("max-width: 100vw !important");
+    expect(VIEWPORT_META_CONTENT).not.toContain("user-scalable=no");
+    expect(VIEWPORT_META_CONTENT).not.toContain("maximum-scale=1.0");
+    expect(VIEWPORT_META_CONTENT).toContain("width=device-width");
+    expect(VIEWPORT_META_CONTENT).toContain("viewport-fit=cover");
   });
 });

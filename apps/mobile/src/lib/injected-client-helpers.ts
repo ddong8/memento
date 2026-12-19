@@ -1,0 +1,261 @@
+/**
+ * Client-side WebView helper scripts injected into the Memento mobile shell.
+ * Kept in a dedicated TypeScript module rather than inline inside `app/index.tsx`
+ * for maintainability, testability, and Hermes-safe static string assembly.
+ */
+
+export interface TabBarLayout {
+  /** Height the page keeps clear at the bottom (0 with the keyboard up) */
+  inset: number;
+  /** Shrunk to a pill at the bottom-left */
+  compact: boolean;
+  /** Width the pill takes from the left edge, gap included (0 when full width) */
+  side: number;
+  /** Distance of the bar from the screen bottom */
+  bottom: number;
+}
+
+/**
+ * Accessible mobile viewport meta content:
+ * keeps `width=device-width, initial-scale=1.0, viewport-fit=cover` without locking
+ * `user-scalable=no` or `maximum-scale=1.0`, so users can pinch-zoom freely while
+ * horizontal overflow stays constrained by `NATIVE_SHELL_CSS` and 16px inputs avoid iOS auto-zoom.
+ */
+export const VIEWPORT_META_CONTENT = "width=device-width, initial-scale=1.0, viewport-fit=cover";
+
+/** Ultra-native mobile shell CSS eliminating browser artifacts and horizontal overflow. */
+export const NATIVE_SHELL_CSS = `
+    *, *::before, *::after {
+      -webkit-tap-highlight-color: transparent !important;
+      -webkit-touch-callout: none !important;
+    }
+    html, body {
+      -webkit-font-smoothing: antialiased !important;
+      -moz-osx-font-smoothing: grayscale !important;
+      text-rendering: auto !important;
+      max-width: 100vw !important;
+      width: 100% !important;
+      overflow-x: hidden !important;
+      -webkit-text-size-adjust: 100% !important;
+    }
+    /* The page (viewport) only, not body: overflow-x: hidden makes body a scroll container too, and
+       on Android a vertical swipe goes to body first; with overscroll none there it never reaches the
+       page, so pages that scroll as a whole (overview, profile, ...) can't be scrolled at all. */
+    html {
+      overscroll-behavior-y: none !important;
+    }
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([data-compact-input]):not([data-compact-input] *):not([data-compact-filter]):not([data-compact-filter] *):not(.ask-footer-extras input),
+    textarea:not([data-compact-input]):not([data-compact-input] *),
+    select:not([data-compact-input]):not([data-compact-input] *):not([data-compact-filter]):not([data-compact-filter] *):not(.ask-footer-extras select) {
+      font-size: 16px;
+      max-width: 100%;
+    }
+    .ask-footer-extras {
+      overflow-x: hidden !important;
+    }
+    .ask-footer-extras select, .ask-footer-extras input {
+      font-size: 12px;
+      min-width: 0;
+    }
+    body {
+      -webkit-user-select: none !important;
+      user-select: none !important;
+    }
+    p, pre, code, [data-selectable], .selectable, .prose, input, textarea {
+      -webkit-user-select: text !important;
+      user-select: text !important;
+      -webkit-touch-callout: default !important;
+    }
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    button:active:not(:disabled),
+    [role="button"]:active,
+    .btn:active,
+    nav a:active {
+      transform: scale(0.975) !important;
+      transition: transform 0.08s cubic-bezier(0.25, 1, 0.5, 1) !important;
+      opacity: 0.9 !important;
+    }
+    ::-webkit-scrollbar {
+      display: none !important;
+      width: 0 !important;
+      height: 0 !important;
+    }
+`;
+
+const THEME_AND_OVERLAY_BRIDGE = `
+  // 1. Theme & glass tracking (sync exact active skin CSS variables so top status bar & bottom tab bar match 1:1)
+  const postTheme = () => {
+    const root = document.documentElement;
+    const isDark = root.getAttribute("data-theme") === "dark" || (root.getAttribute("data-theme") !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const cs = window.getComputedStyle ? window.getComputedStyle(root) : null;
+    const pick = (k, fb) => (cs && cs.getPropertyValue(k) ? cs.getPropertyValue(k).trim() : "") || fb;
+    const surface = pick("--aurora-surface-solid", isDark ? "#191D2A" : "#FFFFFF");
+    const pageBg = pick("--aurora-bg", isDark ? "#10121B" : "#F7F9FC");
+    const border = pick("--aurora-border-strong", isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 18, 42, 0.14)");
+    const accent = pick("--aurora-accent", isDark ? "#A78BFA" : "#6246C9");
+    const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(167, 139, 250, 0.15)" : "rgba(98, 70, 201, 0.10)");
+    const fg = pick("--aurora-fg2", isDark ? "#CDD4E3" : "#343D52");
+    let glass = root.getAttribute("data-glass") !== "off";
+    try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) {}
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "theme", bg: surface, pageBg, surface, border, accent, accentSoft, fg, dark: isDark, glass }));
+    }
+  };
+  postTheme();
+  let lastOverlayActive = false;
+  const syncOverlay = () => {
+    const root = document.documentElement;
+    const val = (root.getAttribute("data-overlay") || "").trim().toLowerCase();
+    const active = val === "1" || val === "true" || val === "dim" || val === "dark";
+    if (active === lastOverlayActive) return;
+    lastOverlayActive = active;
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "overlay", active, dark: active ? true : undefined }));
+    }
+  };
+  syncOverlay();
+  new MutationObserver(() => {
+    postTheme();
+    syncOverlay();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-overlay"] });
+`;
+
+const HAPTIC_AND_SHARE_BRIDGE = `
+  // 2. Apple Taptic Engine Native Haptics Bridge
+  window.__memento_haptic = function(style) {
+    try {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "haptic", style: style || "light" }));
+      }
+    } catch (e) {}
+  };
+
+  // 3. Native Share Bridge
+  if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+    window.navigator.share = function(data) {
+      try {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: "share",
+          url: (data && data.url) || "",
+          title: (data && data.title) || "",
+          text: (data && data.text) || "",
+        }));
+        return Promise.resolve();
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    };
+  }
+
+  // 4. Global touch event delegation: automatically fire native haptic vibration on button / tab taps
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchStartTime = 0;
+  window.addEventListener("touchstart", function(e) {
+    if (e.touches && e.touches[0]) {
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+      touchStartTime = Date.now();
+    }
+  }, { passive: true });
+
+  window.addEventListener("touchend", function(e) {
+    const dt = Date.now() - touchStartTime;
+    if (dt < 450 && e.changedTouches && e.changedTouches[0]) {
+      const dx = Math.abs(e.changedTouches[0].clientX - touchStartX);
+      const dy = Math.abs(e.changedTouches[0].clientY - touchStartY);
+      if (dx < 12 && dy < 12) {
+        const t = e.target;
+        const el = t && t.closest ? t.closest("button, a, [role='button'], [role='tab'], input[type='checkbox'], input[type='radio'], input[type='submit'], select") : null;
+        if (el) {
+          const role = el.getAttribute("role");
+          const isTab = role === "tab" || (el.className && typeof el.className === "string" && el.className.indexOf("tab") !== -1);
+          window.__memento_haptic(isTab ? "selection" : "light");
+        }
+      }
+    }
+  }, { passive: true });
+`;
+
+const ROUTE_AND_ALERT_BRIDGE = `
+  // 7. Route tracking for native TabBar synchronization
+  const postRoute = () => {
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "route", path: window.location.pathname }));
+    }
+  };
+  postRoute();
+
+  const wrapHistory = (method) => {
+    const orig = history[method];
+    return function(...args) {
+      const ret = orig.apply(this, args);
+      postRoute();
+      return ret;
+    };
+  };
+  history.pushState = wrapHistory("pushState");
+  history.replaceState = wrapHistory("replaceState");
+  window.addEventListener("popstate", postRoute);
+
+  // 8. Robust Alert Fallback Bridge: forward to native Alert directly so original message is never swallowed when notification permission is off
+  window.alert = function(msg) {
+    try {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "alert", title: "Memento 提示", body: String(msg ?? "") }));
+      }
+    } catch (e) {}
+  };
+`;
+
+/**
+ * Assemble the document-start WebView bootstrap script.
+ * Waits for `document.documentElement` first so Android `onPageStarted` early runs never throw.
+ */
+export function buildInjectedClientHelpersScript(): string {
+  const encodedCss = JSON.stringify(NATIVE_SHELL_CSS);
+  const encodedViewport = JSON.stringify(VIEWPORT_META_CONTENT);
+  return `(() => {
+ const __mementoInstall = () => {
+  document.documentElement.classList.add("memento-native-shell", "memento-glass-tabbar");
+  if (window.__memento_native_helpers_installed) return;
+  window.__memento_native_helpers_installed = true;
+${THEME_AND_OVERLAY_BRIDGE}
+${HAPTIC_AND_SHARE_BRIDGE}
+  // 5. Inject native mobile shell styles without blocking user zoom
+  const nativeStyle = document.createElement("style");
+  nativeStyle.innerHTML = ${encodedCss};
+  (document.head || document.documentElement).appendChild(nativeStyle);
+
+  // 6. Viewport configuration: preserve safe-area viewport-fit without disabling pinch-to-zoom
+  let vMeta = document.querySelector('meta[name="viewport"]');
+  if (!vMeta) {
+    vMeta = document.createElement('meta');
+    vMeta.name = 'viewport';
+    (document.head || document.documentElement).appendChild(vMeta);
+  }
+  vMeta.content = ${encodedViewport};
+${ROUTE_AND_ALERT_BRIDGE}
+ };
+ if (document.documentElement) __mementoInstall();
+ else new MutationObserver((_, observer) => {
+  if (!document.documentElement) return;
+  observer.disconnect();
+  __mementoInstall();
+ }).observe(document, { childList: true });
+})();
+true;`;
+}
+
+export const INJECTED_CLIENT_HELPERS = buildInjectedClientHelpersScript();
+
+/**
+ * Publishes the floating tab bar's layout to the page (and re-marks `<html>` in case the
+ * document-start script ran before `<html>` existed). Safe to run at any point of the page's life.
+ */
+export function tabBarInsetScript(l: TabBarLayout): string {
+  return `(function(){var h=document.documentElement;if(!h)return;h.classList.add("memento-native-shell","memento-glass-tabbar");h.classList.toggle("memento-tabbar-compact",${l.compact});h.style.setProperty("--memento-tabbar-inset","${l.inset}px");h.style.setProperty("--memento-tabbar-side","${l.side}px");h.style.setProperty("--memento-tabbar-bottom","${l.bottom}px");window.__memento_tabbar_compact=${l.compact};})(); true;`;
+}

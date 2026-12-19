@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, isAbsolute, posix, relative, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deviceFilePath } from "@memento/daemon";
+import { validateRemoteUrlSyntax } from "./url-safety";
 
 /** A notification shown twice within two minutes (from the push stream and the feed poll) is dropped;
  * "任务完成：xxx" and "xxx" with the same title count as the same one. */
@@ -504,19 +505,20 @@ export function buildContextMenuItems(params: { selectionText?: string; isEditab
 
 /**
  * Decide whether `server:set` should open a native confirmation dialog.
- * - Explicit `confirmed: true` / `skipConfirm: true` skips the duplicate native dialog.
- * - Explicit `confirmed: false` / `skipConfirm: false` forces the native dialog.
- * - Default: standard server switches (`resetAuth !== false`) coming from the in-app ServerSwitchModal
- *   skip the duplicate native prompt, while credential-preserving switches (`resetAuth === false`) still ask.
+ * Renderer-initiated IPC calls MUST ALWAYS open the native confirmation dialog regardless of
+ * any `confirmed` or `skipConfirm` flags passed by the renderer (preventing XSS silent server switch).
+ * Only trusted internal main-process flows passing `source: "main"` and `confirmed: true` may skip it.
  */
 export function shouldPromptNativeServerSwitchConfirm(options: {
   resetAuth?: boolean;
   confirmed?: boolean;
   skipConfirm?: boolean;
+  source?: "renderer" | "main";
 }): boolean {
-  if (options.confirmed === true || options.skipConfirm === true) return false;
-  if (options.confirmed === false || options.skipConfirm === false) return true;
-  return options.resetAuth !== true;
+  if (options.source === "main" && options.confirmed === true) {
+    return false;
+  }
+  return true;
 }
 
 export function validateSwitchServerUrl(
@@ -533,14 +535,19 @@ export function validateSwitchServerUrl(
   if (!/^https?:\/\/[^/]/.test(cleanUrl) || !URL.canParse(cleanUrl)) {
     return { ok: false, error: "服务器地址必须以 http:// 或 https:// 开头" };
   }
+  const safe = validateRemoteUrlSyntax(cleanUrl, { mode: "allow-private-server" });
+  if (!safe.ok) {
+    return { ok: false, error: safe.error };
+  }
   return { ok: true, url: cleanUrl };
 }
 
 /** Directories whose entire contents are treated as local credentials / secrets and never exposed to renderer reads. */
-const SENSITIVE_PATH_DIRS = new Set([".ssh", ".aws", ".gnupg", ".kube", "keychains", ".password-store"]);
+const SENSITIVE_PATH_DIRS = new Set([".ssh", ".aws", ".azure", ".gnupg", ".kube", "keychains", ".password-store"]);
 
 /** Standalone credential filenames blocked regardless of parent directory. */
 const SENSITIVE_FILENAMES = new Set([
+  ".env",
   ".npmrc",
   ".netrc",
   "_netrc",
@@ -555,6 +562,14 @@ const SENSITIVE_FILENAMES = new Set([
   "id_dsa",
 ]);
 
+/** Safe template `.env.*` filenames that developers routinely preview and share. */
+const SAFE_ENV_TEMPLATE_FILENAMES = new Set([
+  ".env.example",
+  ".env.sample",
+  ".env.template",
+  ".env.dist",
+]);
+
 /** Sensitive files directly inside ~/.memento/ (normal logs and USER_BLUEPRINT.md remain accessible). */
 const SENSITIVE_MEMENTO_FILES = new Set([
   "collector.json",
@@ -562,13 +577,23 @@ const SENSITIVE_MEMENTO_FILES = new Set([
   "config.toml",
   "daemon.json",
   "daemon.curl",
+  "mobile-connect.json",
   "remote_exec_key",
   "server-profiles.json",
 ]);
 
+/** Sensitive files/subtrees inside ~/.memento/server-data/. */
+const SENSITIVE_MEMENTO_SERVER_DATA_ENTRIES = new Set([
+  ".env",
+  ".pgpass.tmp",
+  "mobile-connect.json",
+  "pg",
+  "backups",
+]);
+
 /**
  * Returns true when `filePath` points at sensitive local credentials / key material that must NEVER
- * be read through `memento-media://`, `fs:read-file`, or OS drag-out IPCs.
+ * be read through `memento-media://`, `fs:read-file`, `share:*`, or `shell:*` IPCs.
  * Normalizes `..`, mixed slashes, and case across macOS, Windows, and Linux before matching.
  */
 export function isSensitiveLocalPath(filePath: string, platform: NodeJS.Platform = process.platform): boolean {
@@ -588,23 +613,40 @@ export function isSensitiveLocalPath(filePath: string, platform: NodeJS.Platform
 
   const base = segments[segments.length - 1]!;
   if (SENSITIVE_FILENAMES.has(base)) return true;
+  if (base.startsWith(".env.") && !SAFE_ENV_TEMPLATE_FILENAMES.has(base)) return true;
 
-  // Unix system shadow/password stores
-  if (segments.length >= 2 && segments[0] === "etc" && (segments[1] === "shadow" || segments[1] === "gshadow" || segments[1] === "master.passwd")) {
+  // Unix system shadow/password/sudoers stores
+  if (
+    segments.length >= 2 &&
+    segments[0] === "etc" &&
+    (segments[1] === "shadow" || segments[1] === "gshadow" || segments[1] === "master.passwd" || segments[1] === "sudoers")
+  ) {
     return true;
   }
 
-  // ~/.docker/config.json and ~/.memento sensitive credential stores
+  // Windows Registry SAM/SYSTEM/SECURITY hives
+  for (let i = 0; i + 2 < segments.length; i++) {
+    if (
+      segments[i] === "system32" &&
+      segments[i + 1] === "config" &&
+      (segments[i + 2] === "sam" || segments[i + 2] === "system" || segments[i + 2] === "security")
+    ) {
+      return true;
+    }
+  }
+
+  // ~/.docker/config.json, ~/.config/gcloud, and ~/.memento sensitive credential stores
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!;
     const next = segments[i + 1];
     if (seg === ".docker" && next === "config.json") return true;
+    if (seg === ".config" && next === "gcloud") return true;
     if (seg === ".memento" && next) {
-      if (SENSITIVE_MEMENTO_FILES.has(next) || next.startsWith("remote_exec_key.")) {
+      if (SENSITIVE_MEMENTO_FILES.has(next) || next.startsWith("remote_exec_key.") || next.startsWith(".env")) {
         return true;
       }
       const next2 = segments[i + 2];
-      if (next === "server-data" && (next2 === ".env" || next2 === ".pgpass.tmp")) {
+      if (next === "server-data" && next2 && (SENSITIVE_MEMENTO_SERVER_DATA_ENTRIES.has(next2) || next2.startsWith(".env"))) {
         return true;
       }
     }

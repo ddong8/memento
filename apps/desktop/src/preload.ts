@@ -56,8 +56,11 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   mediaFallback: true,
   server: {
     get: () => ipcRenderer.invoke("server:get"),
-    set: (options: { url: string; resetAuth?: boolean; confirmed?: boolean; skipConfirm?: boolean }) =>
-      ipcRenderer.invoke("server:set", options),
+    set: (options: { url: string; resetAuth?: boolean }) =>
+      ipcRenderer.invoke("server:set", {
+        url: options?.url,
+        resetAuth: options?.resetAuth,
+      }),
     test: (url: string) => ipcRenderer.invoke("server:test", url),
     onOpenSwitch: (cb: () => void) => {
       const listener = () => cb();

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const glassSrc = readFileSync(join(__dirname, "../src/components/GlassSurface.tsx"), "utf8");
 const indexSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
+const injectedHelpersSrc = readFileSync(join(__dirname, "../src/lib/injected-client-helpers.ts"), "utf8");
 
 // Pure resolver mirrors GlassSurface.tsx logic without pulling react-native runtime in node vitest
 function resolveMobileGlassMode(platform: string, liquidGlassAvailable: boolean, enabled: boolean) {
@@ -32,8 +33,10 @@ describe("mobile native glass surface", () => {
 
     expect(indexSrc).toContain("<BlurTargetView");
     expect(indexSrc).toContain("GlassSurface");
-    expect(indexSrc).toContain("memento-glass-tabbar");
-    expect(indexSrc).toContain("--memento-tabbar-inset");
+    expect(indexSrc).toContain("INJECTED_CLIENT_HELPERS");
+    expect(indexSrc).toContain("tabBarInsetScript(");
+    expect(injectedHelpersSrc).toContain("memento-glass-tabbar");
+    expect(injectedHelpersSrc).toContain("--memento-tabbar-inset");
     // Shadow must live on an outer wrapper (not clipped by GlassSurface overflow: hidden)
     expect(indexSrc).toContain("styles.tabBarShadow");
     // Bottom tab bar stays permanently full-width while scrolling (never shrinks to a floating pill)
@@ -50,7 +53,7 @@ describe("mobile native glass surface", () => {
     expect(glassSrc).not.toContain("rgba(255, 255, 255, 0.50)");
     // Active tab color & surface sync from web CSS variables, never OS color scheme (`t.accent`)
     expect(indexSrc).not.toContain("isActive ? t.accent");
-    expect(indexSrc).toContain("--aurora-surface-solid");
+    expect(injectedHelpersSrc).toContain("--aurora-surface-solid");
     expect(indexSrc).toContain("surfaceColor={surface}");
     // Sub-tabs like /skills, /tasks, /devices map back to their parent bottom tab
     expect(indexSrc).toContain("matchTabForPath");

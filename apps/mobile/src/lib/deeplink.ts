@@ -80,6 +80,36 @@ export interface DeepLinkAction {
   targetPath?: string;
 }
 
+/** Write/destructive deep-link actions that MUST prompt explicit user confirmation before executing. */
+export const CONFIRMABLE_DEEPLINK_ACTIONS = new Set<string>(["cancel", "stop", "delete"]);
+
+export function requiresDeepLinkActionConfirmation(action: DeepLinkAction | null | undefined): boolean {
+  if (!action?.action) return false;
+  return CONFIRMABLE_DEEPLINK_ACTIONS.has(action.action.toLowerCase());
+}
+
+export function buildDeepLinkActionConfirmPrompt(action: DeepLinkAction): {
+  title: string;
+  message: string;
+  confirmText: string;
+  cancelText: string;
+} {
+  if (action.action === "cancel" || action.action === "stop") {
+    return {
+      title: "确认停止当前任务？",
+      message: "收到外部链接请求停止正在运行的智能体任务。请确认是否立即终止该任务？",
+      confirmText: "停止任务",
+      cancelText: "继续运行",
+    };
+  }
+  return {
+    title: "确认执行链接操作？",
+    message: `外部链接请求执行操作（${action.action || "未知"}），是否继续？`,
+    confirmText: "确认执行",
+    cancelText: "取消",
+  };
+}
+
 export function parseDeepLinkAction(rawUrl?: string | null): DeepLinkAction | null {
   if (!rawUrl) return null;
   const str = rawUrl.trim();

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { emitDeepLinkTarget, normalizeDeepLinkTarget, parseDeepLinkAction, subscribeDeepLinkTarget } from "../src/lib/deeplink";
+import {
+  buildDeepLinkActionConfirmPrompt,
+  emitDeepLinkTarget,
+  normalizeDeepLinkTarget,
+  parseDeepLinkAction,
+  requiresDeepLinkActionConfirmation,
+  subscribeDeepLinkTarget,
+} from "../src/lib/deeplink";
 import { createNotifyDedupe } from "../src/lib/notify-dedupe";
 
 describe("deep links", () => {
@@ -16,12 +23,23 @@ describe("deep links", () => {
     for (const v of [null, "", "  ", "memento://", "/", "/index", "/+not-found"]) expect(normalizeDeepLinkTarget(v)).toBeNull();
   });
 
-  it("an island action names the conversation", () => {
-    expect(parseDeepLinkAction("memento://ask?action=Cancel&conversationId=c1")).toEqual({
+  it("an island action names the conversation and requires explicit confirmation for destructive cancel actions", () => {
+    const cancelAction = parseDeepLinkAction("memento://ask?action=Cancel&conversationId=c1");
+    expect(cancelAction).toEqual({
       action: "cancel",
       conversationId: "c1",
       targetPath: "/ask?action=Cancel&conversationId=c1",
     });
+    expect(requiresDeepLinkActionConfirmation(cancelAction)).toBe(true);
+    const prompt = buildDeepLinkActionConfirmPrompt(cancelAction!);
+    expect(prompt.title).toContain("停止");
+    expect(prompt.confirmText).toBe("停止任务");
+    expect(prompt.cancelText).toBe("继续运行");
+
+    // Plain navigation without write action does not require confirmation
+    const viewAction = parseDeepLinkAction("memento://ask?id=c1");
+    expect(requiresDeepLinkActionConfirmation(viewAction)).toBe(false);
+    expect(requiresDeepLinkActionConfirmation(null)).toBe(false);
     expect(parseDeepLinkAction("memento://ask")).toBeNull();
   });
 

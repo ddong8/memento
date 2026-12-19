@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -9,6 +10,7 @@ export const GITHUB_RELEASE_OWNER = "ddong8";
 export const GITHUB_RELEASE_REPO = "memento";
 export const GITHUB_RELEASES_LATEST_URL = `https://github.com/${GITHUB_RELEASE_OWNER}/${GITHUB_RELEASE_REPO}/releases/latest`;
 export const DEFAULT_OFFICIAL_SERVER_URL = "https://mem.ihasy.com";
+export const EXPECTED_MAC_BUNDLE_ID = "com.ihasy.memento.desktop";
 export const INSTALL_SHUTDOWN_TIMEOUT_MS = 8_000;
 
 export interface UpdateReleaseNoteEntry {
@@ -22,9 +24,19 @@ export interface DesktopUpdateProgress {
   message?: string;
 }
 
+export interface DownloadedUpdateFileEntry {
+  url?: string;
+  sha256?: string;
+  sha512?: string;
+  size?: number;
+}
+
 export interface DownloadedUpdateInfo {
   version: string;
   downloadedFile?: string;
+  sha256?: string;
+  sha512?: string;
+  files?: DownloadedUpdateFileEntry[];
   releaseNotes?: string | UpdateReleaseNoteEntry[] | null;
 }
 
@@ -241,16 +253,21 @@ export function resolveFallbackDownloadUrl(
 
 /**
  * Generate the detached macOS swap-and-relaunch shell script.
- * Uses atomic bundle staging (`${TARGET_APP}.new` -> verify -> `${TARGET_APP}.bak` -> swap -> rollback on error)
- * in both unprivileged and `osascript` elevated branches, passing paths via AppleScript `on run argv` + `quoted form of`
- * so quotes, spaces, or shell metacharacters in app bundle paths can never break or inject commands.
+ * - Uses atomic bundle staging (`${TARGET_APP}.new` -> verify -> `${TARGET_APP}.bak` -> swap -> rollback on error)
+ *   in both unprivileged and `osascript` elevated branches.
+ * - Executes `codesign` INSIDE the administrator-privileged script block on the elevated branch so re-signing
+ *   `/Applications/Memento.app` runs with root/admin permissions rather than silently failing after elevation ends.
+ * - Honors the 5th argument `RELAUNCH` (`"1"` to relaunch after install, `"0"` for quit-time silent install).
  */
 export function buildMacUpdaterScript(developerIdAuthority: string): string {
+  const escapedDevAuth = developerIdAuthority.replace(/'/g, "'\\''");
   return `#!/bin/sh
 TARGET_PID="$1"
 SRC_APP="$2"
 TARGET_APP="$3"
 TEMP_DIR="$4"
+RELAUNCH="\${5:-1}"
+DEV_AUTH='${escapedDevAuth}'
 
 COUNT=0
 while kill -0 "$TARGET_PID" 2>/dev/null; do
@@ -270,17 +287,21 @@ if [ -n "$SRC_APP" ] && [ -d "$SRC_APP" ] && [ -n "$TARGET_APP" ]; then
     BAK_APP="\${TARGET_APP}.bak"
     if [ ! -w "$PARENT_DIR" ] || ( [ -e "$TARGET_APP" ] && [ ! -w "$TARGET_APP" ] ); then
         # Use osascript argv + quoted form of to avoid shell/AppleScript escaping vulnerabilities.
-        osascript - "$SRC_APP" "$TARGET_APP" <<'APPLESCRIPT' 2>/dev/null &
+        # Run codesign inside the elevated shell script so ad-hoc re-signing succeeds under admin privileges.
+        osascript - "$SRC_APP" "$TARGET_APP" "$DEV_AUTH" <<'APPLESCRIPT' 2>/dev/null &
 on run argv
   set srcApp to item 1 of argv
   set targetApp to item 2 of argv
+  set devAuth to item 3 of argv
   set newApp to targetApp & ".new"
   set bakApp to targetApp & ".bak"
   set qSrc to quoted form of srcApp
   set qTarget to quoted form of targetApp
   set qNew to quoted form of newApp
   set qBak to quoted form of bakApp
-  set cmd to "rm -rf " & qNew & " && (ditto " & qSrc & " " & qNew & " || cp -a " & qSrc & " " & qNew & ") && test -d " & qNew & "/Contents/MacOS && test -f " & qNew & "/Contents/Info.plist && (if [ -e " & qTarget & " ]; then rm -rf " & qBak & " && mv " & qTarget & " " & qBak & "; fi) && (mv " & qNew & " " & qTarget & " || { if [ -e " & qBak & " ]; then mv " & qBak & " " & qTarget & " 2>/dev/null || true; fi; rm -rf " & qNew & "; exit 1; }) && (xattr -cr " & qTarget & " 2>/dev/null || true) && rm -rf " & qBak
+  set qAuth to quoted form of devAuth
+  set qReq to quoted form of "designated => identifier \\"com.ihasy.memento.desktop\\""
+  set cmd to "rm -rf " & qNew & " && (ditto " & qSrc & " " & qNew & " || cp -a " & qSrc & " " & qNew & ") && test -d " & qNew & "/Contents/MacOS && test -f " & qNew & "/Contents/Info.plist && (if [ -e " & qTarget & " ]; then rm -rf " & qBak & " && mv " & qTarget & " " & qBak & "; fi) && (mv " & qNew & " " & qTarget & " || { if [ -e " & qBak & " ]; then mv " & qBak & " " & qTarget & " 2>/dev/null || true; fi; rm -rf " & qNew & "; exit 1; }) && (xattr -cr " & qTarget & " 2>/dev/null || true) && rm -rf " & qBak & " && (if ! codesign -dv " & qTarget & " 2>&1 | grep -Fq -- " & qAuth & "; then codesign --force --deep -s - -r=" & qReq & " " & qTarget & "; fi)"
   do shell script cmd with administrator privileges
 end run
 APPLESCRIPT
@@ -324,13 +345,11 @@ APPLESCRIPT
             if [ "$HAD_ORIG" -eq 1 ]; then
                 rm -rf "$BAK_APP"
             fi
+            # An ad-hoc build gets its stable designated requirement back; one signed with a Developer ID keeps that signature
+            if ! codesign -dv "$TARGET_APP" 2>&1 | grep -Fq -- "$DEV_AUTH"; then
+                codesign --force --deep -s - -r='designated => identifier "com.ihasy.memento.desktop"' "$TARGET_APP" 2>/dev/null || true
+            fi
         ) && SWAP_OK=1
-    fi
-    # An ad-hoc build gets its stable designated requirement back; one signed with a Developer ID keeps that signature
-    if [ "$SWAP_OK" -eq 1 ] && [ -d "$TARGET_APP" ]; then
-        if ! codesign -dv "$TARGET_APP" 2>&1 | grep -q "${developerIdAuthority}"; then
-            codesign --force --deep -s - -r='designated => identifier "com.ihasy.memento.desktop"' "$TARGET_APP" 2>/dev/null || true
-        fi
     fi
 fi
 
@@ -338,9 +357,203 @@ if [ -n "$TEMP_DIR" ] && [ -d "$TEMP_DIR" ]; then
     rm -rf "$TEMP_DIR"
 fi
 
-open "$TARGET_APP" || open -n "$TARGET_APP"
+if [ "$RELAUNCH" = "1" ]; then
+    open "$TARGET_APP" || open -n "$TARGET_APP"
+fi
 rm -f "$0"
 `;
+}
+
+/** Compute SHA-256 or SHA-512 digest of a file via streaming without loading large archives into RAM. */
+export async function computeFileDigest(
+  filePath: string,
+  algorithm: "sha256" | "sha512",
+  encoding: "hex" | "base64" = "hex",
+): Promise<string> {
+  return await new Promise<string>((resolveDigest, reject) => {
+    const hash = createHash(algorithm);
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolveDigest(hash.digest(encoding)));
+  });
+}
+
+function safeEqualString(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+function readAdjacentUpdateInfoChecksums(zipPath: string): { sha256?: string; sha512?: string } {
+  try {
+    const metaPath = join(dirname(zipPath), "update-info.json");
+    if (!existsSync(metaPath)) return {};
+    const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as { sha256?: unknown; sha512?: unknown } | null;
+    return {
+      sha256: typeof parsed?.sha256 === "string" && parsed.sha256.trim() ? parsed.sha256.trim() : undefined,
+      sha512: typeof parsed?.sha512 === "string" && parsed.sha512.trim() ? parsed.sha512.trim() : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function extractExpectedChecksums(
+  info: DownloadedUpdateInfo | null | undefined,
+  zipPath: string,
+  overrides: { expectedSha256?: string; expectedSha512?: string },
+): { sha256?: string; sha512?: string } {
+  const fileMatch = info?.files?.find((f) => {
+    if (!f) return false;
+    if (f.url && zipPath.endsWith(f.url.split("/").pop() || "")) return true;
+    return Boolean(f.sha256 || f.sha512);
+  });
+  const adjacent = readAdjacentUpdateInfoChecksums(zipPath);
+  return {
+    sha256: (overrides.expectedSha256 || info?.sha256 || fileMatch?.sha256 || adjacent.sha256)?.trim() || undefined,
+    sha512: (overrides.expectedSha512 || info?.sha512 || fileMatch?.sha512 || adjacent.sha512)?.trim() || undefined,
+  };
+}
+
+export class UpdateIntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UpdateIntegrityError";
+  }
+}
+
+/**
+ * Verify update archive SHA-256 / SHA-512 checksum.
+ * When `requireChecksum` is true (e.g. fallback cache zip path), refuses to proceed without a verifiable digest.
+ */
+export async function verifyUpdateArchiveChecksum(
+  filePath: string,
+  opts: { expectedSha256?: string; expectedSha512?: string; requireChecksum: boolean },
+): Promise<void> {
+  const expectedSha256 = opts.expectedSha256?.trim().toLowerCase();
+  const expectedSha512 = opts.expectedSha512?.trim();
+
+  if (!expectedSha256 && !expectedSha512) {
+    if (opts.requireChecksum) {
+      throw new UpdateIntegrityError("更新包缺少 SHA-256/SHA-512 校验信息，已拒绝使用缓存包替换");
+    }
+    return;
+  }
+
+  if (expectedSha256) {
+    if (!/^[0-9a-f]{64}$/.test(expectedSha256)) {
+      throw new UpdateIntegrityError("更新包期望 SHA-256 格式无效");
+    }
+    const actual = (await computeFileDigest(filePath, "sha256", "hex")).toLowerCase();
+    if (!safeEqualString(actual, expectedSha256)) {
+      throw new UpdateIntegrityError("更新包 SHA-256 校验未通过，已拒绝安装");
+    }
+  }
+
+  if (expectedSha512) {
+    const isHex = /^[0-9a-f]{128}$/i.test(expectedSha512);
+    const actual = await computeFileDigest(filePath, "sha512", isHex ? "hex" : "base64");
+    const matches = isHex
+      ? safeEqualString(actual.toLowerCase(), expectedSha512.toLowerCase())
+      : safeEqualString(actual, expectedSha512);
+    if (!matches) {
+      throw new UpdateIntegrityError("更新包 SHA-512 校验未通过，已拒绝安装");
+    }
+  }
+}
+
+export interface ParsedMacInfoPlist {
+  bundleId?: string;
+  shortVersion?: string;
+}
+
+/** Parse `CFBundleIdentifier` and `CFBundleShortVersionString` from XML `Info.plist` content. */
+export function parseMacInfoPlistXml(xml: string): ParsedMacInfoPlist {
+  const readKey = (key: string): string | undefined => {
+    const re = new RegExp(`<key>\\s*${key}\\s*<\\/key>\\s*<string>([\\s\\S]*?)<\\/string>`, "i");
+    const m = re.exec(xml);
+    return m?.[1] ? decodeHtmlEntities(m[1]).trim() : undefined;
+  };
+  return {
+    bundleId: readKey("CFBundleIdentifier"),
+    shortVersion: readKey("CFBundleShortVersionString"),
+  };
+}
+
+/** Read macOS `.app/Contents/Info.plist`, converting binary plists with `plutil` when needed on macOS. */
+export async function readMacAppInfoPlist(appDir: string): Promise<ParsedMacInfoPlist | null> {
+  const plistPath = join(appDir, "Contents", "Info.plist");
+  if (!existsSync(plistPath)) return null;
+  const rawBuf = readFileSync(plistPath);
+  const isBinaryPlist = rawBuf.subarray(0, 6).toString("ascii") === "bplist";
+  if (isBinaryPlist) {
+    if (process.platform !== "darwin") return null;
+    try {
+      const { stdout } = await execFileAsync("plutil", ["-convert", "xml1", "-o", "-", plistPath], { timeout: 10_000 });
+      return parseMacInfoPlistXml(stdout);
+    } catch {
+      return null;
+    }
+  }
+  return parseMacInfoPlistXml(rawBuf.toString("utf8"));
+}
+
+function normalizeSemverTag(v: string | undefined): string {
+  return (v || "").trim().replace(/^v/i, "");
+}
+
+/**
+ * Verify an extracted macOS `.app` bundle before swapping it into `/Applications`:
+ *   1) Canonical `realpathSync` stays strictly inside `extractRoot` (blocks Zip Slip symlinks)
+ *   2) `Contents/MacOS` and `Contents/Info.plist` exist
+ *   3) `CFBundleIdentifier` matches `expectedBundleId` (`com.ihasy.memento.desktop`)
+ *   4) `CFBundleShortVersionString` matches `expectedVersion` when provided
+ */
+export async function verifyExtractedMacAppBundle(
+  appDir: string,
+  extractRoot: string,
+  opts: {
+    expectedBundleId?: string;
+    expectedVersion?: string;
+    readInfoPlistFn?: (appDir: string) => Promise<ParsedMacInfoPlist | null>;
+  } = {},
+): Promise<ParsedMacInfoPlist> {
+  const canonicalRoot = realpathSync(resolve(extractRoot));
+  const canonicalApp = realpathSync(resolve(appDir));
+  const rel = relative(canonicalRoot, canonicalApp);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new UpdateIntegrityError("解压后的应用包路径越界，已拒绝安装");
+  }
+  if (!existsSync(join(canonicalApp, "Contents", "MacOS")) || !existsSync(join(canonicalApp, "Contents", "Info.plist"))) {
+    throw new UpdateIntegrityError("更新包缺少 Contents/MacOS 或 Info.plist，已拒绝安装");
+  }
+
+  const reader = opts.readInfoPlistFn ?? readMacAppInfoPlist;
+  const parsed = await reader(canonicalApp);
+  if (!parsed) {
+    throw new UpdateIntegrityError("无法解析更新包 Info.plist，已拒绝安装");
+  }
+
+  const expectedBundleId = opts.expectedBundleId ?? EXPECTED_MAC_BUNDLE_ID;
+  if (!parsed.bundleId || parsed.bundleId !== expectedBundleId) {
+    throw new UpdateIntegrityError(
+      `更新包 Bundle ID 不匹配（期望 ${expectedBundleId}，实际 ${parsed.bundleId || "空"}），已拒绝安装`,
+    );
+  }
+
+  const expectedVersion = normalizeSemverTag(opts.expectedVersion);
+  if (expectedVersion) {
+    const actualVersion = normalizeSemverTag(parsed.shortVersion);
+    if (!actualVersion || actualVersion !== expectedVersion) {
+      throw new UpdateIntegrityError(
+        `更新包版本不匹配（期望 ${expectedVersion}，实际 ${actualVersion || "空"}），已拒绝安装`,
+      );
+    }
+  }
+
+  return parsed;
 }
 
 /** Run async shutdown hooks with an upper timeout bound so install/quit never hangs forever. */
@@ -373,6 +586,12 @@ export interface InstallMacUpdateDeps {
   shutdownTimeoutMs?: number;
   quitAndInstallFallback: () => void;
   exitProcess: (code: number) => void;
+  /** Whether to relaunch the app after swapping bundles (default true; false during quit-time install). */
+  relaunch?: boolean;
+  expectedBundleId?: string;
+  expectedSha256?: string;
+  expectedSha512?: string;
+  readInfoPlistFn?: (appDir: string) => Promise<ParsedMacInfoPlist | null>;
   unzipFn?: (zipPath: string, extractDir: string) => Promise<void>;
   spawnFn?: typeof spawn;
 }
@@ -381,6 +600,7 @@ export async function performMacUpdateInstall(
   info: DownloadedUpdateInfo | null | undefined,
   deps: InstallMacUpdateDeps,
 ): Promise<boolean> {
+  const usedFallbackCachePath = !info?.downloadedFile;
   const downloadedZip = info?.downloadedFile || join(deps.homeDir, "Library/Caches/@mementodesktop-updater/update.zip");
   if (!existsSync(downloadedZip)) {
     await runWithTimeout(deps.prepareForExit, deps.shutdownTimeoutMs ?? INSTALL_SHUTDOWN_TIMEOUT_MS);
@@ -399,6 +619,17 @@ export async function performMacUpdateInstall(
     });
 
   try {
+    // 1) Verify archive integrity (mandatory when falling back to cache zip path, and always when digest metadata is present)
+    const checksums = extractExpectedChecksums(info, downloadedZip, {
+      expectedSha256: deps.expectedSha256,
+      expectedSha512: deps.expectedSha512,
+    });
+    await verifyUpdateArchiveChecksum(downloadedZip, {
+      expectedSha256: checksums.sha256,
+      expectedSha512: checksums.sha512,
+      requireChecksum: usedFallbackCachePath,
+    });
+
     await unzipFn(downloadedZip, tempExtractDir);
 
     let srcApp = join(tempExtractDir, "Memento.app");
@@ -409,8 +640,15 @@ export async function performMacUpdateInstall(
     }
 
     if (!existsSync(srcApp)) {
-      throw new Error(`Extracted update does not contain .app bundle: ${tempExtractDir}`);
+      throw new UpdateIntegrityError(`Extracted update does not contain .app bundle: ${tempExtractDir}`);
     }
+
+    // 2) Verify extracted app bundle Info.plist (Bundle ID + version + Zip Slip containment)
+    await verifyExtractedMacAppBundle(srcApp, tempExtractDir, {
+      expectedBundleId: deps.expectedBundleId,
+      expectedVersion: info?.version,
+      readInfoPlistFn: deps.readInfoPlistFn,
+    });
 
     const shPath = join(tempExtractDir, "updater.sh");
     const shContent = buildMacUpdaterScript(deps.developerIdAuthority);
@@ -419,8 +657,9 @@ export async function performMacUpdateInstall(
     // Gracefully stop embedded Postgres, local servers, and daemon before exiting and swapping the bundle.
     await runWithTimeout(deps.prepareForExit, deps.shutdownTimeoutMs ?? INSTALL_SHUTDOWN_TIMEOUT_MS);
 
+    const relaunchArg = deps.relaunch === false ? "0" : "1";
     const spawnImpl = deps.spawnFn ?? spawn;
-    const child = spawnImpl("/bin/sh", [shPath, deps.pid.toString(), srcApp, targetApp, tempExtractDir], {
+    const child = spawnImpl("/bin/sh", [shPath, deps.pid.toString(), srcApp, targetApp, tempExtractDir, relaunchArg], {
       detached: true,
       stdio: "ignore",
     });
@@ -429,6 +668,16 @@ export async function performMacUpdateInstall(
     deps.exitProcess(0);
     return true;
   } catch (err) {
+    try {
+      rmSync(tempExtractDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+    if (err instanceof UpdateIntegrityError) {
+      // Never fall back to quitAndInstall when cryptographic checksum or Info.plist verification failed.
+      console.error("Mac update integrity verification failed; aborting install:", err.message);
+      return false;
+    }
     console.error("Failed to perform in-place Mac update, falling back to quitAndInstall:", err);
     await runWithTimeout(deps.prepareForExit, deps.shutdownTimeoutMs ?? INSTALL_SHUTDOWN_TIMEOUT_MS);
     deps.quitAndInstallFallback();
@@ -478,7 +727,7 @@ export interface UpdateControllerDeps {
   isQuitting: () => boolean;
   markQuitting: () => void;
   prepareForExit: () => Promise<void>;
-  installMac: (info: DownloadedUpdateInfo) => Promise<void>;
+  installMac: (info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }) => Promise<void>;
   onPendingUpdateChange: (pending: { version: string; install: () => Promise<void> } | null) => void;
   onProgress?: (progress: DesktopUpdateProgress) => void;
 }
@@ -652,7 +901,7 @@ export class DesktopUpdateController {
     const relaunch = opts.relaunch !== false;
     this.emitProgress({ status: "installing", version: String(info.version) });
     if (this.deps.platform === "darwin") {
-      await this.deps.installMac(info);
+      await this.deps.installMac(info, { relaunch });
     } else {
       await runWithTimeout(this.deps.prepareForExit, INSTALL_SHUTDOWN_TIMEOUT_MS);
       this.deps.autoUpdater.quitAndInstall(true, relaunch);
@@ -661,19 +910,15 @@ export class DesktopUpdateController {
 
   /**
    * Called from app's before-quit handler BEFORE quitting flag blocks quit-time installation.
-   * Returns true if this controller intercepted quit to install a pending downloaded update
-   * (macOS in-place swap; Windows/Linux silent install on exit without relaunching).
+   * Returns true if this controller intercepted quit to install a pending downloaded update.
+   * Uniformly uses `{ relaunch: false }` across macOS, Windows, and Linux so quitting never
+   * unexpectedly reopens the application window after installing.
    */
   handleBeforeQuit(preventDefault: () => void): boolean {
     if (!this.downloadedInfo || this.installInProgress) {
       return false;
     }
-    if (this.deps.platform === "darwin") {
-      preventDefault();
-      void this.installDownloadedUpdate({ relaunch: true });
-      return true;
-    }
-    if (this.deps.platform === "win32" || this.deps.platform === "linux") {
+    if (this.deps.platform === "darwin" || this.deps.platform === "win32" || this.deps.platform === "linux") {
       preventDefault();
       void this.installDownloadedUpdate({ relaunch: false });
       return true;

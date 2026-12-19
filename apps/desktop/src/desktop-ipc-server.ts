@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, net, shell } from "electron";
 import { join, sep } from "node:path";
-import { managedPolicy, type CollectorConfig } from "@memento/daemon";
+import { managedPolicy, type CollectorConfig, type ManagedPolicy } from "@memento/daemon";
 import type { DaemonHost, DaemonMode } from "./daemon-host";
 import { exchangeCollectorTokenForJwt } from "./desktop-auth";
 import { daemonModeLabel } from "./desktop-menus";
@@ -8,8 +8,10 @@ import { popupNativeActionMenu, runsWhenOpened } from "./desktop-shell-actions";
 import { NATIVE_GLASS_SUPPORTED } from "./desktop-window-chrome";
 import { migrateServerData } from "./embedded-server";
 import { isBundledStaticPage, isSameLocalOrigin, shouldPromptNativeServerSwitchConfirm, validateSwitchServerUrl } from "./helpers";
+import { guardLocalFileAccess } from "./local-file-guard";
 import type { LocalServer } from "./local-server";
 import type { MobileConnectManager, MobileConnectUpdate } from "./mobile-connect";
+import { buildServerHealthUrl, fetchWithSafeRedirects, validateRemoteUrl, type DnsLookupFn, type SafeFetchLike } from "./url-safety";
 
 export type IpcHandleRegistrar = (
   channel: string,
@@ -124,6 +126,89 @@ export interface ServerAndLocalIpcDeps {
   getWebToken: () => Promise<string | null>;
 }
 
+export async function testMementoServerConnection(
+  url: unknown,
+  deps: { fetchImpl?: SafeFetchLike; dnsLookup?: DnsLookupFn; timeoutMs?: number } = {},
+): Promise<{ ok: boolean; latencyMs: number; status?: number; error?: string }> {
+  if (typeof url !== "string") return { ok: false, latencyMs: 0, error: "无效的 URL" };
+  const start = Date.now();
+  const checked = await validateRemoteUrl(url, {
+    mode: "allow-private-server",
+    dnsLookup: deps.dnsLookup,
+  });
+  if (!checked.ok) {
+    return { ok: false, latencyMs: Date.now() - start, error: checked.error };
+  }
+
+  const healthUrl = buildServerHealthUrl(checked.url);
+  const fetchImpl: SafeFetchLike = deps.fetchImpl ?? ((u, init) => net.fetch(u, init));
+  try {
+    // A memento server answers /health with {"status":"ok"}; any other site, or one that is down, doesn't.
+    const fetched = await fetchWithSafeRedirects(
+      healthUrl,
+      fetchImpl,
+      { signal: AbortSignal.timeout(deps.timeoutMs ?? 5000) },
+      {
+        mode: "allow-private-server",
+        dnsLookup: deps.dnsLookup,
+        maxRedirects: 3,
+      },
+    );
+    const latencyMs = Date.now() - start;
+    if (!fetched.ok) {
+      return { ok: false, latencyMs, error: fetched.error };
+    }
+    const res = fetched.response;
+    const body = (await res.json().catch(() => null)) as { status?: string } | null;
+    if (res.ok && body?.status === "ok") return { ok: true, latencyMs, status: res.status };
+    return { ok: false, latencyMs, status: res.status, error: res.ok ? "不是 memento 服务器" : `HTTP ${res.status}` };
+  } catch (err: unknown) {
+    const latencyMs = Date.now() - start;
+    const errorMsg = err instanceof Error ? err.message : "连接失败或超时";
+    return { ok: false, latencyMs, error: errorMsg };
+  }
+}
+
+export async function handleRendererServerSet(
+  options: unknown,
+  deps: {
+    managedServerUrl?: string;
+    confirmSwitch: (ask: Electron.MessageBoxOptions) => Promise<{ response: number }>;
+    switchServer: (cleanUrl: string, resetAuth: boolean) => Promise<void>;
+  },
+): Promise<{ ok: boolean; error?: string }> {
+  const opt = (options && typeof options === "object" ? options : {}) as {
+    url?: unknown;
+    resetAuth?: unknown;
+  };
+  const checked = validateSwitchServerUrl(opt.url, deps.managedServerUrl);
+  if (!checked.ok) {
+    return { ok: false, error: checked.error };
+  }
+  const cleanUrl = checked.url;
+  const resetAuth = opt.resetAuth !== false;
+
+  // Renderer-originated server:set ALWAYS requires native confirmation from the main process;
+  // any renderer-supplied confirmed/skipConfirm flags are intentionally ignored.
+  if (shouldPromptNativeServerSwitchConfirm({ resetAuth, source: "renderer" })) {
+    const ask: Electron.MessageBoxOptions = {
+      type: "question",
+      buttons: ["切换", "取消"],
+      defaultId: 1,
+      cancelId: 1,
+      message: `切换到 ${cleanUrl}？`,
+      detail: resetAuth
+        ? "切换后需要在新服务器上重新登录，这台设备也会改为连接新服务器。"
+        : "将保留当前登录：登录凭据会发给新服务器。只有新地址是同一台服务器的另一个地址时才应这样做。",
+    };
+    const { response } = await deps.confirmSwitch(ask);
+    if (response !== 0) return { ok: false, error: "已取消切换" };
+  }
+
+  await deps.switchServer(cleanUrl, resetAuth);
+  return { ok: true };
+}
+
 export function registerServerAndLocalIpc(handle: IpcHandleRegistrar, deps: ServerAndLocalIpcDeps): void {
   handle("server:get", () => {
     const cfg = deps.getConfig();
@@ -135,50 +220,17 @@ export function registerServerAndLocalIpc(handle: IpcHandleRegistrar, deps: Serv
       locked: !!managedPolicy().serverUrl,
     };
   });
-  handle("server:test", async (_e, url: unknown) => {
-    if (typeof url !== "string") return { ok: false, latencyMs: 0, error: "无效的 URL" };
-    const clean = url.trim().replace(/\/+$/, "");
-    const start = Date.now();
-    try {
-      // A memento server answers /health with {"status":"ok"}; any other site, or one that is down, doesn't.
-      const res = await net.fetch(`${clean}/health`, { signal: AbortSignal.timeout(5000) });
-      const latencyMs = Date.now() - start;
-      const body = (await res.json().catch(() => null)) as { status?: string } | null;
-      if (res.ok && body?.status === "ok") return { ok: true, latencyMs, status: res.status };
-      return { ok: false, latencyMs, status: res.status, error: res.ok ? "不是 memento 服务器" : `HTTP ${res.status}` };
-    } catch (err: unknown) {
-      const latencyMs = Date.now() - start;
-      const errorMsg = err instanceof Error ? err.message : "连接失败或超时";
-      return { ok: false, latencyMs, error: errorMsg };
-    }
-  });
-  handle("server:set", async (e, options: unknown) => {
-    const opt = options as { url?: string; resetAuth?: boolean; confirmed?: boolean; skipConfirm?: boolean } | undefined;
-    const checked = validateSwitchServerUrl(opt?.url, managedPolicy().serverUrl);
-    if (!checked.ok) {
-      return { ok: false, error: checked.error };
-    }
-    const cleanUrl = checked.url;
-
-    if (shouldPromptNativeServerSwitchConfirm(opt ?? {})) {
-      const parent = BrowserWindow.fromWebContents(e.sender) ?? deps.getWindow();
-      const ask: Electron.MessageBoxOptions = {
-        type: "question",
-        buttons: ["切换", "取消"],
-        defaultId: 1,
-        cancelId: 1,
-        message: `切换到 ${cleanUrl}？`,
-        detail: opt?.resetAuth
-          ? "切换后需要在新服务器上重新登录，这台设备也会改为连接新服务器。"
-          : "将保留当前登录：登录凭据会发给新服务器。只有新地址是同一台服务器的另一个地址时才应这样做。",
-      };
-      const { response } = await deps.showAppMessageBox(ask, parent);
-      if (response !== 0) return { ok: false, error: "已取消切换" };
-    }
-
-    await deps.switchServer(cleanUrl, Boolean(opt?.resetAuth));
-    return { ok: true };
-  });
+  handle("server:test", async (_e, url: unknown) => testMementoServerConnection(url));
+  handle("server:set", async (e, options: unknown) =>
+    handleRendererServerSet(options, {
+      managedServerUrl: managedPolicy().serverUrl,
+      confirmSwitch: (ask) => {
+        const parent = BrowserWindow.fromWebContents(e.sender) ?? deps.getWindow();
+        return deps.showAppMessageBox(ask, parent);
+      },
+      switchServer: deps.switchServer,
+    }),
+  );
 
   // 单机模式: run a personal server on this computer (zero-Docker embedded or Docker compose)
   handle("local-server:status", () => deps.localServer.status());
@@ -390,16 +442,59 @@ export async function ensureEmbeddedServerForSwitch(opts: {
   return targetUrl;
 }
 
-export function registerShellAuxIpc(handle: IpcHandleRegistrar): void {
-  handle("shell:open-path", async (_e, filePath: unknown) => {
-    if (typeof filePath !== "string") return "无效的路径";
-    if (await runsWhenOpened(filePath)) {
-      shell.showItemInFolder(filePath);
-      return "这是可执行文件，打开即会运行，已改为在文件夹中显示";
-    }
-    return shell.openPath(filePath);
+export async function openGuardedLocalPath(
+  filePath: unknown,
+  deps: {
+    policy?: ManagedPolicy;
+    platform?: NodeJS.Platform;
+    runsWhenOpenedFn?: (p: string) => Promise<boolean>;
+    openPathFn?: (p: string) => Promise<string>;
+    showItemInFolderFn?: (p: string) => void;
+  } = {},
+): Promise<string> {
+  const guarded = guardLocalFileAccess(filePath, {
+    requireFile: false,
+    policy: deps.policy,
+    platform: deps.platform,
   });
+  if (!guarded.ok) {
+    return guarded.error;
+  }
+  const checkRunnable = deps.runsWhenOpenedFn ?? runsWhenOpened;
+  const showInFolder = deps.showItemInFolderFn ?? ((p: string) => shell.showItemInFolder(p));
+  const openPath = deps.openPathFn ?? ((p: string) => shell.openPath(p));
+
+  // Check both the original path and the realpath target so a benignly named symlink
+  // (e.g. readme.txt -> evil.command) can never bypass executable-file protection.
+  if ((await checkRunnable(guarded.normalizedPath)) || (await checkRunnable(guarded.realPath))) {
+    showInFolder(guarded.realPath);
+    return "这是可执行文件，打开即会运行，已改为在文件夹中显示";
+  }
+  return openPath(guarded.realPath);
+}
+
+export function showGuardedItemInFolder(
+  filePath: unknown,
+  deps: {
+    policy?: ManagedPolicy;
+    platform?: NodeJS.Platform;
+    showItemInFolderFn?: (p: string) => void;
+  } = {},
+): boolean {
+  const guarded = guardLocalFileAccess(filePath, {
+    requireFile: false,
+    policy: deps.policy,
+    platform: deps.platform,
+  });
+  if (!guarded.ok) return false;
+  const showInFolder = deps.showItemInFolderFn ?? ((p: string) => shell.showItemInFolder(p));
+  showInFolder(guarded.realPath);
+  return true;
+}
+
+export function registerShellAuxIpc(handle: IpcHandleRegistrar): void {
+  handle("shell:open-path", async (_e, filePath: unknown) => openGuardedLocalPath(filePath));
   handle("shell:show-item-in-folder", (_e, filePath: unknown) => {
-    if (typeof filePath === "string") shell.showItemInFolder(filePath);
+    showGuardedItemInFolder(filePath);
   });
 }

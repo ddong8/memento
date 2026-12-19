@@ -174,18 +174,131 @@ export function resolveNotifyFeedPollIntervalMs(opts: {
   return FOREGROUND_FEED_POLL_FALLBACK_MS;
 }
 
+/** Strict URL scheme allowlist for cross-origin external links handed to `Linking.openURL`. */
+export const SAFE_EXTERNAL_SCHEMES = new Set<string>(["https:", "http:", "mailto:", "tel:"]);
+
+/**
+ * Validate whether a non-same-origin URL may be opened via `Linking.openURL`.
+ * Only permits safe schemes (`https:`, `http:`, `mailto:`, `tel:`) and rejects high-risk schemes
+ * (`javascript:`, `file:`, `intent:`, `data:`, `vbscript:`, `content:`, `itms-services:`, etc.).
+ */
+export function isAllowedExternalUrl(rawUrl: string | undefined | null): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (!SAFE_EXTERNAL_SCHEMES.has(parsed.protocol)) {
+      return false;
+    }
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return Boolean(parsed.hostname);
+    }
+    if (parsed.protocol === "mailto:") {
+      const target = parsed.pathname.trim();
+      return target.length > 0 && target.includes("@");
+    }
+    if (parsed.protocol === "tel:") {
+      const digits = parsed.pathname.trim();
+      return /^[+0-9#*().\-\s]{2,32}$/.test(digits);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Allow built-in non-network top-frame loads strictly for `about:blank` or same-origin `blob:` URLs.
+ * Never permits top-frame `data:` navigation (e.g. `data:text/html,<script>...`).
+ */
+export function isAllowedTopFrameBuiltInUrl(rawUrl: string | undefined | null, expectedOrigin: string): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (trimmed.toLowerCase() === "about:blank") return true;
+  if (/^blob:/i.test(trimmed)) {
+    try {
+      const inner = new URL(trimmed.slice(5));
+      const expected = new URL(expectedOrigin);
+      return (
+        (inner.protocol === "http:" || inner.protocol === "https:") &&
+        inner.origin.toLowerCase() === expected.origin.toLowerCase()
+      );
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Built-in read-only application bundle file:// path matchers (Android `/android_asset/*.html`
+ * and iOS `.app/*.html` read-only bundle paths). Never matches user-writable storage (`/tmp`, `/Documents`,
+ * `/Caches`, `/sdcard`, `/Download`) or arbitrary filesystem locations.
+ */
+const IOS_APP_BUNDLE_HTML_RE =
+  /^\/(?:private\/)?(?:var\/containers\/Bundle\/Application\/[0-9a-f-]+\/|Applications\/)[^/]+\.app\/(?:.+\/)?[^/]+\.html?$/i;
+const ANDROID_ASSET_HTML_RE = /^\/android_asset\/(?:.+\/)?[^/]+\.html?$/i;
+
+function isTrustedBundledFileUrl(
+  parsedSource: URL,
+  allowedFilePrefixes?: readonly string[],
+): boolean {
+  if (parsedSource.host && parsedSource.host.toLowerCase() !== "localhost") {
+    return false;
+  }
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(parsedSource.pathname);
+  } catch {
+    return false;
+  }
+  if (!decodedPath || decodedPath.includes("\0") || decodedPath.includes("\\")) {
+    return false;
+  }
+  const segments = decodedPath.split("/");
+  if (segments.some((seg) => seg === ".." || seg === ".")) {
+    return false;
+  }
+
+  if (allowedFilePrefixes && allowedFilePrefixes.length > 0) {
+    const lowerPath = decodedPath.toLowerCase();
+    return allowedFilePrefixes.some((rawPrefix) => {
+      if (!rawPrefix) return false;
+      let prefixPath = rawPrefix.trim();
+      if (/^file:\/\//i.test(prefixPath)) {
+        try {
+          prefixPath = decodeURIComponent(new URL(prefixPath).pathname);
+        } catch {
+          return false;
+        }
+      }
+      if (!prefixPath || prefixPath.includes("..") || prefixPath.includes("\\")) return false;
+      const normalized = (prefixPath.endsWith("/") ? prefixPath : `${prefixPath}/`).toLowerCase();
+      return lowerPath.startsWith(normalized);
+    });
+  }
+
+  return ANDROID_ASSET_HTML_RE.test(decodedPath) || IOS_APP_BUNDLE_HTML_RE.test(decodedPath);
+}
+
 /**
  * Validate that a WebView postMessage event came from the currently configured server origin
- * or a bundled local app page (never from third-party websites, lookalike subdomains, or empty URLs).
+ * or a strictly controlled bundled app offline page (never from third-party websites,
+ * lookalike subdomains, empty URLs, or arbitrary writable `file://` locations).
  */
-export function isTrustedWebViewOrigin(sourceUrl: string | undefined | null, expectedOrigin: string): boolean {
+export function isTrustedWebViewOrigin(
+  sourceUrl: string | undefined | null,
+  expectedOrigin: string,
+  opts: { allowedFilePrefixes?: readonly string[] } = {},
+): boolean {
   if (!sourceUrl || typeof sourceUrl !== "string") return false;
   const cleanSource = sourceUrl.trim();
   if (!cleanSource) return false;
   try {
     const parsedSource = new URL(cleanSource);
     if (parsedSource.protocol === "file:") {
-      return true;
+      return isTrustedBundledFileUrl(parsedSource, opts.allowedFilePrefixes);
     }
     if (parsedSource.protocol !== "http:" && parsedSource.protocol !== "https:") {
       return false;

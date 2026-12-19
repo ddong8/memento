@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildPairingConfirmPrompt,
   claimPairingCode,
   DEFAULT_UI_ORIGIN,
+  isTrustedPairingUiOrigin,
   maybeUpgradeStandaloneRoute,
   parsePairingUrl,
   resolveBestStandaloneRoute,
@@ -35,6 +37,79 @@ describe("mobile standalone pairing & 3-channel auto-routing", () => {
     expect(parsePairingUrl("memento://ask?id=123")).toBeNull();
     expect(parsePairingUrl("memento://pair?code=short&lan=http://192.168.1.1:8771")).toBeNull();
     expect(parsePairingUrl("memento://pair?code=code_1234567890abcdef1234")).toBeNull();
+  });
+
+  it("enforces strict ui origin allowlist in parsePairingUrl and builds clear domain confirmation prompts for signed-out & signed-in pairing", () => {
+    const code = "code_1234567890abcdef1234";
+
+    // 1) Official relay.ihasy.com + official mem.ihasy.com UI allowed (both explicit & implicit ui)
+    const officialExplicit = parsePairingUrl(
+      `memento://pair?v=1&code=${code}&relay=${encodeURIComponent("https://relay.ihasy.com/api/relay/t/t_abc")}&ui=${encodeURIComponent("https://mem.ihasy.com")}`,
+    );
+    expect(officialExplicit?.profile.uiOrigin).toBe("https://mem.ihasy.com");
+
+    const officialImplicit = parsePairingUrl(
+      `memento://pair?v=1&code=${code}&relay=${encodeURIComponent("https://relay.ihasy.com/api/relay/t/t_abc")}`,
+    );
+    expect(officialImplicit?.profile.uiOrigin).toBe("https://mem.ihasy.com");
+
+    // 2) Self-hosted same-origin and same private organization domain over HTTPS allowed
+    const selfHostedSameOrigin = parsePairingUrl(
+      `memento://pair?v=1&code=${code}&relay=${encodeURIComponent("https://memento.corp.example/api/relay/t/t_abc")}&ui=${encodeURIComponent("https://memento.corp.example")}`,
+    );
+    expect(selfHostedSameOrigin?.profile.uiOrigin).toBe("https://memento.corp.example");
+
+    const selfHostedSameOrg = parsePairingUrl(
+      `memento://pair?v=1&code=${code}&relay=${encodeURIComponent("https://relay.corp.example/api/relay/t/t_abc")}&ui=${encodeURIComponent("https://app.corp.example")}`,
+    );
+    expect(selfHostedSameOrg?.profile.uiOrigin).toBe("https://app.corp.example");
+
+    // 3) Arbitrary phishing / untrusted ui domains MUST be rejected completely (returns null)
+    const phishingCases = [
+      `memento://pair?v=1&code=${code}&lan=${encodeURIComponent("http://192.168.1.10:8772")}&ui=${encodeURIComponent("https://evil.attacker.com")}`,
+      `memento://pair?v=1&code=${code}&relay=${encodeURIComponent("https://relay.ihasy.com/api/relay/t/t_abc")}&ui=${encodeURIComponent("https://mem.ihasy.com.evil.com")}`,
+      `memento://pair?v=1&code=${code}&relay=${encodeURIComponent("https://relay.ihasy.com/api/relay/t/t_abc")}&ui=${encodeURIComponent("http://mem.ihasy.com")}`,
+      `memento://pair?v=1&code=${code}&ts=${encodeURIComponent("https://victim.tail.ts.net")}&ui=${encodeURIComponent("https://attacker.other.ts.net")}`,
+      `memento://pair?v=1&code=${code}&relay=${encodeURIComponent("https://victim.github.io/api/relay/t/t_abc")}&ui=${encodeURIComponent("https://attacker.github.io")}`,
+      `memento://pair?v=1&code=${code}&lan=${encodeURIComponent("http://192.168.1.10:8772")}&ui=${encodeURIComponent("javascript:alert(1)")}`,
+      `memento://pair?v=1&code=${code}&lan=${encodeURIComponent("http://192.168.1.10:8772")}&ui=${encodeURIComponent("https://user:pass@mem.ihasy.com")}`,
+    ];
+    for (const bad of phishingCases) {
+      expect(parsePairingUrl(bad), `should reject malicious pairing URL: ${bad}`).toBeNull();
+    }
+
+    // Direct helper verification
+    expect(isTrustedPairingUiOrigin("https://evil.example", { relayApiUrl: "https://relay.ihasy.com/api/relay/t/x" })).toBe(false);
+    expect(isTrustedPairingUiOrigin("https://mem.ihasy.com", { lanUrl: "http://192.168.1.10:8772" })).toBe(true);
+
+    // 4) Confirmation prompt always displays both Web UI origin and API endpoints for signed-out & signed-in users
+    const promptSignedOut = buildPairingConfirmPrompt(
+      {
+        deviceName: "Office-Mac",
+        lanUrl: "http://192.168.1.10:8772",
+        tsUrl: "https://office.tail.ts.net",
+        relayApiUrl: "https://relay.ihasy.com/api/relay/t/t_abc",
+        uiOrigin: "https://mem.ihasy.com",
+      },
+      false,
+    );
+    expect(promptSignedOut.title).toContain("Office-Mac");
+    expect(promptSignedOut.message).toContain("https://mem.ihasy.com");
+    expect(promptSignedOut.message).toContain("http://192.168.1.10:8772");
+    expect(promptSignedOut.message).toContain("https://office.tail.ts.net");
+    expect(promptSignedOut.message).toContain("https://relay.ihasy.com");
+
+    const promptSignedIn = buildPairingConfirmPrompt(
+      {
+        deviceName: "Office-Mac",
+        lanUrl: "http://192.168.1.10:8772",
+        uiOrigin: "https://mem.ihasy.com",
+      },
+      true,
+    );
+    expect(promptSignedIn.message).toContain("切换");
+    expect(promptSignedIn.message).toContain("https://mem.ihasy.com");
+    expect(promptSignedIn.message).toContain("http://192.168.1.10:8772");
   });
 
   it("picks LAN > Tailscale > Stateless Blind Relay in strict priority order", async () => {

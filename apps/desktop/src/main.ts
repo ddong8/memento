@@ -1,7 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, net, powerMonitor, shell, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { consumeInstall, expectInstall } from "./install-receipt";
-import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 // Lock application display name across macOS menu bar, dock and notification center
@@ -12,7 +11,7 @@ app.setName("Memento");
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");
 
-import { DEFAULT_SERVER_URL, deviceFilePath, loadConfig, managedPolicy, pathAllowed, readLocalApiInfo, saveConfig, type CollectorConfig } from "@memento/daemon";
+import { DEFAULT_SERVER_URL, loadConfig, managedPolicy, readLocalApiInfo, saveConfig, type CollectorConfig } from "@memento/daemon";
 
 /** The server this computer uses by default: the one the company's IT fixed (managed policy), else memento's. */
 const defaultServerUrl = (): string => managedPolicy().serverUrl || DEFAULT_SERVER_URL;
@@ -39,7 +38,6 @@ import {
 import {
   copyFileForWeChat,
   copyTextForWeChat,
-  normalizeLocalReadPath,
   openSystemShareFileMenu,
   openSystemShareLinkMenu,
   performNativeFileDrag,
@@ -98,7 +96,6 @@ import {
   classifyWillNavigate,
   isBundledStaticPage,
   isSameLocalOrigin,
-  isSensitiveLocalPath,
   loadDesktopPrefs,
   normalizeDesktopTheme,
   probeDaemonAfterResume,
@@ -107,6 +104,7 @@ import {
   saveDesktopPrefs,
   type DesktopThemePreference,
 } from "./helpers";
+import { guardLocalFileAccess } from "./local-file-guard";
 import { LocalServer } from "./local-server";
 import { fetchTextWithLimits } from "./media-and-notify";
 import { MobileConnectManager } from "./mobile-connect";
@@ -598,13 +596,14 @@ async function checkForUpdates(manual: boolean): Promise<void> {
   if (updateController) await updateController.checkForUpdates(manual);
 }
 
-async function installMacUpdate(info: DownloadedUpdateInfo): Promise<void> {
+async function installMacUpdate(info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }): Promise<void> {
   await performMacUpdateInstall(info, {
     homeDir: app.getPath("home"),
     tempDir: app.getPath("temp"),
     execPath: process.execPath,
     pid: process.pid,
     developerIdAuthority: MAC_DEVELOPER_ID_AUTHORITY,
+    relaunch: opts?.relaunch,
     prepareForExit: shutdownBackgroundServices,
     quitAndInstallFallback: () => autoUpdater.quitAndInstall(),
     exitProcess: (code) => app.exit(code),
@@ -851,22 +850,18 @@ function setupIpc(): void {
   });
   registerShellAuxIpc(handle);
   handle("fs:read-file", async (_e, filePath: unknown) => {
-    if (typeof filePath !== "string") return { error: "Invalid file path" };
-    const clean = normalizeLocalReadPath(filePath);
-    if (!clean || isSensitiveLocalPath(clean, process.platform)) return { error: "禁止访问敏感本地凭证文件" };
-    const policy = managedPolicy();
-    if (policy.allowedRoots.length > 0 && !pathAllowed(clean, policy)) return { error: "这台电脑的管理员策略不允许访问该路径" };
+    const guarded = guardLocalFileAccess(filePath, { requireFile: true });
+    if (!guarded.ok) return { error: guarded.error };
     try {
-      const resolvedReal = await realpath(clean);
-      if (isSensitiveLocalPath(resolvedReal, process.platform)) return { error: "禁止访问敏感本地凭证文件" };
-      if (policy.allowedRoots.length > 0 && !pathAllowed(resolvedReal, policy)) return { error: "这台电脑的管理员策略不允许访问该路径" };
-      return await readLocalPreviewFile(resolvedReal);
+      return await readLocalPreviewFile(guarded.realPath);
     } catch (err: unknown) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   });
   handle("net:fetch-text", async (_e, targetUrl: unknown) =>
-    typeof targetUrl === "string" ? fetchTextWithLimits(targetUrl, (url, init) => net.fetch(url, init)) : { error: "Invalid URL" },
+    typeof targetUrl === "string"
+      ? fetchTextWithLimits(targetUrl, (url, init) => net.fetch(url, init), { trustedOrigins: serverOrigins() })
+      : { error: "Invalid URL" },
   );
 
   handle("share:copy-file-for-wechat", async (_e, rawOpts: unknown) =>
@@ -882,10 +877,7 @@ function setupIpc(): void {
   ipcMain.removeAllListeners("share:start-drag");
   ipcMain.on("share:start-drag", (event, rawPath: unknown) => {
     if (!fromApp(event)) return;
-    if (typeof rawPath !== "string" || !rawPath.trim()) return;
-    const resolvedPath = deviceFilePath(rawPath.trim());
-    if (!resolvedPath || isSensitiveLocalPath(resolvedPath, process.platform)) return;
-    performNativeFileDrag(event, resolvedPath, staticDir);
+    performNativeFileDrag(event, rawPath, staticDir);
   });
 }
 

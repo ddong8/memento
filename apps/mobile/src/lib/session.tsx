@@ -17,6 +17,7 @@ import {
   snapshotFileName,
 } from "./session-helpers";
 import {
+  buildPairingConfirmPrompt,
   claimPairingCode,
   maybeUpgradeStandaloneRoute,
   parsePairingUrl,
@@ -82,6 +83,33 @@ export async function loadLocalSnapshot<T>(key: string): Promise<T | null> {
     // silent fallback
   }
   return null;
+}
+
+/** Remove all locally persisted offline snapshot files and any legacy SecureStore snapshot entries. */
+export async function clearLocalSnapshots(): Promise<void> {
+  try {
+    const fsMod = await import("expo-file-system");
+    const dir = new fsMod.Directory(fsMod.Paths.document, SNAPSHOT_DIR_NAME);
+    if (dir.exists) {
+      dir.delete();
+    }
+  } catch {
+    // Fallback: best-effort delete known snapshot files individually if directory removal failed
+    try {
+      const fsMod = await import("expo-file-system");
+      const dir = new fsMod.Directory(fsMod.Paths.document, SNAPSHOT_DIR_NAME);
+      for (const key of [SNAPSHOT_CONVOS_KEY, SNAPSHOT_TODOS_KEY]) {
+        const file = new fsMod.File(dir, snapshotFileName(key));
+        if (file.exists) file.delete();
+      }
+    } catch {
+      // silent fallback
+    }
+  }
+  await Promise.all([
+    SecureStore.deleteItemAsync(SNAPSHOT_CONVOS_KEY).catch(() => {}),
+    SecureStore.deleteItemAsync(SNAPSHOT_TODOS_KEY).catch(() => {}),
+  ]);
 }
 
 /**
@@ -284,6 +312,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const deletions: Array<Promise<void>> = [
         SecureStore.deleteItemAsync(TOKEN_KEY),
         SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
+        clearLocalSnapshots(),
       ];
       if (!preserveStandalone) {
         deletions.push(SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY));
@@ -464,18 +493,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
       };
 
-      if (tokenRef.current) {
-        Alert.alert(
-          `连接到「${parsed.profile.deviceName}」？`,
-          "将切换到这台电脑的单机版 Memento（同 Wi-Fi 自动局域网直连，出门自动走无状态盲隧道）。",
-          [
-            { text: "取消", style: "cancel" },
-            { text: "连接", onPress: run },
-          ],
-        );
-      } else {
-        run();
-      }
+      // Always require explicit user confirmation displaying both Web UI and API target domains,
+      // even when currently signed out (prevents silent WebView origin hijacking via malicious deep links).
+      const prompt = buildPairingConfirmPrompt(parsed.profile, Boolean(tokenRef.current));
+      Alert.alert(prompt.title, prompt.message, [
+        {
+          text: "取消",
+          style: "cancel",
+          onPress: () => {
+            handledPairCodesRef.current.delete(parsed.code);
+          },
+        },
+        { text: "确认连接", onPress: run },
+      ]);
     };
 
     const unsub = subscribePairingDeepLink(handleIncomingPair);
@@ -552,6 +582,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         SecureStore.setItemAsync(SERVER_KEY, base),
         SecureStore.deleteItemAsync(TOKEN_KEY),
         SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
+        clearLocalSnapshots(),
       ]);
       await syncCredentialsToNative(base, null);
       setServer(base);

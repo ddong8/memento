@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -62,7 +62,7 @@ describe("desktop real-file WeChat sharing helpers", () => {
     const fetchFn = vi.fn();
 
     const res = await stageShareFile({ localPath: localFile, url: "https://mem.ihasy.com/clip.mp4", fetchFn });
-    expect(res).toEqual({ ok: true, filePath: localFile });
+    expect(res).toEqual({ ok: true, filePath: realpathSync(localFile) });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 

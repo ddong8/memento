@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { INJECTED_CLIENT_HELPERS, tabBarInsetScript, VIEWPORT_META_CONTENT } from "../src/lib/injected-client-helpers";
 
-const src = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
+const indexSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
+const helpersModSrc = readFileSync(join(__dirname, "../src/lib/injected-client-helpers.ts"), "utf8");
 
 /** The document-start helper script, as the web view receives it. */
 function helperScript(): string {
-  const start = src.indexOf("const INJECTED_CLIENT_HELPERS = `") + "const INJECTED_CLIENT_HELPERS = `".length;
-  const end = src.indexOf("true;`;", start) + "true;".length;
-  return src.slice(start, end).replace(/\\`/g, "`").replace(/\\\$/g, "$");
+  return INJECTED_CLIENT_HELPERS;
 }
 
 describe("native shell helpers injected into the web view", () => {
@@ -65,12 +65,17 @@ describe("native shell helpers injected into the web view", () => {
     expect(observers[0].off).toBe(true);
   });
 
-  it("re-mark <html> and publish the tab bar layout whenever it changes", () => {
-    expect(src).toContain('h.classList.add("memento-native-shell","memento-glass-tabbar");h.classList.toggle("memento-tabbar-compact"');
-    expect(src).toContain('h.style.setProperty("--memento-tabbar-side"');
-    expect(src).toContain('h.style.setProperty("--memento-tabbar-bottom"');
-    expect(src).toContain("window.__memento_tabbar_compact=");
-    expect(src).not.toContain('document.documentElement.style.setProperty("--memento-tabbar-inset"');
+  it("re-mark <html> and publish the tab bar layout whenever it changes, and keeps injected JS extracted out of index.tsx", () => {
+    const script = tabBarInsetScript({ inset: 76, compact: false, side: 0, bottom: 8 });
+    expect(script).toContain('h.classList.add("memento-native-shell","memento-glass-tabbar");h.classList.toggle("memento-tabbar-compact"');
+    expect(script).toContain('h.style.setProperty("--memento-tabbar-side"');
+    expect(script).toContain('h.style.setProperty("--memento-tabbar-bottom"');
+    expect(script).toContain("window.__memento_tabbar_compact=");
+    expect(helpersModSrc).not.toContain('document.documentElement.style.setProperty("--memento-tabbar-inset"');
+    // Inline JS blob is extracted from index.tsx into src/lib/injected-client-helpers.ts
+    expect(indexSrc).toContain('from "../lib/injected-client-helpers"');
+    expect(indexSrc).not.toContain("const INJECTED_CLIENT_HELPERS = `");
+    expect(indexSrc).not.toContain("user-scalable=no");
   });
 
   it("keeps the bottom tab bar permanently full-width while scrolling (never emits tabbar_compact)", () => {
@@ -113,9 +118,10 @@ describe("native shell helpers injected into the web view", () => {
     expect(posted.filter((m) => m.type === "tabbar_compact")).toEqual([]);
   });
 
-  it("forwards window.alert to native alert bridge and syncs data-overlay without harsh CSS !important overrides", () => {
+  it("forwards window.alert to native alert bridge, syncs data-overlay, and configures accessible viewport without locking user zoom", () => {
     const attrs = new Map<string, string>();
     const injectedStyles: Array<{ innerHTML?: string }> = [];
+    const createdElements: Array<{ tag: string; name?: string; content?: string; innerHTML?: string }> = [];
     const html: Record<string, unknown> = {
       nodeType: 1,
       classList: { add: () => undefined },
@@ -128,7 +134,11 @@ describe("native shell helpers injected into the web view", () => {
       head: html,
       addEventListener: () => undefined,
       querySelector: () => null,
-      createElement: () => ({ setAttribute: () => undefined, style: {}, innerHTML: "" }),
+      createElement: (tag: string) => {
+        const el = { tag, setAttribute: () => undefined, style: {}, innerHTML: "", name: "", content: "" };
+        createdElements.push(el);
+        return el;
+      },
     };
     const posted: Array<Record<string, unknown>> = [];
     const observers: Array<{ cb: () => void }> = [];
@@ -168,6 +178,13 @@ describe("native shell helpers injected into the web view", () => {
     attrs.delete("data-overlay");
     observers.forEach((o) => o.cb());
     expect(posted).toContainEqual({ type: "overlay", active: false });
+
+    // Viewport meta preserves safe-area coverage without disabling pinch-zoom (no user-scalable=no / maximum-scale=1.0)
+    const viewportMeta = createdElements.find((el) => el.tag === "meta" && el.name === "viewport");
+    expect(viewportMeta?.content).toBe(VIEWPORT_META_CONTENT);
+    expect(viewportMeta?.content).not.toContain("user-scalable=no");
+    expect(viewportMeta?.content).not.toContain("maximum-scale=1.0");
+    expect(viewportMeta?.content).toContain("viewport-fit=cover");
 
     // Injected CSS avoids overriding compact code blocks and excludes data-compact-input
     const css = injectedStyles.map((s) => s.innerHTML || "").join("\n");

@@ -36,11 +36,13 @@ describe("desktop media streaming, fetch limits, and safe OS notification fallba
   });
 
   it("fetchTextWithLimits enforces timeout and 2MB max body ceiling (both header and streamed)", async () => {
+    const publicDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
     // 1) Content-Length exceeds limit
     const headerBig = await fetchTextWithLimits(
       "https://example.com/huge.txt",
       async () => new Response("tiny", { status: 200, headers: { "content-length": String(5 * 1024 * 1024) } }),
-      { maxBytes: 1024 },
+      { maxBytes: 1024, dnsLookup: publicDns },
     );
     expect(headerBig.error).toContain("上限");
 
@@ -55,7 +57,7 @@ describe("desktop media streaming, fetch limits, and safe OS notification fallba
     const streamedBig = await fetchTextWithLimits(
       "https://example.com/stream.txt",
       async () => new Response(stream, { status: 200 }),
-      { maxBytes: 1024 },
+      { maxBytes: 1024, dnsLookup: publicDns },
     );
     expect(streamedBig.error).toContain("上限");
 
@@ -66,7 +68,7 @@ describe("desktop media streaming, fetch limits, and safe OS notification fallba
         new Promise((_resolve, reject) => {
           init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
         }),
-      { timeoutMs: 40 },
+      { timeoutMs: 40, dnsLookup: publicDns },
     );
     expect(timedOut.error).toMatch(/timed out|超时|aborted/i);
 
@@ -74,6 +76,7 @@ describe("desktop media streaming, fetch limits, and safe OS notification fallba
     const ok = await fetchTextWithLimits(
       "https://example.com/ok.md",
       async () => new Response("# Hello Memento", { status: 200 }),
+      { dnsLookup: publicDns },
     );
     expect(ok).toEqual({ content: "# Hello Memento" });
   });

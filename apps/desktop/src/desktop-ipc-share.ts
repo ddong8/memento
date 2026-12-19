@@ -1,28 +1,35 @@
 import { BrowserWindow, clipboard, ClipboardItem, nativeImage, net, ShareMenu } from "electron";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { deviceFilePath, managedPolicy, pathAllowed } from "@memento/daemon";
+import type { ManagedPolicy } from "@memento/daemon";
 import { activateWeChatApp, formatShareTextForWeChat, stageShareFile, writeFileToOsClipboard } from "./file-share";
-import { isSensitiveLocalPath } from "./helpers";
+import { guardLocalFileAccess, normalizeLocalFilePath } from "./local-file-guard";
 
 export function normalizeLocalReadPath(filePath: unknown): string | null {
-  if (typeof filePath !== "string") return null;
-  let clean = filePath.trim();
-  if (clean.startsWith("file://")) {
-    try {
-      clean = fileURLToPath(clean);
-    } catch {
-      clean = clean.replace(/^file:\/\//, "");
-    }
-  } else {
-    try {
-      clean = decodeURI(clean);
-    } catch {}
+  return normalizeLocalFilePath(filePath);
+}
+
+export function resolveShareLocalPath(
+  rawLocalPath: unknown,
+  opts: { policy?: ManagedPolicy; platform?: NodeJS.Platform } = {},
+): { ok: true; localPath?: string } | { ok: false; error: string } {
+  if (typeof rawLocalPath !== "string" || !rawLocalPath.trim()) {
+    return { ok: true, localPath: undefined };
   }
-  clean = deviceFilePath(clean);
-  return clean || null;
+  const guarded = guardLocalFileAccess(rawLocalPath, {
+    requireFile: true,
+    policy: opts.policy,
+    platform: opts.platform,
+  });
+  if (guarded.ok) {
+    return { ok: true, localPath: guarded.realPath };
+  }
+  if (guarded.code === "sensitive_path" || guarded.code === "policy_denied" || guarded.code === "invalid_path") {
+    return { ok: false, error: guarded.error };
+  }
+  // File not present on this device: allow URL fallback when the caller supplied a remote URL.
+  return { ok: true, localPath: undefined };
 }
 
 export async function readLocalPreviewFile(resolvedReal: string): Promise<{ content?: string; error?: string }> {
@@ -40,7 +47,7 @@ export async function readLocalPreviewFile(resolvedReal: string): Promise<{ cont
 /** Real-file sharing for WeChat Desktop (copy OS file to clipboard + optional activate WeChat). */
 export async function copyFileForWeChat(
   rawOpts: unknown,
-  ctx: { authToken?: string; trustedOrigins: string[] },
+  ctx: { authToken?: string; trustedOrigins: string[]; policy?: ManagedPolicy; platform?: NodeJS.Platform },
 ): Promise<{ ok: boolean; filePath?: string; wechatOpened?: boolean; error?: string }> {
   const opts = (rawOpts && typeof rawOpts === "object" ? rawOpts : {}) as {
     localPath?: unknown;
@@ -48,9 +55,11 @@ export async function copyFileForWeChat(
     filename?: unknown;
     openWeChat?: unknown;
   };
-  const localPath = typeof opts.localPath === "string" && opts.localPath.trim()
-    ? deviceFilePath(opts.localPath.trim())
-    : undefined;
+  const checkedLocal = resolveShareLocalPath(opts.localPath, { policy: ctx.policy, platform: ctx.platform });
+  if (!checkedLocal.ok) {
+    return { ok: false, error: checkedLocal.error };
+  }
+  const localPath = checkedLocal.localPath;
   const url = typeof opts.url === "string" ? opts.url.trim() : undefined;
   const filename = typeof opts.filename === "string" ? opts.filename.trim() : undefined;
   const openWeChat = opts.openWeChat !== false;
@@ -61,6 +70,8 @@ export async function copyFileForWeChat(
     filename,
     authToken: ctx.authToken,
     trustedOrigins: ctx.trustedOrigins,
+    policy: ctx.policy,
+    platform: ctx.platform,
     fetchFn: (u, init) => net.fetch(u, init),
   });
   if (!staged.ok || !staged.filePath) {
@@ -83,9 +94,16 @@ export async function copyFileForWeChat(
 /** macOS native ShareMenu for local/staged files (macOS-only in Electron). */
 export async function openSystemShareFileMenu(
   rawOpts: unknown,
-  ctx: { authToken?: string; trustedOrigins: string[]; win: BrowserWindow | undefined },
+  ctx: {
+    authToken?: string;
+    trustedOrigins: string[];
+    win: BrowserWindow | undefined;
+    policy?: ManagedPolicy;
+    platform?: NodeJS.Platform;
+  },
 ): Promise<{ ok: boolean; filePath?: string; unsupported?: boolean; error?: string }> {
-  if (process.platform !== "darwin") {
+  const platform = ctx.platform ?? process.platform;
+  if (platform !== "darwin") {
     return { ok: false, unsupported: true, error: "当前系统暂不支持原生系统分享菜单，请使用「发给微信」" };
   }
   const opts = (rawOpts && typeof rawOpts === "object" ? rawOpts : {}) as {
@@ -93,9 +111,11 @@ export async function openSystemShareFileMenu(
     url?: unknown;
     filename?: unknown;
   };
-  const localPath = typeof opts.localPath === "string" && opts.localPath.trim()
-    ? deviceFilePath(opts.localPath.trim())
-    : undefined;
+  const checkedLocal = resolveShareLocalPath(opts.localPath, { policy: ctx.policy, platform });
+  if (!checkedLocal.ok) {
+    return { ok: false, error: checkedLocal.error };
+  }
+  const localPath = checkedLocal.localPath;
   const url = typeof opts.url === "string" ? opts.url.trim() : undefined;
   const filename = typeof opts.filename === "string" ? opts.filename.trim() : undefined;
   const staged = await stageShareFile({
@@ -104,6 +124,8 @@ export async function openSystemShareFileMenu(
     filename,
     authToken: ctx.authToken,
     trustedOrigins: ctx.trustedOrigins,
+    policy: ctx.policy,
+    platform,
     fetchFn: (u, init) => net.fetch(u, init),
   });
   if (!staged.ok || !staged.filePath) {
@@ -186,24 +208,26 @@ export function openSystemShareLinkMenu(
   return { ok: false, error: "主窗口不可用" };
 }
 
-/** Validates policy/symlink safety and starts native OS file drag-out. */
+/** Validates policy/symlink safety via unified local-file-guard and starts native OS file drag-out. */
 export function performNativeFileDrag(
   event: Electron.IpcMainEvent,
-  resolvedPath: string,
+  rawPath: unknown,
   staticDir: string,
-): void {
-  const policy = managedPolicy();
-  if (policy.allowedRoots.length > 0 && !pathAllowed(resolvedPath, policy)) return;
+  opts: { policy?: ManagedPolicy; platform?: NodeJS.Platform } = {},
+): boolean {
+  const guarded = guardLocalFileAccess(rawPath, {
+    requireFile: true,
+    policy: opts.policy,
+    platform: opts.platform,
+  });
+  if (!guarded.ok) return false;
   try {
-    if (!existsSync(resolvedPath) || !statSync(resolvedPath).isFile()) return;
-    const realPath = realpathSync(resolvedPath);
-    if (isSensitiveLocalPath(realPath, process.platform)) return;
-    if (policy.allowedRoots.length > 0 && !pathAllowed(realPath, policy)) return;
     const iconPath = join(staticDir, "icon.png");
     const rawIcon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
     const dragIcon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 44, height: 44, quality: "best" });
-    event.sender.startDrag({ file: realPath, icon: dragIcon });
+    event.sender.startDrag({ file: guarded.realPath, icon: dragIcon });
+    return true;
   } catch {
-    // ignore drag errors
+    return false;
   }
 }

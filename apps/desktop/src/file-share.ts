@@ -3,6 +3,9 @@ import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, stat
 import { homedir, tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { ManagedPolicy } from "@memento/daemon";
+import { guardLocalFileAccess } from "./local-file-guard";
+import { validateRemoteUrlSyntax } from "./url-safety";
 
 export const SHARE_CACHE_DIR_NAME = "memento-share-cache";
 export const MAX_SHARE_FILE_BYTES = 500 * 1024 * 1024; // 500MB ceiling matching attachment limit
@@ -20,6 +23,8 @@ export interface StageShareFileOptions {
   fetchFn?: (url: string, init?: RequestInit) => Promise<Response>;
   maxBytes?: number;
   timeoutMs?: number;
+  policy?: ManagedPolicy;
+  platform?: NodeJS.Platform;
 }
 
 export interface StageShareFileResult {
@@ -146,14 +151,19 @@ export function pruneShareCacheDir(
  */
 export async function stageShareFile(options: StageShareFileOptions): Promise<StageShareFileResult> {
   if (options.localPath) {
-    const resolvedLocal = resolve(options.localPath);
-    try {
-      if (existsSync(resolvedLocal) && statSync(resolvedLocal).isFile()) {
-        return { ok: true, filePath: resolvedLocal };
-      }
-    } catch {
-      // fall through to URL download if available
+    const guarded = guardLocalFileAccess(options.localPath, {
+      requireFile: true,
+      policy: options.policy,
+      platform: options.platform,
+    });
+    if (guarded.ok) {
+      return { ok: true, filePath: guarded.realPath };
     }
+    // Never silently fall back to remote URL or bypass security errors for sensitive/policy-denied paths.
+    if (guarded.code === "sensitive_path" || guarded.code === "policy_denied" || guarded.code === "invalid_path") {
+      return { ok: false, error: guarded.error };
+    }
+    // If the file simply does not exist on this machine (e.g. lives on another device), allow remote relay URL fallback below.
   }
 
   let rawUrl = (options.url || "").trim();
@@ -180,6 +190,10 @@ export async function stageShareFile(options: StageShareFileOptions): Promise<St
   }
   if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
     return { ok: false, error: "仅支持通过 HTTP/HTTPS 下载分享文件" };
+  }
+  const safeRemote = validateRemoteUrlSyntax(rawUrl, { mode: "allow-private-server" });
+  if (!safeRemote.ok) {
+    return { ok: false, error: safeRemote.error };
   }
 
   const cacheDir = options.cacheDir || join(tmpdir(), SHARE_CACHE_DIR_NAME);

@@ -348,18 +348,26 @@ describe("desktop theme persistence, context menu dedup, and server switch helpe
   });
 
   it("handles server switch confirmation policy and URL validation consistently", () => {
-    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true })).toBe(false);
+    // Renderer-originated server:set MUST ALWAYS prompt regardless of confirmed/skipConfirm/resetAuth
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true })).toBe(true);
     expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: false })).toBe(true);
-    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: false, confirmed: true })).toBe(false);
-    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: false, skipConfirm: true })).toBe(false);
-    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true, confirmed: false })).toBe(true);
-    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true, skipConfirm: false })).toBe(true);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: false, confirmed: true })).toBe(true);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: false, skipConfirm: true })).toBe(true);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true, confirmed: true, skipConfirm: true })).toBe(true);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true, source: "renderer", confirmed: true })).toBe(true);
+    // Only trusted internal main-process paths with confirmed: true may skip the prompt
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true, source: "main", confirmed: true })).toBe(false);
+    expect(shouldPromptNativeServerSwitchConfirm({ resetAuth: true, source: "main", confirmed: false })).toBe(true);
 
     expect(validateSwitchServerUrl("https://mem.ihasy.com/")).toEqual({ ok: true, url: "https://mem.ihasy.com" });
+    expect(validateSwitchServerUrl("http://192.168.1.239:8001/")).toEqual({ ok: true, url: "http://192.168.1.239:8001" });
+    expect(validateSwitchServerUrl("http://127.0.0.1:8770")).toEqual({ ok: true, url: "http://127.0.0.1:8770" });
     expect(validateSwitchServerUrl("ftp://bad.example")).toEqual({
       ok: false,
       error: "服务器地址必须以 http:// 或 https:// 开头",
     });
+    expect(validateSwitchServerUrl("http://169.254.169.254/latest/meta-data").ok).toBe(false);
+    expect(validateSwitchServerUrl("https://user:pass@mem.ihasy.com").ok).toBe(false);
     expect(validateSwitchServerUrl("https://other.example", "https://corp.example")).toEqual({
       ok: false,
       error: "这台电脑的管理员已指定服务器 https://corp.example，不能切换",
@@ -385,9 +393,18 @@ describe("desktop IPC, memento-media security boundaries, and resume daemon prob
       "/Users/alice/.memento/remote_exec_key",
       "/Users/alice/.memento/remote_exec_key.pub",
       "/Users/alice/.memento/server-data/.env",
+      "/Users/alice/.memento/server-data/mobile-connect.json",
+      "/Users/alice/.memento/server-data/pg/PG_VERSION",
+      "/Users/alice/.memento/server-data/backups/migrate-2026.zip",
+      "/Users/alice/dev/app/.env",
+      "/Users/alice/dev/app/.env.local",
+      "/Users/alice/dev/app/.env.production",
+      "/Users/alice/.azure/accessTokens.json",
+      "/Users/alice/.config/gcloud/credentials.db",
       "/Users/alice/Library/Keychains/login.keychain-db",
       "/Library/KEYCHAINS/System.keychain",
       "/etc/shadow",
+      "/etc/sudoers",
       "",
       "/tmp/safe.txt\0.ssh",
     ];
@@ -401,6 +418,8 @@ describe("desktop IPC, memento-media security boundaries, and resume daemon prob
       "C:\\Users\\Alice\\.Memento\\Collector.json",
       "C:\\Users\\Alice\\.memento\\daemon.json",
       "C:\\Users\\Alice\\.memento\\server-data\\.env",
+      "C:\\Users\\Alice\\dev\\app\\.env",
+      "C:\\Windows\\System32\\config\\SAM",
       "C:\\Users\\Alice\\_netrc",
     ];
     for (const p of blockedWin) {
@@ -511,13 +530,15 @@ describe("desktop IPC, memento-media security boundaries, and resume daemon prob
     const dragStart = mainTs.indexOf('ipcMain.on("share:start-drag"');
     const dragBody = mainTs.slice(dragStart, dragStart + 900);
     expect(dragBody).toContain("if (!fromApp(event)) return;");
-    expect(dragBody).toContain("isSensitiveLocalPath(");
+    expect(dragBody).toContain("performNativeFileDrag(");
 
     const readFileStart = mainTs.indexOf('handle("fs:read-file"');
-    const readFileBody = mainTs.slice(readFileStart, readFileStart + 1600);
-    expect(readFileBody).toContain("isSensitiveLocalPath(");
-    expect(readFileBody).toContain("pathAllowed(");
-    expect(readFileBody).toContain("realpath(");
+    const readFileBody = mainTs.slice(readFileStart, readFileStart + 1000);
+    expect(readFileBody).toContain("guardLocalFileAccess(");
+
+    const fetchTextStart = mainTs.indexOf('handle("net:fetch-text"');
+    const fetchTextBody = mainTs.slice(fetchTextStart, fetchTextStart + 500);
+    expect(fetchTextBody).toContain("trustedOrigins: serverOrigins()");
 
     expect(mainTs).toContain('powerMonitor.on("resume"');
     expect(mainTs).toContain("probeDaemonAfterResume(readLocalApiInfo)");

@@ -1,6 +1,7 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,10 +10,12 @@ import {
   buildMacUpdaterScript,
   DEFAULT_OFFICIAL_SERVER_URL,
   DesktopUpdateController,
+  EXPECTED_MAC_BUNDLE_ID,
   formatReleaseNotesPlainText,
   formatUpdaterError,
   GITHUB_RELEASES_LATEST_URL,
   isLoopbackUrl,
+  parseMacInfoPlistXml,
   performMacUpdateInstall,
   resolveFallbackDownloadUrl,
   resolveUpdateFeeds,
@@ -21,6 +24,20 @@ import {
   type DownloadedUpdateInfo,
   type UpdateFeedOption,
 } from "../src/updater";
+
+function makeValidPlistXml(bundleId = EXPECTED_MAC_BUNDLE_ID, version = "1.0.200"): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>${bundleId}</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${version}</string>
+</dict>
+</plist>
+`;
+}
 
 class FakeAutoUpdater extends EventEmitter implements AutoUpdaterLike {
   autoDownload = true;
@@ -70,13 +87,14 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     expect(resolveFallbackDownloadUrl("https://memento.corp.example.com/")).toBe("https://memento.corp.example.com/download");
   });
 
-  it("builds atomic macOS updater script with argv + quoted form of, rollback protection, and 120s elevation timeout", () => {
+  it("builds atomic macOS updater script with elevated codesign inside admin block, argv + quoted form of, rollback, 120s timeout, and RELAUNCH control", () => {
     const script = buildMacUpdaterScript("Authority=Developer ID Application");
-    expect(script).toContain('osascript - "$SRC_APP" "$TARGET_APP" <<\'APPLESCRIPT\'');
+    expect(script).toContain('osascript - "$SRC_APP" "$TARGET_APP" "$DEV_AUTH" <<\'APPLESCRIPT\'');
     expect(script).toContain("quoted form of targetApp");
     expect(script).toContain("quoted form of srcApp");
     expect(script).toContain("quoted form of newApp");
     expect(script).toContain("quoted form of bakApp");
+    expect(script).toContain("quoted form of devAuth");
     expect(script).toContain("Authority=Developer ID Application");
     expect(script).toContain('NEW_APP="${TARGET_APP}.new"');
     expect(script).toContain('BAK_APP="${TARGET_APP}.bak"');
@@ -87,6 +105,24 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     expect(script).toContain('if [ "$WAIT_COUNT" -ge 120 ]; then');
     expect(script).not.toContain('if [ "$WAIT_COUNT" -ge 45 ]; then');
     expect(script).not.toContain('osascript -e "do shell script');
+
+    // Elevated branch MUST execute codesign inside the administrator-privileged AppleScript block,
+    // never silently outside after privilege elevation ends.
+    const appleStart = script.indexOf("<<'APPLESCRIPT'");
+    const appleEnd = script.indexOf("\nAPPLESCRIPT\n", appleStart);
+    expect(appleStart).toBeGreaterThan(-1);
+    expect(appleEnd).toBeGreaterThan(appleStart);
+    const appleBlock = script.slice(appleStart, appleEnd);
+    expect(appleBlock).toContain("codesign -dv ");
+    expect(appleBlock).toContain("codesign --force --deep -s - -r=");
+    expect(appleBlock).toContain("do shell script cmd with administrator privileges");
+    // No duplicate post-if codesign running outside the elevated branch
+    const afterElseEnd = script.slice(script.lastIndexOf(") && SWAP_OK=1"));
+    expect(afterElseEnd).not.toContain("codesign --force");
+
+    // Relaunch is governed by 5th argument RELAUNCH (default 1, 0 skips open)
+    expect(script).toContain('RELAUNCH="${5:-1}"');
+    expect(script).toContain('if [ "$RELAUNCH" = "1" ]; then');
   });
 
   it.skipIf(process.platform === "win32")("macOS atomic swap script replaces valid bundles cleanly and preserves original bundle when candidate is corrupt", () => {
@@ -199,8 +235,10 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     writeFileSync(zipPath, "fake-zip");
 
     const order: string[] = [];
+    let spawnedArgs: readonly string[] = [];
     const spawnFn = vi.fn((_cmd: string, args: readonly string[]) => {
       order.push("spawn");
+      spawnedArgs = args;
       // Verify generated updater.sh exists and is executable-ready
       expect(existsSync(args[0]!)).toBe(true);
       expect(readFileSync(args[0]!, "utf8")).toContain("quoted form of targetApp");
@@ -227,7 +265,8 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
         },
         unzipFn: async (_zip, dir) => {
           order.push("unzip");
-          mkdirSync(join(dir, "Memento.app"), { recursive: true });
+          mkdirSync(join(dir, "Memento.app", "Contents", "MacOS"), { recursive: true });
+          writeFileSync(join(dir, "Memento.app", "Contents", "Info.plist"), makeValidPlistXml(EXPECTED_MAC_BUNDLE_ID, "1.0.200"));
         },
         spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
       },
@@ -235,6 +274,161 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
 
     expect(ok).toBe(true);
     expect(order).toEqual(["unzip", "prepareForExit:start", "prepareForExit:done", "spawn", "exit:0"]);
+    expect(spawnedArgs[5]).toBe("1");
+  });
+
+  it("enforces SHA-256 and Info.plist Bundle ID / version integrity checks on fallback and tampered macOS updates", async () => {
+    const work = mkdtempSync(join(tmpdir(), "memento-upd-sec-"));
+    tempDirs.push(work);
+    const cacheDir = join(work, "Library", "Caches", "@mementodesktop-updater");
+    mkdirSync(cacheDir, { recursive: true });
+    const fallbackZip = join(cacheDir, "update.zip");
+    const zipBytes = Buffer.from("authentic-mac-update-zip-payload");
+    writeFileSync(fallbackZip, zipBytes);
+    const validSha256 = createHash("sha256").update(zipBytes).digest("hex");
+
+    expect(parseMacInfoPlistXml(makeValidPlistXml("com.ihasy.memento.desktop", "1.0.219"))).toEqual({
+      bundleId: "com.ihasy.memento.desktop",
+      shortVersion: "1.0.219",
+    });
+
+    // 1) Fallback cache path WITHOUT any SHA-256/SHA-512 checksum MUST be rejected (and never fallback to quitAndInstall)
+    const fallbackMock1 = vi.fn();
+    const exitMock1 = vi.fn();
+    const resNoHash = await performMacUpdateInstall(
+      { version: "1.0.219" },
+      {
+        homeDir: work,
+        tempDir: work,
+        execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+        pid: 12345,
+        developerIdAuthority: "Authority=Developer ID Application",
+        prepareForExit: async () => {},
+        quitAndInstallFallback: fallbackMock1,
+        exitProcess: exitMock1,
+        unzipFn: async () => {
+          throw new Error("should not even unzip without checksum");
+        },
+      },
+    );
+    expect(resNoHash).toBe(false);
+    expect(fallbackMock1).not.toHaveBeenCalled();
+    expect(exitMock1).not.toHaveBeenCalled();
+
+    // 2) Wrong SHA-256 MUST be rejected without fallback
+    const fallbackMock2 = vi.fn();
+    const resBadHash = await performMacUpdateInstall(
+      { version: "1.0.219", sha256: "0".repeat(64) },
+      {
+        homeDir: work,
+        tempDir: work,
+        execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+        pid: 12345,
+        developerIdAuthority: "Authority=Developer ID Application",
+        prepareForExit: async () => {},
+        quitAndInstallFallback: fallbackMock2,
+        exitProcess: vi.fn(),
+        unzipFn: async () => {},
+      },
+    );
+    expect(resBadHash).toBe(false);
+    expect(fallbackMock2).not.toHaveBeenCalled();
+
+    // 3) Valid SHA-256 but spoofed Info.plist Bundle ID MUST be rejected without fallback
+    const fallbackMock3 = vi.fn();
+    const resBadBundleId = await performMacUpdateInstall(
+      { version: "1.0.219", sha256: validSha256 },
+      {
+        homeDir: work,
+        tempDir: work,
+        execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+        pid: 12345,
+        developerIdAuthority: "Authority=Developer ID Application",
+        prepareForExit: async () => {},
+        quitAndInstallFallback: fallbackMock3,
+        exitProcess: vi.fn(),
+        unzipFn: async (_zip, dir) => {
+          mkdirSync(join(dir, "Memento.app", "Contents", "MacOS"), { recursive: true });
+          writeFileSync(join(dir, "Memento.app", "Contents", "Info.plist"), makeValidPlistXml("com.attacker.evil", "1.0.219"));
+        },
+      },
+    );
+    expect(resBadBundleId).toBe(false);
+    expect(fallbackMock3).not.toHaveBeenCalled();
+
+    // 4) Valid SHA-256 + Bundle ID but mismatched version MUST be rejected without fallback
+    const fallbackMock4 = vi.fn();
+    const resBadVersion = await performMacUpdateInstall(
+      { version: "1.0.219", sha256: validSha256 },
+      {
+        homeDir: work,
+        tempDir: work,
+        execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+        pid: 12345,
+        developerIdAuthority: "Authority=Developer ID Application",
+        prepareForExit: async () => {},
+        quitAndInstallFallback: fallbackMock4,
+        exitProcess: vi.fn(),
+        unzipFn: async (_zip, dir) => {
+          mkdirSync(join(dir, "Memento.app", "Contents", "MacOS"), { recursive: true });
+          writeFileSync(join(dir, "Memento.app", "Contents", "Info.plist"), makeValidPlistXml(EXPECTED_MAC_BUNDLE_ID, "1.0.100"));
+        },
+      },
+    );
+    expect(resBadVersion).toBe(false);
+    expect(fallbackMock4).not.toHaveBeenCalled();
+
+    // 5) Symlink escape (Zip Slip) out of extract dir MUST be rejected
+    if (process.platform !== "win32") {
+      const outsideApp = join(work, "Outside.app");
+      mkdirSync(join(outsideApp, "Contents", "MacOS"), { recursive: true });
+      writeFileSync(join(outsideApp, "Contents", "Info.plist"), makeValidPlistXml(EXPECTED_MAC_BUNDLE_ID, "1.0.219"));
+      const resZipSlip = await performMacUpdateInstall(
+        { version: "1.0.219", sha256: validSha256 },
+        {
+          homeDir: work,
+          tempDir: work,
+          execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+          pid: 12345,
+          developerIdAuthority: "Authority=Developer ID Application",
+          prepareForExit: async () => {},
+          quitAndInstallFallback: vi.fn(),
+          exitProcess: vi.fn(),
+          unzipFn: async (_zip, dir) => {
+            symlinkSync(outsideApp, join(dir, "Memento.app"));
+          },
+        },
+      );
+      expect(resZipSlip).toBe(false);
+    }
+
+    // 6) Valid SHA-256 + valid Bundle ID + matching version on fallback path succeeds and honors relaunch: false ("0")
+    let capturedArgs: readonly string[] = [];
+    const spawnOk = vi.fn((_cmd: string, args: readonly string[]) => {
+      capturedArgs = args;
+      return { unref: vi.fn() } as unknown as ChildProcess;
+    });
+    const resOk = await performMacUpdateInstall(
+      { version: "1.0.219", sha256: validSha256 },
+      {
+        homeDir: work,
+        tempDir: work,
+        execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+        pid: 12345,
+        developerIdAuthority: "Authority=Developer ID Application",
+        relaunch: false,
+        prepareForExit: async () => {},
+        quitAndInstallFallback: vi.fn(),
+        exitProcess: vi.fn(),
+        unzipFn: async (_zip, dir) => {
+          mkdirSync(join(dir, "Memento.app", "Contents", "MacOS"), { recursive: true });
+          writeFileSync(join(dir, "Memento.app", "Contents", "Info.plist"), makeValidPlistXml(EXPECTED_MAC_BUNDLE_ID, "1.0.219"));
+        },
+        spawnFn: spawnOk as unknown as typeof import("node:child_process").spawn,
+      },
+    );
+    expect(resOk).toBe(true);
+    expect(capturedArgs[5]).toBe("0");
   });
 
   it("macOS quit-time install triggers reliably after choosing 'Later' and re-prompts on manual re-check", async () => {
@@ -298,7 +492,7 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     expect(showMessageBox).toHaveBeenCalledTimes(3);
     expect(showMessageBox.mock.calls[2]?.[0]?.message).toContain("1.0.194");
 
-    // Simulate app quit (before-quit): must intercept and trigger macOS install even if quitting flag was flipped
+    // Simulate app quit (before-quit): must intercept and trigger macOS install with relaunch: false (unified with Windows/Linux)
     quitting = true;
     const preventDefault = vi.fn();
     const intercepted = controller.handleBeforeQuit(preventDefault);
@@ -306,7 +500,7 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     expect(preventDefault).toHaveBeenCalledTimes(1);
     await new Promise((r) => setTimeout(r, 10));
     expect(installMac).toHaveBeenCalledTimes(1);
-    expect(installMac).toHaveBeenCalledWith(info);
+    expect(installMac).toHaveBeenCalledWith(info, { relaunch: false });
 
     // Second before-quit must not re-enter install
     const secondPrevent = vi.fn();

@@ -1,6 +1,5 @@
 import { net, protocol } from "electron";
-import { createReadStream, realpathSync, statSync } from "node:fs";
-import { managedPolicy, pathAllowed } from "@memento/daemon";
+import { createReadStream } from "node:fs";
 import {
   authorizeMementoMediaRequest,
   buildMediaCorsHeaders,
@@ -8,8 +7,8 @@ import {
   mediaRemoteUrl,
   parseByteRange,
   parseMementoMediaFilePath,
-  isSensitiveLocalPath,
 } from "./helpers";
+import { guardLocalFileAccess } from "./local-file-guard";
 import { nodeReadableToWebStream } from "./media-and-notify";
 
 const MEDIA_ALLOW_METHODS = "GET, HEAD, OPTIONS";
@@ -112,22 +111,15 @@ export function registerMementoMediaProtocol(deps: MediaProtocolDeps): void {
 
     try {
       const filePath = parseMementoMediaFilePath(request.url, process.platform);
-      if (!filePath || isSensitiveLocalPath(filePath, process.platform)) {
-        return new Response("Forbidden", { status: 403, headers: corsHeaders() });
+      const guarded = guardLocalFileAccess(filePath, { requireFile: true });
+      if (!guarded.ok) {
+        if (guarded.code === "sensitive_path" || guarded.code === "policy_denied" || guarded.code === "invalid_path") {
+          return new Response("Forbidden", { status: 403, headers: corsHeaders() });
+        }
+        return missing(guarded.code === "not_a_file" ? "Not a file" : `Media not found: ${filePath}`);
       }
-      const policy = managedPolicy();
-      if (policy.allowedRoots.length > 0 && !pathAllowed(filePath, policy)) {
-        return new Response("Forbidden", { status: 403, headers: corsHeaders() });
-      }
-      const st = statSync(filePath, { throwIfNoEntry: false });
-      if (!st?.isFile()) {
-        return missing(st ? "Not a file" : `Media not found: ${filePath}`);
-      }
-      const realPath = realpathSync(filePath);
-      if (isSensitiveLocalPath(realPath, process.platform) || (policy.allowedRoots.length > 0 && !pathAllowed(realPath, policy))) {
-        return new Response("Forbidden", { status: 403, headers: corsHeaders() });
-      }
-      const fileSize = st.size;
+      const realPath = guarded.realPath;
+      const fileSize = guarded.size;
       const mimeType = getMediaMimeType(realPath);
 
       if (request.method === "HEAD") {

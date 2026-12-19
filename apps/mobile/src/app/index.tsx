@@ -32,8 +32,15 @@ import { GlassSurface } from "../components/GlassSurface";
 import { Icon, type IconName } from "../components/Icon";
 import { Button, MementoMark } from "../components/ui";
 import { fetchWithTimeout } from "../lib/api";
-import { isPairingDeepLink, parseDeepLinkAction, subscribeDeepLinkTarget } from "../lib/deeplink";
+import {
+  buildDeepLinkActionConfirmPrompt,
+  isPairingDeepLink,
+  parseDeepLinkAction,
+  requiresDeepLinkActionConfirmation,
+  subscribeDeepLinkTarget,
+} from "../lib/deeplink";
 import { shareRemoteFileNatively } from "../lib/file-share";
+import { INJECTED_CLIENT_HELPERS, tabBarInsetScript, type TabBarLayout } from "../lib/injected-client-helpers";
 import { isRecentlyNotified, markAsNotified, triggerLocalNotification } from "../lib/notifications";
 import { loadLocalSnapshot, saveLocalSnapshot, SNAPSHOT_CONVOS_KEY, useSession } from "../lib/session";
 import { routeModeLabel } from "../lib/standalone-route";
@@ -46,6 +53,8 @@ import {
   computeTabBarInset,
   extractNotificationTargetUrl,
   FULL_TAB_BAR_HEIGHT,
+  isAllowedExternalUrl,
+  isAllowedTopFrameBuiltInUrl,
   isTrustedWebViewOrigin,
   nextMonotonicLiveActivitySeq,
   parseDeepLinkNavigation,
@@ -55,6 +64,8 @@ import {
   type ServerFeedItem,
   type WebViewBridgeMessage,
 } from "../lib/webview-bridge";
+
+export { tabBarInsetScript, type TabBarLayout };
 
 if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -69,234 +80,6 @@ const TABS: Array<{ id: TabId; label: string; icon: IconName; path: string }> = 
   { id: "inbox", label: "工作待办", icon: "layers", path: "/inbox" },
   { id: "profile", label: "个人中心", icon: "user", path: "/profile" },
 ];
-
-// The web app is the interface, elevated with iOS/Android native haptic feedback,
-// fluid momentum scrolling, and custom micro-interactions to deliver a true native feel.
-// Android runs this from onPageStarted, sometimes before <html> exists: touching document.documentElement then
-// threw and none of the helpers (tab bar classes, haptics, theme sync) got installed. Wait for <html> first.
-const INJECTED_CLIENT_HELPERS = `(() => {
- const __mementoInstall = () => {
-  document.documentElement.classList.add("memento-native-shell", "memento-glass-tabbar");
-  if (window.__memento_native_helpers_installed) return;
-  window.__memento_native_helpers_installed = true;
-
-  // 1. Theme & glass tracking (sync exact active skin CSS variables so top status bar & bottom tab bar match 1:1)
-  const postTheme = () => {
-    const root = document.documentElement;
-    const isDark = root.getAttribute("data-theme") === "dark" || (root.getAttribute("data-theme") !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    const cs = window.getComputedStyle ? window.getComputedStyle(root) : null;
-    const pick = (k, fb) => (cs && cs.getPropertyValue(k) ? cs.getPropertyValue(k).trim() : "") || fb;
-    const surface = pick("--aurora-surface-solid", isDark ? "#191D2A" : "#FFFFFF");
-    const pageBg = pick("--aurora-bg", isDark ? "#10121B" : "#F7F9FC");
-    const border = pick("--aurora-border-strong", isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 18, 42, 0.14)");
-    const accent = pick("--aurora-accent", isDark ? "#A78BFA" : "#6246C9");
-    const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(167, 139, 250, 0.15)" : "rgba(98, 70, 201, 0.10)");
-    const fg = pick("--aurora-fg2", isDark ? "#CDD4E3" : "#343D52");
-    let glass = root.getAttribute("data-glass") !== "off";
-    try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) {}
-    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "theme", bg: surface, pageBg, surface, border, accent, accentSoft, fg, dark: isDark, glass }));
-    }
-  };
-  postTheme();
-  let lastOverlayActive = false;
-  const syncOverlay = () => {
-    const root = document.documentElement;
-    const val = (root.getAttribute("data-overlay") || "").trim().toLowerCase();
-    const active = val === "1" || val === "true" || val === "dim" || val === "dark";
-    if (active === lastOverlayActive) return;
-    lastOverlayActive = active;
-    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "overlay", active, dark: active ? true : undefined }));
-    }
-  };
-  syncOverlay();
-  new MutationObserver(() => {
-    postTheme();
-    syncOverlay();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-overlay"] });
-
-  // 2. Apple Taptic Engine Native Haptics Bridge
-  window.__memento_haptic = function(style) {
-    try {
-      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "haptic", style: style || "light" }));
-      }
-    } catch (e) {}
-  };
-
-  // 3. Native Share Bridge
-  if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-    window.navigator.share = function(data) {
-      try {
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: "share",
-          url: (data && data.url) || "",
-          title: (data && data.title) || "",
-          text: (data && data.text) || "",
-        }));
-        return Promise.resolve();
-      } catch (err) {
-        return Promise.reject(err);
-      }
-    };
-  }
-
-  // 4. Global touch event delegation: automatically fire native haptic vibration on button / tab taps
-  let touchStartX = 0;
-  let touchStartY = 0;
-  let touchStartTime = 0;
-  window.addEventListener("touchstart", function(e) {
-    if (e.touches && e.touches[0]) {
-      touchStartX = e.touches[0].clientX;
-      touchStartY = e.touches[0].clientY;
-      touchStartTime = Date.now();
-    }
-  }, { passive: true });
-
-  window.addEventListener("touchend", function(e) {
-    const dt = Date.now() - touchStartTime;
-    if (dt < 450 && e.changedTouches && e.changedTouches[0]) {
-      const dx = Math.abs(e.changedTouches[0].clientX - touchStartX);
-      const dy = Math.abs(e.changedTouches[0].clientY - touchStartY);
-      if (dx < 12 && dy < 12) {
-        const t = e.target;
-        const el = t && t.closest ? t.closest("button, a, [role='button'], [role='tab'], input[type='checkbox'], input[type='radio'], input[type='submit'], select") : null;
-        if (el) {
-          const role = el.getAttribute("role");
-          const isTab = role === "tab" || (el.className && typeof el.className === "string" && el.className.indexOf("tab") !== -1);
-          window.__memento_haptic(isTab ? "selection" : "light");
-        }
-      }
-    }
-  }, { passive: true });
-
-  // 5. Inject Ultra-Native iOS Styles to completely eliminate browser artifacts
-  const nativeStyle = document.createElement("style");
-  nativeStyle.innerHTML = \`
-    *, *::before, *::after {
-      -webkit-tap-highlight-color: transparent !important;
-      -webkit-touch-callout: none !important;
-    }
-    html, body {
-      -webkit-font-smoothing: antialiased !important;
-      -moz-osx-font-smoothing: grayscale !important;
-      text-rendering: auto !important;
-      max-width: 100vw !important;
-      width: 100% !important;
-      overflow-x: hidden !important;
-      -webkit-text-size-adjust: 100% !important;
-    }
-    /* The page (viewport) only, not body: overflow-x: hidden makes body a scroll container too, and
-       on Android a vertical swipe goes to body first; with overscroll none there it never reaches the
-       page, so pages that scroll as a whole (overview, profile, ...) can't be scrolled at all. */
-    html {
-      overscroll-behavior-y: none !important;
-    }
-    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([data-compact-input]):not([data-compact-input] *):not([data-compact-filter]):not([data-compact-filter] *):not(.ask-footer-extras input),
-    textarea:not([data-compact-input]):not([data-compact-input] *),
-    select:not([data-compact-input]):not([data-compact-input] *):not([data-compact-filter]):not([data-compact-filter] *):not(.ask-footer-extras select) {
-      font-size: 16px;
-      max-width: 100%;
-    }
-    .ask-footer-extras {
-      overflow-x: hidden !important;
-    }
-    .ask-footer-extras select, .ask-footer-extras input {
-      font-size: 12px;
-      min-width: 0;
-    }
-    body {
-      -webkit-user-select: none !important;
-      user-select: none !important;
-    }
-    p, pre, code, [data-selectable], .selectable, .prose, input, textarea {
-      -webkit-user-select: text !important;
-      user-select: text !important;
-      -webkit-touch-callout: default !important;
-    }
-    pre {
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    button:active:not(:disabled),
-    [role="button"]:active,
-    .btn:active,
-    nav a:active {
-      transform: scale(0.975) !important;
-      transition: transform 0.08s cubic-bezier(0.25, 1, 0.5, 1) !important;
-      opacity: 0.9 !important;
-    }
-    ::-webkit-scrollbar {
-      display: none !important;
-      width: 0 !important;
-      height: 0 !important;
-    }
-  \`;
-  (document.head || document.documentElement).appendChild(nativeStyle);
-
-  // 6. Viewport scale lock: permanently prevent iOS keyboard auto-zoom
-  let vMeta = document.querySelector('meta[name="viewport"]');
-  if (!vMeta) {
-    vMeta = document.createElement('meta');
-    vMeta.name = 'viewport';
-    (document.head || document.documentElement).appendChild(vMeta);
-  }
-  vMeta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
-
-  // 7. Route tracking for native TabBar synchronization
-  const postRoute = () => {
-    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "route", path: window.location.pathname }));
-    }
-  };
-  postRoute();
-
-  const wrapHistory = (method) => {
-    const orig = history[method];
-    return function(...args) {
-      const ret = orig.apply(this, args);
-      postRoute();
-      return ret;
-    };
-  };
-  history.pushState = wrapHistory("pushState");
-  history.replaceState = wrapHistory("replaceState");
-  window.addEventListener("popstate", postRoute);
-  // 8. Robust Alert Fallback Bridge: forward to native Alert directly so original message is never swallowed when notification permission is off
-  window.alert = function(msg) {
-    try {
-      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "alert", title: "Memento 提示", body: String(msg ?? "") }));
-      }
-    } catch (e) {}
-  };
- };
- if (document.documentElement) __mementoInstall();
- else new MutationObserver((_, observer) => {
-  if (!document.documentElement) return;
-  observer.disconnect();
-  __mementoInstall();
- }).observe(document, { childList: true });
-})();
-true;`;
-
-export interface TabBarLayout {
-  /** Height the page keeps clear at the bottom (0 with the keyboard up) */
-  inset: number;
-  /** Shrunk to a pill at the bottom-left */
-  compact: boolean;
-  /** Width the pill takes from the left edge, gap included (0 when full width) */
-  side: number;
-  /** Distance of the bar from the screen bottom */
-  bottom: number;
-}
-
-// Publishes the floating tab bar's layout to the page (and re-marks <html> in case the document-start script ran
-// before <html> existed). Safe to run at any point of the page's life.
-export function tabBarInsetScript(l: TabBarLayout): string {
-  return `(function(){var h=document.documentElement;if(!h)return;h.classList.add("memento-native-shell","memento-glass-tabbar");h.classList.toggle("memento-tabbar-compact",${l.compact});h.style.setProperty("--memento-tabbar-inset","${l.inset}px");h.style.setProperty("--memento-tabbar-side","${l.side}px");h.style.setProperty("--memento-tabbar-bottom","${l.bottom}px");window.__memento_tabbar_compact=${l.compact};})(); true;`;
-}
 
 /** Full bar height: close to iOS 26's own floating tab bar, with 50pt touch targets inside. */
 const FULL_TAB_HEIGHT = FULL_TAB_BAR_HEIGHT;
@@ -404,13 +187,21 @@ export default function WebShell() {
   }, [clearReconnectTimer, syncWebSseHealthToNative]);
 
   useEffect(() => {
+    if (!token) {
+      setOfflineSnapshot(null);
+      return;
+    }
+    let cancelled = false;
     void (async () => {
       const cached = await loadLocalSnapshot<Array<{ id: string; title: string; time?: string }>>(SNAPSHOT_CONVOS_KEY);
-      if (cached && Array.isArray(cached) && cached.length > 0) {
+      if (!cancelled && cached && Array.isArray(cached) && cached.length > 0) {
         setOfflineSnapshot(cached);
       }
     })();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   useEffect(() => {
     const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -536,24 +327,34 @@ export default function WebShell() {
     (rawTarget?: string | null) => {
       if (isPairingDeepLink(rawTarget)) return;
       const actionData = parseDeepLinkAction(rawTarget);
-      if (actionData?.action === "cancel" && actionData.conversationId && token) {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        void fetchWithTimeout(
-          `${activeApiBase}/api/ask/conversations/${encodeURIComponent(actionData.conversationId)}/cancel`,
-          {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}` },
-          },
-          8_000,
-        ).catch(() => undefined);
-        web.current?.injectJavaScript(`
-          try {
-            if (typeof window.__memento_stop_task === 'function') {
-              window.__memento_stop_task(${JSON.stringify(actionData.conversationId)});
-            }
-          } catch(e) {}
-          true;
-        `);
+      if (actionData?.action === "cancel" && actionData.conversationId && token && requiresDeepLinkActionConfirmation(actionData)) {
+        const convId = actionData.conversationId;
+        const prompt = buildDeepLinkActionConfirmPrompt(actionData);
+        const executeCancel = () => {
+          const activeTok = tokenRef.current;
+          if (!activeTok) return;
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+          void fetchWithTimeout(
+            `${activeApiBase}/api/ask/conversations/${encodeURIComponent(convId)}/cancel`,
+            {
+              method: "POST",
+              headers: { Authorization: `Bearer ${activeTok}` },
+            },
+            8_000,
+          ).catch(() => undefined);
+          web.current?.injectJavaScript(`
+            try {
+              if (typeof window.__memento_stop_task === 'function') {
+                window.__memento_stop_task(${JSON.stringify(convId)});
+              }
+            } catch(e) {}
+            true;
+          `);
+        };
+        Alert.alert(prompt.title, prompt.message, [
+          { text: prompt.cancelText, style: "cancel" },
+          { text: prompt.confirmText, style: "destructive", onPress: executeCancel },
+        ]);
       }
 
       const nav = parseDeepLinkNavigation(rawTarget, origin);
@@ -630,8 +431,10 @@ export default function WebShell() {
         }
         return true;
       }
-      if (/^(about|data|blob):/i.test(url)) return true;
-      void Linking.openURL(url).catch(() => undefined);
+      if (isAllowedTopFrameBuiltInUrl(url, origin)) return true;
+      if (isAllowedExternalUrl(url)) {
+        void Linking.openURL(url).catch(() => undefined);
+      }
       return false;
     },
     [origin, expireAuthSession],
@@ -639,8 +442,11 @@ export default function WebShell() {
 
   const onOpenWindow = useCallback(
     (url: string) => {
-      if (sameOrigin(url, origin)) web.current?.injectJavaScript(`window.location.assign(${JSON.stringify(url)}); true;`);
-      else void Linking.openURL(url).catch(() => undefined);
+      if (sameOrigin(url, origin)) {
+        web.current?.injectJavaScript(`window.location.assign(${JSON.stringify(url)}); true;`);
+      } else if (isAllowedExternalUrl(url)) {
+        void Linking.openURL(url).catch(() => undefined);
+      }
     },
     [origin],
   );
@@ -1098,7 +904,7 @@ export default function WebShell() {
           keyboardDisplayRequiresUserAction={false}
           hideKeyboardAccessoryView={true}
           allowsInlineMediaPlayback={true}
-          mediaCapturePermissionGrantType="grant"
+          mediaCapturePermissionGrantType="prompt"
           webviewDebuggingEnabled={__DEV__}
           onLoadEnd={(e) => {
             if (loadHadErrorRef.current) {

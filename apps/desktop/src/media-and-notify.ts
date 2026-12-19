@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { Readable } from "node:stream";
+import { fetchWithSafeRedirects, type DnsLookupFn } from "./url-safety";
 
 export const DEFAULT_FETCH_TEXT_TIMEOUT_MS = 15_000;
 export const DEFAULT_FETCH_TEXT_MAX_BYTES = 2 * 1024 * 1024;
@@ -66,15 +67,21 @@ export function nodeReadableToWebStream(stream: Readable): ReadableStream<Uint8A
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 /**
- * Fetch remote text with strict timeout and byte ceiling so renderer IPC calls
- * (`net:fetch-text`) cannot hang indefinitely or OOM the main process on huge responses.
+ * Fetch remote text with strict SSRF protection (http/https only, blocks private/loopback/metadata IPs,
+ * dangerous ports, DNS rebinding to internal IPs, and redirect hops to disallowed targets), timeout, and byte ceiling
+ * so renderer IPC calls (`net:fetch-text`) cannot reach internal services, hang indefinitely, or OOM the main process.
  */
 export async function fetchTextWithLimits(
   targetUrl: string,
   fetchImpl: FetchLike,
-  opts: { timeoutMs?: number; maxBytes?: number } = {},
+  opts: {
+    timeoutMs?: number;
+    maxBytes?: number;
+    trustedOrigins?: readonly string[];
+    dnsLookup?: DnsLookupFn;
+  } = {},
 ): Promise<{ content?: string; error?: string }> {
-  if (typeof targetUrl !== "string" || !/^https?:\/\//i.test(targetUrl)) {
+  if (typeof targetUrl !== "string" || !/^https?:\/\//i.test(targetUrl.trim())) {
     return { error: "Invalid URL" };
   }
   const timeoutMs = opts.timeoutMs ?? DEFAULT_FETCH_TEXT_TIMEOUT_MS;
@@ -84,13 +91,26 @@ export async function fetchTextWithLimits(
   timer.unref?.();
 
   try {
-    const res = await fetchImpl(targetUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-        Accept: "text/markdown, text/plain, text/html, */*",
+    const fetched = await fetchWithSafeRedirects(
+      targetUrl.trim(),
+      fetchImpl,
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+          Accept: "text/markdown, text/plain, text/html, */*",
+        },
+        signal: ctrl.signal,
       },
-      signal: ctrl.signal,
-    });
+      {
+        mode: "public-only",
+        trustedOrigins: opts.trustedOrigins,
+        dnsLookup: opts.dnsLookup,
+      },
+    );
+    if (!fetched.ok) {
+      return { error: fetched.error };
+    }
+    const res = fetched.response;
     if (!res.ok) {
       return { error: `HTTP ${res.status}` };
     }

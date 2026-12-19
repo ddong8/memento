@@ -12,11 +12,13 @@ import {
   EmbeddedServer,
   hasPgvectorInstalled,
   installBundledPgvector,
+  isAddressInUseError,
   locateEmbeddedPgNative,
   locateEmbeddedWebDir,
   migrateServerData,
   pruneOldBackups,
   rotateLogIfNeeded,
+  type EmbeddedHealthSnapshot,
   type EmbeddedProcessHandle,
 } from "../src/embedded-server";
 import { parseEnv } from "../src/local-server";
@@ -399,6 +401,8 @@ describe("embedded single-installer server helpers", () => {
       runFileFn,
       restartBaseDelayMs: 40,
       maxRestartAttempts: 3,
+      stopTimeoutMs: 120,
+      pgHealthCheckIntervalMs: 0,
     });
 
     try {
@@ -528,6 +532,8 @@ describe("embedded single-installer server helpers", () => {
       runFileFn,
       restartBaseDelayMs: 30,
       maxRestartAttempts: 3,
+      stopTimeoutMs: 120,
+      pgHealthCheckIntervalMs: 0,
     });
 
     try {
@@ -563,6 +569,283 @@ describe("embedded single-installer server helpers", () => {
       for (const h of apiHandles) {
         h.server.close();
         h.server.closeAllConnections?.();
+      }
+    }
+  });
+
+  it("retries automatically with a new port on bind TOCTOU (EADDRINUSE), reports crashed state after max restarts + recovers cleanly", async () => {
+    expect(isAddressInUseError("Error: listen EADDRINUSE: address already in use 127.0.0.1:8770")).toBe(true);
+    expect(isAddressInUseError("could not bind IPv4 address")).toBe(true);
+    expect(isAddressInUseError("normal startup line")).toBe(false);
+
+    const bundle = mkTmp();
+    const dataDir = mkTmp();
+    mkdirSync(join(bundle, "server"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "bin"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension"), { recursive: true });
+    writeFileSync(join(bundle, "server", "main.mjs"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "bin", process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension", "vector.control"), "");
+
+    let pgRunning = false;
+    const runFileFn = async (bin: string, args: string[]) => {
+      if (bin.includes("initdb")) {
+        writeFileSync(join(dataDir, "pg", "PG_VERSION"), "16\n");
+        return { code: 0, out: "ok" };
+      }
+      if (args.includes("status")) return pgRunning ? { code: 0, out: "running" } : { code: 3, out: "stopped" };
+      if (args.includes("start")) {
+        pgRunning = true;
+        return { code: 0, out: "started" };
+      }
+      if (args.includes("stop")) {
+        pgRunning = false;
+        return { code: 0, out: "stopped" };
+      }
+      return { code: 0, out: "ok" };
+    };
+
+    const seenPorts: number[] = [];
+    const activeServers: Server[] = [];
+    const exitHooks: Array<(code: number | null) => void> = [];
+    let spawnCount = 0;
+
+    const spawnServer = (_entry: string, env: NodeJS.ProcessEnv, onLog: (line: string) => void): EmbeddedProcessHandle => {
+      spawnCount += 1;
+      const port = Number(env.MEMENTO_PORT);
+      seenPorts.push(port);
+
+      // First spawn loses TOCTOU race and exits with EADDRINUSE
+      if (spawnCount === 1) {
+        let cb: ((code: number | null) => void) | undefined;
+        setTimeout(() => {
+          onLog(`Error: listen EADDRINUSE: address already in use 127.0.0.1:${port}`);
+          cb?.(1);
+        }, 15);
+        return {
+          kill: () => cb?.(0),
+          onExit: (fn) => {
+            cb = fn;
+          },
+        };
+      }
+
+      const srv = createServer((req, res) => {
+        if (req.url === "/health") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ status: "ok" }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      srv.listen(port, "127.0.0.1");
+      activeServers.push(srv);
+      let cb: ((code: number | null) => void) | undefined;
+      return {
+        kill: () => {
+          srv.close();
+          srv.closeAllConnections?.();
+          cb?.(0);
+        },
+        onExit: (fn) => {
+          cb = fn;
+          exitHooks.push(fn);
+        },
+      };
+    };
+
+    const healthTransitions: EmbeddedHealthSnapshot[] = [];
+    const emb = new EmbeddedServer({
+      bundleDir: bundle,
+      dataDir,
+      port: 0,
+      requireWeb: false,
+      spawnServer,
+      runFileFn,
+      restartBaseDelayMs: 20,
+      maxRestartAttempts: 2,
+      pgHealthCheckIntervalMs: 0,
+      stopTimeoutMs: 500,
+      onHealthChange: (h) => healthTransitions.push(h),
+    });
+
+    try {
+      const started = await emb.start();
+      expect(started.ok).toBe(true);
+      // First port collided -> second attempt automatically picked a distinct free port
+      expect(seenPorts.length).toBe(2);
+      expect(seenPorts[1]).not.toBe(seenPorts[0]);
+      expect(emb.getHealth().state).toBe("running");
+
+      // Exhaust maxRestartAttempts (2 restarts -> 3rd crash trips breaker into crashed state)
+      for (let i = 0; i < 3; i++) {
+        const latestExit = exitHooks[exitHooks.length - 1]!;
+        const latestSrv = activeServers[activeServers.length - 1]!;
+        latestSrv.close();
+        latestSrv.closeAllConnections?.();
+        latestExit(1);
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      const crashed = emb.getHealth();
+      expect(crashed.state).toBe("crashed");
+      expect(crashed.restartExhausted).toBe(true);
+      expect(crashed.crashedRole).toBe("api");
+      expect(crashed.lastError).toContain("连续异常退出");
+
+      const st = await emb.status();
+      expect(st.healthState).toBe("crashed");
+      expect(st.restartExhausted).toBe(true);
+
+      // Explicit recover() resets breaker and restores healthy running state
+      const recovered = await emb.recover();
+      expect(recovered.ok).toBe(true);
+      expect(emb.getHealth().state).toBe("running");
+      expect(emb.getHealth().restartExhausted).toBe(false);
+      expect(emb.getHealth().lastError).toBeNull();
+      expect(healthTransitions.some((h) => h.state === "crashed")).toBe(true);
+    } finally {
+      await emb.stop().catch(() => {});
+      for (const s of activeServers) {
+        s.close();
+        s.closeAllConnections?.();
+      }
+    }
+  });
+
+  it("independent PG watchdog detects standalone PG crashes even while api stays alive, and stop() waits gracefully for children before stopping PG", async () => {
+    const bundle = mkTmp();
+    const dataDir = mkTmp();
+    mkdirSync(join(bundle, "server"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "bin"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension"), { recursive: true });
+    writeFileSync(join(bundle, "server", "main.mjs"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "bin", process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension", "vector.control"), "");
+
+    let pgRunning = false;
+    let pgStartCount = 0;
+    const timeline: string[] = [];
+    const activeServers: Server[] = [];
+
+    const runFileFn = async (bin: string, args: string[]) => {
+      if (bin.includes("initdb")) {
+        writeFileSync(join(dataDir, "pg", "PG_VERSION"), "16\n");
+        return { code: 0, out: "ok" };
+      }
+      if (args.includes("status")) return pgRunning ? { code: 0, out: "running" } : { code: 3, out: "stopped" };
+      if (args.includes("start")) {
+        pgRunning = true;
+        pgStartCount += 1;
+        timeline.push(`pg:start:${pgStartCount}`);
+        return { code: 0, out: "started" };
+      }
+      if (args.includes("stop")) {
+        pgRunning = false;
+        timeline.push("pg:stop");
+        return { code: 0, out: "stopped" };
+      }
+      return { code: 0, out: "ok" };
+    };
+
+    let apiHealthy = true;
+    let apiSpawnCount = 0;
+    let slowShutdownDelayMs = 220;
+
+    const spawnServer = (_entry: string, env: NodeJS.ProcessEnv): EmbeddedProcessHandle => {
+      apiSpawnCount += 1;
+      const id = apiSpawnCount;
+      const port = Number(env.MEMENTO_PORT);
+      const srv = createServer((req, res) => {
+        if (req.url === "/health") {
+          if (apiHealthy) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ status: "ok" }));
+          } else {
+            res.writeHead(500, { "content-type": "application/json" });
+            res.end(JSON.stringify({ status: "db_down" }));
+          }
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      srv.listen(port, "127.0.0.1");
+      activeServers.push(srv);
+      let exitCb: ((code: number | null) => void) | undefined;
+
+      return {
+        kill: () => {
+          timeline.push(`api:${id}:sigterm`);
+          setTimeout(() => {
+            srv.close();
+            srv.closeAllConnections?.();
+            timeline.push(`api:${id}:exited`);
+            exitCb?.(0);
+          }, slowShutdownDelayMs);
+        },
+        forceKill: () => {
+          timeline.push(`api:${id}:sigkill`);
+          srv.close();
+          srv.closeAllConnections?.();
+          exitCb?.(137);
+        },
+        onExit: (cb) => {
+          exitCb = cb;
+        },
+      };
+    };
+
+    const emb = new EmbeddedServer({
+      bundleDir: bundle,
+      dataDir,
+      port: 0,
+      requireWeb: false,
+      spawnServer,
+      runFileFn,
+      pgHealthCheckIntervalMs: 40,
+      stopTimeoutMs: 1500,
+    });
+
+    try {
+      const res = await emb.start();
+      expect(res.ok).toBe(true);
+      expect(pgStartCount).toBe(1);
+      expect(apiSpawnCount).toBe(1);
+
+      // Simulate standalone PostgreSQL crash while api process stays alive returning 500
+      pgRunning = false;
+      apiHealthy = false;
+      const stalePid = join(dataDir, "pg", "postmaster.pid");
+      writeFileSync(stalePid, "99999999\n/tmp/pg\n1700000000\n54329\n");
+
+      await new Promise((r) => setTimeout(r, 450));
+
+      // Independent PG watchdog must have detected PG down, cleaned postmaster.pid, restarted PG, and recycled unhealthy api
+      expect(existsSync(stalePid)).toBe(false);
+      expect(pgRunning).toBe(true);
+      expect(pgStartCount).toBeGreaterThanOrEqual(2);
+      expect(apiSpawnCount).toBeGreaterThanOrEqual(2);
+      expect(emb.getHealth().state).toBe("running");
+
+      // Stop must wait for the child's actual graceful exit (550ms > old hardcoded 400ms) BEFORE calling pg_ctl stop
+      apiHealthy = true;
+      slowShutdownDelayMs = 550;
+      timeline.length = 0;
+      const t0 = Date.now();
+      await emb.stop();
+      const elapsed = Date.now() - t0;
+      expect(elapsed).toBeGreaterThanOrEqual(480);
+      const exitedIdx = timeline.findIndex((e) => e.endsWith(":exited"));
+      const pgStopIdx = timeline.indexOf("pg:stop");
+      expect(exitedIdx).toBeGreaterThan(-1);
+      expect(pgStopIdx).toBeGreaterThan(exitedIdx);
+    } finally {
+      await emb.stop().catch(() => {});
+      for (const s of activeServers) {
+        s.close();
+        s.closeAllConnections?.();
       }
     }
   });

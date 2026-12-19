@@ -229,3 +229,25 @@ it("recognizes the final planner response in a child with only a full transcript
   writeFileSync(join(log(child), "..", "transcript_full.jsonl"), jsonl({ source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE" }));
   expect(tail.backgroundSnapshot(parser.background).ids).toEqual([]);
 });
+
+it("closes real Antigravity one-shot schedule timers whose SYSTEM_MESSAGE carries only the prompt text while keeping still-running notices open", () => {
+  const timerStart: Step = {
+    type: "GENERIC",
+    step_index: 361,
+    status: "RUNNING",
+    content: "Created At: now\nTool is running as a background task with task id: " + cid + "/task-361\nTask Description: Timer: 4m, Prompt: 检查 CI 状态",
+  };
+  const timerFiredPromptOnly: Step = {
+    type: "SYSTEM_MESSAGE",
+    step_index: 363,
+    status: "DONE",
+    content: "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-19T08:13:54Z sender=" + cid + "/task-361 priority=MESSAGE_PRIORITY_HIGH content=检查 CI 状态并核验线上健康\n</SYSTEM_MESSAGE>",
+  };
+  const cmdStillRunning = message(1, 'Background command is still running after 120s: echo "Command exited with code 0"');
+  const parser = new AgyCliStreamParser();
+  for (const step of [timerStart, started(1), cmdStillRunning]) parser.feedTranscriptStep(step);
+  expect([...parser.activeBackgroundTaskIds.keys()]).toEqual([cid + "/task-361", cid + "/task-1"]);
+  parser.feedTranscriptStep(timerFiredPromptOnly);
+  expect([...parser.activeBackgroundTaskIds.keys()]).toEqual([cid + "/task-1"]);
+  expect(openBackgroundTasks(jsonl(timerStart, started(1), cmdStillRunning, timerFiredPromptOnly), 0)).toEqual([cid + "/task-1"]);
+});

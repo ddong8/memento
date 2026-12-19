@@ -1,5 +1,5 @@
 import { subagentMessage, isSubagentLaunch, childFinalStep, type ChildStatus } from "../agy-subagent.js";
-import { backgroundEnd, sameBackgroundTask, unwrapTranscriptArgs } from "../agy-background.js";
+import { backgroundEnd, parseBackgroundStart, sameBackgroundTask, unwrapTranscriptArgs } from "../agy-background.js";
 import { execFile, spawn } from "node:child_process";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -1297,12 +1297,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       // logs a view_file or grep shows
       let startedTask = "";
       if (stepType === "GENERIC" && data.status === "RUNNING" && content.startsWith("Created At:")) {
-        const m =
-          /(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[0-9a-fA-F-]+\/)?task-\d+)/i.exec(
-            content,
-          );
-        if (m) {
-          const tid = m[1]!.trim();
+        const bgStart = parseBackgroundStart(content);
+        if (bgStart) {
+          const tid = bgStart.fullId;
           startedTask = tid;
           background.add(tid);
           emitBackgroundSnapshot();

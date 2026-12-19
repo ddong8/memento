@@ -170,14 +170,6 @@ export class BackgroundTaskTracker {
         }
       }
     }
-    if (!matchedTool) {
-      for (const t of this.inProgressTools.values()) {
-        if (!t.taskId) {
-          matchedTool = t;
-          break;
-        }
-      }
-    }
     const secs = timerSeconds(content);
     const due = secs !== undefined ? (Number.isFinite(createdAt) ? createdAt : Date.now()) + secs * 1000 : undefined;
     this.activeBgTasks.set(bg.fullId, {
@@ -241,13 +233,15 @@ export class BackgroundTaskTracker {
     isDaemon: boolean,
     rawText: string,
   ): boolean {
+    let open = this.inProgressTools.get(toolCallId);
+    const effectiveName = open?.name || name;
+    if (!isAsyncToolName(effectiveName)) return false;
     const bgStart = parseBackgroundStart(rawText);
     if (!bgStart) return false;
-    let open = this.inProgressTools.get(toolCallId);
     if (!open) {
       open = {
         id: toolCallId,
-        name,
+        name: effectiveName,
         detail,
         isDaemon,
         backgrounded: false,

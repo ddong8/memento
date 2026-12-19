@@ -393,6 +393,49 @@ describe("BackgroundTaskTracker and AskQuestionBridge", () => {
     expect(events).toContainEqual(expect.objectContaining({ kind: "tool", id: "call_1", status: "done" }));
   });
 
+  it("never attaches phantom background tasks from read_file/diff output and closes prompt-only schedule timers", () => {
+    const events: Json[] = [];
+    const bg = new BackgroundTaskTracker({
+      cliBrainRoot: ".",
+      timerWakeGraceMs: 60_000,
+      emit: (ev) => events.push(ev),
+      onSnapshotChange: () => {},
+      onLeaveWakeup: () => {},
+      onActivity: () => {},
+    });
+
+    // Regression: read_file reading a diff containing "Command running in background with ID: task-73"
+    // must never register a phantom background task.
+    const diffBody =
+      "Showing lines 1-500 of 500\ndiff --git a/test.ts b/test.ts\n+  content: 'Command running in background with ID: task-73'\n";
+    expect(bg.tryAttachImmediateBgLaunch("call_read", "read_file", "e3dc091a.diff:1-500", false, diffBody)).toBe(false);
+    expect(bg.tryAttachImmediateBgLaunch("call_read2", "read_file", "x.txt", false, "Command running in background with ID: task-73")).toBe(false);
+    // Even for run_command, quoted diff output in the middle of output must not be parsed as a background launch.
+    expect(bg.tryAttachImmediateBgLaunch("call_cmd", "run_command", "git diff", false, diffBody)).toBe(false);
+    expect(bg.hasOpenNonDaemon()).toBe(false);
+
+    // Legitimate schedule launch (even if tool_call_update omitted name and fell back to "tool")
+    expect(bg.trackRunningTool("call_sched", "schedule", "Timer 4m", false)).toBe(true);
+    expect(
+      bg.tryAttachImmediateBgLaunch(
+        "call_sched",
+        "tool",
+        "Timer 4m",
+        false,
+        "Created At: 2026-12-19T16:09:54+08:00\nTool is running as a background task with task id: cid/task-361\nTask Description: Timer: 4m, Prompt: 检查 CI",
+      ),
+    ).toBe(true);
+    expect(bg.hasOpenNonDaemon()).toBe(true);
+
+    // Real Antigravity schedule timer fires with only the prompt in content= (no "Timer fired" suffix)
+    const done = bg.completeFromSystemMessage(
+      "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-19T08:13:54Z sender=cid/task-361 priority=MESSAGE_PRIORITY_HIGH content=检查 CI\n</SYSTEM_MESSAGE>",
+      false,
+    );
+    expect(done).toEqual({ asyncFinished: true, endedCount: 1, cancelledCount: 0 });
+    expect(bg.hasOpenNonDaemon()).toBe(false);
+  });
+
   it("batches multi-question ask_question cards and suppresses fallback text while open", () => {
     const events: Json[] = [];
     const bridge = new AskQuestionBridge((ev) => events.push(ev));

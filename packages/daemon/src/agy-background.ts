@@ -31,8 +31,10 @@ export function unwrapTranscriptArgs(raw: unknown): Json {
 }
 
 export const AGY_BG_STARTED =
-  /(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[0-9a-fA-F-]+\/)?task-\d+)/i;
+  /^(?:\s*(?:Created|Completed) At:[^\n]*\n)*\s*(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[\w-]+\/)?task-\d+)/i;
 
+const STILL_RUNNING =
+  /^(?:Background (?:command|task) is still running\b|Task ["']?[^"'\n]+["']? is still running\b|Status:\s*RUNNING\b)/i;
 const FAILED = /was cancel(?:l)?ed|timer cancel(?:l)?ed|status:\s*(?:cancelled|canceled|failed|error)\b|failed with result|command exited with code -?[1-9]\d*\b|tool execution was cancel(?:l)?ed|task "[^"]+" cancel(?:l)?ed/i;
 const DONE = /finished with result|command exited with code|timer fired|status:\s*done\b|\btask finished\b/i;
 
@@ -45,7 +47,7 @@ export function parseBackgroundStart(content: string): { fullId: string; shortId
   if (!m?.[1]) return null;
   const fullId = m[1].trim();
   const shortId = fullId.split("/").pop()!;
-  const description = /Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || undefined;
+  const description = /(?:^|\n)Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || undefined;
   return { fullId, shortId, description };
 }
 
@@ -62,15 +64,21 @@ export function backgroundEnd(content: string, id: string, system: boolean): "do
   const sender = system ? /(?:^|\s)sender=([^\s\]]+)/.exec(content)?.[1] : undefined;
   if (sender) {
     if (!sameBackgroundTask(id, sender)) return;
-  } else {
-    // A manage_task result can list several ids with different statuses. Only
-    // consider the text for this id, never a later task's terminal marker.
-    const ids = [...content.matchAll(/(?:[\w-]+\/)?\btask-\d+\b/g)];
-    const index = ids.findIndex(match => sameBackgroundTask(id, match[0]));
-    if (index < 0) return;
-    const next = ids.slice(index + 1).find(match => !sameBackgroundTask(id, match[0]));
-    if (index > 0 || next) content = content.slice(ids[index]!.index, next?.index);
+    const body = (/\bcontent=([\s\S]*)/i.exec(content)?.[1] ?? content).replace(/<\/SYSTEM_MESSAGE>\s*$/i, "").trim();
+    if (STILL_RUNNING.test(body)) return;
+    if (FAILED.test(body)) return "failed";
+    if (DONE.test(body)) return "done";
+    // Real Antigravity one-shot schedule timers deliver only their prompt text in `content=`
+    // without a "Timer fired" or "finished with result" wrapper.
+    return body ? "done" : undefined;
   }
+  // A manage_task result can list several ids with different statuses. Only
+  // consider the text for this id, never a later task's terminal marker.
+  const ids = [...content.matchAll(/(?:[\w-]+\/)?\btask-\d+\b/g)];
+  const index = ids.findIndex(match => sameBackgroundTask(id, match[0]));
+  if (index < 0) return;
+  const next = ids.slice(index + 1).find(match => !sameBackgroundTask(id, match[0]));
+  if (index > 0 || next) content = content.slice(ids[index]!.index, next?.index);
   if (FAILED.test(content)) return "failed";
   if (DONE.test(content)) return "done";
 }

@@ -300,7 +300,8 @@ function unwrapTranscriptArgs(raw) {
   }
   return obj;
 }
-var AGY_BG_STARTED = /(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[0-9a-fA-F-]+\/)?task-\d+)/i;
+var AGY_BG_STARTED = /^(?:\s*(?:Created|Completed) At:[^\n]*\n)*\s*(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[\w-]+\/)?task-\d+)/i;
+var STILL_RUNNING = /^(?:Background (?:command|task) is still running\b|Task ["']?[^"'\n]+["']? is still running\b|Status:\s*RUNNING\b)/i;
 var FAILED = /was cancel(?:l)?ed|timer cancel(?:l)?ed|status:\s*(?:cancelled|canceled|failed|error)\b|failed with result|command exited with code -?[1-9]\d*\b|tool execution was cancel(?:l)?ed|task "[^"]+" cancel(?:l)?ed/i;
 var DONE = /finished with result|command exited with code|timer fired|status:\s*done\b|\btask finished\b/i;
 function hasBackgroundEndMarker(content) {
@@ -311,7 +312,7 @@ function parseBackgroundStart(content) {
   if (!m?.[1]) return null;
   const fullId = m[1].trim();
   const shortId = fullId.split("/").pop();
-  const description = /Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || void 0;
+  const description = /(?:^|\n)Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || void 0;
   return { fullId, shortId, description };
 }
 function sameBackgroundTask(id, target) {
@@ -322,13 +323,17 @@ function backgroundEnd(content, id, system) {
   const sender = system ? /(?:^|\s)sender=([^\s\]]+)/.exec(content)?.[1] : void 0;
   if (sender) {
     if (!sameBackgroundTask(id, sender)) return;
-  } else {
-    const ids = [...content.matchAll(/(?:[\w-]+\/)?\btask-\d+\b/g)];
-    const index = ids.findIndex((match) => sameBackgroundTask(id, match[0]));
-    if (index < 0) return;
-    const next = ids.slice(index + 1).find((match) => !sameBackgroundTask(id, match[0]));
-    if (index > 0 || next) content = content.slice(ids[index].index, next?.index);
+    const body = (/\bcontent=([\s\S]*)/i.exec(content)?.[1] ?? content).replace(/<\/SYSTEM_MESSAGE>\s*$/i, "").trim();
+    if (STILL_RUNNING.test(body)) return;
+    if (FAILED.test(body)) return "failed";
+    if (DONE.test(body)) return "done";
+    return body ? "done" : void 0;
   }
+  const ids = [...content.matchAll(/(?:[\w-]+\/)?\btask-\d+\b/g)];
+  const index = ids.findIndex((match) => sameBackgroundTask(id, match[0]));
+  if (index < 0) return;
+  const next = ids.slice(index + 1).find((match) => !sameBackgroundTask(id, match[0]));
+  if (index > 0 || next) content = content.slice(ids[index].index, next?.index);
   if (FAILED.test(content)) return "failed";
   if (DONE.test(content)) return "done";
 }
@@ -1103,14 +1108,6 @@ var BackgroundTaskTracker = class {
         }
       }
     }
-    if (!matchedTool) {
-      for (const t of this.inProgressTools.values()) {
-        if (!t.taskId) {
-          matchedTool = t;
-          break;
-        }
-      }
-    }
     const secs = timerSeconds(content);
     const due = secs !== void 0 ? (Number.isFinite(createdAt) ? createdAt : Date.now()) + secs * 1e3 : void 0;
     this.activeBgTasks.set(bg2.fullId, {
@@ -1166,13 +1163,15 @@ ${cleanToolOutput(content)}`
    * background task ID (without an end marker): keeps them tracked as live background tasks.
    */
   tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText) {
+    let open = this.inProgressTools.get(toolCallId);
+    const effectiveName = open?.name || name;
+    if (!isAsyncToolName(effectiveName)) return false;
     const bgStart = parseBackgroundStart(rawText);
     if (!bgStart) return false;
-    let open = this.inProgressTools.get(toolCallId);
     if (!open) {
       open = {
         id: toolCallId,
-        name,
+        name: effectiveName,
         detail,
         isDaemon,
         backgrounded: false,

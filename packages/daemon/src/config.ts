@@ -15,8 +15,9 @@ function tightenSecretFileMode(filePath: string): void {
     if (st.isFile() && (st.mode & 0o777) !== 0o600) {
       chmodSync(filePath, 0o600);
     }
-  } catch {
+  } catch (err) {
     // Missing file or read-only filesystem: ignore
+    logDaemonDiagIfUnexpected("config.tightenSecretFileMode", err, { path: filePath }, { extraExpectedCodes: ["EROFS"] });
   }
 }
 

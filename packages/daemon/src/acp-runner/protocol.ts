@@ -8,6 +8,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { win32 } from "node:path";
 
+import { logDaemonDiagIfUnexpected } from "../diag-log.js";
+
 export type Json = Record<string, unknown>;
 export type PermissionMode = "full" | "auto_edits" | "supervised" | "auto";
 
@@ -325,8 +327,9 @@ export function resolveWindowsBatchTargetSync(
         return { command: "python", prefixArgs: [pyPath] };
       }
     }
-  } catch {
+  } catch (err) {
     // Fall through to safe cmd.exe invocation
+    logDaemonDiagIfUnexpected("acp-runner.unwrapWindowsCmd", err, { path: cmdPath });
   }
   return null;
 }

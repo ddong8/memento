@@ -3,6 +3,8 @@
 // preview relay. Only loopback addresses are fetched, never another host.
 import { execFile } from "node:child_process";
 
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
+
 export interface ListeningPort {
   port: number;
   process: string;
@@ -221,8 +223,8 @@ async function readResponseBodyCapped(res: Response, maxBytes: number): Promise<
   } finally {
     try {
       reader.releaseLock();
-    } catch {
-      // already released
+    } catch (err) {
+      logDaemonDiagIfUnexpected("preview.releaseLock", err);
     }
   }
   const buf = chunks.length === 0 ? Buffer.alloc(0) : chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);

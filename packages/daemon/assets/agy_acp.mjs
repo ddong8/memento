@@ -1294,7 +1294,8 @@ function resolveWindowsBatchTargetSync(cmdPath, options = {}) {
         return { command: "python", prefixArgs: [pyPath] };
       }
     }
-  } catch {
+  } catch (err2) {
+    logDaemonDiagIfUnexpected("acp-runner.unwrapWindowsCmd", err2, { path: cmdPath });
   }
   return null;
 }

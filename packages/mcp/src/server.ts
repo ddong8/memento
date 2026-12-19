@@ -1,9 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { clampPagination, extractApiErrorMessage } from "@memento/core";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { logMcpDiagIfUnexpected } from "./diag-log.js";
 import type { Json, RemoteClient } from "./remote.js";
 import {
   ALL_TOOLSETS,
@@ -38,14 +40,14 @@ function localUserBlueprintPath(env: NodeJS.ProcessEnv = process.env, platform: 
 }
 
 function readLocalUserBlueprint(): string | null {
+  const p = localUserBlueprintPath();
   try {
-    const p = localUserBlueprintPath();
     if (existsSync(p)) {
       const content = readFileSync(p, "utf8").trim();
       if (content) return content;
     }
-  } catch {
-    // unreadable local user blueprint
+  } catch (err) {
+    logMcpDiagIfUnexpected("mcp.server.readLocalUserBlueprint", err, { path: p });
   }
   return null;
 }
@@ -66,7 +68,7 @@ const localToday = () => {
 type Text = { content: { type: "text"; text: string }[]; isError?: boolean };
 const text = (t: string): Text => ({ content: [{ type: "text", text: t }] });
 const failed = (what: string, e: unknown): Text => ({
-  content: [{ type: "text", text: `${what}: ${e instanceof Error ? e.message : String(e)}` }],
+  content: [{ type: "text", text: `${what}: ${extractApiErrorMessage(e, String(e))}` }],
   isError: true,
 });
 
@@ -242,8 +244,8 @@ export async function projectContext(remote: RemoteClient, projectName: string, 
     try {
       const localBpFile = localCodeBlueprint(localSourcePath);
       if (localBpFile) codebaseBp = readFileSync(localBpFile, "utf8");
-    } catch {
-      // fallback to remote codebase_blueprint
+    } catch (err) {
+      logMcpDiagIfUnexpected("mcp.server.readProjectContextBlueprint", err, { path: localSourcePath });
     }
   }
   if (codebaseBp) {
@@ -544,17 +546,17 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
           try {
             const localBpFile = localCodeBlueprint(localSourcePath);
             if (localBpFile) codebaseBp = readFileSync(localBpFile, "utf8");
-          } catch {
-            // fallback to remote codebase_blueprint
+          } catch (err) {
+            logMcpDiagIfUnexpected("mcp.server.readCodeBlueprint", err, { path: localSourcePath });
           }
         }
         let businessBp = s(bp.business_blueprint);
         if (localSourcePath) {
+          const localBiz = join(localSourcePath, "BUSINESS_BLUEPRINT.md");
           try {
-            const localBiz = join(localSourcePath, "BUSINESS_BLUEPRINT.md");
             if (existsSync(localBiz)) businessBp = readFileSync(localBiz, "utf8");
-          } catch {
-            // fallback to the uploaded copy
+          } catch (err) {
+            logMcpDiagIfUnexpected("mcp.server.readBusinessBlueprint", err, { path: localBiz });
           }
         }
         const uncovered = arr(bp.business_uncovered_rules).map((r) => s(r));
@@ -717,8 +719,15 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         },
       },
       async ({ doc_id, limit = 50, offset = 0, max_chars = DEFAULT_CONVERSATION_MAX_CHARS, include_thinking = false }) => {
+        const { limit: safeLimit, offset: safeOffset } = clampPagination(
+          { limit, offset },
+          { defaultLimit: 50, minLimit: 1, maxLimit: 200, maxOffset: 100_000 },
+        );
         try {
-          const data = await remote.get<Json>(`/api/conversations/${encodeURIComponent(doc_id)}/messages`, { limit, offset });
+          const data = await remote.get<Json>(`/api/conversations/${encodeURIComponent(doc_id)}/messages`, {
+            limit: safeLimit,
+            offset: safeOffset,
+          });
           const msgs = arr(data.messages);
           const total = Number(data.total ?? msgs.length);
           if (!msgs.length) return text(`No messages in document ${doc_id}.`);
@@ -757,8 +766,8 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
             rendered++;
           }
 
-          const nextOffset = offset + rendered;
-          const header = `# Conversation ${doc_id}\n*Messages ${offset + 1}-${nextOffset} of ${total}*\n`;
+          const nextOffset = safeOffset + rendered;
+          const header = `# Conversation ${doc_id}\n*Messages ${safeOffset + 1}-${nextOffset} of ${total}*\n`;
           const parts = [header, ...bodyParts];
           if (truncatedByBudget) {
             parts.push(

@@ -27,3 +27,18 @@ export {
   type ToolsetName,
 } from "./server.js";
 export { collectorConfigPath, createConfiguredRemote, main, readCollectorConfig, resolveMementoHome } from "./cli.js";
+export {
+  DEFAULT_DIAG_WINDOW_MS,
+  logMcpDiag,
+  logMcpDiagIfUnexpected,
+  mcpDiagLogger,
+  recentMcpDiagEntries,
+  resetMcpDiagState,
+  setMcpDiagForwarder,
+  setMcpDiagSink,
+  type DiagEntry,
+  type DiagLogger,
+  type DiagLogOptions,
+  type DiagSink,
+  type DiagUnexpectedOptions,
+} from "./diag-log.js";

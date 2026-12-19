@@ -114,7 +114,10 @@ cat > /dev/null
 
     try {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {}
+    } catch (err) {
+      // Best-effort temp directory cleanup after test.
+      void err;
+    }
   },
   45_000,
 );
@@ -184,7 +187,10 @@ cat > /dev/null
     expect(done).toMatchObject({ status: "succeeded", stdout: "你选了蓝" });
     try {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {}
+    } catch (err) {
+      // Best-effort temp directory cleanup after test.
+      void err;
+    }
   },
   45_000,
 );
@@ -239,7 +245,10 @@ it.skipIf(process.platform === "win32")(
     expect(done).toMatchObject({ status: "failed", error_type: "usage_limit", error: limit, session_id: "6f3d1184-787b-4878-a8f5-2f5ade4fb740" });
     try {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {}
+    } catch (err) {
+      // Best-effort temp directory cleanup after test.
+      void err;
+    }
   },
   45_000,
 );
@@ -302,7 +311,10 @@ it.skipIf(process.platform === "win32")(
     expect(done).toMatchObject({ status: "succeeded" });
     try {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {}
+    } catch (err) {
+      // Best-effort temp directory cleanup after test.
+      void err;
+    }
   },
   45_000,
 );
@@ -390,7 +402,10 @@ cat > /dev/null
 
     try {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {}
+    } catch (err) {
+      // Best-effort temp directory cleanup after test.
+      void err;
+    }
   },
   45_000,
 );

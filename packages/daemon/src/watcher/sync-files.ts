@@ -1,0 +1,341 @@
+import { existsSync } from "node:fs";
+import { open, stat, readFile } from "node:fs/promises";
+import { extname } from "node:path";
+
+import { readKiroSessions, readOpenCodeSessions } from "../acp-sync.js";
+import type { CollectorConfig } from "../config.js";
+import type { IngestClient, IngestDocument } from "../ingest.js";
+import { contentHash } from "../sanitizer.js";
+import { isJsonl, MAX_BATCH, RECONCILE_BATCH, sleep, WHOLE_BATCH_BYTES, WHOLE_BATCH_FILES, type Log } from "./constants.js";
+import { cleanLines, extractSliceTitle, isQuiet, readHead, readLongLine } from "./jsonl-lines.js";
+import { sessionMetadata } from "./metadata.js";
+import { sqliteFileSignature, type WatcherStateStore } from "./state-store.js";
+import { relativePathFor } from "./targets.js";
+import type { UploadQueue } from "./upload-queue.js";
+
+export interface SyncFilesContext {
+  config: CollectorConfig;
+  ingest: IngestClient;
+  state: WatcherStateStore;
+  queue: UploadQueue;
+  home: string;
+  log: Log;
+  isDisposed: () => boolean;
+  toolOf: (file: string) => string | undefined;
+  clearScannedStat: (file: string) => void;
+  sqliteDbSignatures: Map<string, string>;
+}
+
+/** Incrementally uploads a `.jsonl` session log slice-by-slice from its saved byte offset. */
+export async function syncJsonlFile(
+  ctx: SyncFilesContext,
+  file: string,
+  toolId: string,
+  relPath: string,
+  fromBacklog = false,
+): Promise<boolean> {
+  // Where the server's copy ends: each slice starts here
+  let offset = ctx.state.offsets.get(file) ?? 0;
+  const { size: size0, mtimeMs } = await stat(file);
+  if (size0 < offset) {
+    ctx.log(`File shrunk (${size0} < ${offset}), starting over: ${relPath}`);
+    offset = 0;
+    ctx.state.offsets.set(file, 0);
+  }
+  if (size0 === offset) return false;
+
+  let uploaded = false;
+  let conflicts = 0;
+  const handle = await open(file, "r");
+  try {
+    // Where reading goes on: past `offset` by lines with nothing to send, which go with the next slice
+    let pos = offset;
+    // Read the file head & resolve sessionMetadata (SQLite / annotations) once per syncJsonl invocation
+    // instead of repeating it on every 512KB slice.
+    let cachedHead: string[] | undefined;
+    let baseMeta: Record<string, unknown> | undefined;
+    while (!ctx.isDisposed()) {
+      const size = (await handle.stat()).size;
+      if (size <= pos) break;
+      const want = Math.min(MAX_BATCH, size - pos);
+      const buf = Buffer.alloc(want);
+      const { bytesRead } = await handle.read(buf, 0, want, pos);
+      if (!bytesRead) break;
+      // Whole lines only: half of a line goes up now and the rest with the next slice, neither half
+      // parses, and the server loses that message for good
+      let slice: Buffer = buf.subarray(0, bytesRead);
+      let consumed = bytesRead;
+      const reachesEnd = pos + bytesRead >= size;
+      const nl = slice.lastIndexOf(10);
+      if (nl === -1 && !reachesEnd) {
+        // One line longer than a batch: read on to its end
+        const long =
+          (await readLongLine(handle, pos, size)) ??
+          ((await isQuiet(handle)) ? await readLongLine(handle, pos, size, true) : null);
+        if (!long) break; // its end isn't written yet
+        slice = long.bytes;
+        consumed = long.consumed;
+      } else if (nl !== slice.length - 1) {
+        // At the end of the file the last line may still be being written: it waits for its newline.
+        // One that never gets it goes once the file is quiet (the rescan comes back for it).
+        const lastLineFinal = reachesEnd && (await isQuiet(handle));
+        if (!lastLineFinal) {
+          if (nl === -1) break;
+          slice = slice.subarray(0, nl + 1);
+          consumed = slice.length;
+        }
+      }
+      const raw = slice.toString("utf8");
+      const lines = raw.trim() ? cleanLines(raw) : [];
+      // A later slice still belongs to the folder the session was started in; read head at most once per sync
+      if (!cachedHead) {
+        cachedHead = pos > 0 ? await readHead(handle) : lines;
+      }
+      pos += consumed;
+      if (!lines.length) continue;
+      if (!baseMeta) {
+        baseMeta = sessionMetadata(file, toolId, relPath, lines, ctx.home, cachedHead);
+      } else if (toolId === "claude_code" || toolId === "workbuddy") {
+        const sliceTitle = extractSliceTitle(lines);
+        if (sliceTitle) baseMeta = { ...baseMeta, title: sliceTitle };
+      }
+      const batch = lines.join("\n");
+      const mode = offset > 0 ? "delta" : "full";
+      ctx.log(`Syncing ${relPath} (${toolId}) ${offset > 0 ? `delta: ${pos - offset}B at offset ${offset}` : `initial: ${pos}B`} (file size: ${size}B)`);
+      const doc = {
+        toolId,
+        category: "conversation",
+        contentType: "jsonl",
+        relativePath: relPath,
+        content: batch,
+        contentHash: contentHash(batch),
+        fileSize: size,
+        offset,
+        endOffset: pos,
+        mode,
+        mtimeMs,
+        metadata: baseMeta,
+      } as const;
+      const result = await ctx.ingest.ingestDocument(doc);
+      uploaded = true;
+      if (result.ok) {
+        ctx.queue.recordUploaded(file, batch.length);
+        // A retry whose first try went in, after which the server got more of the log: on from there
+        if (result.nextOffset !== undefined && result.nextOffset > pos && result.nextOffset <= size) pos = result.nextOffset;
+        offset = pos;
+        ctx.state.offsets.set(file, offset);
+        ctx.state.offsetsDirty = true;
+        await ctx.state.saveOffsets(false);
+      } else if (result.expectedOffset !== undefined) {
+        // The slice doesn't follow the server's copy: on from where that ends (from the start when it
+        // ends past this file, which must have been replaced)
+        ctx.queue.recordConflict();
+        const next = result.expectedOffset > size ? 0 : result.expectedOffset;
+        ctx.log(`Server's copy of ${relPath} ends at ${result.expectedOffset}: going on from ${next} (offset was ${offset})`);
+        offset = pos = next;
+        ctx.state.offsets.set(file, offset);
+        ctx.state.offsetsDirty = true;
+        await ctx.state.saveOffsets(false);
+        if (++conflicts >= 3) break; // something keeps moving it: the next scan comes back to it
+        continue;
+      } else {
+        const fails = ctx.queue.recordFailed(file, result);
+        ctx.log(`Upload failed for ${relPath} at offset ${offset} (attempt ${fails}), retaining offset to retry`);
+        await ctx.state.saveOffsets(false);
+        break;
+      }
+      if (pos >= size) break;
+      if (fromBacklog && ctx.queue.hasUrgent()) {
+        ctx.queue.resumeFirst(file, toolId);
+        break;
+      }
+      await sleep(50);
+    }
+    if (ctx.state.offsetsDirty) await ctx.state.saveOffsets(false);
+  } finally {
+    await handle.close();
+  }
+  return uploaded;
+}
+
+/** Uploads whole files that changed since they last went up, batched into shared requests. */
+export async function syncWholeFilesBatch(ctx: SyncFilesContext, items: [string, string][]): Promise<boolean> {
+  let group: { file: string; mtime: number; doc: IngestDocument }[] = [];
+  let bytes = 0;
+  let attempted = false;
+  const flush = async () => {
+    if (!group.length) return;
+    const batch = group;
+    group = [];
+    bytes = 0;
+    attempted = true;
+    const results = batch.length === 1 ? [await ctx.ingest.ingestDocument(batch[0]!.doc)] : await ctx.ingest.ingestBatch(batch.map((g) => g.doc));
+    // The server down or the request turned down: it waits once (the files alone, when turned
+    // down). One file failing in a batch the rest of which went in goes with the next scan.
+    const whole = results.every((r) => !r?.ok);
+    let waited = false;
+    batch.forEach((g, i) => {
+      const r = results[i] ?? { ok: false, retryable: true };
+      if (!r.ok) {
+        const wait = whole && (r.retryable === false || !waited);
+        waited ||= wait;
+        ctx.queue.recordFailed(g.file, r, wait);
+        return;
+      }
+      ctx.queue.recordUploaded(g.file, g.doc.content.length);
+      ctx.state.mtimes.set(g.file, g.mtime);
+      ctx.state.mtimesDirty = true;
+    });
+  };
+  for (const [file, toolId] of items) {
+    if (ctx.isDisposed()) break;
+    let s: Awaited<ReturnType<typeof stat>>;
+    let content: string;
+    try {
+      if (!existsSync(file)) continue;
+      s = await stat(file);
+      if (ctx.state.mtimes.get(file) === s.mtimeMs) continue;
+      if (s.size > 20 * 1024 * 1024) {
+        ctx.log(`Skipping ${file}: larger than 20MB (${s.size} bytes)`);
+        continue;
+      }
+      content = await readFile(file, "utf8");
+    } catch (e) {
+      ctx.log(`Error syncing ${file}: ${e instanceof Error ? e.message : e}`); // the next scan tries it again
+      continue;
+    }
+    const relPath = relativePathFor(file, toolId, ctx.config.extraWatchDirs);
+    ctx.log(`Syncing updated file: ${relPath} (${toolId})`);
+    const size = Buffer.byteLength(content);
+    if (group.length && (group.length >= WHOLE_BATCH_FILES || bytes + size > WHOLE_BATCH_BYTES)) await flush();
+    const wholeMeta = toolId === "gemini" ? sessionMetadata(file, toolId, relPath, [content], ctx.home, [content]) : undefined;
+    group.push({
+      file,
+      mtime: s.mtimeMs,
+      doc: {
+        toolId,
+        category: toolId === "obsidian" ? "notes" : "conversation",
+        contentType: extname(file).replace(".", ""),
+        relativePath: relPath,
+        content,
+        contentHash: contentHash(content),
+        fileSize: s.size,
+        mtimeMs: s.mtimeMs,
+        mode: "full",
+        offset: 0,
+        ...(wholeMeta ? { metadata: wholeMeta } : {}),
+      },
+    });
+    bytes += size;
+  }
+  await flush();
+  if (attempted) await ctx.state.saveOffsets(false);
+  return attempted;
+}
+
+/** Reads changed sessions from a SQLite-backed ACP store (OpenCode / Kiro) and uploads normalized JSONL. */
+export async function syncSqliteAcpStore(
+  ctx: SyncFilesContext,
+  toolId: "opencode" | "kiro",
+  dbPath: string,
+  opts?: { force?: boolean },
+): Promise<number> {
+  if (ctx.isDisposed() || !existsSync(dbPath)) return 0;
+  await ctx.state.loadSqliteSynced();
+  const sig = sqliteFileSignature(dbPath);
+  if (!opts?.force && sig && ctx.sqliteDbSignatures.get(dbPath) === sig) {
+    return 0;
+  }
+  const sessions = toolId === "opencode" ? readOpenCodeSessions(dbPath) : readKiroSessions(dbPath);
+  let uploaded = 0;
+  let failed = 0;
+  for (const s of sessions) {
+    if (ctx.isDisposed()) break;
+    const hash = contentHash(s.content);
+    const key = `${toolId}:${s.sessionId}`;
+    const stamp = `${s.updatedMs}:${hash}`;
+    if (ctx.state.sqliteSynced.get(key) === stamp) continue;
+    const size = Buffer.byteLength(s.content, "utf8");
+    const result = await ctx.ingest.ingestDocument({
+      toolId,
+      category: "conversation",
+      contentType: "jsonl",
+      relativePath: s.relativePath,
+      content: s.content,
+      contentHash: hash,
+      fileSize: size,
+      offset: 0,
+      endOffset: size,
+      mode: "full",
+      mtimeMs: s.updatedMs,
+      metadata: {
+        session_id: s.sessionId,
+        ...(s.title ? { title: s.title } : {}),
+        ...(s.cwd ? { project_path: s.cwd } : {}),
+        ...(s.project ? { project_hash: s.project } : {}),
+      },
+    });
+    if (result.ok) {
+      ctx.state.sqliteSynced.set(key, stamp);
+      ctx.state.sqliteSyncedDirty = true;
+      ctx.queue.recordUploaded(`${dbPath}#${s.sessionId}`, s.content.length);
+      uploaded++;
+    } else {
+      failed++;
+      ctx.queue.recordFailed(`${dbPath}#${s.sessionId}`, result, false);
+    }
+  }
+  if (uploaded > 0) {
+    void ctx.state.saveOffsets();
+  }
+  if (!ctx.isDisposed() && failed === 0 && sig) {
+    ctx.sqliteDbSignatures.set(dbPath, sig);
+  } else if (failed > 0) {
+    ctx.sqliteDbSignatures.delete(dbPath);
+  }
+  return uploaded;
+}
+
+/**
+ * Checks local byte offsets against the server's end offsets and rewinds/advances where they differ.
+ */
+export async function reconcileLogOffsets(ctx: SyncFilesContext, files?: string[]): Promise<number> {
+  if (ctx.isDisposed()) return 0;
+  const items: { file: string; toolId: string; relativePath: string; offset: number }[] = [];
+  const byKey = new Map<string, string | null>();
+  for (const file of files ?? [...ctx.state.offsets.keys()]) {
+    const toolId = ctx.toolOf(file);
+    if (!toolId || !isJsonl(file)) continue;
+    const relativePath = relativePathFor(file, toolId, ctx.config.extraWatchDirs);
+    const key = `${toolId}\u0000${relativePath}`;
+    byKey.set(key, byKey.has(key) ? null : file); // two files under one name: neither is touched
+    items.push({ file, toolId, relativePath, offset: ctx.state.offsets.get(file) ?? 0 });
+  }
+  let changed = 0;
+  for (let i = 0; i < items.length && !ctx.isDisposed(); i += RECONCILE_BATCH) {
+    const batch = items.slice(i, i + RECONCILE_BATCH);
+    const diffs = await ctx.ingest.reconcile(batch.map(({ toolId, relativePath, offset }) => ({ tool: toolId, relativePath, offset })));
+    if (!diffs) return changed; // a server from before reconcile, or unreachable: next time
+    const sent = new Map(batch.map((b) => [b.file, b.offset]));
+    for (const d of diffs) {
+      const file = byKey.get(`${d.tool}\u0000${d.relativePath}`);
+      if (!file || (ctx.state.offsets.get(file) ?? 0) !== sent.get(file)) continue;
+      let size = 0;
+      try {
+        size = (await stat(file)).size;
+      } catch {
+        continue;
+      }
+      const next = d.expectedOffset > size ? 0 : d.expectedOffset;
+      ctx.log(`Reconcile: ${d.relativePath} goes on from ${next} (offset here ${sent.get(file)}, server's copy ends at ${d.expectedOffset})`);
+      ctx.state.offsets.set(file, next);
+      ctx.state.offsetsDirty = true;
+      ctx.clearScannedStat(file);
+      ctx.queue.enqueue(file, d.tool);
+      changed++;
+    }
+  }
+  ctx.queue.recordReconciled(changed);
+  if (changed) await ctx.state.saveOffsets(true);
+  return changed;
+}

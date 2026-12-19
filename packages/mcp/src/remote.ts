@@ -1,3 +1,6 @@
+import { clampPagination, extractApiErrorMessage } from "@memento/core";
+import { logMcpDiagIfUnexpected } from "./diag-log.js";
+
 /**
  * The Memento server's REST API as the MCP server uses it. Authenticates with
  * the device's collector token (exchanged for a JWT, renewed before it expires)
@@ -170,14 +173,18 @@ async function readErrorDetail(res: Response): Promise<string> {
     if (!raw) return base;
     try {
       const parsed = JSON.parse(raw) as { detail?: unknown; error?: unknown; message?: unknown };
+      const fromEnvelope = extractApiErrorMessage(parsed, "");
+      if (fromEnvelope) return `${base}: ${fromEnvelope}`;
       const detail = parsed.detail ?? parsed.error ?? parsed.message;
       if (typeof detail === "string" && detail.trim()) return `${base}: ${detail.trim()}`;
       if (detail && typeof detail === "object") return `${base}: ${JSON.stringify(detail)}`;
-    } catch {
-      // plain text response body
+    } catch (err) {
+      // Plain text error body (non-JSON SyntaxError is expected; log unexpected parser issues).
+      logMcpDiagIfUnexpected("mcp.remote.parseErrorBody", err, { status: res.status }, { ignoreSyntaxError: true });
     }
     return `${base}: ${raw.slice(0, 300)}`;
-  } catch {
+  } catch (err) {
+    logMcpDiagIfUnexpected("mcp.remote.readErrorBody", err, { status: res.status });
     return base;
   }
 }
@@ -425,10 +432,11 @@ export class RemoteClient {
    * returns 5xx, times out / fails on network, or yields empty results. Auth errors (401/403) always propagate.
    */
   async search(query: string, limit = 5, toolFilter?: string, days?: number, maxTokens?: number): Promise<Json[]> {
+    const { limit: safeLimit } = clampPagination({ limit }, { defaultLimit: 5, minLimit: 1, maxLimit: 500 });
     try {
       const sem = await this.get<Json>("/api/memory/semantic", {
         q: query,
-        limit,
+        limit: safeLimit,
         tool_filter: toolFilter,
         days,
         max_tokens: maxTokens,
@@ -441,7 +449,7 @@ export class RemoteClient {
       }
       // fall through to keyword search on unsupported endpoint (404/405/501), 5xx, or network/timeout errors
     }
-    const res = await this.get<Json>("/api/search", { q: query, limit, tool: toolFilter, days });
+    const res = await this.get<Json>("/api/search", { q: query, limit: safeLimit, tool: toolFilter, days });
     return Array.isArray(res.results) ? (res.results as Json[]) : [];
   }
 

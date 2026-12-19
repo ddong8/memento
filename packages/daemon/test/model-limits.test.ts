@@ -209,7 +209,10 @@ it.skipIf(process.platform === "win32")(
     await new Promise((r) => wss.close(r));
     try {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {}
+    } catch (err) {
+      // Best-effort temp directory cleanup after test.
+      void err;
+    }
   },
   60_000,
 );

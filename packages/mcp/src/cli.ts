@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
+import { logMcpDiagIfUnexpected } from "./diag-log.js";
 import { RemoteClient, type RemoteCredentials } from "./remote.js";
 import { createServer } from "./server.js";
 
@@ -118,8 +119,8 @@ export async function readCollectorConfig(
         collectorConfigCache.set(primaryPath, { files: consulted, value });
         return { ...value };
       }
-    } catch {
-      // try next fallback file
+    } catch (err) {
+      logMcpDiagIfUnexpected("mcp.cli.readCollectorJson", err, { path: jsonPath });
     }
   }
 
@@ -129,8 +130,8 @@ export async function readCollectorConfig(
     const legacy = parseLegacyToml(await readFile(tomlPath, "utf8"));
     if (!server && legacy.server) server = legacy.server;
     if (!token && legacy.token) token = legacy.token;
-  } catch {
-    // no legacy toml
+  } catch (err) {
+    logMcpDiagIfUnexpected("mcp.cli.readLegacyToml", err, { path: tomlPath });
   }
   const value = { server, token };
   if (!collectorConfigCache.has(primaryPath) && collectorConfigCache.size >= MAX_CACHED_CONFIG_PATHS) {

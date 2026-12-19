@@ -7,7 +7,7 @@ export default tseslint.config(
     rules: {
       "@typescript-eslint/no-explicit-any": "warn",
       "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" }],
-      "no-empty": ["error", { allowEmptyCatch: true }],
+      "no-empty": ["error", { allowEmptyCatch: false }],
       "prefer-const": "warn",
       "no-useless-escape": "warn",
     },

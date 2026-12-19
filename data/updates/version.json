@@ -1,26 +1,25 @@
 {
-  "version": "1.0.218",
-  "title": "Memento v1.0.218",
+  "version": "1.0.219",
+  "title": "Memento v1.0.219",
   "release_notes": "1) 全面加固全栈安全防线：修复 RBAC、IDOR、SSRF、Markdown/Mermaid XSS、蓝图自动扫描与 MDM 策略边界。\n2) 升级桌面端运行时至 Electron 44.13.3，统一本地文件与分享安全守卫，优化 macOS 提权更新签名与内置服务恢复。\n3) 优化长对话双向虚拟化与大文件流式同步，降低内存峰值并支持 MCP 工具分组启停。\n4) 增强多副本一致性、数据库索引对齐、移动端配对确认与安全响应头保护。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.218-win-x64.zip",
-      "size": 228655365,
-      "sha256": "3f15af63a5f3aac09fce5a1f727c785d80944df927d9cdf0e764878c293032b7",
-      "sha512": "yvAa35wxoNHMZMKS36aV8UeRUE+a3WguOFiyfGss7CveW8RU7wddXrEtSidicHbJRLhTAwxA2U++Lm0/fx13jw=="
+      "asset_name": "Memento-1.0.219-win-x64.zip",
+      "size": 224207123,
+      "sha256": "d243b1f66ec31da49f8cb63e702da1284a5c93b1e374e86c5113601a66ecf5c4",
+      "sha512": "qz0pTHm+OQpAzPuCP4yGNO+EUjKL/HH/Eo7Ali1u5jZer3OEl81IPzxeWneZqqzjEbnFcsYAEXOonDnYAOOz/g=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.218-mac-arm64.zip",
-      "size": 225703115,
-      "sha256": "5b68187ae84293ed3332a9281105eeea34123f467dd9519b3f2fdb6e4289f85f",
-      "sha512": "K0ioNgeN+0+zpt6vmnJw9ukJytZQtBByEQ60QQBlb3Q6fX2oaCiG8Z1pEDUFBJi+8Ibyc8SGYRUWm30joos0cQ=="
+      "asset_name": "Memento-1.0.219-mac-arm64.zip",
+      "size": 214734858,
+      "sha256": "44192e354b13b7f7894150dd102163ee2865018119e2244af80367410c9ddf76",
+      "sha512": "MEMwwWLWPU4WupmlYo+MfPrncOv4CWc7zEi3zjqCTz3+OF3Ay1MUTIOFBlSQ7K63S8oTE+DxDWF+RoTdSw7ALg=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.218-linux-x64.tar.gz",
-      "size": 198300741,
-      "sha256": "5342297be36391734cdf82778c2fbf1cb8cfee816574fd1a130caf29eac6b9d6",
-      "sha512": "z8EArcOudv/roNMkH2OFekKd/kAeEYCIz4aGK1U8C8DQTVjU2JDivakgu+DqqZwRLyNfZ2HWqiVkoXoOvGW3Hw=="
+      "asset_name": "Memento-1.0.219-linux-x64.tar.gz",
+      "size": 193701361,
+      "sha256": "1ca1c3575b1e44880e9b889d236caa1605d2938c38d01bdeb875ffe1104a1ef4",
+      "sha512": "TPnM3IRzTIpROrFAOyHuZWoHZqicX/e5I2W1MnI8lQv787rPvULSQbizJoI9vx4SHVLI7/69gPDklI8l45IlYw=="
     }
-  },
-  "release_notes_version": "1.0.219"
+  }
 }

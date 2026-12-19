@@ -14,7 +14,7 @@
     "test": "npm run test --workspaces --if-present"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "overrides": {
     "katex": "0.19.1",

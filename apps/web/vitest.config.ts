@@ -11,6 +11,8 @@ export default defineConfig({
     },
   },
   test: {
+    include: ["test/**/*.test.{ts,tsx}"],
+    exclude: [".next/**", "dist/**", "node_modules/**"],
     environment: "node",
   },
 });

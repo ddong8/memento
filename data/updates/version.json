@@ -1,7 +1,8 @@
 {
   "version": "1.0.223",
   "title": "Memento v1.0.223",
-  "release_notes": "1) 修复 Antigravity 误把文件内容或 diff 中的任务编号登记为幽灵后台任务导致会话长期挂起的问题。\n2) 修复 Antigravity 一次性定时提醒触发后未能正常收尾的问题，同时继续忽略运行中进度通知。",
+  "release_notes_version": "1.0.224",
+  "release_notes": "1) 数据库媒体反查新增局部索引与写穿回填（提速 87 倍），生产库启用 WAL 连续归档与 PITR 基础备份。\n2) 沉淀多 Agent 真实日志黄金回归库并修复 ACP 定时器冒号格式解析，完成 7 大核心热点文件模块化拆解。\n3) 网页中英文 i18n 分片按需懒加载、10 个核心页转为 Server Component 壳页，Playwright 真浏览器 E2E 扩充至 9 个核心场景，npm audit high/critical 漏洞归零。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.223-win-x64.zip",

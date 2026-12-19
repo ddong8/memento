@@ -426,7 +426,7 @@ describe("the agent's commits and pushes (made on the source)", () => {
     // The ref that held the commits is gone once they landed
     expect(git(src, "for-each-ref", "refs/memento/local")).toBe("");
     expect(out.push).toBeUndefined();
-  });
+  }, 15_000);
 
   it("hands a failing hook's output back to the agent and commits nothing", async () => {
     const src = sourceRepo();

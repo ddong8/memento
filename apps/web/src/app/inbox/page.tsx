@@ -1,114 +1,31 @@
-"use client";
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { Glass, Skeleton } from "@/components/aurora/primitives";
+import InboxClient from "./InboxClient";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import { useI18n } from "@/lib/i18n";
-import { authFetch, getApiBase } from "@/lib/api-client";
-import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
-import TodoPanel from "@/components/todos/TodoPanel";
-import ScheduledTasksPanel from "@/components/todos/ScheduledTasksPanel";
+export const metadata: Metadata = {
+  title: "工作待办 - Memento",
+  description: "跟进自动提取的待办事项、跨设备提醒与知识资产入口",
+};
 
-interface InboxItem {
-  token: string;
-  kind: "timeline" | "daily" | "memory" | string;
-  target_id: string;
-  title: string | null;
-  expires_at: string | null;
-  created_at: string;
-  owner_label: string | null;
+function InboxSkeleton() {
+  return (
+    <div aria-busy="true" className="w-full max-w-4xl mx-auto min-w-0 overflow-x-hidden space-y-3 py-2">
+      <Skeleton width={150} height={24} radius={8} />
+      {[0, 1, 2, 3].map((i) => (
+        <Glass key={i} padding={16} radius={16} className="space-y-2">
+          <Skeleton width="52%" height={15} radius={6} />
+          <Skeleton width="80%" height={12} radius={6} />
+        </Glass>
+      ))}
+    </div>
+  );
 }
 
 export default function InboxPage() {
-  const { t, locale } = useI18n();
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
-
-  useEffect(() => {
-    authFetch(`${getApiBase()}/api/share/inbox`)
-      .then((r) => r.json())
-      .then((rows: InboxItem[]) => setItems(rows))
-      .catch(() => setItems([]))
-      .finally(() => setLoaded(true));
-  }, []);
-
-  const kindLabel = (k: string) =>
-    k === "timeline" ? t.inbox.kindTimeline :
-    k === "daily" ? t.inbox.kindDaily :
-    k === "memory" ? t.inbox.kindMemory :
-    k;
-
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
-      <TopBar title={t.nav.inbox || "工作待办"} />
-      <TodoPanel />
-      <ScheduledTasksPanel />
-
-      <div className="pt-2">
-        <h3 style={{ fontSize: 15, fontWeight: 600, color: "var(--aurora-fg1)", marginBottom: 4 }}>
-          {t.inbox.title}
-        </h3>
-        <p style={{ fontSize: 13, color: "var(--aurora-fg3)", marginBottom: 16 }}>
-          {t.inbox.subtitle}
-        </p>
-
-      <Glass padding={6} radius={20}>
-        {!loaded && (
-          <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 10 }}>
-            {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  padding: "10px 6px",
-                  borderTop: i === 0 ? "none" : "1px solid var(--aurora-border)",
-                }}
-              >
-                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
-                  <Skeleton width={`${52 + i * 12}%`} height={15} />
-                  <Skeleton width={`${34 + i * 8}%`} height={11} />
-                </div>
-                <Skeleton width={64} height={28} radius={8} />
-              </div>
-            ))}
-          </div>
-        )}
-        {loaded && items.length === 0 && (
-          <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 32 }}>
-            {t.inbox.empty}
-          </div>
-        )}
-        {items.map((it, i) => (
-          <div key={it.token} style={{
-            display: "flex", alignItems: "center", gap: 12,
-            padding: "14px 16px", flexWrap: "wrap",
-            borderTop: i === 0 ? "none" : "1px solid var(--aurora-border)",
-          }}>
-            <div style={{ flex: 1, minWidth: 200 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <Chip tone="accent">{kindLabel(it.kind)}</Chip>
-                <span style={{ fontSize: 14, fontWeight: 500, color: "var(--aurora-fg1)" }}>
-                  {it.title || it.target_id}
-                </span>
-              </div>
-              <div style={{ display: "flex", gap: 10, marginTop: 4, fontSize: 11, color: "var(--aurora-fg4)", flexWrap: "wrap" }}>
-                <span>{t.inbox.sharedBy}: <strong style={{ color: "var(--aurora-fg3)" }}>{it.owner_label || "—"}</strong></span>
-                <span>· {new Date(it.created_at).toLocaleDateString(dateFmt)}</span>
-                {it.expires_at && (
-                  <span>· {t.inbox.expiresAt}: {new Date(it.expires_at).toLocaleDateString(dateFmt)}</span>
-                )}
-              </div>
-            </div>
-            <Link href={`/s/${it.token}`} style={{ textDecoration: "none" }}>
-              <Btn size="sm" icon="external_link">{t.inbox.open}</Btn>
-            </Link>
-          </div>
-        ))}
-      </Glass>
-      </div>
-    </div>
+    <Suspense fallback={<InboxSkeleton />}>
+      <InboxClient />
+    </Suspense>
   );
 }

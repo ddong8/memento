@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `bc4b84be` · Updated: `2026-12-19`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f9842487` · Updated: `2026-12-19`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 378 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 386 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `77c70c56` (2026-12-19): fix(memento): 修复后台任务跟踪、子任务终态判定与媒体下载续签，准备 v1.0.222
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-FOLLOWUP`, `F-ASK`, `F-AGY-NEW`, `F-FOLLOWUP`, `F-STOP`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`
+- 最近改动 (Latest): `81fcd820` (2026-12-19): fix(daemon): 修复 Antigravity 幽灵后台任务误挂载与一次性定时器漏收尾，准备 v1.0.223
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-AGY-NEW`, `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`, `T-FOLLOWUP`, `F-ASK`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -27,12 +27,12 @@
 | 4. Key Entry Points & API Endpoints | L92-L491 |
 | 5. Core Domain Services & Background Schedules | L493-L598 |
 | 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L600-L637 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L717 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L719-L770 |
-| 8. Development & Verification Commands | L772-L789 |
-| 9. Recent Architectural Evolutions | L791-L798 |
-| 10. Key Environment Variables & Configuration | L800-L812 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L823 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L718 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L720-L771 |
+| 8. Development & Verification Commands | L773-L790 |
+| 9. Recent Architectural Evolutions | L792-L799 |
+| 10. Key Environment Variables & Configuration | L801-L813 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -507,7 +507,7 @@ flowchart TD
 | `ask-run-remote` | [`packages/server/src/services/ask-run-remote.ts`](packages/server/src/services/ask-run-remote.ts) | Shared constants, types, pure handover helpers, Redis mirror/replay/handover utilities, and RemoteRun |
 | `ask-runs` | [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) | Background Ask runs, SSE replay, cross-replica Redis Stream mirror & rolling handover |
 | `ask-store` | [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) | AskConversation facade: persistence, response sanitization & turn appending |
-| `ask-stream` | [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) | Direct agent SSE streaming (with 20ms chunk coalescing, session reconciliation & handover resume) |
+| `ask-stream` | [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) | Direct agent SSE streaming facade: 20ms chunk coalescing, session reconciliation & handover resume |
 | `blueprint-pick` | [`packages/server/src/services/blueprint-pick.ts`](packages/server/src/services/blueprint-pick.ts) | Which of several devices' copies of a project's code blueprint describes the newest code |
 | `business-blueprint` | [`packages/server/src/services/business-blueprint.ts`](packages/server/src/services/business-blueprint.ts) | BUSINESS_BLUEPRINT.md parser, rule coverage, resolution & generation dispatch (server/server/services/business |
 | `chat-attachments` | [`packages/server/src/services/chat-attachments.ts`](packages/server/src/services/chat-attachments.ts) | General chat attachments (audio, video, documents, text/code, archives, images) stored under |
@@ -547,6 +547,7 @@ flowchart TD
 | `jobs` | [`packages/server/src/services/jobs.ts`](packages/server/src/services/jobs.ts) | Manually triggered long jobs (review now, run retrieval eval) with status in Redis (server/server/services/job |
 | `learning-eval-service` | [`packages/server/src/services/learning-eval-service.ts`](packages/server/src/services/learning-eval-service.ts) | Weekly learning evaluation (server/server/services/learning_eval_service.py). |
 | `life` | [`packages/server/src/services/life.ts`](packages/server/src/services/life.ts) | Daily life rhythm, sleep tracking, screen time & AI lifestyle advice (server/server/services/life_service.py). |
+| `media-ref-lookup` | [`packages/server/src/services/media-ref-lookup.ts`](packages/server/src/services/media-ref-lookup.ts) | Shared media object ownership & reference lookup (`storage_object_refs` PK fast-path + |
 | `memory-compaction` | [`packages/server/src/services/memory-compaction.ts`](packages/server/src/services/memory-compaction.ts) | Memory compaction: compress old observations (>7 days) into summaries & prune weak relations |
 | `memory-lifecycle` | [`packages/server/src/services/memory-lifecycle.ts`](packages/server/src/services/memory-lifecycle.ts) | Memory lifecycle: dormancy, deduplication & contradiction reconciliation (server/server/services/memory_lifecy |
 | `memory-vectors` | [`packages/server/src/services/memory-vectors.ts`](packages/server/src/services/memory-vectors.ts) | Vector embeddings & cosine nearest-neighbor search for UserMemory (server/server/services/memory_vectors.py). |
@@ -559,9 +560,9 @@ flowchart TD
 | `notify` | [`packages/server/src/services/notify.ts`](packages/server/src/services/notify.ts) | Phone push notifications: native APNs (HTTP/2 + Live Activity), Expo, Bark & ntfy (server/server/services/noti |
 | `orchestrator-context` | [`packages/server/src/services/orchestrator-context.ts`](packages/server/src/services/orchestrator-context.ts) | Context budgeting, history compression & loop compaction for Ask/Orchestrator |
 | `orchestrator-tools` | [`packages/server/src/services/orchestrator-tools.ts`](packages/server/src/services/orchestrator-tools.ts) | Orchestrator knowledge, memory, blueprint, graph, todo, skill & SSRF-safe web fetch tools |
-| `orchestrator` | [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) | Multi-tool Agent Orchestrator: device dispatch, parallel read-only tools, loop guard & overflow recovery |
+| `orchestrator` | [`packages/server/src/services/orchestrator.ts`](packages/server/src/services/orchestrator.ts) | Multi-tool Agent Orchestrator facade: device resolution, activity-based task deadlines, |
 | `permissions` | [`packages/server/src/services/permissions.ts`](packages/server/src/services/permissions.ts) | Permission service — checks user access to documents (server/server/services/permission_service.py). |
-| `plan-service` | [`packages/server/src/services/plan-service.ts`](packages/server/src/services/plan-service.ts) | Collaborative multi-agent plans: split a big goal into parallel sub-tasks across devices & agents |
+| `plan-service` | [`packages/server/src/services/plan-service.ts`](packages/server/src/services/plan-service.ts) | Collaborative multi-agent plans facade: step execution, DAG scheduling & cluster runner lifecycle |
 | `plugins` | [`packages/server/src/services/plugins.ts`](packages/server/src/services/plugins.ts) | Plugin Marketplace catalog, sealed config storage and runtime resolution (server/server/services/plugin_servic |
 | `profile-draft` | [`packages/server/src/services/profile-draft.ts`](packages/server/src/services/profile-draft.ts) | Resident profile draft synthesis, publishing & user scope listing (server/server/services/profile_service.py). |
 | `profile-read` | [`packages/server/src/services/profile-read.ts`](packages/server/src/services/profile-read.ts) | Resident profile read/format/sanitize helpers (server/server/services/profile_service.py). |
@@ -595,7 +596,6 @@ flowchart TD
 | `storage-s3` | [`packages/server/src/services/storage-s3.ts`](packages/server/src/services/storage-s3.ts) | S3/MinIO object storage client, bucket lifecycle, object CRUD, Range streaming & media byte writers. |
 | `storage-signing` | [`packages/server/src/services/storage-signing.ts`](packages/server/src/services/storage-signing.ts) | Media key normalization & HMAC URL signing/verification for images, videos, files & shared device files. |
 | `storage` | [`packages/server/src/services/storage.ts`](packages/server/src/services/storage.ts) | Object storage facade for media (images, videos, files): S3/MinIO or local folder (single-installer mode). |
-| `system-settings` | [`packages/server/src/services/system-settings.ts`](packages/server/src/services/system-settings.ts) | Runtime hot-configurable system settings backed by `system_settings` table, |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -714,6 +714,7 @@ flowchart TD
 | `ddns_ipv6.sh` | Automation Script | `scripts/ddns_ipv6.sh` |
 | `fetch_geoip.py` | Automation Script | `scripts/fetch_geoip.py` |
 | `pg-slow-query-audit.sh` | Automation Script | `scripts/pg-slow-query-audit.sh` |
+| `pg-wal-archive.sh` | Automation Script | `scripts/pg-wal-archive.sh` |
 | `project_blueprint.mjs` | Automation Script | `scripts/project_blueprint.mjs` |
 
 ## 7. CI/CD Pipelines, Code Hotspots & Test Suites
@@ -745,13 +746,13 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 125 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 112 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 95 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 127 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 113 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 96 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 17 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 9 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
+| apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 6 | `diag-log.test.ts`, `hardening.test.ts`, `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts` |
-| apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 5 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `mobile-viewport-overflow.spec.ts`, `public-share-xss.spec.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 4 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `task-events.test.ts` |
 | scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
 | embedding (pytest) | [`embedding`](embedding) | 1 | `test_embedding_server.py` |
@@ -759,7 +760,7 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
-- [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (8 commits)
+- [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (9 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (7 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
@@ -767,7 +768,7 @@ flowchart TD
 - [`packages/server/src/services/ask-runs.ts`](packages/server/src/services/ask-runs.ts) (6 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 - [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (6 commits)
-- [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (6 commits)
+- [`CHANGELOG.md`](CHANGELOG.md) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -790,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `81fcd820` (2026-12-19): fix(daemon): 修复 Antigravity 幽灵后台任务误挂载与一次性定时器漏收尾，准备 v1.0.223
 - `77c70c56` (2026-12-19): fix(memento): 修复后台任务跟踪、子任务终态判定与媒体下载续签，准备 v1.0.222
 - `8ded556a` (2026-12-19): chore(deploy): 升级 filmkit 线上镜像至 v3.5.1 (73df617c406c)
 - `9f39be6c` (2026-12-19): fix(ci): 修正后台任务蓝图核对
 - `e3dc091a` (2026-12-19): fix(daemon): 完善后台任务生命周期守门
 - `bbbc2c3a` (2026-12-19): test(server): 适配 Windows 源码路径并单独设置全量语法树检查时限
-- `376778e0` (2026-12-19): chore(release): 发布远程任务持续跟踪与 Codex 思考档位更新 v1.0.221
 
 ## 10. Key Environment Variables & Configuration
 
@@ -818,9 +819,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `81fcd820` fix(daemon): 修复 Antigravity 幽灵后台任务误挂载与一次性定时器漏收尾，准备 v1.0.223 → `F-AGY-NEW`, `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 - `77c70c56` fix(memento): 修复后台任务跟踪、子任务终态判定与媒体下载续签，准备 v1.0.222 → `T-FOLLOWUP`, `F-ASK`, `F-AGY-NEW`, `F-FOLLOWUP`, `F-STOP`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-THINKING-FULL`, `R-MEDIA-VIEW`, `R-STUDIO-INLINE-PLAY`, `R-STUDIO-PUBLISH-PULL`, `S-CLIENT-VERSION`
-- `9f39be6c` fix(ci): 修正后台任务蓝图核对 → `R-AGY-APP-CSRF`
-- `e3dc091a` fix(daemon): 完善后台任务生命周期守门 → `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ENT-DEVICE-POLICY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

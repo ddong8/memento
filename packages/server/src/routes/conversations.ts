@@ -211,7 +211,7 @@ conversationRoutes.get("/:doc_id", async (c) => {
         relativePath: documents.relativePath,
         category: documents.category,
         contentType: documents.contentType,
-        content: documents.content,
+        content: sql<string | null>`substr(${documents.content}, 1, 5000)`,
         fileSizeBytes: documents.fileSizeBytes,
         syncedAt: documents.syncedAt,
       })

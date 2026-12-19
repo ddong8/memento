@@ -613,6 +613,23 @@ export interface IngestFileParams {
   sideEffects?: IngestSideEffects;
 }
 
+async function findParentDocTitle(db: Db, toolId: string, parentSid: string): Promise<string | null> {
+  // Query exact indexed `metadata->>'session_id'` first (hits `idx_documents_metadata_session_id`),
+  // only falling back to `relative_path LIKE` (`idx_documents_path_trgm`) when not found to avoid OR-induced seq scans.
+  const [exactDoc] = await db
+    .select({ title: documents.title })
+    .from(documents)
+    .where(and(eq(documents.toolId, toolId), sql`${documents.metadata}->>'session_id' = ${parentSid}`))
+    .limit(1);
+  if (exactDoc?.title) return exactDoc.title;
+  const [pathDoc] = await db
+    .select({ title: documents.title })
+    .from(documents)
+    .where(and(eq(documents.toolId, toolId), like(documents.relativePath, `%${parentSid}%`)))
+    .limit(1);
+  return pathDoc?.title ?? null;
+}
+
 export async function ingestFile(params: IngestFileParams): Promise<{ id: string; title: string | null; toolId: string; category: string }> {
   const { db, redis, toolId, contentType, relativePath, contentHash, fileSize, mode, offset, timestamp, machineId, userId, endOffset = null } = params;
   const metadata: Record<string, unknown> = { ...(params.metadata ?? {}) };
@@ -703,13 +720,9 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
           curMd = { ...curMd, parent_session_id: parentSid, is_subagent: true };
           docPatch.metadata = curMd;
         }
-        const [pDoc] = await db
-          .select({ title: documents.title })
-          .from(documents)
-          .where(and(eq(documents.toolId, toolId), or(sql`${documents.metadata}->>'session_id' = ${parentSid}`, like(documents.relativePath, `%${parentSid}%`))))
-          .limit(1);
-        if (pDoc?.title && !isJunkOrUuidTitle(pDoc.title, parentSid)) {
-          newTitle = toolId === "codex" ? `审核: ${pDoc.title}` : pDoc.title;
+        const parentTitle = await findParentDocTitle(db, toolId, parentSid);
+        if (parentTitle && !isJunkOrUuidTitle(parentTitle, parentSid)) {
+          newTitle = toolId === "codex" ? `审核: ${parentTitle}` : parentTitle;
           validNew = true;
         }
       }
@@ -881,13 +894,9 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
   }
   if (titleIsJunk && content && category === "conversation") {
     if (detectedParentSid) {
-      const [pDoc] = await db
-        .select({ title: documents.title })
-        .from(documents)
-        .where(and(eq(documents.toolId, toolId), or(sql`${documents.metadata}->>'session_id' = ${detectedParentSid}`, like(documents.relativePath, `%${detectedParentSid}%`))))
-        .limit(1);
-      if (pDoc?.title && !isJunkOrUuidTitle(pDoc.title, detectedParentSid)) {
-        title = toolId === "codex" ? `审核: ${pDoc.title}` : pDoc.title;
+      const parentTitle = await findParentDocTitle(db, toolId, detectedParentSid);
+      if (parentTitle && !isJunkOrUuidTitle(parentTitle, detectedParentSid)) {
+        title = toolId === "codex" ? `审核: ${parentTitle}` : parentTitle;
         titleIsJunk = false;
       }
     }

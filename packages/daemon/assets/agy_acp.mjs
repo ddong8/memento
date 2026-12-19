@@ -562,6 +562,17 @@ function parseSubagentLaunch(content) {
   return { conversationId: cidMatch[1].trim(), logPath };
 }
 function timerSeconds(content) {
+  const colon = /Task Description:\s*Timer:\s*((?:\d+(?:\.\d+)?\s*(?:h(?:rs?|ours?)?|m(?:ins?|inutes?)?|s(?:ecs?|econds?)?)\s*)+)/i.exec(content);
+  if (colon?.[1]) {
+    let total = 0;
+    for (const [, rawN, rawUnit] of colon[1].matchAll(/(\d+(?:\.\d+)?)\s*(h(?:rs?|ours?)?|m(?:ins?|inutes?)?|s(?:ecs?|econds?)?)/gi)) {
+      const n2 = Number(rawN);
+      if (!Number.isFinite(n2) || n2 <= 0) continue;
+      const u2 = rawUnit.toLowerCase();
+      total += u2.startsWith("h") ? n2 * 3600 : u2.startsWith("m") ? n2 * 60 : n2;
+    }
+    if (total > 0) return total;
+  }
   const m = /Task Description:\s*Timer\s*\((\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\b/i.exec(content) ?? /Waiting\s+(\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\b/i.exec(content);
   if (!m?.[1] || !m[2]) return void 0;
   const n = Number(m[1]);

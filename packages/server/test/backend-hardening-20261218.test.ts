@@ -729,7 +729,7 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
 
   it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 6 redundant indexes including summary_trgm, and keeps idx_doc_versions_doc_synced", async () => {
     expect(ALTER_LOCK_TIMEOUT).toBe("5s");
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261219_012_metrics_and_token_version");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261219_013_ask_turns_media_refs_idx");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("storage_object_refs");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("system_settings");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("metrics_snapshots");

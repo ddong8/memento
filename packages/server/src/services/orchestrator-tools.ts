@@ -530,7 +530,19 @@ export async function executeKnowledgeTool(
     if (name === "get_document") {
       const docId = normalizeUuid(String(args.document_id ?? ""));
       if (!docId) return { output: "无效的 document_id" };
-      const [doc] = await db.select().from(documents).where(eq(documents.id, docId)).limit(1);
+      const [doc] = await db
+        .select({
+          id: documents.id,
+          machineId: documents.machineId,
+          title: documents.title,
+          relativePath: documents.relativePath,
+          toolId: documents.toolId,
+          category: documents.category,
+          content: documents.content,
+        })
+        .from(documents)
+        .where(eq(documents.id, docId))
+        .limit(1);
       if (!doc) return { output: "文档不存在" };
       const mids = await userMachineIds(deps, user);
       if (mids && doc.machineId && !mids.includes(doc.machineId)) return { output: "无权访问该文档" };
@@ -546,7 +558,16 @@ export async function executeKnowledgeTool(
     if (name === "get_conversation") {
       const docId = normalizeUuid(String(args.document_id ?? ""));
       if (!docId) return { output: "无效的 document_id" };
-      const [doc] = await db.select().from(documents).where(eq(documents.id, docId)).limit(1);
+      const [doc] = await db
+        .select({
+          id: documents.id,
+          machineId: documents.machineId,
+          title: documents.title,
+          relativePath: documents.relativePath,
+        })
+        .from(documents)
+        .where(eq(documents.id, docId))
+        .limit(1);
       if (!doc) return { output: "会话不存在" };
       const mids = await userMachineIds(deps, user);
       if (mids && doc.machineId && !mids.includes(doc.machineId)) return { output: "无权访问该会话" };

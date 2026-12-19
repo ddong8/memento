@@ -215,7 +215,15 @@ shareRoutes.post("", async (c) => {
       const docConds: SQL[] = [inArray(documents.id, remIds), eq(documents.category, "conversation")];
       const mf = machineFilter(mids, documents.machineId);
       if (mf) docConds.push(mf);
-      const docRows = await db.select().from(documents).where(and(...docConds));
+      const docRows = await db
+        .select({
+          id: documents.id,
+          visibility: documents.visibility,
+          projectId: documents.projectId,
+          toolId: documents.toolId,
+        })
+        .from(documents)
+        .where(and(...docConds));
       for (const d of docRows) {
         if (await canViewDocument(db, settings, user, d)) {
           allowedIds.add(d.id);

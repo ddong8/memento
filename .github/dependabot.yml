@@ -1,15 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: "npm"
-    directories:
-      - "/"
-      - "/apps/web"
-      - "/apps/desktop"
-      - "/apps/mobile"
-      - "/packages/core"
-      - "/packages/daemon"
-      - "/packages/mcp"
-      - "/packages/server"
+    # Monorepo with a single root package-lock.json: scanning "/" covers all npm workspaces
+    # in one grouped PR without duplicate cross-directory PRs.
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -100,6 +94,12 @@ updates:
     open-pull-requests-limit: 4
     commit-message:
       prefix: "chore(docker)"
+    # Keep Docker images on LTS Node 22.x and Python 3.11.x majors; allow patch/digest updates only.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major"]
     groups:
       docker-base-images:
         patterns:

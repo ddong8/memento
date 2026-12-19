@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { useI18n, locales } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n";
+import { LOCALE_META } from "@/lib/i18n/loader";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { ThemeToggle } from "@/components/aurora/primitives";
@@ -63,7 +64,7 @@ export function LandingNav() {
         </nav>
         <div className={styles.controls}>
           <button type="button" onClick={() => setLocale(nextLocale)}
-            aria-label={locales[nextLocale].label}>
+            aria-label={LOCALE_META[nextLocale].label}>
             {locale === "zh-CN" ? "EN" : "中文"}
           </button>
           <ThemeToggle />

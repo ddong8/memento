@@ -4,6 +4,13 @@
 
 ---
 
+## v1.0.224 (2026-12-20 数据库慢查询加速、WAL 容灾、全栈模块拆解与 E2E 守护)
+
+- 数据库与容灾：新增 ask_conversation_turns 局部媒体索引（媒体反查实测提速 87 倍：1208ms -> 13.8ms）及 storage_object_refs 写穿回填，裁剪 documents 冗余大列读取；启用生产 Postgres WAL 连续归档与压缩 PITR 基础备份。
+- 执行器与协议守护：沉淀 Antigravity / Codex / Claude Code 脱敏真实日志黄金回归库并修复 ACP 定时器冒号格式解析；拆解 agent-stream、task-runner、ask-stream、plan-service、orchestrator 等核心热点文件。
+- 网页性能与体验：中英文 i18n 按 8 个业务域分片并实现非活跃语言懒加载，10 个核心页收口为 Server Component 壳页，拆解 MarkdownViewer 与 AgentQuotaPopover；Playwright 真浏览器 E2E 扩充至 9 个 spec（新增演播台、协作计划、记忆与额度、工作台预览下载）。
+- 依赖与安全治理：清零 npm audit 全部 high/critical 漏洞（tar、@xmldom/xmldom），升级 12 项生产依赖并收敛 Dependabot 重复分组 PR。
+
 ## v1.0.223 (2026-12-19 修复 Antigravity 幽灵后台任务与定时器收尾)
 
 - 修复 Antigravity ACP 运行器误把 read_file/diff 文件内容中的后台任务字符串登记为幽灵后台任务的问题，限制仅异步工具且必须位于信封开头时才挂载后台任务。

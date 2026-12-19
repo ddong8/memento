@@ -2,7 +2,7 @@
 import { readdir, stat } from "node:fs/promises";
 
 import { ListObjectsV2Command, type S3Client } from "@aws-sdk/client-s3";
-import { and, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, inArray, ne, sql, type SQL } from "drizzle-orm";
 import type Redis from "ioredis";
 
 import type { Settings } from "../config";
@@ -10,6 +10,12 @@ import type { Db } from "../db/client";
 import { askConversations, askConversationTurns, storageObjectRefs } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { formatErr, logWarnThrottled } from "../lib/throttled-log";
+import {
+  askTurnsMediaRefPredicateForColumn,
+  extractChatScopedConversationId,
+  findConversationReferencingPatterns,
+  isPartialMediaIndexCoveredKey,
+} from "./media-ref-lookup";
 import { safeResolveUnder } from "./storage-local";
 import { deleteObject, getS3Client } from "./storage-s3";
 import {
@@ -408,7 +414,10 @@ export async function cleanupConversationMedia(
         }
         const patternArraySql = sql`ARRAY[${sql.join(patterns.map((p) => sql`${p}`), sql`, `)}]::text[]`;
 
-        const turnConds: SQL[] = [sql`${askConversationTurns.payload}::text LIKE ANY(${patternArraySql})`];
+        const turnConds: SQL[] = [
+          askTurnsMediaRefPredicateForColumn(askConversationTurns.payload),
+          sql`${askConversationTurns.payload}::text LIKE ANY(${patternArraySql})`,
+        ];
         if (excludeId) turnConds.push(ne(askConversationTurns.conversationId, excludeId));
         const matchedTurns = (await db
           .select({
@@ -811,34 +820,16 @@ export async function cleanupOrphanUploadedFiles(
     try {
       const { ownerUid, patterns } = buildLegacyRefPatterns(key);
       if (!patterns.length) continue;
-      const turnLikeExpr =
-        patterns.length === 1
-          ? sql`t.payload::text LIKE ${patterns[0]}`
-          : sql`(t.payload::text LIKE ${patterns[0]} OR t.payload::text LIKE ${patterns[1]})`;
-      const legacyJsonLikeExpr =
-        patterns.length === 1
-          ? sql`${askConversations.turns}::text LIKE ${patterns[0]}`
-          : or(sql`${askConversations.turns}::text LIKE ${patterns[0]}`, sql`${askConversations.turns}::text LIKE ${patterns[1]}`)!;
-      const conds: SQL[] = [
-        or(
-          sql`EXISTS (
-            SELECT 1 FROM ask_conversation_turns t
-            WHERE t.conversation_id = ${askConversations.id}
-              AND ${turnLikeExpr}
-          )`,
-          and(ne(askConversations.turnsStorage, "table"), legacyJsonLikeExpr),
-        )!,
-      ];
-      if (ownerUid) conds.unshift(eq(askConversations.userId, ownerUid));
-      const [ref] = await db
-        .select({ id: askConversations.id })
-        .from(askConversations)
-        .where(and(...conds))
-        .limit(1);
-      if (ref) {
+      const refConvId = await findConversationReferencingPatterns(db, {
+        patterns,
+        ownerUserId: ownerUid,
+        conversationId: extractChatScopedConversationId(key),
+        useMediaPartialIndex: isPartialMediaIndexCoveredKey(key),
+      });
+      if (refConvId) {
         // Backfill storage_object_refs so future runs skip the expensive LIKE scan.
         await recordStorageObjectRefs(db, [
-          { objectKey: key, ownerUserId: ownerUid, refType: "conversation", refId: String(ref.id) },
+          { objectKey: key, ownerUserId: ownerUid, refType: "conversation", refId: refConvId },
         ]);
       } else if (await deleteObject(settings, key, { client: opts?.client })) {
         deleted += 1;

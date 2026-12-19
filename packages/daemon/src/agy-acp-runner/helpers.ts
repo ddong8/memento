@@ -247,6 +247,17 @@ export function parseSubagentLaunch(content: string): { conversationId: string; 
 }
 
 export function timerSeconds(content: string): number | undefined {
+  const colon = /Task Description:\s*Timer:\s*((?:\d+(?:\.\d+)?\s*(?:h(?:rs?|ours?)?|m(?:ins?|inutes?)?|s(?:ecs?|econds?)?)\s*)+)/i.exec(content);
+  if (colon?.[1]) {
+    let total = 0;
+    for (const [, rawN, rawUnit] of colon[1].matchAll(/(\d+(?:\.\d+)?)\s*(h(?:rs?|ours?)?|m(?:ins?|inutes?)?|s(?:ecs?|econds?)?)/gi)) {
+      const n = Number(rawN);
+      if (!Number.isFinite(n) || n <= 0) continue;
+      const u = rawUnit!.toLowerCase();
+      total += u.startsWith("h") ? n * 3600 : u.startsWith("m") ? n * 60 : n;
+    }
+    if (total > 0) return total;
+  }
   const m =
     /Task Description:\s*Timer\s*\((\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\b/i.exec(content) ??
     /Waiting\s+(\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\b/i.exec(content);

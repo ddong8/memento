@@ -70,7 +70,7 @@ test.describe("Auth lifecycle, security headers & logout revocation", () => {
     expect(revokedResp.status()).toBe(401);
 
     // Navigating to a protected route with cleared/revoked credentials lands on /auth/login
-    await page.goto("/ask");
+    await page.goto("/ask", { waitUntil: "commit" });
     await page.waitForURL(/\/auth\/login/, { timeout: 15_000 });
   });
 });

@@ -23,6 +23,8 @@
     "react-native-gesture-handler": "~3.3.0",
     "react-native-reanimated": "4.7.1",
     "react-native-worklets": "0.13.3",
+    "@xmldom/xmldom": "^0.8.15",
+    "tar": "^8.1.10",
     "minimatch@3.1.5": {
       "brace-expansion": "^1.1.22"
     }

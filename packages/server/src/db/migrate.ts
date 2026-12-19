@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261219_012_metrics_and_token_version";
+export const CURRENT_SCHEMA_VERSION = "20261219_013_ask_turns_media_refs_idx";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 /**
@@ -375,6 +375,7 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_doc_id ON ask_conversations (((config->>'document_id'))) WHERE (config->>'document_id') IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_user_device ON ask_conversations (user_id, device_id, updated_at DESC)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_turns_storage_legacy ON ask_conversations (updated_at DESC) WHERE turns_storage <> 'table'",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_turns_media_refs ON ask_conversation_turns (conversation_id, turn_index) WHERE ((payload->'images') IS NOT NULL OR (payload->'attachments') IS NOT NULL OR (payload->'files') IS NOT NULL OR position('/api/media/' in coalesce(payload->>'content', '')) > 0)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_obs_content_trgm ON knowledge_observations USING gin (content gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_status_created ON device_tasks (status, created_at) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_conv_id ON device_tasks (((payload->>'conversation_id'))) WHERE (payload->>'conversation_id') IS NOT NULL",

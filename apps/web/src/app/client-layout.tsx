@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { PluginProvider } from "@/lib/plugins-context";
 import { DeviceProvider } from "@/lib/device-context";
 import { ThemeProvider } from "@/lib/theme-context";
-import { I18nContext, locales, type Locale } from "@/lib/i18n";
+import { I18nProvider, useI18n } from "@/lib/i18n/provider";
+import { isLocale } from "@/lib/i18n/loader";
+import type { Locale } from "@/lib/i18n/types";
 import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
@@ -31,8 +33,8 @@ const SERVER_LOCALE: Locale = "zh-CN";
 function detectClientLocale(): Locale {
   if (typeof window === "undefined") return SERVER_LOCALE;
   try {
-    const saved = localStorage.getItem("dr_locale") as Locale | null;
-    if (saved && saved in locales) return saved;
+    const saved = localStorage.getItem("dr_locale");
+    if (isLocale(saved)) return saved;
   } catch (err) {
     logWebDiag("layout.read_locale_failed", err);
   }
@@ -102,21 +104,8 @@ function publishLocale(next: Locale) {
   notifyLocaleListeners();
 }
 
-export default function ClientLayout({ children }: { children: React.ReactNode }) {
-  // Hydrate with SSR's zh-CN first, then immediately switch to the client's saved/browser locale
-  // via useSyncExternalStore — eliminates React #418 hydration mismatch without setState-in-effect.
-  const locale = useSyncExternalStore(subscribeLocale, getClientLocaleSnapshot, getServerLocaleSnapshot);
-  const t = locales[locale].translations;
-  const pathname = usePathname();
-
-  const handleSetLocale = useCallback((l: Locale) => {
-    publishLocale(l);
-  }, []);
-
-  const i18nValue = useMemo(
-    () => ({ locale, t, setLocale: handleSetLocale }),
-    [locale, t, handleSetLocale],
-  );
+function DocumentLocaleSync({ pathname }: { pathname: string | null }) {
+  const { locale, t } = useI18n();
 
   // Server metadata (layout.tsx) hard-codes English tab title since it can't
   // read locale. On every route change, Next.js App Router re-applies the
@@ -131,6 +120,19 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     document.title = `${t.app.title} — ${t.app.subtitle}`;
   }, [locale, t.app.title, t.app.subtitle, pathname]);
 
+  return null;
+}
+
+export default function ClientLayout({ children }: { children: React.ReactNode }) {
+  // Hydrate with SSR's zh-CN first, then immediately switch to the client's saved/browser locale
+  // via useSyncExternalStore — eliminates React #418 hydration mismatch without setState-in-effect.
+  const locale = useSyncExternalStore(subscribeLocale, getClientLocaleSnapshot, getServerLocaleSnapshot);
+  const pathname = usePathname();
+
+  const handleSetLocale = useCallback((l: Locale) => {
+    publishLocale(l);
+  }, []);
+
   // Register PWA Service Worker for cache-first static asset delivery
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
@@ -142,7 +144,8 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
 
   return (
     <ThemeProvider>
-      <I18nContext.Provider value={i18nValue}>
+      <I18nProvider locale={locale} onLocaleChange={handleSetLocale}>
+        <DocumentLocaleSync pathname={pathname} />
         <AuthProvider>
           <PluginProvider>
             <AuroraBackdrop />
@@ -150,7 +153,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
             <AppShell>{children}</AppShell>
           </PluginProvider>
         </AuthProvider>
-      </I18nContext.Provider>
+      </I18nProvider>
     </ThemeProvider>
   );
 }

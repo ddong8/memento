@@ -5,7 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/auth-context";
-import { useI18n, locales, type Locale } from "@/lib/i18n";
+import { useI18n, type Locale } from "@/lib/i18n";
+import { LOCALE_META, SUPPORTED_LOCALES } from "@/lib/i18n/loader";
 import { useTheme, type Skin } from "@/lib/theme-context";
 import { Icon } from "@/components/aurora/Icon";
 import { useIsDesktopApp } from "@/hooks/useClientEnv";
@@ -335,7 +336,7 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
             setOpen(false);
             logout();
           }}
-          lang={{ value: locale, options: (Object.keys(locales) as Locale[]).map((l) => ({ id: l, label: locales[l].label })), onChange: (v) => setLocale(v as Locale) }}
+          lang={{ value: locale, options: SUPPORTED_LOCALES.map((l) => ({ id: l, label: LOCALE_META[l].label })), onChange: (v) => setLocale(v as Locale) }}
           look={{ value: skin, options: SKINS, onChange: (v) => setSkin(v as Skin) }}
           glass={{ value: glass ? "on" : "off", options: GLASS_OPTIONS, onChange: (v) => setGlass(v === "on") }}
           labels={{

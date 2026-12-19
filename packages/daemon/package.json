@@ -32,7 +32,7 @@
   },
   "dependencies": {
     "@memento/core": "*",
-    "node-datachannel": "^0.33.4",
+    "node-datachannel": "^0.33.7",
     "ws": "^8.18.3"
   },
   "devDependencies": {
@@ -41,7 +41,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "typescript": "^5.9.0",
-    "typescript-eslint": "^8.74.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"
   },
   "optionalDependencies": {

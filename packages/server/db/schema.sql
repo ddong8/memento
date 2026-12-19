@@ -1757,6 +1757,13 @@ CREATE INDEX idx_ask_conv_turns_storage_legacy ON public.ask_conversations USING
 
 
 --
+-- Name: idx_ask_turns_media_refs; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_ask_turns_media_refs ON public.ask_conversation_turns USING btree (conversation_id, turn_index) WHERE (((payload -> 'images'::text) IS NOT NULL) OR ((payload -> 'attachments'::text) IS NOT NULL) OR ((payload -> 'files'::text) IS NOT NULL) OR (POSITION(('/api/media/'::text) IN (COALESCE((payload ->> 'content'::text), ''::text))) > 0));
+
+
+--
 -- Name: idx_conv_msg_chat_ts; Type: INDEX; Schema: public; Owner: -
 --
 
